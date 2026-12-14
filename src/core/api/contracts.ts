@@ -11,7 +11,14 @@ export type Branding = { primaryColor: string; secondaryColor: string | null; lo
 
 export type Bootstrap = {
   user: { id: string; name: string; mobile: string; employeeCode: string };
-  tenant: { id: string; name: string; code: string; branding: Branding; configVersion: number };
+  tenant: {
+    id: string; name: string; code: string; branding: Branding; configVersion: number;
+    /**
+     * Decision (a): false while the organization's subscription is not active (modules is then []). The server bumps
+     * tenantConfigVersion when it flips, so the heartbeat refreshes the bootstrap. Missing (older server) = true.
+     */
+    subscriptionActive?: boolean;
+  };
   /** PHASE3_CONTRACT §4: enabled module keys (empty while the subscription is not active). */
   modules: string[];
   permissions: string[];

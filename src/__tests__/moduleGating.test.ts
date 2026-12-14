@@ -1,5 +1,5 @@
 /** Module gating of tabs, drawer, Home quick actions and tiles (PHASE3_CONTRACT §4). */
-import { gainedModules, isModuleEnabled, isScreenEnabled, lostModules } from '../core/modules';
+import { gainedModules, isModuleEnabled, isScreenEnabled, isSubscriptionActive, lostModules, showsSubscriptionInactive } from '../core/modules';
 import { visibleDrawerKeys, visibleHomeSections, visibleQuickActions, visibleTabs } from '../ui/navItems';
 
 const ALL = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports'];
@@ -57,5 +57,22 @@ describe('Home quick actions and tiles', () => {
     const s = visibleHomeSections(['attendance']);
     expect([...s].sort()).toEqual(['attendance-card', 'stat-to-sync']);
     expect(visibleHomeSections(ALL).size).toBe(5);
+  });
+});
+
+describe('subscription state (decision (a), M-M3)', () => {
+  const boot = (modules: string[] | undefined, subscriptionActive?: boolean) => ({ modules, tenant: { subscriptionActive } });
+  it('missing subscriptionActive (older server) counts as active', () => {
+    expect(isSubscriptionActive(boot(ALL))).toBe(true);
+    expect(isSubscriptionActive(null)).toBe(true);
+    expect(isSubscriptionActive(boot(ALL, false))).toBe(false);
+  });
+  it('Home shows the inactive state for subscriptionActive false OR modules []', () => {
+    expect(showsSubscriptionInactive(boot(ALL, false))).toBe(true);
+    expect(showsSubscriptionInactive(boot([]))).toBe(true);
+    expect(showsSubscriptionInactive(boot([], true))).toBe(true);
+    expect(showsSubscriptionInactive(boot(ALL, true))).toBe(false);
+    expect(showsSubscriptionInactive(boot(undefined))).toBe(false); // unknown module set (older cached bootstrap)
+    expect(showsSubscriptionInactive(null)).toBe(false);
   });
 });

@@ -44,7 +44,7 @@ const branding: Required<Branding> = { primaryColor: '#0F5C57', secondaryColor: 
 const discover: Required<DiscoverResponse> = { tenantName: '', orgCode: '', loginMethods: ['OTP'], passwordPolicy: {}, branding, country: 'IN' };
 const bootstrap: Required<Bootstrap> = {
   user: { id: '', name: '', mobile: '', employeeCode: '' },
-  tenant: { id: '', name: '', code: '', branding, configVersion: 1 },
+  tenant: { id: '', name: '', code: '', branding, configVersion: 1, subscriptionActive: true },
   modules: [],
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
@@ -93,7 +93,10 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
-    expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
+    // Decision (a) (shared contract, backend implementing): tenant.subscriptionActive. Optional on the phone (older
+    // server = active), so it is accepted whether or not this backend checkout already has it; nothing else may drift.
+    const serverTenant = Object.keys(b$.tenant!.properties!);
+    expect(sorted(bootstrap.tenant)).toEqual([...new Set([...serverTenant, 'subscriptionActive'])].sort());
     expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
   });

@@ -1,5 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
+import { isHeldOp, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   CursorStore,
   LocalApplier,
@@ -30,12 +31,25 @@ export type SyncEngineDeps = {
    * disabled module are not pulled, and ops waiting for a module are re-queued once it is enabled again.
    */
   modules?: () => ModuleSet;
-  /** A pull answered 403 MODULE_NOT_ENABLED: the app hides the module and tells the user (no session end). */
+  /**
+   * Organization subscription active (bootstrap `tenant.subscriptionActive`; missing = true, older server).
+   * Ops held by SUBSCRIPTION_EXPIRED are released only while this is true.
+   */
+  subscriptionActive?: () => boolean;
+  /**
+   * A pull answered 403 MODULE_NOT_ENABLED, or a push op came back BLOCKED_BY_POLICY / MODULE_NOT_ENABLED:
+   * the app hides the module and tells the user (no session end).
+   */
   onModuleDisabled?: (moduleKey: string) => void;
+  /**
+   * The server said SUBSCRIPTION_EXPIRED (push result or pull 403) before the bootstrap knew: the app marks the
+   * subscription inactive until the next bootstrap refresh says otherwise (no session end).
+   */
+  onSubscriptionInactive?: () => void;
 };
 
-/** Error code of a push result / pull failure for a module the organization switched off. */
-export const MODULE_NOT_ENABLED = 'MODULE_NOT_ENABLED';
+/** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
+export { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED };
 
 /** Thrown by transports when the whole request failed (network down, 5xx, timeout). */
 export class TransportError extends Error {
@@ -44,6 +58,9 @@ export class TransportError extends Error {
     this.name = 'TransportError';
   }
 }
+
+/** Statuses of an earlier op of the same record that make later ops of that record wait. */
+const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CONFLICT']);
 
 const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'DEVICE_REVOKED', 'UNAUTHENTICATED']);
 
@@ -151,7 +168,7 @@ export class SyncEngine {
   private async run(opts: { force?: boolean; pull?: boolean }): Promise<SyncReport> {
     const report: SyncReport = { pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0 };
     try {
-      await this.releaseWaitingForModules();
+      await this.releaseHeld();
       await this.pushAll(report, opts.force ?? false);
       if (opts.pull !== false) await this.pullAll(report);
     } catch (e) {
@@ -171,7 +188,27 @@ export class SyncEngine {
       const queued = await this.deps.store.listQueued();
       const t = this.now();
       const ready: OutboxOperation[] = [];
+      // Per-record order across the WHOLE outbox: a later op of a record never overtakes an earlier one that is
+      // still queued (e.g. in backoff), in flight, blocked or in conflict. FAILED does not hold others back.
+      const earliestOpen = new Map<string, OutboxOperation>();
+      for (const o of await this.deps.store.listAll()) {
+        if (!WAITS_FOR.has(o.status)) continue;
+        const cur = earliestOpen.get(o.entityId);
+        if (!cur || o.seq < cur.seq) earliestOpen.set(o.entityId, o);
+      }
+      let heldNow = 0;
       for (const op of queued) {
+        const prev = earliestOpen.get(op.entityId);
+        if (prev && prev.seq < op.seq) {
+          // Behind an op on hold: hold this one too (same reason, not sent, released together, in order).
+          if (isHeldOp(prev)) {
+            await this.deps.store.update(op.operationId, {
+              status: 'BLOCKED_BY_POLICY', lastErrorCode: prev.lastErrorCode, lastErrorMessage: prev.lastErrorMessage ?? null, updatedAt: t,
+            });
+            heldNow++;
+          }
+          continue;
+        }
         if (!force && op.nextAttemptAt > t) continue;
         if (op.dependsOn) {
           const dep = await this.deps.store.get(op.dependsOn);
@@ -181,6 +218,10 @@ export class SyncEngine {
         if (ready.some((r) => r.entityId === op.entityId)) continue;
         ready.push(op);
         if (ready.length >= this.batchSize) break;
+      }
+      if (heldNow) {
+        report.blocked += heldNow;
+        this.emit();
       }
       if (ready.length === 0) return;
 
@@ -261,19 +302,24 @@ export class SyncEngine {
         });
         report.failed++;
         return;
-      case 'BLOCKED_BY_POLICY':
-        // Not failed and never dropped: the server did NOT record the op (PHASE3_CONTRACT §4), so the phone keeps it.
-        // MODULE_NOT_ENABLED waits until the module is enabled again (releaseWaitingForModules); other policy
-        // blocks wait for a manual retry. Both stay visible in the Sync centre "Issues" tab.
+      case 'BLOCKED_BY_POLICY': {
+        // Not failed and never dropped: the server did NOT record the op (PHASE3_CONTRACT §4), so the phone keeps it
+        // with the same operationId. MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED are "on hold" until a bootstrap
+        // refresh turns the module / subscription back on (releaseHeld); other policy blocks wait for a manual retry.
+        const code = r.error?.code ?? 'BLOCKED_BY_POLICY';
         await this.deps.store.update(op.operationId, {
           status: 'BLOCKED_BY_POLICY',
           attempts: op.attempts + 1,
-          lastErrorCode: r.error?.code ?? 'BLOCKED_BY_POLICY',
+          lastErrorCode: code,
           lastErrorMessage: r.error?.message ?? null,
           updatedAt: t,
         });
         report.blocked++;
+        // The server knew before our bootstrap did: apply it now so the op is not re-sent on every run.
+        if (code === MODULE_NOT_ENABLED) this.deps.onModuleDisabled?.(ENTITY_MODULE[op.entity]);
+        else if (code === SUBSCRIPTION_EXPIRED) this.deps.onSubscriptionInactive?.();
         return;
+      }
       case 'RETRYABLE_FAILURE':
       default:
         await this.scheduleRetry(op, r.error?.code ?? 'RETRYABLE_FAILURE', r.error?.message);
@@ -313,17 +359,24 @@ export class SyncEngine {
   }
 
   /**
-   * Ops held back by MODULE_NOT_ENABLED go back to the queue once the bootstrap says their module is enabled
-   * again. Unknown module set → they keep waiting (the user can still retry by hand).
+   * Held ops go back to the queue (same operationId: the server is idempotent) once the bootstrap allows them:
+   *  - MODULE_NOT_ENABLED: the module is listed again. Unknown module set → keeps waiting (manual retry possible).
+   *  - SUBSCRIPTION_EXPIRED: the subscription is active again (missing flag = active) and, when the module set is
+   *    known, the op's module is enabled.
    */
-  async releaseWaitingForModules(): Promise<number> {
+  async releaseHeld(): Promise<number> {
     const modules = this.deps.modules?.();
-    if (!Array.isArray(modules)) return 0;
+    const subscriptionActive = this.deps.subscriptionActive?.() ?? true;
     const all = await this.deps.store.listAll();
     let n = 0;
     for (const op of all) {
-      if (op.status !== 'BLOCKED_BY_POLICY' || op.lastErrorCode !== MODULE_NOT_ENABLED) continue;
-      if (!isModuleEnabled(modules, ENTITY_MODULE[op.entity])) continue;
+      if (!isHeldOp(op)) continue;
+      const moduleKey = ENTITY_MODULE[op.entity];
+      const release =
+        op.lastErrorCode === MODULE_NOT_ENABLED
+          ? Array.isArray(modules) && isModuleEnabled(modules, moduleKey)
+          : subscriptionActive && isModuleEnabled(modules, moduleKey);
+      if (!release) continue;
       await this.deps.store.update(op.operationId, { status: 'QUEUED', nextAttemptAt: 0, updatedAt: this.now() });
       n++;
     }
@@ -347,9 +400,16 @@ export class SyncEngine {
           res = await this.deps.transport.pull(ds, cursor);
         } catch (e) {
           // 403 MODULE_NOT_ENABLED for one dataset: stop pulling that module only; the rest of the sync goes on.
-          if ((e as TransportError).code === MODULE_NOT_ENABLED) {
+          const code = (e as TransportError).code;
+          if (code === MODULE_NOT_ENABLED) {
             (report.skippedDatasets ??= []).push(ds);
             if (moduleKey) this.deps.onModuleDisabled?.(moduleKey);
+            break;
+          }
+          // 403 SUBSCRIPTION_EXPIRED (module check while the subscription is not active): skip, keep the session.
+          if (code === SUBSCRIPTION_EXPIRED) {
+            (report.skippedDatasets ??= []).push(ds);
+            this.deps.onSubscriptionInactive?.();
             break;
           }
           throw e;
@@ -405,14 +465,19 @@ export class SyncEngine {
     });
   }
 
-  /** `blocked` = kept on the phone, waiting for a policy (e.g. a disabled module); still unsynced work. */
+  /**
+   * `held` = kept on the phone until a module / the subscription is back (not an issue, never red);
+   * `blocked` = other policy blocks (an issue). Both are still unsynced work.
+   */
   async counts(): Promise<SyncCounts> {
     const all = await this.deps.store.listAll();
+    const held = all.filter(isHeldOp).length;
     return {
       pending: all.filter((o) => o.status === 'QUEUED' || o.status === 'SYNCING').length,
       failed: all.filter((o) => o.status === 'FAILED').length,
       conflicts: all.filter((o) => o.status === 'CONFLICT').length,
-      blocked: all.filter((o) => o.status === 'BLOCKED_BY_POLICY').length,
+      blocked: all.filter((o) => o.status === 'BLOCKED_BY_POLICY').length - held,
+      held,
     };
   }
 }

@@ -5,7 +5,9 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, useApp } from '../core/app';
-import { MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_SCENARIO_KEY, MOCK_TENANT_CONFIG_KEY } from '../core/api/mockAuth';
+import { MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_SCENARIO_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY } from '../core/api/mockAuth';
+import { showsSubscriptionInactive } from '../core/modules';
+import { activeBranding } from '../ui/branding';
 import { getDialCode, formatMobile } from '../config/phone';
 import { KEYS } from '../core/storage';
 
@@ -56,7 +58,7 @@ beforeAll(async () => {
 });
 afterAll(() => actions.dispose());
 beforeEach(async () => {
-  await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_TENANT_CONFIG_KEY]);
+  await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_TENANT_CONFIG_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY]);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
   if (useApp.getState().session === 'signedIn') await actions.logout(true);
   actions.clearAuthNotice();
@@ -112,5 +114,70 @@ describe('bootstrap modules', () => {
     expect(s.authNotice).toBeNull();
     expect(s.bootstrap!.modules).not.toContain('attendance');
     expect(s.moduleNotice).toEqual({ keys: ['attendance'] });
+  });
+});
+
+describe('subscription not active (decision (a))', () => {
+  it('heartbeat → bootstrap refresh: modules [], subscriptionActive false, Home state, no per-module notice, session kept', async () => {
+    await signIn();
+    expect(useApp.getState().bootstrap!.tenant.subscriptionActive).toBe(true);
+    await actions.setMockSubscriptionActive(false);
+    let s = useApp.getState();
+    expect(s.session).toBe('signedIn');
+    expect(s.bootstrap!.modules).toEqual([]);
+    expect(s.bootstrap!.tenant.subscriptionActive).toBe(false);
+    expect(showsSubscriptionInactive(s.bootstrap)).toBe(true);
+    expect(s.moduleNotice).toBeNull();
+    // Datasets of modules are not pulled while inactive; the run does not fail.
+    const report = await actions.syncNow(true);
+    expect(report?.error).toBeUndefined();
+    await actions.setMockSubscriptionActive(true);
+    s = useApp.getState();
+    expect(s.bootstrap!.tenant.subscriptionActive).toBe(true);
+    expect(s.bootstrap!.modules).toContain('visits');
+    expect(showsSubscriptionInactive(s.bootstrap)).toBe(false);
+  });
+
+  it('server inactive before the phone knows: a pull 403 SUBSCRIPTION_EXPIRED marks it inactive locally and forces a bootstrap refresh', async () => {
+    await signIn();
+    await AsyncStorage.setItem(MOCK_SUBSCRIPTION_INACTIVE_KEY, '1'); // no config bump: the phone's bootstrap is stale
+    const report = await actions.syncNow(true);
+    expect(report?.error).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 0));
+    const s = useApp.getState();
+    expect(s.session).toBe('signedIn');
+    expect(s.bootstrap!.tenant.subscriptionActive).toBe(false);
+    expect(s.bootstrap!.modules).toEqual([]);
+    expect(await AsyncStorage.getItem(KEYS.tenantConfigVersion)).toBeNull();
+  });
+
+  it('the modules-off notice stays until dismissed and collects later modules', async () => {
+    await signIn();
+    await actions.setMockModuleEnabled('customers', false);
+    await actions.setMockModuleEnabled('attendance', false);
+    expect(useApp.getState().moduleNotice).toEqual({ keys: ['customers', 'attendance'] });
+    actions.dismissModuleNotice();
+    expect(useApp.getState().moduleNotice).toBeNull();
+  });
+});
+
+describe('branding source (M-L4)', () => {
+  it('discover branding before sign-in; cleared at sign-in (bootstrap only); seeded from the bootstrap at sign-out', async () => {
+    await actions.discover('DEMO');
+    expect(useApp.getState().discoverBranding).not.toBeNull();
+    expect(activeBranding(useApp.getState())).toEqual(useApp.getState().discoverBranding);
+    await actions.passwordLogin('9876543210', 'Demo@1234');
+    let s = useApp.getState();
+    expect(s.discoverBranding).toBeNull();
+    expect(await AsyncStorage.getItem(KEYS.discoverBranding)).toBeNull();
+    expect(activeBranding(s)).toEqual(s.bootstrap!.tenant.branding);
+    const branding = s.bootstrap!.tenant.branding;
+    await actions.logout(true);
+    s = useApp.getState();
+    expect(s.bootstrap).toBeNull();
+    expect(s.discoverBranding).toEqual(branding);
+    expect(activeBranding(s)).toEqual(branding);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(JSON.parse((await AsyncStorage.getItem(KEYS.discoverBranding)) ?? 'null')).toEqual(branding);
   });
 });

@@ -4,7 +4,7 @@ import { dialCodeFor, formatMobile, setPhoneCountry, stripDialCode } from '../co
 const mockState: { bootstrap: unknown; discoverBranding: unknown } = { bootstrap: null, discoverBranding: null };
 jest.mock('../core/app', () => ({ useApp: (sel: (s: unknown) => unknown) => sel(mockState) }));
 // eslint-disable-next-line import/first
-import { brandMarkContent, usableLogoUrl } from '../ui/branding';
+import { activeBranding, brandMarkContent, LOGO_PLATE, usableLogoUrl } from '../ui/branding';
 // eslint-disable-next-line import/first
 import { buildTheme, contrastRatio, DEFAULT_BRAND, useBranding } from '../ui/theme';
 
@@ -46,7 +46,17 @@ describe('active branding (useBranding)', () => {
     mockState.bootstrap = { tenant: { branding: { primaryColor: '#0F5C57', secondaryColor: null, logoUrl: null, appName: null } } };
     expect(useBranding()).toEqual({ primary: '#0F5C57', secondary: null, logoUrl: null, appName: null });
   });
-  it('nothing known → default theme', () => {
+  it('one source for every field: a bootstrap never borrows discover fields (primary colour included)', () => {
+    mockState.discoverBranding = discovered;
+    mockState.bootstrap = { tenant: { branding: { primaryColor: null, secondaryColor: null, logoUrl: null, appName: null } } };
+    expect(useBranding()).toEqual({ primary: null, secondary: null, logoUrl: null, appName: null });
+    expect(activeBranding({ bootstrap: null, discoverBranding: discovered as never })).toEqual(discovered);
+    expect(activeBranding({ bootstrap: { tenant: {} }, discoverBranding: discovered as never })).toBeNull();
+  });
+  it('logo plate is white (both themes)', () => {
+    expect(LOGO_PLATE).toBe('#FFFFFF');
+  });
+    it('nothing known → default theme', () => {
     expect(useBranding().primary).toBeNull();
   });
 });

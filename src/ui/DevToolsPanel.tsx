@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Switch, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
-import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, mockDisabledModules, type MockScenario } from '../core/api/mockAuth';
+import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, mockDisabledModules, mockSubscriptionActive, type MockScenario } from '../core/api/mockAuth';
 import { ENTITY_MODULE } from '../core/modules';
 import { useModuleName } from './moduleGate';
 import { kv } from '../core/storage';
@@ -18,10 +18,12 @@ export function DevToolsPanel() {
   const devOffline = useApp((s) => s.devOffline);
   const [scenario, setScenario] = useState<MockScenario | null>(null);
   const [disabled, setDisabled] = useState<string[]>([]);
+  const [subscription, setSubscription] = useState(true);
   const moduleName = useModuleName();
 
   useEffect(() => {
     void mockDisabledModules(kv).then(setDisabled);
+    void mockSubscriptionActive(kv).then(setSubscription);
     kv.getItem(MOCK_SCENARIO_KEY).then((v) => setScenario((MOCK_SCENARIOS as readonly string[]).includes(v ?? '') ? (v as MockScenario) : null));
   }, []);
 
@@ -30,6 +32,11 @@ export function DevToolsPanel() {
   async function toggleModule(key: string, on: boolean) {
     setDisabled((d) => (on ? d.filter((k) => k !== key) : [...d, key]));
     await actions.setMockModuleEnabled(key, on);
+  }
+
+  async function toggleSubscription(on: boolean) {
+    setSubscription(on);
+    await actions.setMockSubscriptionActive(on);
   }
 
   async function pick(s: MockScenario | null) {
@@ -63,6 +70,10 @@ export function DevToolsPanel() {
           />
         </Row>
       ))}
+      <Row>
+        <Body style={{ flex: 1 }}>{t('profile.devSubscription')}</Body>
+        <Switch testID="toggle-subscription" value={subscription} onValueChange={toggleSubscription} accessibilityLabel={t('profile.devSubscription')} />
+      </Row>
       <Body style={{ fontWeight: '700' }}>{t('profile.devStates')}</Body>
       {scenario ? <Body testID="sim-scenario-active" muted>{t('profile.scenarioActive', { name: t(`profile.scenario.${scenario}`) })}</Body> : null}
       <View style={{ gap: 8 }}>

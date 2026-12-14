@@ -1,4 +1,16 @@
 /** Pure helpers for tenant branding on screens (PHASE3_CONTRACT §5). No React Native imports: unit-tested. */
+import type { Branding } from '../core/api/contracts';
+
+/** Logo plate colour: always white so dark / transparent logos stay visible in light AND dark mode (M-L2). */
+export const LOGO_PLATE = '#FFFFFF';
+
+/**
+ * One source rule for EVERY branding field (M-L4): signed in (a bootstrap exists) → the bootstrap branding only;
+ * before sign-in → the /auth/discover branding (cleared at sign-in). Fields are never mixed from both sources.
+ */
+export function activeBranding(s: { bootstrap?: { tenant?: { branding?: Branding | null } | null } | null; discoverBranding?: Branding | null }): Branding | null {
+  return s.bootstrap ? (s.bootstrap.tenant?.branding ?? null) : (s.discoverBranding ?? null);
+}
 
 /** Only https logos are loaded (PHASE3_CONTRACT §5: logoUrl is https); anything else → the built-in mark. */
 export function usableLogoUrl(url: string | null | undefined): string | null {

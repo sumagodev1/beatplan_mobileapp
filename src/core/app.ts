@@ -12,7 +12,8 @@ import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
 import {
-  MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_SCENARIO_KEY, MOCK_TENANT_CONFIG_KEY, mockDisabledModules, mockTenantConfigVersion,
+  MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_SCENARIO_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
+  mockDisabledModules, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
 import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
@@ -29,8 +30,8 @@ import { locationPermission } from './location';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
-import { unsyncedTotal, type SyncCounts, type SyncReport } from './sync/types';
-import { gainedModules, lostModules } from './modules';
+import { EMPTY_COUNTS, unsyncedTotal, type SyncCounts, type SyncReport } from './sync/types';
+import { gainedModules, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
@@ -55,11 +56,14 @@ type AppStore = {
   lastSyncAt: number | null;
   lastReport: SyncReport | null;
   counts: SyncCounts;
-  /** Branding from /auth/discover (sign-in screens before a bootstrap exists). PHASE3_CONTRACT §5. */
+  /**
+   * Branding for the sign-in screens (before a bootstrap exists): /auth/discover, cleared at sign-in, and seeded
+   * from the organization's latest bootstrap branding at sign-out. One source rule: see ui/branding activeBranding.
+   */
   discoverBranding: Branding | null;
   /** Organization country from /auth/discover (ISO alpha-2), drives the dial code. */
   country: string | null;
-  /** Modules the organization just switched off while the app was in use: short notice on Home. */
+  /** Modules the organization just switched off while the app was in use: notice on Home (dismiss only). */
   moduleNotice: { keys: string[] } | null;
   /** Bumped after any local write so screens reload from SQLite. */
   dataVersion: number;
@@ -112,7 +116,7 @@ export const useApp = create<AppStore>(() => ({
   syncing: false,
   lastSyncAt: null,
   lastReport: null,
-  counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0 },
+  counts: EMPTY_COUNTS,
   discoverBranding: null,
   country: null,
   moduleNotice: null,
@@ -278,7 +282,9 @@ export const engine = new SyncEngine({
   },
   onBlocked: blockFromServer,
   modules: () => get().bootstrap?.modules,
+  subscriptionActive: () => isSubscriptionActive(get().bootstrap),
   onModuleDisabled: (key) => void markModuleDisabled(key, syncRunEpoch ?? sessionEpoch),
+  onSubscriptionInactive: () => void markSubscriptionInactive(syncRunEpoch ?? sessionEpoch),
 });
 
 function asTransportError(e: unknown) {
@@ -561,6 +567,8 @@ export const actions = {
         typeof boot.tenant.configVersion === 'number' ? kv.setItem(KEYS.tenantConfigVersion, String(boot.tenant.configVersion)) : Promise.resolve(),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
         kv.removeItem(KEYS.authNotice),
+        // Signed in: branding now comes from the bootstrap only (M-L4); the discover copy is stale from here on.
+        kv.removeItem(KEYS.discoverBranding),
       ]);
       await getDb();
       await engine.recoverAfterRestart(); // ops left SYNCING by a run the previous session ended
@@ -577,6 +585,7 @@ export const actions = {
         authNotice: null,
         previousUserPending: null,
         moduleNotice: null,
+        discoverBranding: null,
       });
       registerKey = null;
       engine.resume();
@@ -872,6 +881,13 @@ export const actions = {
     await kv.setItem(MOCK_TENANT_CONFIG_KEY, String((await mockTenantConfigVersion(kv)) + 1));
     if (get().session === 'signedIn') await actions.heartbeat(true);
   },
+  /** Mock "Super Admin" activates / lets lapse the subscription: config version bump (decision (a)). */
+  async setMockSubscriptionActive(active: boolean) {
+    if (active) await kv.removeItem(MOCK_SUBSCRIPTION_INACTIVE_KEY);
+    else await kv.setItem(MOCK_SUBSCRIPTION_INACTIVE_KEY, '1');
+    await kv.setItem(MOCK_TENANT_CONFIG_KEY, String((await mockTenantConfigVersion(kv)) + 1));
+    if (get().session === 'signedIn') await actions.heartbeat(true);
+  },
   async resetMockAuth() {
     await kv.removeItem(MOCK_AUTH_STATE_KEY);
     await kv.setItem(MOCK_SCENARIO_KEY, '');
@@ -919,13 +935,18 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   setTenantTerminology({});
+  // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
+  // bootstrap's), which then is the pre-sign-in source until the next discover / sign-in.
+  const lastBranding = forgetOrg ? null : get().bootstrap?.tenant.branding ?? null;
+  if (lastBranding) void kv.setJSON(KEYS.discoverBranding, lastBranding).catch(() => undefined);
   lastHeartbeatAt = null;
   set({
     session: 'signedOut',
     bootstrap: null,
     me: null,
-    counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0 },
+    counts: EMPTY_COUNTS,
     moduleNotice: null,
+    ...(lastBranding ? { discoverBranding: lastBranding } : {}),
     lastSyncAt: null,
     needsProfileConfirm: false,
     profileConfirmQueued: false,
@@ -1004,13 +1025,21 @@ async function refreshBootstrap(): Promise<boolean> {
   try {
     const boot = await api.bootstrap();
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
-    const before = get().bootstrap?.modules;
+    const prev = get().bootstrap;
+    const before = prev?.modules;
     await kv.setJSON(KEYS.bootstrap, boot);
     const lost = lostModules(before, boot.modules);
     const gained = gainedModules(before, boot.modules);
-    set({ bootstrap: boot, ...(lost.length ? { moduleNotice: { keys: lost } } : {}) });
-    // A module came back: ops kept for it (BLOCKED_BY_POLICY / MODULE_NOT_ENABLED) are sent now.
-    if (gained.length && get().online) void actions.syncNow();
+    const active = isSubscriptionActive(boot);
+    const reactivated = active && !isSubscriptionActive(prev);
+    // Subscription not active: Home explains it (M-M3), so no per-module notice. Otherwise lost modules join the
+    // notice that is still showing (it stays until dismissed, M-M2).
+    const keep = (get().moduleNotice?.keys ?? []).filter((k) => Array.isArray(boot.modules) && !boot.modules.includes(k));
+    const keys = active ? [...new Set([...keep, ...lost])] : [];
+    set({ bootstrap: boot, moduleNotice: keys.length ? { keys } : null });
+    // A module or the subscription came back: ops held for it (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED) are sent
+    // now with their original operationId (the engine releases them at the start of the run).
+    if ((gained.length || reactivated) && get().online) void actions.syncNow();
     return true;
   } catch {
     return false; // keep the stored bootstrap; the next heartbeat retries
@@ -1032,8 +1061,26 @@ async function markModuleDisabled(key: string, epoch: number) {
     set({ bootstrap: next });
     await kv.setJSON(KEYS.bootstrap, next);
   }
+  // Our bootstrap was stale: make the next heartbeat re-fetch it even if the server version looks known.
+  await kv.removeItem(KEYS.tenantConfigVersion);
+  if (!isSubscriptionActive(get().bootstrap)) return;
   const keys = get().moduleNotice?.keys ?? [];
   if (!keys.includes(key)) set({ moduleNotice: { keys: [...keys, key] } });
+}
+
+/**
+ * The server answered SUBSCRIPTION_EXPIRED (push result or pull 403) while our bootstrap still said active.
+ * Mark it inactive locally (modules [] like the server's bootstrap would) so held ops are not re-sent on every run
+ * and Home explains it; the next bootstrap refresh (forced by dropping the known config version) is authoritative.
+ */
+async function markSubscriptionInactive(epoch: number) {
+  const boot = get().bootstrap;
+  if (!boot || get().session !== 'signedIn' || epoch !== sessionEpoch) return;
+  if (!isSubscriptionActive(boot) && Array.isArray(boot.modules) && boot.modules.length === 0) return;
+  const next = { ...boot, tenant: { ...boot.tenant, subscriptionActive: false }, modules: [] };
+  set({ bootstrap: next, moduleNotice: null });
+  await kv.setJSON(KEYS.bootstrap, next);
+  await kv.removeItem(KEYS.tenantConfigVersion);
 }
 
 async function applyProfileConfirmed(body: { name?: string; email?: string }) {

@@ -10,9 +10,10 @@ import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
-import { ModuleNoticeBanner } from '../../../ui/moduleGate';
+import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
 import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
-import { unsyncedTotal } from '../../../core/sync/types';
+import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
+import { showsSubscriptionInactive } from '../../../core/modules';
 
 function greetingKey(now = new Date()) {
   const h = now.getHours();
@@ -25,6 +26,8 @@ export default function Home() {
   const gate = useApp((s) => s.gate);
   const counts = useApp((s) => s.counts);
   const modules = useApp((s) => s.bootstrap?.modules);
+  // M-M3: subscription not active (or no module at all) → one calm state instead of empty tiles.
+  const inactive = showsSubscriptionInactive(boot);
   // Home shows only what the organization's modules enable (PHASE3_CONTRACT §4); Sync is always there.
   const sections = visibleHomeSections(modules);
   const quick = visibleQuickActions(modules);
@@ -48,6 +51,9 @@ export default function Home() {
       ? t('home.checkedInAt', { time: formatTime(att.checkInAt, i18n.language) })
       : t('home.notCheckedIn');
   const unsynced = unsyncedTotal(counts);
+  // Alerts (bell dot, pending card) leave out work on hold: it is not the user's issue (M-M1).
+  const attention = attentionTotal(counts);
+  const issues = counts.conflicts + issueTotal(counts);
   const name = boot?.user.name ?? '';
 
   const heroTitle = next ? (next.customerName ?? '—') : visits.length ? t('home.allDone') : t('beat.empty');
@@ -77,12 +83,12 @@ export default function Home() {
         <Pressable
           testID="home-alerts"
           accessibilityRole="button"
-          accessibilityLabel={unsynced > 0 ? t('home.alerts', { count: unsynced }) : t('home.alertsNone')}
+          accessibilityLabel={attention > 0 ? t('home.alerts', { count: attention }) : t('home.alertsNone')}
           onPress={() => router.navigate('/(app)/(tabs)/sync')}
           style={({ pressed }) => ({ width: TOUCH_MIN, height: TOUCH_MIN, borderRadius: TOUCH_MIN / 2, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1, ...shadow(theme) })}
         >
           <Icon name="bell" size={20} color={theme.text} />
-          {unsynced > 0 ? <View style={{ position: 'absolute', top: 12, right: 13, width: 9, height: 9, borderRadius: 5, backgroundColor: theme.accent, borderWidth: 1.5, borderColor: theme.surface }} /> : null}
+          {attention > 0 ? <View style={{ position: 'absolute', top: 12, right: 13, width: 9, height: 9, borderRadius: 5, backgroundColor: theme.accent, borderWidth: 1.5, borderColor: theme.surface }} /> : null}
         </Pressable>
       </Row>
       {boot?.tenant.name ? <Body muted style={{ marginTop: -spacing.xs }}>{boot.tenant.name}</Body> : null}
@@ -104,9 +110,10 @@ export default function Home() {
         </Card>
       ) : null}
 
-      {error ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
-      {data === null && !error ? <Loading variant="dashboard" /> : null}
-      {data !== null ? (
+      {inactive ? <SubscriptionInactiveCard /> : null}
+      {!inactive && error ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
+      {!inactive && data === null && !error ? <Loading variant="dashboard" /> : null}
+      {!inactive && data !== null ? (
         <>
           {/* Hero: next stop of today's beat, in the dark brand colour, with a round arrow button. */}
           {sections.has('hero') ? (
@@ -172,7 +179,7 @@ export default function Home() {
             <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
               {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} /> : null}
               {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} /> : null}
-              <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={counts.conflicts || counts.failed ? 'danger' : unsynced ? 'warning' : 'primary'} />
+              <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={issues ? 'danger' : attention ? 'warning' : 'primary'} />
             </Row>
           </Card>
         </>
@@ -182,16 +189,25 @@ export default function Home() {
       <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
         {quick.includes('attendance') ? <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
         {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} /> : null}
-        <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={unsynced} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
+        <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
         <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
       </Row>
 
-      {unsynced > 0 ? (
-        <Card testID="home-pending-sync" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={`${t('home.pendingSync')}, ${unsynced}`}>
+      {attention > 0 ? (
+        <Card testID="home-pending-sync" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={`${t('home.pendingSync')}, ${attention}`}>
           <Row style={{ gap: spacing.md }}>
             <IconChip name="sync" tone="warning" size={40} />
             <Body style={{ fontWeight: '700', flex: 1 }}>{t('home.pendingSync')}</Body>
-            <Pill tone={counts.conflicts || counts.failed ? 'danger' : 'warning'} label={String(unsynced)} />
+            <Pill tone={issues ? 'danger' : 'warning'} label={String(attention)} />
+          </Row>
+        </Card>
+      ) : null}
+      {counts.held > 0 ? (
+        <Card testID="home-on-hold" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={t('home.onHold', { count: counts.held })}>
+          <Row style={{ gap: spacing.md }}>
+            <IconChip name="pending" tone="primary" size={40} />
+            <Body style={{ fontWeight: '700', flex: 1 }}>{t('sync.tab.hold')}</Body>
+            <Pill tone="info" label={String(counts.held)} />
           </Row>
         </Card>
       ) : null}

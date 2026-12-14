@@ -59,3 +59,20 @@ export function gainedModules(before: ModuleSet, after: ModuleSet): string[] {
   if (!Array.isArray(before) || !Array.isArray(after)) return [];
   return after.filter((m) => !before.includes(m));
 }
+
+/**
+ * Organization subscription active? Decision (a): bootstrap `tenant.subscriptionActive`; a missing flag (older
+ * server / older cached bootstrap) counts as active.
+ */
+export function isSubscriptionActive(boot: { tenant?: { subscriptionActive?: boolean | null } | null } | null | undefined): boolean {
+  return boot?.tenant?.subscriptionActive !== false;
+}
+
+/**
+ * Home shows the "subscription not active" state when the server says so, or when it enables no module at all
+ * (`modules: []` is what the contract sends while the subscription is not active). Unknown modules → not shown.
+ */
+export function showsSubscriptionInactive(boot: { modules?: ModuleSet; tenant?: { subscriptionActive?: boolean | null } | null } | null | undefined): boolean {
+  if (!boot) return false;
+  return !isSubscriptionActive(boot) || (Array.isArray(boot.modules) && boot.modules.length === 0);
+}

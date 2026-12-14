@@ -6,7 +6,7 @@ import { activeRules, passesRule } from '../validation/password';
 import { Button } from './components';
 import { Icon } from './icons';
 import { font, radius, spacing, TOUCH_MIN, useBranding, useTheme } from './theme';
-import { brandMarkContent } from './branding';
+import { brandMarkContent, LOGO_PLATE } from './branding';
 
 /** Password input with a show/hide toggle (MB-02). Text is never auto-corrected or auto-capitalised. */
 export function PasswordField({ label, error, testID, ...rest }: TextInputProps & { label: string; error?: string | null; testID?: string }) {
@@ -104,16 +104,29 @@ export function BrandMark({ neutral = false }: { neutral?: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const { logo, name } = brandMarkContent(branding, { neutral, failedUrl, productName: tr('common.appName') });
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm }} importantForAccessibility="no-hide-descendants">
+    // One element for screen readers: the organization's app name (or the product name) is read out (M-L3).
+    <View
+      testID="brand-row"
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={name}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm }}
+    >
       {logo ? (
-        <Image
-          testID="brand-logo"
-          source={{ uri: logo }}
-          onError={() => setFailedUrl(logo)}
-          resizeMode="contain"
-          accessibilityIgnoresInvertColors
-          style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: t.surface }}
-        />
+        // White plate in both themes so dark or transparent logos stay visible (M-L2).
+        <View
+          testID="brand-logo-plate"
+          style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: LOGO_PLATE, padding: 4, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Image
+            testID="brand-logo"
+            source={{ uri: logo }}
+            onError={() => setFailedUrl(logo)}
+            resizeMode="contain"
+            accessibilityIgnoresInvertColors
+            style={{ width: '100%', height: '100%' }}
+          />
+        </View>
       ) : (
         <View testID="brand-mark" style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: t.hero, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="route" size={22} color={t.onHero} />

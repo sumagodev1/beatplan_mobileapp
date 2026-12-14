@@ -31,6 +31,12 @@ export const MOCK_CONFIG_VERSION_KEY = 'mock-config-version-v1';
 export const MOCK_TENANT_CONFIG_KEY = 'mock-tenant-config-version-v1';
 /** JSON array of module keys the mock organization has switched OFF (dev tools). */
 export const MOCK_DISABLED_MODULES_KEY = 'mock-disabled-modules-v1';
+/** '1' = the mock organization's subscription is not active (decision (a): modules [], push SUBSCRIPTION_EXPIRED). */
+export const MOCK_SUBSCRIPTION_INACTIVE_KEY = 'mock-subscription-inactive-v1';
+
+export async function mockSubscriptionActive(kv: KeyValue): Promise<boolean> {
+  return (await kv.getItem(MOCK_SUBSCRIPTION_INACTIVE_KEY)) !== '1';
+}
 
 /** Mock tenant config version (starts at 1). */
 export async function mockTenantConfigVersion(kv: KeyValue): Promise<number> {

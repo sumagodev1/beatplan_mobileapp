@@ -2,7 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
-import { unsyncedTotal } from '../core/sync/types';
+import { attentionTotal } from '../core/sync/types';
 import { Icon } from './icons';
 import { visibleTabs } from './navItems';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
@@ -18,7 +18,8 @@ const TAB_MAX_WIDTH = 140;
 export function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const t = useTheme();
   const { t: tr } = useTranslation();
-  const attention = useApp((s) => unsyncedTotal(s.counts));
+  // Alert badge: work on hold (feature / subscription off) is not counted (M-M1); it is shown in the Sync centre.
+  const attention = useApp((s) => attentionTotal(s.counts));
   const focusedName = state.routes[state.index]?.name;
   const modules = useApp((s) => s.bootstrap?.modules);
   // Tabs of modules the organization has not enabled are not shown (PHASE3_CONTRACT §4); Home and Sync always are.

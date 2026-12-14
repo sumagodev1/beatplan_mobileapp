@@ -396,9 +396,13 @@ const SYNC_TONE: Record<SyncStatus, 'neutral' | 'success' | 'warning' | 'danger'
 const SYNC_ICON: Record<SyncStatus, IconName> = {
   NOT_SYNCED: 'pending', QUEUED: 'pending', SYNCING: 'sync', SYNCED: 'check', FAILED: 'error', CONFLICT: 'conflict', BLOCKED_BY_POLICY: 'warning',
 };
-/** Per-item sync badge (icon + colour + text, never colour alone). */
-export function SyncBadge({ status }: { status: SyncStatus }) {
+/**
+ * Per-item sync badge (icon + colour + text, never colour alone). `held`: kept until the organization turns a
+ * feature / the subscription back on → neutral info "On hold", never red (M-M1).
+ */
+export function SyncBadge({ status, held = false }: { status: SyncStatus; held?: boolean }) {
   const { t } = useTranslation();
+  if (held) return <Pill testID="sync-HELD" icon="pending" label={t('status.HELD')} tone="info" />;
   return <Pill testID={`sync-${status}`} icon={SYNC_ICON[status]} label={t(`status.${status}`)} tone={SYNC_TONE[status]} />;
 }
 

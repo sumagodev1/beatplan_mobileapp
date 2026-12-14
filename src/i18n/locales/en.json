@@ -124,7 +124,8 @@
     "alerts": "Sync centre, {{count}} waiting",
     "alertsNone": "Sync centre, everything synced",
     "openVisit": "Open {{visit}}",
-    "noNext": "Nothing left for today"
+    "noNext": "Nothing left for today",
+    "onHold": "On hold: {{count}}"
   },
   "attendance": {
     "title": "Attendance",
@@ -238,13 +239,16 @@
     "tab": {
       "queue": "Queue",
       "conflicts": "Conflicts",
-      "failed": "Issues"
+      "failed": "Issues",
+      "hold": "On hold"
     },
     "tabLabel": "{{name}}, {{count}}",
     "keepServerConfirmTitle": "Discard your change?",
     "keepServerConfirmBody": "The server copy will replace your change on this phone. Your change cannot be recovered.",
     "keepServerConfirm": "Discard my change",
-    "waitingModule": "Waiting — {{module}} is turned off by your organization. It is kept on this phone and sent automatically when it is turned back on."
+    "waitingModule": "On hold — {{module}} is turned off by your organization. It is kept on this phone and sent automatically when it is turned back on.",
+    "emptyHold": "Nothing is on hold.",
+    "waitingSubscription": "On hold — your organization's subscription is not active. It is kept on this phone and sent automatically when it is active again."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -253,7 +257,8 @@
     "SYNCED": "Synced",
     "FAILED": "Failed",
     "CONFLICT": "Conflict",
-    "BLOCKED_BY_POLICY": "On hold"
+    "BLOCKED_BY_POLICY": "Blocked",
+    "HELD": "On hold"
   },
   "network": {
     "offline": "You are offline. Your work is saved on this phone and will sync automatically.",
@@ -300,7 +305,8 @@
     "subtitle": "Your account and app settings",
     "app": "App",
     "devModules": "Modules (mock organization)",
-    "devModuleToggle": "{{module}} enabled"
+    "devModuleToggle": "{{module}} enabled",
+    "devSubscription": "Subscription active (mock organization)"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -337,8 +343,8 @@
     "SCOPE_VIOLATION": "This record is outside the data you are allowed to see.",
     "SUBSCRIPTION_EXPIRED": "Your organization's subscription has ended. Please contact your administrator.",
     "ENTITLEMENT_NOT_AVAILABLE": "This feature is not available for your organization.",
-    "MODULE_NOT_ENABLED": "This module is not enabled for your organization.",
-    "FEATURE_NOT_INCLUDED": "This feature is not included in your organization's plan.",
+    "MODULE_NOT_ENABLED": "This feature is off for your organization. Work you saved stays on this phone.",
+    "FEATURE_NOT_INCLUDED": "This feature is off for your organization.",
     "USER_LIMIT_EXCEEDED": "Your organization has reached its user limit.",
     "HIERARCHY_LIMIT_EXCEEDED": "Your organization has reached its hierarchy level limit.",
     "QUOTA_EXCEEDED": "A limit of your organization's plan has been reached.",
@@ -481,10 +487,14 @@
     "attendance": "Attendance",
     "customers": "{{customers}}",
     "beat_planning": "{{beat}}",
-    "notEnabledTitle": "Module not enabled for your organization",
-    "notEnabledBody": "{{module}} is not part of your organization's plan right now. Please contact your administrator if you need it.",
+    "notEnabledTitle": "This feature is off for your organization",
+    "notEnabledBody": "{{module}} is off for your organization right now. Work you saved stays on this phone. Ask your administrator if you need it.",
     "goHome": "Go to Home",
     "disabledNotice": "Your organization turned off: {{modules}}. Work you saved stays on this phone.",
     "dismiss": "Dismiss notice"
+  },
+  "subscription": {
+    "inactiveTitle": "Your organization's subscription is not active. Saved work stays on this phone.",
+    "contactAdmin": "Please contact your administrator. Your saved work is sent automatically once the subscription is active again."
   }
 }

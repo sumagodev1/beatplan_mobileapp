@@ -1,7 +1,7 @@
 import type { BeatplanApi } from './contracts';
 import { ApiError } from './types';
 import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockDisabledModules, mockTenantConfigVersion } from './mockAuth';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE } from '../modules';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
@@ -156,10 +156,12 @@ export function createMockApi(deps: {
       await guardSession();
       const u = await currentUser();
       const disabled = await mockDisabledModules(deps.kv);
+      const subscriptionActive = await mockSubscriptionActive(deps.kv);
       return {
         ...demoBootstrap,
-        tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv) },
-        modules: demoBootstrap.modules.filter((m) => !disabled.includes(m)),
+        tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv), subscriptionActive },
+        // Decision (a): no module while the subscription is not active.
+        modules: subscriptionActive ? demoBootstrap.modules.filter((m) => !disabled.includes(m)) : [],
         user: { id: u.id, name: u.name, mobile: u.mobile, employeeCode: u.employeeCode },
       };
     },
@@ -169,8 +171,20 @@ export function createMockApi(deps: {
       await guardSession();
       const s = await load();
       const disabled = await mockDisabledModules(deps.kv);
+      const subscriptionActive = await mockSubscriptionActive(deps.kv);
       const results: PushResult[] = [];
       for (const op of operations) {
+        // Decision (b): an already-processed operationId returns its original result before any module check.
+        const prior = s.processed[op.operationId];
+        if (prior) {
+          results.push({ ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' });
+          continue;
+        }
+        // Decision (a): subscription not active → SUBSCRIPTION_EXPIRED; the op is NOT recorded (kept on the phone).
+        if (!subscriptionActive) {
+          results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'SUBSCRIPTION_EXPIRED', message: 'Subscription is not active' } });
+          continue;
+        }
         // Module switched off: the op is NOT recorded, so the phone keeps it and it succeeds after re-enabling.
         if (disabled.includes(ENTITY_MODULE[op.entity])) {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'MODULE_NOT_ENABLED', message: 'Module not enabled' } });
@@ -188,6 +202,9 @@ export function createMockApi(deps: {
       await wait();
       await guardSession();
       const moduleKey = DATASET_MODULE[dataset];
+      if (moduleKey && !(await mockSubscriptionActive(deps.kv))) {
+        throw new ApiError('SUBSCRIPTION_EXPIRED', 'Subscription is not active', false, { key: moduleKey }, 403);
+      }
       if (moduleKey && (await mockDisabledModules(deps.kv)).includes(moduleKey)) {
         throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: moduleKey, upgradeHint: true }, 403);
       }

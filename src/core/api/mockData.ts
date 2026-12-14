@@ -45,6 +45,7 @@ export const demoBootstrap: Bootstrap = {
     code: DEMO_ORG,
     branding: demoBranding,
     configVersion: 1,
+    subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
   permissions: ['attendance.self.mark', 'visit.self.execute', 'customer.self.create', 'sync.self.use'],

@@ -1,5 +1,6 @@
 import { useColorScheme, type ViewStyle } from 'react-native';
 import { useApp } from '../core/app';
+import { activeBranding } from './branding';
 
 /**
  * Design tokens (BUILD_GUIDE J.1). The default brand is deep teal; tenant branding (bootstrap
@@ -138,14 +139,14 @@ export function shadow(t: Theme, level: 'card' | 'float' = 'card'): ViewStyle {
 }
 
 /**
- * Tenant branding in effect: the signed-in organization's bootstrap branding, else (sign-in screens after the
- * org code) the branding /auth/discover returned. PHASE3_CONTRACT §5.
+ * Tenant branding in effect, every field from ONE source (activeBranding): the signed-in organization's bootstrap
+ * branding, else (sign-in screens after the org code) the branding /auth/discover returned. PHASE3_CONTRACT §5.
  */
 export function useBranding() {
-  const primary = useApp((s) => s.bootstrap?.tenant.branding?.primaryColor ?? s.discoverBranding?.primaryColor ?? null);
-  const secondary = useApp((s) => (s.bootstrap ? s.bootstrap.tenant.branding?.secondaryColor : s.discoverBranding?.secondaryColor) ?? null);
-  const logoUrl = useApp((s) => (s.bootstrap ? s.bootstrap.tenant.branding?.logoUrl : s.discoverBranding?.logoUrl) ?? null);
-  const appName = useApp((s) => (s.bootstrap ? s.bootstrap.tenant.branding?.appName : s.discoverBranding?.appName) ?? null);
+  const primary = useApp((s) => activeBranding(s)?.primaryColor ?? null);
+  const secondary = useApp((s) => activeBranding(s)?.secondaryColor ?? null);
+  const logoUrl = useApp((s) => activeBranding(s)?.logoUrl ?? null);
+  const appName = useApp((s) => activeBranding(s)?.appName ?? null);
   return { primary, secondary, logoUrl, appName };
 }
 
