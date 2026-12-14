@@ -237,7 +237,7 @@ export class SyncEngine {
             entityId: o.entityId,
             op: o.op,
             action: o.action ?? null,
-            payload: o.payload,
+            payload: wirePayload(o),
             baseVersion: o.baseVersion,
             clientTime: o.clientTime,
           })),
@@ -480,4 +480,16 @@ export class SyncEngine {
       held,
     };
   }
+}
+
+/**
+ * Payload as the server contract expects it. Check-outs queued by builds before the contract fix sent
+ * `checkOutAt` without `checkOut: true` and were rejected; upgrade them on the way out so they sync.
+ */
+export function wirePayload(o: { entity: string; op: string; payload: Record<string, unknown> }): Record<string, unknown> {
+  const p = o.payload;
+  if (o.entity !== 'attendance' || o.op !== 'UPDATE' || p.checkOut === true) return p;
+  const { checkOutAt: _drop, ...rest } = p;
+  void _drop;
+  return { ...rest, checkOut: true };
 }

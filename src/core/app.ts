@@ -839,7 +839,9 @@ export const actions = {
       // Depends on the check-in CREATE reaching the server first.
       const ops = await engine.listOperations();
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
-      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload: patch, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
+      // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
+      const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng };
+      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
     });
     await afterLocalWrite();
   },

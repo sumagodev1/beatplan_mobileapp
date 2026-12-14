@@ -102,6 +102,18 @@ export function createMockApi(deps: {
     if (op.baseVersion !== null && op.baseVersion !== current.version) {
       return { operationId: op.operationId, status: 'CONFLICT', serverVersion: current.version, serverRecord: strip(current), error: { code: 'CONFLICT', message: 'Record changed on server' } };
     }
+    // Mirrors the server: an attendance UPDATE is a check-out and must say so; the server stamps the time.
+    if (op.entity === 'attendance' && op.op === 'UPDATE') {
+      if (payload.checkOut !== true) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'payload.checkOut: must be true' } };
+      }
+      if (current.checkOutAt) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Already checked out' } };
+      }
+      put(op.entity, { ...current, checkOutAt: new Date().toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, id: current.id, version: current.version + 1, _seq: 0 });
+      const out = table[op.entityId]!;
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
+    }
     if (op.entity === 'visit' && op.op === 'ACTION') {
       const to = String(payload.status ?? '');
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
