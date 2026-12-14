@@ -9,11 +9,21 @@ import { Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeade
 import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
+import { ModuleGate } from '../../../ui/moduleGate';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 type Filter = 'all' | 'pending' | 'done';
 
-export default function Beat() {
+/** Needs the `visits` module (PHASE3_CONTRACT §4). */
+export default function BeatRoute() {
+  return (
+    <ModuleGate module="visits">
+      <Beat />
+    </ModuleGate>
+  );
+}
+
+function Beat() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);

@@ -11,9 +11,19 @@ import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButto
 import { spacing } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
+import { ModuleGate } from '../../../ui/moduleGate';
 
 /** Visit execution. Available actions come from the tenant's visit workflow, not from code. */
-export default function VisitScreen() {
+/** Needs the `visits` module (PHASE3_CONTRACT §4). */
+export default function VisitScreenRoute() {
+  return (
+    <ModuleGate module="visits">
+      <VisitScreen />
+    </ModuleGate>
+  );
+}
+
+function VisitScreen() {
   const { t, i18n } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);

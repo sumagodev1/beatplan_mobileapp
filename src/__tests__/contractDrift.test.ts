@@ -7,6 +7,8 @@
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
 import type {
+  Bootstrap,
+  Branding,
   DeviceRegistration,
   DiscoverResponse,
   HeartbeatInput,
@@ -38,7 +40,16 @@ const sorted = (o: object) => Object.keys(o).sort();
 
 // Every field of each mobile type (Required<> forces optional ones to be listed too).
 const passwordPolicy: Required<PasswordPolicy> = { minLength: 8, upper: true, lower: true, digit: true, special: false };
-const discover: Required<DiscoverResponse> = { tenantName: '', orgCode: '', loginMethods: ['OTP'], passwordPolicy: {} };
+const branding: Required<Branding> = { primaryColor: '#0F5C57', secondaryColor: null, logoUrl: null, appName: null };
+const discover: Required<DiscoverResponse> = { tenantName: '', orgCode: '', loginMethods: ['OTP'], passwordPolicy: {}, branding, country: 'IN' };
+const bootstrap: Required<Bootstrap> = {
+  user: { id: '', name: '', mobile: '', employeeCode: '' },
+  tenant: { id: '', name: '', code: '', branding, configVersion: 1, subscriptionActive: true },
+  modules: [],
+  permissions: [],
+  policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
+  workflows: { visit: { states: [], transitions: [] } },
+};
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
@@ -76,6 +87,22 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(reg).filter((k) => !server.includes(k))).toEqual([]);
     // and the mobile client sends everything the server requires
     expect(requiredOf('DeviceRegisterRequest').filter((k) => !(k in reg))).toEqual([]);
+  });
+
+  it('BootstrapResponse (PHASE3: modules, tenant.branding, tenant.configVersion) fields match', () => {
+    expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
+    const b$ = schemas().BootstrapResponse!.properties!;
+    expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
+    // Decision (a) (shared contract, backend implementing): tenant.subscriptionActive. Optional on the phone (older
+    // server = active), so it is accepted whether or not this backend checkout already has it; nothing else may drift.
+    const serverTenant = Object.keys(b$.tenant!.properties!);
+    expect(sorted(bootstrap.tenant)).toEqual([...new Set([...serverTenant, 'subscriptionActive'])].sort());
+    expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
+    expect(b$.modules!.items).toMatchObject({ type: 'string' });
+  });
+
+  it('DiscoverResponse.branding has the same fields as the bootstrap branding', () => {
+    expect(sorted(branding)).toEqual(Object.keys(schemas().DiscoverResponse!.properties!.branding!.properties!).sort());
   });
 
   it('MeResponse.user / tenant fields match', () => {

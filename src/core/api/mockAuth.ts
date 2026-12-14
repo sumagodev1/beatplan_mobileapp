@@ -1,6 +1,6 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoTenantPolicy, demoUsers, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, type DemoUser } from './mockData';
+import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 
 /**
@@ -27,6 +27,29 @@ export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 export const MOCK_SCENARIO_KEY = 'mock-auth-scenario-v1';
 export const MOCK_AUTH_STATE_KEY = 'mock-auth-state-v1';
 export const MOCK_CONFIG_VERSION_KEY = 'mock-config-version-v1';
+/** Organization config version (bumped when the mock "Super Admin" changes modules / branding). */
+export const MOCK_TENANT_CONFIG_KEY = 'mock-tenant-config-version-v1';
+/** JSON array of module keys the mock organization has switched OFF (dev tools). */
+export const MOCK_DISABLED_MODULES_KEY = 'mock-disabled-modules-v1';
+/** '1' = the mock organization's subscription is not active (decision (a): modules [], push SUBSCRIPTION_EXPIRED). */
+export const MOCK_SUBSCRIPTION_INACTIVE_KEY = 'mock-subscription-inactive-v1';
+
+export async function mockSubscriptionActive(kv: KeyValue): Promise<boolean> {
+  return (await kv.getItem(MOCK_SUBSCRIPTION_INACTIVE_KEY)) !== '1';
+}
+
+/** Mock tenant config version (starts at 1). */
+export async function mockTenantConfigVersion(kv: KeyValue): Promise<number> {
+  return Number((await kv.getItem(MOCK_TENANT_CONFIG_KEY)) ?? 1) || 1;
+}
+export async function mockDisabledModules(kv: KeyValue): Promise<string[]> {
+  try {
+    const v = JSON.parse((await kv.getItem(MOCK_DISABLED_MODULES_KEY)) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
@@ -173,7 +196,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       deps.online();
       await deps.wait();
       checkOrg(orgCode);
-      return { tenantName: 'Sumago Demo FMCG', orgCode: DEMO_ORG, loginMethods: [...policy.loginMethods], passwordPolicy: policy.passwordPolicy };
+      return { tenantName: 'Sumago Demo FMCG', orgCode: DEMO_ORG, loginMethods: [...policy.loginMethods], passwordPolicy: policy.passwordPolicy, branding: { ...demoBranding }, country: DEMO_COUNTRY };
     },
     requestOtp: (orgCode, mobile) => sendOtp(orgCode, mobile, false),
     resendOtp: (orgCode, mobile) => sendOtp(orgCode, mobile, true),
@@ -277,7 +300,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         return { status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion, serverTime };
       }
       await guardSession();
-      return { status: 'ACTIVE', wipe: false, configurationVersion, serverTime };
+      return { status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv), serverTime };
     },
     async confirmProfile(input) {
       deps.online();

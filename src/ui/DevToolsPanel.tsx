@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Switch, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
-import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, type MockScenario } from '../core/api/mockAuth';
+import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, mockDisabledModules, mockSubscriptionActive, type MockScenario } from '../core/api/mockAuth';
+import { ENTITY_MODULE } from '../core/modules';
+import { useModuleName } from './moduleGate';
 import { kv } from '../core/storage';
 import { env } from '../config/env';
 import { Body, Button, Card, Row } from './components';
@@ -15,12 +17,27 @@ export function DevToolsPanel() {
   const { t } = useTranslation();
   const devOffline = useApp((s) => s.devOffline);
   const [scenario, setScenario] = useState<MockScenario | null>(null);
+  const [disabled, setDisabled] = useState<string[]>([]);
+  const [subscription, setSubscription] = useState(true);
+  const moduleName = useModuleName();
 
   useEffect(() => {
+    void mockDisabledModules(kv).then(setDisabled);
+    void mockSubscriptionActive(kv).then(setSubscription);
     kv.getItem(MOCK_SCENARIO_KEY).then((v) => setScenario((MOCK_SCENARIOS as readonly string[]).includes(v ?? '') ? (v as MockScenario) : null));
   }, []);
 
   if (env.apiMode !== 'mock') return null;
+
+  async function toggleModule(key: string, on: boolean) {
+    setDisabled((d) => (on ? d.filter((k) => k !== key) : [...d, key]));
+    await actions.setMockModuleEnabled(key, on);
+  }
+
+  async function toggleSubscription(on: boolean) {
+    setSubscription(on);
+    await actions.setMockSubscriptionActive(on);
+  }
 
   async function pick(s: MockScenario | null) {
     setScenario(s);
@@ -41,6 +58,22 @@ export function DevToolsPanel() {
         <Button testID="sim-reset" variant="ghost" title={t('profile.resetPolicy')} onPress={() => actions.setMockPolicy(null)} />
         <Button testID="sim-config-change" variant="secondary" title={t('profile.bumpConfig')} onPress={() => actions.bumpMockConfigVersion()} />
       </View>
+      <Body style={{ fontWeight: '700' }}>{t('profile.devModules')}</Body>
+      {[...new Set(Object.values(ENTITY_MODULE))].map((key) => (
+        <Row key={key}>
+          <Body style={{ flex: 1 }}>{moduleName(key)}</Body>
+          <Switch
+            testID={`toggle-module-${key}`}
+            value={!disabled.includes(key)}
+            onValueChange={(v) => toggleModule(key, v)}
+            accessibilityLabel={t('profile.devModuleToggle', { module: moduleName(key) })}
+          />
+        </Row>
+      ))}
+      <Row>
+        <Body style={{ flex: 1 }}>{t('profile.devSubscription')}</Body>
+        <Switch testID="toggle-subscription" value={subscription} onValueChange={toggleSubscription} accessibilityLabel={t('profile.devSubscription')} />
+      </Row>
       <Body style={{ fontWeight: '700' }}>{t('profile.devStates')}</Body>
       {scenario ? <Body testID="sim-scenario-active" muted>{t('profile.scenarioActive', { name: t(`profile.scenario.${scenario}`) })}</Body> : null}
       <View style={{ gap: 8 }}>

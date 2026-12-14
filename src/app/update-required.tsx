@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Linking, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
+import { unsyncedTotal } from '../core/sync/types';
 import { env } from '../config/env';
 import { Body, Button, Card, Screen, Title } from '../ui/components';
 
@@ -14,7 +15,7 @@ const FALLBACK_STORE = Platform.select({
 export default function UpdateRequired() {
   const { t } = useTranslation();
   const gate = useApp((s) => s.gate);
-  const pending = useApp((s) => s.counts.pending + s.counts.failed + s.counts.conflicts);
+  const pending = useApp((s) => unsyncedTotal(s.counts));
   const info = gate?.kind === 'FORCE_UPDATE' ? gate : null;
   const body =
     info?.reason === 'BLOCKED_BUILD'

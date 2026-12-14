@@ -8,11 +8,21 @@ import { Button, Card, Choice, Empty, ErrorView, HeaderButton, IconChip, Loading
 import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, spacing, useTheme } from '../../../ui/theme';
+import { ModuleGate } from '../../../ui/moduleGate';
 
 const ALL = '__all__';
 
 /** Customer search works fully offline against the local DB. Category filter values are tenant master data. */
-export default function Customers() {
+/** Needs the `customers` module (PHASE3_CONTRACT §4). */
+export default function CustomersRoute() {
+  return (
+    <ModuleGate module="customers">
+      <Customers />
+    </ModuleGate>
+  );
+}
+
+function Customers() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const [q, setQ] = useState('');

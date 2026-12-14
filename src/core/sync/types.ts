@@ -122,6 +122,45 @@ export type SyncReport = {
   failed: number;
   retrying: number;
   pulled: number;
+  /** Ops the server answered BLOCKED_BY_POLICY (kept on the phone, not failed). */
+  blocked: number;
+  /** Pull datasets skipped because their module is not enabled. */
+  skippedDatasets?: PullDataset[];
   error?: string;
   skipped?: 'OFFLINE' | 'ALREADY_RUNNING' | 'BLOCKED' | 'PAUSED';
 };
+
+/**
+ * Outbox counts for badges. Everything except SYNCED is unsynced work (see unsyncedTotal).
+ * `blocked` = BLOCKED_BY_POLICY ops that need the user (an issue); `held` = ops kept on the phone until the
+ * organization turns a feature / the subscription back on (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED): not an
+ * issue of the user, so never red and never in alert badges — but still unsynced work.
+ */
+export type SyncCounts = { pending: number; failed: number; conflicts: number; blocked: number; held: number };
+
+export const EMPTY_COUNTS: SyncCounts = { pending: 0, failed: 0, conflicts: 0, blocked: 0, held: 0 };
+
+/** Every op not yet on the server, held ones included (logout / previous-user / update warnings). */
+export function unsyncedTotal(c: SyncCounts): number {
+  return c.pending + c.failed + c.conflicts + (c.blocked ?? 0) + (c.held ?? 0);
+}
+
+/** Work that wants attention (alert badges, bell dot): unsynced minus what is on hold. */
+export function attentionTotal(c: SyncCounts): number {
+  return unsyncedTotal(c) - (c.held ?? 0);
+}
+
+/** Red "Issues" count: failed + policy blocks the user can act on (held ops are not issues). */
+export function issueTotal(c: SyncCounts): number {
+  return c.failed + (c.blocked ?? 0);
+}
+
+/** Server codes of a BLOCKED_BY_POLICY result that mean "kept until the organization turns it back on". */
+export const MODULE_NOT_ENABLED = 'MODULE_NOT_ENABLED';
+export const SUBSCRIPTION_EXPIRED = 'SUBSCRIPTION_EXPIRED';
+export const HELD_CODES: readonly string[] = [MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED];
+
+/** An op on hold (neutral "On hold" group in the Sync centre). */
+export function isHeldOp(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'>): boolean {
+  return op.status === 'BLOCKED_BY_POLICY' && HELD_CODES.includes(op.lastErrorCode ?? '');
+}

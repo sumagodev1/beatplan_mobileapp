@@ -327,6 +327,58 @@ export interface paths {
         patch: operations["DevicesController_confirmProfile"];
         trace?: never;
     };
+    "/api/v1/admin/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Own plan: enabled modules, limits with usage, level quotas (read-only for the Org Admin) */
+        get: operations["AdminController_entitlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Roles of the organization (key, name, login channel) for role pickers, sorted by name */
+        get: operations["AdminController_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users of the organization (paged; search by name, code, mobile) */
+        get: operations["AdminController_listUsers"];
+        put?: never;
+        /** Create a user (quota-checked: 409 USER_LIMIT_EXCEEDED over the plan user limit, 409 HIERARCHY_LIMIT_EXCEEDED deeper than the plan, 409 QUOTA_EXCEEDED over the level quota) */
+        post: operations["AdminController_createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/devices": {
         parameters: {
             query?: never;
@@ -423,6 +475,870 @@ export interface paths {
         put?: never;
         /** Revoke a session */
         post: operations["AdminController_revokeSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entitlement catalogue: modules, limits and features (keys are data) */
+        get: operations["PlatformBillingController_features"];
+        put?: never;
+        /** Add an entitlement key (module / limit / feature) */
+        post: operations["PlatformBillingController_createFeature"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/features/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit labels / description / order, or deactivate an entitlement key */
+        patch: operations["PlatformBillingController_updateFeature"];
+        trace?: never;
+    };
+    "/api/v1/platform/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plans with entitlements, prices per cycle and depth band, active subscription counts */
+        get: operations["PlatformBillingController_plans"];
+        put?: never;
+        /** Create a plan (entitlements + prices) */
+        post: operations["PlatformBillingController_createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One plan */
+        get: operations["PlatformBillingController_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a plan. A new entitlement set applies at once to every organization on the plan (entitlement history, config_version bump); new prices apply from each renewal */
+        patch: operations["PlatformBillingController_updatePlan"];
+        trace?: never;
+    };
+    "/api/v1/platform/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Add-ons (extra users / storage, optional modules) with prices per cycle */
+        get: operations["PlatformBillingController_addons"];
+        put?: never;
+        /** Create an add-on */
+        post: operations["PlatformBillingController_createAddon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/addons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit or deactivate an add-on */
+        patch: operations["PlatformBillingController_updateAddon"];
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current subscription, add-ons, reminder schedule */
+        get: operations["PlatformBillingController_subscription"];
+        put?: never;
+        /** Assign a plan to an organization without a current subscription (paid or trial) */
+        post: operations["PlatformBillingController_assign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Auto-renew and payment status of the current subscription */
+        patch: operations["PlatformBillingController_updateSubscription"];
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan-change preflight: limits usage would exceed, modules lost / gained (no change made) */
+        get: operations["PlatformBillingController_preflight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/change-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upgrade / downgrade. Default NEXT_CYCLE (C.1 #7). Downgrade below usage → 409 QUOTA_EXCEEDED with details.preflight unless force + remediationPlan. Never deletes data */
+        post: operations["PlatformBillingController_changePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/cancel-scheduled-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a plan change scheduled for the next cycle */
+        post: operations["PlatformBillingController_cancelScheduled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the next period now (trial → paid conversion, or restart after expiry) */
+        post: operations["PlatformBillingController_renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extend the current period or trial to a later end date */
+        post: operations["PlatformBillingController_extend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Subscription history (assign, plan changes, renewals, add-ons, payments, expiry) */
+        get: operations["PlatformBillingController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach an add-on (quantity adds up when already attached) */
+        post: operations["PlatformBillingController_attachAddon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/subscription/addons/{addonRowId}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove an add-on (preflight like a downgrade; force to override) */
+        post: operations["PlatformBillingController_removeAddon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Manual payment records, newest first */
+        get: operations["PlatformBillingController_payments"];
+        put?: never;
+        /** Record a manual / offline payment (append-only; Idempotency-Key honoured). amount > 0, paidOn not in the future, currency = subscription currency; PAID only once the period is fully paid */
+        post: operations["PlatformBillingController_recordPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/renewal-reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Renewal reminders: upcoming (SCHEDULED, computed) then sent / failed / skipped, newest due date first (filters: tenant, due date range) */
+        get: operations["PlatformBillingController_reminders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Nightly jobs with their last run */
+        get: operations["PlatformBillingController_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/jobs/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job run (poll a manual run until it is no longer RUNNING) */
+        get: operations["PlatformBillingController_jobRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/jobs/{key}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a job now, asynchronously (D4): asOf ≤ today in JOBS_TIMEZONE (else 400), optional tenantId scope; the run is claimed and audited first (409 CONFLICT JOB_RUNNING while one runs) and its id returned — poll GET /platform/jobs/runs/:id */
+        post: operations["PlatformBillingController_runJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform dashboard: organizations, subscriptions, renewals due, users, utilization, module adoption, force-update compliance, recent activity / security alerts (not for PLATFORM_SUPPORT). Filters: plan, status, industry, country; from / to bound activity and alerts */
+        get: operations["PlatformQuotasController_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usage and licence report per organization from the latest usage_daily row on or before asOf */
+        get: operations["PlatformQuotasController_usageReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/usage/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the usage report (same filters; row cap; audited platform.export) */
+        get: operations["PlatformQuotasController_usageExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/quota-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quota threshold alerts (all organizations or one), newest first */
+        get: operations["PlatformQuotasController_quotaAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Effective modules / limits / features with source layer, usage, overrides, level quotas */
+        get: operations["PlatformQuotasController_entitlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/entitlements/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set / remove per-organization overrides (enable or disable a module, change a limit). Below usage → 409 QUOTA_EXCEEDED with details.preflight unless force + remediationPlan */
+        put: operations["PlatformQuotasController_overrides"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/entitlements/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entitlement history: key, previous / new value, source, effective date, actor */
+        get: operations["PlatformQuotasController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Per-level user quotas with current users at each level */
+        get: operations["PlatformQuotasController_levelQuotas"];
+        /** Replace per-level quotas. Level deeper than the plan → 409 HIERARCHY_LIMIT_EXCEEDED; quota below current users → 409 QUOTA_EXCEEDED */
+        put: operations["PlatformQuotasController_updateLevelQuotas"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current usage and daily metering rows (default: last 30 days) */
+        get: operations["PlatformQuotasController_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Organizations: search, filter (status, industry, country, plan), sort, paginate */
+        get: operations["PlatformTenantsController_list"];
+        put?: never;
+        /** Onboarding wizard: creates the organization, template configuration, first Org Admin, subscription / trial, quotas and modules in one transaction; then sends the admin invitation */
+        post: operations["PlatformTenantsController_onboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the organization list with the list filters (UTF-8 BOM; > EXPORT_MAX_ROWS rows → 400 VALIDATION_FAILED TOO_MANY_ROWS); audited platform.export */
+        get: operations["PlatformTenantsController_exportCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Organization details with current subscription and allowed lifecycle transitions */
+        get: operations["PlatformTenantsController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit organization profile (code only while TRIAL and never activated); bumps config_version; audited */
+        patch: operations["PlatformTenantsController_update"];
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lifecycle transition (state machine data: GET /platform/tenant-status-transitions). Suspend / expire revoke every session; invalid → 409 INVALID_TRANSITION */
+        post: operations["PlatformTenantsController_changeStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/status-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lifecycle history (actor, reason, time), newest first */
+        get: operations["PlatformTenantsController_statusHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/admin/resend-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-send the Org Admin invitation (reason required; target must hold an admin role; default: the first admin) */
+        post: operations["PlatformTenantsController_resendInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users of the organization (mobile / e-mail always masked), paged */
+        get: operations["PlatformTenantsController_tenantUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Devices of the organization (platform, build, status, last seen), paged */
+        get: operations["PlatformTenantsController_tenantDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's own audit trail (action prefix filter), newest first */
+        get: operations["PlatformTenantsController_tenantAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/hierarchy-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users per hierarchy tree and level (interim level source until Phase 5) */
+        get: operations["PlatformTenantsController_hierarchySummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenant-status-transitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The lifecycle state machine (allowed transitions are data) */
+        get: operations["PlatformTenantsController_transitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tenant templates (configuration bundles applied at onboarding) */
+        get: operations["PlatformTenantsController_listTemplates"];
+        put?: never;
+        /** Create a template; audited */
+        post: operations["PlatformTenantsController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/templates/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One template with its bundle */
+        get: operations["PlatformTenantsController_getTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit / deactivate a template (bundle change = new template version); audited */
+        patch: operations["PlatformTenantsController_updateTemplate"];
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Branding with WCAG contrast warnings */
+        get: operations["PlatformSettingsController_branding"];
+        /** Change colours / logo URL / app name (partial; null clears). Warnings are advisory. Bumps config_version */
+        put: operations["PlatformSettingsController_updateBranding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Custom domains with verification state and the DNS TXT record to publish */
+        get: operations["PlatformSettingsController_domains"];
+        put?: never;
+        /** Register a custom domain (needs the custom_domain feature → else 403 FEATURE_NOT_INCLUDED); PENDING */
+        post: operations["PlatformSettingsController_addDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/domains/{domainId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the DNS TXT proof (mock adapter until DNS access exists) → VERIFIED / FAILED */
+        post: operations["PlatformSettingsController_verifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/domains/{domainId}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a custom domain (e-mail discovery stops resolving it) */
+        post: operations["PlatformSettingsController_removeDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/config-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Configuration versions (snapshots), newest first */
+        get: operations["PlatformSettingsController_snapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/config-versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One configuration version with its captured data */
+        get: operations["PlatformSettingsController_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/config-versions/{version}/rollback-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a rollback to this version would change ({area,key,from,to}) and whether it touches security settings (auth / device policy, role permissions / channel); changes nothing */
+        get: operations["PlatformSettingsController_rollbackPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/config-versions/{version}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore the configuration of a version in one transaction; recorded as a new version; business data untouched. Security-relevant changes need confirmSecurityChanges: true (else 409 SECURITY_CHANGES_REQUIRE_CONFIRMATION) */
+        post: operations["PlatformSettingsController_rollback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -651,7 +1567,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/platform/tenants/{id}/status": {
+    "/api/v1/platform/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform role catalogue (data) */
+        get: operations["PlatformConsoleController_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform users: search (e-mail / name), role and status filters, paged */
+        get: operations["PlatformConsoleController_listUsers"];
+        put?: never;
+        /** Create a platform user and e-mail a set-password invitation; 409 DUPLICATE on e-mail */
+        post: operations["PlatformConsoleController_createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -660,8 +1611,43 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Change organization status (minimal; Phase 3 adds the lifecycle state machine). Suspend/expire revokes all sessions */
-        post: operations["PlatformAdminController_changeTenantStatus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change roles / status. Self-disable or dropping your own SUPER_ADMIN, and disabling / demoting the last active SUPER_ADMIN → 409 INVALID_TRANSITION (details.reason SELF | LAST_SUPER_ADMIN). Disabling revokes sessions */
+        patch: operations["PlatformConsoleController_updateUser"];
+        trace?: never;
+    };
+    "/api/v1/platform/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform system settings (billing.policy, platform.security, quota.alerts) + version */
+        get: operations["PlatformConsoleController_systemSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change one setting key (validated per key); `version` must be the current one (else 409 CONFLICT VERSION_CONFLICT); audited, history kept */
+        patch: operations["PlatformConsoleController_updateSystemSetting"];
+        trace?: never;
+    };
+    "/api/v1/platform/settings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settings change history (before / after / reason / actor), newest first */
+        get: operations["PlatformConsoleController_settingsHistory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -694,7 +1680,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Push offline outbox operations (max 100). One result per operation, same order. Idempotent by operationId. */
+        /** Push offline outbox operations (max 100). One result per operation, same order. Idempotent by operationId. Already processed operations → DUPLICATE_ALREADY_PROCESSED (checked first). Inactive subscription → BLOCKED_BY_POLICY / SUBSCRIPTION_EXPIRED; module not enabled → BLOCKED_BY_POLICY / MODULE_NOT_ENABLED (not recorded: kept in the outbox, never lost). */
         post: operations["SyncController_push"];
         delete?: never;
         options?: never;
@@ -709,10 +1695,215 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Delta pull for one dataset with an opaque cursor */
+        /** Delta pull for one dataset with an opaque cursor. A dataset of a module the organization does not have → 403 MODULE_NOT_ENABLED; inactive subscription → 403 SUBSCRIPTION_EXPIRED (every dataset, masters and terminology included) */
         get: operations["SyncController_pull"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/support-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Support access grants of an organization (active and past) */
+        get: operations["PlatformSupportController_grants"];
+        put?: never;
+        /** Grant time-boxed (15–480 min) READ-ONLY support access to a Super Admin / support user; reason required; the organization contact is notified; audited */
+        post: operations["PlatformSupportController_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/support-access/{grantId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a support access grant; audited */
+        post: operations["PlatformSupportController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/support/tenants/{id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only support overview; 403 FORBIDDEN (details.reason SUPPORT_ACCESS_REQUIRED) without a grant */
+        get: operations["PlatformSupportController_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/support/tenants/{id}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only user list (masked mobile numbers) under a support grant */
+        get: operations["PlatformSupportController_supportUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/support/tenants/{id}/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only organization audit log under a support grant */
+        get: operations["PlatformSupportController_supportAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/audit/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the platform audit log with the list filters (UTF-8 BOM; > EXPORT_MAX_ROWS rows → 400 VALIDATION_FAILED TOO_MANY_ROWS); audited platform.export */
+        get: operations["PlatformSupportController_auditExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform audit log (filters: action prefix, entity, entityId, tenantId, actor, date range) */
+        get: operations["PlatformSupportController_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/security-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform security events (failed logins, lockouts, token reuse …), filtered and paged */
+        get: operations["PlatformSupportController_securityEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/app-versions/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Release / update-policy change history (audit rows of app versions) */
+        get: operations["PlatformSupportController_versionHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/maintenance/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maintenance enable / disable history (audit rows of maintenance windows) */
+        get: operations["PlatformSupportController_maintenanceHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/support-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Support access grants of the organization (active and past) */
+        get: operations["AdminSupportController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/support-access/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Sumago support access immediately; audited */
+        post: operations["AdminSupportController_revoke"];
         delete?: never;
         options?: never;
         head?: never;
@@ -747,6 +1938,13 @@ export interface components {
             orgCode: string;
             loginMethods: ("OTP" | "PASSWORD")[];
             passwordPolicy: components["schemas"]["PasswordPolicyInfo"];
+            branding: {
+                primaryColor: string;
+                secondaryColor: string | null;
+                logoUrl: string | null;
+                appName: string | null;
+            };
+            country: string;
         };
         OtpRequest: {
             orgCode: string;
@@ -980,29 +2178,6 @@ export interface components {
                 requestId: string;
             };
         };
-        AppConfigResponse: {
-            /** @enum {string} */
-            platform: "android" | "ios";
-            latestBuild: number;
-            minimumSupportedBuild: number;
-            blockedBuilds: number[];
-            latestVersionName: string;
-            storeUrl: string;
-            maintenanceMode: boolean;
-            message?: components["schemas"]["LanguageLabels"];
-            configurationVersion: number;
-        };
-        ForceUpdateDetails: {
-            /** @enum {string} */
-            platform: "android" | "ios";
-            currentBuild: number;
-            minimumSupportedBuild: number;
-            latestBuild: number;
-            latestVersionName: string;
-            storeUrl: string;
-            /** @enum {string} */
-            reason: "BELOW_MINIMUM" | "BLOCKED_BUILD";
-        };
         WorkflowState: {
             code: string;
             /** @enum {string} */
@@ -1037,13 +2212,1250 @@ export interface components {
                 code: string;
                 branding: {
                     primaryColor: string;
+                    secondaryColor: string | null;
+                    logoUrl: string | null;
+                    appName: string | null;
                 };
+                configVersion: number;
+                subscriptionActive: boolean;
             };
+            modules: string[];
             permissions: string[];
             policies: components["schemas"]["TenantPolicies"];
             workflows: {
                 visit: components["schemas"]["WorkflowDefinition"];
             };
+        };
+        BrandingInput: {
+            primaryColor: string;
+            secondaryColor?: string | null;
+            /** Format: uri */
+            logoUrl?: string | null;
+            appName?: string | null;
+        };
+        Branding: {
+            primaryColor: string;
+            secondaryColor: string | null;
+            logoUrl: string | null;
+            appName: string | null;
+        };
+        TemplatePolicies: {
+            allowOfflineAttendance: boolean;
+            visitRadiusMeters: number;
+        } & {
+            [key: string]: unknown;
+        };
+        TemplateBundle: {
+            policies: components["schemas"]["TemplatePolicies"];
+            branding?: {
+                primaryColor?: string;
+                secondaryColor?: string | null;
+                /** Format: uri */
+                logoUrl?: string | null;
+                appName?: string | null;
+            };
+            /** @default [] */
+            terminology: {
+                key: string;
+                labels: components["schemas"]["LanguageLabels"];
+            }[];
+            /** @default [] */
+            masters: {
+                key: string;
+                labels: components["schemas"]["LanguageLabels"];
+                values: {
+                    code: string;
+                    /** @default 0 */
+                    sortOrder: number;
+                    labels: components["schemas"]["LanguageLabels"];
+                }[];
+            }[];
+            /** @default [] */
+            workflows: {
+                key: string;
+                definition: components["schemas"]["WorkflowDefinition"];
+            }[];
+            roles: {
+                key: string;
+                name: string;
+                /** @enum {string} */
+                channel: "WEB" | "MOBILE" | "BOTH";
+                permissionKeys: string[];
+            }[];
+            adminRoleKey: string;
+            /** @default [] */
+            hierarchyLevels: {
+                treeKey: string;
+                levelOrder: number;
+                name: string;
+            }[];
+        };
+        TemplateRow: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            name: string;
+            description: string | null;
+            industry: string | null;
+            isActive: boolean;
+            version: number;
+            summary: {
+                terminology: number;
+                masters: number;
+                workflows: number;
+                roles: number;
+            };
+            bundle?: components["schemas"]["TemplateBundle"];
+            createdAt: string;
+            updatedAt: string;
+        };
+        TemplateList: components["schemas"]["TemplateRow"][];
+        TemplateCreateRequest: {
+            key: string;
+            name: string;
+            description?: string;
+            industry?: string;
+            bundle: components["schemas"]["TemplateBundle"];
+            reason: string;
+        };
+        TemplateUpdateRequest: {
+            name?: string;
+            description?: string | null;
+            industry?: string | null;
+            isActive?: boolean;
+            bundle?: components["schemas"]["TemplateBundle"];
+            reason: string;
+        };
+        LevelQuotaInput: {
+            /** @enum {string} */
+            treeKey: "ORG_REPORTING" | "TERRITORY";
+            levelOrder: number;
+            levelName?: string | null;
+            maxUsersInLevel?: number | null;
+            maxUsersPerNode?: number | null;
+            maxChildNodes?: number | null;
+        };
+        OnboardTenantRequest: {
+            company: {
+                code: string;
+                name: string;
+                legalName?: string;
+                industry?: string;
+                contactName: string;
+                contactEmail: string;
+                contactPhone?: string;
+                address?: string;
+                country?: string;
+                /** @default Asia/Kolkata */
+                timezone: string;
+            };
+            subscription: {
+                planKey: string;
+                /** @enum {string} */
+                billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+                startDate?: string;
+                /** @default false */
+                trial: boolean;
+                trialDays?: number;
+                quotas?: {
+                    maxUsers?: number | null;
+                    maxHierarchyLevels?: number;
+                    storageGb?: number | null;
+                };
+                levelQuotas?: components["schemas"]["LevelQuotaInput"][];
+            };
+            modules?: string[];
+            /** @default STANDARD */
+            templateKey: string;
+            branding?: components["schemas"]["BrandingInput"];
+            admin: {
+                name: string;
+                email: string;
+                mobile: string;
+                employeeCode?: string;
+            };
+            reason?: string;
+        };
+        SubscriptionSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            planId: string;
+            planKey: string;
+            planName: string;
+            /** @enum {string} */
+            status: "TRIAL" | "ACTIVE" | "EXPIRED" | "CANCELLED";
+            /** @enum {string} */
+            billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+            startDate: string;
+            endDate: string;
+            trialEndsOn: string | null;
+            priceAmount: string | null;
+            currency: string;
+            levelsBand: number;
+            /** @enum {string} */
+            paymentStatus: "NOT_REQUIRED" | "PENDING" | "PAID" | "OVERDUE" | "WAIVED";
+            autoRenew: boolean;
+            scheduledChange: {
+                /** Format: uuid */
+                planId: string;
+                planKey: string;
+                /** @enum {string} */
+                billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+                effectiveDate: string;
+            } | null;
+            daysToExpiry: number;
+            version: number;
+        };
+        TransitionOption: {
+            /** @enum {string} */
+            toStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            action: string;
+            revokesSessions: boolean;
+            requiresReason: boolean;
+            requiresActiveSubscription: boolean;
+            labels: components["schemas"]["LanguageLabels"];
+        };
+        TenantDetail: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            name: string;
+            legalName: string | null;
+            industry: string | null;
+            country: string;
+            timezone: string;
+            /** @enum {string} */
+            status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            configVersion: number;
+            entitlementVersion: number;
+            maxHierarchyLevels: number;
+            contactName: string | null;
+            contactEmail: string | null;
+            contactPhone: string | null;
+            address: string | null;
+            templateKey: string | null;
+            branding: components["schemas"]["Branding"];
+            codeEditable: boolean;
+            activatedAt: string | null;
+            createdAt: string;
+            updatedAt: string;
+            subscription: components["schemas"]["SubscriptionSummary"] | null;
+            allowedTransitions: components["schemas"]["TransitionOption"][];
+        };
+        OnboardTenantResponse: {
+            tenant: components["schemas"]["TenantDetail"];
+            admin: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                email: string;
+                mobile: string;
+                employeeCode: string;
+                roleKey: string;
+            };
+            invitation: {
+                /** @enum {string} */
+                status: "SENT" | "FAILED";
+                /** @enum {string} */
+                channel: "EMAIL";
+            };
+        };
+        TenantListRow: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            name: string;
+            legalName: string | null;
+            industry: string | null;
+            country: string;
+            /** @enum {string} */
+            status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            configVersion: number;
+            maxHierarchyLevels: number;
+            activatedAt: string | null;
+            createdAt: string;
+            subscription: {
+                planKey: string;
+                planName: string;
+                status: string;
+                /** @enum {string} */
+                billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+                endDate: string;
+                paymentStatus: string;
+            } | null;
+        };
+        TenantList: components["schemas"]["TenantListRow"][];
+        TenantUpdateRequest: {
+            code?: string;
+            name?: string;
+            legalName?: string | null;
+            industry?: string | null;
+            contactName?: string | null;
+            contactEmail?: string | null;
+            contactPhone?: string | null;
+            address?: string | null;
+            country?: string;
+            timezone?: string;
+            reason: string;
+        };
+        StatusHistoryRow: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string|null} */
+            fromStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED" | null;
+            /** @enum {string} */
+            toStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            action: string;
+            reason: string | null;
+            /** @enum {string} */
+            actorType: "PLATFORM_USER" | "SYSTEM";
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            createdAt: string;
+        };
+        StatusHistoryList: components["schemas"]["StatusHistoryRow"][];
+        TransitionRow: {
+            /** @enum {string} */
+            fromStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            /** @enum {string} */
+            toStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            action: string;
+            revokesSessions: boolean;
+            requiresReason: boolean;
+            requiresActiveSubscription: boolean;
+            labels: components["schemas"]["LanguageLabels"];
+        };
+        TransitionList: components["schemas"]["TransitionRow"][];
+        ResendInviteResponse: {
+            /** @enum {string} */
+            status: "SENT" | "FAILED";
+            /** Format: uuid */
+            userId: string;
+        };
+        ResendInviteRequest: {
+            /** Format: uuid */
+            userId?: string;
+            reason: string;
+        };
+        FeatureRow: {
+            key: string;
+            /** @enum {string} */
+            kind: "MODULE" | "LIMIT" | "FEATURE";
+            category: string;
+            labels: components["schemas"]["LanguageLabels"];
+            description: string | null;
+            unit: string | null;
+            sortOrder: number;
+            isActive: boolean;
+        };
+        FeatureList: components["schemas"]["FeatureRow"][];
+        FeatureCreateRequest: {
+            key: string;
+            /** @enum {string} */
+            kind: "MODULE" | "LIMIT" | "FEATURE";
+            category: string;
+            labels: components["schemas"]["LanguageLabels"];
+            description?: string;
+            unit?: string;
+            /** @default 0 */
+            sortOrder: number;
+            reason: string;
+        };
+        FeatureUpdateRequest: {
+            category?: string;
+            labels?: components["schemas"]["LanguageLabels"];
+            description?: string | null;
+            unit?: string | null;
+            sortOrder?: number;
+            isActive?: boolean;
+            reason: string;
+        };
+        PlanEntitlementInput: {
+            featureKey: string;
+            /** @default true */
+            enabled: boolean;
+            limitValue?: number | null;
+        };
+        PlanPriceInput: {
+            /** @enum {string} */
+            billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+            /** @default 1 */
+            minLevels: number;
+            maxLevels?: number | null;
+            currency?: string;
+            amount: string | number;
+            /** @default true */
+            isActive: boolean;
+        };
+        PlanCreateRequest: {
+            key: string;
+            name: string;
+            description?: string;
+            tierOrder: number;
+            trialDays?: number;
+            entitlements: components["schemas"]["PlanEntitlementInput"][];
+            prices: components["schemas"]["PlanPriceInput"][];
+            reason: string;
+        };
+        PlanUpdateRequest: {
+            name?: string;
+            description?: string | null;
+            tierOrder?: number;
+            trialDays?: number;
+            isActive?: boolean;
+            entitlements?: components["schemas"]["PlanEntitlementInput"][];
+            prices?: components["schemas"]["PlanPriceInput"][];
+            /** @default false */
+            force: boolean;
+            remediationPlan?: string;
+            reason: string;
+        };
+        PlanRow: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            name: string;
+            description: string | null;
+            tierOrder: number;
+            trialDays: number;
+            isActive: boolean;
+            version: number;
+            entitlements: {
+                featureKey: string;
+                kind: string;
+                enabled: boolean;
+                limitValue: number | null;
+            }[];
+            prices: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+                minLevels: number;
+                maxLevels: number | null;
+                currency: string;
+                amount: string;
+                isActive: boolean;
+            }[];
+            activeSubscriptions: number;
+            createdAt: string;
+            updatedAt: string;
+        };
+        PlanList: components["schemas"]["PlanRow"][];
+        AddonRow: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            name: string;
+            description: string | null;
+            featureKey: string;
+            /** @enum {string} */
+            kind: "MODULE" | "LIMIT" | "FEATURE";
+            limitIncrement: number | null;
+            prices: {
+                [key: string]: string;
+            };
+            currency: string;
+            isActive: boolean;
+        };
+        AddonList: components["schemas"]["AddonRow"][];
+        AddonCreateRequest: {
+            key: string;
+            name: string;
+            description?: string;
+            featureKey: string;
+            limitIncrement?: number;
+            prices: {
+                MONTHLY?: string | number;
+                QUARTERLY?: string | number;
+                ANNUAL?: string | number;
+            };
+            currency?: string;
+            reason: string;
+        };
+        AddonUpdateRequest: {
+            name?: string;
+            description?: string | null;
+            limitIncrement?: number;
+            prices?: {
+                MONTHLY?: string | number;
+                QUARTERLY?: string | number;
+                ANNUAL?: string | number;
+            };
+            isActive?: boolean;
+            reason: string;
+        };
+        TenantAddonRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            addonId: string;
+            addonKey: string;
+            name: string;
+            featureKey: string;
+            quantity: number;
+            /** @enum {string} */
+            status: "ACTIVE" | "REMOVED";
+            startDate: string;
+            endDate: string | null;
+        };
+        TenantSubscriptionView: {
+            current: components["schemas"]["SubscriptionSummary"] | null;
+            addons: components["schemas"]["TenantAddonRow"][];
+            reminderDays: number[];
+            nextReminderOn: string | null;
+        };
+        SubscriptionAssignRequest: {
+            planKey: string;
+            /** @enum {string} */
+            billingCycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+            startDate?: string;
+            /** @default false */
+            trial: boolean;
+            trialDays?: number;
+            reason: string;
+        };
+        PlanChangeRequest: {
+            planKey: string;
+            /** @enum {string} */
+            billingCycle?: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+            /**
+             * @default NEXT_CYCLE
+             * @enum {string}
+             */
+            effective: "NEXT_CYCLE" | "IMMEDIATE";
+            /** @default false */
+            force: boolean;
+            remediationPlan?: string;
+            reason: string;
+        };
+        PreflightViolation: {
+            featureKey: string;
+            /** @enum {string} */
+            kind: "MODULE" | "LIMIT" | "FEATURE";
+            used: number;
+            currentLimit: number | null;
+            newLimit: number | null;
+            affected: string;
+        };
+        PlanPreflight: {
+            fromPlanKey: string | null;
+            toPlanKey: string;
+            /** @enum {string} */
+            direction: "UPGRADE" | "DOWNGRADE" | "SAME_TIER";
+            ok: boolean;
+            violations: components["schemas"]["PreflightViolation"][];
+            modulesLost: string[];
+            modulesGained: string[];
+            /** @enum {boolean} */
+            dataDeleted: false;
+        };
+        PlanChangeResponse: {
+            preflight: components["schemas"]["PlanPreflight"];
+            subscription: components["schemas"]["SubscriptionSummary"];
+            /** @enum {string} */
+            applied: "SCHEDULED" | "IMMEDIATE";
+        };
+        SubscriptionRenewRequest: {
+            /** @enum {string} */
+            billingCycle?: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+            reason: string;
+        };
+        SubscriptionExtendRequest: {
+            endDate: string;
+            reason: string;
+        };
+        SubscriptionUpdateRequest: {
+            autoRenew?: boolean;
+            /** @enum {string} */
+            paymentStatus?: "PENDING" | "PAID" | "OVERDUE" | "WAIVED";
+            reason: string;
+        };
+        ReasonRequest: {
+            reason: string;
+        };
+        AddonAttachRequest: {
+            addonKey: string;
+            /** @default 1 */
+            quantity: number;
+            reason: string;
+        };
+        SubscriptionHistoryRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            subscriptionId: string;
+            action: string;
+            before: unknown;
+            after: unknown;
+            reason: string | null;
+            effectiveDate: string;
+            actorType: string;
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            createdAt: string;
+        };
+        SubscriptionHistoryList: components["schemas"]["SubscriptionHistoryRow"][];
+        PaymentRecordRequest: {
+            amount: string | number;
+            currency?: string;
+            paidOn: string;
+            /** @enum {string} */
+            method: "BANK_TRANSFER" | "CHEQUE" | "UPI" | "CASH" | "CARD" | "OTHER";
+            reference?: string;
+            notes?: string;
+            periodStart?: string;
+            periodEnd?: string;
+            /** @default true */
+            markPaid: boolean;
+            reason: string;
+        };
+        PaymentRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            subscriptionId: string;
+            amount: string;
+            currency: string;
+            paidOn: string;
+            method: string;
+            reference: string | null;
+            notes: string | null;
+            periodStart: string | null;
+            periodEnd: string | null;
+            gateway: string;
+            /** Format: uuid */
+            recordedBy: string | null;
+            createdAt: string;
+        };
+        PaymentList: components["schemas"]["PaymentRow"][];
+        PaymentRecordResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            subscriptionId: string;
+            amount: string;
+            currency: string;
+            paidOn: string;
+            method: string;
+            reference: string | null;
+            notes: string | null;
+            periodStart: string | null;
+            periodEnd: string | null;
+            gateway: string;
+            /** Format: uuid */
+            recordedBy: string | null;
+            createdAt: string;
+            paidForPeriod: string;
+            priceAmount: string | null;
+            /** @enum {string} */
+            paymentStatus: "NOT_REQUIRED" | "PENDING" | "PAID" | "OVERDUE" | "WAIVED";
+        };
+        ReminderRow: {
+            /** Format: uuid */
+            id: string | null;
+            /** Format: uuid */
+            tenantId: string;
+            tenantCode: string;
+            tenantName: string;
+            /** Format: uuid */
+            subscriptionId: string;
+            periodEnd: string;
+            daysBefore: number;
+            dueOn: string;
+            /** @enum {string} */
+            status: "SCHEDULED" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
+            sentAt: string | null;
+        };
+        ReminderList: components["schemas"]["ReminderRow"][];
+        JobRunRow: {
+            /** Format: uuid */
+            id: string;
+            jobKey: string;
+            runFor: string;
+            /** @enum {string} */
+            trigger: "SCHEDULE" | "MANUAL";
+            /** @enum {string} */
+            status: "RUNNING" | "SUCCEEDED" | "FAILED";
+            summary: unknown;
+            error: string | null;
+            attempt: number;
+            /** Format: uuid */
+            tenantId: string | null;
+            startedAt: string;
+            finishedAt: string | null;
+            heartbeatAt: string | null;
+            nextRetryAt: string | null;
+        };
+        JobRow: {
+            key: string;
+            description: string;
+            schedule: string;
+            lastRun: components["schemas"]["JobRunRow"] | null;
+        };
+        JobList: components["schemas"]["JobRow"][];
+        JobRunRequest: {
+            asOf?: string;
+            /** Format: uuid */
+            tenantId?: string;
+            reason: string;
+        };
+        JobRunResponse: components["schemas"]["JobRunRow"];
+        BillingPolicy: {
+            /**
+             * @default [
+             *       30,
+             *       15,
+             *       7,
+             *       1
+             *     ]
+             */
+            renewalReminderDays: number[];
+            /** @default 0 */
+            graceDays: number;
+        };
+        EntitlementItem: {
+            key: string;
+            /** @enum {string} */
+            kind: "MODULE" | "LIMIT" | "FEATURE";
+            labels: components["schemas"]["LanguageLabels"];
+            enabled: boolean;
+            limit: number | null;
+            used: number | null;
+            /** @enum {string} */
+            source: "PLAN" | "ADDON" | "OVERRIDE" | "NONE";
+        };
+        OverrideRow: {
+            featureKey: string;
+            enabled: boolean | null;
+            limitValue: number | null;
+            unlimited: boolean;
+            reason?: string | null;
+            updatedAt: string;
+        };
+        LevelQuotaRow: {
+            treeKey: string;
+            levelOrder: number;
+            levelName: string | null;
+            maxUsersInLevel: number | null;
+            maxUsersPerNode: number | null;
+            maxChildNodes: number | null;
+            usersAtLevel: number;
+        };
+        UsageNow: {
+            activeUsers: number;
+            totalUsers: number;
+            hierarchyDepthUsed: number;
+            maxDevicesOfOneUser: number;
+            storageGb: number;
+        };
+        EntitlementAlert: {
+            metric: string;
+            thresholdPct: number;
+            usage: number;
+            limit: number;
+            createdAt: string;
+        };
+        TenantEntitlements: {
+            /** Format: uuid */
+            tenantId: string;
+            planKey: string | null;
+            subscriptionStatus: string | null;
+            subscriptionActive: boolean;
+            entitlementVersion: number;
+            modules: string[];
+            items: components["schemas"]["EntitlementItem"][];
+            overrides: components["schemas"]["OverrideRow"][];
+            levelQuotas: components["schemas"]["LevelQuotaRow"][];
+            usage: components["schemas"]["UsageNow"];
+            alerts: components["schemas"]["EntitlementAlert"][];
+        };
+        OverrideInput: {
+            featureKey: string;
+            enabled?: boolean | null;
+            limitValue?: number | null;
+            unlimited?: boolean;
+            remove?: boolean;
+        };
+        OverridesUpdateRequest: {
+            overrides: components["schemas"]["OverrideInput"][];
+            /** @default false */
+            force: boolean;
+            remediationPlan?: string;
+            reason: string;
+        };
+        OverridesUpdateResponse: {
+            preflight: {
+                ok: boolean;
+                violations: components["schemas"]["PreflightViolation"][];
+                modulesLost: string[];
+                modulesGained: string[];
+                /** @enum {boolean} */
+                dataDeleted: false;
+            };
+            changedKeys: string[];
+            entitlements: components["schemas"]["TenantEntitlements"];
+        };
+        LevelQuotasUpdateRequest: {
+            quotas: components["schemas"]["LevelQuotaInput"][];
+            reason: string;
+        };
+        LevelQuotaList: components["schemas"]["LevelQuotaRow"][];
+        EntitlementHistoryRow: {
+            /** Format: uuid */
+            id: string;
+            featureKey: string;
+            previous: unknown;
+            next: unknown;
+            source: string;
+            reason: string | null;
+            effectiveDate: string;
+            actorType: string;
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            createdAt: string;
+        };
+        EntitlementHistoryList: components["schemas"]["EntitlementHistoryRow"][];
+        UsageDailyRow: {
+            date: string;
+            activeUsersPeriod: number;
+            activeUsersDay: number;
+            totalUsers: number;
+            enabledUsers: number;
+            activeSessions: number;
+            activeDevices: number;
+            hierarchyDepth: number;
+            storageMb: number;
+            apiCalls: number;
+            syncOperations: number;
+            deviceBuilds: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            modules: string[];
+            periodStart: string;
+            computedAt: string;
+        };
+        TenantUsage: {
+            current: components["schemas"]["UsageNow"];
+            days: components["schemas"]["UsageDailyRow"][];
+        };
+        PlatformDashboard: {
+            tenantsByStatus: {
+                [key: string]: number;
+            };
+            subscriptionsByPlan: {
+                planKey: string;
+                status: string;
+                count: number;
+            }[];
+            expiringIn30Days: {
+                /** Format: uuid */
+                tenantId: string;
+                code: string;
+                name: string;
+                planKey: string;
+                status: string;
+                endDate: string;
+                autoRenew: boolean;
+                paymentStatus: string;
+            }[];
+            paymentsOverdue: number;
+            usage: {
+                date: string | null;
+                billableActiveUsers: number;
+                activeUsersDay: number;
+                activeDevices: number;
+                deviceBuilds: {
+                    [key: string]: {
+                        [key: string]: number;
+                    };
+                };
+            };
+            openMaintenanceWindows: number;
+            generatedAt: string;
+            users: {
+                total: number;
+                active: number;
+            };
+            activeSessions: number;
+            utilization: {
+                usersPct: number | null;
+                hierarchyPct: number | null;
+                storagePct: number | null;
+            };
+            moduleAdoption: {
+                moduleKey: string;
+                organizations: number;
+            }[];
+            recentActivity: {
+                /** Format: uuid */
+                id: string;
+                action: string;
+                entity: string;
+                entityId: string | null;
+                /** Format: uuid */
+                tenantId: string | null;
+                /** Format: uuid */
+                actorPlatformUserId: string | null;
+                actorName: string | null;
+                reason: string | null;
+                createdAt: string;
+            }[];
+            securityAlerts: {
+                /** Format: uuid */
+                id: string;
+                type: string;
+                /** Format: uuid */
+                platformUserId: string | null;
+                platformUserName: string | null;
+                ip: string | null;
+                createdAt: string;
+            }[];
+            forceUpdateCompliance: {
+                devices: number;
+                onSupportedBuild: number;
+                pct: number | null;
+            };
+        };
+        AdminUserCreateRequest: {
+            employeeCode: string;
+            name: string;
+            mobile: string;
+            email?: string;
+            roleKeys: string[];
+            level?: {
+                /** @enum {string} */
+                treeKey: "ORG_REPORTING" | "TERRITORY";
+                levelOrder: number;
+            };
+        };
+        AdminUserRow: {
+            /** Format: uuid */
+            id: string;
+            employeeCode: string;
+            name: string;
+            mobile: string;
+            email: string | null;
+            status: string;
+            roleKeys: string[];
+            level: {
+                treeKey: string;
+                levelOrder: number;
+            } | null;
+            lastLoginAt: string | null;
+            createdAt: string;
+        };
+        AdminUserList: components["schemas"]["AdminUserRow"][];
+        PlatformRoleRow: {
+            key: string;
+            name: string;
+            description: string;
+        };
+        PlatformRoleList: components["schemas"]["PlatformRoleRow"][];
+        PlatformUserRow: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            name: string;
+            roles: string[];
+            /** @enum {string} */
+            status: "ACTIVE" | "DISABLED";
+            lastLoginAt: string | null;
+            createdAt: string;
+        };
+        PlatformUserList: components["schemas"]["PlatformUserRow"][];
+        PlatformUserCreateRequest: {
+            email: string;
+            name: string;
+            roles: string[];
+            reason: string;
+        };
+        PlatformUserCreateResponse: {
+            user: components["schemas"]["PlatformUserRow"];
+            invitation: {
+                /** @enum {string} */
+                status: "SENT" | "FAILED";
+                /** @enum {string} */
+                channel: "EMAIL";
+                expiresAt: string;
+            };
+        };
+        PlatformUserUpdateRequest: {
+            roles?: string[];
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
+            reason: string;
+        };
+        UsageReportRow: {
+            /** Format: uuid */
+            tenantId: string;
+            orgCode: string;
+            name: string;
+            /** @enum {string} */
+            status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            planKey: string | null;
+            planName: string | null;
+            activeUsers: number;
+            totalUsers: number;
+            maxUsers: number | null;
+            utilizationPct: number | null;
+            devices: number;
+            hierarchyDepthUsed: number;
+            maxHierarchyLevels: number;
+            modulesEnabled: number;
+            storageGb: number;
+            measuredOn: string | null;
+        };
+        UsageReport: {
+            totals: {
+                organizations: number;
+                activeUsers: number;
+                totalUsers: number;
+                licensedUsers: number | null;
+                devices: number;
+                storageGb: number;
+            };
+            rows: components["schemas"]["UsageReportRow"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            hasMore: boolean;
+            asOf: string;
+        };
+        BillingPolicySetting: {
+            reminderDays: number[];
+            graceDays: number;
+            trialDays: number;
+        };
+        PlatformSecuritySetting: {
+            passwordMinLength: number;
+            lockoutThreshold: number;
+            lockoutMinutes: number;
+            sessionIdleMinutes: number;
+        };
+        QuotaAlertsSetting: {
+            thresholdsPct: number[];
+        };
+        SystemSettings: {
+            version: number;
+            settings: {
+                "billing.policy": components["schemas"]["BillingPolicySetting"];
+                "platform.security": components["schemas"]["PlatformSecuritySetting"];
+                "quota.alerts": components["schemas"]["QuotaAlertsSetting"];
+            };
+            updatedAt: string | null;
+            updatedBy: {
+                /** Format: uuid */
+                id: string;
+                name: string | null;
+            } | null;
+        };
+        SystemSettingUpdateRequest: {
+            /** @enum {string} */
+            key: "billing.policy" | "platform.security" | "quota.alerts";
+            value: unknown;
+            reason: string;
+            version: number;
+        };
+        SystemSettingHistoryRow: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            version: number | null;
+            before: unknown;
+            after: unknown;
+            reason: string | null;
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            actorName: string | null;
+            createdAt: string;
+        };
+        SystemSettingHistoryList: components["schemas"]["SystemSettingHistoryRow"][];
+        TenantUserViewRow: {
+            /** Format: uuid */
+            id: string;
+            employeeCode: string;
+            name: string;
+            roles: string[];
+            status: string;
+            mobileMasked: string;
+            emailMasked: string | null;
+            lastLoginAt: string | null;
+        };
+        TenantUserViewList: components["schemas"]["TenantUserViewRow"][];
+        TenantDeviceViewRow: {
+            /** Format: uuid */
+            id: string;
+            userName: string | null;
+            platform: string;
+            appBuild: number | null;
+            status: string;
+            lastSeenAt: string | null;
+        };
+        TenantDeviceViewList: components["schemas"]["TenantDeviceViewRow"][];
+        TenantAuditViewRow: {
+            /** Format: uuid */
+            id: string;
+            action: string;
+            entity: string;
+            entityId: string | null;
+            /** Format: uuid */
+            actorUserId: string | null;
+            actorName: string | null;
+            channel: string | null;
+            reason: string | null;
+            createdAt: string;
+        };
+        TenantAuditViewList: components["schemas"]["TenantAuditViewRow"][];
+        HierarchySummaryRow: {
+            treeKey: string;
+            levelOrder: number;
+            levelName: string | null;
+            users: number;
+        };
+        HierarchySummary: components["schemas"]["HierarchySummaryRow"][];
+        QuotaAlertRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenantId: string;
+            orgCode: string;
+            name: string;
+            metric: string;
+            thresholdPct: number;
+            usage: number;
+            limit: number;
+            periodKey: string;
+            resolvedAt: string | null;
+            createdAt: string;
+        };
+        QuotaAlertList: components["schemas"]["QuotaAlertRow"][];
+        AppConfigResponse: {
+            /** @enum {string} */
+            platform: "android" | "ios";
+            latestBuild: number;
+            minimumSupportedBuild: number;
+            blockedBuilds: number[];
+            latestVersionName: string;
+            storeUrl: string;
+            maintenanceMode: boolean;
+            message?: components["schemas"]["LanguageLabels"];
+            configurationVersion: number;
+        };
+        ForceUpdateDetails: {
+            /** @enum {string} */
+            platform: "android" | "ios";
+            currentBuild: number;
+            minimumSupportedBuild: number;
+            latestBuild: number;
+            latestVersionName: string;
+            storeUrl: string;
+            /** @enum {string} */
+            reason: "BELOW_MINIMUM" | "BLOCKED_BUILD";
+        };
+        ContrastWarning: {
+            pair: string;
+            ratio: number;
+            required: number;
+        };
+        BrandingUpdateRequest: {
+            primaryColor?: string;
+            secondaryColor?: string | null;
+            /** Format: uri */
+            logoUrl?: string | null;
+            appName?: string | null;
+            reason: string;
+        };
+        BrandingResponse: {
+            branding: components["schemas"]["Branding"];
+            warnings: components["schemas"]["ContrastWarning"][];
+            configVersion: number;
+        };
+        DomainRow: {
+            /** Format: uuid */
+            id: string;
+            domain: string;
+            /** @enum {string} */
+            status: "PENDING" | "VERIFIED" | "FAILED";
+            verificationMethod: string;
+            verificationRecord: {
+                /** @enum {string} */
+                type: "TXT";
+                name: string;
+                value: string;
+            } | null;
+            verifiedAt: string | null;
+            lastCheckedAt: string | null;
+            lastError: string | null;
+            createdAt: string;
+        };
+        DomainList: components["schemas"]["DomainRow"][];
+        DomainRemoveResponse: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {boolean} */
+            removed: true;
+        };
+        DomainCreateRequest: {
+            domain: string;
+            reason: string;
+        };
+        SnapshotRow: {
+            configVersion: number;
+            changeType: string;
+            reason: string | null;
+            actorType: string;
+            /** Format: uuid */
+            actorId: string | null;
+            createdAt: string;
+            current: boolean;
+        };
+        SnapshotList: components["schemas"]["SnapshotRow"][];
+        SnapshotDetail: {
+            configVersion: number;
+            changeType: string;
+            reason: string | null;
+            actorType: string;
+            /** Format: uuid */
+            actorId: string | null;
+            createdAt: string;
+            current: boolean;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        RollbackRequest: {
+            reason: string;
+            confirmSecurityChanges?: boolean;
+        };
+        RollbackChange: {
+            /** @enum {string} */
+            area: "branding" | "policies" | "terminology" | "masterLists" | "masterValues" | "workflows" | "roles" | "permissions";
+            key: string;
+            from: unknown;
+            to: unknown;
+        };
+        RollbackPreviewResponse: {
+            version: number;
+            currentVersion: number;
+            changes: components["schemas"]["RollbackChange"][];
+            securityChanges: boolean;
+            warnings: string[];
+        };
+        RollbackResponse: {
+            restoredFromVersion: number;
+            configVersion: number;
+            restored: {
+                terminology: number;
+                masterLists: number;
+                masterValues: number;
+                workflows: number;
+                roles: number;
+            };
+            warnings: string[];
         };
         PlatformLoginRequest: {
             email: string;
@@ -1101,7 +3513,7 @@ export interface components {
             /** @default false */
             forceUpdate: boolean;
             gracePeriodHours?: number;
-            reason?: string;
+            reason: string;
         };
         AppVersionUpdateRequest: {
             versionName?: string;
@@ -1113,7 +3525,7 @@ export interface components {
             blockedBuilds?: number[];
             forceUpdate?: boolean;
             gracePeriodHours?: number | null;
-            reason?: string;
+            reason: string;
         };
         AppVersionRow: {
             /** Format: uuid */
@@ -1146,12 +3558,12 @@ export interface components {
             /** Format: date-time */
             endsAt?: string;
             allowLogin: boolean;
-            reason?: string;
+            reason: string;
         };
         MaintenanceDisableRequest: {
             /** Format: uuid */
             id: string;
-            reason?: string;
+            reason: string;
         };
         MaintenanceWindowRow: {
             /** Format: uuid */
@@ -1178,7 +3590,9 @@ export interface components {
         TenantStatusChangeResponse: {
             /** Format: uuid */
             id: string;
+            fromStatus: string;
             status: string;
+            action: string;
             revokedSessions: number;
         };
         SyncOperation: {
@@ -1297,6 +3711,127 @@ export interface components {
                 [key: string]: string;
             };
         };
+        SupportGrantRequest: {
+            /** Format: uuid */
+            platformUserId?: string;
+            /** @default 60 */
+            durationMinutes: number;
+            reason: string;
+            ticketRef?: string;
+        };
+        SupportGrantRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenantId: string;
+            /** Format: uuid */
+            platformUserId: string;
+            platformUserName: string | null;
+            /** Format: uuid */
+            grantedBy: string;
+            /** @enum {string} */
+            scope: "READ_ONLY";
+            reason: string;
+            ticketRef: string | null;
+            startsAt: string;
+            expiresAt: string;
+            revokedAt: string | null;
+            revokedByType: string | null;
+            revokeReason: string | null;
+            lastUsedAt: string | null;
+            active: boolean;
+            createdAt: string;
+        };
+        SupportGrantList: components["schemas"]["SupportGrantRow"][];
+        SupportRevokeRequest: {
+            reason: string;
+        };
+        SupportOverview: {
+            grant: components["schemas"]["SupportGrantRow"];
+            tenant: {
+                /** Format: uuid */
+                id: string;
+                code: string;
+                name: string;
+                status: string;
+                timezone: string;
+                configVersion: number;
+                entitlementVersion: number;
+            };
+            users: {
+                total: number;
+                byStatus: {
+                    [key: string]: number;
+                };
+            };
+            devices: {
+                active: number;
+                byPlatform: {
+                    [key: string]: number;
+                };
+            };
+            sessions: {
+                active: number;
+            };
+            sync: {
+                operationsLast24h: number;
+                rejectedLast24h: number;
+            };
+        };
+        SupportUserRow: {
+            /** Format: uuid */
+            id: string;
+            employeeCode: string;
+            name: string;
+            mobileMasked: string;
+            status: string;
+            lastLoginAt: string | null;
+        };
+        SupportUserList: components["schemas"]["SupportUserRow"][];
+        TenantAuditRow: {
+            /** Format: uuid */
+            id: string;
+            action: string;
+            entity: string;
+            entityId: string | null;
+            /** Format: uuid */
+            actorUserId: string | null;
+            reason: string | null;
+            createdAt: string;
+        };
+        TenantAuditList: components["schemas"]["TenantAuditRow"][];
+        PlatformAuditRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            actorName: string | null;
+            action: string;
+            entity: string;
+            entityId: string | null;
+            /** Format: uuid */
+            tenantId: string | null;
+            requestId: string | null;
+            ip: string | null;
+            reason: string | null;
+            before: unknown;
+            after: unknown;
+            metadata: unknown;
+            createdAt: string;
+        };
+        PlatformAuditList: components["schemas"]["PlatformAuditRow"][];
+        SecurityEventRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            platformUserId: string | null;
+            platformUserName: string | null;
+            type: string;
+            ip: string | null;
+            metadata: unknown;
+            createdAt: string;
+        };
+        SecurityEventList: components["schemas"]["SecurityEventRow"][];
         HealthResponse: {
             /** @enum {string} */
             status: "ok";
@@ -1310,6 +3845,12 @@ export interface components {
                 [key: string]: "up" | "down";
             };
         };
+        AdminRoleRow: {
+            key: string;
+            name: string;
+            channel: string;
+        };
+        AdminRoleList: components["schemas"]["AdminRoleRow"][];
     };
     responses: never;
     parameters: never;
@@ -2006,6 +4547,148 @@ export interface operations {
             };
         };
     };
+    AdminController_entitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantEntitlements"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminController_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AdminRoleList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminController_listUsers: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                status?: unknown;
+                search?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AdminUserList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminController_createUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AdminUserRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     AdminController_devices: {
         parameters: {
             query?: {
@@ -2221,6 +4904,2387 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["RevokedResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_features: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["FeatureList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_createFeature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["FeatureRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_updateFeature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["FeatureRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_plans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_createPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_updatePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_addons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AddonList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_createAddon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AddonRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_updateAddon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AddonRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_subscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantSubscriptionView"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_assign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionAssignRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionSummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_updateSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionSummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_preflight: {
+        parameters: {
+            query: {
+                planKey: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanPreflight"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_changePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanChangeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlanChangeResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_cancelScheduled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionSummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_renew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRenewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionSummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_extend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionExtendRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionSummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_history: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SubscriptionHistoryList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_attachAddon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonAttachRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantSubscriptionView"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_removeAddon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                addonRowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantSubscriptionView"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_payments: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PaymentList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_recordPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRecordRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PaymentRecordResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_reminders: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                to?: unknown;
+                from?: unknown;
+                tenantId?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["ReminderList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_jobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["JobList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_jobRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["JobRunRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_runJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["JobRunResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_dashboard: {
+        parameters: {
+            query?: {
+                country?: unknown;
+                industry?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                to?: unknown;
+                from?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformDashboard"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_usageReport: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                q?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                asOf?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["UsageReport"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_usageExport: {
+        parameters: {
+            query?: {
+                q?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                asOf?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformQuotasController_quotaAlerts: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                tenantId?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["QuotaAlertList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_entitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantEntitlements"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_overrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverridesUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["OverridesUpdateResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_history: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                featureKey?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["EntitlementHistoryList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_levelQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["LevelQuotaList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_updateLevelQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LevelQuotasUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["LevelQuotaList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_usage: {
+        parameters: {
+            query?: {
+                to?: unknown;
+                from?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantUsage"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_list: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                order?: "asc" | "desc";
+                sort?: "createdAt" | "name" | "code" | "status";
+                planKey?: unknown;
+                country?: unknown;
+                industry?: unknown;
+                status?: unknown;
+                search?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_onboard: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the first response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardTenantRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["OnboardTenantResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_exportCsv: {
+        parameters: {
+            query?: {
+                planKey?: unknown;
+                country?: unknown;
+                industry?: unknown;
+                status?: unknown;
+                search?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformTenantsController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantDetail"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantDetail"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_changeStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantStatusChangeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantStatusChangeResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_statusHistory: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["StatusHistoryList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_resendInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendInviteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["ResendInviteResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantUsers: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                q?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantUserViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantDevices: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantDeviceViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantAudit: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                action?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantAuditViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_hierarchySummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["HierarchySummary"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_transitions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TransitionList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TemplateList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TemplateRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TemplateRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TemplateRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_branding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["BrandingResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_updateBranding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandingUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["BrandingResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_domains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["DomainList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_addDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["DomainRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_verifyDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                domainId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["DomainRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_removeDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                domainId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["DomainRemoveResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_snapshots: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SnapshotList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SnapshotDetail"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_rollbackPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["RollbackPreviewResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["RollbackResponse"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
@@ -2738,18 +7802,92 @@ export interface operations {
             };
         };
     };
-    PlatformAdminController_changeTenantStatus: {
+    PlatformConsoleController_roles: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                id: string;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformRoleList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
             };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_listUsers: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                status?: "ACTIVE" | "DISABLED";
+                role?: unknown;
+                q?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformUserList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_createUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the first response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TenantStatusChangeRequest"];
+                "application/json": components["schemas"]["PlatformUserCreateRequest"];
             };
         };
         responses: {
@@ -2761,8 +7899,155 @@ export interface operations {
                     "application/json": {
                         /** @enum {boolean} */
                         success: true;
-                        data: components["schemas"]["TenantStatusChangeResponse"];
+                        data: components["schemas"]["PlatformUserCreateResponse"];
                         meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_updateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformUserUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformUserRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_systemSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettings"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_updateSystemSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemSettingUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettings"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_settingsHistory: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                key?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettingHistoryList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
                     };
                 };
             };
@@ -2868,6 +8153,497 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["SyncPullResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_grants: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportGrantList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportGrantRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportGrantRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportRevokeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportGrantRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportOverview"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_supportUsers: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportUserList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_supportAudit: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantAuditList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_auditExport: {
+        parameters: {
+            query?: {
+                to?: unknown;
+                from?: unknown;
+                actorPlatformUserId?: unknown;
+                tenantId?: unknown;
+                entityId?: unknown;
+                entity?: unknown;
+                action?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformSupportController_audit: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+                to?: unknown;
+                from?: unknown;
+                actorPlatformUserId?: unknown;
+                tenantId?: unknown;
+                entityId?: unknown;
+                entity?: unknown;
+                action?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformAuditList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_securityEvents: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+                to?: unknown;
+                from?: unknown;
+                platformUserId?: unknown;
+                type?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SecurityEventList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_versionHistory: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformAuditList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSupportController_maintenanceHistory: {
+        parameters: {
+            query?: {
+                page?: unknown;
+                pageSize?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformAuditList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminSupportController_list: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportGrantList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminSupportController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportRevokeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SupportGrantRow"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };

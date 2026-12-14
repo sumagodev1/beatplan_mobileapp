@@ -2,16 +2,13 @@ import { Pressable, Text, View } from 'react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
-import { Icon, type IconName } from './icons';
+import { attentionTotal } from '../core/sync/types';
+import { Icon } from './icons';
+import { visibleTabs } from './navItems';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 
-/** The four bottom tabs, in order. Every other screen in the tabs navigator (e.g. profile) is reached from the drawer. */
-export const TAB_ITEMS: { name: string; icon: IconName; labelKey: string; testID: string }[] = [
-  { name: 'index', icon: 'home', labelKey: 'tabs.home', testID: 'tab-home' },
-  { name: 'beat', icon: 'route', labelKey: 'tabs.beat', testID: 'tab-beat' },
-  { name: 'customers', icon: 'customers', labelKey: 'tabs.customers', testID: 'tab-customers' },
-  { name: 'sync', icon: 'sync', labelKey: 'tabs.sync', testID: 'tab-sync' },
-];
+/** Widest a single tab grows when only 2–3 tabs are left (modules switched off), so the bar stays balanced. */
+const TAB_MAX_WIDTH = 140;
 
 /**
  * Floating pill tab bar: detached from the screen edges (16 pt margin, bottom safe-area aware), white, large
@@ -21,15 +18,18 @@ export const TAB_ITEMS: { name: string; icon: IconName; labelKey: string; testID
 export function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const t = useTheme();
   const { t: tr } = useTranslation();
-  const attention = useApp((s) => s.counts.pending + s.counts.failed + s.counts.conflicts);
+  // Alert badge: work on hold (feature / subscription off) is not counted (M-M1); it is shown in the Sync centre.
+  const attention = useApp((s) => attentionTotal(s.counts));
   const focusedName = state.routes[state.index]?.name;
-  const routes = TAB_ITEMS.map((item) => ({ item, route: state.routes.find((r) => r.name === item.name) })).filter((x) => x.route);
+  const modules = useApp((s) => s.bootstrap?.modules);
+  // Tabs of modules the organization has not enabled are not shown (PHASE3_CONTRACT §4); Home and Sync always are.
+  const routes = visibleTabs(modules).map((item) => ({ item, route: state.routes.find((r) => r.name === item.name) })).filter((x) => x.route);
 
   return (
     <View style={{ backgroundColor: t.bg, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: Math.max(insets.bottom, spacing.md) }}>
       <View
         accessibilityRole="tablist"
-        style={{ flexDirection: 'row', backgroundColor: t.surface, borderRadius: radius.xl + 4, padding: spacing.xs + 2, gap: spacing.xs, ...shadow(t, 'float') }}
+        style={{ flexDirection: 'row', justifyContent: 'center', backgroundColor: t.surface, borderRadius: radius.xl + 4, padding: spacing.xs + 2, gap: spacing.xs, ...shadow(t, 'float') }}
       >
         {routes.map(({ item, route }, i) => {
           const focused = route!.name === focusedName;
@@ -50,7 +50,7 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: Bottom
               onPress={onPress}
               onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route!.key })}
               style={({ pressed }) => ({
-                flex: 1, minHeight: TOUCH_MIN + 10, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center',
+                flex: 1, maxWidth: routes.length < 4 ? TAB_MAX_WIDTH : undefined, minHeight: TOUCH_MIN + 10, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center',
                 paddingVertical: spacing.xs + 2, paddingHorizontal: 2, gap: 2,
                 backgroundColor: focused ? t.hero : pressed ? t.primaryBg : 'transparent',
               })}

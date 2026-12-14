@@ -9,10 +9,20 @@ import { Body, Button, Card, CtaBar, ErrorView, IconChip, Loading, Row, Screen, 
 import { font, radius, shadow, spacing, useTheme } from '../../ui/theme';
 import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
+import { ModuleGate } from '../../ui/moduleGate';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
-export default function AttendanceScreen() {
+/** Needs the `attendance` module (PHASE3_CONTRACT §4). */
+export default function AttendanceScreenRoute() {
+  return (
+    <ModuleGate module="attendance">
+      <AttendanceScreen />
+    </ModuleGate>
+  );
+}
+
+function AttendanceScreen() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const online = useApp((s) => s.online);

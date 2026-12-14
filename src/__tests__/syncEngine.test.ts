@@ -153,7 +153,7 @@ describe('SyncEngine', () => {
     const r = await engine.syncNow();
     expect(r.failed).toBe(1);
     expect(await store.get(op.operationId)).toMatchObject({ status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED' });
-    expect(await engine.counts()).toEqual({ pending: 0, failed: 1, conflicts: 0 });
+    expect(await engine.counts()).toEqual({ pending: 0, failed: 1, conflicts: 0, blocked: 0, held: 0 });
     await engine.retry(op.operationId);
     expect((await store.get(op.operationId))?.status).toBe('QUEUED');
   });

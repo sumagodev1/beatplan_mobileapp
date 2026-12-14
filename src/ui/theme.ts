@@ -1,5 +1,6 @@
 import { useColorScheme, type ViewStyle } from 'react-native';
 import { useApp } from '../core/app';
+import { activeBranding } from './branding';
 
 /**
  * Design tokens (BUILD_GUIDE J.1). The default brand is deep teal; tenant branding (bootstrap
@@ -98,8 +99,15 @@ export function readableOn(color: string, bg: string, min = 4.5): string {
   return c;
 }
 
-export function buildTheme(scheme: 'light' | 'dark', brandColor: string | null | undefined): Theme {
+/** Hex colour accepted by the theme (#RGB / #RRGGBB); anything else falls back to the default. */
+export function isHexColor(c: unknown): c is string {
+  return typeof c === 'string' && rgb(c) !== null;
+}
+
+export function buildTheme(scheme: 'light' | 'dark', brandColor: string | null | undefined, secondaryColor?: string | null): Theme {
   const base = scheme === 'dark' ? dark : light;
+  // Tenant secondary colour drives the decorative accent (dots, highlights; never text), kept visible on the surface.
+  const accent = isHexColor(secondaryColor) ? readableOn(secondaryColor, base.surface, 3) : base.accent;
   const primary = brandColor && rgb(brandColor) ? brandColor : DEFAULT_BRAND;
   const primaryBg = scheme === 'dark' ? mix(primary, base.surface, 0.78) : mix(primary, '#FFFFFF', 0.9);
   const primarySoft = scheme === 'dark' ? mix(primary, base.surface, 0.62) : mix(primary, '#FFFFFF', 0.8);
@@ -107,6 +115,7 @@ export function buildTheme(scheme: 'light' | 'dark', brandColor: string | null |
   const hero = readableOn(mix(primary, '#000000', scheme === 'dark' ? 0.4 : 0.3), '#FFFFFF', 7);
   return {
     ...base,
+    accent,
     isDark: scheme === 'dark',
     primary,
     onPrimary: textOn(primary),
@@ -129,8 +138,20 @@ export function shadow(t: Theme, level: 'card' | 'float' = 'card'): ViewStyle {
     : { boxShadow: `0px 6px 18px ${t.shadow}`, ...border };
 }
 
+/**
+ * Tenant branding in effect, every field from ONE source (activeBranding): the signed-in organization's bootstrap
+ * branding, else (sign-in screens after the org code) the branding /auth/discover returned. PHASE3_CONTRACT §5.
+ */
+export function useBranding() {
+  const primary = useApp((s) => activeBranding(s)?.primaryColor ?? null);
+  const secondary = useApp((s) => activeBranding(s)?.secondaryColor ?? null);
+  const logoUrl = useApp((s) => activeBranding(s)?.logoUrl ?? null);
+  const appName = useApp((s) => activeBranding(s)?.appName ?? null);
+  return { primary, secondary, logoUrl, appName };
+}
+
 export function useTheme(): Theme {
   const scheme = useColorScheme();
-  const brand = useApp((s) => s.bootstrap?.tenant.branding.primaryColor);
-  return buildTheme(scheme === 'dark' ? 'dark' : 'light', brand);
+  const { primary, secondary } = useBranding();
+  return buildTheme(scheme === 'dark' ? 'dark' : 'light', primary, secondary);
 }
