@@ -25,16 +25,18 @@ EXPO_PUBLIC_API_MODE=live EXPO_PUBLIC_API_BASE_URL=http://<mac-ip>:3000/api/v1 n
 ```
 Environment variables (`.env.example`, copy to `.env.local`): `APP_ENV`, `EXPO_PUBLIC_API_MODE` (`mock` = built-in mock
 server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`. They are read when Metro bundles, so switching only needs a Metro restart.
-After any backend contract change run `npm run gen:api` (types from `../beatplan_back/docs/openapi.json`).
+After any backend contract change run `npm run gen:api` (types from `../beatplan_back/docs/openapi.json` into the
+committed file `src/core/api/generated.ts`); `src/__tests__/contractDrift.test.ts` fails if the app's hand-written API
+types no longer match the backend contract. No new environment variables in Phase 3.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 2 (2026-12-14): 227 Jest tests pass. Nine Maestro flows are written (`e2e/flows/01…09`,
-including password login, forgot password, device revoked + wipe and biometric unlock) but have not been run, because
-Maestro is not installed on the build Mac (see `../docs/GAPS.md`).
+Status at the end of Phase 3 (2026-12-14, tag `phase-03`): typecheck and lint clean (0 errors), 302 Jest tests pass.
+Nine Maestro flows are written (`e2e/flows/01…09`, including password login, forgot password, device revoked + wipe and
+biometric unlock) but have not been run, because Maestro is not installed on the build Mac (see `../docs/GAPS.md`).
 
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:
@@ -58,7 +60,22 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
 - Attendance check-in/out with location rationale; offline per tenant policy
 - Today's beat with workflow-driven statuses; visit check-in, complete (outcome from masters), missed (reason)
 - Customers: offline search, add customer with validation and GPS
-- Sync centre: queue, failed (retry), Conflict Manager (keep server / keep mine)
+- Sync centre: queue, failed (retry), Conflict Manager (keep server / keep mine); readable item titles and an error
+  code to quote to support
+
+### Added in Phase 3
+- **Modules follow the subscription**: the beat tab and visit screen need the `visits` module, attendance needs
+  `attendance`, customers need `customers`; Home, Sync, Profile and Language are always shown. Changes reach the phone
+  through the heartbeat (no new sign-in).
+- **Subscription not active** notice on Home. Work done offline while a module is switched off is kept "On hold" (never
+  lost) and is sent automatically when the module comes back.
+- **Organization branding** (logo, colours, app name) on the login screens and in the app, and the dialling code from the
+  organization's country.
+- **Device limit** from the plan as well as the organization's policy (the lower one wins), shown on the
+  "device limit reached" screen.
+- Fixed in a live test against the real backend: attendance **check-out** was rejected during sync because the payload
+  differed from the server contract; the app now sends `{checkOut: true, checkOutLat, checkOutLng}` and upgrades
+  check-outs that were already waiting in the queue.
 
 ## Navigation
 - **Floating 4-tab bar** at the bottom: Home, Today, Outlets (customers; the word follows tenant terminology), Sync.
