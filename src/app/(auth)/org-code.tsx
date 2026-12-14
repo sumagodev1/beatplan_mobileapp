@@ -37,7 +37,7 @@ export default function OrgCode() {
 
   return (
     <Screen testID="org-code-screen">
-      <BrandMark />
+      <BrandMark neutral />
       <Body muted>{t('auth.welcome')}</Body>
       <Title>{t('auth.orgTitle')}</Title>
       <Body muted>{t('auth.orgSubtitle')}</Body>

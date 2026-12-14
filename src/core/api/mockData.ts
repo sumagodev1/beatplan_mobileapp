@@ -1,4 +1,4 @@
-import type { Bootstrap } from './contracts';
+import type { Bootstrap, Branding } from './contracts';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -31,9 +31,22 @@ export const demoTenantPolicy = {
   passwordPolicy: { minLength: 8, upper: true, lower: true, digit: true, special: false },
 };
 
+/** Tenant branding seed (PHASE3_CONTRACT §5). logoUrl null → the app shows its own brand mark. */
+export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
+export const DEMO_COUNTRY = 'IN';
+/** Module keys the demo organization's plan enables (backend STARTER plan modules). */
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports'] as const;
+
 export const demoBootstrap: Bootstrap = {
   user: { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, employeeCode: 'EMP-0001' },
-  tenant: { id: 't-demo', name: 'Sumago Demo FMCG', code: DEMO_ORG, branding: { primaryColor: '#0F5C57' } },
+  tenant: {
+    id: 't-demo',
+    name: 'Sumago Demo FMCG',
+    code: DEMO_ORG,
+    branding: demoBranding,
+    configVersion: 1,
+  },
+  modules: [...DEMO_MODULES],
   permissions: ['attendance.self.mark', 'visit.self.execute', 'customer.self.create', 'sync.self.use'],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   workflows: {

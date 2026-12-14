@@ -8,8 +8,18 @@ import { customerSchema, validate, type FieldErrors } from '../../validation/sch
 import { Body, Button, Card, Choice, ErrorView, Loading, Screen, ScreenHeader, TextField } from '../../ui/components';
 import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useFieldError, useLocalQuery } from '../../ui/hooks';
+import { ModuleGate } from '../../ui/moduleGate';
 
-export default function NewCustomer() {
+/** Needs the `customers` module (PHASE3_CONTRACT §4). */
+export default function NewCustomerRoute() {
+  return (
+    <ModuleGate module="customers">
+      <NewCustomer />
+    </ModuleGate>
+  );
+}
+
+function NewCustomer() {
   const { t, i18n } = useTranslation();
   const { data: categories, loading, error: loadError, reload } = useLocalQuery(() => repos.masters.list('customer_category'));
   const online = useApp((s) => s.online);

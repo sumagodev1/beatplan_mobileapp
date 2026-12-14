@@ -1,7 +1,8 @@
 import type { BeatplanApi } from './contracts';
 import { ApiError } from './types';
 import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY } from './mockAuth';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockDisabledModules, mockTenantConfigVersion } from './mockAuth';
+import { DATASET_MODULE, ENTITY_MODULE } from '../modules';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition } from '../workflow/workflow';
@@ -154,15 +155,27 @@ export function createMockApi(deps: {
       await wait();
       await guardSession();
       const u = await currentUser();
-      return { ...demoBootstrap, user: { id: u.id, name: u.name, mobile: u.mobile, employeeCode: u.employeeCode } };
+      const disabled = await mockDisabledModules(deps.kv);
+      return {
+        ...demoBootstrap,
+        tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv) },
+        modules: demoBootstrap.modules.filter((m) => !disabled.includes(m)),
+        user: { id: u.id, name: u.name, mobile: u.mobile, employeeCode: u.employeeCode },
+      };
     },
     async syncPush(operations) {
       online();
       await wait();
       await guardSession();
       const s = await load();
+      const disabled = await mockDisabledModules(deps.kv);
       const results: PushResult[] = [];
       for (const op of operations) {
+        // Module switched off: the op is NOT recorded, so the phone keeps it and it succeeds after re-enabling.
+        if (disabled.includes(ENTITY_MODULE[op.entity])) {
+          results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'MODULE_NOT_ENABLED', message: 'Module not enabled' } });
+          continue;
+        }
         const r = await applyOp(s, op);
         if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
         results.push(r);
@@ -174,6 +187,10 @@ export function createMockApi(deps: {
       online();
       await wait();
       await guardSession();
+      const moduleKey = DATASET_MODULE[dataset];
+      if (moduleKey && (await mockDisabledModules(deps.kv)).includes(moduleKey)) {
+        throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: moduleKey, upgradeHint: true }, 403);
+      }
       const s = await load();
       if (dataset === 'masters') {
         return cursor === 'm1'

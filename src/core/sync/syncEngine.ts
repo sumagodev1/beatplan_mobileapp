@@ -1,4 +1,5 @@
 import { backoffDelayMs } from './backoff';
+import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
 import type {
   CursorStore,
   LocalApplier,
@@ -7,6 +8,7 @@ import type {
   OutboxStore,
   PullDataset,
   PushResult,
+  SyncCounts,
   SyncReport,
   SyncTransport,
 } from './types';
@@ -23,7 +25,17 @@ export type SyncEngineDeps = {
   datasets?: PullDataset[];
   /** Called when the server says this binary must be updated / is under maintenance. */
   onBlocked?: (code: string) => void;
+  /**
+   * Enabled modules from the current bootstrap (PHASE3_CONTRACT §4); null/undefined = unknown. Datasets of a
+   * disabled module are not pulled, and ops waiting for a module are re-queued once it is enabled again.
+   */
+  modules?: () => ModuleSet;
+  /** A pull answered 403 MODULE_NOT_ENABLED: the app hides the module and tells the user (no session end). */
+  onModuleDisabled?: (moduleKey: string) => void;
 };
+
+/** Error code of a push result / pull failure for a module the organization switched off. */
+export const MODULE_NOT_ENABLED = 'MODULE_NOT_ENABLED';
 
 /** Thrown by transports when the whole request failed (network down, 5xx, timeout). */
 export class TransportError extends Error {
@@ -128,7 +140,7 @@ export class SyncEngine {
   /** Push then pull. Safe to call often (on reconnect, on foreground, after enqueue, on timer). */
   syncNow(opts: { force?: boolean; pull?: boolean } = {}): Promise<SyncReport> {
     if (this.running) return this.running;
-    if (this.paused) return Promise.resolve({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, skipped: 'PAUSED' });
+    if (this.paused) return Promise.resolve({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
     this.running = this.run(opts).finally(() => {
       this.running = null;
       this.emit();
@@ -137,8 +149,9 @@ export class SyncEngine {
   }
 
   private async run(opts: { force?: boolean; pull?: boolean }): Promise<SyncReport> {
-    const report: SyncReport = { pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0 };
+    const report: SyncReport = { pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0 };
     try {
+      await this.releaseWaitingForModules();
       await this.pushAll(report, opts.force ?? false);
       if (opts.pull !== false) await this.pullAll(report);
     } catch (e) {
@@ -249,6 +262,9 @@ export class SyncEngine {
         report.failed++;
         return;
       case 'BLOCKED_BY_POLICY':
+        // Not failed and never dropped: the server did NOT record the op (PHASE3_CONTRACT §4), so the phone keeps it.
+        // MODULE_NOT_ENABLED waits until the module is enabled again (releaseWaitingForModules); other policy
+        // blocks wait for a manual retry. Both stay visible in the Sync centre "Issues" tab.
         await this.deps.store.update(op.operationId, {
           status: 'BLOCKED_BY_POLICY',
           attempts: op.attempts + 1,
@@ -256,7 +272,7 @@ export class SyncEngine {
           lastErrorMessage: r.error?.message ?? null,
           updatedAt: t,
         });
-        report.failed++;
+        report.blocked++;
         return;
       case 'RETRYABLE_FAILURE':
       default:
@@ -296,12 +312,48 @@ export class SyncEngine {
     });
   }
 
+  /**
+   * Ops held back by MODULE_NOT_ENABLED go back to the queue once the bootstrap says their module is enabled
+   * again. Unknown module set → they keep waiting (the user can still retry by hand).
+   */
+  async releaseWaitingForModules(): Promise<number> {
+    const modules = this.deps.modules?.();
+    if (!Array.isArray(modules)) return 0;
+    const all = await this.deps.store.listAll();
+    let n = 0;
+    for (const op of all) {
+      if (op.status !== 'BLOCKED_BY_POLICY' || op.lastErrorCode !== MODULE_NOT_ENABLED) continue;
+      if (!isModuleEnabled(modules, ENTITY_MODULE[op.entity])) continue;
+      await this.deps.store.update(op.operationId, { status: 'QUEUED', nextAttemptAt: 0, updatedAt: this.now() });
+      n++;
+    }
+    if (n) this.emit();
+    return n;
+  }
+
   private async pullAll(report: SyncReport) {
     const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance'];
     for (const ds of datasets) {
+      const moduleKey = DATASET_MODULE[ds];
+      // Disabled module: its data is not pulled at all (the server would answer 403 MODULE_NOT_ENABLED).
+      if (moduleKey && !isModuleEnabled(this.deps.modules?.(), moduleKey)) {
+        (report.skippedDatasets ??= []).push(ds);
+        continue;
+      }
       let cursor = await this.deps.cursors.get(ds);
       for (let page = 0; page < 200; page++) {
-        const res = await this.deps.transport.pull(ds, cursor);
+        let res;
+        try {
+          res = await this.deps.transport.pull(ds, cursor);
+        } catch (e) {
+          // 403 MODULE_NOT_ENABLED for one dataset: stop pulling that module only; the rest of the sync goes on.
+          if ((e as TransportError).code === MODULE_NOT_ENABLED) {
+            (report.skippedDatasets ??= []).push(ds);
+            if (moduleKey) this.deps.onModuleDisabled?.(moduleKey);
+            break;
+          }
+          throw e;
+        }
         if (res.resetRequired) {
           await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
@@ -353,12 +405,14 @@ export class SyncEngine {
     });
   }
 
-  async counts(): Promise<Record<'pending' | 'failed' | 'conflicts', number>> {
+  /** `blocked` = kept on the phone, waiting for a policy (e.g. a disabled module); still unsynced work. */
+  async counts(): Promise<SyncCounts> {
     const all = await this.deps.store.listAll();
     return {
       pending: all.filter((o) => o.status === 'QUEUED' || o.status === 'SYNCING').length,
-      failed: all.filter((o) => o.status === 'FAILED' || o.status === 'BLOCKED_BY_POLICY').length,
+      failed: all.filter((o) => o.status === 'FAILED').length,
       conflicts: all.filter((o) => o.status === 'CONFLICT').length,
+      blocked: all.filter((o) => o.status === 'BLOCKED_BY_POLICY').length,
     };
   }
 }

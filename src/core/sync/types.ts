@@ -122,6 +122,17 @@ export type SyncReport = {
   failed: number;
   retrying: number;
   pulled: number;
+  /** Ops the server answered BLOCKED_BY_POLICY (kept on the phone, not failed). */
+  blocked: number;
+  /** Pull datasets skipped because their module is not enabled. */
+  skippedDatasets?: PullDataset[];
   error?: string;
   skipped?: 'OFFLINE' | 'ALREADY_RUNNING' | 'BLOCKED' | 'PAUSED';
 };
+
+/** Outbox counts for badges. Everything except SYNCED is unsynced work (see unsyncedTotal). */
+export type SyncCounts = { pending: number; failed: number; conflicts: number; blocked: number };
+
+export function unsyncedTotal(c: SyncCounts): number {
+  return c.pending + c.failed + c.conflicts + (c.blocked ?? 0);
+}

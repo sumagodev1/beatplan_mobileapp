@@ -9,6 +9,9 @@ import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDateTime } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
+import { ENTITY_MODULE, isModuleEnabled } from '../../../core/modules';
+import { MODULE_NOT_ENABLED } from '../../../core/sync/syncEngine';
+import { useModuleName } from '../../../ui/moduleGate';
 
 /** Sync centre: queue, failures (retry) and Conflict Manager. Nothing is ever silently dropped. */
 export default function SyncCentre() {
@@ -94,6 +97,13 @@ export default function SyncCentre() {
 function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: string) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const modules = useApp((s) => s.bootstrap?.modules);
+  const moduleName = useModuleName();
+  // Kept on the phone because the organization switched the module off (PHASE3_CONTRACT §4): not an error of
+  // the user; it is sent automatically once the module is enabled again.
+  const waitingForModule = op.status === 'BLOCKED_BY_POLICY' && op.lastErrorCode === MODULE_NOT_ENABLED;
+  const moduleKey = ENTITY_MODULE[op.entity];
+  const moduleStillOff = waitingForModule && !isModuleEnabled(modules, moduleKey);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -129,8 +139,12 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
       </Row>
       <Body style={{ fontWeight: '700' }}>{title}</Body>
       <Body muted>{formatDateTime(op.createdAt, i18n.language)} · {t('sync.attempts', { count: op.attempts })}</Body>
-      {op.lastErrorCode && op.status !== 'CONFLICT' ? <Body muted>{errorText(op.lastErrorCode)}</Body> : null}
-      {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
+      {waitingForModule ? (
+        <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
+      ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
+        <Body muted>{errorText(op.lastErrorCode)}</Body>
+      ) : null}
+      {op.status === 'FAILED' || (op.status === 'BLOCKED_BY_POLICY' && !moduleStillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (

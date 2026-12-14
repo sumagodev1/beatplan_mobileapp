@@ -10,6 +10,9 @@ import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
+import { ModuleNoticeBanner } from '../../../ui/moduleGate';
+import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
+import { unsyncedTotal } from '../../../core/sync/types';
 
 function greetingKey(now = new Date()) {
   const h = now.getHours();
@@ -21,6 +24,10 @@ export default function Home() {
   const boot = useApp((s) => s.bootstrap);
   const gate = useApp((s) => s.gate);
   const counts = useApp((s) => s.counts);
+  const modules = useApp((s) => s.bootstrap?.modules);
+  // Home shows only what the organization's modules enable (PHASE3_CONTRACT §4); Sync is always there.
+  const sections = visibleHomeSections(modules);
+  const quick = visibleQuickActions(modules);
   const drawer = useDrawer();
   const today = todayStr();
   const theme = useTheme();
@@ -40,7 +47,7 @@ export default function Home() {
     : att?.checkInAt
       ? t('home.checkedInAt', { time: formatTime(att.checkInAt, i18n.language) })
       : t('home.notCheckedIn');
-  const unsynced = counts.pending + counts.failed + counts.conflicts;
+  const unsynced = unsyncedTotal(counts);
   const name = boot?.user.name ?? '';
 
   const heroTitle = next ? (next.customerName ?? '—') : visits.length ? t('home.allDone') : t('beat.empty');
@@ -79,6 +86,7 @@ export default function Home() {
         </Pressable>
       </Row>
       {boot?.tenant.name ? <Body muted style={{ marginTop: -spacing.xs }}>{boot.tenant.name}</Body> : null}
+      <ModuleNoticeBanner />
 
       {gate?.kind === 'RECOMMENDED_UPDATE' ? (
         <Card testID="recommended-update-banner">
@@ -101,6 +109,7 @@ export default function Home() {
       {data !== null ? (
         <>
           {/* Hero: next stop of today's beat, in the dark brand colour, with a round arrow button. */}
+          {sections.has('hero') ? (
           <Pressable
             testID={next ? 'start-next-visit' : 'home-hero'}
             accessibilityRole="button"
@@ -133,8 +142,10 @@ export default function Home() {
               <ArrowCircle />
             </Row>
           </Pressable>
+          ) : null}
 
           {/* One tappable card, no button inside it (no nested touch targets); the label carries the status. */}
+          {sections.has('attendance-card') ? (
           <Card
             onPress={() => router.push('/(app)/attendance')}
             testID="home-attendance"
@@ -151,12 +162,16 @@ export default function Home() {
               <Icon name="chevronRight" size={16} color={theme.textMuted} />
             </Row>
           </Card>
+          ) : null}
 
-          <SectionTitle title={t('home.overview')} action={{ label: t('common.seeAll'), onPress: () => router.navigate('/(app)/(tabs)/beat'), testID: 'home-see-beat' }} />
+          <SectionTitle
+            title={t('home.overview')}
+            action={sections.has('hero') ? { label: t('common.seeAll'), onPress: () => router.navigate('/(app)/(tabs)/beat'), testID: 'home-see-beat' } : undefined}
+          />
           <Card>
             <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
-              <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} />
-              <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} />
+              {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} /> : null}
+              {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} /> : null}
               <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={counts.conflicts || counts.failed ? 'danger' : unsynced ? 'warning' : 'primary'} />
             </Row>
           </Card>
@@ -165,8 +180,8 @@ export default function Home() {
 
       <SectionTitle title={t('home.quickAccess')} />
       <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
-        <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} />
-        <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} />
+        {quick.includes('attendance') ? <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
+        {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} /> : null}
         <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={unsynced} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
         <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
       </Row>

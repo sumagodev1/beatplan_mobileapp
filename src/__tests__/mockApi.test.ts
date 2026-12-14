@@ -1,4 +1,5 @@
 import { createMockApi, MOCK_POLICY_KEY } from '../core/api/mockApi';
+import { MOCK_DISABLED_MODULES_KEY } from '../core/api/mockAuth';
 import { evaluateVersionPolicy } from '../core/version/versionPolicy';
 
 function kvMem() {
@@ -9,6 +10,18 @@ const mk = (online = true, kv = kvMem()) =>
   ({ kv, api: createMockApi({ kv, platform: 'android', buildNumber: 5, isOnline: () => online, today: () => '2026-12-14', latencyMs: 0 }) });
 
 describe('mock server (same contract as beatplan_back)', () => {
+  it('disabled module: push → BLOCKED_BY_POLICY and NOT recorded; pull → 403 MODULE_NOT_ENABLED; bootstrap omits it', async () => {
+    const { api, kv } = mk();
+    await kv.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['customers']));
+    const op = { operationId: 'om1', entity: 'customer' as const, entityId: 'cm', op: 'CREATE' as const, payload: { name: 'M' }, baseVersion: null, clientTime: '' };
+    expect((await api.syncPush([op])).results[0]).toMatchObject({ status: 'BLOCKED_BY_POLICY', error: { code: 'MODULE_NOT_ENABLED' } });
+    await expect(api.syncPull('customers', null)).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED', status: 403 });
+    expect((await api.syncPull('masters', null)).changes.length).toBeGreaterThan(0);
+    await kv.setItem(MOCK_DISABLED_MODULES_KEY, '[]');
+    // Not recorded while blocked → the same operation is accepted (not a duplicate) after re-enabling.
+    expect((await api.syncPush([op])).results[0]?.status).toBe('ACCEPTED');
+  });
+
   it('is idempotent by operationId', async () => {
     const { api } = mk();
     const op = { operationId: 'o1', entity: 'customer' as const, entityId: 'cx', op: 'CREATE' as const, payload: { name: 'X' }, baseVersion: null, clientTime: '' };

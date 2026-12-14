@@ -6,9 +6,14 @@ export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 export type WorkflowState = { code: string; category: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'; labels: Labels };
 export type WorkflowDef = { states: WorkflowState[]; transitions: { from: string; to: string; action: string }[] };
 
+/** PHASE3_CONTRACT §5: tenant branding (discover + bootstrap). Colours are #RRGGBB; logoUrl is https. */
+export type Branding = { primaryColor: string; secondaryColor: string | null; logoUrl: string | null; appName: string | null };
+
 export type Bootstrap = {
   user: { id: string; name: string; mobile: string; employeeCode: string };
-  tenant: { id: string; name: string; code: string; branding: { primaryColor: string } };
+  tenant: { id: string; name: string; code: string; branding: Branding; configVersion: number };
+  /** PHASE3_CONTRACT §4: enabled module keys (empty while the subscription is not active). */
+  modules: string[];
   permissions: string[];
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
   workflows: { visit: WorkflowDef };
@@ -22,7 +27,16 @@ export type LoginMethod = 'OTP' | 'PASSWORD';
 /** Optional tenant password policy hints (server stays authoritative: PASSWORD_POLICY_FAILED). */
 export type PasswordPolicy = { minLength: number; upper: boolean; lower: boolean; digit: boolean; special: boolean };
 
-export type DiscoverResponse = { tenantName: string; orgCode: string; loginMethods: LoginMethod[]; passwordPolicy?: Partial<PasswordPolicy> };
+export type DiscoverResponse = {
+  tenantName: string;
+  orgCode: string;
+  loginMethods: LoginMethod[];
+  passwordPolicy?: Partial<PasswordPolicy>;
+  /** PHASE3_CONTRACT §5 (optional on the phone: older servers did not send it). */
+  branding?: Branding;
+  /** Organization country, ISO 3166-1 alpha-2 (dial code on sign-in screens). */
+  country?: string;
+};
 
 /** /auth/otp/request, /auth/otp/resend, /auth/password/forgot. */
 export type OtpChallenge = { resendAfterSeconds: number; expiresInSeconds: number };

@@ -46,6 +46,8 @@ export const KEYS = {
   devOffline: 'dev.simulateOffline',
   loginMethods: 'auth.loginMethods',
   passwordPolicy: 'auth.passwordPolicy',
+  discoverBranding: 'auth.discoverBranding',
+  country: 'auth.country',
   me: 'auth.me',
   lastUserId: 'auth.lastUserId',
   needsProfileConfirm: 'auth.needsProfileConfirm',

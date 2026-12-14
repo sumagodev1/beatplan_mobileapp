@@ -1,0 +1,61 @@
+/**
+ * Module gating (PHASE3_CONTRACT §4). `/mobile/bootstrap.modules` lists the module keys the organization's
+ * entitlements enable; the app hides screens, tabs, drawer items and Home tiles of the others.
+ * The server stays authoritative (403 MODULE_NOT_ENABLED / push BLOCKED_BY_POLICY); this only keeps the UI honest.
+ *
+ * Which screen / sync entity / pull dataset belongs to which module is app structure (the same mapping the backend
+ * uses in `moduleOfDataset`), not a business rule: the module SET itself always comes from the server.
+ */
+import type { PullDataset, SyncEntity } from './sync/types';
+
+/** Module keys the mobile app knows about (feature catalogue keys, beatplan_back/prisma/seed-catalogue.ts). */
+export type ModuleKey = 'visits' | 'attendance' | 'customers';
+
+/** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
+export type ModuleSet = readonly string[] | null | undefined;
+
+/** Screens (route names) that need a module. Home, Sync, Profile, Language … need none and are always shown. */
+export const SCREEN_MODULE: Record<string, ModuleKey> = {
+  beat: 'visits',
+  visit: 'visits',
+  customers: 'customers',
+  'customer-new': 'customers',
+  attendance: 'attendance',
+};
+
+export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance' };
+
+/** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
+export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = { customers: 'customers', visits: 'visits', attendance: 'attendance' };
+
+/**
+ * Unknown module set (older cached bootstrap without `modules`) → treated as enabled: the server still enforces,
+ * and hiding everything on an upgrade would strand users offline. An EMPTY list means "nothing enabled"
+ * (the contract sends [] while the subscription is not active).
+ */
+export function isModuleEnabled(modules: ModuleSet, key: string | null | undefined): boolean {
+  if (!key) return true;
+  if (!Array.isArray(modules)) return true;
+  return modules.includes(key);
+}
+
+export function isScreenEnabled(modules: ModuleSet, screen: string): boolean {
+  return isModuleEnabled(modules, SCREEN_MODULE[screen]);
+}
+
+/** Filters any list of items that may declare a `module`. */
+export function filterByModules<T extends { module?: string | null }>(items: readonly T[], modules: ModuleSet): T[] {
+  return items.filter((i) => isModuleEnabled(modules, i.module));
+}
+
+/** Modules that were enabled before and are not any more (bootstrap refresh). Unknown → nothing lost. */
+export function lostModules(before: ModuleSet, after: ModuleSet): string[] {
+  if (!Array.isArray(before) || !Array.isArray(after)) return [];
+  return before.filter((m) => !after.includes(m));
+}
+
+/** Modules that were turned (back) on. Unknown before → nothing "gained" (nothing was hidden). */
+export function gainedModules(before: ModuleSet, after: ModuleSet): string[] {
+  if (!Array.isArray(before) || !Array.isArray(after)) return [];
+  return after.filter((m) => !before.includes(m));
+}
