@@ -835,8 +835,59 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Platform dashboard: organizations, subscriptions, renewals due, billable users, builds */
+        /** Platform dashboard: organizations, subscriptions, renewals due, users, utilization, module adoption, force-update compliance, recent activity / security alerts (not for PLATFORM_SUPPORT). Filters: plan, status, industry, country; from / to bound activity and alerts */
         get: operations["PlatformQuotasController_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usage and licence report per organization from the latest usage_daily row on or before asOf */
+        get: operations["PlatformQuotasController_usageReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/usage/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the usage report (same filters; row cap; audited platform.export) */
+        get: operations["PlatformQuotasController_usageExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/quota-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quota threshold alerts (all organizations or one), newest first */
+        get: operations["PlatformQuotasController_quotaAlerts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -949,6 +1000,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/tenants/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the organization list with the list filters (UTF-8 BOM; > EXPORT_MAX_ROWS rows → 400 VALIDATION_FAILED TOO_MANY_ROWS); audited platform.export */
+        get: operations["PlatformTenantsController_exportCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/tenants/{id}": {
         parameters: {
             query?: never;
@@ -1012,6 +1080,74 @@ export interface paths {
         put?: never;
         /** Re-send the Org Admin invitation (reason required; target must hold an admin role; default: the first admin) */
         post: operations["PlatformTenantsController_resendInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users of the organization (mobile / e-mail always masked), paged */
+        get: operations["PlatformTenantsController_tenantUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Devices of the organization (platform, build, status, last seen), paged */
+        get: operations["PlatformTenantsController_tenantDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's own audit trail (action prefix filter), newest first */
+        get: operations["PlatformTenantsController_tenantAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{id}/hierarchy-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users per hierarchy tree and level (interim level source until Phase 5) */
+        get: operations["PlatformTenantsController_hierarchySummary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1431,6 +1567,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform role catalogue (data) */
+        get: operations["PlatformConsoleController_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform users: search (e-mail / name), role and status filters, paged */
+        get: operations["PlatformConsoleController_listUsers"];
+        put?: never;
+        /** Create a platform user and e-mail a set-password invitation; 409 DUPLICATE on e-mail */
+        post: operations["PlatformConsoleController_createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change roles / status. Self-disable or dropping your own SUPER_ADMIN, and disabling / demoting the last active SUPER_ADMIN → 409 INVALID_TRANSITION (details.reason SELF | LAST_SUPER_ADMIN). Disabling revokes sessions */
+        patch: operations["PlatformConsoleController_updateUser"];
+        trace?: never;
+    };
+    "/api/v1/platform/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform system settings (billing.policy, platform.security, quota.alerts) + version */
+        get: operations["PlatformConsoleController_systemSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change one setting key (validated per key); `version` must be the current one (else 409 CONFLICT VERSION_CONFLICT); audited, history kept */
+        patch: operations["PlatformConsoleController_updateSystemSetting"];
+        trace?: never;
+    };
+    "/api/v1/platform/settings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settings change history (before / after / reason / actor), newest first */
+        get: operations["PlatformConsoleController_settingsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mobile/bootstrap": {
         parameters: {
             query?: never;
@@ -1560,6 +1783,23 @@ export interface paths {
         };
         /** Read-only organization audit log under a support grant */
         get: operations["PlatformSupportController_supportAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/audit/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CSV export of the platform audit log with the list filters (UTF-8 BOM; > EXPORT_MAX_ROWS rows → 400 VALIDATION_FAILED TOO_MANY_ROWS); audited platform.export */
+        get: operations["PlatformSupportController_auditExport"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2353,8 +2593,7 @@ export interface components {
             name: string;
             description?: string;
             tierOrder: number;
-            /** @default 14 */
-            trialDays: number;
+            trialDays?: number;
             entitlements: components["schemas"]["PlanEntitlementInput"][];
             prices: components["schemas"]["PlanPriceInput"][];
             reason: string;
@@ -2711,6 +2950,13 @@ export interface components {
             maxDevicesOfOneUser: number;
             storageGb: number;
         };
+        EntitlementAlert: {
+            metric: string;
+            thresholdPct: number;
+            usage: number;
+            limit: number;
+            createdAt: string;
+        };
         TenantEntitlements: {
             /** Format: uuid */
             tenantId: string;
@@ -2723,6 +2969,7 @@ export interface components {
             overrides: components["schemas"]["OverrideRow"][];
             levelQuotas: components["schemas"]["LevelQuotaRow"][];
             usage: components["schemas"]["UsageNow"];
+            alerts: components["schemas"]["EntitlementAlert"][];
         };
         OverrideInput: {
             featureKey: string;
@@ -2829,6 +3076,49 @@ export interface components {
             };
             openMaintenanceWindows: number;
             generatedAt: string;
+            users: {
+                total: number;
+                active: number;
+            };
+            activeSessions: number;
+            utilization: {
+                usersPct: number | null;
+                hierarchyPct: number | null;
+                storagePct: number | null;
+            };
+            moduleAdoption: {
+                moduleKey: string;
+                organizations: number;
+            }[];
+            recentActivity: {
+                /** Format: uuid */
+                id: string;
+                action: string;
+                entity: string;
+                entityId: string | null;
+                /** Format: uuid */
+                tenantId: string | null;
+                /** Format: uuid */
+                actorPlatformUserId: string | null;
+                actorName: string | null;
+                reason: string | null;
+                createdAt: string;
+            }[];
+            securityAlerts: {
+                /** Format: uuid */
+                id: string;
+                type: string;
+                /** Format: uuid */
+                platformUserId: string | null;
+                platformUserName: string | null;
+                ip: string | null;
+                createdAt: string;
+            }[];
+            forceUpdateCompliance: {
+                devices: number;
+                onSupportedBuild: number;
+                pct: number | null;
+            };
         };
         AdminUserCreateRequest: {
             employeeCode: string;
@@ -2859,6 +3149,190 @@ export interface components {
             createdAt: string;
         };
         AdminUserList: components["schemas"]["AdminUserRow"][];
+        PlatformRoleRow: {
+            key: string;
+            name: string;
+            description: string;
+        };
+        PlatformRoleList: components["schemas"]["PlatformRoleRow"][];
+        PlatformUserRow: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            name: string;
+            roles: string[];
+            /** @enum {string} */
+            status: "ACTIVE" | "DISABLED";
+            lastLoginAt: string | null;
+            createdAt: string;
+        };
+        PlatformUserList: components["schemas"]["PlatformUserRow"][];
+        PlatformUserCreateRequest: {
+            email: string;
+            name: string;
+            roles: string[];
+            reason: string;
+        };
+        PlatformUserCreateResponse: {
+            user: components["schemas"]["PlatformUserRow"];
+            invitation: {
+                /** @enum {string} */
+                status: "SENT" | "FAILED";
+                /** @enum {string} */
+                channel: "EMAIL";
+                expiresAt: string;
+            };
+        };
+        PlatformUserUpdateRequest: {
+            roles?: string[];
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
+            reason: string;
+        };
+        UsageReportRow: {
+            /** Format: uuid */
+            tenantId: string;
+            orgCode: string;
+            name: string;
+            /** @enum {string} */
+            status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED";
+            planKey: string | null;
+            planName: string | null;
+            activeUsers: number;
+            totalUsers: number;
+            maxUsers: number | null;
+            utilizationPct: number | null;
+            devices: number;
+            hierarchyDepthUsed: number;
+            maxHierarchyLevels: number;
+            modulesEnabled: number;
+            storageGb: number;
+            measuredOn: string | null;
+        };
+        UsageReport: {
+            totals: {
+                organizations: number;
+                activeUsers: number;
+                totalUsers: number;
+                licensedUsers: number | null;
+                devices: number;
+                storageGb: number;
+            };
+            rows: components["schemas"]["UsageReportRow"][];
+            page: number;
+            pageSize: number;
+            total: number;
+            hasMore: boolean;
+            asOf: string;
+        };
+        BillingPolicySetting: {
+            reminderDays: number[];
+            graceDays: number;
+            trialDays: number;
+        };
+        PlatformSecuritySetting: {
+            passwordMinLength: number;
+            lockoutThreshold: number;
+            lockoutMinutes: number;
+            sessionIdleMinutes: number;
+        };
+        QuotaAlertsSetting: {
+            thresholdsPct: number[];
+        };
+        SystemSettings: {
+            version: number;
+            settings: {
+                "billing.policy": components["schemas"]["BillingPolicySetting"];
+                "platform.security": components["schemas"]["PlatformSecuritySetting"];
+                "quota.alerts": components["schemas"]["QuotaAlertsSetting"];
+            };
+            updatedAt: string | null;
+            updatedBy: {
+                /** Format: uuid */
+                id: string;
+                name: string | null;
+            } | null;
+        };
+        SystemSettingUpdateRequest: {
+            /** @enum {string} */
+            key: "billing.policy" | "platform.security" | "quota.alerts";
+            value: unknown;
+            reason: string;
+            version: number;
+        };
+        SystemSettingHistoryRow: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            version: number | null;
+            before: unknown;
+            after: unknown;
+            reason: string | null;
+            /** Format: uuid */
+            actorPlatformUserId: string | null;
+            actorName: string | null;
+            createdAt: string;
+        };
+        SystemSettingHistoryList: components["schemas"]["SystemSettingHistoryRow"][];
+        TenantUserViewRow: {
+            /** Format: uuid */
+            id: string;
+            employeeCode: string;
+            name: string;
+            roles: string[];
+            status: string;
+            mobileMasked: string;
+            emailMasked: string | null;
+            lastLoginAt: string | null;
+        };
+        TenantUserViewList: components["schemas"]["TenantUserViewRow"][];
+        TenantDeviceViewRow: {
+            /** Format: uuid */
+            id: string;
+            userName: string | null;
+            platform: string;
+            appBuild: number | null;
+            status: string;
+            lastSeenAt: string | null;
+        };
+        TenantDeviceViewList: components["schemas"]["TenantDeviceViewRow"][];
+        TenantAuditViewRow: {
+            /** Format: uuid */
+            id: string;
+            action: string;
+            entity: string;
+            entityId: string | null;
+            /** Format: uuid */
+            actorUserId: string | null;
+            actorName: string | null;
+            channel: string | null;
+            reason: string | null;
+            createdAt: string;
+        };
+        TenantAuditViewList: components["schemas"]["TenantAuditViewRow"][];
+        HierarchySummaryRow: {
+            treeKey: string;
+            levelOrder: number;
+            levelName: string | null;
+            users: number;
+        };
+        HierarchySummary: components["schemas"]["HierarchySummaryRow"][];
+        QuotaAlertRow: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenantId: string;
+            orgCode: string;
+            name: string;
+            metric: string;
+            thresholdPct: number;
+            usage: number;
+            limit: number;
+            periodKey: string;
+            resolvedAt: string | null;
+            createdAt: string;
+        };
+        QuotaAlertList: components["schemas"]["QuotaAlertRow"][];
         AppConfigResponse: {
             /** @enum {string} */
             platform: "android" | "ios";
@@ -3039,7 +3513,7 @@ export interface components {
             /** @default false */
             forceUpdate: boolean;
             gracePeriodHours?: number;
-            reason?: string;
+            reason: string;
         };
         AppVersionUpdateRequest: {
             versionName?: string;
@@ -3051,7 +3525,7 @@ export interface components {
             blockedBuilds?: number[];
             forceUpdate?: boolean;
             gracePeriodHours?: number | null;
-            reason?: string;
+            reason: string;
         };
         AppVersionRow: {
             /** Format: uuid */
@@ -3084,12 +3558,12 @@ export interface components {
             /** Format: date-time */
             endsAt?: string;
             allowLogin: boolean;
-            reason?: string;
+            reason: string;
         };
         MaintenanceDisableRequest: {
             /** Format: uuid */
             id: string;
-            reason?: string;
+            reason: string;
         };
         MaintenanceWindowRow: {
             /** Format: uuid */
@@ -5458,7 +5932,14 @@ export interface operations {
     };
     PlatformQuotasController_dashboard: {
         parameters: {
-            query?: never;
+            query?: {
+                country?: unknown;
+                industry?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                to?: unknown;
+                from?: unknown;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5475,6 +5956,106 @@ export interface operations {
                         success: true;
                         data: components["schemas"]["PlatformDashboard"];
                         meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_usageReport: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                q?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                asOf?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["UsageReport"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformQuotasController_usageExport: {
+        parameters: {
+            query?: {
+                q?: unknown;
+                status?: unknown;
+                planKey?: unknown;
+                asOf?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformQuotasController_quotaAlerts: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                tenantId?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["QuotaAlertList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
                     };
                 };
             };
@@ -5799,6 +6380,29 @@ export interface operations {
             };
         };
     };
+    PlatformTenantsController_exportCsv: {
+        parameters: {
+            query?: {
+                planKey?: unknown;
+                country?: unknown;
+                industry?: unknown;
+                status?: unknown;
+                search?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PlatformTenantsController_detail: {
         parameters: {
             query?: never;
@@ -5975,6 +6579,160 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["ResendInviteResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantUsers: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                q?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantUserViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantDevices: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantDeviceViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_tenantAudit: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                action?: unknown;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["TenantAuditViewList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_hierarchySummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["HierarchySummary"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
@@ -7044,6 +7802,266 @@ export interface operations {
             };
         };
     };
+    PlatformConsoleController_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformRoleList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_listUsers: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                status?: "ACTIVE" | "DISABLED";
+                role?: unknown;
+                q?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformUserList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_createUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the first response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformUserCreateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformUserCreateResponse"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_updateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformUserUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["PlatformUserRow"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_systemSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettings"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_updateSystemSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemSettingUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettings"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformConsoleController_settingsHistory: {
+        parameters: {
+            query?: {
+                pageSize?: unknown;
+                page?: unknown;
+                key?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["SystemSettingHistoryList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                        pagination?: components["schemas"]["Pagination"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     BootstrapController_get: {
         parameters: {
             query?: never;
@@ -7378,6 +8396,31 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    PlatformSupportController_auditExport: {
+        parameters: {
+            query?: {
+                to?: unknown;
+                from?: unknown;
+                actorPlatformUserId?: unknown;
+                tenantId?: unknown;
+                entityId?: unknown;
+                entity?: unknown;
+                action?: unknown;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
