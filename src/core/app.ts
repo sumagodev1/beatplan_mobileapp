@@ -8,12 +8,21 @@ import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import i18n, { setTenantTerminology } from '../i18n';
 import { env } from '../config/env';
-import { createHttpClient } from './api/http';
+import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
-import type { BeatplanApi, Bootstrap } from './api/contracts';
-import { ApiError } from './api/types';
-import { getDb, wipeDatabase } from './db/database';
+import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY, type MockScenario } from './api/mockAuth';
+import type { BeatplanApi, Bootstrap, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
+import { ApiError, detailString } from './api/types';
+import { withErrorInterceptor } from './api/interceptor';
+import type { AccountStateCode } from './api/errorText';
+import { destroyDatabase, getDb, wipeDatabase } from './db/database';
+import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
+import { heartbeatDue, processHeartbeat } from './device/heartbeat';
+import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
+import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { clearLocalData, type WipeKeys } from './security/wipe';
+import { locationPermission } from './location';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
@@ -43,7 +52,43 @@ type AppStore = {
   counts: { pending: number; failed: number; conflicts: number };
   /** Bumped after any local write so screens reload from SQLite. */
   dataVersion: number;
+  // ---- Phase 2: auth, sessions, devices ----
+  loginMethods: LoginMethod[];
+  passwordPolicy: Partial<PasswordPolicy> | null;
+  me: Me | null;
+  /** MB-05: one-time profile confirmation still required. */
+  needsProfileConfirm: boolean;
+  /** Confirmation captured offline, waiting to be sent. */
+  profileConfirmQueued: boolean;
+  biometric: { available: boolean; kind: BiometricKind; enabled: boolean };
+  biometricOfferPending: boolean;
+  /** Biometric app lock is showing (MB-04). */
+  locked: boolean;
+  /** Why the user was stopped (state screens). Shown by /account-state. */
+  authNotice: AuthNotice | null;
+  /**
+   * A different person is signing in while the previous user's work is still unsynced on this phone (M9).
+   * Sign-in is paused on /(auth)/previous-user-data until they cancel or explicitly discard that work.
+   */
+  previousUserPending: { count: number } | null;
 };
+
+export type AuthNoticeCode = AccountStateCode | 'ACCOUNT_LOCKED' | 'SESSION_EXPIRED' | 'SIGN_IN_INCOMPLETE';
+
+/**
+ * The live API stores tokens through `secure`, which falls back to AsyncStorage (plain localStorage) on web.
+ * The web build is a mock-mode demo only: with a live server it shows a blocking message instead.
+ */
+export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 'live';
+
+/** Thrown by finishSignIn when another user's unsynced work is on this phone (see previousUserPending). */
+export class PreviousUserDataError extends Error {
+  constructor(public readonly count: number) {
+    super('Unsynced work of another user is on this phone');
+    this.name = 'PreviousUserDataError';
+  }
+}
+export type AuthNotice = { code: AuthNoticeCode; details?: Record<string, unknown> };
 
 export const useApp = create<AppStore>(() => ({
   online: true,
@@ -58,6 +103,16 @@ export const useApp = create<AppStore>(() => ({
   lastReport: null,
   counts: { pending: 0, failed: 0, conflicts: 0 },
   dataVersion: 0,
+  loginMethods: ['OTP'],
+  passwordPolicy: null,
+  me: null,
+  needsProfileConfirm: false,
+  profileConfirmQueued: false,
+  biometric: { available: false, kind: 'generic', enabled: false },
+  biometricOfferPending: false,
+  locked: false,
+  authNotice: null,
+  previousUserPending: null,
 }));
 const set = useApp.setState;
 const get = useApp.getState;
@@ -65,15 +120,94 @@ const get = useApp.getState;
 let accessToken: string | null = null;
 let deviceId: string | null = null;
 
-function blockFromServer(code: string) {
+let backgroundedAt: number | null = null;
+let lastHeartbeatAt: number | null = null;
+/** Idempotency key of the current sign-in's device registration (same key on every retry of that sign-in). */
+let registerKey: string | null = null;
+
+/**
+ * Session epoch (M8): bumped whenever a session ends or a new one starts. A sync run remembers the epoch it
+ * started in; its outbox / cursor / applier writes are refused once the epoch changed, so a run still in flight
+ * can never write the previous session's data into a wiped (or another user's) database.
+ */
+let sessionEpoch = 0;
+let syncRunEpoch: number | null = null;
+export class StaleSessionError extends Error {
+  readonly code = 'STALE_SESSION';
+  constructor() {
+    super('The session changed while sync was running');
+    this.name = 'StaleSessionError';
+  }
+}
+function assertSyncEpoch() {
+  if (engine.isRunning() && syncRunEpoch !== null && syncRunEpoch !== sessionEpoch) throw new StaleSessionError();
+}
+/** Database access for the sync engine (outbox, cursors, applier): refused after the session changed. */
+async function syncDb() {
+  assertSyncEpoch();
+  const db = await getDb();
+  assertSyncEpoch();
+  return db;
+}
+function newSessionEpoch() {
+  sessionEpoch += 1;
+}
+
+/** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
+const SYNC_STOP_TIMEOUT_MS = 5_000;
+
+/** Blocking codes from the HTTP client / sync engine. DEVICE_REVOKED is handled by the API interceptor (it needs details.wipe). */
+function blockFromServer(code: string, details?: Record<string, unknown>) {
   if (code === 'FORCE_UPDATE_REQUIRED') {
     set({ gate: { kind: 'FORCE_UPDATE', reason: 'SERVER_REJECTED', storeUrl: '', latestVersionName: '' } });
   } else if (code === 'MAINTENANCE_BLOCKED') {
     set({ gate: { kind: 'MAINTENANCE' } });
-  } else if (code === 'DEVICE_REVOKED') {
-    void actions.logout(true);
-  } else if (code === 'UNAUTHENTICATED') {
-    set({ session: 'signedOut' });
+  } else if (code === 'UNAUTHENTICATED' && get().session === 'signedIn') {
+    void endSession({ code: 'SESSION_EXPIRED', ...(details?.reason ? { details: { reason: details.reason } } : {}) });
+  }
+}
+
+/** Account / tenant / device states that end a running session with their own state screen. */
+const SESSION_ENDING_CODES = new Set(['ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED']);
+
+/** App-wide reaction to API errors from ANY call (login, refresh, heartbeat, sync, …). Runs once per error. */
+function onApiError(e: unknown) {
+  if (!(e instanceof ApiError)) return;
+  if (e.code === 'DEVICE_REVOKED') {
+    const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
+    void actions.handleDeviceRevoked(wipe);
+  } else if (e.code === 'FORCE_UPDATE_REQUIRED' || e.code === 'MAINTENANCE_BLOCKED') {
+    blockFromServer(e.code);
+  } else if (SESSION_ENDING_CODES.has(e.code) && get().session === 'signedIn') {
+    // ARCHIVED tenants are read-only: keep the session, writes simply fail.
+    if (e.code === 'TENANT_SUSPENDED' && detailString(e, 'status') === 'ARCHIVED') return;
+    void endSession({ code: e.code as AuthNoticeCode, details: (e.details as Record<string, unknown>) ?? undefined });
+  }
+}
+
+/** Refresh failures that say nothing about the session: keep the tokens and try again later. */
+function isTransientRefreshFailure(e: ApiError) {
+  if (['NETWORK_ERROR', 'TIMEOUT', 'RATE_LIMITED', 'INTERNAL_ERROR', 'CONFLICT', 'MAINTENANCE_BLOCKED', 'FORCE_UPDATE_REQUIRED'].includes(e.code)) return true;
+  return (e.status ?? 0) >= 500;
+}
+
+async function refreshTokens(): Promise<RefreshOutcome> {
+  const rt = await secure.get(KEYS.refreshToken);
+  if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
+  const epoch = sessionEpoch;
+  try {
+    const tokens = await api.refresh(rt);
+    // Signed out (or someone else signed in) while the refresh was in flight: never resurrect old tokens.
+    if (epoch !== sessionEpoch) return { rejected: true, code: 'UNAUTHENTICATED' };
+    await storeTokens(tokens.accessToken, tokens.refreshToken);
+    return { token: tokens.accessToken };
+  } catch (e) {
+    if (!(e instanceof ApiError)) return { transient: new ApiError('NETWORK_ERROR', String(e), true) };
+    if (isTransientRefreshFailure(e)) {
+      // 409 (C5/C6) and friends arrive as retryable=false sometimes: sync must back off, not give up.
+      return { transient: e.retryable ? e : new ApiError(e.code, e.message, true, e.details, e.status) };
+    }
+    return { rejected: true, code: e.code, error: e };
   }
 }
 
@@ -85,22 +219,12 @@ const http = createHttpClient({
   getOrgCode: () => get().orgCode,
   getDeviceId: () => deviceId,
   getAccessToken: () => accessToken,
-  refresh: async () => {
-    const rt = await secure.get(KEYS.refreshToken);
-    if (!rt) return null;
-    try {
-      const tokens = await api.refresh(rt);
-      await storeTokens(tokens.accessToken, tokens.refreshToken);
-      return tokens.accessToken;
-    } catch {
-      return null;
-    }
-  },
+  refresh: refreshTokens,
   onBlocked: blockFromServer,
   uuid,
 });
 
-export const api: BeatplanApi =
+const rawApi: BeatplanApi =
   env.apiMode === 'live'
     ? createLiveApi(http, uuid)
     : createMockApi({
@@ -109,14 +233,18 @@ export const api: BeatplanApi =
         buildNumber: env.buildNumber,
         isOnline: () => get().online,
         today: todayStr,
+        latencyMs: env.mockLatencyMs,
       });
+export const api: BeatplanApi = withErrorInterceptor(rawApi, onApiError);
 
 export const repos = createRepositories(getDb);
+/** The sync engine's own view of the database: every access is checked against the session epoch. */
+const syncRepos = createRepositories(syncDb);
 
 export const engine = new SyncEngine({
-  store: new SqliteOutboxStore(getDb),
-  cursors: new SqliteCursorStore(getDb),
-  applier: repos.applier,
+  store: new SqliteOutboxStore(syncDb),
+  cursors: new SqliteCursorStore(syncDb),
+  applier: syncRepos.applier,
   uuid,
   transport: {
     async push(ops) {
@@ -148,9 +276,14 @@ async function storeTokens(access: string, refresh: string) {
   await secure.set(KEYS.refreshToken, refresh);
 }
 
+/** Badge counts are cosmetic: never let a failed read (e.g. DB being wiped) become an unhandled rejection. */
 async function refreshCounts() {
-  const counts = await engine.counts();
-  set({ counts });
+  try {
+    const counts = await engine.counts();
+    set({ counts });
+  } catch {
+    // keep the previous counts; the next local write or sync refreshes them
+  }
 }
 
 async function afterLocalWrite() {
@@ -160,53 +293,114 @@ async function afterLocalWrite() {
 }
 
 let started = false;
+const disposers: (() => void)[] = [];
 
 export const actions = {
   /** Called once from the root layout. */
   async start() {
     if (started) return;
     started = true;
-    deviceId = (await kv.getItem(KEYS.deviceId)) ?? uuid();
-    await kv.setItem(KEYS.deviceId, deviceId);
+    if (LIVE_API_BLOCKED_ON_WEB) {
+      // Nothing is restored or stored: the root layout shows "use the phone app" instead.
+      set({ session: 'signedOut', gateChecked: true });
+      return;
+    }
+    await ensureDeviceId();
     const devOffline = (await kv.getItem(KEYS.devOffline)) === '1';
     const net = await NetInfo.fetch();
     set({ devOffline, online: isOnline(net.isConnected, net.isInternetReachable, devOffline) });
 
-    NetInfo.addEventListener((s) => {
+    const unNet = NetInfo.addEventListener((s) => {
       const was = get().online;
       const now = isOnline(s.isConnected, s.isInternetReachable, get().devOffline);
       set({ online: now });
       if (!was && now) void actions.onReconnect();
     });
-    AppState.addEventListener('change', (st) => {
-      if (st === 'active') {
-        void actions.checkGate();
-        if (get().online) void actions.syncNow();
+    const appStateSub = AppState.addEventListener('change', (st) => {
+      if (st === 'background') {
+        backgroundedAt = Date.now();
+      } else if (st === 'active') {
+        void actions.onResume();
       }
     });
     engine.subscribe(() => void refreshCounts());
-    setInterval(() => {
+    const timer = setInterval(() => {
       if (get().online && get().session === 'signedIn') void actions.syncNow();
     }, 60_000);
+    disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Session restore (works offline: data and bootstrap are local).
-    const [at, org, boot, last] = await Promise.all([
+    const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap] = await Promise.all([
       secure.get(KEYS.accessToken),
       kv.getItem(KEYS.orgCode),
       kv.getJSON<Bootstrap>(KEYS.bootstrap),
       kv.getItem(KEYS.lastSyncAt),
+      kv.getJSON<Me>(KEYS.me),
+      kv.getJSON<LoginMethod[]>(KEYS.loginMethods),
+      kv.getJSON<Partial<PasswordPolicy>>(KEYS.passwordPolicy),
+      kv.getItem(KEYS.needsProfileConfirm),
+      kv.getItem(KEYS.pendingProfileConfirm),
+      kv.getItem(KEYS.biometricEnabled),
+      kv.getJSON<AuthNotice>(KEYS.authNotice),
+      getBiometricCapability(),
     ]);
-    accessToken = at;
-    set({ orgCode: org, bootstrap: boot, lastSyncAt: last ? Number(last) : null, session: at && boot ? 'signedIn' : 'signedOut' });
-    if (at && boot) {
+    const signedIn = !!(at && boot);
+    accessToken = signedIn ? at : null;
+    const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };
+    set({
+      orgCode: org,
+      bootstrap: boot,
+      me,
+      loginMethods: methods?.length ? methods : ['OTP'],
+      passwordPolicy: pwPolicy,
+      lastSyncAt: last ? Number(last) : null,
+      session: signedIn ? 'signedIn' : 'signedOut',
+      needsProfileConfirm: signedIn && needsConfirm === '1',
+      profileConfirmQueued: signedIn && !!queuedConfirm,
+      biometric,
+      locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
+      // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
+      authNotice: signedIn || notice?.code === 'SIGN_IN_INCOMPLETE' ? null : notice,
+    });
+    if (signedIn) {
       await getDb();
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
       await loadTerminology();
       await refreshCounts();
+      void actions.heartbeat(true);
+      void actions.flushProfileConfirm();
+    } else if (at) {
+      // Tokens without a finished sign-in (app killed mid sign-in): start clean.
+      accessToken = null;
+      await secure.remove(KEYS.accessToken);
+      await secure.remove(KEYS.refreshToken);
+    }
+  },
+
+  /** Stops timers and listeners started by start() (tests / fast refresh). */
+  dispose() {
+    while (disposers.length) disposers.pop()?.();
+    started = false;
+  },
+
+  /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
+  async onResume() {
+    const s = get();
+    const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
+    if (!s.locked && shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) set({ locked: true });
+    backgroundedAt = null;
+    // Enrolment may have changed in OS settings while we were away.
+    void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
+    void actions.checkGate();
+    if (get().online && get().session === 'signedIn') {
+      void actions.heartbeat();
+      void actions.flushProfileConfirm();
+      void actions.syncNow();
     }
   },
 
   async checkGate() {
+    if (LIVE_API_BLOCKED_ON_WEB) return { kind: 'OK' } as GateDecision;
     const res = await checkVersion({
       fetchPolicy: () => api.appConfig(),
       readCache: () => kv.getJSON<CachedPolicy>(KEYS.versionPolicy),
@@ -229,7 +423,11 @@ export const actions = {
 
   async onReconnect() {
     await actions.checkGate();
-    if (get().session === 'signedIn') await actions.syncNow();
+    if (get().session === 'signedIn') {
+      void actions.heartbeat();
+      await actions.flushProfileConfirm();
+      await actions.syncNow();
+    }
   },
 
   async syncNow(force = false) {
@@ -237,8 +435,13 @@ export const actions = {
     const gate = get().gate;
     if (gate && (gate.kind === 'FORCE_UPDATE' || gate.kind === 'MAINTENANCE')) return null;
     set({ syncing: true });
+    // A run already in flight keeps the epoch it started with (single flight in the engine).
+    if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
+    const epoch = syncRunEpoch;
     try {
       const report = await engine.syncNow({ force });
+      // The session ended / changed during the run: report it, but record nothing for the next session.
+      if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
       const patch: Partial<AppStore> = { lastReport: report };
       if (!report.error) {
         patch.lastSyncAt = Date.now();
@@ -254,33 +457,295 @@ export const actions = {
     }
   },
 
-  // ---------- auth ----------
+  // ---------- auth (MB-01..05, PHASE2_CONTRACT §3–5) ----------
   async discover(orgCode: string) {
     const res = await api.discover(orgCode.trim().toUpperCase());
-    await kv.setItem(KEYS.orgCode, res.orgCode);
-    set({ orgCode: res.orgCode });
+    const methods = res.loginMethods?.length ? res.loginMethods : (['OTP'] as LoginMethod[]);
+    await Promise.all([
+      kv.setItem(KEYS.orgCode, res.orgCode),
+      kv.setJSON(KEYS.loginMethods, methods),
+      res.passwordPolicy ? kv.setJSON(KEYS.passwordPolicy, res.passwordPolicy) : kv.removeItem(KEYS.passwordPolicy),
+    ]);
+    set({ orgCode: res.orgCode, loginMethods: methods, passwordPolicy: res.passwordPolicy ?? null });
     return res;
   },
-  requestOtp: (mobile: string) => api.requestOtp(get().orgCode ?? '', mobile),
+  requestOtp: (mobile: string): Promise<OtpChallenge> => api.requestOtp(get().orgCode ?? '', mobile),
+  resendOtp: (mobile: string): Promise<OtpChallenge> => api.resendOtp(get().orgCode ?? '', mobile),
   async verifyOtp(mobile: string, otp: string) {
     const tokens = await api.verifyOtp(get().orgCode ?? '', mobile, otp);
-    await storeTokens(tokens.accessToken, tokens.refreshToken);
-    await api.registerDevice({ deviceId: deviceId ?? uuid(), platform: Platform.OS, model: String(Platform.Version) });
-    const boot = await api.bootstrap();
-    await kv.setJSON(KEYS.bootstrap, boot);
-    await getDb();
-    set({ bootstrap: boot, session: 'signedIn' });
+    await completeSignIn(tokens);
+  },
+  async passwordLogin(identifier: string, password: string) {
+    const tokens = await api.passwordLogin(get().orgCode ?? '', identifier.trim(), password);
+    await completeSignIn(tokens);
+  },
+  forgotPassword: (mobile: string): Promise<OtpChallenge> => api.forgotPassword(get().orgCode ?? '', mobile),
+  resetPassword: (mobile: string, otp: string, newPassword: string) =>
+    api.resetPassword({ orgCode: get().orgCode ?? '', mobile, otp, newPassword }),
+
+  /**
+   * Steps after tokens: device registration → /auth/me → bootstrap. Safe to retry (device
+   * registration is idempotent), so a network failure here shows "retry" instead of a re-login.
+   */
+  async finishSignIn(opts: { discardPreviousUserData?: boolean } = {}) {
+    unlockDatabase(); // a new sign-in may use the database again (locked after a device wipe)
+    try {
+      // C8: body.deviceId must equal the X-Device-Id header, so both come from the same stored id.
+      const id = await ensureDeviceId();
+      registerKey ??= uuid();
+      await api.registerDevice({
+        deviceId: id,
+        platform: Platform.OS,
+        model: String(Platform.constants && 'Model' in Platform.constants ? (Platform.constants as { Model?: string }).Model : Platform.OS),
+        osVersion: String(Platform.Version),
+        appVersion: env.appVersion,
+        appBuild: env.buildNumber,
+      }, registerKey);
+      const me = await api.me();
+      if (!me.channels.includes('MOBILE')) {
+        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: me.channels });
+      }
+      // A different person signing in on this phone never sees the previous user's local data — but the
+      // previous user's unsynced work is never wiped silently either (M9): ask first.
+      const lastUser = await kv.getItem(KEYS.lastUserId);
+      if (lastUser && lastUser !== me.user.id) {
+        if (!opts.discardPreviousUserData) {
+          const c = await engine.counts();
+          const unsynced = c.pending + c.failed + c.conflicts;
+          if (unsynced > 0) {
+            set({ previousUserPending: { count: unsynced } });
+            throw new PreviousUserDataError(unsynced);
+          }
+        }
+        await wipeDatabase();
+      }
+      const boot = await api.bootstrap();
+      const queued = await kv.getItem(KEYS.pendingProfileConfirm);
+      const needsProfileConfirm = !me.user.profileConfirmedAt && !queued;
+      const cap = await getBiometricCapability();
+      const offered = (await kv.getItem(KEYS.biometricOffered)) === '1';
+      const enabled = (await kv.getItem(KEYS.biometricEnabled)) === '1';
+      await Promise.all([
+        kv.setItem(KEYS.lastUserId, me.user.id),
+        kv.setJSON(KEYS.me, me),
+        kv.setJSON(KEYS.bootstrap, boot),
+        kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
+        kv.removeItem(KEYS.authNotice),
+      ]);
+      await getDb();
+      await engine.recoverAfterRestart(); // ops left SYNCING by a run the previous session ended
+      lastHeartbeatAt = null;
+      set({
+        me,
+        bootstrap: boot,
+        session: 'signedIn',
+        needsProfileConfirm,
+        profileConfirmQueued: !!queued,
+        biometric: { available: cap.available, kind: cap.kind, enabled: enabled && cap.available },
+        biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
+        locked: false,
+        authNotice: null,
+        previousUserPending: null,
+      });
+      registerKey = null;
+      engine.resume();
+    } catch (e) {
+      if (e instanceof PreviousUserDataError) {
+        // Tokens are kept: the user decides on /(auth)/previous-user-data (cancel → logout(false)).
+        throw e;
+      }
+      if (e instanceof ApiError && (e.code === 'NETWORK_ERROR' || e.code === 'TIMEOUT')) {
+        // Tokens are kept so "Retry" can finish without a new OTP/password.
+        actions.showAuthNotice({ code: 'SIGN_IN_INCOMPLETE' });
+      } else {
+        // Account / device / channel problem: the half-created session must not survive.
+        await dropTokens(true);
+      }
+      throw e;
+    }
+    void actions.heartbeat(true);
     await actions.syncNow(true);
   },
+
+  /** Where to go after sign-in / unlock: profile confirmation (MB-05) → biometric offer (MB-04) → home. */
+  nextRoute(): '/(app)/profile-confirm' | '/(app)/biometric-setup' | '/(app)/(tabs)' {
+    const s = get();
+    if (s.needsProfileConfirm) return '/(app)/profile-confirm';
+    if (s.biometricOfferPending) return '/(app)/biometric-setup';
+    return '/(app)/(tabs)';
+  },
+
+  /**
+   * MB-05. Online → PATCH now. Offline → saved on the phone and sent automatically on reconnect /
+   * resume (idempotent PATCH), so a field user is never blocked from working. See DECISIONS_LOG.
+   */
+  async confirmProfile(input: { name?: string; email?: string }): Promise<'CONFIRMED' | 'QUEUED'> {
+    const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
+    // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
+    const idempotencyKey = uuid();
+    if (get().online) {
+      try {
+        await api.confirmProfile(body, idempotencyKey);
+        await applyProfileConfirmed(body);
+        return 'CONFIRMED';
+      } catch (e) {
+        if (!(e instanceof ApiError) || !e.retryable) throw e;
+      }
+    }
+    const queued: QueuedProfileConfirm = { ...body, idempotencyKey };
+    await kv.setJSON(KEYS.pendingProfileConfirm, queued);
+    await kv.setItem(KEYS.needsProfileConfirm, '0');
+    set({ needsProfileConfirm: false, profileConfirmQueued: true });
+    return 'QUEUED';
+  },
+  async flushProfileConfirm(): Promise<void> {
+    const queued = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
+    if (!queued || !get().online || get().session !== 'signedIn') return;
+    const { idempotencyKey, ...body } = queued;
+    if (!idempotencyKey) {
+      // Queued by an older build without a key: give it one now and keep it for every later retry.
+      await kv.setJSON(KEYS.pendingProfileConfirm, { ...queued, idempotencyKey: uuid() });
+      return actions.flushProfileConfirm();
+    }
+    try {
+      await api.confirmProfile(body, idempotencyKey);
+      await kv.removeItem(KEYS.pendingProfileConfirm);
+      await applyProfileConfirmed(body);
+    } catch (e) {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+        // Server rejected what was typed offline (e.g. e-mail): ask the user again.
+        await kv.removeItem(KEYS.pendingProfileConfirm);
+        await kv.setItem(KEYS.needsProfileConfirm, '1');
+        set({ needsProfileConfirm: true, profileConfirmQueued: false });
+      }
+    }
+  },
+
+  /** Heartbeat on launch and resume (PHASE2_CONTRACT §4). */
+  async heartbeat(force = false) {
+    if (get().session !== 'signedIn' || !get().online) return;
+    const now = Date.now();
+    if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
+    lastHeartbeatAt = now;
+    let res;
+    try {
+      res = await api.heartbeat({
+        appVersion: env.appVersion,
+        appBuild: env.buildNumber,
+        osVersion: String(Platform.Version),
+        locationPermission: await locationPermission().catch(() => undefined),
+      });
+    } catch {
+      return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
+    }
+    const stored = await kv.getItem(KEYS.configVersion);
+    const outcome = processHeartbeat(res, stored === null ? null : Number(stored));
+    if (outcome.kind === 'REVOKED') {
+      await actions.handleDeviceRevoked(outcome.wipe);
+      return;
+    }
+    if (outcome.configChanged) {
+      await kv.setItem(KEYS.configVersion, String(outcome.configurationVersion));
+      await actions.checkGate(); // re-check version / maintenance policy
+    }
+    // Tenant settings (branding, policies, …) changed on the server: reload bootstrap without a new sign-in.
+    if (typeof res.tenantConfigVersion === 'number') {
+      const known = await kv.getItem(KEYS.tenantConfigVersion);
+      if (known !== String(res.tenantConfigVersion) && (await refreshBootstrap())) {
+        await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
+      }
+    }
+    return outcome;
+  },
+
+  /** DEVICE_REVOKED from any call (incl. sync) or heartbeat. Single-flight. */
+  handleDeviceRevoked(wipe: boolean): Promise<void> {
+    revoking ??= (async () => {
+      accessToken = null;
+      newSessionEpoch();
+      engine.pause();
+      // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
+      await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+      if (wipe) lockDatabaseUntilSignIn(); // nothing may re-create the DB until the next sign-in
+      await clearLocalData(
+        wipe,
+        { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem },
+        wipe ? REVOKE_WIPE_KEYS : SESSION_KEYS,
+      );
+      resetSessionState(wipe);
+      actions.showAuthNotice({ code: 'DEVICE_REVOKED', details: { wipe } });
+    })().finally(() => {
+      revoking = null;
+    });
+    return revoking;
+  },
+
+  showAuthNotice(notice: AuthNotice) {
+    set({ authNotice: notice });
+    void kv.setJSON(KEYS.authNotice, notice);
+  },
+  clearAuthNotice() {
+    set({ authNotice: null });
+    void kv.removeItem(KEYS.authNotice);
+  },
+
+  // ---------- biometric lock (MB-04) ----------
+  async refreshBiometric() {
+    const cap = await getBiometricCapability();
+    set((s) => ({ biometric: { ...s.biometric, available: cap.available, kind: cap.kind } }));
+    return cap;
+  },
+  /** Turning ON requires one successful scan, so nobody enables it on someone else's face. */
+  async setBiometricEnabled(on: boolean, labels: BiometricLabels): Promise<BiometricResult | 'disabled'> {
+    if (!on) {
+      await kv.setItem(KEYS.biometricEnabled, '0');
+      set((s) => ({ biometric: { ...s.biometric, enabled: false } }));
+      return 'disabled';
+    }
+    const result = await authenticateBiometric(labels);
+    if (result === 'success') {
+      await kv.setItem(KEYS.biometricEnabled, '1');
+      set((s) => ({ biometric: { ...s.biometric, enabled: true } }));
+    }
+    return result;
+  },
+  async completeBiometricOffer(enable: boolean, labels: BiometricLabels) {
+    const result = enable ? await actions.setBiometricEnabled(true, labels) : 'disabled';
+    await kv.setItem(KEYS.biometricOffered, '1');
+    set({ biometricOfferPending: false });
+    return result;
+  },
+  async unlock(labels: BiometricLabels): Promise<BiometricResult> {
+    const result = await authenticateBiometric(labels);
+    if (result === 'success' || result === 'unavailable') {
+      // 'unavailable' = enrolment removed in OS settings: the lock can no longer apply.
+      backgroundedAt = null;
+      set({ locked: false });
+    }
+    return result;
+  },
+  /** Fallback when biometrics fail: re-login with OTP/password. Unsynced work stays (encrypted). */
+  async lockFallbackToLogin() {
+    await endSession(null);
+  },
+
   async logout(wipe = true) {
+    const rt = await secure.get(KEYS.refreshToken);
+    if (rt && get().online) void rawApi.logout(rt).catch(() => undefined);
     accessToken = null;
-    await secure.remove(KEYS.accessToken);
-    await secure.remove(KEYS.refreshToken);
-    await kv.removeItem(KEYS.bootstrap);
-    await kv.removeItem(KEYS.lastSyncAt);
+    registerKey = null;
+    newSessionEpoch();
+    engine.pause();
+    await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) await wipeDatabase();
-    setTenantTerminology({});
-    set({ session: 'signedOut', bootstrap: null, counts: { pending: 0, failed: 0, conflicts: 0 }, lastSyncAt: null });
+    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem }, SESSION_KEYS);
+    resetSessionState(false);
+    set({ previousUserPending: null });
+  },
+
+  /** M9 dialog: the new user chose to discard the previous user's unsynced work and continue signing in. */
+  async discardPreviousUserDataAndContinue() {
+    await actions.finishSignIn({ discardPreviousUserData: true });
   },
 
   // ---------- field actions (offline-first: local write + outbox in ONE transaction) ----------
@@ -353,6 +818,20 @@ export const actions = {
     set({ devOffline: on, online });
     if (!was && online) void actions.onReconnect();
   },
+  async setMockScenario(scenario: MockScenario | null) {
+    await kv.setItem(MOCK_SCENARIO_KEY, scenario ?? '');
+    // In-session scenarios (revoked, suspended, inactive) are noticed at the next heartbeat.
+    if (scenario && get().session === 'signedIn') await actions.heartbeat(true);
+  },
+  async bumpMockConfigVersion() {
+    const v = Number((await kv.getItem(MOCK_CONFIG_VERSION_KEY)) ?? 1) || 1;
+    await kv.setItem(MOCK_CONFIG_VERSION_KEY, String(v + 1));
+    return actions.heartbeat(true);
+  },
+  async resetMockAuth() {
+    await kv.removeItem(MOCK_AUTH_STATE_KEY);
+    await kv.setItem(MOCK_SCENARIO_KEY, '');
+  },
   async setMockPolicy(override: MockPolicyOverride | null) {
     if (override) await kv.setJSON(MOCK_POLICY_KEY, override);
     else await kv.removeItem(MOCK_POLICY_KEY);
@@ -374,6 +853,129 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
     await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
   });
   await afterLocalWrite();
+}
+
+export type BiometricLabels = { prompt: string; cancel: string; fallback: string };
+
+let revoking: Promise<void> | null = null;
+
+/** What a normal sign-out removes (nothing sensitive stays in plain storage). */
+const SESSION_KEYS: WipeKeys = {
+  sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
+  wipeSecure: [],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion],
+  wipeKv: [],
+};
+/** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
+const REVOKE_WIPE_KEYS: WipeKeys = {
+  ...SESSION_KEYS,
+  wipeSecure: [KEYS.dbKey],
+  wipeKv: [KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild],
+};
+
+function resetSessionState(forgetOrg: boolean) {
+  setTenantTerminology({});
+  lastHeartbeatAt = null;
+  set({
+    session: 'signedOut',
+    bootstrap: null,
+    me: null,
+    counts: { pending: 0, failed: 0, conflicts: 0 },
+    lastSyncAt: null,
+    needsProfileConfirm: false,
+    profileConfirmQueued: false,
+    biometric: { ...get().biometric, enabled: false },
+    biometricOfferPending: false,
+    locked: false,
+    ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null } : {}),
+  });
+}
+
+type QueuedProfileConfirm = { name?: string; email?: string; idempotencyKey?: string };
+
+async function ensureDeviceId(): Promise<string> {
+  if (deviceId) return deviceId;
+  deviceId = (await kv.getItem(KEYS.deviceId)) ?? uuid();
+  await kv.setItem(KEYS.deviceId, deviceId);
+  return deviceId;
+}
+
+async function completeSignIn(tokens: Tokens) {
+  newSessionEpoch(); // new tokens = new logical sign-in
+  registerKey = uuid();
+  await storeTokens(tokens.accessToken, tokens.refreshToken);
+  await actions.finishSignIn();
+}
+
+async function dropTokens(serverLogout: boolean) {
+  const rt = await secure.get(KEYS.refreshToken);
+  if (serverLogout && rt) void rawApi.logout(rt).catch(() => undefined);
+  accessToken = null;
+  await secure.remove(KEYS.accessToken);
+  await secure.remove(KEYS.refreshToken);
+}
+
+let ending: Promise<void> | null = null;
+let endingNotice: AuthNotice | null = null;
+
+/** SESSION_EXPIRED is the generic fallback: it never replaces a more specific reason (account state, revoked …). */
+function preferNotice(current: AuthNotice | null, next: AuthNotice | null): AuthNotice | null {
+  if (!next) return current;
+  if (!current) return next;
+  if (next.code === 'SESSION_EXPIRED' && current.code !== 'SESSION_EXPIRED') return current;
+  return next;
+}
+
+/**
+ * Session ended by the server or by the lock fallback: sign out, keep encrypted unsynced work.
+ * Single-flight: concurrent calls (refresh + interceptor + sync) join the first one; the most specific notice wins.
+ */
+function endSession(notice: AuthNotice | null): Promise<void> {
+  if (revoking) return revoking; // the device revocation already ends the session with its own notice
+  if (ending) {
+    endingNotice = preferNotice(endingNotice, notice);
+    return ending;
+  }
+  endingNotice = notice;
+  ending = (async () => {
+    accessToken = null;
+    newSessionEpoch();
+    engine.pause();
+    await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem }, SESSION_KEYS);
+    resetSessionState(false);
+    const final = preferNotice(get().authNotice, endingNotice);
+    if (final && final !== get().authNotice) actions.showAuthNotice(final);
+  })().finally(() => {
+    ending = null;
+    endingNotice = null;
+  });
+  return ending;
+}
+
+/** Re-fetch tenant bootstrap after a config change. Best effort: offline / errors keep the stored copy. */
+async function refreshBootstrap(): Promise<boolean> {
+  const epoch = sessionEpoch;
+  try {
+    const boot = await api.bootstrap();
+    if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
+    await kv.setJSON(KEYS.bootstrap, boot);
+    set({ bootstrap: boot });
+    return true;
+  } catch {
+    return false; // keep the stored bootstrap; the next heartbeat retries
+  }
+}
+
+async function applyProfileConfirmed(body: { name?: string; email?: string }) {
+  await kv.setItem(KEYS.needsProfileConfirm, '0');
+  const me = get().me;
+  const boot = get().bootstrap;
+  const nextMe = me ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString() } } : null;
+  const nextBoot = boot && body.name ? { ...boot, user: { ...boot.user, name: body.name } } : boot;
+  if (nextMe) await kv.setJSON(KEYS.me, nextMe);
+  if (nextBoot) await kv.setJSON(KEYS.bootstrap, nextBoot);
+  set({ needsProfileConfirm: false, profileConfirmQueued: false, me: nextMe, bootstrap: nextBoot });
 }
 
 async function loadTerminology() {

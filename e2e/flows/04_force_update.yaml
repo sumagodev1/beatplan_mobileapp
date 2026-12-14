@@ -5,9 +5,15 @@ name: Force update (by build number) blocks the app; recommended update does not
     clearState: true
 - runFlow: ../subflows/login.yaml
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "sim-recommended"
+- tapOn:
+    id: "dev-tools-back"
 - tapOn:
     id: "tab-home"
 - assertVisible:
@@ -17,7 +23,11 @@ name: Force update (by build number) blocks the app; recommended update does not
 - assertNotVisible:
     id: "recommended-update-banner"
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "sim-force-update"
 - assertVisible:

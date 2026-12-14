@@ -19,5 +19,5 @@ export function stateOf(wf: WorkflowDef, code: string): WorkflowState | undefine
 
 export function label(labels: Labels | undefined, lang: string, fallback = ''): string {
   if (!labels) return fallback;
-  return labels[lang as keyof Labels] ?? labels.en ?? fallback;
+  return labels[lang as keyof Labels] || labels.en || fallback;
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
-import { ApiError } from '../core/api/types';
+import { describeError } from '../core/api/errorText';
 import type { FieldErrors } from '../validation/schemas';
 
 /** Loads local data and reloads whenever local data changes (dataVersion) — offline-first. */
@@ -31,9 +31,8 @@ export function useLocalQuery<T>(load: () => Promise<T>, deps: unknown[] = []) {
 export function useErrorText() {
   const { t } = useTranslation();
   return (e: unknown) => {
-    const code = e instanceof ApiError ? e.code : 'UNKNOWN';
-    const key = `errors.${code}`;
-    const text = t(key);
+    const { key, params } = describeError(e);
+    const text = t(key, params);
     return text === key ? t('errors.UNKNOWN') : text;
   };
 }
@@ -41,4 +40,20 @@ export function useErrorText() {
 export function useFieldError(errors: FieldErrors) {
   const { t } = useTranslation();
   return (field: string) => (errors[field] ? t(errors[field]!.key, errors[field]!.params) : null);
+}
+
+/** Countdown in whole seconds (server-driven timers: OTP resend / expiry). */
+export function useCountdown(initialSeconds: number) {
+  const [seconds, setSeconds] = useState(Math.max(0, Math.floor(initialSeconds)));
+  useEffect(() => {
+    if (seconds <= 0) return;
+    const id = setTimeout(() => setSeconds((s) => s - 1), 1000);
+    return () => clearTimeout(id);
+  }, [seconds]);
+  return [seconds, setSeconds] as const;
+}
+
+export function formatMmSs(total: number) {
+  const s = Math.max(0, Math.floor(total));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

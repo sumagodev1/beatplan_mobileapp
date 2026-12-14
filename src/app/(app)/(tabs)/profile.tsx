@@ -1,79 +1,143 @@
 import { useState } from 'react';
-import { Alert, Switch, View } from 'react-native';
+import { Platform, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
 import { env } from '../../../config/env';
-import { Body, Button, Card, Row, Screen, Title } from '../../../ui/components';
+import { Avatar, Body, Button, Card, Divider, ListRow, MenuButton, Row, Screen, ScreenHeader } from '../../../ui/components';
+import { useConfirmLogout } from '../../../ui/logout';
+import { font, spacing, useTheme } from '../../../ui/theme';
+import { biometricMethodKey } from '../../../ui/authFlow';
+import { InlineError } from '../../../ui/authComponents';
+import { useErrorText } from '../../../ui/hooks';
+import { LOCK_POLICY } from '../../../core/security/lockPolicy';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { bootstrap: boot, orgCode, counts, devOffline } = useApp();
+  const { bootstrap: boot, orgCode, biometric, profileConfirmQueued } = useApp();
+  const theme = useTheme();
+  const [bioMsg, setBioMsg] = useState<string | null>(null);
+  const method = t(biometricMethodKey(biometric.kind, Platform.OS));
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
-  const unsynced = counts.pending + counts.failed + counts.conflicts;
+  const [checkErr, setCheckErr] = useState<string | null>(null);
+  const errorText = useErrorText();
 
-  function logout() {
-    if (unsynced > 0) {
-      Alert.alert(t('profile.logout'), t('profile.logoutPending', { count: unsynced }), [
-        { text: t('sync.syncNow'), onPress: () => actions.syncNow(true) },
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: t('profile.logoutAnyway'), style: 'destructive', onPress: () => actions.logout(true) },
-      ]);
-    } else {
-      Alert.alert(t('profile.logout'), t('profile.logoutConfirm'), [
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: t('profile.logout'), style: 'destructive', onPress: () => actions.logout(true) },
-      ]);
-    }
-  }
+  const logout = useConfirmLogout();
+  const goBack = () => (router.canGoBack() ? router.back() : router.navigate('/(app)/(tabs)'));
 
   return (
-    <Screen testID="profile-screen">
-      <Title>{t('profile.title')}</Title>
+    <Screen
+      testID="profile-screen"
+      header={
+        <ScreenHeader title={t('profile.title')} subtitle={t('profile.subtitle')} onBack={goBack} backTestID="profile-back" right={<MenuButton />}>
+          <Row style={{ gap: spacing.md }}>
+            <Avatar name={boot?.user.name} size={64} tone="hero" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name}</Text>
+              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+                {t('profile.employeeCode')}: {boot?.user.employeeCode}
+              </Text>
+              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+                {t('profile.organization')}: {boot?.tenant.name} ({orgCode})
+              </Text>
+            </View>
+          </Row>
+        </ScreenHeader>
+      }
+    >
+      {profileConfirmQueued ? (
+        <Card testID="profile-confirm-queued">
+          <ListRow icon="pending" title={t('profile.confirmQueued')} />
+        </Card>
+      ) : null}
+      {biometric.available ? (
+        <Card testID="security-card">
+          <SectionLabel text={t('profile.security')} />
+          <ListRow
+            icon="biometric"
+            title={t('biometric.profileToggle', { method })}
+            right={
+              <Switch
+                testID="toggle-biometric"
+                value={biometric.enabled}
+                accessibilityLabel={t('biometric.profileToggle', { method })}
+                onValueChange={async (on) => {
+                  setBioMsg(null);
+                  try {
+                    const r = await actions.setBiometricEnabled(on, {
+                      prompt: t('biometric.prompt'),
+                      cancel: t('common.cancel'),
+                      fallback: t('biometric.notNow'),
+                    });
+                    if (on && r !== 'success') setBioMsg(t('biometric.enableFailed'));
+                  } catch {
+                    setBioMsg(t('biometric.enableFailed'));
+                  }
+                }}
+              />
+            }
+          />
+          <Body muted>
+            {t('biometric.profileHint', {
+              minutes: Math.round(LOCK_POLICY.backgroundTimeoutMs / 60000),
+            })}
+          </Body>
+          <InlineError testID="biometric-toggle-error" message={bioMsg} />
+        </Card>
+      ) : null}
       <Card>
-        <Body style={{ fontWeight: '700' }}>{boot?.user.name}</Body>
-        <Body muted>{t('profile.employeeCode')}: {boot?.user.employeeCode}</Body>
-        <Body muted>{t('profile.organization')}: {boot?.tenant.name} ({orgCode})</Body>
-      </Card>
-      <Card onPress={() => router.push('/language')} testID="profile-language" accessibilityLabel={t('profile.language')}>
-        <Body style={{ fontWeight: '700' }}>{t('profile.language')}</Body>
-        <Body muted>{t(`language.${i18n.language}`)}</Body>
-      </Card>
-      <Card>
-        <Body testID="app-version">{t('profile.appVersion')}: {env.appVersion}</Body>
-        <Body testID="app-build">{t('profile.build')}: {env.buildNumber} · {env.platform} · {env.appEnv}</Body>
+        <SectionLabel text={t('profile.app')} />
+        <ListRow
+          testID="profile-language"
+          icon="language"
+          title={t('profile.language')}
+          value={t(`language.${i18n.language}`)}
+          onPress={() => router.push('/language')}
+        />
+        <Divider />
+        <ListRow
+          testID="app-version"
+          icon="info"
+          title={`${t('profile.appVersion')}: ${env.appVersion}`}
+          value={`${t('profile.build')}: ${env.buildNumber}${env.apiMode === 'mock' || env.appEnv !== 'production' ? ` · ${env.platform} · ${env.appEnv}` : ''}`}
+        />
         <Button
           testID="check-updates"
+          icon="refresh"
           title={t('profile.checkUpdates')}
           variant="secondary"
           loading={checking}
           onPress={async () => {
             setChecking(true);
-            const d = await actions.checkGate().finally(() => setChecking(false));
-            setCheckMsg(d.kind === 'OK' ? t('profile.upToDate') : null);
+            setCheckMsg(null);
+            setCheckErr(null);
+            try {
+              const d = await actions.checkGate();
+              setCheckMsg(d.kind === 'OK' ? t('profile.upToDate') : null);
+            } catch (e) {
+              setCheckErr(errorText(e));
+            } finally {
+              setChecking(false);
+            }
           }}
         />
-        {checkMsg ? <Body muted>{checkMsg}</Body> : null}
+        {checkMsg ? <Body muted testID="check-updates-result">{checkMsg}</Body> : null}
+        <InlineError testID="check-updates-error" message={checkErr} />
       </Card>
 
       {env.apiMode === 'mock' ? (
-        <Card testID="dev-tools">
-          <Body style={{ fontWeight: '700' }}>{t('profile.devTools')}</Body>
-          <Row>
-            <Body style={{ flex: 1 }}>{t('profile.simulateOffline')}</Body>
-            <Switch testID="toggle-offline" value={devOffline} onValueChange={(v) => actions.setDevOffline(v)} accessibilityLabel={t('profile.simulateOffline')} />
-          </Row>
-          <View style={{ gap: 8 }}>
-            <Button testID="sim-force-update" variant="secondary" title={t('profile.simulateForceUpdate')} onPress={() => actions.setMockPolicy({ minimumSupportedBuild: env.buildNumber + 1, latestBuild: env.buildNumber + 1 })} />
-            <Button testID="sim-recommended" variant="secondary" title={t('profile.simulateRecommended')} onPress={() => actions.setMockPolicy({ latestBuild: env.buildNumber + 1 })} />
-            <Button testID="sim-maintenance" variant="secondary" title={t('profile.simulateMaintenance')} onPress={() => actions.setMockPolicy({ maintenanceMode: true })} />
-            <Button testID="sim-reset" variant="ghost" title={t('profile.resetPolicy')} onPress={() => actions.setMockPolicy(null)} />
-          </View>
+        <Card>
+          <ListRow testID="profile-dev-tools" icon="maintenance" title={t('profile.devTools')} onPress={() => router.push('/dev-tools')} />
         </Card>
       ) : null}
 
-      <Button testID="logout" title={t('profile.logout')} variant="danger" onPress={logout} />
+      <Button testID="logout" icon="logout" title={t('profile.logout')} variant="danger" onPress={logout} />
     </Screen>
   );
+}
+
+function SectionLabel({ text }: { text: string }) {
+  const theme = useTheme();
+  return <Text accessibilityRole="header" style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' }}>{text}</Text>;
 }

@@ -1,0 +1,25 @@
+appId: ${APP_ID}
+# After any sign-in: one-time profile confirmation (MB-05) and biometric offer (MB-04, only when enrolled).
+---
+- extendedWaitUntil:
+    visible:
+      id: "(home-screen|profile-confirm-screen|biometric-setup-screen)"
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: "profile-confirm-screen"
+    commands:
+      - tapOn:
+          id: "confirm-profile"
+- runFlow:
+    when:
+      visible:
+        id: "biometric-setup-screen"
+    commands:
+      - tapOn:
+          id: "biometric-not-now"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000

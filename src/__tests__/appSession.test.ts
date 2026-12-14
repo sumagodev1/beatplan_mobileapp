@@ -1,0 +1,197 @@
+/**
+ * Composition-root tests (src/core/app.ts) with the mock server:
+ * DEVICE_REVOKED from sync / heartbeat → wipe, wipe=false sign-out, config-version re-check,
+ * sign-in pipeline states and the offline profile confirmation queue.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { actions, useApp } from '../core/app';
+import { destroyDatabase, wipeDatabase } from '../core/db/database';
+import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
+import { KEYS } from '../core/storage';
+import { authenticateBiometric } from '../core/security/biometric';
+
+const mockDb = {
+  execAsync: jest.fn(async () => undefined),
+  getFirstAsync: jest.fn(async () => null),
+  getAllAsync: jest.fn(async () => []),
+  runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
+  withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  closeAsync: jest.fn(async () => undefined),
+};
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => mockDb),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+const mockSecure = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+  getItemAsync: jest.fn(async (k: string) => mockSecure.get(k) ?? null),
+  setItemAsync: jest.fn(async (k: string, v: string) => void mockSecure.set(k, v)),
+  deleteItemAsync: jest.fn(async (k: string) => void mockSecure.delete(k)),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}`, getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: true, kind: 'face' })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted') }));
+
+jest.setTimeout(20_000);
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+async function signIn() {
+  await actions.discover('DEMO');
+  await actions.passwordLogin('9876543210', 'Demo@1234');
+}
+
+beforeAll(async () => {
+  await actions.start();
+});
+afterAll(() => actions.dispose());
+beforeEach(async () => {
+  await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
+  await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
+  if (useApp.getState().session === 'signedIn') await actions.logout(true);
+  actions.clearAuthNotice();
+  useApp.setState({ online: true, devOffline: false, gate: null });
+  jest.clearAllMocks();
+});
+
+describe('sign-in pipeline', () => {
+  it('password login → device → me → bootstrap; first login needs profile confirmation then biometric offer', async () => {
+    await signIn();
+    const s = useApp.getState();
+    expect(s.session).toBe('signedIn');
+    expect(s.me?.user.id).toBe('u-1');
+    expect(s.needsProfileConfirm).toBe(true);
+    expect(s.biometricOfferPending).toBe(true);
+    expect(actions.nextRoute()).toBe('/(app)/profile-confirm');
+    expect(mockSecure.get(KEYS.accessToken)).toMatch(/^mock-access/);
+  });
+
+  it('channel not allowed: no session, no tokens left behind', async () => {
+    await actions.discover('DEMO');
+    await expect(actions.passwordLogin('admin@demo.local', 'Demo@1234')).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    expect(useApp.getState().session).toBe('signedOut');
+  });
+
+  it('device limit reached after tokens: tokens are dropped', async () => {
+    await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'DEVICE_LIMIT_REACHED');
+    await actions.discover('DEMO');
+    await expect(actions.passwordLogin('9876543210', 'Demo@1234')).rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED' });
+    expect(mockSecure.has(KEYS.accessToken)).toBe(false);
+    expect(useApp.getState().session).toBe('signedOut');
+  });
+});
+
+describe('profile confirmation (MB-05)', () => {
+  it('online → confirmed immediately', async () => {
+    await signIn();
+    await expect(actions.confirmProfile({ name: 'Rahul Patil' })).resolves.toBe('CONFIRMED');
+    expect(useApp.getState().needsProfileConfirm).toBe(false);
+    expect(useApp.getState().me?.user.profileConfirmedAt).toBeTruthy();
+    expect(actions.nextRoute()).toBe('/(app)/biometric-setup');
+  });
+
+  it('offline → queued on the phone, sent on reconnect', async () => {
+    await signIn();
+    useApp.setState({ online: false });
+    await expect(actions.confirmProfile({ name: 'Rahul P' })).resolves.toBe('QUEUED');
+    expect(useApp.getState()).toMatchObject({ needsProfileConfirm: false, profileConfirmQueued: true });
+    useApp.setState({ online: true });
+    await actions.flushProfileConfirm();
+    expect(useApp.getState().profileConfirmQueued).toBe(false);
+    expect(await AsyncStorage.getItem(KEYS.pendingProfileConfirm)).toBeNull();
+    expect(useApp.getState().bootstrap?.user.name).toBe('Rahul P');
+  });
+});
+
+describe('device revoked', () => {
+  it('DEVICE_REVOKED (wipe) from SYNC destroys the DB, secure storage and session, then explains', async () => {
+    await signIn();
+    await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'DEVICE_REVOKED_WIPE');
+    await expect(actions.syncNow(true)).resolves.toMatchObject({ error: 'DEVICE_REVOKED', skipped: 'BLOCKED' });
+    await flush();
+    await flush();
+    expect(destroyDatabase).toHaveBeenCalledTimes(1);
+    expect(mockSecure.has(KEYS.accessToken)).toBe(false);
+    expect(mockSecure.has(KEYS.refreshToken)).toBe(false);
+    expect(mockSecure.has(KEYS.dbKey)).toBe(false);
+    expect(await AsyncStorage.getItem(KEYS.orgCode)).toBeNull();
+    expect(await AsyncStorage.getItem(KEYS.bootstrap)).toBeNull();
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', orgCode: null, bootstrap: null, authNotice: { code: 'DEVICE_REVOKED', details: { wipe: true } } });
+  });
+
+  it('heartbeat REVOKED without wipe signs out but keeps the encrypted DB and org code', async () => {
+    await signIn();
+    mockSecure.set(KEYS.dbKey, 'k');
+    await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'DEVICE_REVOKED_KEEP');
+    await actions.heartbeat(true);
+    expect(destroyDatabase).not.toHaveBeenCalled();
+    expect(wipeDatabase).not.toHaveBeenCalled();
+    expect(mockSecure.get(KEYS.dbKey)).toBe('k');
+    expect(mockSecure.has(KEYS.accessToken)).toBe(false);
+    expect(await AsyncStorage.getItem(KEYS.me)).toBeNull();
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', orgCode: 'DEMO', authNotice: { code: 'DEVICE_REVOKED', details: { wipe: false } } });
+  });
+
+  it('tenant suspended during a session → signed out with the state notice', async () => {
+    await signIn();
+    await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'TENANT_SUSPENDED');
+    await actions.heartbeat(true);
+    await flush();
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', authNotice: { code: 'TENANT_SUSPENDED', details: { status: 'SUSPENDED' } } });
+  });
+});
+
+describe('heartbeat configuration version', () => {
+  it('stores configurationVersion and re-checks the version policy only when it changes', async () => {
+    await signIn();
+    const gate = jest.spyOn(actions, 'checkGate');
+    await AsyncStorage.removeItem(KEYS.configVersion);
+    await actions.heartbeat(true);
+    expect(await AsyncStorage.getItem(KEYS.configVersion)).toBe('1');
+    expect(gate).toHaveBeenCalledTimes(1);
+    await actions.heartbeat(true);
+    expect(gate).toHaveBeenCalledTimes(1);
+    await AsyncStorage.setItem(MOCK_CONFIG_VERSION_KEY, '2');
+    await actions.heartbeat(true);
+    expect(await AsyncStorage.getItem(KEYS.configVersion)).toBe('2');
+    expect(gate).toHaveBeenCalledTimes(2);
+    gate.mockRestore();
+    await AsyncStorage.removeItem(MOCK_CONFIG_VERSION_KEY);
+  });
+});
+
+describe('biometric lock', () => {
+  it('enabling requires a successful scan; unlock clears the lock; fallback signs out keeping data', async () => {
+    await signIn();
+    const labels = { prompt: 'p', cancel: 'c', fallback: 'f' };
+    (authenticateBiometric as jest.Mock).mockResolvedValueOnce('cancelled');
+    await expect(actions.setBiometricEnabled(true, labels)).resolves.toBe('cancelled');
+    expect(useApp.getState().biometric.enabled).toBe(false);
+    await expect(actions.setBiometricEnabled(true, labels)).resolves.toBe('success');
+    expect(useApp.getState().biometric.enabled).toBe(true);
+
+    useApp.setState({ locked: true });
+    (authenticateBiometric as jest.Mock).mockResolvedValueOnce('failed');
+    await expect(actions.unlock(labels)).resolves.toBe('failed');
+    expect(useApp.getState().locked).toBe(true);
+    await expect(actions.unlock(labels)).resolves.toBe('success');
+    expect(useApp.getState().locked).toBe(false);
+
+    useApp.setState({ locked: true });
+    await actions.lockFallbackToLogin();
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false, orgCode: 'DEMO' });
+    expect(wipeDatabase).not.toHaveBeenCalled();
+  });
+});

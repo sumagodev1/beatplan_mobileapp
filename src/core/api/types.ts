@@ -5,7 +5,9 @@ export const ERROR_CODES = [
   'FEATURE_NOT_INCLUDED', 'USER_LIMIT_EXCEEDED', 'HIERARCHY_LIMIT_EXCEEDED', 'QUOTA_EXCEEDED',
   'STORAGE_LIMIT_EXCEEDED', 'VALIDATION_FAILED', 'INVALID_TRANSITION', 'EVIDENCE_REQUIRED',
   'CONFLICT', 'DUPLICATE', 'NOT_FOUND', 'RATE_LIMITED', 'FORCE_UPDATE_REQUIRED',
-  'MAINTENANCE_BLOCKED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED',
+  'MAINTENANCE_BLOCKED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'INTERNAL_ERROR',
+  // Phase 2 (auth, sessions, devices) — PHASE2_CONTRACT §1
+  'INVALID_CREDENTIALS', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'DEVICE_LIMIT_REACHED', 'PASSWORD_POLICY_FAILED',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;
@@ -43,5 +45,26 @@ export function toErrorCode(code: unknown): ErrorCode {
 
 /** Error codes that are not the user's fault and are worth retrying automatically. */
 export function isRetryableCode(code: ErrorCode): boolean {
-  return code === 'NETWORK_ERROR' || code === 'TIMEOUT' || code === 'RATE_LIMITED';
+  return code === 'NETWORK_ERROR' || code === 'TIMEOUT' || code === 'RATE_LIMITED' || code === 'INTERNAL_ERROR';
+}
+
+/** Safely read a number from `error.details` (e.g. retryAfterSeconds, maxDevices). */
+export function detailNumber(e: unknown, key: string): number | null {
+  const d = e instanceof ApiError ? (e.details as Record<string, unknown> | undefined) : undefined;
+  const v = d?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+/** C4: why a 401 UNAUTHENTICATED ended the session (details.reason). */
+export const SESSION_END_REASONS = ['REFRESH_TOKEN_REUSE', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'TOKEN_INVALID'] as const;
+export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
+export function sessionEndReason(e: unknown): SessionEndReason | null {
+  const r = detailString(e, 'reason');
+  return r && (SESSION_END_REASONS as readonly string[]).includes(r) ? (r as SessionEndReason) : null;
+}
+
+/** Safely read a string from `error.details` (e.g. TENANT_SUSPENDED status). */
+export function detailString(e: unknown, key: string): string | null {
+  const d = e instanceof ApiError ? (e.details as Record<string, unknown> | undefined) : undefined;
+  const v = d?.[key];
+  return typeof v === 'string' ? v : null;
 }

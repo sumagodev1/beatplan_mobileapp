@@ -1,0 +1,63 @@
+/**
+ * Biometric app-lock policy (MB-04). ALL lock timing / behaviour values live here — nowhere else.
+ * Contract §5: offered after first login, on by default when hardware is enrolled,
+ * required on cold start and after 5 min in background, fallback = OTP/password re-login.
+ */
+export type LockPolicy = {
+  backgroundTimeoutMs: number;
+  requireOnColdStart: boolean;
+  offerAfterFirstLogin: boolean;
+  defaultOnWhenEnrolled: boolean;
+  maxPromptAttempts: number;
+  allowDeviceCredentialFallback: boolean;
+};
+
+export const LOCK_POLICY: Readonly<LockPolicy> = {
+  /** Lock when the app was in the background at least this long. */
+  backgroundTimeoutMs: 5 * 60 * 1000,
+  /** Lock on every cold start while a session exists. */
+  requireOnColdStart: true,
+  /** Show the one-time "use biometrics?" offer after the first successful login. */
+  offerAfterFirstLogin: true,
+  /** Pre-select "on" in the offer when biometrics are enrolled. */
+  defaultOnWhenEnrolled: true,
+  /** Failed/cancelled prompts before we push the user to re-login. */
+  maxPromptAttempts: 3,
+  /** System passcode is NOT a fallback; the fallback is re-login (contract §5). */
+  allowDeviceCredentialFallback: false,
+};
+
+export type LockInputs = {
+  signedIn: boolean;
+  biometricEnabled: boolean;
+  /** Hardware present AND enrolled right now (enrolment can be removed in OS settings). */
+  biometricAvailable: boolean;
+};
+
+function lockApplies(i: LockInputs) {
+  return i.signedIn && i.biometricEnabled && i.biometricAvailable;
+}
+
+export function shouldLockOnColdStart(i: LockInputs, policy: Pick<LockPolicy, 'requireOnColdStart'> = LOCK_POLICY): boolean {
+  return lockApplies(i) && policy.requireOnColdStart;
+}
+
+/** `backgroundedAt` = when the app went to background (null if it never did). */
+export function shouldLockOnResume(
+  i: LockInputs,
+  backgroundedAt: number | null,
+  now: number,
+  policy: Pick<LockPolicy, 'backgroundTimeoutMs'> = LOCK_POLICY,
+): boolean {
+  if (!lockApplies(i) || backgroundedAt === null) return false;
+  // A clock going backwards (user changed time) must not unlock — treat as timed out.
+  const elapsed = now - backgroundedAt;
+  return elapsed < 0 || elapsed >= policy.backgroundTimeoutMs;
+}
+
+export function shouldOfferBiometric(
+  s: { biometricAvailable: boolean; alreadyOffered: boolean },
+  policy: Pick<LockPolicy, 'offerAfterFirstLogin'> = LOCK_POLICY,
+): boolean {
+  return policy.offerAfterFirstLogin && s.biometricAvailable && !s.alreadyOffered;
+}

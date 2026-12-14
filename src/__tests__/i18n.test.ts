@@ -11,6 +11,9 @@ function flatten(t: Tree, prefix = ''): Record<string, string> {
   }, {});
 }
 const vars = (s: string) => [...s.matchAll(/{{\s*(\w+)\s*}}/g)].map((m) => m[1]).sort();
+/** Tenant terminology variables are injected globally; a translation may phrase around them (e.g. "all work done"). */
+const TERMS = new Set(['customer', 'customers', 'beat', 'visit', 'visits']);
+const nonTermVars = (s: string) => vars(s).filter((v) => !TERMS.has(v!));
 const EN = flatten(en as Tree);
 
 describe.each([
@@ -24,7 +27,11 @@ describe.each([
     expect(Object.entries(dict).filter(([, v]) => !v.trim())).toEqual([]);
   });
   it('keeps the same {{variables}} in every string', () => {
-    const bad = Object.keys(EN).filter((k) => JSON.stringify(vars(EN[k]!)) !== JSON.stringify(vars(dict[k] ?? '')));
+    const bad = Object.keys(EN).filter((k) => JSON.stringify(nonTermVars(EN[k]!)) !== JSON.stringify(nonTermVars(dict[k] ?? '')));
+    expect(bad).toEqual([]);
+  });
+  it('uses no terminology variable the English string does not use', () => {
+    const bad = Object.keys(dict).filter((k) => vars(dict[k]!).some((x) => TERMS.has(x!) && !vars(EN[k] ?? '').includes(x)));
     expect(bad).toEqual([]);
   });
   it('is actually translated (Devanagari present in most strings)', () => {
@@ -54,5 +61,19 @@ describe('tenant terminology', () => {
     expect(i18n.t('customers.add')).toBe('आउटलेट जोड़ें');
     setTenantTerminology({});
     expect(i18n.t('customers.add')).toBe('ग्राहक जोड़ें');
+  });
+  it('injects the visit term and lets the tenant override it (empty labels never win)', async () => {
+    await i18n.changeLanguage('en');
+    setTenantTerminology({});
+    expect(i18n.t('visit.complete')).toBe('Complete Visit');
+    setTenantTerminology({ visit: { en: 'Call', hi: '', mr: 'कॉल' }, visits: { en: 'Calls' } });
+    expect(i18n.t('visit.complete')).toBe('Complete Call');
+    expect(i18n.t('beat.empty')).toBe('No Calls planned for today.');
+    await i18n.changeLanguage('hi');
+    expect(i18n.t('visit.complete')).toBe('Call पूर्ण करें');
+    await i18n.changeLanguage('mr');
+    expect(i18n.t('visit.complete')).toBe('कॉल पूर्ण करा');
+    setTenantTerminology({});
+    await i18n.changeLanguage('en');
   });
 });

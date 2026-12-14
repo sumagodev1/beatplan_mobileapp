@@ -14,7 +14,10 @@
     "search": "Search",
     "optional": "Optional",
     "today": "Today",
-    "notAvailable": "Not available"
+    "notAvailable": "Not available",
+    "loadFailed": "Could not load the data on this phone.",
+    "clearSearch": "Clear search",
+    "seeAll": "See all"
   },
   "language": {
     "title": "Choose your language",
@@ -30,14 +33,16 @@
     "forceBodyNoVersion": "This version of Beatplan is no longer supported. Please update to continue.",
     "blockedBody": "This build has been withdrawn. Please update to the latest version to continue.",
     "updateNow": "Update now",
-    "pendingWarning": "{{count}} unsynced item(s) are safely stored on this phone and will upload after you update.",
+    "pendingWarning": "Unsynced items on this phone: {{count}}. They are stored safely and will upload after you update.",
     "maintenanceTitle": "Under maintenance",
     "maintenanceBody": "Beatplan is under maintenance. Please try again shortly.",
     "tryAgain": "Try again",
     "recommendedTitle": "New version available",
     "recommendedBody": "Version {{version}} is available with improvements.",
     "later": "Later",
-    "currentBuild": "Version {{version}} (build {{build}})"
+    "currentBuild": "Version {{version}} (build {{build}})",
+    "webLiveTitle": "Use the Beatplan phone app",
+    "webLiveBody": "For security, the field app cannot sign in to your organization from a web browser. Please install Beatplan on your Android or iPhone."
   },
   "auth": {
     "orgTitle": "Organization code",
@@ -54,14 +59,46 @@
     "resend": "Resend OTP",
     "changeOrg": "Change organization",
     "demoHint": "Demo: org DEMO, mobile 9876543210, OTP 123456",
-    "needsInternet": "Signing in needs an internet connection."
+    "needsInternet": "Signing in needs an internet connection.",
+    "methodLabel": "How do you want to sign in?",
+    "methodOtp": "OTP on mobile",
+    "methodPassword": "Password",
+    "passwordTitle": "Sign in with password",
+    "identifierLabel": "Mobile, employee code or e-mail",
+    "identifierPlaceholder": "e.g. 9876543210 or EMP-0001",
+    "passwordLabel": "Password",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "show": "Show",
+    "hide": "Hide",
+    "signIn": "Sign in",
+    "forgotPassword": "Forgot password?",
+    "forgotTitle": "Reset your password",
+    "forgotSubtitle": "Enter your registered mobile number. We will send you a 6-digit code.",
+    "sendCode": "Send code",
+    "resetTitle": "Set a new password",
+    "resetSubtitle": "Enter the code sent to {{mobile}} and choose a new password.",
+    "codeLabel": "6-digit code",
+    "newPasswordLabel": "New password",
+    "confirmPasswordLabel": "Confirm new password",
+    "resetSubmit": "Save new password",
+    "resetDone": "Your password has been changed. Sign in with your new password.",
+    "policyTitle": "Your password must have:",
+    "expiresIn": "Code expires in {{time}}",
+    "codeExpired": "The code has expired. Please request a new one.",
+    "finishing": "Setting up this phone…",
+    "demoHintPassword": "Demo password: Demo@1234 (mobile 9876543210)",
+    "codeResent": "A new code has been sent.",
+    "welcome": "Welcome to Beatplan"
   },
   "tabs": {
     "home": "Home",
     "beat": "Today",
     "customers": "{{customers}}",
     "sync": "Sync",
-    "profile": "Profile"
+    "profile": "Profile",
+    "badge": "{{count}} waiting to sync",
+    "position": "tab {{n}} of {{total}}"
   },
   "home": {
     "greeting": "Hello, {{name}}",
@@ -69,12 +106,25 @@
     "notCheckedIn": "Not checked in",
     "checkedInAt": "Checked in at {{time}}",
     "checkedOutAt": "Checked out at {{time}}",
-    "todayVisits": "Today's visits",
+    "todayVisits": "Today's {{visits}}",
     "visitsProgress": "{{done}} of {{total}} done",
     "pendingSync": "Waiting to sync",
-    "startNext": "Start next visit",
-    "allDone": "All visits for today are done 🎉",
-    "openAttendance": "Mark attendance"
+    "startNext": "Start next {{visit}}",
+    "allDone": "All {{visits}} for today are done 🎉",
+    "openAttendance": "Mark attendance",
+    "goodMorning": "Good morning,",
+    "goodAfternoon": "Good afternoon,",
+    "goodEvening": "Good evening,",
+    "nextVisit": "Next {{visit}}",
+    "overview": "Today's overview",
+    "planned": "Planned",
+    "done": "Done",
+    "toSync": "To sync",
+    "quickAccess": "Quick access",
+    "alerts": "Sync centre, {{count}} waiting",
+    "alertsNone": "Sync centre, everything synced",
+    "openVisit": "Open {{visit}}",
+    "noNext": "Nothing left for today"
   },
   "attendance": {
     "title": "Attendance",
@@ -82,30 +132,53 @@
     "checkOut": "Check out",
     "done": "Attendance for today is complete.",
     "locationRationaleTitle": "Location is used for attendance",
-    "locationRationale": "Beatplan records your location only when you check in or out and during working hours, to confirm attendance and visits.",
+    "locationRationale": "Beatplan records your location only when you check in or out and during working hours, to confirm attendance and {{visits}}.",
     "allowLocation": "Allow location",
     "locationDenied": "Location permission was denied. Attendance will be saved without location.",
     "offlineNotAllowed": "Your organization requires internet for attendance.",
-    "savedOffline": "Saved on phone. It will upload when you are online."
+    "savedOffline": "Saved on phone. It will upload when you are online.",
+    "locationUnavailable": "Could not get your location. Attendance is saved without location.",
+    "locationOffTitle": "Location access is off",
+    "locationOffBody": "Turn on location for Beatplan in your phone settings so check-ins can include your location.",
+    "openSettings": "Open settings",
+    "subtitle": "Mark the start and end of your working day.",
+    "checkInLabel": "Check-in",
+    "checkOutLabel": "Check-out"
   },
   "beat": {
     "title": "{{beat}} — Today",
-    "empty": "No visits planned for today.",
-    "sequence": "Stop {{n}}"
+    "empty": "No {{visits}} planned for today.",
+    "sequence": "Stop {{n}}",
+    "searchPlaceholder": "Search by name or address",
+    "filter": "Filter by status",
+    "filterAll": "All",
+    "filterPending": "Pending",
+    "filterDone": "Done",
+    "noMatch": "No {{visits}} match your search."
   },
   "visit": {
-    "title": "Visit",
+    "title": "{{visit}}",
     "checkIn": "Check in",
-    "complete": "Complete visit",
+    "complete": "Complete {{visit}}",
     "markMissed": "Mark as missed",
     "outcome": "Outcome",
     "notes": "Notes",
-    "notesPlaceholder": "What happened in this visit?",
+    "notesPlaceholder": "What happened in this {{visit}}?",
     "missedReason": "Reason for missing",
     "checkedInAt": "Checked in at {{time}}",
     "completedAt": "Completed at {{time}}",
     "submit": "Submit",
-    "notAllowed": "This action is not allowed in the current status."
+    "notAllowed": "This action is not allowed in the current status.",
+    "notFound": "This {{visit}} is no longer on this phone. It may have been removed or moved to another day.",
+    "overview": "Overview",
+    "status": "Status",
+    "stop": "Stop",
+    "time": "Time",
+    "sync": "Sync",
+    "nextStep": "Next step",
+    "noActions": "No further actions for this {{visit}}.",
+    "noNotes": "No notes yet.",
+    "syncDetails": "Sync details"
   },
   "customers": {
     "title": "{{customers}}",
@@ -119,7 +192,12 @@
     "address": "Address",
     "captureLocation": "Capture current location",
     "locationCaptured": "Location captured",
-    "saved": "{{customer}} saved. It will sync automatically."
+    "saved": "{{customer}} saved. It will sync automatically.",
+    "noCategories": "Categories have not been downloaded to this phone yet. Sync now to get them.",
+    "locationFailed": "Could not get your location. Check that location is on and try again, or save without it.",
+    "filter": "Filter by category",
+    "filterAll": "All",
+    "count": "{{count}} on this phone"
   },
   "sync": {
     "title": "Sync centre",
@@ -138,7 +216,7 @@
     "pendingCount": "{{count}} pending",
     "entity": {
       "customer": "{{customer}}",
-      "visit": "Visit",
+      "visit": "{{visit}}",
       "attendance": "Attendance"
     },
     "op": {
@@ -146,7 +224,26 @@
       "UPDATE": "Updated",
       "DELETE": "Deleted",
       "ACTION": "Action"
-    }
+    },
+    "emptyQueue": "Nothing is waiting to upload.",
+    "emptyConflicts": "No conflicts. Your changes match the server.",
+    "emptyFailed": "Nothing needs your attention.",
+    "serverValue": "Server: {{value}}",
+    "myValue": "My change: {{value}}",
+    "action": {
+      "check_in": "Check-in",
+      "complete": "Completed",
+      "mark_missed": "Marked missed"
+    },
+    "tab": {
+      "queue": "Queue",
+      "conflicts": "Conflicts",
+      "failed": "Issues"
+    },
+    "tabLabel": "{{name}}, {{count}}",
+    "keepServerConfirmTitle": "Discard your change?",
+    "keepServerConfirmBody": "The server copy will replace your change on this phone. Your change cannot be recovered.",
+    "keepServerConfirm": "Discard my change"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -172,14 +269,35 @@
     "upToDate": "You are on the latest version.",
     "logout": "Log out",
     "logoutConfirm": "Log out and remove data from this phone?",
-    "logoutPending": "{{count}} item(s) are not synced yet and will be lost if you log out now. Sync first?",
+    "logoutPending": "Unsynced items: {{count}}. They will be lost if you log out now. Sync first?",
     "logoutAnyway": "Log out anyway",
     "devTools": "Developer tools (mock server)",
     "simulateOffline": "Simulate offline",
     "simulateForceUpdate": "Simulate force update",
     "simulateRecommended": "Simulate recommended update",
     "simulateMaintenance": "Simulate maintenance",
-    "resetPolicy": "Reset version policy"
+    "resetPolicy": "Reset version policy",
+    "security": "Security",
+    "confirmQueued": "Profile confirmation is waiting to be sent.",
+    "openDevTools": "Developer tools",
+    "devStates": "Simulate account and device states",
+    "scenarioActive": "Simulated: {{name}}",
+    "clearScenario": "Clear simulated state",
+    "bumpConfig": "Simulate configuration change",
+    "resetMockAuth": "Reset mock sign-in data",
+    "scenario": {
+      "ACCOUNT_INACTIVE": "Account inactive",
+      "ACCOUNT_LOCKED": "Account locked",
+      "TENANT_SUSPENDED": "Organization suspended",
+      "TENANT_EXPIRED": "Subscription expired",
+      "DEVICE_LIMIT_REACHED": "Device limit reached (next sign-in)",
+      "CHANNEL_NOT_ALLOWED": "Role not allowed on mobile (next sign-in)",
+      "RATE_LIMITED": "OTP rate limit (next request)",
+      "DEVICE_REVOKED_WIPE": "Phone removed + erase data",
+      "DEVICE_REVOKED_KEEP": "Phone removed (no erase)"
+    },
+    "subtitle": "Your account and app settings",
+    "app": "App"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -192,7 +310,27 @@
     "FORBIDDEN": "You do not have permission to do this.",
     "UNAUTHENTICATED": "Your session has ended. Please sign in again.",
     "RATE_LIMITED": "Too many attempts. Please wait and try again.",
-    "UNKNOWN": "Something went wrong. Please try again."
+    "UNKNOWN": "Something went wrong. Please try again.",
+    "INVALID_CREDENTIALS": "The details you entered are not correct.",
+    "ACCOUNT_INACTIVE": "Your account is not active. Please contact your administrator.",
+    "ACCOUNT_LOCKED": "Account locked after too many wrong attempts. Please try again later.",
+    "ACCOUNT_LOCKED_minutes": "Account locked after too many wrong attempts. Try again in {{minutes}} min.",
+    "ACCOUNT_LOCKED_seconds": "Account locked after too many wrong attempts. Try again in {{seconds}} s.",
+    "RATE_LIMITED_minutes": "Too many requests. Please try again in {{minutes}} min.",
+    "RATE_LIMITED_seconds": "Too many requests. Please wait {{seconds}} s and try again.",
+    "DEVICE_LIMIT_REACHED": "This account is already in use on another phone.",
+    "DEVICE_LIMIT_REACHED_max": "Phones allowed for this account: {{count}}. Ask your administrator to remove the old phone.",
+    "PASSWORD_POLICY_FAILED": "The new password does not meet the password rules.",
+    "CHANNEL_NOT_ALLOWED": "Your role cannot use the mobile app.",
+    "TENANT_SUSPENDED": "Your organization's access is suspended.",
+    "TENANT_EXPIRED": "Your organization's subscription has expired.",
+    "TENANT_ARCHIVED": "Your organization is read-only. Changes cannot be saved.",
+    "DEVICE_REVOKED": "This phone has been removed from your account.",
+    "DEVICE_NOT_ALLOWED": "This phone is not allowed.",
+    "FORCE_UPDATE_REQUIRED": "Please update the app to continue.",
+    "MAINTENANCE_BLOCKED": "Beatplan is under maintenance. Please try again shortly.",
+    "TOKEN_EXPIRED": "Your session has expired. Please sign in again.",
+    "INTERNAL_ERROR": "Something went wrong on the server. Please try again."
   },
   "validation": {
     "required": "This field is required.",
@@ -202,11 +340,127 @@
     "nameLength": "Name must be 2–100 characters.",
     "phone": "Enter a valid 10-digit phone number.",
     "maxLength": "Must be at most {{max}} characters.",
-    "notesRequiredForOther": "Please add notes when choosing \"Other\"."
+    "notesRequiredForOther": "Please add notes when choosing \"Other\".",
+    "identifier": "Enter your mobile number, employee code or e-mail.",
+    "passwordRequired": "Enter your password.",
+    "passwordPolicy": "The password does not meet all the rules below.",
+    "passwordMismatch": "The passwords do not match.",
+    "email": "Enter a valid e-mail address."
   },
   "term": {
     "customer": "Customer",
     "customers": "Customers",
-    "beat": "Beat"
+    "beat": "Beat",
+    "visit": "Visit",
+    "visits": "Visits"
+  },
+  "passwordRule": {
+    "minLength": "At least {{count}} characters",
+    "upper": "A capital letter (A–Z)",
+    "lower": "A small letter (a–z)",
+    "digit": "A number (0–9)",
+    "special": "A symbol (for example @ # !)",
+    "met": "Done",
+    "notMet": "Not yet"
+  },
+  "accountState": {
+    "backToSignIn": "Back to sign in",
+    "contactAdmin": "If you think this is a mistake, contact your administrator.",
+    "ACCOUNT_INACTIVE": {
+      "title": "Account not active",
+      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator."
+    },
+    "ACCOUNT_LOCKED": {
+      "title": "Account locked",
+      "body": "Too many wrong attempts. For your security, sign-in is paused for a while."
+    },
+    "TENANT_SUSPENDED": {
+      "title": "Organization suspended",
+      "body": "Your organization's access to Beatplan is suspended. Please contact your administrator."
+    },
+    "TENANT_EXPIRED": {
+      "title": "Subscription expired",
+      "body": "Your organization's Beatplan subscription has expired. Please contact your administrator."
+    },
+    "DEVICE_LIMIT_REACHED": {
+      "title": "Device limit reached",
+      "body": "Your account is already in use on another phone. Ask your administrator to remove the old phone, then sign in again.",
+      "bodyMax": "Phones allowed for this account: {{count}}. That limit is reached. Ask your administrator to remove the old phone, then sign in again."
+    },
+    "CHANNEL_NOT_ALLOWED": {
+      "title": "Mobile app not available for your role",
+      "body": "Your role uses Beatplan on the web. Please sign in from a computer, or ask your administrator for mobile access."
+    },
+    "DEVICE_REVOKED": {
+      "title": "This phone was removed",
+      "bodyWipe": "Your administrator removed this phone from your account. For security, all Beatplan data on this phone has been erased.",
+      "bodyKeep": "Your administrator removed this phone from your account and you have been signed out. Contact your administrator to use this phone again."
+    },
+    "DEVICE_NOT_ALLOWED": {
+      "title": "Phone not allowed",
+      "body": "This phone is not allowed for your organization. Please contact your administrator."
+    },
+    "SESSION_EXPIRED": {
+      "title": "Session ended",
+      "body": "For your security you were signed out. Please sign in again. Unsynced work on this phone is kept.",
+      "bodyRevoked": "Your session was ended — for example, you signed out on another phone or your administrator reset this phone. Please sign in again. Unsynced work on this phone is kept.",
+      "bodyReuse": "For your security you were signed out because your sign-in was used from another place. Please sign in again. Unsynced work on this phone is kept."
+    },
+    "SIGN_IN_INCOMPLETE": {
+      "title": "Could not finish signing in",
+      "body": "We could not reach the server to set up this phone. Check your internet connection and try again."
+    },
+    "TENANT_ARCHIVED": {
+      "title": "Organization is read-only",
+      "body": "Your organization's Beatplan account is archived. You can view data but cannot save changes."
+    }
+  },
+  "profileConfirm": {
+    "title": "Confirm your details",
+    "subtitle": "Please check that your name and e-mail are correct. You only need to do this once.",
+    "name": "Full name",
+    "email": "E-mail",
+    "mobile": "Mobile number",
+    "confirm": "Confirm",
+    "offlineNote": "You are offline. Your confirmation will be saved on this phone and sent automatically when you are online.",
+    "queued": "Profile confirmation saved on this phone. It will be sent when you are online.",
+    "emailTaken": "This e-mail is already used by another person. Enter a different e-mail.",
+    "emailLocked": "Your profile is already confirmed, so the e-mail cannot be changed here. Ask your administrator to change it."
+  },
+  "biometric": {
+    "offerTitle": "Unlock faster with {{method}}",
+    "offerBody": "Use {{method}} to open Beatplan instead of an OTP or password. It is asked when you open the app and after {{minutes}} minutes in the background.",
+    "useMethod": "Use {{method}}",
+    "notNow": "Not now",
+    "prompt": "Unlock Beatplan",
+    "fallback": "Sign in again",
+    "lockedTitle": "Beatplan is locked",
+    "lockedBody": "Use {{method}} to continue.",
+    "unlock": "Unlock",
+    "signInAgain": "Sign in with OTP or password",
+    "failed": "Could not verify. Please try again.",
+    "lockout": "Too many attempts. Please sign in with OTP or password.",
+    "profileToggle": "Unlock with {{method}}",
+    "profileHint": "Asked when you open the app and after {{minutes}} minutes in the background.",
+    "enableFailed": "Biometric unlock was not turned on.",
+    "method": {
+      "face": "face recognition",
+      "faceIos": "Face ID",
+      "fingerprint": "fingerprint",
+      "iris": "iris scan",
+      "generic": "biometrics"
+    }
+  },
+  "previousUser": {
+    "title": "Unsynced work from another user",
+    "body": "This phone still has {{count}} unsynced item(s) from the person who used it before you. If you continue, they will be deleted from this phone and cannot be recovered.",
+    "hint": "To keep them, cancel and ask that person to sign in and sync first.",
+    "cancel": "Cancel sign-in",
+    "discard": "Delete {{count}} item(s) and continue"
+  },
+  "drawer": {
+    "open": "Open menu",
+    "close": "Close menu",
+    "about": "About this app"
   }
 }

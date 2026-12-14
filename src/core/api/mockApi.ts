@@ -1,6 +1,7 @@
 import type { BeatplanApi } from './contracts';
 import { ApiError } from './types';
-import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits, DEMO_MOBILE, DEMO_ORG, DEMO_OTP } from './mockData';
+import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY } from './mockAuth';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition } from '../workflow/workflow';
@@ -12,7 +13,7 @@ import { canTransition } from '../workflow/workflow';
  * without a backend. State is persisted so "kill app → reopen → sync" behaves like a real server.
  *
  * Dev triggers (mock only): visit notes containing "#conflict" simulate another user's edit;
- * "#reject" simulates a server validation rejection.
+ * "#reject" simulates a server validation rejection. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
  */
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
@@ -36,12 +37,15 @@ export function createMockApi(deps: {
   isOnline: () => boolean;
   today: () => string;
   latencyMs?: number;
+  now?: () => number;
 }): BeatplanApi {
   let state: ServerState | null = null;
   const wait = () => new Promise((r) => setTimeout(r, deps.latencyMs ?? 250));
   const online = () => {
     if (!deps.isOnline()) throw new ApiError('NETWORK_ERROR', 'Network unavailable', true);
   };
+  const auth = createMockAuth({ kv: deps.kv, now: deps.now ?? Date.now, online, wait });
+  const { guardSession, currentUser, ...authApi } = auth;
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -137,47 +141,25 @@ export function createMockApi(deps: {
       await wait();
       const raw = await deps.kv.getItem(MOCK_POLICY_KEY);
       const override = raw ? (JSON.parse(raw) as MockPolicyOverride) : {};
-      const p = { ...policyBase(), ...override };
+      const configurationVersion = Number((await deps.kv.getItem(MOCK_CONFIG_VERSION_KEY)) ?? 1) || 1;
+      const p = { ...policyBase(), configurationVersion, ...override };
       p.latestBuild = Math.max(p.latestBuild, p.minimumSupportedBuild);
       // A newer build in the mock "store" gets a newer marketing version so messages make sense.
       if (p.latestBuild > deps.buildNumber) p.latestVersionName = '1.1.0';
       return p;
     },
-    async discover(orgCode) {
-      online();
-      await wait();
-      if (orgCode.toUpperCase() !== DEMO_ORG) throw new ApiError('NOT_FOUND', 'Organization not found', false);
-      return { tenantName: demoBootstrap.tenant.name, orgCode: DEMO_ORG, loginMethods: ['OTP'] };
-    },
-    async requestOtp(_org, mobile) {
-      online();
-      await wait();
-      if (mobile !== DEMO_MOBILE) throw new ApiError('NOT_FOUND', 'Mobile number not registered', false);
-      return { resendAfterSeconds: 30 };
-    },
-    async verifyOtp(_org, _mobile, otp) {
-      online();
-      await wait();
-      if (otp !== DEMO_OTP) throw new ApiError('VALIDATION_FAILED', 'Invalid OTP', false);
-      return { accessToken: `mock-access-${Date.now()}`, refreshToken: `mock-refresh-${Date.now()}`, expiresIn: 900 };
-    },
-    async refresh() {
-      online();
-      return { accessToken: `mock-access-${Date.now()}`, refreshToken: `mock-refresh-${Date.now()}`, expiresIn: 900 };
-    },
-    async registerDevice(input) {
-      online();
-      await wait();
-      return { deviceId: input.deviceId };
-    },
+    ...authApi,
     async bootstrap() {
       online();
       await wait();
-      return demoBootstrap;
+      await guardSession();
+      const u = await currentUser();
+      return { ...demoBootstrap, user: { id: u.id, name: u.name, mobile: u.mobile, employeeCode: u.employeeCode } };
     },
     async syncPush(operations) {
       online();
       await wait();
+      await guardSession();
       const s = await load();
       const results: PushResult[] = [];
       for (const op of operations) {
@@ -191,6 +173,7 @@ export function createMockApi(deps: {
     async syncPull(dataset, cursor) {
       online();
       await wait();
+      await guardSession();
       const s = await load();
       if (dataset === 'masters') {
         return cursor === 'm1'

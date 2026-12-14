@@ -26,14 +26,15 @@ export function pickInitialLanguage(stored: string | null, deviceLanguageCodes: 
 /** Tenant terminology overrides: { customer: { en: 'Outlet', hi: 'आउटलेट' } }. */
 type TermMap = Record<string, Partial<Record<Language, string>>>;
 let tenantTerms: TermMap = {};
-const TERM_KEYS = ['customer', 'customers', 'beat'] as const;
+const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits'] as const;
 
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};
   for (const key of TERM_KEYS) {
-    vars[key] = tenantTerms[key]?.[lang as Language] ?? tenantTerms[key]?.en ?? i18n.t(`term.${key}`, { lng: lang });
+    // `||` so an empty tenant label never wins over the next fallback.
+    vars[key] = tenantTerms[key]?.[lang as Language] || tenantTerms[key]?.en || i18n.t(`term.${key}`, { lng: lang });
   }
-  // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}).
+  // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}, {{visit}}).
   i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: vars };
 }
 
@@ -67,7 +68,23 @@ export function formatTime(iso: string | null | undefined, lang: string): string
   return new Date(iso).toLocaleTimeString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], { hour: '2-digit', minute: '2-digit' });
 }
 
+export function formatDateTime(iso: string | number | null | undefined, lang: string): string {
+  if (iso === null || iso === undefined || iso === '') return '';
+  return new Date(iso).toLocaleString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export default i18n;
 
 // Initialise synchronously at import so no component ever renders before translations exist.
 initI18n('en');
+
+/** "Mon, 14 Dec" in the user's language (hero cards). */
+export function formatDay(date: Date | string | number, lang: string): string {
+  return new Date(date).toLocaleDateString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], { weekday: 'short', day: 'numeric', month: 'short' });
+}

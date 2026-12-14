@@ -5,6 +5,8 @@ import { actions, useApp } from '../../core/app';
 import { orgCodeSchema, validate, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { useErrorText, useFieldError } from '../../ui/hooks';
+import { BrandMark, InlineError } from '../../ui/authComponents';
+import { ApiError } from '../../core/api/types';
 import { env } from '../../config/env';
 
 export default function OrgCode() {
@@ -13,7 +15,7 @@ export default function OrgCode() {
   const [orgCode, setOrgCode] = useState(useApp.getState().orgCode ?? '');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<{ text: string; retryable: boolean } | null>(null);
   const fieldError = useFieldError(errors);
   const errorText = useErrorText();
 
@@ -27,7 +29,7 @@ export default function OrgCode() {
       await actions.discover(v.data.orgCode);
       router.push('/(auth)/login');
     } catch (e) {
-      setServerError(errorText(e));
+      setServerError({ text: errorText(e), retryable: e instanceof ApiError && e.retryable });
     } finally {
       setBusy(false);
     }
@@ -35,6 +37,8 @@ export default function OrgCode() {
 
   return (
     <Screen testID="org-code-screen">
+      <BrandMark />
+      <Body muted>{t('auth.welcome')}</Body>
       <Title>{t('auth.orgTitle')}</Title>
       <Body muted>{t('auth.orgSubtitle')}</Body>
       <TextField
@@ -47,12 +51,16 @@ export default function OrgCode() {
         onChangeText={setOrgCode}
         onSubmitEditing={submit}
         returnKeyType="next"
-        error={fieldError('orgCode') ?? serverError}
+        error={fieldError('orgCode')}
       />
       {!online ? <Body muted>{t('auth.needsInternet')}</Body> : null}
+      <InlineError message={serverError?.text ?? null} onRetry={serverError?.retryable && online ? submit : null} />
       <Button testID="org-code-continue" title={t('common.continue')} onPress={submit} loading={busy} disabled={!online} />
       <Button title={t('profile.language')} variant="ghost" onPress={() => router.push('/language')} />
       {env.apiMode === 'mock' ? <Body muted>{t('auth.demoHint')}</Body> : null}
+      {env.apiMode === 'mock' ? (
+        <Button testID="open-dev-tools" title={t('profile.openDevTools')} variant="ghost" onPress={() => router.push('/dev-tools')} />
+      ) : null}
     </Screen>
   );
 }

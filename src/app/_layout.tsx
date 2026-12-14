@@ -2,17 +2,26 @@ import { useEffect, useState } from 'react';
 import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { I18nextProvider } from 'react-i18next';
+import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
 import i18n, { initI18n, pickInitialLanguage } from '../i18n';
-import { actions, useApp } from '../core/app';
+import { actions, LIVE_API_BLOCKED_ON_WEB, useApp } from '../core/app';
+import { View } from 'react-native';
+import { Body, Title } from '../ui/components';
+import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
-import { ActivityIndicator, View } from 'react-native';
+import * as SplashScreen from 'expo-splash-screen';
+import { BootScreen } from '../ui/BootScreen';
+
+// Keep the native splash until the JS boot screen (identical artwork) is on screen — no white flash.
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+SplashScreen.setOptions({ duration: 250, fade: true });
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    SplashScreen.hide();
     (async () => {
       try {
         const stored = await kv.getItem(KEYS.language);
@@ -31,30 +40,50 @@ export default function RootLayout() {
     <I18nextProvider i18n={i18n}>
       <SafeAreaProvider>
         <StatusBar style="auto" />
-        {ready ? (
+        {ready && LIVE_API_BLOCKED_ON_WEB ? (
+          <WebLiveBlocked />
+        ) : ready ? (
           <Gatekeeper />
         ) : (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <ActivityIndicator size="large" />
-          </View>
+          <BootScreen />
         )}
       </SafeAreaProvider>
     </I18nextProvider>
   );
 }
 
-/** Global redirects: force update / maintenance can arrive at ANY time (launch, foreground, API error). */
+/** Live server + web browser: tokens would sit in plain browser storage, so the web build only runs in mock mode. */
+function WebLiveBlocked() {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  return (
+    // Rendered outside any navigator, so it cannot use <Screen> (focus-driven status bar).
+    <View testID="web-live-blocked" style={{ flex: 1, padding: spacing.lg, gap: spacing.md, backgroundColor: theme.bg }}>
+      <Title>{t('gate.webLiveTitle')}</Title>
+      <Body>{t('gate.webLiveBody')}</Body>
+    </View>
+  );
+}
+
+/**
+ * Global redirects — these can arrive at ANY time (launch, foreground, API error, sync):
+ * force update / maintenance → account / device state screens → biometric lock → signed out.
+ */
 function Gatekeeper() {
   const gate = useApp((s) => s.gate);
   const session = useApp((s) => s.session);
+  const locked = useApp((s) => s.locked);
+  const notice = useApp((s) => s.authNotice);
   const segments = useSegments();
-  const top = segments[0];
+  const top = segments[0] as string | undefined;
 
   useEffect(() => {
     if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
     else if (gate?.kind === 'MAINTENANCE' && top !== 'maintenance') router.replace('/maintenance');
-    else if (session === 'signedOut' && top === '(app)') router.replace('/(auth)/org-code');
-  }, [gate, session, top]);
+    else if (notice && top !== 'account-state' && top !== undefined) router.replace('/account-state');
+    else if (session === 'signedIn' && locked && top !== 'unlock' && top !== undefined) router.replace('/unlock');
+    else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
+  }, [gate, session, top, locked, notice]);
 
   return <Stack screenOptions={{ headerShown: false }} />;
 }

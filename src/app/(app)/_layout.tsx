@@ -1,17 +1,27 @@
-import { Redirect, Stack } from 'expo-router';
+import { Redirect, Stack, useSegments } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../../core/app';
 
 export default function AppLayout() {
   const { t } = useTranslation();
   const session = useApp((s) => s.session);
+  const locked = useApp((s) => s.locked);
+  const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
+  const segments = useSegments() as string[];
   if (session === 'signedOut') return <Redirect href="/(auth)/org-code" />;
+  // Nothing behind the lock is rendered (no flash of tenant data).
+  if (locked) return <Redirect href="/unlock" />;
+  // MB-05: the one-time confirmation cannot be skipped by deep links / back navigation.
+  if (needsProfileConfirm && segments[1] !== 'profile-confirm') return <Redirect href="/(app)/profile-confirm" />;
   return (
     <Stack screenOptions={{ headerBackTitle: t('common.back') }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen name="visit/[id]" options={{ title: t('visit.title') }} />
-      <Stack.Screen name="attendance" options={{ title: t('attendance.title') }} />
-      <Stack.Screen name="customer-new" options={{ title: t('customers.newTitle') }} />
+      <Stack.Screen name="profile-confirm" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="biometric-setup" options={{ headerShown: false, gestureEnabled: false }} />
+      {/* These screens draw their own brand header (ScreenHeader with a round back button). */}
+      <Stack.Screen name="visit/[id]" options={{ title: t('visit.title'), headerShown: false }} />
+      <Stack.Screen name="attendance" options={{ title: t('attendance.title'), headerShown: false }} />
+      <Stack.Screen name="customer-new" options={{ title: t('customers.newTitle'), headerShown: false }} />
     </Stack>
   );
 }

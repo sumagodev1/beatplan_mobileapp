@@ -1,4 +1,7 @@
+import { stripDialCode } from '../config/phone';
 import { z } from 'zod';
+import type { PasswordPolicy } from '../core/api/contracts';
+import { DEFAULT_PASSWORD_POLICY, failedRules } from './password';
 
 /**
  * Client-side validation (the server validates again — never trust the client).
@@ -21,12 +24,55 @@ export const mobileSchema = z.object({
     .string()
     .min(1, 'validation.required')
     .transform(digitsOnly)
-    .transform((s) => (s.startsWith('+91') ? s.slice(3) : s.length === 12 && s.startsWith('91') ? s.slice(2) : s))
+    .transform(stripDialCode)
     .pipe(z.string().regex(INDIAN_MOBILE, 'validation.mobile')),
 });
 
 export const otpSchema = z.object({
   otp: z.string().trim().regex(/^\d{6}$/, 'validation.otp'),
+});
+
+/** Password login: identifier = mobile, employee code or e-mail (PHASE2_CONTRACT §3). */
+export const passwordLoginSchema = z.object({
+  identifier: z
+    .string()
+    .trim()
+    .min(1, 'validation.identifier')
+    .max(120, 'validation.identifier')
+    // A phone number typed with spaces/dashes/+91 is normalised; anything else is sent as typed.
+    .transform((s) => {
+      const d = digitsOnly(s);
+      const m = stripDialCode(d);
+      return INDIAN_MOBILE.test(m) ? m : s;
+    }),
+  // Never trimmed: spaces may be part of a password.
+  password: z.string().min(1, 'validation.passwordRequired').max(128, 'validation.passwordRequired'),
+});
+
+/** Forgot password step 2: OTP + new password under the tenant policy (server re-validates). */
+export function makeResetPasswordSchema(policy: PasswordPolicy = DEFAULT_PASSWORD_POLICY) {
+  return z
+    .object({
+      otp: z.string().trim().regex(/^\d{6}$/, 'validation.otp'),
+      newPassword: z
+        .string()
+        .min(1, 'validation.passwordRequired')
+        .max(128, 'validation.passwordPolicy')
+        .refine((pw) => failedRules(pw, policy).length === 0, 'validation.passwordPolicy'),
+      confirmPassword: z.string(),
+    })
+    .refine((v) => v.newPassword === v.confirmPassword, { path: ['confirmPassword'], message: 'validation.passwordMismatch' });
+}
+
+/** MB-05 one-time profile confirmation. */
+export const profileConfirmSchema = z.object({
+  name: z.string().trim().min(2, 'validation.nameLength').max(100, 'validation.nameLength'),
+  email: z
+    .string()
+    .trim()
+    .max(254, 'validation.email')
+    .refine((s) => s === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s), 'validation.email')
+    .transform((s) => (s === '' ? null : s.toLowerCase())),
 });
 
 const optionalText = (max: number) =>

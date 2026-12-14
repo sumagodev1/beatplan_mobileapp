@@ -5,9 +5,15 @@ name: Add customer offline with validation, syncs when online
     clearState: true
 - runFlow: ../subflows/login.yaml
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
 - tapOn:
     id: "tab-customers"
 - tapOn:
@@ -29,9 +35,15 @@ name: Add customer offline with validation, syncs when online
 - assertVisible:
     id: "sync-QUEUED"
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
 - tapOn:
     id: "tab-customers"
 - extendedWaitUntil:

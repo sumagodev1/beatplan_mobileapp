@@ -8,7 +8,7 @@ function ctx(fetchImpl: jest.Mock, over: Partial<HttpContext> = {}): HttpContext
   return {
     baseUrl: 'https://api', platform: 'android', appVersion: '1.0.0', buildNumber: 7,
     getOrgCode: () => 'DEMO', getDeviceId: () => 'dev-1', getAccessToken: () => 'tok',
-    refresh: async () => null, onBlocked: jest.fn(), uuid: () => 'req-1', fetchImpl: fetchImpl as unknown as typeof fetch, ...over,
+    refresh: async () => ({ rejected: true, code: 'UNAUTHENTICATED' }), onBlocked: jest.fn(), uuid: () => 'req-1', fetchImpl: fetchImpl as unknown as typeof fetch, ...over,
   };
 }
 
@@ -43,7 +43,7 @@ describe('http client', () => {
       .fn()
       .mockResolvedValueOnce(res(401, { success: false, error: { code: 'TOKEN_EXPIRED', message: '', retryable: false }, meta: {} }))
       .mockResolvedValueOnce(res(200, { success: true, data: 'ok', meta: {} }));
-    const refresh = jest.fn(async () => 'new');
+    const refresh = jest.fn(async () => ({ token: 'new' }));
     await expect(createHttpClient(ctx(f, { refresh })).request('/x')).resolves.toBe('ok');
     expect(refresh).toHaveBeenCalledTimes(1);
   });
@@ -52,5 +52,39 @@ describe('http client', () => {
     const c = ctx(f);
     await expect(createHttpClient(c).request('/x')).rejects.toMatchObject({ code: 'TOKEN_EXPIRED' });
     expect(c.onBlocked).toHaveBeenCalledWith('UNAUTHENTICATED');
+  });
+
+  const e401 = (code = 'UNAUTHENTICATED', details?: unknown) =>
+    res(401, { success: false, error: { code, message: '', retryable: false, details }, meta: {} });
+
+  it('INVALID_CREDENTIALS (401) never triggers a refresh', async () => {
+    const f = jest.fn(async () => e401('INVALID_CREDENTIALS'));
+    const refresh = jest.fn();
+    const c = ctx(f, { refresh });
+    await expect(createHttpClient(c).request('/x')).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(c.onBlocked).not.toHaveBeenCalled();
+  });
+  it('transient refresh failure keeps the session and throws the retryable error', async () => {
+    const transient = new ApiError('NETWORK_ERROR', 'offline', true);
+    const f = jest.fn(async () => e401());
+    const c = ctx(f, { refresh: async () => ({ transient }) });
+    await expect(createHttpClient(c).request('/x')).rejects.toBe(transient);
+    expect(c.onBlocked).not.toHaveBeenCalled();
+  });
+  it('account-state rejection is rethrown without a second sign-out', async () => {
+    const state = new ApiError('ACCOUNT_INACTIVE', 'inactive', false);
+    const f = jest.fn(async () => e401());
+    const c = ctx(f, { refresh: async () => ({ rejected: true, code: 'ACCOUNT_INACTIVE', error: state }) });
+    await expect(createHttpClient(c).request('/x')).rejects.toBe(state);
+    expect(c.onBlocked).not.toHaveBeenCalled();
+  });
+  it('401 with reason SESSION_REVOKED ends the session without trying a refresh', async () => {
+    const f = jest.fn(async () => e401('UNAUTHENTICATED', { reason: 'SESSION_REVOKED' }));
+    const refresh = jest.fn();
+    const c = ctx(f, { refresh });
+    await expect(createHttpClient(c).request('/x')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(c.onBlocked).toHaveBeenCalledWith('UNAUTHENTICATED', { reason: 'SESSION_REVOKED' });
   });
 });

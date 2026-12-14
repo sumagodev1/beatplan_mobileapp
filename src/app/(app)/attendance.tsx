@@ -1,70 +1,153 @@
 import { useEffect, useState } from 'react';
+import { AppState, Linking, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, todayStr, useApp } from '../../core/app';
 import { getLocation, locationPermission } from '../../core/location';
-import { formatTime } from '../../i18n';
-import { Body, Button, Card, Loading, Screen, SyncBadge, Title } from '../../ui/components';
+import { formatDay, formatTime } from '../../i18n';
+import { Body, Button, Card, CtaBar, ErrorView, IconChip, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../ui/components';
+import { font, radius, shadow, spacing, useTheme } from '../../ui/theme';
+import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
+
+type Perm = 'granted' | 'denied' | 'undetermined';
 
 export default function AttendanceScreen() {
   const { t, i18n } = useTranslation();
+  const theme = useTheme();
   const online = useApp((s) => s.online);
   const allowOffline = useApp((s) => s.bootstrap?.policies.allowOfflineAttendance ?? false);
   const errorText = useErrorText();
-  const { data: att, loading } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
-  const [perm, setPerm] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
+  const { data: att, loading, error: loadError, reload } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
+  const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
+  const [locationMsg, setLocationMsg] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    locationPermission().then(setPerm);
+    const check = () => locationPermission().then(setPerm, () => setPerm('undetermined'));
+    void check();
+    // Coming back from the OS settings: pick up a permission granted there.
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') void check();
+    });
+    return () => sub.remove();
   }, []);
 
-  if (loading || perm === null) return <Loading />;
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)'));
+  const header = <ScreenHeader title={t('attendance.title')} subtitle={t('attendance.subtitle')} onBack={goBack} backTestID="attendance-back" />;
+  if (loading || perm === null) {
+    return (
+      <Screen testID="attendance-screen" header={header} scroll={false} padded={false}>
+        <Loading />
+      </Screen>
+    );
+  }
+  if (loadError) {
+    return (
+      <Screen testID="attendance-screen" header={header} scroll={false} padded={false}>
+        <ErrorView message={t('common.loadFailed')} onRetry={reload} />
+      </Screen>
+    );
+  }
   const blockedOffline = !online && !allowOffline;
 
   async function mark(kind: 'in' | 'out') {
     setBusy(true);
-    setMsg(null);
+    setError(null);
+    setSavedMsg(null);
+    setLocationMsg(null);
     try {
       const loc = await getLocation(true);
-      if (!loc) setMsg(t('attendance.locationDenied'));
+      const nextPerm = await locationPermission().catch(() => perm);
+      setPerm(nextPerm);
+      if (!loc) setLocationMsg(nextPerm === 'granted' ? t('attendance.locationUnavailable') : t('attendance.locationDenied'));
       if (kind === 'in') await actions.attendanceCheckIn(loc);
       else await actions.attendanceCheckOut(loc);
-      if (!online) setMsg(t('attendance.savedOffline'));
-      setPerm(await locationPermission());
+      if (!online) setSavedMsg(t('attendance.savedOffline'));
     } catch (e) {
-      setMsg(errorText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
 
+  const action = !att?.checkInAt ? (
+    <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => mark('in')} />
+  ) : !att.checkOutAt ? (
+    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => mark('out')} />
+  ) : undefined;
+
   return (
-    <Screen edges={[]} testID="attendance-screen">
-      <Title>{t('attendance.title')}</Title>
+    <Screen testID="attendance-screen" header={header} footer={action}>
+      <View style={{ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg, ...shadow(theme, 'float') }}>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <View style={{ gap: 2 }}>
+            <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{t('common.today')}</Text>
+            <Text style={{ color: theme.onHero, fontSize: font.xxl, fontWeight: '800' }}>{formatDay(new Date(), i18n.language)}</Text>
+          </View>
+          {att ? <SyncBadge status={att.syncStatus} /> : null}
+        </Row>
+        <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
+          <TimeTile label={t('attendance.checkInLabel')} value={att?.checkInAt ? formatTime(att.checkInAt, i18n.language) : '—'} />
+          <TimeTile label={t('attendance.checkOutLabel')} value={att?.checkOutAt ? formatTime(att.checkOutAt, i18n.language) : '—'} />
+        </Row>
+      </View>
       {perm === 'undetermined' ? (
         <Card>
-          <Body style={{ fontWeight: '700' }}>{t('attendance.locationRationaleTitle')}</Body>
-          <Body muted>{t('attendance.locationRationale')}</Body>
+          <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+            <IconChip name="location" size={40} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Body style={{ fontWeight: '700' }}>{t('attendance.locationRationaleTitle')}</Body>
+              <Body muted>{t('attendance.locationRationale')}</Body>
+            </View>
+          </Row>
         </Card>
       ) : null}
-      {att ? (
-        <Card>
-          <SyncBadge status={att.syncStatus} />
-          {att.checkInAt ? <Body>{t('home.checkedInAt', { time: formatTime(att.checkInAt, i18n.language) })}</Body> : null}
-          {att.checkOutAt ? <Body>{t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })}</Body> : null}
+      {perm === 'denied' ? (
+        <Card testID="attendance-location-denied">
+          <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+            <IconChip name="location" size={40} tone="warning" />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Body style={{ fontWeight: '700' }}>{t('attendance.locationOffTitle')}</Body>
+              <Body muted>{t('attendance.locationOffBody')}</Body>
+            </View>
+          </Row>
+          <Button testID="attendance-open-settings" title={t('attendance.openSettings')} variant="secondary" icon="location" onPress={() => void Linking.openSettings()} />
         </Card>
       ) : null}
       {blockedOffline ? <Body muted>{t('attendance.offlineNotAllowed')}</Body> : null}
-      {!att?.checkInAt ? (
-        <Button testID="attendance-check-in" title={t('attendance.checkIn')} loading={busy} disabled={blockedOffline} onPress={() => mark('in')} />
-      ) : !att.checkOutAt ? (
-        <Button testID="attendance-check-out" title={t('attendance.checkOut')} loading={busy} disabled={blockedOffline} onPress={() => mark('out')} />
-      ) : (
-        <Body testID="attendance-done">{t('attendance.done')}</Body>
-      )}
-      {msg ? <Body muted>{msg}</Body> : null}
+      {att?.checkInAt && att.checkOutAt ? (
+        <Card>
+          <Row style={{ gap: spacing.md }}>
+            <IconChip name="check" size={40} tone="success" />
+            <Body testID="attendance-done" style={{ flex: 1, fontWeight: '700' }}>{t('attendance.done')}</Body>
+          </Row>
+        </Card>
+      ) : null}
+      {locationMsg ? (
+        <Body muted testID="attendance-location-msg">
+          {locationMsg}
+        </Body>
+      ) : null}
+      {savedMsg ? (
+        <Body muted testID="attendance-saved-msg">
+          {savedMsg}
+        </Body>
+      ) : null}
+      <InlineError testID="attendance-error" message={error} onRetry={error ? () => mark(att?.checkInAt ? 'out' : 'in') : null} />
     </Screen>
+  );
+}
+
+function TimeTile({ label, value }: { label: string; value: string }) {
+  const theme = useTheme();
+  return (
+    <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1, backgroundColor: theme.heroButton, borderRadius: radius.md, padding: spacing.md, gap: 2 }}>
+      <Text style={{ color: theme.onHeroMuted, fontSize: font.xs, fontWeight: '600' }}>{label}</Text>
+      <Text style={{ color: theme.onHero, fontSize: font.xl, fontWeight: '800' }}>{value}</Text>
+    </View>
   );
 }

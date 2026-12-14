@@ -20,7 +20,4 @@ appId: ${APP_ID}
 - tapOn:
     id: "otp-input"
 - inputText: "123456"
-- extendedWaitUntil:
-    visible:
-      id: "home-screen"
-    timeout: 15000
+- runFlow: post_login.yaml

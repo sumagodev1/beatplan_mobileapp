@@ -4,7 +4,8 @@ import { SUPPORTED_LANGUAGES, type Language } from '../i18n';
 import { KEYS, kv } from '../core/storage';
 import { useApp } from '../core/app';
 import { Body, Card, Screen, Title } from '../ui/components';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
+import { Icon } from '../ui/icons';
 import { useTheme } from '../ui/theme';
 
 export async function changeLanguage(lang: Language, i18n: { changeLanguage: (l: string) => Promise<unknown> }) {
@@ -25,14 +26,16 @@ export default function LanguageScreen() {
           key={lang}
           testID={`lang-${lang}`}
           accessibilityLabel={t(`language.${lang}`)}
+          selected={i18n.language === lang}
           onPress={async () => {
             await changeLanguage(lang, i18n);
             router.replace(session === 'signedIn' ? '/(app)/(tabs)' : '/(auth)/org-code');
           }}
         >
-          <Text style={{ fontSize: 20, fontWeight: '700', color: i18n.language === lang ? theme.primary : theme.text }}>
-            {t(`language.${lang}`)} {i18n.language === lang ? '✓' : ''}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 20, fontWeight: '700', color: i18n.language === lang ? theme.primaryText : theme.text }}>{t(`language.${lang}`)}</Text>
+            {i18n.language === lang ? <Icon name="check" size={24} color={theme.primaryText} /> : null}
+          </View>
         </Card>
       ))}
     </Screen>

@@ -1,18 +1,30 @@
 import { router } from 'expo-router';
-import { Linking } from 'react-native';
+import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, todayStr, useApp } from '../../../core/app';
-import { formatTime } from '../../../i18n';
-import { Body, Button, Card, Pill, Row, Screen, Title } from '../../../ui/components';
+import { formatDay, formatTime } from '../../../i18n';
+import {
+  ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
+} from '../../../ui/components';
+import { useDrawer } from '../../../ui/drawerContext';
+import { Icon } from '../../../ui/icons';
+import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
+
+function greetingKey(now = new Date()) {
+  const h = now.getHours();
+  return h < 12 ? 'home.goodMorning' : h < 17 ? 'home.goodAfternoon' : 'home.goodEvening';
+}
 
 export default function Home() {
   const { t, i18n } = useTranslation();
   const boot = useApp((s) => s.bootstrap);
   const gate = useApp((s) => s.gate);
   const counts = useApp((s) => s.counts);
+  const drawer = useDrawer();
   const today = todayStr();
-  const { data } = useLocalQuery(async () => {
+  const theme = useTheme();
+  const { data, error, reload } = useLocalQuery(async () => {
     const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today)]);
     return { att, visits };
   }, [today]);
@@ -21,17 +33,62 @@ export default function Home() {
   const doneStates = new Set(boot?.workflows.visit.states.filter((s) => s.category === 'DONE' || s.category === 'CANCELLED').map((s) => s.code));
   const done = visits.filter((v) => doneStates.has(v.status)).length;
   const next = visits.find((v) => !doneStates.has(v.status));
+  const nextIndex = next ? visits.indexOf(next) : -1;
   const att = data?.att;
+  const attStatus = att?.checkOutAt
+    ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })
+    : att?.checkInAt
+      ? t('home.checkedInAt', { time: formatTime(att.checkInAt, i18n.language) })
+      : t('home.notCheckedIn');
+  const unsynced = counts.pending + counts.failed + counts.conflicts;
+  const name = boot?.user.name ?? '';
+
+  const heroTitle = next ? (next.customerName ?? '—') : visits.length ? t('home.allDone') : t('beat.empty');
+  const heroCaption = next ? t('home.nextVisit') : t('home.todayVisits');
+  const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? t('home.visitsProgress', { done, total: visits.length }) : null].filter(Boolean).join(', ');
 
   return (
     <Screen testID="home-screen">
-      <Title>{t('home.greeting', { name: boot?.user.name ?? '' })}</Title>
-      <Body muted>{boot?.tenant.name}</Body>
+      {/* Header: avatar opens the drawer; greeting + name; bell opens the Sync centre (dot = work waiting). */}
+      <Row style={{ gap: spacing.md }}>
+        <Pressable
+          testID="drawer-open"
+          accessibilityRole="button"
+          accessibilityLabel={t('drawer.open')}
+          onPress={drawer?.open}
+          hitSlop={4}
+          style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
+        >
+          <Avatar name={name} size={TOUCH_MIN + 4} tone="solid" />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
+            {name}
+          </Text>
+        </View>
+        <Pressable
+          testID="home-alerts"
+          accessibilityRole="button"
+          accessibilityLabel={unsynced > 0 ? t('home.alerts', { count: unsynced }) : t('home.alertsNone')}
+          onPress={() => router.navigate('/(app)/(tabs)/sync')}
+          style={({ pressed }) => ({ width: TOUCH_MIN, height: TOUCH_MIN, borderRadius: TOUCH_MIN / 2, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1, ...shadow(theme) })}
+        >
+          <Icon name="bell" size={20} color={theme.text} />
+          {unsynced > 0 ? <View style={{ position: 'absolute', top: 12, right: 13, width: 9, height: 9, borderRadius: 5, backgroundColor: theme.accent, borderWidth: 1.5, borderColor: theme.surface }} /> : null}
+        </Pressable>
+      </Row>
+      {boot?.tenant.name ? <Body muted style={{ marginTop: -spacing.xs }}>{boot.tenant.name}</Body> : null}
 
       {gate?.kind === 'RECOMMENDED_UPDATE' ? (
         <Card testID="recommended-update-banner">
-          <Body style={{ fontWeight: '700' }}>{t('gate.recommendedTitle')}</Body>
-          <Body muted>{t('gate.recommendedBody', { version: gate.latestVersionName })}</Body>
+          <Row>
+            <IconChip name="update" size={40} />
+            <View style={{ flex: 1 }}>
+              <Body style={{ fontWeight: '700' }}>{t('gate.recommendedTitle')}</Body>
+              <Body muted>{t('gate.recommendedBody', { version: gate.latestVersionName })}</Body>
+            </View>
+          </Row>
           <Row>
             <Button title={t('gate.updateNow')} onPress={() => Linking.openURL(gate.storeUrl)} style={{ flex: 1 }} />
             <Button testID="recommended-later" title={t('gate.later')} variant="secondary" onPress={() => actions.dismissRecommended(gate.latestBuild)} style={{ flex: 1 }} />
@@ -39,33 +96,87 @@ export default function Home() {
         </Card>
       ) : null}
 
-      <Card onPress={() => router.push('/(app)/attendance')} testID="home-attendance" accessibilityLabel={t('home.attendance')}>
-        <Body style={{ fontWeight: '700' }}>{t('home.attendance')}</Body>
-        <Body muted>
-          {att?.checkOutAt
-            ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })
-            : att?.checkInAt
-              ? t('home.checkedInAt', { time: formatTime(att.checkInAt, i18n.language) })
-              : t('home.notCheckedIn')}
-        </Body>
-        {!att?.checkInAt ? <Button title={t('home.openAttendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
-      </Card>
+      {error ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
+      {data === null && !error ? <Loading variant="dashboard" /> : null}
+      {data !== null ? (
+        <>
+          {/* Hero: next stop of today's beat, in the dark brand colour, with a round arrow button. */}
+          <Pressable
+            testID={next ? 'start-next-visit' : 'home-hero'}
+            accessibilityRole="button"
+            accessibilityLabel={heroA11y}
+            accessibilityHint={next ? t('home.openVisit') : undefined}
+            onPress={() => (next ? router.push(`/(app)/visit/${next.id}`) : router.navigate('/(app)/(tabs)/beat'))}
+            style={({ pressed }) => ({ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.md, opacity: pressed ? 0.94 : 1, ...shadow(theme, 'float') })}
+          >
+            <Row style={{ justifyContent: 'space-between' }}>
+              <View style={{ backgroundColor: theme.heroButton, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Icon name="visit" size={14} color={theme.onHero} />
+                <Text style={{ color: theme.onHero, fontSize: font.xs, fontWeight: '700' }}>{heroCaption}</Text>
+              </View>
+              {next ? <Text style={{ color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>{t('beat.sequence', { n: next.sequence ?? nextIndex + 1 })}</Text> : null}
+            </Row>
+            <View style={{ gap: 4 }}>
+              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>
+              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
+                {heroTitle}
+              </Text>
+              {next?.customerAddress ? <Text numberOfLines={1} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{next.customerAddress}</Text> : null}
+            </View>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Row style={{ flex: 1 }}>
+                <Icon name="checklist" size={16} color={theme.onHeroMuted} />
+                <Text style={{ flex: 1, color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>
+                  {visits.length ? t('home.visitsProgress', { done, total: visits.length }) : t('home.noNext')}
+                </Text>
+              </Row>
+              <ArrowCircle />
+            </Row>
+          </Pressable>
 
-      <Card>
-        <Body style={{ fontWeight: '700' }}>{t('home.todayVisits')}</Body>
-        <Body muted>{t('home.visitsProgress', { done, total: visits.length })}</Body>
-        {next ? (
-          <Button testID="start-next-visit" title={`${t('home.startNext')} → ${next.customerName ?? ''}`} onPress={() => router.push(`/(app)/visit/${next.id}`)} />
-        ) : visits.length ? (
-          <Body>{t('home.allDone')}</Body>
-        ) : null}
-      </Card>
+          {/* One tappable card, no button inside it (no nested touch targets); the label carries the status. */}
+          <Card
+            onPress={() => router.push('/(app)/attendance')}
+            testID="home-attendance"
+            accessibilityLabel={`${t('home.attendance')}, ${attStatus}`}
+            accessibilityHint={!att?.checkInAt ? t('home.openAttendance') : undefined}
+          >
+            <Row style={{ gap: spacing.md }}>
+              <IconChip name="attendance" tone={att?.checkInAt ? 'primary' : 'warning'} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Body style={{ fontWeight: '700' }}>{t('home.attendance')}</Body>
+                <Body muted style={{ fontSize: font.sm }}>{attStatus}</Body>
+                {!att?.checkInAt ? <Body style={{ color: theme.primaryText, fontWeight: '700', fontSize: font.sm }}>{t('home.openAttendance')}</Body> : null}
+              </View>
+              <Icon name="chevronRight" size={16} color={theme.textMuted} />
+            </Row>
+          </Card>
 
-      {counts.pending + counts.failed + counts.conflicts > 0 ? (
-        <Card onPress={() => router.push('/(app)/(tabs)/sync')} accessibilityLabel={t('home.pendingSync')}>
-          <Row>
+          <SectionTitle title={t('home.overview')} action={{ label: t('common.seeAll'), onPress: () => router.navigate('/(app)/(tabs)/beat'), testID: 'home-see-beat' }} />
+          <Card>
+            <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
+              <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} />
+              <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} />
+              <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={counts.conflicts || counts.failed ? 'danger' : unsynced ? 'warning' : 'primary'} />
+            </Row>
+          </Card>
+        </>
+      ) : null}
+
+      <SectionTitle title={t('home.quickAccess')} />
+      <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
+        <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} />
+        <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} />
+        <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={unsynced} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
+        <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
+      </Row>
+
+      {unsynced > 0 ? (
+        <Card testID="home-pending-sync" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={`${t('home.pendingSync')}, ${unsynced}`}>
+          <Row style={{ gap: spacing.md }}>
+            <IconChip name="sync" tone="warning" size={40} />
             <Body style={{ fontWeight: '700', flex: 1 }}>{t('home.pendingSync')}</Body>
-            <Pill tone={counts.conflicts || counts.failed ? 'danger' : 'warning'} label={String(counts.pending + counts.failed + counts.conflicts)} />
+            <Pill tone={counts.conflicts || counts.failed ? 'danger' : 'warning'} label={String(unsynced)} />
           </Row>
         </Card>
       ) : null}

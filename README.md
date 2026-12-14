@@ -42,4 +42,5 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
 - Today's beat with workflow-driven statuses; visit check-in, complete (outcome from masters), missed (reason)
 - Customers: offline search, add customer with validation and GPS
 - Sync centre: queue, failed (retry), Conflict Manager (keep server / keep mine)
+- Navigation: floating 4-tab bar (Home, Today, Customers/Outlets, Sync) + drawer (Profile, Attendance, Language, security, check for updates, About, developer tools in mock mode, log out)
 - Profile: language, version + build, check for updates, logout with unsynced warning, developer tools (mock mode)
