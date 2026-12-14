@@ -1,0 +1,3 @@
+# Maestro workspace config. Run: maestro test e2e/
+flows:
+  - "flows/*.yaml"

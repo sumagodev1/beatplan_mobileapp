@@ -1,0 +1,51 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+/** Non-sensitive key/value (language, cached version policy, dev settings). */
+export const kv = {
+  getItem: (k: string) => AsyncStorage.getItem(k),
+  setItem: (k: string, v: string) => AsyncStorage.setItem(k, v),
+  removeItem: (k: string) => AsyncStorage.removeItem(k),
+  async getJSON<T>(k: string): Promise<T | null> {
+    const raw = await AsyncStorage.getItem(k);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  },
+  setJSON: (k: string, v: unknown) => AsyncStorage.setItem(k, JSON.stringify(v)),
+};
+
+/** Sensitive values (tokens, DB key) in Keychain / Keystore. Never logged. */
+export const secure = {
+  async get(k: string) {
+    if (Platform.OS === 'web') return AsyncStorage.getItem(`secure:${k}`);
+    return SecureStore.getItemAsync(k);
+  },
+  async set(k: string, v: string) {
+    if (Platform.OS === 'web') return AsyncStorage.setItem(`secure:${k}`, v);
+    return SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
+  },
+  async remove(k: string) {
+    if (Platform.OS === 'web') return AsyncStorage.removeItem(`secure:${k}`);
+    return SecureStore.deleteItemAsync(k);
+  },
+};
+
+export const KEYS = {
+  language: 'pref.language',
+  orgCode: 'auth.orgCode',
+  deviceId: 'device.id',
+  versionPolicy: 'version.policy.cache',
+  dismissedRecommendedBuild: 'version.recommended.dismissed',
+  lastSyncAt: 'sync.lastAt',
+  bootstrap: 'auth.bootstrap',
+  devOffline: 'dev.simulateOffline',
+  // secure
+  accessToken: 'auth_access_token',
+  refreshToken: 'auth_refresh_token',
+  dbKey: 'db_encryption_key',
+} as const;

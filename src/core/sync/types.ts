@@ -1,0 +1,127 @@
+/** Offline-first sync contract (BUILD_GUIDE F.7). Mirrors beatplan_back /mobile/sync/push|pull. */
+export type SyncEntity = 'customer' | 'visit' | 'attendance';
+export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
+
+/** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */
+export type SyncStatus = 'NOT_SYNCED' | 'QUEUED' | 'SYNCING' | 'SYNCED' | 'FAILED' | 'CONFLICT' | 'BLOCKED_BY_POLICY';
+
+export type PushResultStatus =
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'CONFLICT'
+  | 'RETRYABLE_FAILURE'
+  | 'BLOCKED_BY_POLICY'
+  | 'DUPLICATE_ALREADY_PROCESSED';
+
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | null;
+
+export type OutboxOperation = {
+  operationId: string;
+  /** Monotonic local sequence: defines push order (dependency order). */
+  seq: number;
+  entity: SyncEntity;
+  entityId: string;
+  op: SyncOp;
+  action?: string | null;
+  payload: Record<string, unknown>;
+  baseVersion: number | null;
+  /** operationId that must be SYNCED before this one may be pushed. */
+  dependsOn?: string | null;
+  status: SyncStatus;
+  attempts: number;
+  lastErrorCode?: string | null;
+  lastErrorMessage?: string | null;
+  nextAttemptAt: number;
+  serverRecord?: Record<string, unknown> | null;
+  resolution?: Resolution;
+  clientTime: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type NewOperation = Pick<OutboxOperation, 'entity' | 'entityId' | 'op' | 'payload' | 'baseVersion'> & {
+  action?: string | null;
+  dependsOn?: string | null;
+};
+
+export type PushRequestItem = {
+  operationId: string;
+  entity: SyncEntity;
+  entityId: string;
+  op: SyncOp;
+  action?: string | null;
+  payload: Record<string, unknown>;
+  baseVersion: number | null;
+  clientTime: string;
+};
+
+export type PushResult = {
+  operationId: string;
+  status: PushResultStatus;
+  serverVersion?: number;
+  serverRecord?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
+
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology';
+
+export type PullChange = {
+  entity: string;
+  id: string;
+  version: number;
+  deleted: boolean;
+  record?: Record<string, unknown>;
+};
+
+export type PullResponse = {
+  changes: PullChange[];
+  nextCursor: string;
+  hasMore: boolean;
+  resetRequired: boolean;
+};
+
+export interface SyncTransport {
+  push(operations: PushRequestItem[]): Promise<PushResult[]>;
+  pull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
+}
+
+/** Persistence for the outbox. Implemented with SQLite in the app and in-memory in tests. */
+export interface OutboxStore {
+  insert(op: OutboxOperation): Promise<void>;
+  get(operationId: string): Promise<OutboxOperation | null>;
+  update(operationId: string, patch: Partial<OutboxOperation>): Promise<void>;
+  /** All ops in QUEUED state, ordered by seq. */
+  listQueued(): Promise<OutboxOperation[]>;
+  listAll(): Promise<OutboxOperation[]>;
+  nextSeq(): Promise<number>;
+  /** Crash recovery: anything left SYNCING by a killed app goes back to QUEUED. */
+  resetInFlight(): Promise<number>;
+}
+
+/** Applies server data to local tables. */
+export interface LocalApplier {
+  /** Server accepted an op: store the authoritative version/record. */
+  onAccepted(op: OutboxOperation, result: PushResult): Promise<void>;
+  /** Apply pulled changes. Must skip entities with unsynced local ops (they will be pushed/conflict). */
+  applyChanges(dataset: PullDataset, changes: PullChange[]): Promise<void>;
+  /** Full reset of a dataset (cursor expired / scope changed). */
+  resetDataset(dataset: PullDataset): Promise<void>;
+  /** Conflict resolved in favour of the server: overwrite local record. */
+  applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
+}
+
+export interface CursorStore {
+  get(dataset: PullDataset): Promise<string | null>;
+  set(dataset: PullDataset, cursor: string | null): Promise<void>;
+}
+
+export type SyncReport = {
+  pushed: number;
+  accepted: number;
+  conflicts: number;
+  failed: number;
+  retrying: number;
+  pulled: number;
+  error?: string;
+  skipped?: 'OFFLINE' | 'ALREADY_RUNNING' | 'BLOCKED';
+};

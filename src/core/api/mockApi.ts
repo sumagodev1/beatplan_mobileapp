@@ -1,0 +1,215 @@
+import type { BeatplanApi } from './contracts';
+import { ApiError } from './types';
+import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits, DEMO_MOBILE, DEMO_ORG, DEMO_OTP } from './mockData';
+import type { PlatformVersionPolicy } from '../version/versionPolicy';
+import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
+import { canTransition } from '../workflow/workflow';
+
+/**
+ * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
+ * It implements the SAME contract as the real server, including idempotency by operationId,
+ * optimistic-lock conflicts and workflow validation, so the offline sync UX can be exercised
+ * without a backend. State is persisted so "kill app → reopen → sync" behaves like a real server.
+ *
+ * Dev triggers (mock only): visit notes containing "#conflict" simulate another user's edit;
+ * "#reject" simulates a server validation rejection.
+ */
+export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
+
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean };
+type ServerState = {
+  seq: number;
+  records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
+  processed: Record<string, PushResult>;
+  seededFor?: string;
+};
+
+export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
+
+const STATE_KEY = 'mock-server-state-v1';
+export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
+
+export function createMockApi(deps: {
+  kv: KeyValue;
+  platform: 'android' | 'ios' | 'web';
+  buildNumber: number;
+  isOnline: () => boolean;
+  today: () => string;
+  latencyMs?: number;
+}): BeatplanApi {
+  let state: ServerState | null = null;
+  const wait = () => new Promise((r) => setTimeout(r, deps.latencyMs ?? 250));
+  const online = () => {
+    if (!deps.isOnline()) throw new ApiError('NETWORK_ERROR', 'Network unavailable', true);
+  };
+
+  async function load(): Promise<ServerState> {
+    if (!state) {
+      const raw = await deps.kv.getItem(STATE_KEY);
+      state = raw ? (JSON.parse(raw) as ServerState) : { seq: 0, records: { customer: {}, visit: {}, attendance: {} }, processed: {} };
+    }
+    const today = deps.today();
+    if (state.seededFor !== today) {
+      if (!state.seededFor) for (const c of demoCustomers()) put('customer', { ...c, _seq: 0 });
+      for (const v of demoVisits(today)) if (!state.records.visit[v.id]) put('visit', { ...v, _seq: 0 });
+      state.seededFor = today;
+      await save();
+    }
+    return state;
+  }
+  function put(entity: keyof ServerState['records'], rec: Rec) {
+    state!.seq += 1;
+    state!.records[entity][rec.id] = { ...rec, _seq: state!.seq };
+  }
+  async function save() {
+    await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
+  }
+  const strip = (r: Rec) => {
+    const { _seq, _deleted, ...rest } = r;
+    return rest;
+  };
+
+  async function applyOp(s: ServerState, op: PushRequestItem): Promise<PushResult> {
+    const prior = s.processed[op.operationId];
+    if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
+
+    const table = s.records[op.entity];
+    const existing = table[op.entityId];
+    const payload = op.payload as Record<string, unknown>;
+
+    if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Rejected by server validation' } };
+    }
+    if (op.op === 'CREATE') {
+      if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
+      const rec = { ...payload, id: op.entityId, version: 1, _seq: 0 } as Rec;
+      put(op.entity, rec);
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
+    }
+    if (!existing || existing._deleted) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'NOT_FOUND', message: 'Record not found' } };
+    }
+    // Simulated concurrent edit by someone else (dev trigger).
+    if (typeof payload.notes === 'string' && payload.notes.includes('#conflict') && existing.version === op.baseVersion) {
+      put(op.entity, { ...existing, version: existing.version + 1, notes: 'Updated by your manager' });
+    }
+    const current = table[op.entityId]!;
+    if (op.baseVersion !== null && op.baseVersion !== current.version) {
+      return { operationId: op.operationId, status: 'CONFLICT', serverVersion: current.version, serverRecord: strip(current), error: { code: 'CONFLICT', message: 'Record changed on server' } };
+    }
+    if (op.entity === 'visit' && op.op === 'ACTION') {
+      const to = String(payload.status ?? '');
+      if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
+      }
+    }
+    if (op.op === 'DELETE') {
+      put(op.entity, { ...current, version: current.version + 1, _deleted: true });
+    } else {
+      put(op.entity, { ...current, ...payload, id: current.id, version: current.version + 1, _seq: 0 });
+    }
+    const after = table[op.entityId]!;
+    return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: after.version, serverRecord: strip(after) };
+  }
+
+  const policyBase = (): PlatformVersionPolicy => ({
+    platform: deps.platform === 'ios' ? 'ios' : 'android',
+    latestBuild: deps.buildNumber,
+    minimumSupportedBuild: 1,
+    blockedBuilds: [],
+    latestVersionName: '1.0.0',
+    storeUrl:
+      deps.platform === 'ios'
+        ? 'https://apps.apple.com/app/id0000000000'
+        : 'https://play.google.com/store/apps/details?id=com.sumago.beatplan',
+    maintenanceMode: false,
+    message: {
+      en: 'Scheduled maintenance is in progress. Please try again shortly.',
+      hi: 'निर्धारित रखरखाव चल रहा है। कृपया थोड़ी देर बाद प्रयास करें।',
+      mr: 'नियोजित देखभाल सुरू आहे. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.',
+    },
+    configurationVersion: 1,
+  });
+
+  return {
+    async appConfig() {
+      online();
+      await wait();
+      const raw = await deps.kv.getItem(MOCK_POLICY_KEY);
+      const override = raw ? (JSON.parse(raw) as MockPolicyOverride) : {};
+      const p = { ...policyBase(), ...override };
+      p.latestBuild = Math.max(p.latestBuild, p.minimumSupportedBuild);
+      // A newer build in the mock "store" gets a newer marketing version so messages make sense.
+      if (p.latestBuild > deps.buildNumber) p.latestVersionName = '1.1.0';
+      return p;
+    },
+    async discover(orgCode) {
+      online();
+      await wait();
+      if (orgCode.toUpperCase() !== DEMO_ORG) throw new ApiError('NOT_FOUND', 'Organization not found', false);
+      return { tenantName: demoBootstrap.tenant.name, orgCode: DEMO_ORG, loginMethods: ['OTP'] };
+    },
+    async requestOtp(_org, mobile) {
+      online();
+      await wait();
+      if (mobile !== DEMO_MOBILE) throw new ApiError('NOT_FOUND', 'Mobile number not registered', false);
+      return { resendAfterSeconds: 30 };
+    },
+    async verifyOtp(_org, _mobile, otp) {
+      online();
+      await wait();
+      if (otp !== DEMO_OTP) throw new ApiError('VALIDATION_FAILED', 'Invalid OTP', false);
+      return { accessToken: `mock-access-${Date.now()}`, refreshToken: `mock-refresh-${Date.now()}`, expiresIn: 900 };
+    },
+    async refresh() {
+      online();
+      return { accessToken: `mock-access-${Date.now()}`, refreshToken: `mock-refresh-${Date.now()}`, expiresIn: 900 };
+    },
+    async registerDevice(input) {
+      online();
+      await wait();
+      return { deviceId: input.deviceId };
+    },
+    async bootstrap() {
+      online();
+      await wait();
+      return demoBootstrap;
+    },
+    async syncPush(operations) {
+      online();
+      await wait();
+      const s = await load();
+      const results: PushResult[] = [];
+      for (const op of operations) {
+        const r = await applyOp(s, op);
+        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
+        results.push(r);
+      }
+      await save();
+      return { results };
+    },
+    async syncPull(dataset, cursor) {
+      online();
+      await wait();
+      const s = await load();
+      if (dataset === 'masters') {
+        return cursor === 'm1'
+          ? { changes: [], nextCursor: 'm1', hasMore: false, resetRequired: false }
+          : { changes: demoMasters.map((m) => ({ entity: 'master', id: `${m.listKey}:${m.code}`, version: 1, deleted: false, record: m })), nextCursor: 'm1', hasMore: false, resetRequired: false };
+      }
+      if (dataset === 'terminology') {
+        return cursor === 't1'
+          ? { changes: [], nextCursor: 't1', hasMore: false, resetRequired: false }
+          : { changes: demoTerminology.map((t) => ({ entity: 'term', id: t.key, version: 1, deleted: false, record: t })), nextCursor: 't1', hasMore: false, resetRequired: false };
+      }
+      const entity = dataset === 'customers' ? 'customer' : dataset === 'visits' ? 'visit' : 'attendance';
+      const since = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
+      if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
+      const rows = Object.values(s.records[entity]).filter((r) => r._seq > since).sort((a, b) => a._seq - b._seq);
+      const page = rows.slice(0, 200);
+      const changes: PullChange[] = page.map((r) => ({ entity, id: r.id, version: r.version, deleted: !!r._deleted, record: r._deleted ? undefined : strip(r) }));
+      const last = page.length ? page[page.length - 1]!._seq : since;
+      return { changes, nextCursor: String(last), hasMore: rows.length > page.length, resetRequired: false };
+    },
+  };
+}

@@ -1,0 +1,40 @@
+appId: ${APP_ID}
+name: Add customer offline with validation, syncs when online
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "tab-customers"
+- tapOn:
+    id: "add-customer"
+- tapOn:
+    id: "customer-save"
+- assertVisible: "This field is required."
+- tapOn:
+    id: "customer-name"
+- inputText: "Test Kirana"
+- tapOn:
+    id: "category-B"
+- tapOn:
+    id: "customer-save"
+- tapOn:
+    id: "customer-search"
+- inputText: "Test"
+- assertVisible: "Test Kirana"
+- assertVisible:
+    id: "sync-QUEUED"
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "tab-customers"
+- extendedWaitUntil:
+    visible:
+      id: "sync-SYNCED"
+    timeout: 20000

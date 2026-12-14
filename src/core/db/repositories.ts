@@ -1,0 +1,221 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
+import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
+
+type Db = () => Promise<SQLiteDatabase>;
+type R = Record<string, unknown>;
+
+/** Latest outbox status for an entity; no outbox row => it came from the server => SYNCED. */
+const SYNC_STATUS_SQL = (alias: string) =>
+  `COALESCE((SELECT o.status FROM outbox o WHERE o.entity_id = ${alias}.id ORDER BY o.seq DESC LIMIT 1), 'SYNCED') AS sync_status`;
+
+const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
+const str = (v: unknown) => (v == null ? null : String(v));
+
+export function customerFromRow(r: R): WithSync<Customer> {
+  return {
+    id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), category: str(r.category),
+    address: str(r.address), lat: num(r.lat), lng: num(r.lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+  };
+}
+export function visitFromRow(r: R): WithSync<Visit> {
+  return {
+    id: String(r.id), customerId: String(r.customer_id), plannedDate: String(r.planned_date), sequence: num(r.sequence),
+    status: String(r.status), outcome: str(r.outcome), notes: str(r.notes), missedReason: str(r.missed_reason),
+    checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
+    completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+  };
+}
+export function attendanceFromRow(r: R): WithSync<Attendance> {
+  return {
+    id: String(r.id), date: String(r.date), checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat),
+    checkInLng: num(r.check_in_lng), checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat),
+    checkOutLng: num(r.check_out_lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+  };
+}
+
+export function createRepositories(db: Db) {
+  const customers = {
+    async list(search = ''): Promise<WithSync<Customer>[]> {
+      const d = await db();
+      const q = `%${search.trim().toLowerCase()}%`;
+      const rows = await d.getAllAsync<R>(
+        `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c
+         WHERE lower(c.name) LIKE ? OR lower(coalesce(c.code,'')) LIKE ? OR lower(coalesce(c.address,'')) LIKE ?
+         ORDER BY c.name LIMIT 500`,
+        [q, q, q],
+      );
+      return rows.map(customerFromRow);
+    },
+    async get(id: string) {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(`SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c WHERE c.id = ?`, [id]);
+      return r ? customerFromRow(r) : null;
+    },
+    async upsert(c: Customer) {
+      const d = await db();
+      await d.runAsync(
+        `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
+         phone=excluded.phone, category=excluded.category, address=excluded.address, lat=excluded.lat, lng=excluded.lng,
+         version=excluded.version, updated_at=excluded.updated_at`,
+        [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, Date.now()],
+      );
+    },
+  };
+
+  const visits = {
+    async listForDate(date: string): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${SYNC_STATUS_SQL('v')}
+         FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ? ORDER BY v.sequence`,
+        [date],
+      );
+      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address) }));
+    },
+    async get(id: string) {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(`SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.id = ?`, [id]);
+      return r ? visitFromRow(r) : null;
+    },
+    async upsert(v: Visit) {
+      const d = await db();
+      await d.runAsync(
+        `INSERT INTO visits (id, customer_id, planned_date, sequence, status, outcome, notes, missed_reason, check_in_at,
+           check_in_lat, check_in_lng, completed_at, version, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, planned_date=excluded.planned_date,
+           sequence=excluded.sequence, status=excluded.status, outcome=excluded.outcome, notes=excluded.notes,
+           missed_reason=excluded.missed_reason, check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
+           check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at`,
+        [v.id, v.customerId, v.plannedDate, v.sequence, v.status, v.outcome, v.notes, v.missedReason, v.checkInAt,
+          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now()],
+      );
+    },
+  };
+
+  const attendance = {
+    async forDate(date: string) {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
+      return r ? attendanceFromRow(r) : null;
+    },
+    async upsert(a: Attendance) {
+      const d = await db();
+      await d.runAsync(
+        `INSERT INTO attendance (id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
+         check_in_lng=excluded.check_in_lng, check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat,
+         check_out_lng=excluded.check_out_lng, version=excluded.version, updated_at=excluded.updated_at`,
+        [a.id, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
+      );
+    },
+  };
+
+  const masters = {
+    async list(listKey: string): Promise<MasterValue[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM masters WHERE list_key = ? ORDER BY sort', [listKey]);
+      return rows.map((r) => ({ listKey: String(r.list_key), code: String(r.code), labels: JSON.parse(String(r.labels)), sort: Number(r.sort) }));
+    },
+  };
+
+  const terminology = {
+    async all(): Promise<Record<string, Record<string, string>>> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM terminology');
+      return Object.fromEntries(rows.map((r) => [String(r.key), JSON.parse(String(r.labels))]));
+    },
+  };
+
+  async function hasPendingOps(entityId: string) {
+    const d = await db();
+    const r = await d.getFirstAsync<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND status IN ('QUEUED','SYNCING','FAILED','CONFLICT','BLOCKED_BY_POLICY')",
+      [entityId],
+    );
+    return (r?.n ?? 0) > 0;
+  }
+
+  async function writeRecord(entity: SyncEntity | string, rec: R) {
+    if (entity === 'customer') return customers.upsert(customerFromRow(rec as R) as Customer);
+    if (entity === 'visit') return visits.upsert(fromCamelVisit(rec));
+    if (entity === 'attendance') return attendance.upsert(fromCamelAttendance(rec));
+  }
+
+  /** Applies server state locally. Local records with unsynced edits are never overwritten by a pull. */
+  const applier: LocalApplier = {
+    async onAccepted(op: OutboxOperation, result: PushResult) {
+      if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);
+      else if (result.serverVersion != null) await setVersion(op.entity, op.entityId, result.serverVersion);
+    },
+    async applyChanges(dataset: PullDataset, changes: PullChange[]) {
+      const d = await db();
+      await d.withTransactionAsync(async () => {
+        for (const ch of changes) {
+          if (dataset === 'masters') {
+            const m = ch.record as { listKey: string; code: string; labels: unknown; sort: number } | undefined;
+            if (ch.deleted || !m) await d.runAsync('DELETE FROM masters WHERE list_key || \':\' || code = ?', [ch.id]);
+            else await d.runAsync('INSERT OR REPLACE INTO masters (list_key, code, labels, sort) VALUES (?,?,?,?)', [m.listKey, m.code, JSON.stringify(m.labels), m.sort]);
+            continue;
+          }
+          if (dataset === 'terminology') {
+            const t = ch.record as { key: string; labels: unknown } | undefined;
+            if (ch.deleted || !t) await d.runAsync('DELETE FROM terminology WHERE key = ?', [ch.id]);
+            else await d.runAsync('INSERT OR REPLACE INTO terminology (key, labels) VALUES (?,?)', [t.key, JSON.stringify(t.labels)]);
+            continue;
+          }
+          if (await hasPendingOps(ch.id)) continue; // keep local edit; push decides (may CONFLICT)
+          const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
+          if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
+          else if (ch.record) await writeRecord(ch.entity, ch.record);
+        }
+      });
+    },
+    async resetDataset(dataset: PullDataset) {
+      const d = await db();
+      const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology' }[dataset];
+      if (table === 'masters' || table === 'terminology') await d.runAsync(`DELETE FROM ${table}`);
+      else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
+    },
+    async applyServerRecord(entity: SyncEntity, record: R) {
+      await writeRecord(entity, record);
+    },
+  };
+
+  async function hasNewerOps(op: OutboxOperation) {
+    const d = await db();
+    const r = await d.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND seq > ?', [op.entityId, op.seq]);
+    return (r?.n ?? 0) > 0;
+  }
+  async function setVersion(entity: string, id: string, version: number) {
+    const d = await db();
+    const table = entity === 'customer' ? 'customers' : entity === 'visit' ? 'visits' : 'attendance';
+    await d.runAsync(`UPDATE ${table} SET version = ? WHERE id = ?`, [version, id]);
+  }
+
+  async function outboxCounts() {
+    const d = await db();
+    const rows = await d.getAllAsync<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM outbox GROUP BY status');
+    return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
+  }
+
+  return { customers, visits, attendance, masters, terminology, applier, outboxCounts };
+}
+
+/** Server records are camelCase; map to our Visit/Attendance shapes. */
+function fromCamelVisit(r: R): Visit {
+  return {
+    id: String(r.id), customerId: String(r.customerId ?? r.customer_id), plannedDate: String(r.plannedDate ?? r.planned_date),
+    sequence: num(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
+    missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
+    completedAt: str(r.completedAt), version: num(r.version),
+  };
+}
+function fromCamelAttendance(r: R): Attendance {
+  return {
+    id: String(r.id), date: String(r.date), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
+    checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng), version: num(r.version),
+  };
+}
+export type Repositories = ReturnType<typeof createRepositories>;

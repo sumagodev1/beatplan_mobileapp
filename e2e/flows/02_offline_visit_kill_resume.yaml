@@ -1,0 +1,54 @@
+appId: ${APP_ID}
+name: Offline visit → app killed → reopen → sync without duplicates
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "toggle-offline"
+- assertVisible:
+    id: "offline-banner"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-0"
+- tapOn:
+    id: "visit-check-in"
+- assertVisible:
+    id: "sync-QUEUED"
+- tapOn:
+    id: "visit-complete"
+- tapOn:
+    id: "outcome-ORDER"
+- tapOn:
+    id: "visit-submit"
+- tapOn:
+    id: "tab-sync"
+- assertVisible: "Queue (2)"
+# Kill the app with work pending
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-sync"
+- assertVisible: "Queue (2)"
+# Back online
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "all-synced"
+    timeout: 20000
+- tapOn:
+    id: "tab-beat"
+- assertVisible:
+    id: "sync-SYNCED"

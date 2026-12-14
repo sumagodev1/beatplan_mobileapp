@@ -1,0 +1,50 @@
+import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from './types';
+
+/** In-memory implementations (tests, web preview). */
+export class MemoryOutboxStore implements OutboxStore {
+  private rows = new Map<string, OutboxOperation>();
+  private seq = 0;
+  async insert(op: OutboxOperation) {
+    if (this.rows.has(op.operationId)) throw new Error('duplicate operationId');
+    this.rows.set(op.operationId, { ...op });
+  }
+  async get(id: string) {
+    const r = this.rows.get(id);
+    return r ? { ...r } : null;
+  }
+  async update(id: string, patch: Partial<OutboxOperation>) {
+    const r = this.rows.get(id);
+    if (r) this.rows.set(id, { ...r, ...patch });
+  }
+  async listQueued() {
+    return [...this.rows.values()].filter((r) => r.status === 'QUEUED').sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
+  }
+  async listAll() {
+    return [...this.rows.values()].sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
+  }
+  async nextSeq() {
+    return ++this.seq;
+  }
+  async resetInFlight() {
+    let n = 0;
+    for (const r of this.rows.values()) if (r.status === 'SYNCING') { r.status = 'QUEUED'; n++; }
+    return n;
+  }
+  /** Simulates persisting across an app restart. */
+  snapshot() {
+    const copy = new MemoryOutboxStore();
+    copy.rows = new Map([...this.rows].map(([k, v]) => [k, { ...v }]));
+    copy.seq = this.seq;
+    return copy;
+  }
+}
+
+export class MemoryCursorStore implements CursorStore {
+  private m = new Map<PullDataset, string | null>();
+  async get(d: PullDataset) {
+    return this.m.get(d) ?? null;
+  }
+  async set(d: PullDataset, c: string | null) {
+    this.m.set(d, c);
+  }
+}

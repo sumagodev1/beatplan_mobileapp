@@ -1,0 +1,35 @@
+import { useEffect, useState } from 'react';
+import { Redirect } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { View, Text } from 'react-native';
+import { useApp } from '../core/app';
+import { KEYS, kv } from '../core/storage';
+import { useTheme } from '../ui/theme';
+
+/** Splash: wait for the version gate, then route by language choice and session. */
+export default function Splash() {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const { gate, gateChecked, session } = useApp();
+  const [langChosen, setLangChosen] = useState<boolean | null>(null);
+  const [timedOut, setTimedOut] = useState(false);
+
+  useEffect(() => {
+    kv.getItem(KEYS.language).then((v) => setLangChosen(!!v));
+    const id = setTimeout(() => setTimedOut(true), 6000); // never block a field user on a slow network
+    return () => clearTimeout(id);
+  }, []);
+
+  if ((gateChecked || timedOut) && langChosen !== null) {
+    if (gate?.kind === 'FORCE_UPDATE') return <Redirect href="/update-required" />;
+    if (gate?.kind === 'MAINTENANCE') return <Redirect href="/maintenance" />;
+    if (!langChosen) return <Redirect href="/language" />;
+    return <Redirect href={session === 'signedIn' ? '/(app)/(tabs)' : '/(auth)/org-code'} />;
+  }
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg, gap: 12 }}>
+      <Text style={{ fontSize: 30, fontWeight: '800', color: theme.primary }}>{t('common.appName')}</Text>
+      <Text style={{ color: theme.textMuted }}>{t('gate.checking')}</Text>
+    </View>
+  );
+}

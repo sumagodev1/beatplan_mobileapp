@@ -1,0 +1,82 @@
+import * as SQLite from 'expo-sqlite';
+import * as Crypto from 'expo-crypto';
+import { secure, KEYS } from '../storage';
+
+/**
+ * Encrypted local database (SQLCipher via expo-sqlite `useSQLCipher`).
+ * The key is random per install and kept in Keychain/Keystore. In Expo Go the PRAGMA key is a no-op.
+ */
+const DB_NAME = 'beatplan.db';
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+const MIGRATIONS: string[] = [
+  `CREATE TABLE IF NOT EXISTS customers (
+     id TEXT PRIMARY KEY NOT NULL, code TEXT, name TEXT NOT NULL, phone TEXT, category TEXT,
+     address TEXT, lat REAL, lng REAL, version INTEGER, updated_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+   CREATE TABLE IF NOT EXISTS visits (
+     id TEXT PRIMARY KEY NOT NULL, customer_id TEXT NOT NULL, planned_date TEXT NOT NULL, sequence INTEGER,
+     status TEXT NOT NULL, outcome TEXT, notes TEXT, missed_reason TEXT, check_in_at TEXT, check_in_lat REAL,
+     check_in_lng REAL, completed_at TEXT, version INTEGER, updated_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_visits_date ON visits(planned_date, sequence);
+   CREATE TABLE IF NOT EXISTS attendance (
+     id TEXT PRIMARY KEY NOT NULL, date TEXT NOT NULL UNIQUE, check_in_at TEXT, check_in_lat REAL, check_in_lng REAL,
+     check_out_at TEXT, check_out_lat REAL, check_out_lng REAL, version INTEGER, updated_at INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS masters (
+     list_key TEXT NOT NULL, code TEXT NOT NULL, labels TEXT NOT NULL, sort INTEGER, PRIMARY KEY (list_key, code));
+   CREATE TABLE IF NOT EXISTS terminology (key TEXT PRIMARY KEY NOT NULL, labels TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS sync_cursors (dataset TEXT PRIMARY KEY NOT NULL, cursor TEXT);
+   CREATE TABLE IF NOT EXISTS outbox (
+     operation_id TEXT PRIMARY KEY NOT NULL, seq INTEGER NOT NULL UNIQUE, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+     op TEXT NOT NULL, action TEXT, payload TEXT NOT NULL, base_version INTEGER, depends_on TEXT,
+     status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error_code TEXT, last_error_message TEXT,
+     next_attempt_at INTEGER NOT NULL DEFAULT 0, server_record TEXT, resolution TEXT, client_time TEXT NOT NULL,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, seq);
+   CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity_id, seq);`,
+];
+
+async function getKey(): Promise<string> {
+  let key = await secure.get(KEYS.dbKey);
+  if (!key) {
+    const bytes = await Crypto.getRandomBytesAsync(32);
+    key = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    await secure.set(KEYS.dbKey, key);
+  }
+  return key;
+}
+
+async function open(): Promise<SQLite.SQLiteDatabase> {
+  const key = await getKey();
+  const db = await SQLite.openDatabaseAsync(DB_NAME);
+  // Must be the first statement on the connection. Hex key, so no quoting issues.
+  await db.execAsync(`PRAGMA key = "x'${key}'";`);
+  await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  let version = row?.user_version ?? 0;
+  while (version < MIGRATIONS.length) {
+    const sql = MIGRATIONS[version]!;
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(sql);
+    });
+    version += 1;
+    await db.execAsync(`PRAGMA user_version = ${version}`);
+  }
+  return db;
+}
+
+export function getDb(): Promise<SQLite.SQLiteDatabase> {
+  dbPromise ??= open().catch((e) => {
+    dbPromise = null;
+    throw e;
+  });
+  return dbPromise;
+}
+
+/** Logout / revoked device: remove all local tenant data. */
+export async function wipeDatabase(): Promise<void> {
+  const db = await getDb();
+  await db.execAsync(
+    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM sync_cursors; DELETE FROM outbox;',
+  );
+}

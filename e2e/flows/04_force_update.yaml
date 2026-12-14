@@ -1,0 +1,31 @@
+appId: ${APP_ID}
+name: Force update (by build number) blocks the app; recommended update does not
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "sim-recommended"
+- tapOn:
+    id: "tab-home"
+- assertVisible:
+    id: "recommended-update-banner"
+- tapOn:
+    id: "recommended-later"
+- assertNotVisible:
+    id: "recommended-update-banner"
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "sim-force-update"
+- assertVisible:
+    id: "force-update-screen"
+# Still blocked after restart (policy cached, works offline too)
+- stopApp
+- launchApp
+- assertVisible:
+    id: "force-update-screen"
+- assertVisible:
+    id: "update-now"

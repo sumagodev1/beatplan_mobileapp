@@ -1,0 +1,28 @@
+appId: ${APP_ID}
+name: Conflict shown in Conflict Manager and resolved
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-1"
+- tapOn:
+    id: "visit-missed"
+- tapOn:
+    id: "reason-SHOP_CLOSED"
+- tapOn:
+    id: "visit-notes"
+- inputText: "closed #conflict"
+- tapOn:
+    id: "visit-submit"
+- tapOn:
+    id: "tab-sync"
+- tapOn:
+    id: "sync-tab-conflicts"
+- assertVisible:
+    id: "op-CONFLICT"
+- tapOn:
+    id: "keep-server"
+- assertVisible: "Conflicts (0)"

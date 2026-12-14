@@ -1,0 +1,212 @@
+{
+  "common": {
+    "appName": "Beatplan",
+    "continue": "Continue",
+    "cancel": "Cancel",
+    "save": "Save",
+    "retry": "Retry",
+    "back": "Back",
+    "loading": "Loading…",
+    "error": "Something went wrong",
+    "ok": "OK",
+    "yes": "Yes",
+    "no": "No",
+    "search": "Search",
+    "optional": "Optional",
+    "today": "Today",
+    "notAvailable": "Not available"
+  },
+  "language": {
+    "title": "Choose your language",
+    "subtitle": "You can change this later in Profile.",
+    "en": "English",
+    "hi": "हिन्दी",
+    "mr": "मराठी"
+  },
+  "gate": {
+    "checking": "Checking for updates…",
+    "forceTitle": "Update required",
+    "forceBody": "This version of Beatplan is no longer supported. Please update to version {{version}} to continue.",
+    "forceBodyNoVersion": "This version of Beatplan is no longer supported. Please update to continue.",
+    "blockedBody": "This build has been withdrawn. Please update to the latest version to continue.",
+    "updateNow": "Update now",
+    "pendingWarning": "{{count}} unsynced item(s) are safely stored on this phone and will upload after you update.",
+    "maintenanceTitle": "Under maintenance",
+    "maintenanceBody": "Beatplan is under maintenance. Please try again shortly.",
+    "tryAgain": "Try again",
+    "recommendedTitle": "New version available",
+    "recommendedBody": "Version {{version}} is available with improvements.",
+    "later": "Later",
+    "currentBuild": "Version {{version}} (build {{build}})"
+  },
+  "auth": {
+    "orgTitle": "Organization code",
+    "orgSubtitle": "Enter the code given by your company.",
+    "orgPlaceholder": "e.g. DEMO",
+    "loginTitle": "Sign in to {{org}}",
+    "mobileLabel": "Mobile number",
+    "mobilePlaceholder": "10-digit mobile number",
+    "sendOtp": "Send OTP",
+    "otpTitle": "Enter OTP",
+    "otpSubtitle": "We sent a 6-digit code to {{mobile}}.",
+    "verify": "Verify",
+    "resendIn": "Resend in {{seconds}}s",
+    "resend": "Resend OTP",
+    "changeOrg": "Change organization",
+    "demoHint": "Demo: org DEMO, mobile 9876543210, OTP 123456",
+    "needsInternet": "Signing in needs an internet connection."
+  },
+  "tabs": {
+    "home": "Home",
+    "beat": "Today",
+    "customers": "{{customers}}",
+    "sync": "Sync",
+    "profile": "Profile"
+  },
+  "home": {
+    "greeting": "Hello, {{name}}",
+    "attendance": "Attendance",
+    "notCheckedIn": "Not checked in",
+    "checkedInAt": "Checked in at {{time}}",
+    "checkedOutAt": "Checked out at {{time}}",
+    "todayVisits": "Today's visits",
+    "visitsProgress": "{{done}} of {{total}} done",
+    "pendingSync": "Waiting to sync",
+    "startNext": "Start next visit",
+    "allDone": "All visits for today are done 🎉",
+    "openAttendance": "Mark attendance"
+  },
+  "attendance": {
+    "title": "Attendance",
+    "checkIn": "Check in",
+    "checkOut": "Check out",
+    "done": "Attendance for today is complete.",
+    "locationRationaleTitle": "Location is used for attendance",
+    "locationRationale": "Beatplan records your location only when you check in or out and during working hours, to confirm attendance and visits.",
+    "allowLocation": "Allow location",
+    "locationDenied": "Location permission was denied. Attendance will be saved without location.",
+    "offlineNotAllowed": "Your organization requires internet for attendance.",
+    "savedOffline": "Saved on phone. It will upload when you are online."
+  },
+  "beat": {
+    "title": "{{beat}} — Today",
+    "empty": "No visits planned for today.",
+    "sequence": "Stop {{n}}"
+  },
+  "visit": {
+    "title": "Visit",
+    "checkIn": "Check in",
+    "complete": "Complete visit",
+    "markMissed": "Mark as missed",
+    "outcome": "Outcome",
+    "notes": "Notes",
+    "notesPlaceholder": "What happened in this visit?",
+    "missedReason": "Reason for missing",
+    "checkedInAt": "Checked in at {{time}}",
+    "completedAt": "Completed at {{time}}",
+    "submit": "Submit",
+    "notAllowed": "This action is not allowed in the current status."
+  },
+  "customers": {
+    "title": "{{customers}}",
+    "searchPlaceholder": "Search by name, code or area",
+    "empty": "No {{customers}} found.",
+    "add": "Add {{customer}}",
+    "newTitle": "New {{customer}}",
+    "name": "Name",
+    "phone": "Phone",
+    "category": "Category",
+    "address": "Address",
+    "captureLocation": "Capture current location",
+    "locationCaptured": "Location captured",
+    "saved": "{{customer}} saved. It will sync automatically."
+  },
+  "sync": {
+    "title": "Sync centre",
+    "syncNow": "Sync now",
+    "syncing": "Syncing…",
+    "lastSync": "Last synced {{time}}",
+    "never": "Not synced yet",
+    "allSynced": "Everything is synced.",
+    "queue": "Queue",
+    "conflicts": "Conflicts",
+    "failed": "Needs attention",
+    "conflictHelp": "This record was changed on the server while you were offline. Choose which copy to keep.",
+    "keepServer": "Keep server copy",
+    "keepMine": "Keep my change",
+    "attempts": "Attempts: {{count}}",
+    "pendingCount": "{{count}} pending",
+    "entity": {
+      "customer": "{{customer}}",
+      "visit": "Visit",
+      "attendance": "Attendance"
+    },
+    "op": {
+      "CREATE": "Created",
+      "UPDATE": "Updated",
+      "DELETE": "Deleted",
+      "ACTION": "Action"
+    }
+  },
+  "status": {
+    "NOT_SYNCED": "Not synced",
+    "QUEUED": "Waiting",
+    "SYNCING": "Syncing",
+    "SYNCED": "Synced",
+    "FAILED": "Failed",
+    "CONFLICT": "Conflict",
+    "BLOCKED_BY_POLICY": "Blocked"
+  },
+  "network": {
+    "offline": "You are offline. Your work is saved on this phone and will sync automatically.",
+    "backOnline": "Back online — syncing…"
+  },
+  "profile": {
+    "title": "Profile",
+    "language": "Language",
+    "appVersion": "App version",
+    "build": "Build",
+    "organization": "Organization",
+    "employeeCode": "Employee code",
+    "checkUpdates": "Check for updates",
+    "upToDate": "You are on the latest version.",
+    "logout": "Log out",
+    "logoutConfirm": "Log out and remove data from this phone?",
+    "logoutPending": "{{count}} item(s) are not synced yet and will be lost if you log out now. Sync first?",
+    "logoutAnyway": "Log out anyway",
+    "devTools": "Developer tools (mock server)",
+    "simulateOffline": "Simulate offline",
+    "simulateForceUpdate": "Simulate force update",
+    "simulateRecommended": "Simulate recommended update",
+    "simulateMaintenance": "Simulate maintenance",
+    "resetPolicy": "Reset version policy"
+  },
+  "errors": {
+    "NETWORK_ERROR": "No internet connection.",
+    "TIMEOUT": "The server took too long to respond.",
+    "NOT_FOUND": "Not found. Please check and try again.",
+    "VALIDATION_FAILED": "Please check the details and try again.",
+    "INVALID_TRANSITION": "This action is not allowed now.",
+    "CONFLICT": "Changed by someone else.",
+    "DUPLICATE": "This record already exists.",
+    "FORBIDDEN": "You do not have permission to do this.",
+    "UNAUTHENTICATED": "Your session has ended. Please sign in again.",
+    "RATE_LIMITED": "Too many attempts. Please wait and try again.",
+    "UNKNOWN": "Something went wrong. Please try again."
+  },
+  "validation": {
+    "required": "This field is required.",
+    "orgCode": "Use 3–20 letters, numbers or hyphens.",
+    "mobile": "Enter a valid 10-digit mobile number.",
+    "otp": "Enter the 6-digit OTP.",
+    "nameLength": "Name must be 2–100 characters.",
+    "phone": "Enter a valid 10-digit phone number.",
+    "maxLength": "Must be at most {{max}} characters.",
+    "notesRequiredForOther": "Please add notes when choosing \"Other\"."
+  },
+  "term": {
+    "customer": "Customer",
+    "customers": "Customers",
+    "beat": "Beat"
+  }
+}

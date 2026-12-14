@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: Login with Marathi, switch to Hindi and English
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "lang-mr"
+- assertVisible: "संस्था कोड"
+- tapOn:
+    id: "org-code-input"
+- inputText: "demo"
+- tapOn:
+    id: "org-code-continue"
+- tapOn:
+    id: "mobile-input"
+- inputText: "12345"
+- tapOn:
+    id: "send-otp"
+- assertVisible: "वैध 10 अंकी मोबाइल नंबर टाका."
+- eraseText: 10
+- inputText: "9876543210"
+- tapOn:
+    id: "send-otp"
+- tapOn:
+    id: "otp-input"
+- inputText: "123456"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "profile-language"
+- tapOn:
+    id: "lang-hi"
+- assertVisible: "प्रोफ़ाइल"
+- tapOn:
+    id: "profile-language"
+- tapOn:
+    id: "lang-en"
+- assertVisible: "Profile"
