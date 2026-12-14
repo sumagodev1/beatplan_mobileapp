@@ -5,9 +5,15 @@ name: Offline visit → app killed → reopen → sync without duplicates
     clearState: true
 - runFlow: ../subflows/login.yaml
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
 - assertVisible:
     id: "offline-banner"
 - tapOn:
@@ -26,7 +32,9 @@ name: Offline visit → app killed → reopen → sync without duplicates
     id: "visit-submit"
 - tapOn:
     id: "tab-sync"
-- assertVisible: "Queue (2)"
+- assertVisible:
+    id: "sync-tab-queue-count"
+    text: "2"
 # Kill the app with work pending
 - stopApp
 - launchApp
@@ -36,12 +44,20 @@ name: Offline visit → app killed → reopen → sync without duplicates
     timeout: 15000
 - tapOn:
     id: "tab-sync"
-- assertVisible: "Queue (2)"
+- assertVisible:
+    id: "sync-tab-queue-count"
+    text: "2"
 # Back online
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
 - tapOn:
     id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
 - tapOn:
     id: "tab-sync"
 - extendedWaitUntil:

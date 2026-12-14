@@ -46,6 +46,7 @@ const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 
  */
 export class SyncEngine {
   private running: Promise<SyncReport> | null = null;
+  private paused = false;
   private readonly now: () => number;
   private readonly batchSize: number;
   private listeners = new Set<() => void>();
@@ -99,9 +100,35 @@ export class SyncEngine {
     return this.running !== null;
   }
 
+  /** Session ending / device wipe: no new runs start until resume(). A run in flight finishes (or fails) on its own. */
+  pause() {
+    this.paused = true;
+  }
+  resume() {
+    this.paused = false;
+  }
+  isPaused() {
+    return this.paused;
+  }
+  /** Resolves when no run is in flight, or after timeoutMs (whichever comes first). Never rejects. */
+  async whenIdle(timeoutMs: number): Promise<boolean> {
+    const run = this.running;
+    if (!run) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<false>((r) => {
+      timer = setTimeout(() => r(false), timeoutMs);
+    });
+    try {
+      return await Promise.race([run.then(() => true, () => true), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Push then pull. Safe to call often (on reconnect, on foreground, after enqueue, on timer). */
   syncNow(opts: { force?: boolean; pull?: boolean } = {}): Promise<SyncReport> {
     if (this.running) return this.running;
+    if (this.paused) return Promise.resolve({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, skipped: 'PAUSED' });
     this.running = this.run(opts).finally(() => {
       this.running = null;
       this.emit();

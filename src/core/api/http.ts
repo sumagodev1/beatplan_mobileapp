@@ -8,14 +8,33 @@ export type HttpContext = {
   getOrgCode: () => string | null;
   getDeviceId: () => string | null;
   getAccessToken: () => string | null;
-  /** Returns a new access token or null (then the user must log in again). Single-flight. */
-  refresh: () => Promise<string | null>;
-  /** Server says this build/tenant is blocked: move the app to the gate screen. */
-  onBlocked: (code: 'FORCE_UPDATE_REQUIRED' | 'MAINTENANCE_BLOCKED' | 'DEVICE_REVOKED' | 'UNAUTHENTICATED') => void;
+  /** Exchanges the refresh token (single-flight here). See RefreshOutcome. */
+  refresh: () => Promise<RefreshOutcome>;
+  /** Server says this build/tenant is blocked, or the session definitively ended (UNAUTHENTICATED). */
+  onBlocked: (code: 'FORCE_UPDATE_REQUIRED' | 'MAINTENANCE_BLOCKED' | 'DEVICE_REVOKED' | 'UNAUTHENTICATED', details?: Record<string, unknown>) => void;
   uuid: () => string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
+
+/**
+ * Result of a refresh attempt:
+ *  - token: new access token, the call is retried once;
+ *  - transient: network / timeout / 429 / 5xx / 409 — tokens are KEPT and this (retryable) error is thrown so
+ *    callers (sync) back off and try later;
+ *  - rejected: the server refused. UNAUTHENTICATED / TOKEN_EXPIRED → the session ends (onBlocked). Account-state
+ *    codes (ACCOUNT_INACTIVE, TENANT_SUSPENDED, DEVICE_REVOKED, …) were already handled once by the API
+ *    interceptor with their own notice, so the client only rethrows that error.
+ */
+export type RefreshOutcome =
+  | { token: string }
+  | { transient: ApiError }
+  | { rejected: true; code: string; error?: ApiError };
+
+/** Only these 401 codes mean "access token no longer valid" (INVALID_CREDENTIALS etc. never trigger a refresh). */
+const REFRESHABLE = new Set(['UNAUTHENTICATED', 'TOKEN_EXPIRED']);
+/** 401 reasons (C4) where a refresh cannot help: the whole session is gone. */
+const FINAL_REASONS = new Set(['SESSION_REVOKED', 'REFRESH_TOKEN_REUSE']);
 
 export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -27,7 +46,7 @@ export type RequestOptions = {
 
 export function createHttpClient(ctx: HttpContext) {
   const doFetch = ctx.fetchImpl ?? fetch;
-  let refreshing: Promise<string | null> | null = null;
+  let refreshing: Promise<RefreshOutcome> | null = null;
 
   async function send<T>(path: string, opts: RequestOptions, retried: boolean): Promise<T> {
     const qs = opts.query
@@ -85,16 +104,32 @@ export function createHttpClient(ctx: HttpContext) {
     const message = json && !json.success ? json.error.message : `HTTP ${res.status}`;
     const retryable = json && !json.success ? json.error.retryable || isRetryableCode(code) : res.status >= 500;
 
-    if ((code === 'TOKEN_EXPIRED' || res.status === 401) && opts.auth !== false && !retried) {
+    const details = json && !json.success ? json.error.details : undefined;
+    const error = new ApiError(code, message, retryable, details, res.status);
+
+    if (REFRESHABLE.has(code) && opts.auth !== false && !retried) {
+      const reason = (details as { reason?: unknown } | undefined)?.reason;
+      if (typeof reason === 'string' && FINAL_REASONS.has(reason)) {
+        ctx.onBlocked('UNAUTHENTICATED', { reason });
+        throw error;
+      }
       refreshing ??= ctx.refresh().finally(() => (refreshing = null));
-      const token = await refreshing;
-      if (token) return send<T>(path, opts, true);
-      ctx.onBlocked('UNAUTHENTICATED');
+      const outcome = await refreshing;
+      if ('token' in outcome) return send<T>(path, opts, true);
+      if ('transient' in outcome) throw outcome.transient;
+      if (outcome.code === 'UNAUTHENTICATED' || outcome.code === 'TOKEN_EXPIRED') {
+        const r = (outcome.error?.details as { reason?: unknown } | undefined)?.reason;
+        if (typeof r === 'string') ctx.onBlocked('UNAUTHENTICATED', { reason: r });
+        else ctx.onBlocked('UNAUTHENTICATED');
+        throw error;
+      }
+      // Account / tenant / device state: the interceptor already reacted to it on the refresh call.
+      throw outcome.error ?? error;
     }
     if (code === 'FORCE_UPDATE_REQUIRED' || code === 'MAINTENANCE_BLOCKED' || code === 'DEVICE_REVOKED') {
       ctx.onBlocked(code);
     }
-    throw new ApiError(code, message, retryable, json && !json.success ? json.error.details : undefined, res.status);
+    throw error;
   }
 
   return {

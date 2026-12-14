@@ -40,7 +40,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: isProd ? 'com.sumago.beatplan' : `com.sumago.beatplan.${APP_ENV}`,
     versionCode: BUILD_NUMBER,
     adaptiveIcon: {
-      backgroundColor: '#E6F4FE',
+      backgroundColor: '#0F5C57',
       foregroundImage: './assets/android-icon-foreground.png',
       backgroundImage: './assets/android-icon-background.png',
       monochromeImage: './assets/android-icon-monochrome.png',
@@ -56,6 +56,22 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Encrypted local database (SQLCipher) — active in development/production builds, not Expo Go.
     ['expo-sqlite', { useSQLCipher: true }],
     'expo-font',
+    [
+      'expo-splash-screen',
+      {
+        // Must match src/ui/BootScreen.tsx (SPLASH_BG, SPLASH_BG_DARK, SPLASH_IMAGE_WIDTH).
+        image: './assets/splash-icon.png',
+        imageWidth: 160,
+        resizeMode: 'contain',
+        backgroundColor: '#0F5C57',
+        dark: { image: './assets/splash-icon.png', backgroundColor: '#0E1116' },
+      },
+    ],
+    // MB-04 biometric unlock. Adds NSFaceIDUsageDescription (iOS) and USE_BIOMETRIC (Android).
+    [
+      'expo-local-authentication',
+      { faceIDPermission: 'Beatplan uses Face ID to unlock the app quickly and keep your work data private.' },
+    ],
     [
       'expo-location',
       {

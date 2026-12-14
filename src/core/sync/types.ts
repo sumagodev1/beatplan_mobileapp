@@ -123,5 +123,5 @@ export type SyncReport = {
   retrying: number;
   pulled: number;
   error?: string;
-  skipped?: 'OFFLINE' | 'ALREADY_RUNNING' | 'BLOCKED';
+  skipped?: 'OFFLINE' | 'ALREADY_RUNNING' | 'BLOCKED' | 'PAUSED';
 };

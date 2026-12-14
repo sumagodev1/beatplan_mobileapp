@@ -24,19 +24,25 @@ name: Login with Marathi, switch to Hindi and English
 - tapOn:
     id: "otp-input"
 - inputText: "123456"
-- extendedWaitUntil:
-    visible:
-      id: "home-screen"
-    timeout: 15000
+- runFlow: ../subflows/post_login.yaml
 - tapOn:
-    id: "tab-profile"
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
 - tapOn:
     id: "profile-language"
 - tapOn:
     id: "lang-hi"
+# Language is also reachable from the drawer; its items follow the new language
+- tapOn:
+    id: "drawer-open"
 - assertVisible: "प्रोफ़ाइल"
 - tapOn:
-    id: "profile-language"
+    id: "drawer-item-language"
 - tapOn:
     id: "lang-en"
+- tapOn:
+    id: "drawer-open"
 - assertVisible: "Profile"
+- tapOn:
+    id: "drawer-close"

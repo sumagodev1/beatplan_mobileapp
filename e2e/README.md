@@ -12,6 +12,14 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows
 |---|---|
 | 01_login_language | Login, validation messages, en / hi / mr switching |
 | 02_offline_visit_kill_resume | Offline visit → app killed → reopen → sync with no duplicates (#23) |
-| 03_conflict | Conflict shown in Conflict Manager and resolved |
+| 03_conflict | Conflict shown in Conflict Manager and resolved (KEEP_SERVER asks for confirmation) |
 | 04_force_update | Force update by build number blocks (#14), survives restart; recommended does not block (#15) |
 | 05_offline_customer_validation | Offline create + inline validation + auto sync |
+| 06_password_login | MB-02 password login (fields inline on the login screen): validation, show/hide, wrong password, channel not allowed, profile confirmation once (MB-05) |
+| 07_forgot_password | MB-03 forgot/reset: server resend timer, live policy hints, mismatch, new password works |
+| 08_device_revoked_wipe | DEVICE_REVOKED (wipe) erases data and explains (survives restart); device limit and suspended state screens |
+| 09_biometric | MB-04: offer only when enrolled, hidden without hardware, no lock when disabled (Face ID match itself is manual) |
+
+Auth/device states are set from **Developer tools** (drawer → Profile, the drawer item `drawer-item-devtools`, or the link on the org-code screen) — mock mode only.
+
+Navigation: 4 bottom tabs (`tab-home`, `tab-beat`, `tab-customers`, `tab-sync`); everything else is in the drawer opened with `drawer-open` (avatar on Home, menu button on the other tab screens). Drawer items: `drawer-item-profile`, `drawer-item-attendance`, `drawer-item-language`, `drawer-item-security` (only with biometrics), `drawer-item-updates`, `drawer-item-about`, `drawer-item-devtools` (mock only), `drawer-item-logout`; close with `drawer-close` or `drawer-backdrop`.

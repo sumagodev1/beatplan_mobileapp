@@ -73,5 +73,5 @@ export function parsePolicy(input: unknown): PlatformVersionPolicy | null {
 
 export function localizedMessage(message: Partial<Record<string, string>> | undefined, lang: string): string | undefined {
   if (!message) return undefined;
-  return message[lang] ?? message.en;
+  return message[lang] || message.en || undefined;
 }

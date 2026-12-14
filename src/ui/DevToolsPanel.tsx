@@ -1,0 +1,55 @@
+import { useEffect, useState } from 'react';
+import { Switch, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp } from '../core/app';
+import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, type MockScenario } from '../core/api/mockAuth';
+import { kv } from '../core/storage';
+import { env } from '../config/env';
+import { Body, Button, Card, Row } from './components';
+
+/**
+ * Developer tools for the in-app mock server (EXPO_PUBLIC_API_MODE=mock ONLY — renders nothing live).
+ * Simulates offline, version policy, and every auth/device state from PHASE2_CONTRACT.
+ */
+export function DevToolsPanel() {
+  const { t } = useTranslation();
+  const devOffline = useApp((s) => s.devOffline);
+  const [scenario, setScenario] = useState<MockScenario | null>(null);
+
+  useEffect(() => {
+    kv.getItem(MOCK_SCENARIO_KEY).then((v) => setScenario((MOCK_SCENARIOS as readonly string[]).includes(v ?? '') ? (v as MockScenario) : null));
+  }, []);
+
+  if (env.apiMode !== 'mock') return null;
+
+  async function pick(s: MockScenario | null) {
+    setScenario(s);
+    await actions.setMockScenario(s);
+  }
+
+  return (
+    <Card testID="dev-tools">
+      <Body style={{ fontWeight: '700' }}>{t('profile.devTools')}</Body>
+      <Row>
+        <Body style={{ flex: 1 }}>{t('profile.simulateOffline')}</Body>
+        <Switch testID="toggle-offline" value={devOffline} onValueChange={(v) => actions.setDevOffline(v)} accessibilityLabel={t('profile.simulateOffline')} />
+      </Row>
+      <View style={{ gap: 8 }}>
+        <Button testID="sim-force-update" variant="secondary" title={t('profile.simulateForceUpdate')} onPress={() => actions.setMockPolicy({ minimumSupportedBuild: env.buildNumber + 1, latestBuild: env.buildNumber + 1 })} />
+        <Button testID="sim-recommended" variant="secondary" title={t('profile.simulateRecommended')} onPress={() => actions.setMockPolicy({ latestBuild: env.buildNumber + 1 })} />
+        <Button testID="sim-maintenance" variant="secondary" title={t('profile.simulateMaintenance')} onPress={() => actions.setMockPolicy({ maintenanceMode: true })} />
+        <Button testID="sim-reset" variant="ghost" title={t('profile.resetPolicy')} onPress={() => actions.setMockPolicy(null)} />
+        <Button testID="sim-config-change" variant="secondary" title={t('profile.bumpConfig')} onPress={() => actions.bumpMockConfigVersion()} />
+      </View>
+      <Body style={{ fontWeight: '700' }}>{t('profile.devStates')}</Body>
+      {scenario ? <Body testID="sim-scenario-active" muted>{t('profile.scenarioActive', { name: t(`profile.scenario.${scenario}`) })}</Body> : null}
+      <View style={{ gap: 8 }}>
+        {MOCK_SCENARIOS.map((s) => (
+          <Button key={s} testID={`sim-${s}`} variant={scenario === s ? 'primary' : 'secondary'} title={t(`profile.scenario.${s}`)} onPress={() => pick(s)} />
+        ))}
+        <Button testID="sim-clear-scenario" variant="ghost" title={t('profile.clearScenario')} onPress={() => pick(null)} />
+        <Button testID="sim-reset-auth" variant="ghost" title={t('profile.resetMockAuth')} onPress={() => actions.resetMockAuth().then(() => setScenario(null))} />
+      </View>
+    </Card>
+  );
+}

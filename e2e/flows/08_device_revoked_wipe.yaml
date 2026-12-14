@@ -1,0 +1,99 @@
+appId: ${APP_ID}
+name: Device revoked with wipe (from sync/heartbeat) erases local data and explains; device limit + suspended state screens
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+# Create local data that must disappear
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- scrollUntilVisible:
+    element:
+      id: "sim-DEVICE_REVOKED_WIPE"
+- tapOn:
+    id: "sim-DEVICE_REVOKED_WIPE"
+- extendedWaitUntil:
+    visible:
+      id: "account-state-DEVICE_REVOKED"
+    timeout: 15000
+- assertVisible: "This phone was removed"
+- assertVisible: ".*all Beatplan data on this phone has been erased.*"
+# Survives a restart (explanation persisted), then back to org code (org code forgotten)
+- stopApp
+- launchApp
+- assertVisible:
+    id: "account-state-DEVICE_REVOKED"
+- tapOn:
+    id: "account-state-back"
+- assertVisible:
+    id: "org-code-screen"
+- assertNotVisible: "DEMO"
+# Device limit reached (set from the signed-out developer tools)
+- tapOn:
+    id: "open-dev-tools"
+- scrollUntilVisible:
+    element:
+      id: "sim-DEVICE_LIMIT_REACHED"
+- tapOn:
+    id: "sim-DEVICE_LIMIT_REACHED"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "org-code-input"
+- inputText: "DEMO"
+- tapOn:
+    id: "org-code-continue"
+- tapOn:
+    id: "mobile-input"
+- inputText: "9876543210"
+- tapOn:
+    id: "send-otp"
+- tapOn:
+    id: "otp-input"
+- inputText: "123456"
+- extendedWaitUntil:
+    visible:
+      id: "account-state-DEVICE_LIMIT_REACHED"
+    timeout: 15000
+- tapOn:
+    id: "account-state-back"
+# Organization suspended
+- tapOn:
+    id: "change-org"
+- tapOn:
+    id: "open-dev-tools"
+- scrollUntilVisible:
+    element:
+      id: "sim-TENANT_SUSPENDED"
+- tapOn:
+    id: "sim-TENANT_SUSPENDED"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "org-code-continue"
+- tapOn:
+    id: "mobile-input"
+- inputText: "9876543210"
+- tapOn:
+    id: "send-otp"
+- tapOn:
+    id: "otp-input"
+- inputText: "123456"
+- extendedWaitUntil:
+    visible:
+      id: "account-state-TENANT_SUSPENDED"
+    timeout: 15000
+# Clean up for other flows
+- tapOn:
+    id: "account-state-back"
+- tapOn:
+    id: "change-org"
+- tapOn:
+    id: "open-dev-tools"
+- scrollUntilVisible:
+    element:
+      id: "sim-reset-auth"
+- tapOn:
+    id: "sim-reset-auth"

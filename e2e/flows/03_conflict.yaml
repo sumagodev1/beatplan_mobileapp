@@ -25,4 +25,9 @@ name: Conflict shown in Conflict Manager and resolved
     id: "op-CONFLICT"
 - tapOn:
     id: "keep-server"
-- assertVisible: "Conflicts (0)"
+# Discarding my change needs a confirmation
+- assertVisible: "Discard your change?"
+- tapOn: "Discard my change"
+- assertVisible:
+    id: "sync-tab-conflicts-count"
+    text: "0"

@@ -1,0 +1,118 @@
+/**
+ * Contract drift guard (BUILD_GUIDE M / test-engineer step 4): the mobile API types in src/core/api/contracts.ts
+ * and src/core/sync/types.ts must match the backend contract (beatplan_back/docs/openapi.json, generated from
+ * beatplan_back/src/contracts). Each sample below is typed with the MOBILE type and lists every field, so a
+ * renamed/added/removed field on either side makes this test fail.
+ *
+ * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
+ */
+import type {
+  DeviceRegistration,
+  DiscoverResponse,
+  HeartbeatInput,
+  HeartbeatResponse,
+  Me,
+  OtpChallenge,
+  PasswordPolicy,
+  Tokens,
+} from '../core/api/contracts';
+import { ERROR_CODES } from '../core/api/types';
+import type { PullChange, PullResponse, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
+import { activeRules, resolvePasswordPolicy } from '../validation/password';
+
+// No @types/node in this app: minimal typings for the two fs calls used here.
+declare const __dirname: string;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const fs = require('fs') as { existsSync(p: string): boolean; readFileSync(p: string, enc: 'utf8'): string };
+const OPENAPI = `${__dirname}/../../../beatplan_back/docs/openapi.json`;
+const available = fs.existsSync(OPENAPI);
+const d = available ? describe : describe.skip;
+if (!available) console.warn(`[contract] SKIPPED: ${OPENAPI} not found (backend checkout missing)`);
+
+type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?: string[]; items?: Schema; $ref?: string };
+const schemas = (): Record<string, Schema> =>
+  (JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { components: { schemas: Record<string, Schema> } }).components.schemas;
+const keysOf = (name: string) => Object.keys(schemas()[name]?.properties ?? {}).sort();
+const requiredOf = (name: string) => [...(schemas()[name]?.required ?? [])].sort();
+const sorted = (o: object) => Object.keys(o).sort();
+
+// Every field of each mobile type (Required<> forces optional ones to be listed too).
+const passwordPolicy: Required<PasswordPolicy> = { minLength: 8, upper: true, lower: true, digit: true, special: false };
+const discover: Required<DiscoverResponse> = { tenantName: '', orgCode: '', loginMethods: ['OTP'], passwordPolicy: {} };
+const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
+const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
+const me: Required<Me> = {
+  user: { id: '', name: '', mobile: '', email: null, employeeCode: '', profileConfirmedAt: null },
+  tenant: { id: '', name: '', orgCode: '', status: '' },
+  channels: [],
+  roles: [],
+};
+const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
+const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, serverTime: '' };
+const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
+const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
+const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
+const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
+const pullResponse: Required<PullResponse> = { changes: [], nextCursor: '', hasMore: false, resetRequired: false };
+
+d('mobile ↔ backend contract (docs/openapi.json)', () => {
+  it.each([
+    ['DiscoverResponse', discover],
+    ['OtpRequestResponse', otp],
+    ['TokenResponse', tokens],
+    ['MeResponse', me],
+    ['DeviceHeartbeatRequest', hbIn],
+    ['DeviceHeartbeatResponse', hbOut],
+    ['SyncOperation', pushItem],
+    ['SyncPushResult', pushResult],
+    ['PullChange', pullChange],
+    ['SyncPullResponse', pullResponse],
+  ] as const)('%s has the same fields', (name, sample) => {
+    expect(sorted(sample)).toEqual(keysOf(name));
+  });
+
+  it('DeviceRegisterRequest: every mobile field exists on the server', () => {
+    const server = keysOf('DeviceRegisterRequest');
+    expect(sorted(reg).filter((k) => !server.includes(k))).toEqual([]);
+    // and the mobile client sends everything the server requires
+    expect(requiredOf('DeviceRegisterRequest').filter((k) => !(k in reg))).toEqual([]);
+  });
+
+  it('MeResponse.user / tenant fields match', () => {
+    const me$ = schemas().MeResponse!.properties!;
+    expect(sorted(me.user)).toEqual(Object.keys(me$.user!.properties!).sort());
+    expect(sorted(me.tenant)).toEqual(Object.keys(me$.tenant!.properties!).sort());
+  });
+
+  /**
+   * DRIFT (reported): the server sends passwordPolicy as {minLength, upper, lower, digit, special}
+   * (PHASE2_CONTRACT §3, PasswordPolicyInfo) but the mobile type / validation use requireUpper/requireLower/
+   * requireDigit/requireSpecial, so the tenant policy from a live server is ignored on the phone.
+   */
+  it('DiscoverResponse.passwordPolicy uses the server field names', () => {
+    expect(sorted(passwordPolicy)).toEqual(keysOf('PasswordPolicyInfo'));
+  });
+
+  it('a live server policy (special required, upper not) drives the client-side password rules', () => {
+    const live = { minLength: 10, upper: false, lower: true, digit: true, special: true };
+    const rules = activeRules(resolvePasswordPolicy(live as unknown as Partial<PasswordPolicy>));
+    expect(rules).toEqual(['minLength', 'lower', 'digit', 'special']);
+  });
+
+  it('every server error code is known to the app (otherwise it is shown as UNKNOWN)', () => {
+    const server = schemas().ErrorBody!.properties!.code!.enum ?? [];
+    expect(server.filter((c) => !(ERROR_CODES as readonly string[]).includes(c))).toEqual([]);
+  });
+
+  it('push result statuses match', () => {
+    const all: Record<PushResultStatus, true> = {
+      ACCEPTED: true,
+      REJECTED: true,
+      CONFLICT: true,
+      RETRYABLE_FAILURE: true,
+      BLOCKED_BY_POLICY: true,
+      DUPLICATE_ALREADY_PROCESSED: true,
+    };
+    expect(sorted(all)).toEqual([...(schemas().SyncPushResult!.properties!.status!.enum ?? [])].sort());
+  });
+});

@@ -7,10 +7,33 @@ import type { Bootstrap } from './contracts';
 export const DEMO_ORG = 'DEMO';
 export const DEMO_MOBILE = '9876543210';
 export const DEMO_OTP = '123456';
+export const DEMO_PASSWORD = 'Demo@1234';
+
+/** Seed users — same as the backend DEMO seed (PHASE2_CONTRACT §3). */
+export type DemoUser = {
+  id: string; name: string; mobile: string; email: string; employeeCode: string;
+  channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string }[];
+};
+export const demoUsers: DemoUser[] = [
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: 'rahul.patil@demo.local', employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }] },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: 'sneha.kulkarni@demo.local', employeeCode: 'EMP-0002', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }] },
+  { id: 'u-3', name: 'Demo Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0003', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization admin' }] },
+];
+
+/** Tenant policy seed (tenant data, not app logic). */
+export const demoTenantPolicy = {
+  loginMethods: ['OTP', 'PASSWORD'] as ('OTP' | 'PASSWORD')[],
+  otpResendAfterSeconds: 30,
+  otpExpiresInSeconds: 300,
+  lockoutAttempts: 5,
+  lockoutSeconds: 15 * 60,
+  deviceMaxPerUser: 1,
+  passwordPolicy: { minLength: 8, upper: true, lower: true, digit: true, special: false },
+};
 
 export const demoBootstrap: Bootstrap = {
   user: { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, employeeCode: 'EMP-0001' },
-  tenant: { id: 't-demo', name: 'Sumago Demo FMCG', code: DEMO_ORG, branding: { primaryColor: '#2457D6' } },
+  tenant: { id: 't-demo', name: 'Sumago Demo FMCG', code: DEMO_ORG, branding: { primaryColor: '#0F5C57' } },
   permissions: ['attendance.self.mark', 'visit.self.execute', 'customer.self.create', 'sync.self.use'],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   workflows: {
@@ -19,7 +42,7 @@ export const demoBootstrap: Bootstrap = {
         { code: 'PLANNED', category: 'OPEN', labels: { en: 'Planned', hi: 'नियोजित', mr: 'नियोजित' } },
         { code: 'IN_PROGRESS', category: 'IN_PROGRESS', labels: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' } },
         { code: 'COMPLETED', category: 'DONE', labels: { en: 'Completed', hi: 'पूर्ण', mr: 'पूर्ण' } },
-        { code: 'MISSED', category: 'CANCELLED', labels: { en: 'Missed', hi: 'छूटा', mr: 'चुकलेली' } },
+        { code: 'MISSED', category: 'CANCELLED', labels: { en: 'Missed', hi: 'छूट गई', mr: 'चुकलेली' } },
       ],
       transitions: [
         { from: 'PLANNED', to: 'IN_PROGRESS', action: 'check_in' },
@@ -40,14 +63,14 @@ export const demoMasters = [
   { listKey: 'visit_outcome', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' } },
   { listKey: 'missed_reason', code: 'SHOP_CLOSED', sort: 1, labels: { en: 'Shop closed', hi: 'दुकान बंद', mr: 'दुकान बंद' } },
   { listKey: 'missed_reason', code: 'OWNER_ABSENT', sort: 2, labels: { en: 'Owner not available', hi: 'मालिक उपलब्ध नहीं', mr: 'मालक उपलब्ध नाहीत' } },
-  { listKey: 'missed_reason', code: 'TIME_SHORTAGE', sort: 3, labels: { en: 'Not enough time', hi: 'समय कम', mr: 'वेळ अपुरा' } },
+  { listKey: 'missed_reason', code: 'TIME_SHORTAGE', sort: 3, labels: { en: 'Not enough time', hi: 'समय कम', mr: 'वेळ अपुरी' } },
   { listKey: 'missed_reason', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' } },
 ];
 
 /** Tenant terminology overrides (FMCG says "Outlet" instead of "Customer"). */
 export const demoTerminology = [
   { key: 'customer', labels: { en: 'Outlet', hi: 'आउटलेट', mr: 'आउटलेट' } },
-  { key: 'customers', labels: { en: 'Outlets', hi: 'आउटलेट्स', mr: 'आउटलेट्स' } },
+  { key: 'customers', labels: { en: 'Outlets', hi: 'आउटलेट', mr: 'आउटलेट' } },
   { key: 'beat', labels: { en: 'Route plan', hi: 'रूट प्लान', mr: 'रूट प्लॅन' } },
 ];
 

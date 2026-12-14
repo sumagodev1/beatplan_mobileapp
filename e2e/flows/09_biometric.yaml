@@ -1,0 +1,37 @@
+appId: ${APP_ID}
+name: Biometric unlock (MB-04) — offered after first login only when enrolled; hidden without hardware
+# iOS simulator: enrol first with  Features → Face ID → Enrolled  (or `xcrun simctl spawn booted notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 && xcrun simctl spawn booted notifyutil -p com.apple.BiometricKit.enrollmentChanged`).
+# Maestro cannot present a matching face, so the prompt itself is driven manually / by Detox; this flow checks the app logic around it.
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+# Not enrolled → feature hidden entirely
+- runFlow:
+    when:
+      notVisible:
+        id: "security-card"
+    commands:
+      - assertNotVisible:
+          id: "toggle-biometric"
+# Enrolled → toggle present and OFF because the offer was declined in post_login
+- runFlow:
+    when:
+      visible:
+        id: "security-card"
+    commands:
+      - assertVisible:
+          id: "toggle-biometric"
+      # Cold start does not lock while disabled
+      - stopApp
+      - launchApp
+      - extendedWaitUntil:
+          visible:
+            id: "home-screen"
+          timeout: 15000
+      - assertNotVisible:
+          id: "unlock-screen"

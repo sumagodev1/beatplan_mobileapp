@@ -1,6 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
 import { secure, KEYS } from '../storage';
+import { DatabaseLockedError, isDatabaseLocked } from './dbLock';
 
 /**
  * Encrypted local database (SQLCipher via expo-sqlite `useSQLCipher`).
@@ -8,6 +9,8 @@ import { secure, KEYS } from '../storage';
  */
 const DB_NAME = 'beatplan.db';
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+/** Set while the database file is being destroyed: nobody may open (or re-create) it until that finishes. */
+let destroying: Promise<void> | null = null;
 
 const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS customers (
@@ -66,6 +69,20 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
 }
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
+  if (isDatabaseLocked()) return Promise.reject(new DatabaseLockedError());
+  if (destroying) {
+    const gate = destroying;
+    return gate.then(() => getDb());
+  }
+  return openShared();
+}
+
+/** Internal: open (or join the open of) the database, ignoring the sign-in lock. */
+function openShared(): Promise<SQLite.SQLiteDatabase> {
+  if (destroying) {
+    const gate = destroying;
+    return gate.then(() => openShared());
+  }
   dbPromise ??= open().catch((e) => {
     dbPromise = null;
     throw e;
@@ -75,8 +92,32 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
 
 /** Logout / revoked device: remove all local tenant data. */
 export async function wipeDatabase(): Promise<void> {
-  const db = await getDb();
+  // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
+  const db = await openShared();
   await db.execAsync(
     'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM sync_cursors; DELETE FROM outbox;',
   );
+}
+
+/**
+ * Device revoked with wipe: close and DELETE the encrypted database file and its key.
+ * Single-flight, and getDb() waits for it, so no screen or sync run can touch the file mid-delete
+ * or re-open it with the old key; the next getDb() creates a fresh database with a new key.
+ */
+export function destroyDatabase(): Promise<void> {
+  destroying ??= (async () => {
+    try {
+      const pending = dbPromise;
+      dbPromise = null;
+      if (pending) {
+        const db = await pending.catch(() => null);
+        await db?.closeAsync().catch(() => undefined);
+      }
+      await SQLite.deleteDatabaseAsync(DB_NAME);
+      await secure.remove(KEYS.dbKey);
+    } finally {
+      destroying = null;
+    }
+  })();
+  return destroying;
 }

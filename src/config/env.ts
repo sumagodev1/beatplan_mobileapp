@@ -24,10 +24,14 @@ export function resolveBuildNumber(): number {
 
 export const env = {
   appEnv: extra.appEnv ?? 'development',
-  apiBaseUrl: extra.apiBaseUrl ?? 'http://localhost:3000/api/v1',
-  apiMode: (extra.apiMode === 'live' ? 'live' : 'mock') as 'live' | 'mock',
+  // EXPO_PUBLIC_* are inlined by Metro at bundle time (must be read with static access), so switching
+  // mock <-> live only needs a Metro restart; app.config `extra` is the fallback baked into the binary.
+  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? extra.apiBaseUrl ?? 'http://localhost:3000/api/v1',
+  apiMode: ((process.env.EXPO_PUBLIC_API_MODE ?? extra.apiMode) === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   platform: Platform.OS as AppPlatform,
   appVersion: Constants.expoConfig?.version ?? '0.0.0',
+  /** Mock server latency (undefined = realistic default). Tests set 0. */
+  mockLatencyMs: undefined as number | undefined,
   get buildNumber() {
     return resolveBuildNumber();
   },
