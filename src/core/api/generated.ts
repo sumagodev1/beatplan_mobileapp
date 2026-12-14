@@ -344,6 +344,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Roles of the organization (key, name, login channel) for role pickers, sorted by name */
+        get: operations["AdminController_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -735,7 +752,7 @@ export interface paths {
         /** Manual payment records, newest first */
         get: operations["PlatformBillingController_payments"];
         put?: never;
-        /** Record a manual / offline payment (no gateway; append-only) */
+        /** Record a manual / offline payment (append-only; Idempotency-Key honoured). amount > 0, paidOn not in the future, currency = subscription currency; PAID only once the period is fully paid */
         post: operations["PlatformBillingController_recordPayment"];
         delete?: never;
         options?: never;
@@ -750,7 +767,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Renewal reminders sent / failed / skipped, newest first (filters: tenant, due date range) */
+        /** Renewal reminders: upcoming (SCHEDULED, computed) then sent / failed / skipped, newest due date first (filters: tenant, due date range) */
         get: operations["PlatformBillingController_reminders"];
         put?: never;
         post?: never;
@@ -777,6 +794,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/jobs/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job run (poll a manual run until it is no longer RUNNING) */
+        get: operations["PlatformBillingController_jobRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/jobs/{key}/run": {
         parameters: {
             query?: never;
@@ -786,7 +820,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run a job now (optionally for a given business date); idempotent per date; audited */
+        /** Run a job now, asynchronously (D4): asOf ≤ today in JOBS_TIMEZONE (else 400), optional tenantId scope; the run is claimed and audited first (409 CONFLICT JOB_RUNNING while one runs) and its id returned — poll GET /platform/jobs/runs/:id */
         post: operations["PlatformBillingController_runJob"];
         delete?: never;
         options?: never;
@@ -976,7 +1010,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-send the Org Admin invitation (default: the first admin created by onboarding) */
+        /** Re-send the Org Admin invitation (reason required; target must hold an admin role; default: the first admin) */
         post: operations["PlatformTenantsController_resendInvite"];
         delete?: never;
         options?: never;
@@ -1141,6 +1175,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/tenants/{id}/config-versions/{version}/rollback-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a rollback to this version would change ({area,key,from,to}) and whether it touches security settings (auth / device policy, role permissions / channel); changes nothing */
+        get: operations["PlatformSettingsController_rollbackPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/tenants/{id}/config-versions/{version}/rollback": {
         parameters: {
             query?: never;
@@ -1150,7 +1201,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore the configuration of a version in one transaction; recorded as a new version; business data untouched */
+        /** Restore the configuration of a version in one transaction; recorded as a new version; business data untouched. Security-relevant changes need confirmSecurityChanges: true (else 409 SECURITY_CHANGES_REQUIRE_CONFIRMATION) */
         post: operations["PlatformSettingsController_rollback"];
         delete?: never;
         options?: never;
@@ -1406,7 +1457,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Push offline outbox operations (max 100). One result per operation, same order. Idempotent by operationId. Operations of a module the organization does not have → BLOCKED_BY_POLICY / MODULE_NOT_ENABLED (kept in the outbox, never lost). */
+        /** Push offline outbox operations (max 100). One result per operation, same order. Idempotent by operationId. Already processed operations → DUPLICATE_ALREADY_PROCESSED (checked first). Inactive subscription → BLOCKED_BY_POLICY / SUBSCRIPTION_EXPIRED; module not enabled → BLOCKED_BY_POLICY / MODULE_NOT_ENABLED (not recorded: kept in the outbox, never lost). */
         post: operations["SyncController_push"];
         delete?: never;
         options?: never;
@@ -1421,7 +1472,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Delta pull for one dataset with an opaque cursor. A dataset of a module the organization does not have → 403 MODULE_NOT_ENABLED */
+        /** Delta pull for one dataset with an opaque cursor. A dataset of a module the organization does not have → 403 MODULE_NOT_ENABLED; inactive subscription → 403 SUBSCRIPTION_EXPIRED (every dataset, masters and terminology included) */
         get: operations["SyncController_pull"];
         put?: never;
         post?: never;
@@ -1926,6 +1977,7 @@ export interface components {
                     appName: string | null;
                 };
                 configVersion: number;
+                subscriptionActive: boolean;
             };
             modules: string[];
             permissions: string[];
@@ -2121,6 +2173,7 @@ export interface components {
             action: string;
             revokesSessions: boolean;
             requiresReason: boolean;
+            requiresActiveSubscription: boolean;
             labels: components["schemas"]["LanguageLabels"];
         };
         TenantDetail: {
@@ -2230,6 +2283,7 @@ export interface components {
             action: string;
             revokesSessions: boolean;
             requiresReason: boolean;
+            requiresActiveSubscription: boolean;
             labels: components["schemas"]["LanguageLabels"];
         };
         TransitionList: components["schemas"]["TransitionRow"][];
@@ -2242,6 +2296,7 @@ export interface components {
         ResendInviteRequest: {
             /** Format: uuid */
             userId?: string;
+            reason: string;
         };
         FeatureRow: {
             key: string;
@@ -2312,6 +2367,9 @@ export interface components {
             isActive?: boolean;
             entitlements?: components["schemas"]["PlanEntitlementInput"][];
             prices?: components["schemas"]["PlanPriceInput"][];
+            /** @default false */
+            force: boolean;
+            remediationPlan?: string;
             reason: string;
         };
         PlanRow: {
@@ -2533,6 +2591,28 @@ export interface components {
             createdAt: string;
         };
         PaymentList: components["schemas"]["PaymentRow"][];
+        PaymentRecordResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            subscriptionId: string;
+            amount: string;
+            currency: string;
+            paidOn: string;
+            method: string;
+            reference: string | null;
+            notes: string | null;
+            periodStart: string | null;
+            periodEnd: string | null;
+            gateway: string;
+            /** Format: uuid */
+            recordedBy: string | null;
+            createdAt: string;
+            paidForPeriod: string;
+            priceAmount: string | null;
+            /** @enum {string} */
+            paymentStatus: "NOT_REQUIRED" | "PENDING" | "PAID" | "OVERDUE" | "WAIVED";
+        };
         ReminderRow: {
             /** Format: uuid */
             id: string | null;
@@ -2546,39 +2626,43 @@ export interface components {
             daysBefore: number;
             dueOn: string;
             /** @enum {string} */
-            status: "SCHEDULED" | "SENT" | "FAILED" | "SKIPPED";
+            status: "SCHEDULED" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
             sentAt: string | null;
         };
         ReminderList: components["schemas"]["ReminderRow"][];
-        JobRow: {
-            key: string;
-            description: string;
-            schedule: string;
-            lastRun: {
-                /** Format: uuid */
-                id: string;
-                runFor: string;
-                trigger: string;
-                status: string;
-                summary: unknown;
-                error: string | null;
-                startedAt: string;
-                finishedAt: string | null;
-            } | null;
-        };
-        JobList: components["schemas"]["JobRow"][];
-        JobRunRequest: {
-            asOf?: string;
-            reason: string;
-        };
-        JobRunResponse: {
+        JobRunRow: {
             /** Format: uuid */
             id: string;
             jobKey: string;
             runFor: string;
-            status: string;
+            /** @enum {string} */
+            trigger: "SCHEDULE" | "MANUAL";
+            /** @enum {string} */
+            status: "RUNNING" | "SUCCEEDED" | "FAILED";
             summary: unknown;
+            error: string | null;
+            attempt: number;
+            /** Format: uuid */
+            tenantId: string | null;
+            startedAt: string;
+            finishedAt: string | null;
+            heartbeatAt: string | null;
+            nextRetryAt: string | null;
         };
+        JobRow: {
+            key: string;
+            description: string;
+            schedule: string;
+            lastRun: components["schemas"]["JobRunRow"] | null;
+        };
+        JobList: components["schemas"]["JobRow"][];
+        JobRunRequest: {
+            asOf?: string;
+            /** Format: uuid */
+            tenantId?: string;
+            reason: string;
+        };
+        JobRunResponse: components["schemas"]["JobRunRow"];
         BillingPolicy: {
             /**
              * @default [
@@ -2596,6 +2680,7 @@ export interface components {
             key: string;
             /** @enum {string} */
             kind: "MODULE" | "LIMIT" | "FEATURE";
+            labels: components["schemas"]["LanguageLabels"];
             enabled: boolean;
             limit: number | null;
             used: number | null;
@@ -2607,7 +2692,7 @@ export interface components {
             enabled: boolean | null;
             limitValue: number | null;
             unlimited: boolean;
-            reason: string | null;
+            reason?: string | null;
             updatedAt: string;
         };
         LevelQuotaRow: {
@@ -2870,6 +2955,21 @@ export interface components {
         };
         RollbackRequest: {
             reason: string;
+            confirmSecurityChanges?: boolean;
+        };
+        RollbackChange: {
+            /** @enum {string} */
+            area: "branding" | "policies" | "terminology" | "masterLists" | "masterValues" | "workflows" | "roles" | "permissions";
+            key: string;
+            from: unknown;
+            to: unknown;
+        };
+        RollbackPreviewResponse: {
+            version: number;
+            currentVersion: number;
+            changes: components["schemas"]["RollbackChange"][];
+            securityChanges: boolean;
+            warnings: string[];
         };
         RollbackResponse: {
             restoredFromVersion: number;
@@ -3271,6 +3371,12 @@ export interface components {
                 [key: string]: "up" | "down";
             };
         };
+        AdminRoleRow: {
+            key: string;
+            name: string;
+            channel: string;
+        };
+        AdminRoleList: components["schemas"]["AdminRoleRow"][];
     };
     responses: never;
     parameters: never;
@@ -3985,6 +4091,39 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["TenantEntitlements"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    AdminController_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["AdminRoleList"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
@@ -5154,7 +5293,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {boolean} */
                         success: true;
-                        data: components["schemas"]["PaymentRow"];
+                        data: components["schemas"]["PaymentRecordResponse"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
@@ -5228,6 +5367,41 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["JobList"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformBillingController_jobRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["JobRunRow"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
@@ -6277,6 +6451,42 @@ export interface operations {
                         /** @enum {boolean} */
                         success: true;
                         data: components["schemas"]["SnapshotDetail"];
+                        meta: components["schemas"]["ResponseMeta"];
+                    };
+                };
+            };
+            /** @description Standard error envelope */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformSettingsController_rollbackPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                        data: components["schemas"]["RollbackPreviewResponse"];
                         meta: components["schemas"]["ResponseMeta"];
                     };
                 };
