@@ -31,3 +31,24 @@ export function heldReason(boot: BootLike, heldModules: readonly string[]): { ki
   const keys = [...new Set(heldModules)].filter((k) => !isModuleEnabled(boot?.modules, k));
   return keys.length ? { kind: 'modules', keys } : null;
 }
+
+export interface OpTitleDeps {
+  statusLabel: (code: unknown) => string;
+  opLabel: string;
+  entityLabel: string;
+  date: string;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+}
+
+/** Human title for an outbox item: a name, a workflow state, check-in/out with the day, never a raw id. */
+export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'payload'>, d: OpTitleDeps): string {
+  const p = (op.payload ?? {}) as Record<string, unknown>;
+  if (p.name) return String(p.name);
+  if (op.entity === 'attendance') {
+    return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });
+  }
+  if (p.status) return d.statusLabel(p.status);
+  if (op.action) return d.opLabel;
+  return d.t('sync.opTitle.record', { entity: d.entityLabel, date: d.date });
+}
+

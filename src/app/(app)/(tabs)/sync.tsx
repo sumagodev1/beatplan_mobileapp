@@ -3,12 +3,12 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
-import { ALERT_TABS, groupOperations, SYNC_TABS as TABS, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, groupOperations, opTitle, SYNC_TABS as TABS, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
-import { formatDateTime } from '../../../i18n';
+import { formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
@@ -130,7 +130,13 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
     return to ? statusLabel(to) : t('sync.op.ACTION');
   };
   const opLabel = op.action ? actionLabel(op.action) : t(`sync.op.${op.op}`);
-  const title = p.name ? String(p.name) : p.status ? statusLabel(p.status) : op.action ? opLabel : op.entityId.slice(0, 8);
+  const title = opTitle(op, {
+    statusLabel,
+    opLabel,
+    entityLabel: t(`sync.entity.${op.entity}`),
+    date: formatDay(new Date(op.createdAt), i18n.language),
+    t: (k, o) => t(k, o),
+  });
   const valueOf = (r: Record<string, unknown>) => (r.notes ? String(r.notes) : statusLabel(r.status));
   // KEEP_SERVER throws my change away: never on a single tap.
   const confirmKeepServer = () =>
@@ -154,7 +160,12 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
-        <Body muted>{errorText(op.lastErrorCode)}</Body>
+        <>
+          <Body muted>{errorText(op.lastErrorCode)}</Body>
+          {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
+            <Body testID="op-error-code" muted style={{ fontSize: 12 }}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+          ) : null}
+        </>
       ) : null}
       {op.status === 'FAILED' || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />

@@ -248,7 +248,13 @@
     "keepServerConfirm": "Discard my change",
     "waitingModule": "On hold — {{module}} is turned off by your organization. It is kept on this phone and sent automatically when it is turned back on.",
     "emptyHold": "Nothing is on hold.",
-    "waitingSubscription": "On hold — your organization's subscription is not active. It is kept on this phone and sent automatically when it is active again."
+    "waitingSubscription": "On hold — your organization's subscription is not active. It is kept on this phone and sent automatically when it is active again.",
+    "opTitle": {
+      "attendanceIn": "Check-in · {{date}}",
+      "attendanceOut": "Check-out · {{date}}",
+      "record": "{{entity}} · {{date}}"
+    },
+    "errorCode": "Code for your admin: {{code}}"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
