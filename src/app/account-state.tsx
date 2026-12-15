@@ -36,8 +36,9 @@ export default function AccountState() {
   } else if (code === 'SESSION_EXPIRED' && (d.reason === 'SESSION_REVOKED' || d.reason === 'REFRESH_TOKEN_REUSE')) {
     // C4/C10: the server ended this session (signed out elsewhere, phone re-activated, or a reused token).
     bodyKey = d.reason === 'SESSION_REVOKED' ? 'accountState.SESSION_EXPIRED.bodyRevoked' : 'accountState.SESSION_EXPIRED.bodyReuse';
-  } else if (code === 'CHANNEL_NOT_ALLOWED' && typeof d.permission === 'string') {
-    // Review M5: the role keeps the mobile channel but lost the mobile access permission (or lost it mid-session).
+  } else if (code === 'CHANNEL_NOT_ALLOWED' && typeof d.permission === 'string' && d.sessionEnded === true) {
+    // Review M5: the role kept the mobile channel but lost the mobile access permission mid-session ("you were signed
+    // out"). Refused at sign-in (never had access, e.g. an Org Admin) → the plain "not for your role" body.
     bodyKey = 'accountState.CHANNEL_NOT_ALLOWED.bodyAccess';
   } else if (code === 'DEVICE_LIMIT_REACHED' && typeof d.maxDevices === 'number') {
     bodyKey = 'accountState.DEVICE_LIMIT_REACHED.bodyMax';

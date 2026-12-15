@@ -154,6 +154,12 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
  * Dark brand header: round back/menu button, optional right action, large white title, subtitle and an
  * optional slot below (search + filter). Pass it to <Screen header={...}/>.
  */
+/**
+ * Headings are already large (24–30 pt): like iOS large titles they stop growing at 1.4× so that, at the
+ * accessibility text sizes, a header does not fill most of the screen. Body text keeps full Dynamic Type.
+ */
+export const HEADING_MAX_FONT_SCALE = 1.4;
+
 export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right, children }: {
   title: string; subtitle?: string | null; onBack?: () => void; backTestID?: string; menu?: boolean; right?: ReactNode; children?: ReactNode;
 }) {
@@ -169,7 +175,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
         </View>
       ) : null}
       <View style={{ gap: spacing.xs }}>
-        <Text accessibilityRole="header" style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
       {children}
@@ -239,7 +245,7 @@ export function OfflineBanner() {
 
 export function Title({ children }: { children: ReactNode }) {
   const t = useTheme();
-  return <Text accessibilityRole="header" style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
+  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
 }
 /** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
 export const BODY_LINE_HEIGHT = font.md * 1.5;
@@ -253,7 +259,7 @@ export function SectionTitle({ title, action }: { title: string; action?: { labe
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm }}>
-      <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
       {action ? <LinkText label={action.label} onPress={action.onPress} testID={action.testID} /> : null}
     </View>
   );
@@ -536,7 +542,8 @@ export function Avatar({ name, size = 56, tone = 'tint' }: { name?: string | nul
   const [bg, fg] = { tint: [t.primaryBg, t.primaryText], hero: ['#FFFFFF', t.hero], solid: [t.hero, t.onHero] }[tone];
   return (
     <View importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      {initials ? <Text style={{ color: fg, fontWeight: '800', fontSize: size * 0.36 }}>{initials}</Text> : <Icon name="person" size={size * 0.5} color={fg} />}
+      {/* Decorative initials inside a fixed-size circle (hidden from screen readers): no Dynamic Type, or they overflow. */}
+      {initials ? <Text allowFontScaling={false} style={{ color: fg, fontWeight: '800', fontSize: size * 0.36 }}>{initials}</Text> : <Icon name="person" size={size * 0.5} color={fg} />}
     </View>
   );
 }

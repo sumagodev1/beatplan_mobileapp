@@ -5,6 +5,7 @@ import { actions, repos, todayStr, useApp } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
+  HEADING_MAX_FONT_SCALE,
 } from '../../../ui/components';
 import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
@@ -80,7 +81,7 @@ export default function Home() {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
-          <Text accessibilityRole="header" numberOfLines={1} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
+          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
             {name}
           </Text>
         </View>
@@ -138,7 +139,7 @@ export default function Home() {
             </Row>
             <View style={{ gap: 4 }}>
               <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>
-              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
                 {heroTitle}
               </Text>
               {next?.customerAddress ? <Text numberOfLines={1} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{next.customerAddress}</Text> : null}

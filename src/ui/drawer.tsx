@@ -5,7 +5,7 @@ import { router, type Href } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { env } from '../config/env';
-import { Avatar, CountBadge, HeaderButton, IconChip, useDrawerSyncBadge } from './components';
+import { Avatar, CountBadge, HEADING_MAX_FONT_SCALE, HeaderButton, IconChip, useDrawerSyncBadge } from './components';
 import { DrawerContext, type DrawerApi } from './drawerContext';
 import { Icon, type IconName } from './icons';
 import { useConfirmLogout } from './logout';
@@ -13,6 +13,9 @@ import { useErrorText } from './hooks';
 import { resolveNavigation } from './navItems';
 import { overrideStatusBar } from './statusBar';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
+
+/** Largest Dynamic Type factor for drawer item labels (16 pt → max ~26 pt). */
+const DRAWER_LABEL_MAX_FONT_SCALE = 1.6;
 
 /**
  * App drawer built from React Native core only (Modal + Animated) — no gesture-handler / reanimated native
@@ -132,7 +135,7 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
             <HeaderButton testID="drawer-close" icon="close" label={tr('drawer.close')} onPress={() => onClose()} />
           </View>
           <View style={{ gap: 2 }}>
-            <Text accessibilityRole="header" numberOfLines={2} style={{ color: t.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name ?? ''}</Text>
+            <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name ?? ''}</Text>
             <Text numberOfLines={2} style={{ color: t.onHeroMuted, fontSize: font.sm }}>
               {[boot?.tenant.name, orgCode].filter(Boolean).join(' · ')}
             </Text>
@@ -181,7 +184,8 @@ function DrawerItem({ k, icon, label, value, onPress, tone = 'default', busy, ba
     <>
       <IconChip name={icon} size={40} tone={danger ? 'danger' : 'primary'} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: danger ? t.danger : t.text, fontSize: font.md, fontWeight: '700' }}>{label}</Text>
+        {/* Navigation chrome (like the tab bar): capped so long words ("Attendance") never break mid-word at the largest sizes. */}
+        <Text maxFontSizeMultiplier={DRAWER_LABEL_MAX_FONT_SCALE} style={{ color: danger ? t.danger : t.text, fontSize: font.md, fontWeight: '700' }}>{label}</Text>
         {value ? <Text style={{ color: t.textMuted, fontSize: font.xs, lineHeight: 16 }}>{value}</Text> : null}
       </View>
       {badge ? <CountBadge testID={`drawer-item-${k}-badge`} count={badge} border={t.bg} inline /> : null}

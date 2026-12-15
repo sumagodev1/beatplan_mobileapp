@@ -224,9 +224,13 @@ function onApiError(e: unknown) {
   }
 }
 
-/** Session-end notice when the mobile access permission is missing (shown as "Mobile app not available"). */
+/**
+ * Session-end notice when the mobile access permission is missing (shown as "Mobile app not available").
+ * `sessionEnded` tells the state screen this user WAS signed in (lost access mid-session); a refusal at sign-in
+ * (e.g. an Org Admin who never had mobile access) carries only `permission` and gets the plain "not for your role" text.
+ */
 function mobileAccessNotice(): AuthNotice {
-  return { code: 'CHANNEL_NOT_ALLOWED', details: { permission: MOBILE_ACCESS_PERMISSION } };
+  return { code: 'CHANNEL_NOT_ALLOWED', details: { permission: MOBILE_ACCESS_PERMISSION, sessionEnded: true } };
 }
 
 /** Refresh failures that say nothing about the session: keep the tokens and try again later. */

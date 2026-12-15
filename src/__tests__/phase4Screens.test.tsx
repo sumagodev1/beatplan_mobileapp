@@ -16,7 +16,7 @@ import SyncCentre from '../app/(app)/(tabs)/sync';
 import { PermissionDenied, useFieldAction } from '../ui/permissionGate';
 import { FloatingTabBar } from '../ui/FloatingTabBar';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { MenuButton } from '../ui/components';
+import { Avatar, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
 import { DrawerContext } from '../ui/drawerContext';
 
 jest.mock('expo-router', () => {
@@ -195,11 +195,18 @@ describe('account state: mobile app not available for the role', () => {
     expect(screen.getByTestId('account-state-body')).toHaveTextContent(tr('accountState.CHANNEL_NOT_ALLOWED.body'));
   });
 
+  it('mobile access missing at sign-in (Org Admin): the plain text, not "you were signed out"', () => {
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access' } } });
+    render(<AccountState />);
+    expect(screen.getByTestId('account-state-body')).toHaveTextContent(tr('accountState.CHANNEL_NOT_ALLOWED.body'));
+    expect(screen.queryByTestId('account-state-unsynced')).toBeNull();
+  });
+
   it.each(['hi', 'mr'] as const)('mobile access removed mid-session: explains it and that unsynced work is kept (%s)', async (lng) => {
     await act(async () => {
       await i18n.changeLanguage(lng);
     });
-    useApp.setState({ session: 'signedOut', authNotice: { code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access', unsynced: 2 } } });
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access', sessionEnded: true, unsynced: 2 } } });
     render(<AccountState />);
     expect(screen.getByTestId('account-state-body')).toHaveTextContent(i18n.t('accountState.CHANNEL_NOT_ALLOWED.bodyAccess'));
     expect(screen.getByTestId('account-state-unsynced')).toHaveTextContent(i18n.t('accountState.unsyncedKept', { count: 2 }));
@@ -283,5 +290,24 @@ describe('tab bar from the server navigation', () => {
       </DrawerContext.Provider>,
     );
     expect(screen.queryByTestId('drawer-open-badge')).toBeNull();
+  });
+});
+
+describe('Dynamic Type at the accessibility sizes (mobile-tester P4)', () => {
+  it('headings stop growing at the heading cap; body text keeps full scaling', () => {
+    render(
+      <>
+        <ScreenHeader title="Route plan — Today" subtitle="Tue, 15 Dec" />
+        <Title>Use of your location</Title>
+      </>,
+    );
+    for (const h of screen.getAllByRole('header')) expect(h.props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
+    expect(screen.getByText('Tue, 15 Dec').props.maxFontSizeMultiplier).toBeUndefined();
+  });
+
+  it('avatar initials inside the fixed circle do not scale (they overflowed it)', () => {
+    render(<Avatar name="Test Fieldone" />);
+    // The circle hides its descendants from accessibility queries on purpose.
+    expect(screen.getByText('TF', { includeHiddenElements: true }).props.allowFontScaling).toBe(false);
   });
 });

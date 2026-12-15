@@ -185,6 +185,8 @@ describe('channel denied (CHANNEL_NOT_ALLOWED)', () => {
     await expect(actions.passwordLogin('admin@demo.local', 'Demo@1234')).rejects.toMatchObject({
       code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access' },
     });
+    // A sign-in refusal is not a session that ended: the state screen must not say "you were signed out".
+    expect(useApp.getState().authNotice?.details?.sessionEnded).toBeUndefined();
     expect(useApp.getState().session).toBe('signedOut');
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
   });
@@ -219,7 +221,7 @@ describe('mobile access permission missing (review M5)', () => {
     for (let i = 0; i < 20 && useApp.getState().session === 'signedIn'; i++) await flush();
     const s = useApp.getState();
     expect(s.session).toBe('signedOut');
-    expect(s.authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access', unsynced: 2 } });
+    expect(s.authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access', sessionEnded: true, unsynced: 2 } });
     expect(wipeDatabase).not.toHaveBeenCalled();
   });
 });
