@@ -400,3 +400,24 @@ if (!seedAvailable) console.warn(`[contract] SKIPPED: ${AUTHZ_JSON} not found (b
     expect(SEED_LOCATION_DISCLOSURE_VERSION).toBe(json().locationDisclosure.currentVersion);
   });
 });
+
+/**
+ * PHASE6_CONTRACT §0: the vendored form engine (src/generated/form-engine) is a verbatim copy of
+ * beatplan_back/packages/form-engine — the manifest records each file's sha256; a backend change without
+ * `npm run gen:api` fails here. The copied files must match the manifest too (nobody edits the vendored code).
+ */
+const ENGINE_PKG = `${__dirname}/../../../beatplan_back/packages/form-engine`;
+const ENGINE_MANIFEST = `${__dirname}/../generated/form-engine.manifest.json`;
+describe('vendored form engine (npm run gen:api)', () => {
+  const manifest = (): Record<string, string> => JSON.parse(fs.readFileSync(ENGINE_MANIFEST, 'utf8')) as Record<string, string>;
+  it('the vendored files are unedited copies (sha256 = manifest)', () => {
+    const m = manifest();
+    expect(Object.keys(m)).toContain('index.ts');
+    for (const [rel, hash] of Object.entries(m)) expect([rel, sha256(`${__dirname}/../generated/form-engine/${rel}`)]).toEqual([rel, hash]);
+  });
+  (fs.existsSync(ENGINE_PKG) ? it : it.skip)('matches the backend package (re-run gen:api after an engine change)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const gen = require('../../scripts/gen-api.js') as { formEngineManifest(pkg: string): Record<string, string> };
+    expect(manifest()).toEqual(gen.formEngineManifest(ENGINE_PKG));
+  });
+});

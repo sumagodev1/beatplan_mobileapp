@@ -123,5 +123,5 @@ function main() {
   vendorFormEngine();
 }
 
-module.exports = { mobileAuthzSeed, renderAuthzSeed, formEngineManifest };
+module.exports = { mobileAuthzSeed, renderAuthzSeed, formEngineManifest, vendorFormEngine };
 if (require.main === module) main();

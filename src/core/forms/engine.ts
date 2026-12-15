@@ -1,23 +1,66 @@
 /**
- * The ONE form engine the app uses (PHASE6_CONTRACT §0/§3/§8): renderer, approvals record summary and the conformance
- * fixtures all go through this adapter. Source: the shared engine vendored by `npm run gen:api` into
- * src/generated/form-engine; until the backend publishes beatplan_back/packages/form-engine this adapter is backed by
- * the interim implementation (./interimEngine.ts, built to the contract text — DECISIONS_LOG 2026-12-15).
- * Swap the import below (and nothing else) when the vendored engine lands.
+ * The ONE form engine the app uses (PHASE6_CONTRACT §0/§3/§8): the renderer, the approvals record summary and the
+ * conformance fixtures all go through this adapter. Source: the shared engine vendored VERBATIM by `npm run gen:api`
+ * from beatplan_back/packages/form-engine into src/generated/form-engine (never edited here). This file only adapts the
+ * phone's offline masters to the engine's `optionsFor` and adds renderer helpers (option lists, dependent lists).
  */
-import * as impl from './interimEngine';
-import type { EngineContext, EvaluateResult, FormError, FormSchema, FormValues } from './types';
+import * as shared from '../../generated/form-engine';
+import { parentFieldOf, type EngineContext, type EvaluateResult, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from './types';
 
-export const ENGINE_SOURCE: 'interim' | 'vendored' = 'interim';
+export function toEngineContext(ctx: EngineContext = {}): shared.EngineContext {
+  const masters = ctx.masters ?? {};
+  return {
+    today: ctx.today,
+    data: ctx.data,
+    // Unknown list (not pulled yet) → undefined = not checked on the phone; the server always checks.
+    optionsFor: (source) => (source.startsWith('master:') ? masters[source.slice('master:'.length)]?.map((o) => o.value) : undefined),
+  };
+}
 
+/** Schema as received (older schemaVersion migrated); a broken payload throws (callers show the error state). */
+export function migrate(input: unknown): FormSchema {
+  return shared.migrate(input);
+}
 export function evaluate(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): EvaluateResult {
-  return impl.evaluate(schema, values, ctx);
+  return shared.evaluate(schema, values, toEngineContext(ctx));
 }
 export function validate(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormError[] {
-  return impl.validate(schema, values, ctx);
+  return shared.validate(schema, values, toEngineContext(ctx));
 }
-export function stripHidden(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormValues {
-  return impl.stripHidden(schema, values, ctx);
+/** Submit payload: hidden fields stripped, calculated recomputed, unanswered values dropped (engine `clean`). */
+export function clean(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormValues {
+  return shared.clean(schema, values, toEngineContext(ctx));
 }
-export { isEmpty, isMultiValue, masterKeyOf, optionsOf } from './interimEngine';
-export type * from './types';
+export function defaults(schema: FormSchema): FormValues {
+  return shared.defaults(schema);
+}
+export const isEmpty = shared.isEmpty;
+export const runFixture = shared.runFixture;
+export type Fixture = shared.Fixture;
+
+/** Master list key of a field: `options: "master:<listKey>"` or `lookup.master`. */
+export function masterKeyOf(f: FormField): string | null {
+  if (typeof f.options === 'string' && f.options.startsWith('master:')) return f.options.slice('master:'.length);
+  if (f.type === 'lookup' && f.lookup?.master) return f.lookup.master;
+  return null;
+}
+
+export function isMultiValue(f: FormField): boolean {
+  return f.type === 'multiselect' || (f.type === 'lookup' && !!f.lookup?.multiple);
+}
+
+/** Options of a field (static or offline master list), filtered by the parent field's value for dependent lists. */
+export function optionsOf(f: FormField, values: FormValues, ctx: EngineContext): MasterOption[] | null {
+  let opts: MasterOption[] | null = null;
+  if (Array.isArray(f.options)) opts = f.options.map((o) => ({ value: String(o.value), labels: o.labels ?? {} }));
+  else {
+    const key = masterKeyOf(f);
+    if (key) opts = ctx.masters?.[key] ?? [];
+  }
+  const parentKey = parentFieldOf(f);
+  if (opts && parentKey) {
+    const parent = values[parentKey];
+    opts = shared.isEmpty(parent) ? [] : opts.filter((o) => o.parent === String(parent));
+  }
+  return opts;
+}

@@ -1,0 +1,14 @@
+{
+  "index.ts": "7a32c3b73cb8833cd58d43ac74d51d04c33a9d841d9beea40bba6c5d7e6d065d",
+  "fixtures/01-required-and-hidden.json": "264b207b7e1899c69328c6a4b20677594e77010a9f1169e15dd6f72ecd0354f0",
+  "fixtures/02-conditions.json": "26119595a5736d48748b1718abaafbab32d06ab5d392fea0f6e3e67bfbfa7b8a",
+  "fixtures/03-types.json": "58b7d6ed75f4a4736bf0260dd179395e96aabc2fde2fa75dd50ab05152885613",
+  "fixtures/04-bounds.json": "b1111c9bdcd37e16d182eec8610e8b09da3b87954f3dce5cd4aad0171f6392e5",
+  "fixtures/05-options.json": "ea0f7e436a5bddada4ce7713c1cab7ed190bcb3a1860c2e74fe8e913b2da7a53",
+  "fixtures/06-calculated.json": "3e7932fc109a7e096246f4ea321bb927200b2f22cfe3f11cbeee0dedcfc93c08",
+  "fixtures/07-repeat.json": "bd8ebe4e4ce0d721847d7275c31682f0e152b8407d58dde8cb6528450dc76f8a",
+  "fixtures/08-rules.json": "ed7df26f7ab670b4bd6e08c6a7781ba7f9e8b3e6e04cdff5907706055798faf2",
+  "fixtures/09-migrate-legacy.json": "c5a900e2ea6a24e9ffd83877b45d661486c8b6eb46b33c4bafc47578f307a1d4",
+  "fixtures/10-schema-issues.json": "dfa9315c38548bacee919b9330b5b2f4f717de3ffd6b38046d332d4698fb12bb",
+  "fixtures/11-asset.json": "f1548b14c25680ad8656bb1473c9c7006838553a8a8df017cc6845e206394f19"
+}

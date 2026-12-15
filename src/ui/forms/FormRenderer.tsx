@@ -10,7 +10,7 @@ import { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf } from '../../core/forms/engine';
-import type { EngineContext, FormError, FormField, FormSchema, FormValues, MasterOption } from '../../core/forms/types';
+import { parentFieldOf, type EngineContext, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from '../../core/forms/types';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { Icon } from '../icons';
 import { Button, TextField } from '../components';
@@ -27,7 +27,7 @@ const CHIP_LIMIT = 6;
 
 export function isRenderable(f: FormField): boolean {
   if (!SUPPORTED.has(f.type)) return false;
-  return !(f.type === 'lookup' && f.lookup?.source === 'entity'); // entity lookups: Phase 10
+  return !(f.type === 'lookup' && !f.lookup?.master); // entity lookups (records): Phase 10
 }
 
 /** A form needs the web / a newer app when a visible field cannot be rendered here. */
@@ -66,7 +66,7 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
     onChange?.(f.key, v);
     // Dependent lists: a child whose value no longer belongs to the new parent value is cleared.
     for (const child of schema.fields ?? []) {
-      if (child.parentField !== f.key || isEmpty(values[child.key])) continue;
+      if (parentFieldOf(child) !== f.key || isEmpty(values[child.key])) continue;
       const opts = optionsOf(child, { ...values, [f.key]: v }, ctx);
       const current = Array.isArray(values[child.key]) ? (values[child.key] as unknown[]) : [values[child.key]];
       if (opts && current.some((c) => !opts.some((o) => o.value === String(c)))) onChange?.(child.key, isMultiValue(child) ? [] : null);
@@ -85,6 +85,7 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
         const props: FieldProps = {
           field: f,
           label: localize(f.labels, lang) || f.key,
+          currency: typeof f.ui?.currency === 'string' ? f.ui.currency : null,
           help: f.help ? localize(f.help, lang) : '',
           value: f.type === 'calculated' ? result.calculated[f.key] : values[f.key],
           required: !!result.required[f.key],
@@ -105,6 +106,8 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
 type FieldProps = {
   field: FormField; label: string; help: string; value: unknown; required: boolean; readOnly: boolean; error: string | null;
   options: MasterOption[]; onChange: (v: unknown) => void; testID: string; lang: string; today?: string;
+  /** currency: ISO code from the renderer hint `ui.currency` (display only). */
+  currency?: string | null;
 };
 
 function FieldView(p: FieldProps) {
@@ -210,12 +213,12 @@ export function parseNumberInput(text: string): number | string | null {
   return Number.isFinite(n) ? n : s;
 }
 
-export function formatNumber(v: unknown, lang: string, f: FormField): string {
+export function formatNumber(v: unknown, lang: string, f: Pick<FormField, 'type'>, currency?: string | null): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return v == null ? '' : String(v);
   const tag = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : 'en-IN';
   try {
     const n = v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 });
-    return f.type === 'currency' && f.currency ? `${f.currency} ${n}` : n;
+    return f.type === 'currency' && currency ? `${currency} ${n}` : n;
   } catch {
     return String(v);
   }
@@ -230,8 +233,8 @@ function NumberValue(p: FieldProps) {
     setSeen(p.value);
     if (parseNumberInput(text) !== (p.value ?? null)) setText(p.value == null ? '' : String(p.value));
   }
-  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={formatNumber(p.value, p.lang, p.field)} testID={p.testID} />;
-  const prefix = p.field.type === 'currency' && p.field.currency ? `${label} (${p.field.currency})` : label;
+  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={formatNumber(p.value, p.lang, p.field, p.currency)} testID={p.testID} />;
+  const prefix = p.field.type === 'currency' && p.currency ? `${label} (${p.currency})` : label;
   return (
     <View style={{ gap: spacing.xs }}>
       <TextField
@@ -319,7 +322,7 @@ function CheckboxValue(p: FieldProps) {
 function RatingValue(p: FieldProps) {
   const t = useTheme();
   const { t: tr } = useTranslation();
-  const max = p.field.maxItems ?? (typeof p.field.max === 'number' ? p.field.max : 5);
+  const max = typeof p.field.max === 'number' ? p.field.max : 5;
   const v = typeof p.value === 'number' ? p.value : 0;
   return (
     <View style={{ gap: spacing.xs }}>
@@ -346,7 +349,7 @@ function RatingValue(p: FieldProps) {
 }
 
 function CalculatedValue(p: FieldProps) {
-  const text = typeof p.value === 'number' ? formatNumber(p.value, p.lang, { ...p.field, type: 'decimal' }) : p.value == null ? '' : String(p.value);
+  const text = typeof p.value === 'number' ? formatNumber(p.value, p.lang, { type: 'decimal' }) : p.value == null ? '' : String(p.value);
   return <ReadOnlyValue label={p.label} help={p.help} text={text} testID={p.testID} />;
 }
 
@@ -365,7 +368,7 @@ function ChoiceValue(p: FieldProps & { multi: boolean }) {
     if (!p.multi) return p.onChange(selected[0] === v && !p.required ? null : v);
     p.onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v]);
   };
-  const waitingForParent = !!p.field.parentField && p.options.length === 0;
+  const waitingForParent = !!parentFieldOf(p.field) && p.options.length === 0;
   const noOptions = !waitingForParent && p.options.length === 0;
   return (
     <View style={{ gap: spacing.xs }}>

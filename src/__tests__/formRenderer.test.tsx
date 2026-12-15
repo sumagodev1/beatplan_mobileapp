@@ -61,7 +61,7 @@ const schema: FormSchema = {
     { key: 'notes', type: 'longtext', labels: L('Notes', 'टिप्पणी', 'नोंद') },
     { key: 'qty', type: 'number', labels: L('Quantity', 'मात्रा', 'प्रमाण'), min: 1 },
     { key: 'rate', type: 'decimal', labels: L('Rate', 'दर', 'दर') },
-    { key: 'price', type: 'currency', labels: L('Price', 'कीमत', 'किंमत'), currency: 'INR' },
+    { key: 'price', type: 'currency', labels: L('Price', 'कीमत', 'किंमत'), ui: { currency: 'INR' } },
     { key: 'total', type: 'calculated', labels: L('Total', 'कुल', 'एकूण'), expression: { '*': [{ var: 'qty' }, { var: 'price' }] } },
     { key: 'on', type: 'date', labels: L('Date', 'तारीख', 'तारीख') },
     { key: 'at', type: 'time', labels: L('Time', 'समय', 'वेळ') },
@@ -71,8 +71,8 @@ const schema: FormSchema = {
     { key: 'tags', type: 'multiselect', labels: L('Tags', 'टैग', 'टॅग'), options: [{ value: 'a', labels: L('A', 'ए', 'ए') }, { value: 'b', labels: L('B', 'बी', 'बी') }] },
     { key: 'stars', type: 'rating', labels: L('Rating', 'रेटिंग', 'रेटिंग') },
     { key: 'category', type: 'dropdown', labels: L('Category', 'श्रेणी', 'श्रेणी'), options: 'master:customer_category' },
-    { key: 'state', type: 'lookup', labels: L('State', 'राज्य', 'राज्य'), lookup: { source: 'master', key: 'state' } },
-    { key: 'city', type: 'lookup', labels: L('City', 'शहर', 'शहर'), lookup: { source: 'master', key: 'city' }, parentField: 'state' },
+    { key: 'state', type: 'lookup', labels: L('State', 'राज्य', 'राज्य'), lookup: { master: 'state' } },
+    { key: 'city', type: 'lookup', labels: L('City', 'शहर', 'शहर'), lookup: { master: 'city' }, ui: { parentField: 'state' } },
     { key: 'locked', type: 'text', labels: L('Locked', 'लॉक', 'लॉक'), readOnly: true },
     { key: 'pic', type: 'photo', labels: L('Shop photo', 'दुकान फोटो', 'दुकान फोटो') },
   ],
@@ -237,11 +237,13 @@ describe('form text helpers', () => {
   });
   it('errorText: unknown codes and tenant rule messages', () => {
     const t = i18n.t.bind(i18n);
-    expect(errorText(t, { path: 'a', code: 'SOMETHING_NEW' })).toBe('Check this value.');
+    expect(errorText(t, { path: 'a', code: 'SOMETHING_NEW' as 'RULE' })).toBe('Check this value.');
     expect(errorText(t, { path: '', code: 'RULE', params: { rule: 'r', message: { en: 'Discount too high' } } })).toBe('Discount too high');
-    expect(errorText(t, { path: 'a', code: 'MAX', params: { max: 3, unit: 'items' } })).toBe('Choose at most 3.');
+    expect(errorText(t, { path: 'a', code: 'MAX', params: { kind: 'count', limit: 3 } })).toBe('Choose at most 3.');
+    expect(errorText(t, { path: 'a', code: 'MIN', params: { kind: 'date', limit: '2026-01-01' } })).toBe('Must be on or after 2026-01-01.');
+    expect(errorText(t, { path: 'a', code: 'MIN', params: { kind: 'brand-new', limit: 1 } })).toBe('Too small.');
   });
   it('formatNumber in Indian grouping', () => {
-    expect(formatNumber(1234567.5, 'en', { key: 'x', type: 'currency', labels: {}, currency: 'INR' })).toBe('INR 12,34,567.50');
+    expect(formatNumber(1234567.5, 'en', { type: 'currency' }, 'INR')).toBe('INR 12,34,567.50');
   });
 });

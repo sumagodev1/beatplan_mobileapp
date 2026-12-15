@@ -29,11 +29,13 @@ export function errorText(t: TFunction, e: FormError): string {
     const own = localize(p.message as FormLabels, i18n.language);
     if (own) return own;
   }
-  const unit = typeof p.unit === 'string' ? p.unit : null;
+  // MIN / MAX carry { kind: value | length | count | rows | files | date | time | datetime, limit }.
+  const kind = typeof p.kind === 'string' ? p.kind : null;
   const base = `forms.error.${e.code}`;
-  const key = unit && (e.code === 'MIN' || e.code === 'MAX') ? `${base}_${unit}` : base;
+  const key = kind && (e.code === 'MIN' || e.code === 'MAX') ? `${base}_${kind}` : base;
   const values: Record<string, unknown> = { ...p };
   if (e.code === 'TYPE') values.expected = t(`forms.type.${String(p.expected ?? 'value')}`, { defaultValue: t('forms.type.value') });
-  const text = t(key, values as Record<string, string>);
-  return text === key ? t('forms.error.UNKNOWN') : text;
+  let text = t(key, values as Record<string, string>);
+  if (text === key && key !== base) text = t(base, values as Record<string, string>);
+  return text === key || text === base ? t('forms.error.UNKNOWN') : text;
 }
