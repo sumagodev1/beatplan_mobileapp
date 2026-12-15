@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
 import { can, needsLocationDisclosure, type Capability } from '../core/authz';
 import { goHome } from './moduleGate';
-import { Button, Screen, ScreenHeader } from './components';
+import { BODY_LINE_HEIGHT, Button, Screen, ScreenHeader } from './components';
 import { Icon } from './icons';
 import { font, spacing, useTheme } from './theme';
 
@@ -40,7 +40,7 @@ export function PermissionDenied({ title }: { title: string }) {
           <Icon name="lock" size={32} color={theme.textMuted} />
         </View>
         <Text style={{ color: theme.text, fontSize: font.lg, fontWeight: '800', textAlign: 'center' }}>{t('authz.deniedTitle')}</Text>
-        <Text style={{ color: theme.textMuted, fontSize: font.md, lineHeight: 22, textAlign: 'center' }}>{t('authz.deniedBody')}</Text>
+        <Text style={{ color: theme.textMuted, fontSize: font.md, lineHeight: BODY_LINE_HEIGHT, textAlign: 'center' }}>{t('authz.deniedBody')}</Text>
       </View>
       <Button testID="permission-denied-home" icon="home" title={t('modules.goHome')} onPress={goHome} />
     </Screen>
@@ -56,9 +56,21 @@ export function useFieldAction() {
   const mustAccept = useApp((s) => needsLocationDisclosure(s.bootstrap));
   return <T,>(fn: () => T): T | undefined => {
     if (mustAccept) {
+      // Continued after "I agree" (no second tap on the action); dropped on "Not now".
+      pendingFieldAction = fn;
       router.push({ pathname: '/(app)/location-disclosure', params: { from: 'action' } });
       return undefined;
     }
     return fn();
   };
+}
+
+/** The field action that opened the disclosure, waiting for the user's agreement (one at a time). */
+let pendingFieldAction: (() => unknown) | null = null;
+
+/** Takes (and clears) the field action waiting for the disclosure. */
+export function takePendingFieldAction(): (() => unknown) | null {
+  const fn = pendingFieldAction;
+  pendingFieldAction = null;
+  return fn;
 }

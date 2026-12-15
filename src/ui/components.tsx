@@ -7,7 +7,8 @@ import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-ar
 import { useTranslation } from 'react-i18next';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 import { useApp } from '../core/app';
-import type { SyncStatus } from '../core/sync/types';
+import { attentionTotal, type SyncStatus } from '../core/sync/types';
+import { resolveNavigation } from './navItems';
 import { Icon, type IconName } from './icons';
 import { SkeletonDashboard, SkeletonList } from './skeleton';
 import { useDrawer } from './drawerContext';
@@ -107,12 +108,46 @@ export function HeaderButton({ icon, label, onPress, testID, tone = 'hero' }: { 
   );
 }
 
-/** Opens the drawer; renders nothing where there is no drawer (outside the signed-in tabs). */
+/**
+ * Opens the drawer; renders nothing where there is no drawer (outside the signed-in tabs). When the tenant's tab limit
+ * moved Sync into the drawer, the attention badge moves to this button (and to the drawer row).
+ */
 export function MenuButton({ tone = 'hero' }: { tone?: 'hero' | 'surface' }) {
   const drawer = useDrawer();
   const { t } = useTranslation();
+  const theme = useTheme();
+  const badge = useDrawerSyncBadge();
   if (!drawer) return null;
-  return <HeaderButton testID="drawer-open" icon="menu" label={t('drawer.open')} onPress={drawer.open} tone={tone} />;
+  const label = badge ? `${t('drawer.open')}, ${t('tabs.badge', { count: badge })}` : t('drawer.open');
+  return (
+    <View>
+      <HeaderButton testID="drawer-open" icon="menu" label={label} onPress={drawer.open} tone={tone} />
+      {badge ? <CountBadge testID="drawer-open-badge" count={badge} border={theme.hero} /> : null}
+    </View>
+  );
+}
+
+/** Sync attention count when Sync is a drawer row (not a tab); 0 otherwise. Work on hold is not counted. */
+export function useDrawerSyncBadge(): number {
+  const syncInDrawer = useApp((s) => resolveNavigation(s.bootstrap).drawer.some((e) => e.key === 'sync'));
+  const attention = useApp((s) => attentionTotal(s.counts));
+  return syncInDrawer ? attention : 0;
+}
+
+/** Small red count bubble (tab bar, menu button, drawer row). */
+export function CountBadge({ count, border, testID, inline }: { count: number; border: string; testID?: string; inline?: boolean }) {
+  const t = useTheme();
+  return (
+    <View
+      testID={testID}
+      style={[
+        { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: t.danger, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: border },
+        inline ? null : { position: 'absolute', top: -4, right: -4 },
+      ]}
+    >
+      <Text style={{ color: t.onDanger, fontSize: 10, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
+    </View>
+  );
 }
 
 /**
@@ -206,9 +241,11 @@ export function Title({ children }: { children: ReactNode }) {
   const t = useTheme();
   return <Text accessibilityRole="header" style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
 }
+/** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
+export const BODY_LINE_HEIGHT = font.md * 1.5;
 export function Body({ children, muted, style, testID }: { children: ReactNode; muted?: boolean; style?: StyleProp<TextStyle>; testID?: string }) {
   const t = useTheme();
-  return <Text testID={testID} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: 22 }, style]}>{children}</Text>;
+  return <Text testID={testID} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: BODY_LINE_HEIGHT }, style]}>{children}</Text>;
 }
 
 /** Section heading with an optional trailing link ("See all →"). */

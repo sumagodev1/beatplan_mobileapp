@@ -256,7 +256,9 @@
     },
     "errorCode": "Code for your admin: {{code}}",
     "forbiddenPermission": "Your role does not allow this any more, so the server did not save it. It is kept on this phone. Ask your administrator for access; it will be sent automatically once access is given.",
-    "forbiddenDisclosure": "Waiting for your agreement to the use of your location. Review it to send this item."
+    "forbiddenDisclosure": "Waiting for your agreement to the use of your location. Review it to send this item.",
+    "waitingEarlier": "Waiting for an earlier change to this record. It is sent automatically once that one is resolved.",
+    "askAdmin": "Some items are not allowed for your role any more. They stay safely on this phone. Ask your administrator to give the access back; the items are then sent automatically."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -421,7 +423,8 @@
     },
     "CHANNEL_NOT_ALLOWED": {
       "title": "Mobile app not available for your role",
-      "body": "Your role does not include the mobile app. Use the web portal or ask your administrator."
+      "body": "Your role does not include the mobile app. Use the web portal or ask your administrator.",
+      "bodyAccess": "Your role no longer includes access to the mobile app, so you were signed out. Ask your administrator for access, then sign in again."
     },
     "DEVICE_REVOKED": {
       "title": "This phone was removed",
@@ -528,15 +531,18 @@
   "disclosure": {
     "title": "Use of your location",
     "intro": "Beatplan needs your location for field work. Please read how it is used before you continue.",
-    "use": "Beatplan collects your location when you check in or check out for attendance, when you check in at a visit, and when you save the place of a new customer.",
+    "use": "Beatplan collects your location when you check in or check out for attendance, when you check in at a {{visit}}, and when you save the place of a new {{customer}}.",
     "background": "If your organization turns on location tracking, Beatplan also collects your location during your working hours, even when the app is closed or not in use.",
     "sharing": "Your location is shared only with your organization (your managers and administrators). It is never sold or used for advertising.",
     "choice": "Without agreeing you can still view and sync work already saved on this phone. Recording new field work needs your agreement.",
     "accept": "I agree",
     "notNow": "Not now",
-    "offlineNote": "You are offline. Your agreement is saved on this phone and sent automatically when you are back online.",
+    "offlineNote": "You are offline. If you agree now, your agreement is saved on this phone and sent automatically when you are back online.",
     "review": "Review location use",
     "statusPending": "Not agreed yet — tap to review",
-    "statusAccepted": "Agreed"
+    "statusAccepted": "Agreed — tap to read again",
+    "textUpdated": "The text about the use of your location was updated. Please read it again and agree to continue.",
+    "close": "Close",
+    "acceptedNote": "You have agreed to this. Your organization can ask you again if the text changes."
   }
 }

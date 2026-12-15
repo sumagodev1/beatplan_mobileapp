@@ -62,7 +62,8 @@ export default function Profile() {
               icon="location"
               title={t('disclosure.title')}
               value={boot.mustAcceptLocationDisclosure ? t('disclosure.statusPending') : t('disclosure.statusAccepted')}
-              onPress={boot.mustAcceptLocationDisclosure ? () => router.push({ pathname: '/(app)/location-disclosure', params: { from: 'action' } }) : undefined}
+              // Pending → review and agree; agreed → read the text again (read-only).
+              onPress={() => router.push({ pathname: '/(app)/location-disclosure', params: { from: boot.mustAcceptLocationDisclosure ? 'action' : 'review' } })}
             />
           ) : null}
         </Card>
