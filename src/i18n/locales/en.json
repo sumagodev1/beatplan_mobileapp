@@ -556,5 +556,48 @@
     "notPlaced": "Not placed yet",
     "notPlacedHint": "You have not been placed in the reporting line yet. Your own work is not affected.",
     "asOf": "As of last sync, {{time}}"
+  },
+  "forms": {
+    "required": "required",
+    "noValue": "Not filled",
+    "dateFormat": "YYYY-MM-DD",
+    "timeFormat": "HH:MM",
+    "today": "Today",
+    "now": "Now",
+    "ratingOf": "{{value}} of {{max}}",
+    "chooseParentFirst": "Choose the field above first.",
+    "noOptionsOffline": "No values on this phone yet. Sync when online to download them.",
+    "noOptions": "No values to choose from.",
+    "choose": "Choose…",
+    "openList": "Opens the list of values",
+    "done": "Done",
+    "noMatches": "Nothing matches your search.",
+    "unsupported": "This field cannot be filled in this version of the app. Update the app, or fill it on the web.",
+    "unsupportedType": "Field type: {{type}}",
+    "type": {
+      "string": "text",
+      "number": "a number",
+      "integer": "a whole number",
+      "date": "a date (YYYY-MM-DD)",
+      "time": "a time (HH:MM)",
+      "boolean": "yes or no",
+      "array": "a list",
+      "value": "a valid value"
+    },
+    "error": {
+      "REQUIRED": "This field is required.",
+      "MIN": "Must be at least {{min}}.",
+      "MAX": "Must be at most {{max}}.",
+      "MIN_length": "Enter at least {{min}} characters.",
+      "MAX_length": "Enter at most {{max}} characters.",
+      "MIN_items": "Choose at least {{min}}.",
+      "MAX_items": "Choose at most {{max}}.",
+      "PATTERN": "The format is not valid.",
+      "TYPE": "Enter {{expected}}.",
+      "OPTION": "Choose a value from the list.",
+      "UNIQUE": "This value is already used.",
+      "RULE": "This value does not meet the form rules.",
+      "UNKNOWN": "Check this value."
+    }
   }
 }

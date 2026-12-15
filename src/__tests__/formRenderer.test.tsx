@@ -1,0 +1,247 @@
+/**
+ * PHASE6_CONTRACT §8/§9: React Native form renderer — every Phase 6 field type, en / hi / mr with tenant terminology,
+ * engine-driven visibility / required / read-only / calculated values, error codes through i18n, dependent master
+ * lists, the "update the app / use the web" placeholder, and large-text safety (no clipped / fixed-height text).
+ */
+import { useState } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import i18n, { setTenantTerminology } from '../i18n';
+import { FormRenderer, formatNumber, parseNumberInput, unsupportedFields } from '../ui/forms/FormRenderer';
+import { errorText, localize } from '../ui/forms/formText';
+import type { FormSchema, FormValues, MasterOption } from '../core/forms/types';
+
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return {
+    router: mockRouter,
+    useRouter: () => mockRouter,
+    useLocalSearchParams: jest.fn(() => ({})),
+    useFocusEffect: jest.fn(),
+  };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted') }));
+
+
+
+const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+
+const schema: FormSchema = {
+  schemaVersion: 1,
+  fields: [
+    { key: 'sec', type: 'section', labels: L('{{customer}} details', '{{customer}} विवरण', '{{customer}} तपशील') },
+    { key: 'name', type: 'text', labels: L('Name', 'नाम', 'नाव'), required: true, help: L('As on the board', 'बोर्ड के अनुसार', 'फलकानुसार') },
+    { key: 'notes', type: 'longtext', labels: L('Notes', 'टिप्पणी', 'नोंद') },
+    { key: 'qty', type: 'number', labels: L('Quantity', 'मात्रा', 'प्रमाण'), min: 1 },
+    { key: 'rate', type: 'decimal', labels: L('Rate', 'दर', 'दर') },
+    { key: 'price', type: 'currency', labels: L('Price', 'कीमत', 'किंमत'), currency: 'INR' },
+    { key: 'total', type: 'calculated', labels: L('Total', 'कुल', 'एकूण'), expression: { '*': [{ var: 'qty' }, { var: 'price' }] } },
+    { key: 'on', type: 'date', labels: L('Date', 'तारीख', 'तारीख') },
+    { key: 'at', type: 'time', labels: L('Time', 'समय', 'वेळ') },
+    { key: 'kind', type: 'radio', labels: L('Kind', 'प्रकार', 'प्रकार'), options: [{ value: 'NEW', labels: L('New', 'नया', 'नवीन') }, { value: 'OLD', labels: L('Old', 'पुराना', 'जुने') }] },
+    { key: 'serial', type: 'text', labels: L('Serial', 'सीरियल', 'सीरियल'), visibleIf: { '==': [{ var: 'kind' }, 'OLD'] }, required: true },
+    { key: 'agree', type: 'checkbox', labels: L('Owner present', 'मालिक मौजूद', 'मालक हजर') },
+    { key: 'tags', type: 'multiselect', labels: L('Tags', 'टैग', 'टॅग'), options: [{ value: 'a', labels: L('A', 'ए', 'ए') }, { value: 'b', labels: L('B', 'बी', 'बी') }] },
+    { key: 'stars', type: 'rating', labels: L('Rating', 'रेटिंग', 'रेटिंग') },
+    { key: 'category', type: 'dropdown', labels: L('Category', 'श्रेणी', 'श्रेणी'), options: 'master:customer_category' },
+    { key: 'state', type: 'lookup', labels: L('State', 'राज्य', 'राज्य'), lookup: { source: 'master', key: 'state' } },
+    { key: 'city', type: 'lookup', labels: L('City', 'शहर', 'शहर'), lookup: { source: 'master', key: 'city' }, parentField: 'state' },
+    { key: 'locked', type: 'text', labels: L('Locked', 'लॉक', 'लॉक'), readOnly: true },
+    { key: 'pic', type: 'photo', labels: L('Shop photo', 'दुकान फोटो', 'दुकान फोटो') },
+  ],
+};
+
+const masters: Record<string, MasterOption[]> = {
+  customer_category: [{ value: 'A', labels: L('Category A', 'श्रेणी A', 'श्रेणी A') }, { value: 'B', labels: L('Category B', 'श्रेणी B', 'श्रेणी B') }],
+  state: [{ value: 'MH', labels: L('Maharashtra', 'महाराष्ट्र', 'महाराष्ट्र') }, { value: 'KA', labels: L('Karnataka', 'कर्नाटक', 'कर्नाटक') }],
+  city: [
+    { value: 'PUNE', labels: L('Pune', 'पुणे', 'पुणे'), parent: 'MH' },
+    { value: 'NSK', labels: L('Nashik', 'नासिक', 'नाशिक'), parent: 'MH' },
+    { value: 'BLR', labels: L('Bengaluru', 'बेंगलुरु', 'बंगळुरू'), parent: 'KA' },
+  ],
+};
+
+function Harness({ initial = {}, showErrors = false, readOnly = false, onValues }: { initial?: FormValues; showErrors?: boolean; readOnly?: boolean; onValues?: (v: FormValues) => void }) {
+  const [values, setValues] = useState<FormValues>(initial);
+  return (
+    <FormRenderer
+      schema={schema}
+      values={values}
+      masters={masters}
+      showErrors={showErrors}
+      readOnly={readOnly}
+      today="2026-12-15"
+      onChange={(k, v) =>
+        setValues((s) => {
+          const next = { ...s, [k]: v };
+          onValues?.(next);
+          return next;
+        })
+      }
+    />
+  );
+}
+
+beforeEach(async () => {
+  setTenantTerminology({ customer: { en: 'Outlet', hi: 'आउटलेट', mr: 'आउटलेट' } });
+  await act(async () => {
+    await i18n.changeLanguage('en');
+  });
+});
+
+describe('FormRenderer — every Phase 6 type', () => {
+  it('renders each supported type and the placeholder for others', () => {
+    render(<Harness />);
+    // section with tenant terminology
+    expect(screen.getByText('Outlet details')).toBeTruthy();
+    for (const k of ['name', 'notes', 'qty', 'rate', 'price', 'total', 'on', 'at', 'kind', 'agree', 'tags', 'stars', 'category', 'state', 'city', 'locked']) {
+      expect(screen.getByTestId(`form-${k}`)).toBeTruthy();
+    }
+    expect(screen.queryByTestId('form-serial')).toBeNull(); // visibleIf false
+    expect(screen.getByTestId('form-pic-unsupported')).toBeTruthy();
+    expect(screen.getByText(/Update the app, or fill it on the web/)).toBeTruthy();
+    expect(unsupportedFields(schema).map((f) => f.key)).toEqual(['pic']);
+  });
+
+  it('text, numbers, calculated, date/time, checkbox, rating, chips', () => {
+    const seen: FormValues[] = [];
+    render(<Harness onValues={(v) => seen.push(v)} />);
+    fireEvent.changeText(screen.getByTestId('form-name'), 'Asha Stores');
+    fireEvent.changeText(screen.getByTestId('form-qty'), '3');
+    fireEvent.changeText(screen.getByTestId('form-price'), '12.5');
+    expect(screen.getByTestId('form-total')).toHaveProp('accessibilityLabel', 'Total: 37.5');
+    fireEvent.press(screen.getByTestId('form-on-now'));
+    fireEvent.changeText(screen.getByTestId('form-at'), '09:30');
+    fireEvent.press(screen.getByTestId('form-agree'));
+    fireEvent.press(screen.getByTestId('form-stars-4'));
+    fireEvent.press(screen.getByTestId('form-tags-a'));
+    fireEvent.press(screen.getByTestId('form-tags-b'));
+    fireEvent.press(screen.getByTestId('form-kind-OLD'));
+    expect(screen.getByTestId('form-serial')).toBeTruthy(); // now visible
+    const last = seen[seen.length - 1]!;
+    expect(last).toMatchObject({ name: 'Asha Stores', qty: 3, price: 12.5, on: '2026-12-15', at: '09:30', agree: true, stars: 4, tags: ['a', 'b'], kind: 'OLD' });
+    expect(screen.getByTestId('form-agree')).toHaveProp('accessibilityState', { checked: true });
+  });
+
+  it('master dropdown + dependent lookup (child cleared when the parent changes)', () => {
+    const seen: FormValues[] = [];
+    render(<Harness onValues={(v) => seen.push(v)} />);
+    expect(screen.getByText('Choose the field above first.')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('form-state'));
+    fireEvent.press(screen.getByTestId('form-state-sheet-MH'));
+    fireEvent.press(screen.getByTestId('form-city'));
+    expect(screen.queryByTestId('form-city-sheet-BLR')).toBeNull();
+    fireEvent.press(screen.getByTestId('form-city-sheet-PUNE'));
+    expect(seen[seen.length - 1]).toMatchObject({ state: 'MH', city: 'PUNE' });
+    fireEvent.press(screen.getByTestId('form-state'));
+    fireEvent.press(screen.getByTestId('form-state-sheet-KA'));
+    expect(seen[seen.length - 1]).toMatchObject({ state: 'KA', city: null });
+    fireEvent.press(screen.getByTestId('form-category'));
+    fireEvent.press(screen.getByTestId('form-category-sheet-B'));
+    expect(seen[seen.length - 1]).toMatchObject({ category: 'B' });
+  });
+
+  it('shows engine errors via i18n codes (en)', () => {
+    render(<Harness initial={{ qty: 0, kind: 'OLD', on: '15/12/2026' }} showErrors />);
+    expect(screen.getAllByText('This field is required.').length).toBe(2); // name + serial
+    expect(screen.getByText('Must be at least 1.')).toBeTruthy();
+    expect(screen.getByText('Enter a date (YYYY-MM-DD).')).toBeTruthy();
+  });
+
+  it('typed text that is not a number is kept and reported (TYPE), not silently changed', () => {
+    expect(parseNumberInput('12.')).toBe(12);
+    expect(parseNumberInput('1a')).toBe('1a');
+    expect(parseNumberInput('')).toBeNull();
+    render(<Harness showErrors />);
+    fireEvent.changeText(screen.getByTestId('form-qty'), '1a');
+    expect(screen.getByText('Enter a number.')).toBeTruthy();
+  });
+
+  it('read-only form shows values (approval record summary)', () => {
+    render(<Harness readOnly initial={{ name: 'Asha', qty: 2, price: 100, category: 'A', tags: ['a'], agree: false }} />);
+    expect(screen.getByTestId('form-name')).toHaveProp('accessibilityLabel', 'Name: Asha');
+    expect(screen.getByTestId('form-category')).toHaveProp('accessibilityLabel', 'Category: Category A');
+    expect(screen.getByTestId('form-agree')).toHaveProp('accessibilityLabel', 'Owner present: No');
+    expect(screen.getByTestId('form-price')).toHaveProp('accessibilityLabel', 'Price: INR 100.00');
+    expect(screen.queryByTestId('form-on-now')).toBeNull();
+  });
+});
+
+describe.each([
+  ['hi', 'आउटलेट विवरण', 'यह फ़ील्ड आवश्यक है।', 'कम से कम 1 होना चाहिए।', 'इस फ़ोन पर'],
+  ['mr', 'आउटलेट तपशील', 'हे फील्ड आवश्यक आहे.', 'किमान 1 असावे.', 'ॲप अपडेट करा'],
+])('FormRenderer in %s', (lang, section, required, min, unsupported) => {
+  it('labels, terminology and errors are translated', async () => {
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    render(<Harness initial={{ qty: 0 }} showErrors />);
+    expect(screen.getByText(section)).toBeTruthy();
+    expect(screen.getAllByText(required).length).toBeGreaterThan(0);
+    expect(screen.getByText(min)).toBeTruthy();
+    expect(screen.getByText(new RegExp(unsupported === 'इस फ़ोन पर' ? 'वेब पर भरें' : unsupported))).toBeTruthy();
+  });
+});
+
+describe('large text safety', () => {
+  it('no text is clipped to a line count and no field has a fixed height', () => {
+    const { toJSON } = render(<Harness initial={{ kind: 'OLD' }} showErrors />);
+    const bad: string[] = [];
+    const walk = (n: unknown) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      const node = n as { type: string; props: Record<string, unknown>; children: unknown[] | null };
+      const style = ([] as unknown[]).concat(node.props?.style ?? []).flat(5).filter(Boolean) as Record<string, unknown>[];
+      if (node.type === 'Text' && node.props.numberOfLines) bad.push(`numberOfLines on ${String(node.props.testID ?? 'text')}`);
+      if (node.props?.allowFontScaling === false) bad.push('allowFontScaling=false');
+      for (const s of style) if (typeof s.height === 'number' && node.type !== 'Image') bad.push(`height ${String(s.height)} on ${node.type}`);
+      walk(node.children);
+    };
+    walk(toJSON());
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('form text helpers', () => {
+  it('localize falls back to English and fills terminology', () => {
+    expect(localize({ en: 'Visit {{customer}}' }, 'mr')).toBe('Visit Outlet');
+    expect(localize({ hi: 'केवल हिंदी' }, 'en')).toBe('केवल हिंदी');
+    expect(localize({ en: 'x {{unknown}}' }, 'en')).toBe('x {{unknown}}');
+  });
+  it('errorText: unknown codes and tenant rule messages', () => {
+    const t = i18n.t.bind(i18n);
+    expect(errorText(t, { path: 'a', code: 'SOMETHING_NEW' })).toBe('Check this value.');
+    expect(errorText(t, { path: '', code: 'RULE', params: { rule: 'r', message: { en: 'Discount too high' } } })).toBe('Discount too high');
+    expect(errorText(t, { path: 'a', code: 'MAX', params: { max: 3, unit: 'items' } })).toBe('Choose at most 3.');
+  });
+  it('formatNumber in Indian grouping', () => {
+    expect(formatNumber(1234567.5, 'en', { key: 'x', type: 'currency', labels: {}, currency: 'INR' })).toBe('INR 12,34,567.50');
+  });
+});
