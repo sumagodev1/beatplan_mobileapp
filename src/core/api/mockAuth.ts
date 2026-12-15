@@ -1,6 +1,6 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
+import { demoBranding, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
 
@@ -344,6 +344,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         dataScope: u.dataScope,
         scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
         authzVersion: await mockAuthzVersion(deps.kv),
+        hierarchy: demoHierarchyFor(u.id),
       };
     },
     async registerDevice(input) {

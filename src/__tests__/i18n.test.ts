@@ -12,7 +12,7 @@ function flatten(t: Tree, prefix = ''): Record<string, string> {
 }
 const vars = (s: string) => [...s.matchAll(/{{\s*(\w+)\s*}}/g)].map((m) => m[1]).sort();
 /** Tenant terminology variables are injected globally; a translation may phrase around them (e.g. "all work done"). */
-const TERMS = new Set(['customer', 'customers', 'beat', 'visit', 'visits']);
+const TERMS = new Set(['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory']);
 const nonTermVars = (s: string) => vars(s).filter((v) => !TERMS.has(v!));
 const EN = flatten(en as Tree);
 

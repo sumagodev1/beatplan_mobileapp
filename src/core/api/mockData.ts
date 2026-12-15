@@ -1,4 +1,4 @@
-import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation, ScopesByPermission } from './contracts';
+import type { Bootstrap, Branding, DataScope, EffectivePolicy, HierarchyPosition, HierarchySummary, Labels, Navigation, ScopesByPermission } from './contracts';
 import { AUTHZ_SEED } from './authzSeed.generated';
 import { seedMobileNavigation } from '../navigationSeed';
 
@@ -80,6 +80,51 @@ export const DEMO_COUNTRY = 'IN';
 /** Module keys the demo organization's plan enables (backend STARTER plan modules). */
 export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports'] as const;
 
+/**
+ * Hierarchy seed (PHASE5_CONTRACT §7): the backend demo tree Country → Zone → Region → Area → Team. Level labels are
+ * tenant data ({ en, hi, mr }); node names are tenant data too. Field employee sits in a Team, the manager on the Area
+ * above it, the admin at the top. Territory tree: the same levels down to the Area the team covers.
+ */
+const LEVEL: Record<'country' | 'zone' | 'region' | 'area' | 'team', Labels> = {
+  country: { en: 'Country', hi: 'देश', mr: 'देश' },
+  zone: { en: 'Zone', hi: 'ज़ोन', mr: 'झोन' },
+  region: { en: 'Region', hi: 'क्षेत्र', mr: 'प्रदेश' },
+  area: { en: 'Area', hi: 'एरिया', mr: 'एरिया' },
+  team: { en: 'Team', hi: 'टीम', mr: 'टीम' },
+};
+type DemoNode = { id: string; name: string; level: keyof typeof LEVEL };
+const reportingPath: DemoNode[] = [
+  { id: 'hn-r-in', name: 'India', level: 'country' },
+  { id: 'hn-r-west', name: 'West Zone', level: 'zone' },
+  { id: 'hn-r-mh', name: 'Maharashtra', level: 'region' },
+  { id: 'hn-r-nsk', name: 'Nashik Area', level: 'area' },
+  { id: 'hn-r-nsk-t1', name: 'Nashik Team 1', level: 'team' },
+];
+const territoryPath: DemoNode[] = [
+  { id: 'hn-t-in', name: 'India', level: 'country' },
+  { id: 'hn-t-west', name: 'West', level: 'zone' },
+  { id: 'hn-t-mh', name: 'Maharashtra', level: 'region' },
+  { id: 'hn-t-nsk', name: 'Nashik City', level: 'area' },
+];
+/** Position at `path[depth]`; the breadcrumb runs from the top of the tree down to the node itself. */
+function demoPosition(path: DemoNode[], depth: number): HierarchyPosition {
+  const nodes = path.slice(0, depth + 1);
+  const node = nodes[nodes.length - 1]!;
+  return {
+    nodeId: node.id,
+    nodeName: node.name,
+    levelLabel: LEVEL[node.level],
+    breadcrumb: nodes.map((n) => ({ id: n.id, name: n.name, levelLabel: LEVEL[n.level] })),
+  };
+}
+/** Demo user id → hierarchy summary (unknown user = not placed). */
+export const demoHierarchy: Record<string, HierarchySummary> = {
+  'u-1': { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 3) },
+  'u-2': { reporting: demoPosition(reportingPath, 3), territory: demoPosition(territoryPath, 3) },
+  'u-3': { reporting: demoPosition(reportingPath, 0), territory: null },
+};
+export const demoHierarchyFor = (userId: string): HierarchySummary => demoHierarchy[userId] ?? { reporting: null, territory: null };
+
 export const demoBootstrap: Bootstrap = {
   user: { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, employeeCode: 'EMP-0001' },
   tenant: {
@@ -102,6 +147,7 @@ export const demoBootstrap: Bootstrap = {
   mustAcceptLocationDisclosure: false,
   locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
+  hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 3) },
   workflows: {
     visit: {
       states: [

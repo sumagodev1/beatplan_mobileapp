@@ -1,0 +1,166 @@
+/**
+ * PHASE5_CONTRACT §9: Profile "Position" card from the bootstrap `hierarchy` summary (level label + node name +
+ * breadcrumb, reporting and territory), en / hi / mr with tenant terminology; not-placed and pre-Phase-5 states.
+ * Also: the mock server returns the demo tree summary, and a sync `resetRequired` asks for a bootstrap refresh.
+ */
+import { act, render, screen } from '@testing-library/react-native';
+import i18n, { setTenantTerminology } from '../i18n';
+import { useApp } from '../core/app';
+import { demoBootstrap, demoHierarchy, demoHierarchyFor } from '../core/api/mockData';
+import type { Bootstrap, HierarchySummary } from '../core/api/contracts';
+import Profile from '../app/(app)/(tabs)/profile';
+import { PositionCard, levelText, positionPath } from '../ui/positionCard';
+import { SyncEngine } from '../core/sync/syncEngine';
+import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
+
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return {
+    router: mockRouter,
+    useRouter: () => mockRouter,
+    useLocalSearchParams: jest.fn(() => ({})),
+    useFocusEffect: jest.fn(),
+  };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted') }));
+
+
+const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({ ...demoBootstrap, ...over });
+
+beforeEach(async () => {
+  setTenantTerminology({});
+  await act(async () => {
+    await i18n.changeLanguage('en');
+  });
+  useApp.setState({ session: 'signedIn', online: true, me: null, bootstrap: boot() });
+});
+
+describe('Profile position card', () => {
+  it('shows level + node + breadcrumb for reporting and territory (en)', () => {
+    render(<Profile />);
+    expect(screen.getByTestId('position-card')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Position' })).toBeTruthy();
+    expect(screen.getByText('Nashik Team 1')).toBeTruthy();
+    expect(screen.getByText('Reporting · Team')).toBeTruthy();
+    expect(screen.getByText('Path: India › West Zone › Maharashtra › Nashik Area › Nashik Team 1')).toBeTruthy();
+    expect(screen.getByText('Nashik City')).toBeTruthy();
+    expect(screen.getByText('Territory · Area')).toBeTruthy();
+    expect(screen.getByTestId('position-territory-path')).toBeTruthy();
+  });
+
+  it.each([
+    ['hi', 'रिपोर्टिंग · टीम', 'टेरिटरी · एरिया', 'पथ: '],
+    ['mr', 'रिपोर्टिंग · टीम', 'टेरिटरी · एरिया', 'मार्ग: '],
+  ] as const)('translates labels and tenant level names (%s)', async (lng, reporting, territory, pathPrefix) => {
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} />);
+    expect(screen.getByText(reporting)).toBeTruthy();
+    expect(screen.getByText(territory)).toBeTruthy();
+    expect(screen.getByTestId('position-reporting-path').props.children).toContain(pathPrefix);
+  });
+
+  it('uses tenant terminology for "Position" and "Territory"', () => {
+    setTenantTerminology({ position: { en: 'Placement' }, territory: { en: 'Beat area' } });
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} />);
+    expect(screen.getByRole('header', { name: 'Placement' })).toBeTruthy();
+    expect(screen.getByText('Beat area · Area')).toBeTruthy();
+  });
+
+  it('not placed in the reporting tree: explains it, no territory row', () => {
+    render(<PositionCard hierarchy={{ reporting: null, territory: null }} />);
+    expect(screen.getByTestId('position-not-placed')).toBeTruthy();
+    expect(screen.getByText('Not placed yet')).toBeTruthy();
+    expect(screen.queryByTestId('position-territory')).toBeNull();
+  });
+
+  it('server / cached bootstrap without the summary (before Phase 5): no card; /auth/me copy is the fallback', () => {
+    const { hierarchy: _h, ...old } = demoBootstrap;
+    void _h;
+    useApp.setState({ bootstrap: old as Bootstrap });
+    render(<Profile />);
+    expect(screen.queryByTestId('position-card')).toBeNull();
+    screen.unmount();
+    useApp.setState({ me: { hierarchy: demoHierarchy['u-2'] } as never });
+    render(<Profile />);
+    expect(screen.getByText('Nashik Area')).toBeTruthy();
+    expect(screen.queryByText('Nashik Team 1')).toBeNull();
+  });
+
+  it('level labels: resolved string as is, { en, hi, mr } by language with English fallback', () => {
+    expect(levelText('Cluster', 'hi')).toBe('Cluster');
+    expect(levelText({ en: 'Area', hi: 'एरिया' }, 'hi')).toBe('एरिया');
+    expect(levelText({ en: 'Area' }, 'mr')).toBe('Area');
+    expect(levelText(null, 'en')).toBe('');
+  });
+
+  it('breadcrumb with or without the node itself gives the same path', () => {
+    const pos = demoHierarchy['u-1']!.reporting!;
+    expect(positionPath(pos)).toEqual(['India', 'West Zone', 'Maharashtra', 'Nashik Area', 'Nashik Team 1']);
+    expect(positionPath({ ...pos, breadcrumb: pos.breadcrumb.slice(0, -1) })).toEqual(positionPath(pos));
+  });
+});
+
+describe('mock hierarchy summary (backend demo tree Country → Zone → Region → Area → Team)', () => {
+  it('field employee in a Team, manager on its Area, admin at the top, unknown user not placed', () => {
+    const levels = (h: HierarchySummary) => h.reporting!.breadcrumb.map((c) => levelText(c.levelLabel, 'en'));
+    expect(levels(demoHierarchyFor('u-1'))).toEqual(['Country', 'Zone', 'Region', 'Area', 'Team']);
+    expect(levels(demoHierarchyFor('u-2'))).toEqual(['Country', 'Zone', 'Region', 'Area']);
+    expect(demoHierarchyFor('u-3').reporting!.nodeName).toBe('India');
+    expect(demoHierarchyFor('nobody')).toEqual({ reporting: null, territory: null });
+    // The manager's node is the field employee's parent (team view scope stays on the server).
+    expect(demoHierarchyFor('u-1').reporting!.breadcrumb.map((c) => c.id)).toContain(demoHierarchyFor('u-2').reporting!.nodeId);
+  });
+});
+
+describe('changed position (scope_version → sync resetRequired)', () => {
+  it('tells the app (bootstrap refresh) and re-pulls the dataset from scratch', async () => {
+    const onResetRequired = jest.fn();
+    const pull = jest.fn()
+      .mockResolvedValueOnce({ changes: [], nextCursor: '0', hasMore: false, resetRequired: true })
+      .mockResolvedValue({ changes: [], nextCursor: '1', hasMore: false, resetRequired: false });
+    const cursors = new MemoryCursorStore();
+    await cursors.set('customers', 'old');
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(),
+      cursors,
+      applier: { onAccepted: async () => undefined, applyChanges: async () => undefined, resetDataset: async () => undefined, applyServerRecord: async () => undefined },
+      uuid: () => 'op',
+      datasets: ['customers'],
+      transport: { push: async () => [], pull },
+      onResetRequired,
+    });
+    await engine.syncNow();
+    expect(onResetRequired).toHaveBeenCalledWith('customers');
+    expect(pull).toHaveBeenLastCalledWith('customers', null);
+  });
+});

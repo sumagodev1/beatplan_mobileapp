@@ -386,7 +386,9 @@
     "customers": "Customers",
     "beat": "Beat",
     "visit": "Visit",
-    "visits": "Visits"
+    "visits": "Visits",
+    "position": "Position",
+    "territory": "Territory"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -544,5 +546,13 @@
     "textUpdated": "The text about the use of your location was updated. Please read it again and agree to continue.",
     "close": "Close",
     "acceptedNote": "You have agreed to this. Your organization can ask you again if the text changes."
+  },
+  "hierarchy": {
+    "title": "{{position}}",
+    "reporting": "Reporting · {{level}}",
+    "territory": "{{territory}} · {{level}}",
+    "path": "Path: {{path}}",
+    "notPlaced": "Not placed yet",
+    "notPlacedHint": "Your administrator has not given you a {{position}} yet. Your own work is not affected."
   }
 }

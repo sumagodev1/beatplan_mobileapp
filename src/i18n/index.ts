@@ -26,7 +26,7 @@ export function pickInitialLanguage(stored: string | null, deviceLanguageCodes: 
 /** Tenant terminology overrides: { customer: { en: 'Outlet', hi: 'आउटलेट' } }. */
 type TermMap = Record<string, Partial<Record<Language, string>>>;
 let tenantTerms: TermMap = {};
-const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits'] as const;
+const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory'] as const;
 
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};

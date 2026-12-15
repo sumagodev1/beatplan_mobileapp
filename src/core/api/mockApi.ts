@@ -1,6 +1,6 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { demoBootstrap, demoCustomers, demoHierarchyFor, demoMasters, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
@@ -193,6 +193,7 @@ export function createMockApi(deps: {
         mustAcceptLocationDisclosure: !(await locationDisclosureAccepted()),
         locationDisclosure: { currentVersion: await mockDisclosureVersion(deps.kv) },
         navigation: { tabs: visible(demoBootstrap.navigation!.tabs), drawer: visible(demoBootstrap.navigation!.drawer) },
+        hierarchy: demoHierarchyFor(u.id),
       };
     },
     async syncPush(operations) {

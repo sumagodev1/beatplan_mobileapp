@@ -11,10 +11,11 @@ import { biometricMethodKey } from '../../../ui/authFlow';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText } from '../../../ui/hooks';
 import { LOCK_POLICY } from '../../../core/security/lockPolicy';
+import { PositionCard } from '../../../ui/positionCard';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { bootstrap: boot, orgCode, biometric, profileConfirmQueued } = useApp();
+  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued } = useApp();
   const theme = useTheme();
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const method = t(biometricMethodKey(biometric.kind, Platform.OS));
@@ -51,6 +52,8 @@ export default function Profile() {
           <ListRow icon="pending" title={t('profile.confirmQueued')} />
         </Card>
       ) : null}
+      {/* PHASE5: position from the bootstrap (refreshed on authz / scope changes); /auth/me's copy if it is older. */}
+      <PositionCard hierarchy={boot?.hierarchy ?? me?.hierarchy} />
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />

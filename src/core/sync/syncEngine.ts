@@ -57,6 +57,12 @@ export type SyncEngineDeps = {
    * Then the run stops (the app ends the session; unsynced work stays) instead of emptying a dataset.
    */
   isSessionForbidden?: (details: Record<string, unknown> | undefined) => boolean;
+  /**
+   * PHASE5: the server answered `resetRequired` (the user's scope_version changed — e.g. moved in the hierarchy tree,
+   * role or scope changed). The dataset is re-pulled from scratch here; the app also refreshes the bootstrap so the
+   * position and scope it shows follow the server.
+   */
+  onResetRequired?: (dataset: PullDataset) => void;
 };
 
 /** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
@@ -454,6 +460,7 @@ export class SyncEngine {
           throw e;
         }
         if (res.resetRequired) {
+          this.deps.onResetRequired?.(ds);
           await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
           cursor = null;

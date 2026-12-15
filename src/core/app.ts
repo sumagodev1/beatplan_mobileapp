@@ -318,7 +318,19 @@ export const engine = new SyncEngine({
   // Review M4: a dataset the role may not read any more is forgotten (rows with unsynced work stay).
   datasetAllowed: (ds) => canPullDataset(get().bootstrap, ds),
   isSessionForbidden: (details) => isMobileAccessForbidden('FORBIDDEN', details),
+  // PHASE5: scope_version changed (position moved in the tree, role/scope changed): fetch the new bootstrap
+  // (hierarchy summary, scopes) once per change; offline / errors keep the stored copy.
+  onResetRequired: () => void refreshBootstrapOnce(),
 });
+
+let scopeRefresh: Promise<boolean> | null = null;
+/** One bootstrap refresh at a time for scope resets (several datasets may say resetRequired in the same run). */
+function refreshBootstrapOnce(): Promise<boolean> {
+  scopeRefresh ??= refreshBootstrap().finally(() => {
+    scopeRefresh = null;
+  });
+  return scopeRefresh;
+}
 
 function asTransportError(e: unknown) {
   if (e instanceof ApiError) return new TransportError(e.code, e.message, e.retryable, (e.details as Record<string, unknown> | undefined) ?? undefined);
