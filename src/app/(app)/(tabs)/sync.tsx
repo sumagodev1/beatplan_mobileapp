@@ -12,8 +12,9 @@ import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
-import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
+import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED, SERVER_WINS_ENTITIES } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
+import { approvalStatusLabel } from '../../../ui/approvals';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -192,7 +193,15 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
       {op.status === 'FAILED' || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
-      {op.status === 'CONFLICT' ? (
+      {op.status === 'CONFLICT' && SERVER_WINS_ENTITIES.has(op.entity) ? (
+        <>
+          {/* PHASE6 §8: an approval decided by someone else / changed — the server decision stands (no "keep mine"). */}
+          <Body testID="op-approval-conflict">
+            {server?.status ? t('approvals.conflictDecided', { status: approvalStatusLabel(t, String(server.status)) }) : t('approvals.conflictChanged')}
+          </Body>
+          <Button testID="keep-server" title={t('approvals.conflictOk')} variant="secondary" onPress={() => void actions.resolveConflict(op.operationId, 'KEEP_SERVER')} />
+        </>
+      ) : op.status === 'CONFLICT' ? (
         <>
           <Body>{t('sync.conflictHelp')}</Body>
           {server ? <Body muted>{t('sync.serverValue', { value: valueOf(server) })}</Body> : null}

@@ -1,5 +1,6 @@
 /** Offline-first sync contract (BUILD_GUIDE F.7). Mirrors beatplan_back /mobile/sync/push|pull. */
-export type SyncEntity = 'customer' | 'visit' | 'attendance';
+/** `approval`: a queued decision (PHASE6 §8) — sent to /approvals/requests/:id/actions, not /mobile/sync/push. */
+export type SyncEntity = 'customer' | 'visit' | 'attendance' | 'approval';
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
 /** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */

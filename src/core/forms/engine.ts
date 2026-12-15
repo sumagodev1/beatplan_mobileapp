@@ -60,7 +60,10 @@ export function optionsOf(f: FormField, values: FormValues, ctx: EngineContext):
   const parentKey = parentFieldOf(f);
   if (opts && parentKey) {
     const parent = values[parentKey];
-    opts = shared.isEmpty(parent) ? [] : opts.filter((o) => o.parent === String(parent));
+    // A pulled list without parent links (server not sending parentValueId yet, PHASE6 §11.2 GAPS) is not filtered:
+    // an empty dependent list would block the form.
+    const linked = opts.some((o) => o.parent != null);
+    opts = shared.isEmpty(parent) ? [] : linked ? opts.filter((o) => o.parent === String(parent)) : opts;
   }
   return opts;
 }

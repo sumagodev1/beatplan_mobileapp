@@ -88,6 +88,12 @@ const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CO
 const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'DEVICE_REVOKED', 'UNAUTHENTICATED']);
 
 /**
+ * Entities whose conflicts the server always wins (no "keep mine"): an approval decision on a request someone else
+ * decided / that moved on cannot be re-applied (PHASE6 §8).
+ */
+export const SERVER_WINS_ENTITIES: ReadonlySet<string> = new Set(['approval']);
+
+/**
  * Outbox-based sync engine.
  * Guarantees:
  *  - Every local mutation is persisted in the outbox BEFORE any network call (no data loss on kill).
@@ -544,6 +550,7 @@ export class SyncEngine {
   async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
     const op = await this.deps.store.get(operationId);
     if (!op || op.status !== 'CONFLICT') return null;
+    if (choice === 'KEEP_MINE' && SERVER_WINS_ENTITIES.has(op.entity)) return null;
     const server = op.serverRecord ?? null;
     const serverVersion = typeof server?.version === 'number' ? server.version : null;
     if (choice === 'KEEP_SERVER') {

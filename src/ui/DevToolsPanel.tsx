@@ -65,6 +65,9 @@ export function DevToolsPanel() {
         <Button testID="sim-maintenance" variant="secondary" title={t('profile.simulateMaintenance')} onPress={() => actions.setMockPolicy({ maintenanceMode: true })} />
         <Button testID="sim-reset" variant="ghost" title={t('profile.resetPolicy')} onPress={() => actions.setMockPolicy(null)} />
         <Button testID="sim-config-change" variant="secondary" title={t('profile.bumpConfig')} onPress={() => actions.bumpMockConfigVersion()} />
+        <Button testID="sim-publish-config" variant="secondary" title={t('profile.publishConfig')} onPress={() => void actions.mockPublishConfigChange()} />
+        <Button testID="sim-approval-elsewhere" variant="secondary" title={t('profile.approvalElsewhere')} onPress={() => void actions.mockDecideApprovalElsewhere()} />
+        <Button testID="sim-approvals-reset" variant="ghost" title={t('profile.approvalsReset')} onPress={() => void actions.mockResetApprovals()} />
       </View>
       <Body style={{ fontWeight: '700' }}>{t('profile.devModules')}</Body>
       {[...new Set(Object.values(ENTITY_MODULE))].map((key) => (

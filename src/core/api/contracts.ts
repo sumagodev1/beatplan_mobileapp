@@ -1,5 +1,6 @@
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../sync/types';
+import type { ApprovalActionBody, ApprovalDetail, ApprovalSummary, InboxBox, InboxPage } from '../approvals';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -171,6 +172,12 @@ export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; c
 export type LocationDisclosureInput = { accepted: true; textVersion: string };
 export type LocationDisclosureResult = { acceptedAt: string; textVersion: string };
 
+/**
+ * GET /forms/:key/published (PHASE6_CONTRACT §3): the published version of a form. `schema` is a form-engine schema
+ * (migrated by the engine on read). Stored offline; refetched when the tenant configuration version changes.
+ */
+export type PublishedForm = { key: string; version: number; schema: unknown; labels?: Labels; purpose?: string | null; entityKey?: string | null };
+
 export interface BeatplanApi {
   appConfig(): Promise<PlatformVersionPolicy>;
   discover(orgCode: string): Promise<DiscoverResponse>;
@@ -193,4 +200,12 @@ export interface BeatplanApi {
   acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
   syncPush(operations: PushRequestItem[]): Promise<{ results: PushResult[] }>;
   syncPull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
+  // ---- PHASE6_CONTRACT §3 / §5 ----
+  publishedForm(key: string): Promise<PublishedForm>;
+  /** GET /approvals/inbox — box `mine` (current approver) or `delegated` (delegated to me); pending first. */
+  approvalsInbox(params: { box: InboxBox; cursor?: string | null; limit?: number }): Promise<InboxPage>;
+  /** GET /approvals/requests/:id — summary + record + steps + history. */
+  approvalRequest(id: string): Promise<ApprovalDetail>;
+  /** POST /approvals/requests/:id/actions — idempotent on operationId (also sent as Idempotency-Key). */
+  approvalAction(id: string, body: ApprovalActionBody): Promise<{ request: ApprovalSummary; replayed?: boolean }>;
 }

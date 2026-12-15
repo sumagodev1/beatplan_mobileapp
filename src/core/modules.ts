@@ -9,7 +9,7 @@
 import type { PullDataset, SyncEntity } from './sync/types';
 
 /** Module keys the mobile app knows about (feature catalogue keys, beatplan_back/prisma/seed-catalogue.ts). */
-export type ModuleKey = 'visits' | 'attendance' | 'customers';
+export type ModuleKey = 'visits' | 'attendance' | 'customers' | 'approvals';
 
 /** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
 export type ModuleSet = readonly string[] | null | undefined;
@@ -21,9 +21,11 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   customers: 'customers',
   'customer-new': 'customers',
   attendance: 'attendance',
+  approvals: 'approvals',
+  approval: 'approvals',
 };
 
-export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance' };
+export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance', approval: 'approvals' };
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
 export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = { customers: 'customers', visits: 'visits', attendance: 'attendance' };

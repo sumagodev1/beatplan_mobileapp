@@ -78,7 +78,7 @@ export const demoTenantPolicy = {
 export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
 export const DEMO_COUNTRY = 'IN';
 /** Module keys the demo organization's plan enables (backend STARTER plan modules). */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports'] as const;
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree

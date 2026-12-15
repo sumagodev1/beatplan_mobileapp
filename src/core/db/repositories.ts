@@ -1,5 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
+import type { PublishedForm } from '../api/contracts';
+import type { ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
 import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
@@ -134,6 +136,107 @@ export function createRepositories(db: Db) {
     },
   };
 
+  /** Published forms (PHASE6 §3), stored offline; refetched when the tenant configuration version changes. */
+  const forms = {
+    async get(key: string): Promise<(PublishedForm & { configVersion: number | null; fetchedAt: number }) | null> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT * FROM forms WHERE form_key = ?', [key]);
+      if (!r) return null;
+      return { ...(JSON.parse(String(r.definition)) as PublishedForm), configVersion: num(r.config_version), fetchedAt: Number(r.fetched_at) };
+    },
+    async put(form: PublishedForm, configVersion: number | null) {
+      const d = await db();
+      await d.runAsync(
+        'INSERT OR REPLACE INTO forms (form_key, version, definition, config_version, fetched_at) VALUES (?,?,?,?,?)',
+        [form.key, form.version, JSON.stringify(form), configVersion, Date.now()],
+      );
+    },
+    async keys(): Promise<string[]> {
+      const d = await db();
+      return (await d.getAllAsync<R>('SELECT form_key FROM forms ORDER BY form_key')).map((r) => String(r.form_key));
+    },
+    async remove(key: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM forms WHERE form_key = ?', [key]);
+    },
+  };
+
+  /**
+   * Approvals inbox cache (PHASE6 §8): the last fetched list per box and details, so the inbox opens offline and a
+   * decision can be queued without network. Sync status comes from the outbox (entity_id = request id).
+   */
+  const approvals = {
+    async list(box?: InboxBox): Promise<(ApprovalSummary & { box: InboxBox; syncStatus: SyncStatus })[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM approvals a ${box ? 'WHERE a.box = ?' : ''} ORDER BY a.sort_key`,
+        box ? [box] : [],
+      );
+      return rows.map((r) => ({ ...(JSON.parse(String(r.summary)) as ApprovalSummary), box: String(r.box) as InboxBox, syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED' }));
+    },
+    async get(id: string): Promise<{ summary: ApprovalSummary; detail: ApprovalDetail | null; box: InboxBox; syncStatus: SyncStatus; fetchedAt: number } | null> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM approvals a WHERE a.id = ?`, [id]);
+      if (!r) return null;
+      return {
+        summary: JSON.parse(String(r.summary)) as ApprovalSummary,
+        detail: r.detail ? (JSON.parse(String(r.detail)) as ApprovalDetail) : null,
+        box: String(r.box) as InboxBox,
+        syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+        fetchedAt: Number(r.fetched_at),
+      };
+    },
+    /**
+     * A fresh server page for a box replaces the cached one. Requests with a decision still on the phone stay (they
+     * must never disappear before the server answered); their server copy is updated when it is in the page.
+     */
+    async replaceBox(box: InboxBox, items: ApprovalSummary[]) {
+      const d = await db();
+      await d.withTransactionAsync(async () => {
+        const keep = new Set(items.map((i) => i.id));
+        const rows = await d.getAllAsync<R>(
+          `SELECT a.id FROM approvals a WHERE a.box = ? AND a.id NOT IN (SELECT entity_id FROM outbox WHERE entity = 'approval' AND status != 'SYNCED')`,
+          [box],
+        );
+        for (const r of rows) if (!keep.has(String(r.id))) await d.runAsync('DELETE FROM approvals WHERE id = ?', [String(r.id)]);
+        for (const [i, it] of items.entries()) {
+          const prev = await d.getFirstAsync<R>('SELECT version, detail FROM approvals WHERE id = ?', [it.id]);
+          // The detail stays while the version is the same (history unchanged); otherwise it is fetched again.
+          const detail = prev && num(prev.version) === it.version ? (prev.detail as string | null) : null;
+          await d.runAsync(
+            'INSERT OR REPLACE INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
+            [it.id, box, it.status, JSON.stringify(it), detail, it.version, `${box === 'mine' ? 0 : 1}-${String(i).padStart(5, '0')}`, Date.now()],
+          );
+        }
+      });
+    },
+    async putDetail(detail: ApprovalDetail, box: InboxBox) {
+      const d = await db();
+      const prev = await d.getFirstAsync<R>('SELECT box, sort_key FROM approvals WHERE id = ?', [detail.id]);
+      const { record: _r, steps: _s, history: _h, ...summary } = detail;
+      void _r; void _s; void _h;
+      await d.runAsync(
+        'INSERT OR REPLACE INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
+        [detail.id, prev ? String(prev.box) : box, detail.status, JSON.stringify(summary), JSON.stringify(detail), detail.version, prev ? String(prev.sort_key) : `9-${detail.id}`, Date.now()],
+      );
+    },
+    /** Server state of a request (decision accepted / conflict resolved): the server copy wins locally. */
+    async applyServer(rec: R) {
+      const d = await db();
+      const id = String(rec.id);
+      const prev = await d.getFirstAsync<R>('SELECT summary FROM approvals WHERE id = ?', [id]);
+      const merged = { ...(prev ? (JSON.parse(String(prev.summary)) as R) : {}), ...rec };
+      if (prev) {
+        await d.runAsync('UPDATE approvals SET status = ?, summary = ?, version = ?, detail = NULL WHERE id = ?', [String(merged.status ?? ''), JSON.stringify(merged), num(merged.version), id]);
+      } else {
+        await d.runAsync(
+          'INSERT INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
+          [id, 'mine', String(merged.status ?? ''), JSON.stringify(merged), null, num(merged.version), `9-${id}`, Date.now()],
+        );
+      }
+    },
+  };
+
   async function hasPendingOps(entityId: string) {
     const d = await db();
     const r = await d.getFirstAsync<{ n: number }>(
@@ -147,6 +250,7 @@ export function createRepositories(db: Db) {
     if (entity === 'customer') return customers.upsert(customerFromRow(rec as R) as Customer);
     if (entity === 'visit') return visits.upsert(fromCamelVisit(rec));
     if (entity === 'attendance') return attendance.upsert(fromCamelAttendance(rec));
+    if (entity === 'approval') return approvals.applyServer(rec);
   }
 
   /** Applies server state locally. Local records with unsynced edits are never overwritten by a pull. */
@@ -204,7 +308,7 @@ export function createRepositories(db: Db) {
   }
   async function setVersion(entity: string, id: string, version: number) {
     const d = await db();
-    const table = entity === 'customer' ? 'customers' : entity === 'visit' ? 'visits' : 'attendance';
+    const table = entity === 'customer' ? 'customers' : entity === 'visit' ? 'visits' : entity === 'approval' ? 'approvals' : 'attendance';
     await d.runAsync(`UPDATE ${table} SET version = ? WHERE id = ?`, [version, id]);
   }
 
@@ -214,7 +318,7 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, visits, attendance, masters, terminology, applier, outboxCounts };
+  return { customers, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
 }
 
 /**

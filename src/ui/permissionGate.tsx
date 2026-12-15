@@ -21,6 +21,11 @@ export function useCan(cap: Capability): boolean {
  */
 export function PermissionGate({ capability, title, children }: { capability: Capability; title: string; children: ReactNode }) {
   const allowed = useCan(capability);
+  return <AllowedGate allowed={allowed} title={title}>{children}</AllowedGate>;
+}
+
+/** Same as PermissionGate for a check that is not a field capability (e.g. the approvals inbox any-of set). */
+export function AllowedGate({ allowed, title, children }: { allowed: boolean; title: string; children: ReactNode }) {
   const wasAllowed = useRef(allowed);
   useEffect(() => {
     if (wasAllowed.current && !allowed) goHome();

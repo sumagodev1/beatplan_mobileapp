@@ -7,6 +7,7 @@ import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS }
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition } from '../workflow/workflow';
+import { createMockApprovals } from './mockApprovals';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -52,6 +53,13 @@ export function createMockApi(deps: {
   const auth = createMockAuth({ kv: deps.kv, now: deps.now ?? Date.now, online, wait });
   const { guardSession: _guardSession, guardMobileRoute, currentUser, locationDisclosureAccepted, ...authApi } = auth;
   void _guardSession;
+  /** Modules the organization has on (decision (a): none while the subscription is not active). */
+  const enabledModules = async (): Promise<readonly string[]> => {
+    if (!(await mockSubscriptionActive(deps.kv))) return [];
+    const disabled = await mockDisabledModules(deps.kv);
+    return demoBootstrap.modules.filter((m) => !disabled.includes(m));
+  };
+  const approvals = createMockApprovals({ kv: deps.kv, now: deps.now ?? Date.now, user: currentUser, modules: enabledModules });
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -83,6 +91,11 @@ export function createMockApi(deps: {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
+    // Approval decisions have their own endpoint (/approvals/requests/:id/actions): the sync push contract does not
+    // know the entity, so the server refuses it as invalid input (never recorded).
+    if (op.entity === 'approval') {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } };
+    }
     const table = s.records[op.entity];
     const existing = table[op.entityId];
     const payload = op.payload as Record<string, unknown>;
@@ -240,6 +253,26 @@ export function createMockApi(deps: {
       }
       await save();
       return { results };
+    },
+    async publishedForm(key) {
+      online();
+      await wait();
+      return approvals.publishedForm(key);
+    },
+    async approvalsInbox({ box }) {
+      online();
+      await wait();
+      return approvals.inbox(box);
+    },
+    async approvalRequest(id) {
+      online();
+      await wait();
+      return approvals.request(id);
+    },
+    async approvalAction(id, body) {
+      online();
+      await wait();
+      return approvals.act(id, body);
     },
     async syncPull(dataset, cursor) {
       online();

@@ -18,11 +18,11 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canPullDataset, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -46,6 +46,9 @@ import { KEYS, kv, secure } from './storage';
 import { nextStateFor } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
+import { approvalOperation, pushMixed, reasonError, type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type InboxBox } from './approvals';
+import { refreshTenantConfig } from './configRefresh';
+import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 
 export const uuid = () => Crypto.randomUUID();
 export const todayStr = () => {
@@ -307,7 +310,8 @@ export const engine = new SyncEngine({
   transport: {
     async push(ops) {
       try {
-        return (await api.syncPush(ops)).results;
+        // Approval decisions go to /approvals/requests/:id/actions (idempotent on operationId), the rest to sync push.
+        return await pushMixed(ops, async (rest) => (await api.syncPush(rest)).results, api);
       } catch (e) {
         throw asTransportError(e);
       }
@@ -831,6 +835,9 @@ export const actions = {
     const authzChanged = typeof res.authzVersion === 'number' && knownAuthz !== String(res.authzVersion);
     if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
       if (typeof res.tenantConfigVersion === 'number') await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
+      // PHASE6: a published form / master / terminology change bumps config_version → refetch them.
+      // (Not on the first heartbeat after sign-in: the first sync pulls everything anyway.)
+      if (tenantChanged && knownTenant !== null) void actions.refreshTenantConfig(typeof res.tenantConfigVersion === 'number' ? res.tenantConfigVersion : null);
       // The bootstrap's own authzVersion was stored by refreshBootstrap; the heartbeat's wins if they differ.
       if (typeof res.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(res.authzVersion));
     }
@@ -1000,6 +1007,93 @@ export const actions = {
     await afterLocalWrite();
   },
 
+  // ---------- Phase 6: configuration, published forms, approvals ----------
+
+  /** Tenant configuration version changed: re-pull masters / terminology, refetch stored published forms. */
+  async refreshTenantConfig(configVersion: number | null) {
+    if (get().session !== 'signedIn') return null;
+    try {
+      const result = await refreshTenantConfig(
+        {
+          exclusive: (fn) => engine.exclusive(fn),
+          cursors: new SqliteCursorStore(getDb),
+          forms: repos.forms,
+          fetchForm: (key) => api.publishedForm(key),
+          sync: () => (get().online ? actions.syncNow() : Promise.resolve(null)),
+        },
+        configVersion,
+      );
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+      return result;
+    } catch {
+      return null; // DB / network trouble: the next bump or sync tries again
+    }
+  },
+
+  /** A published form, from the phone when stored (offline), else fetched (online) and stored. */
+  async publishedForm(key: string): Promise<PublishedForm | null> {
+    const stored = await repos.forms.get(key);
+    if (stored) return stored;
+    if (!get().online) return null;
+    const form = await api.publishedForm(key);
+    const cv = await kv.getItem(KEYS.tenantConfigVersion);
+    await repos.forms.put(form, cv === null ? null : Number(cv));
+    return form;
+  },
+
+  /** Fetches both inbox boxes (online) into the phone's cache. Offline → the cached copy stays. */
+  async refreshApprovals(): Promise<{ ok: boolean; error?: unknown }> {
+    if (!canViewApprovals(get().bootstrap)) return { ok: false, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'approval.inbox.view' }) };
+    if (!get().online) return { ok: false, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+    try {
+      const boxes: InboxBox[] = ['mine', 'delegated'];
+      for (const box of boxes) {
+        const items: ApprovalSummary[] = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 20; page++) {
+          const res = await api.approvalsInbox({ box, cursor, limit: 50 });
+          items.push(...res.items);
+          cursor = res.nextCursor;
+          if (!cursor) break;
+        }
+        await repos.approvals.replaceBox(box, items);
+      }
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e };
+    }
+  },
+
+  /** Fresh detail (online) stored for offline use; the stored copy otherwise. */
+  async approvalDetail(id: string): Promise<{ detail: ApprovalDetail | null; error?: unknown }> {
+    if (get().online) {
+      try {
+        const detail = await api.approvalRequest(id);
+        const cached = await repos.approvals.get(id);
+        await repos.approvals.putDetail(detail, cached?.box ?? (detail.delegated ? 'delegated' : 'mine'));
+        return { detail };
+      } catch (e) {
+        const cached = await repos.approvals.get(id);
+        return { detail: cached?.detail ?? null, error: e };
+      }
+    }
+    return { detail: (await repos.approvals.get(id))?.detail ?? null };
+  },
+
+  /**
+   * Approve / reject / return: queued in the outbox first (works offline), sent when online with the same operationId.
+   * Reject / return need a reason (validated here and by the server).
+   */
+  async decideApproval(request: Pick<ApprovalSummary, 'id' | 'version' | 'status' | 'recordTitle'>, action: ApprovalAction, comment: string) {
+    if (!canActOnApprovals(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow this action', false, { permission: 'approval.request.act' });
+    const problem = reasonError(action, comment);
+    if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, { field: 'comment', reason: problem });
+    const op = await engine.enqueue(approvalOperation(request, action, comment));
+    await afterLocalWrite();
+    return op;
+  },
+
   // ---------- dev tools (mock mode only) ----------
   async setDevOffline(on: boolean) {
     await kv.setItem(KEYS.devOffline, on ? '1' : '0');
@@ -1014,10 +1108,25 @@ export const actions = {
     // In-session scenarios (revoked, suspended, inactive) are noticed at the next heartbeat.
     if (scenario && get().session === 'signedIn') await actions.heartbeat(true);
   },
+  /** Mock only: another approver decides one of my pending requests (to see the conflict). */
+  async mockDecideApprovalElsewhere() {
+    const userId = get().bootstrap?.user.id ?? 'u-2';
+    return mockDecideElsewhere(kv, userId);
+    // Not refreshed on purpose: the phone still shows it pending, so deciding it now shows the conflict.
+  },
+  async mockResetApprovals() {
+    await mockResetApprovals(kv);
+    return actions.refreshApprovals();
+  },
   async bumpMockConfigVersion() {
     const v = Number((await kv.getItem(MOCK_CONFIG_VERSION_KEY)) ?? 1) || 1;
     await kv.setItem(MOCK_CONFIG_VERSION_KEY, String(v + 1));
     return actions.heartbeat(true);
+  },
+  /** Mock "Org Admin" publishes a form / edits masters or terminology: tenant config_version bump (PHASE6 §0). */
+  async mockPublishConfigChange() {
+    await kv.setItem(MOCK_TENANT_CONFIG_KEY, String((await mockTenantConfigVersion(kv)) + 1));
+    if (get().session === 'signedIn') await actions.heartbeat(true);
   },
   /** Mock "Super Admin" switches a module on/off: config version bump → the heartbeat reloads bootstrap. */
   async setMockModuleEnabled(key: string, enabled: boolean) {

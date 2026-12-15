@@ -98,7 +98,8 @@
     "sync": "Sync",
     "profile": "Profile",
     "badge": "{{count}} waiting to sync",
-    "position": "tab {{n}} of {{total}}"
+    "position": "tab {{n}} of {{total}}",
+    "approvals": "Approvals"
   },
   "home": {
     "greeting": "Hello, {{name}}",
@@ -218,7 +219,8 @@
     "entity": {
       "customer": "{{customer}}",
       "visit": "{{visit}}",
-      "attendance": "Attendance"
+      "attendance": "Attendance",
+      "approval": "Approval"
     },
     "op": {
       "CREATE": "Created",
@@ -234,7 +236,10 @@
     "action": {
       "check_in": "Check-in",
       "complete": "Completed",
-      "mark_missed": "Marked missed"
+      "mark_missed": "Marked missed",
+      "APPROVE": "Approve",
+      "REJECT": "Reject",
+      "RETURN": "Return"
     },
     "tab": {
       "queue": "Queue",
@@ -319,7 +324,10 @@
     "devSubscription": "Subscription active (mock organization)",
     "devPermissions": "Permissions (mock Org Admin)",
     "devPermissionToggle": "Permission {{permission}}",
-    "devResetDisclosure": "Ask for location agreement again"
+    "devResetDisclosure": "Ask for location agreement again",
+    "approvalElsewhere": "Another approver decides a request",
+    "approvalsReset": "Reset demo approvals",
+    "publishConfig": "Publish a form / master change"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -364,7 +372,12 @@
     "STORAGE_LIMIT_EXCEEDED": "Your organization has used all of its storage.",
     "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again.",
     "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
-    "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access."
+    "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access.",
+    "UNSUPPORTED_OPERATOR": "This form has a rule the app cannot use. Ask your administrator.",
+    "APPROVAL_ALREADY_DECIDED": "This request was already decided.",
+    "APPROVAL_NOT_PENDING": "This request is no longer waiting for a decision.",
+    "NOT_APPROVER": "You are not an approver of this request any more.",
+    "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request."
   },
   "validation": {
     "required": "This field is required.",
@@ -511,7 +524,8 @@
     "notEnabledBody": "{{module}} is off for your organization right now. Work you saved stays on this phone. Ask your administrator if you need it.",
     "goHome": "Go to Home",
     "disabledNotice": "Your organization turned off: {{modules}}. Work you saved stays on this phone.",
-    "dismiss": "Dismiss notice"
+    "dismiss": "Dismiss notice",
+    "approvals": "Approvals"
   },
   "subscription": {
     "inactiveTitle": "Your organization's subscription is not active. Saved work stays on this phone.",
@@ -621,6 +635,82 @@
       "MAX_time": "Must be at or before {{limit}}.",
       "MIN_datetime": "Must be on or after {{limit}}.",
       "MAX_datetime": "Must be on or before {{limit}}."
+    }
+  },
+  "approvals": {
+    "title": "Approvals",
+    "detailTitle": "Approval request",
+    "subtitle": "{{count}} waiting for you",
+    "boxMine": "For me ({{count}})",
+    "boxDelegated": "Delegated to me ({{count}})",
+    "emptyMine": "Nothing is waiting for your approval.",
+    "emptyDelegated": "No requests are delegated to you.",
+    "offlineEmpty": "You are offline. Approvals appear here after the phone is online once.",
+    "offlineCached": "You are offline. Showing what was last downloaded.",
+    "notOnPhone": "This request is not on this phone. Open it again when you are online.",
+    "openHint": "Opens the request",
+    "requestedBy": "Requested by {{name}} · {{when}}",
+    "due": "Due {{when}}",
+    "delegatedFrom": "For {{name}}",
+    "step": "Step {{n}} of {{total}}",
+    "stepN": "Step {{n}}",
+    "record": "Details",
+    "recordOffline": "Details are downloaded when you open this request online.",
+    "steps": "Approval steps",
+    "history": "History",
+    "modeAll": "Everyone must approve",
+    "modeAny": "Any one approver",
+    "onBehalfOf": "(for {{name}})",
+    "comment": "Note: {{text}}",
+    "reason": "Reason",
+    "commentOptional": "Comment (optional)",
+    "reasonRequired": "Enter a reason.",
+    "reasonTooLong": "Keep the reason under {{max}} characters.",
+    "willSendLater": "You are offline. Your decision is saved on this phone and sent when you are online.",
+    "cannotAct": "Your role can see approvals but not decide them.",
+    "notYourTurn": "This request is not waiting for your decision right now.",
+    "alreadyDecided": "Decided: {{status}}.",
+    "conflictDecided": "Someone else already decided this request: {{status}}. Your decision was not applied.",
+    "conflictChanged": "This request changed before your decision reached the server. Your decision was not applied.",
+    "conflictOk": "OK, keep the server decision",
+    "conflictOkTitle": "Keep the server decision?",
+    "conflictOkBody": "Your decision is removed from this phone. Open the request again to see what changed.",
+    "action": {
+      "APPROVE": "Approve",
+      "REJECT": "Reject",
+      "RETURN": "Return for changes"
+    },
+    "confirm": {
+      "APPROVE": "Confirm approval",
+      "REJECT": "Confirm rejection",
+      "RETURN": "Confirm return"
+    },
+    "local": {
+      "APPROVE": "Your approval is saved and waiting to sync.",
+      "REJECT": "Your rejection is saved and waiting to sync.",
+      "RETURN": "Your return is saved and waiting to sync."
+    },
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "RETURNED": "Returned",
+      "CANCELLED": "Cancelled",
+      "ESCALATED": "Escalated",
+      "WAITING": "Waiting",
+      "APPROVE": "Approved",
+      "REJECT": "Rejected",
+      "RETURN": "Returned"
+    },
+    "historyAction": {
+      "SUBMITTED": "Submitted",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "RETURNED": "Returned",
+      "DELEGATED": "Delegated",
+      "ESCALATED": "Escalated",
+      "COMMENTED": "Comment",
+      "REROUTED": "Re-routed"
     }
   }
 }

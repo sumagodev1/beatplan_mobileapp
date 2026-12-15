@@ -10,7 +10,7 @@
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
 import type { Href } from 'expo-router';
-import { can, hasAnyPermission, type AuthzLike, type Capability } from '../core/authz';
+import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, type AuthzLike, type Capability } from '../core/authz';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
@@ -26,6 +26,8 @@ export type AppScreen = {
   href: Href;
   module?: ModuleKey;
   capability?: Capability;
+  /** Any-of permission set (fails closed like a gate) for screens that are not field capabilities. */
+  anyOf?: readonly string[];
 };
 
 export const APP_SCREENS: Record<string, AppScreen> = {
@@ -35,6 +37,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   sync: { key: 'sync', tab: 'sync', href: '/(app)/(tabs)/sync', icon: 'sync', labelKey: 'tabs.sync', testID: 'tab-sync' },
   profile: { key: 'profile', tab: 'profile', href: '/(app)/(tabs)/profile', icon: 'person', labelKey: 'profile.title', testID: 'tab-profile' },
   attendance: { key: 'attendance', href: '/(app)/attendance', icon: 'attendance', labelKey: 'home.attendance', testID: 'tab-attendance', module: 'attendance', capability: 'attendance.view' },
+  // PHASE6 §6/§8: shown only when the server navigation lists it (navigation seed item), like every other screen.
+  approvals: { key: 'approvals', href: '/(app)/approvals', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
@@ -53,7 +57,7 @@ type BootLike = (AuthzLike & { modules?: ModuleSet; navigation?: { tabs?: NavIte
 
 /** Allowed by the enabled modules and the user's permissions (unknown sets → allowed; the server enforces). */
 function screenAllowed(s: AppScreen, boot: BootLike): boolean {
-  return isModuleEnabled(boot?.modules, s.module) && (!s.capability || can(boot, s.capability));
+  return isModuleEnabled(boot?.modules, s.module) && (!s.capability || can(boot, s.capability)) && (!s.anyOf || gateAllows(boot, s.anyOf));
 }
 
 /** `/(app)/(tabs)/beat`, `beat`, `/attendance` … → registry key. */
