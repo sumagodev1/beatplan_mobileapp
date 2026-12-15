@@ -27,7 +27,8 @@ describe('mock auth — same contract as beatplan_back (PHASE2_CONTRACT §3–4)
     const { api } = mk();
     await expect(api.passwordLogin(ORG, EMP, DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
     await expect(api.passwordLogin(ORG, 'emp-0001', DEMO_PASSWORD)).resolves.toHaveProperty('refreshToken');
-    await expect(api.passwordLogin(ORG, 'rahul.patil@demo.local', DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
+    // The backend demo field user has no e-mail; the admin's e-mail is found (then refused: web-only channel).
+    await expect(api.passwordLogin(ORG, 'admin@demo.local', DEMO_PASSWORD)).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
   });
 
   it('INVALID_CREDENTIALS for a wrong password AND for an unknown user (no enumeration)', async () => {

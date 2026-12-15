@@ -14,12 +14,17 @@ import type {
   HeartbeatInput,
   HeartbeatResponse,
   LocationDisclosureInput,
+  LocationDisclosureResult,
   Me,
+  NavItem,
+  Navigation,
   OtpChallenge,
   PasswordPolicy,
   Tokens,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
+import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
+import { CAPABILITIES, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS } from '../core/authz';
 import type { PullChange, PullResponse, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
 import { activeRules, resolvePasswordPolicy } from '../validation/password';
 
@@ -36,6 +41,11 @@ type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?:
 const schemas = (): Record<string, Schema> =>
   (JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { components: { schemas: Record<string, Schema> } }).components.schemas;
 const keysOf = (name: string) => Object.keys(schemas()[name]?.properties ?? {}).sort();
+const propsOf = (name: string, path: string) => {
+  let cur: Schema | undefined = schemas()[name];
+  for (const p of path.split('.').filter(Boolean)) cur = cur?.properties?.[p];
+  return cur;
+};
 const requiredOf = (name: string) => [...(schemas()[name]?.required ?? [])].sort();
 const sorted = (o: object) => Object.keys(o).sort();
 
@@ -59,14 +69,30 @@ const bootstrap: Required<Bootstrap> = {
   navigation: { tabs: [], drawer: [] },
 };
 /**
- * PHASE4_CONTRACT §6–8 fields (shared contract, backend implementing in parallel). Optional on the phone, so they are
- * accepted whether or not this backend checkout already has them; nothing else may drift. Once the backend spec has
- * them, the union equals the server's list and the test is exact again.
+ * Keys a type declares as required (not `?`). Listing them in a `Record<RequiredKeys<T>, true>` makes tsc refuse a
+ * missing or extra key, so the runtime comparison with the spec's `required` below is exact: a field the server always
+ * sends may not be optional on the phone, and an optional server field may not be required on the phone.
  */
-const PHASE4_BOOTSTRAP = ['channels', 'dataScope', 'roles', 'authzVersion', 'policy', 'mustAcceptLocationDisclosure', 'navigation'];
-const PHASE4_ME = ['permissions', 'dataScope', 'authzVersion'];
-const PHASE4_HEARTBEAT = ['authzVersion'];
-const withOptional = (server: string[], optional: string[]) => [...new Set([...server, ...optional])].sort();
+type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+type ReqList<T> = Record<RequiredKeys<T>, true>;
+const bootstrapRequired: ReqList<Bootstrap> = {
+  user: true, tenant: true, modules: true, permissions: true, policies: true, workflows: true, channels: true, dataScope: true,
+  roles: true, authzVersion: true, policy: true, mustAcceptLocationDisclosure: true, navigation: true,
+};
+const meRequired: ReqList<Me> = { user: true, tenant: true, channels: true, roles: true, permissions: true, dataScope: true, authzVersion: true };
+const hbOutRequired: ReqList<HeartbeatResponse> = {
+  status: true, wipe: true, configurationVersion: true, tenantConfigVersion: true, authzVersion: true, serverTime: true,
+};
+const tenantRequired: ReqList<Bootstrap['tenant']> = { id: true, name: true, code: true, branding: true, configVersion: true, subscriptionActive: true };
+const navItemRequired: ReqList<NavItem> = {
+  key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
+};
+const navigationRequired: ReqList<Navigation> = { tabs: true, drawer: true };
+const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
+const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
+const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '' };
+const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true };
+const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [] };
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
@@ -100,16 +126,52 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(sample)).toEqual(keysOf(name));
   });
 
-  it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 additions tolerated until the spec has them)', () => {
-    expect(sorted(me)).toEqual(withOptional(keysOf('MeResponse'), PHASE4_ME));
-    expect(sorted(hbOut)).toEqual(withOptional(keysOf('DeviceHeartbeatResponse'), PHASE4_HEARTBEAT));
+  it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 included, nothing tolerated)', () => {
+    expect(sorted(me)).toEqual(keysOf('MeResponse'));
+    expect(sorted(hbOut)).toEqual(keysOf('DeviceHeartbeatResponse'));
   });
 
-  it('POST /mobile/me/location-disclosure body matches when the spec has it', () => {
-    const name = Object.keys(schemas()).find((k) => /LocationDisclosure.*(Request|Body|Input)/.test(k));
-    if (!name) return; // backend not there yet (PHASE4_CONTRACT §7)
-    const body: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
-    expect(sorted(body)).toEqual(keysOf(name));
+  it.each([
+    ['BootstrapResponse', bootstrapRequired],
+    ['MeResponse', meRequired],
+    ['DeviceHeartbeatResponse', hbOutRequired],
+    ['NavigationItem', navItemRequired],
+    ['MobileNavigation', navigationRequired],
+    ['LocationDisclosureRequest', disclosureInRequired],
+    ['LocationDisclosureResponse', disclosureOutRequired],
+  ] as const)('%s: required on the phone exactly where the spec requires it', (name, req) => {
+    expect(sorted(req)).toEqual(requiredOf(name));
+  });
+
+  it('bootstrap tenant: required fields match (subscriptionActive is required now)', () => {
+    expect(sorted(tenantRequired)).toEqual([...(propsOf('BootstrapResponse', 'tenant')?.required ?? [])].sort());
+  });
+
+  it('POST /mobile/me/location-disclosure request / response match', () => {
+    expect(sorted(disclosureIn)).toEqual(keysOf('LocationDisclosureRequest'));
+    expect(sorted(disclosureOut)).toEqual(keysOf('LocationDisclosureResponse'));
+  });
+
+  it('navigation: MobileNavigation { tabs, drawer } of NavigationItem (every field)', () => {
+    expect(sorted({ tabs: [], drawer: [] })).toEqual(keysOf('MobileNavigation'));
+    expect(sorted(navItem)).toEqual(keysOf('NavigationItem'));
+    expect(propsOf('BootstrapResponse', 'navigation')?.$ref).toBe('#/components/schemas/MobileNavigation');
+  });
+
+  it('bootstrap channels / dataScope / roles enums and shapes match', () => {
+    const b$ = schemas().BootstrapResponse!.properties!;
+    const channels: Record<Bootstrap['channels'][number], true> = { WEB: true, MOBILE: true };
+    expect(sorted(channels)).toEqual([...(b$.channels!.items!.enum ?? [])].sort());
+    const scopes: Record<Bootstrap['dataScope'], true> = { OWN: true, REPORTING_SUBTREE: true, TERRITORY_SUBTREE: true, ORG: true };
+    expect(sorted(scopes)).toEqual([...(b$.dataScope!.enum ?? [])].sort());
+    const role: Required<Bootstrap['roles'][number]> = { key: '', name: '' };
+    expect(sorted(role)).toEqual(Object.keys(b$.roles!.items!.properties!).sort());
+  });
+
+  it('push result error carries details { permission, reason } (PHASE4 BLOCKED_BY_POLICY refusals)', () => {
+    const err = propsOf('SyncPushResult', 'error');
+    expect(Object.keys(err?.properties ?? {}).sort()).toEqual(['code', 'details', 'message']);
+    expect(Object.keys(err?.properties?.details?.properties ?? {}).sort()).toEqual(['permission', 'reason']);
   });
 
   it('DeviceRegisterRequest: every mobile field exists on the server', () => {
@@ -119,14 +181,11 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(requiredOf('DeviceRegisterRequest').filter((k) => !(k in reg))).toEqual([]);
   });
 
-  it('BootstrapResponse (PHASE3: modules, tenant.branding, tenant.configVersion) fields match', () => {
-    expect(sorted(bootstrap)).toEqual(withOptional(keysOf('BootstrapResponse'), PHASE4_BOOTSTRAP));
+  it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
+    expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
-    // Decision (a) (shared contract, backend implementing): tenant.subscriptionActive. Optional on the phone (older
-    // server = active), so it is accepted whether or not this backend checkout already has it; nothing else may drift.
-    const serverTenant = Object.keys(b$.tenant!.properties!);
-    expect(sorted(bootstrap.tenant)).toEqual([...new Set([...serverTenant, 'subscriptionActive'])].sort());
+    expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
     expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
   });
@@ -171,5 +230,71 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
       DUPLICATE_ALREADY_PROCESSED: true,
     };
     expect(sorted(all)).toEqual([...(schemas().SyncPushResult!.properties!.status!.enum ?? [])].sort());
+  });
+});
+
+/**
+ * PHASE4_CONTRACT §11 any-of sets and demo roles: the phone mirrors beatplan_back/src/rbac/permission-keys.ts
+ * (SYNC_PUSH_PERMISSIONS / SYNC_PULL_PERMISSIONS) and the role templates / mobile navigation seed of
+ * prisma/seed-rbac.ts. Read as text (another repository): PERM.x references are resolved through the PERM table.
+ */
+const BACK = `${__dirname}/../../../beatplan_back`;
+const keysFile = `${BACK}/src/rbac/permission-keys.ts`;
+const rbacSeed = `${BACK}/prisma/seed-rbac.ts`;
+const rbacAvailable = fs.existsSync(keysFile) && fs.existsSync(rbacSeed);
+(rbacAvailable ? describe : describe.skip)('mobile ↔ backend authorization data (PHASE4_CONTRACT §11)', () => {
+  const src = () => fs.readFileSync(keysFile, 'utf8');
+  const perm = (): Record<string, string> => {
+    const block = src().split('export const PERM = {')[1]!.split('} as const')[0]!;
+    return Object.fromEntries([...block.matchAll(/(\w+): '([a-z.]+)'/g)].map((m) => [m[1]!, m[2]!]));
+  };
+  const list = (body: string) => [...body.matchAll(/PERM\.(\w+)/g)].map((m) => perm()[m[1]!]);
+  const block = (name: string) => src().split(`export const ${name}`)[1]!.split('\n};')[0]!;
+  const seed = () => fs.readFileSync(rbacSeed, 'utf8');
+  const stringArray = (name: string) => [...seed().split(`const ${name} = [`)[1]!.split('];')[0]!.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!);
+
+  it('sync push any-of sets (entity + op) are the server\'s', () => {
+    const b = block('SYNC_PUSH_PERMISSIONS');
+    for (const entity of ['customer', 'visit', 'attendance'] as const) {
+      const ent = b.split(`${entity}: {`)[1]!.split('},')[0]!;
+      for (const op of ['CREATE', 'UPDATE', 'DELETE', 'ACTION'] as const) {
+        const line = ent.split('\n').find((l) => l.trim().startsWith(`${op}:`))!;
+        expect([entity, op, [...SYNC_PUSH_PERMISSIONS[entity][op]]]).toEqual([entity, op, list(line)]);
+      }
+    }
+  });
+
+  it('sync pull any-of sets are the server\'s (and the screen gates use the same sets)', () => {
+    const b = block('SYNC_PULL_PERMISSIONS');
+    for (const ds of ['customers', 'visits', 'attendance']) {
+      const line = b.split('\n').find((l) => l.trim().startsWith(`${ds}:`))!;
+      expect([ds, [...(SYNC_PULL_PERMISSIONS[ds] ?? [])].sort()]).toEqual([ds, list(line).sort()]);
+    }
+    expect([...CAPABILITIES['customers.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.customers!].sort());
+    expect([...CAPABILITIES['visits.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.visits!].sort());
+    expect([...CAPABILITIES['attendance.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.attendance!].sort());
+  });
+
+  it('demo roles hold exactly the backend template permissions (Field Employee = MOBILE keys only)', () => {
+    const field = stringArray('FIELD');
+    const team = stringArray('TEAM');
+    expect([...FIELD_EMPLOYEE_PERMISSIONS].sort()).toEqual([...field].sort());
+    expect([...MANAGER_PERMISSIONS].sort()).toEqual([...new Set([...team, ...field, 'report.standard.view'])].sort());
+    expect([...ORG_ADMIN_PERMISSIONS].sort()).toEqual([...stringArray('ORG_ADMIN')].sort());
+  });
+
+  it('mobile navigation seed: same items, routes and any-of permission keys as the server rows', () => {
+    const rows = seed().split('\n  N(').filter((r) => r.startsWith("'MOBILE_TAB'") || r.startsWith("'MOBILE_DRAWER'"));
+    const server = rows.map((r) => {
+      const key = /^'MOBILE_\w+', '([\w.-]+)'/.exec(r)![1]!;
+      const perms = /perms: \[([^\]]*)\]/.exec(r)?.[1];
+      return { key, perms: perms ? [...perms.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!) : [] };
+    });
+    const mine = [...demoNavigation.tabs, ...demoNavigation.drawer];
+    for (const item of mine) {
+      const row = server.find((r) => r.key === item.key);
+      expect([item.key, !!row]).toEqual([item.key, true]);
+      expect([item.key, item.permissionKeys]).toEqual([item.key, row!.perms]);
+    }
   });
 });

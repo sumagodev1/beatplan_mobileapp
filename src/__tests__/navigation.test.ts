@@ -2,12 +2,15 @@
  * PHASE4_CONTRACT §8: tabs / drawer from the server navigation (stored offline with the bootstrap), filtered by
  * permissions and enabled modules, at most 4 tabs (extra → drawer), static layout when navigation is absent.
  */
-import { demoNavigation } from '../core/api/mockData';
+import { demoNavigation, FIELD_EMPLOYEE_PERMISSIONS } from '../core/api/mockData';
 import type { NavItem } from '../core/api/contracts';
 import { MAX_TABS, resolveNavigation, visibleHomeSections, visibleQuickActions } from '../ui/navItems';
 
 const ALL_MODULES = ['visits', 'attendance', 'customers'];
-const FIELD = ['customer.record.view', 'customer.record.create', 'bpl.plan.view', 'att.record.view', 'att.record.mark', 'visit.record.view', 'visit.record.create'];
+/** The backend Field Employee (Mobile only): MOBILE keys only (PHASE4_CONTRACT §11). */
+const FIELD = FIELD_EMPLOYEE_PERMISSIONS;
+/** A server NavigationItem (every field is sent, PHASE4_CONTRACT §11). */
+const item = (p: Partial<NavItem> & { key: string }): NavItem => ({ labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [], ...p });
 const boot = (over: Record<string, unknown> = {}) => ({ modules: ALL_MODULES, permissions: FIELD, authzVersion: 1, navigation: demoNavigation, ...over });
 const keys = (l: { key: string }[]) => l.map((e) => e.key);
 
@@ -24,9 +27,21 @@ describe('server navigation', () => {
     expect(keys(resolveNavigation(boot({ navigation: { tabs, drawer: [] } })).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
   });
 
-  it('re-checks permissions: no customer.record.view → no Customers tab', () => {
-    const nav = resolveNavigation(boot({ permissions: FIELD.filter((k) => k !== 'customer.record.view') }));
-    expect(keys(nav.tabs)).toEqual(['home', 'beat', 'sync']);
+  it('server keys "today" / "outlets" open the Beat (today\'s visits) and Customers screens', () => {
+    expect(demoNavigation.tabs.map((t) => t.key)).toEqual(['home', 'today', 'outlets', 'sync']);
+    expect(keys(resolveNavigation(boot()).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
+  });
+
+  it('re-checks permissions with the §11 any-of sets', () => {
+    // Outlets: customer.record.view | customer.field.create | visit.record.create — one is enough.
+    const noFieldCreate = FIELD.filter((k) => k !== 'customer.field.create');
+    expect(keys(resolveNavigation(boot({ permissions: noFieldCreate })).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
+    // Without any visit / customer key: neither Today nor Outlets.
+    const nav = resolveNavigation(boot({ permissions: ['portal.mobile.access', 'att.record.mark'] }));
+    expect(keys(nav.tabs)).toEqual(['home', 'sync']);
+    expect(keys(nav.drawer)).toEqual(['profile', 'attendance']);
+    // A web-style viewer (BOTH keys) sees them too.
+    expect(keys(resolveNavigation(boot({ permissions: ['visit.record.view', 'customer.record.view'] })).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
   });
 
   it('re-checks modules: attendance off → no Attendance row', () => {
@@ -35,15 +50,15 @@ describe('server navigation', () => {
 
   it('items the app has no screen for are skipped; routes are matched when the key is unknown', () => {
     const tabs: NavItem[] = [
-      { key: 'home', order: 1 },
-      { key: 'expenses', route: '/(app)/expenses', order: 2 },
-      { key: 'outlets', route: '/(app)/(tabs)/customers', order: 3 },
+      item({ key: 'home', order: 1 }),
+      item({ key: 'expenses', route: 'expenses', order: 2 }),
+      item({ key: 'shops', route: '/(app)/(tabs)/customers', order: 3 }),
     ];
     expect(keys(resolveNavigation(boot({ navigation: { tabs, drawer: [] } })).tabs)).toEqual(['home', 'customers']);
   });
 
   it(`keeps at most ${MAX_TABS} tabs; extra tab items and stack screens move to the drawer`, () => {
-    const tabs: NavItem[] = ['home', 'beat', 'customers', 'sync', 'profile', 'attendance'].map((key, i) => ({ key, order: i }));
+    const tabs: NavItem[] = ['home', 'beat', 'customers', 'sync', 'profile', 'attendance'].map((key, i) => item({ key, order: i }));
     const nav = resolveNavigation(boot({ navigation: { tabs, drawer: [] } }));
     expect(nav.tabs).toHaveLength(MAX_TABS);
     expect(keys(nav.tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
@@ -51,20 +66,20 @@ describe('server navigation', () => {
   });
 
   it('Home is always a tab; Sync and Profile are always reachable (offline work never hidden)', () => {
-    const nav = resolveNavigation(boot({ navigation: { tabs: [{ key: 'customers', order: 1 }], drawer: [] } }));
+    const nav = resolveNavigation(boot({ navigation: { tabs: [item({ key: 'customers', order: 1 })], drawer: [] } }));
     expect(keys(nav.tabs)).toEqual(['home', 'customers']);
     expect(keys(nav.drawer)).toEqual(['sync', 'profile']);
   });
 
   it('nested drawer items are flattened, parents first, without duplicates', () => {
-    const drawer: NavItem[] = [{ key: 'profile', order: 1, children: [{ key: 'attendance', order: 1 }, { key: 'profile', order: 2 }] }];
+    const drawer: NavItem[] = [item({ key: 'profile', order: 1, children: [item({ key: 'attendance', order: 1 }), item({ key: 'profile', order: 2 })] })];
     expect(keys(resolveNavigation(boot({ navigation: { tabs: demoNavigation.tabs, drawer } })).drawer)).toEqual(['profile', 'attendance']);
   });
 
   it('item permissionKeys / moduleKey from the server are honoured too', () => {
-    const tabs: NavItem[] = [{ key: 'home', order: 1 }, { key: 'sync', order: 2, permissionKeys: ['portal.mobile.access'] }];
+    const tabs: NavItem[] = [item({ key: 'home', order: 1 }), item({ key: 'sync', order: 2, permissionKeys: ['portal.manager.access'] })];
     expect(keys(resolveNavigation(boot({ navigation: { tabs, drawer: [] } })).tabs)).toEqual(['home']);
-    const tabs2: NavItem[] = [{ key: 'home', order: 1 }, { key: 'sync', order: 2, moduleKey: 'reports' }];
+    const tabs2: NavItem[] = [item({ key: 'home', order: 1 }), item({ key: 'sync', order: 2, moduleKey: 'reports' })];
     expect(keys(resolveNavigation(boot({ navigation: { tabs: tabs2, drawer: [] } })).tabs)).toEqual(['home']);
   });
 });
@@ -87,11 +102,12 @@ describe('fallback (no server navigation)', () => {
 });
 
 describe('Home quick actions and sections follow permissions', () => {
-  it('no customer.record.create → no "Add customer" quick action', () => {
-    const a = { permissions: FIELD.filter((k) => k !== 'customer.record.create'), authzVersion: 1 };
+  it('no customer.field.create / customer.record.create → no "Add customer" quick action', () => {
+    expect(visibleQuickActions(ALL_MODULES, { permissions: FIELD, authzVersion: 1 })).toEqual(['attendance', 'new-customer', 'sync', 'language']);
+    const a = { permissions: FIELD.filter((k) => k !== 'customer.field.create'), authzVersion: 1 };
     expect(visibleQuickActions(ALL_MODULES, a)).toEqual(['attendance', 'sync', 'language']);
   });
-  it('no beat permission → no visit hero / planned / done tiles', () => {
+  it('no visit permission → no visit hero / planned / done tiles', () => {
     const s = visibleHomeSections(ALL_MODULES, { permissions: ['att.record.mark'], authzVersion: 1 });
     expect([...s].sort()).toEqual(['attendance-card', 'stat-to-sync']);
   });

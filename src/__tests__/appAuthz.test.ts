@@ -78,10 +78,10 @@ describe('bootstrap authorization (stored offline)', () => {
     await signIn();
     const boot = useApp.getState().bootstrap!;
     expect(boot).toMatchObject({ channels: ['MOBILE'], dataScope: 'OWN', authzVersion: 1, roles: [{ key: 'FIELD_EMPLOYEE' }] });
-    expect(boot.permissions).toContain('customer.record.create');
+    expect(boot.permissions).toContain('customer.field.create');
     expect(attendanceOfflineAllowed(boot)).toBe(true);
     const stored = JSON.parse((await AsyncStorage.getItem(KEYS.bootstrap))!);
-    expect(stored.navigation.tabs.map((t: { key: string }) => t.key)).toEqual(['home', 'beat', 'customers', 'sync']);
+    expect(stored.navigation.tabs.map((t: { key: string }) => t.key)).toEqual(['home', 'today', 'outlets', 'sync']);
     expect(await AsyncStorage.getItem(KEYS.authzVersion)).toBe('1');
     expect(resolveNavigation(stored).source).toBe('server');
   });
@@ -92,15 +92,15 @@ describe('authzVersion change on heartbeat', () => {
     await signIn();
     await actions.acceptLocationDisclosure();
     expect(can(useApp.getState().bootstrap, 'customers.create')).toBe(true);
-    await actions.setMockPermissionRevoked('customer.record.create', true); // mock Org Admin edits the role
+    await actions.setMockPermissionRevoked('customer.field.create', true); // mock Org Admin edits the role
     const boot = useApp.getState().bootstrap!;
     expect(boot.authzVersion).toBe(2);
-    expect(boot.permissions).not.toContain('customer.record.create');
+    expect(boot.permissions).not.toContain('customer.field.create');
     expect(can(boot, 'customers.create')).toBe(false);
     expect(await AsyncStorage.getItem(KEYS.authzVersion)).toBe('2');
     await expect(actions.createCustomer(customer)).rejects.toMatchObject({ code: 'FORBIDDEN', details: { capability: 'customers.create' } });
     // Given back → visible again, no new sign-in.
-    await actions.setMockPermissionRevoked('customer.record.create', false);
+    await actions.setMockPermissionRevoked('customer.field.create', false);
     expect(can(useApp.getState().bootstrap, 'customers.create')).toBe(true);
     expect(useApp.getState().session).toBe('signedIn');
   });

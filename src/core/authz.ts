@@ -4,7 +4,7 @@
  * The permission SET, channels, data scope, effective policy and navigation always come from the server (bootstrap,
  * stored offline). This file only knows which app capability needs which catalogue permission — app structure, like
  * SCREEN_MODULE in modules.ts — so buttons and screens stay honest. The server stays authoritative (403 FORBIDDEN /
- * push BLOCKED_BY_POLICY FORBIDDEN).
+ * push BLOCKED_BY_POLICY with error FORBIDDEN { permission } / { reason: 'LOCATION_DISCLOSURE' }).
  */
 import type { Channel, EffectivePolicy } from './api/contracts';
 import type { OutboxOperation } from './sync/types';
@@ -37,14 +37,23 @@ export function hasAnyPermission(a: AuthzLike, keys: readonly string[] | null | 
 
 /**
  * App capability → catalogue permission keys (any of). Keys are the permission catalogue's (`module.entity.action`,
- * beatplan_front/src/data/permissions.ts adopted by the backend, PHASE4_CONTRACT §1).
+ * PHASE4_CONTRACT §1). The any-of sets are PHASE4_CONTRACT §11 (binding): the server uses exactly these for sync pull /
+ * push and the navigation seed. The Field Employee role is Mobile-only, so it holds only MOBILE keys
+ * (`visit.record.create`, `customer.field.create`, `att.record.mark` …) and never the BOTH view keys — every view
+ * capability therefore also accepts the matching field key.
  */
 export const CAPABILITIES = {
-  'customers.view': ['customer.record.view'],
-  'customers.create': ['customer.record.create'],
-  'beat.view': ['bpl.plan.view', 'visit.record.view'],
+  /** Today / visit list and visit detail. */
+  'visits.view': ['visit.record.create', 'visit.record.view'],
+  /** Outlets (customers) list. */
+  'customers.view': ['customer.record.view', 'customer.field.create', 'visit.record.create'],
+  /** Add outlet from the field. */
+  'customers.create': ['customer.field.create', 'customer.record.create'],
+  /** Beat plan view (plan calendar; the day's visits are `visits.view`). */
+  'beat.view': ['bpl.plan.view', 'visit.record.create'],
+  /** Check in / outcome / complete a visit. */
   'visit.execute': ['visit.record.create'],
-  'attendance.view': ['att.record.view', 'att.record.mark'],
+  'attendance.view': ['att.record.mark', 'att.record.view'],
   'attendance.mark': ['att.record.mark'],
 } as const satisfies Record<string, readonly string[]>;
 export type Capability = keyof typeof CAPABILITIES;
@@ -55,8 +64,8 @@ export function can(a: AuthzLike, cap: Capability): boolean {
 
 /** Screens (route names) that need a capability to be opened. Home, Sync, Profile, Language … need none. */
 export const SCREEN_CAPABILITY: Record<string, Capability> = {
-  beat: 'beat.view',
-  visit: 'beat.view',
+  beat: 'visits.view', // the Beat tab is "Today" (the day's visits): server tab `today`
+  visit: 'visits.view',
   customers: 'customers.view',
   'customer-new': 'customers.create',
   attendance: 'attendance.view',
@@ -67,11 +76,41 @@ export function isScreenAllowed(a: AuthzLike, screen: string): boolean {
   return cap ? can(a, cap) : true;
 }
 
-/** Sync entity → permission the server checks for a push of that entity (mirrors the mock server). */
-export function capabilityForOp(op: Pick<OutboxOperation, 'entity'>): Capability {
-  if (op.entity === 'customer') return 'customers.create'; // the phone only creates customers so far
-  if (op.entity === 'attendance') return 'attendance.mark';
-  return 'visit.execute';
+type SyncEntity = 'customer' | 'visit' | 'attendance';
+type SyncOpKind = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
+
+/** Push permissions per entity + op (any of) — the server's SYNC_PUSH_PERMISSIONS (PHASE4_CONTRACT §11). */
+export const SYNC_PUSH_PERMISSIONS: Record<SyncEntity, Record<SyncOpKind, readonly string[]>> = {
+  customer: {
+    CREATE: ['customer.field.create', 'customer.record.create'],
+    UPDATE: ['customer.record.edit', 'customer.field.create'],
+    DELETE: ['customer.record.edit', 'customer.field.create'],
+    ACTION: ['customer.record.edit', 'customer.field.create'],
+  },
+  visit: {
+    CREATE: ['visit.record.create', 'visit.unplanned.create'],
+    UPDATE: ['visit.record.create'],
+    DELETE: ['visit.record.create'],
+    ACTION: ['visit.record.create'],
+  },
+  attendance: {
+    CREATE: ['att.record.mark'],
+    UPDATE: ['att.record.mark'],
+    DELETE: ['att.record.mark'],
+    ACTION: ['att.record.mark'],
+  },
+};
+
+/** Pull datasets that need a permission (any of); masters and terminology need only portal.mobile.access. */
+export const SYNC_PULL_PERMISSIONS: Partial<Record<string, readonly string[]>> = {
+  customers: CAPABILITIES['customers.view'],
+  visits: CAPABILITIES['visits.view'],
+  attendance: CAPABILITIES['attendance.view'],
+};
+
+/** Permissions (any of) the server checks for a push of this op. */
+export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): readonly string[] {
+  return SYNC_PUSH_PERMISSIONS[op.entity as SyncEntity]?.[op.op as SyncOpKind] ?? [];
 }
 
 /**
@@ -140,11 +179,14 @@ export function forbiddenInfo(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
 }
 
 /**
- * Ops refused with FORBIDDEN that may be sent again (same operationId; the server is idempotent) because the
+ * Ops refused for authorization (push BLOCKED_BY_POLICY / FORBIDDEN { permission } or { reason: LOCATION_DISCLOSURE },
+ * not recorded by the server) that may be sent again (same operationId; the server is idempotent) because the
  * bootstrap now allows them: the disclosure was accepted, or the missing permission was granted.
  * A FORBIDDEN without a known permission is left for the user's manual Retry.
  */
-export function releasableForbiddenOps<T extends Pick<OutboxOperation, 'operationId' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>>(
+export function releasableForbiddenOps<
+  T extends Pick<OutboxOperation, 'operationId' | 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
+>(
   ops: readonly T[],
   a: AuthzLike,
 ): T[] {
@@ -153,7 +195,8 @@ export function releasableForbiddenOps<T extends Pick<OutboxOperation, 'operatio
     const info = forbiddenInfo(op);
     if (!info) return false;
     if (info.reason === LOCATION_DISCLOSURE_REASON) return !needsLocationDisclosure(a);
-    if (info.permission) return permissionsKnown(a) && hasAnyPermission(a, [info.permission]);
+    // details.permission is the first key of the server's any-of set: holding ANY key of that set is enough.
+    if (info.permission) return permissionsKnown(a) && hasAnyPermission(a, [info.permission, ...pushPermissionsFor(op)]);
     return false;
   });
 }

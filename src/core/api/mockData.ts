@@ -10,30 +10,89 @@ export const DEMO_OTP = '123456';
 export const DEMO_PASSWORD = 'Demo@1234';
 
 /**
- * Role permission seeds (PHASE4_CONTRACT §1/§3, catalogue keys). Field employee = mobile-only role template;
- * manager = web + mobile; organization admin = web only (CHANNEL_NOT_ALLOWED on the phone).
+ * Role permission seeds — exactly the backend system roles (beatplan_back prisma/seed-rbac.ts templates FIELD_EMPLOYEE,
+ * MANAGER, ORG_ADMIN; PHASE4_CONTRACT §11). Field Employee = Mobile only (MOBILE keys only); Manager = TEAM + FIELD +
+ * report view (Web + Mobile); Organization Admin = Web only (CHANNEL_NOT_ALLOWED on the phone).
  */
 export const FIELD_EMPLOYEE_PERMISSIONS = [
   'portal.mobile.access',
-  'customer.record.view', 'customer.record.create',
-  'bpl.plan.view',
-  'att.record.view', 'att.record.mark',
-  'visit.record.view', 'visit.record.create', 'visit.unplanned.create',
-  'notify.center.view',
+  'att.record.mark',
+  'visit.record.create',
+  'visit.unplanned.create',
+  'customer.field.create',
+  'task.record.execute',
+  'exp.claim.submit',
 ];
-export const MANAGER_PERMISSIONS = [...FIELD_EMPLOYEE_PERMISSIONS, 'portal.manager.access', 'dashboard.team.view', 'bpl.plan.approve', 'approval.inbox.view'];
-export const ORG_ADMIN_PERMISSIONS = ['portal.org.access', 'org.profile.view', 'org.profile.manage', 'employee.record.view', 'role.record.view', 'role.record.manage'];
+const TEAM_PERMISSIONS = [
+  'portal.manager.access',
+  'dashboard.team.view',
+  'employee.record.view',
+  'customer.record.view',
+  'bpl.plan.view',
+  'bpl.plan.approve',
+  'bpl.plan.reassign',
+  'gps.live.view',
+  'gps.timeline.view',
+  'gps.alert.view',
+  'att.record.view',
+  'att.correction.approve',
+  'leave.request.approve',
+  'visit.record.view',
+  'visit.joint.create',
+  'task.record.view',
+  'task.record.create',
+  'task.record.close',
+  'exp.claim.view',
+  'exp.claim.approve',
+  'approval.inbox.view',
+  'approval.request.act',
+  'notify.center.view',
+  'hierarchy.node.view',
+  'territory.node.view',
+];
+export const MANAGER_PERMISSIONS = [...TEAM_PERMISSIONS, ...FIELD_EMPLOYEE_PERMISSIONS, 'report.standard.view'];
+export const ORG_ADMIN_PERMISSIONS = [
+  'portal.org.access',
+  'org.profile.view',
+  'org.profile.manage',
+  'org.policy.manage',
+  'org.calendar.manage',
+  'org.terminology.manage',
+  'config.version.view',
+  'config.version.rollback',
+  'employee.record.view',
+  'employee.record.create',
+  'employee.record.edit',
+  'employee.record.deactivate',
+  'employee.record.import',
+  'role.record.view',
+  'role.record.manage',
+  'device.record.view',
+  'device.record.revoke',
+  'device.record.wipe',
+  'hierarchy.node.view',
+  'hierarchy.node.manage',
+  'hierarchy.level.manage',
+  'hierarchy.assignment.manage',
+  'hierarchy.restructure.execute',
+  'territory.node.manage',
+  'customer.record.verify',
+  'customer.record.export',
+  'report.standard.view',
+  'report.export.run',
+  'audit.log.view',
+];
 
-/** Seed users — same as the backend DEMO seed (PHASE2_CONTRACT §3, PHASE4_CONTRACT §3). */
+/** Seed users — same as the backend DEMO seed (prisma/seed-demo.ts: field, manager, admin; reporting field → manager → admin). */
 export type DemoUser = {
-  id: string; name: string; mobile: string; email: string; employeeCode: string;
+  id: string; name: string; mobile: string; email: string | null; employeeCode: string;
   channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string }[];
   permissions: string[]; dataScope: DataScope;
 };
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: 'rahul.patil@demo.local', employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
-  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: 'sneha.kulkarni@demo.local', employeeCode: 'EMP-0002', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
-  { id: 'u-3', name: 'Demo Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0003', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
+  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
 
 /**
@@ -42,14 +101,15 @@ export const demoUsers: DemoUser[] = [
  */
 export const demoNavigation: Navigation = {
   tabs: [
-    { key: 'home', route: '/(app)/(tabs)', icon: 'home', order: 1, labels: { en: 'Home', hi: 'होम', mr: 'होम' } },
-    { key: 'beat', route: '/(app)/(tabs)/beat', icon: 'route', order: 2, permissionKeys: ['bpl.plan.view', 'visit.record.view'], moduleKey: 'visits', labels: { en: 'Today', hi: 'आज', mr: 'आज' } },
-    { key: 'customers', route: '/(app)/(tabs)/customers', icon: 'customers', order: 3, permissionKeys: ['customer.record.view'], moduleKey: 'customers', labels: { en: 'Customers', hi: 'ग्राहक', mr: 'ग्राहक' } },
-    { key: 'sync', route: '/(app)/(tabs)/sync', icon: 'sync', order: 4, labels: { en: 'Sync', hi: 'सिंक', mr: 'सिंक' } },
+    { key: 'home', route: 'home', icon: 'home', order: 10, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Home', hi: 'होम', mr: 'मुख्यपृष्ठ' } },
+    { key: 'today', route: 'today', icon: 'today', order: 20, permissionKeys: ['visit.record.create', 'visit.record.view'], moduleKey: 'visits', children: [], labels: { en: 'Today', hi: 'आज', mr: 'आज' } },
+    { key: 'outlets', route: 'outlets', icon: 'storefront', order: 30, permissionKeys: ['customer.record.view', 'customer.field.create', 'visit.record.create'], moduleKey: 'customers', children: [], labels: { en: 'Outlets', hi: 'आउटलेट', mr: 'आउटलेट' } },
+    { key: 'sync', route: 'sync', icon: 'sync', order: 40, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Sync', hi: 'सिंक', mr: 'सिंक' } },
   ],
   drawer: [
-    { key: 'profile', route: '/(app)/(tabs)/profile', icon: 'person', order: 1, labels: { en: 'Profile', hi: 'प्रोफ़ाइल', mr: 'प्रोफाइल' } },
-    { key: 'attendance', route: '/(app)/attendance', icon: 'attendance', order: 2, permissionKeys: ['att.record.view', 'att.record.mark'], moduleKey: 'attendance', labels: { en: 'Attendance', hi: 'हाज़िरी', mr: 'हजेरी' } },
+    { key: 'profile', route: 'profile', icon: 'person', order: 10, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Profile', hi: 'प्रोफ़ाइल', mr: 'प्रोफाइल' } },
+    { key: 'attendance', route: 'attendance', icon: 'calendar', order: 20, permissionKeys: ['att.record.mark', 'att.record.view'], moduleKey: 'attendance', children: [], labels: { en: 'Attendance', hi: 'उपस्थिति', mr: 'उपस्थिती' } },
+    { key: 'language', route: 'language', icon: 'language', order: 30, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Language', hi: 'भाषा', mr: 'भाषा' } },
   ],
 };
 
@@ -58,7 +118,9 @@ export const demoEffectivePolicy: EffectivePolicy = {
   gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
   attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
   visit: { radiusM: 200, allowUnplanned: true },
+  beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
+  customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true },
   notification: { dailyDigestEmail: false },
 };
 
@@ -94,7 +156,7 @@ export const demoBootstrap: Bootstrap = {
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   channels: ['MOBILE'],
   dataScope: 'OWN',
-  roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }],
+  roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }],
   authzVersion: 1,
   policy: demoEffectivePolicy,
   mustAcceptLocationDisclosure: false,

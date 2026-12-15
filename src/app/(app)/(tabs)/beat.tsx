@@ -20,7 +20,7 @@ export default function BeatRoute() {
   const { t } = useTranslation();
   return (
     <ModuleGate module="visits">
-      <PermissionGate capability="beat.view" title={t('tabs.beat')}>
+      <PermissionGate capability="visits.view" title={t('tabs.beat')}>
         <Beat />
       </PermissionGate>
     </ModuleGate>

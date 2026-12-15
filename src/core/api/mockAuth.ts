@@ -125,7 +125,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
   };
   const findUser = (identifier: string) => {
     const id = identifier.trim().toLowerCase();
-    return demoUsers.find((u) => u.mobile === id || u.email.toLowerCase() === id || u.employeeCode.toLowerCase() === id) ?? null;
+    return demoUsers.find((u) => u.mobile === id || u.email?.toLowerCase() === id || u.employeeCode.toLowerCase() === id) ?? null;
   };
   const issueTokens = (userId: string): Tokens => ({
     accessToken: `mock-access-${userId}-${deps.now()}`,
@@ -341,7 +341,10 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const serverTime = new Date(deps.now()).toISOString();
       if (sc === 'DEVICE_REVOKED_WIPE' || sc === 'DEVICE_REVOKED_KEEP') {
         await consumeScenario();
-        return { status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion, serverTime };
+        return {
+          status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion,
+          tenantConfigVersion: await mockTenantConfigVersion(deps.kv), authzVersion: await mockAuthzVersion(deps.kv), serverTime,
+        };
       }
       await guardSession();
       return {
@@ -361,9 +364,10 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       // Idempotent: accepting again keeps the first timestamp.
       const prev = s.disclosures[u.id];
       const acceptedAt = prev?.acceptedAt ?? new Date(deps.now()).toISOString();
-      s.disclosures[u.id] = { acceptedAt, textVersion: prev?.textVersion ?? input.textVersion };
+      const textVersion = prev?.textVersion ?? input.textVersion;
+      s.disclosures[u.id] = { acceptedAt, textVersion };
       await save(s);
-      return { acceptedAt };
+      return { acceptedAt, textVersion };
     },
     async confirmProfile(input) {
       deps.online();

@@ -29,7 +29,7 @@ export type AppScreen = {
 
 export const APP_SCREENS: Record<string, AppScreen> = {
   home: { key: 'home', tab: 'index', href: '/(app)/(tabs)', icon: 'home', labelKey: 'tabs.home', testID: 'tab-home' },
-  beat: { key: 'beat', tab: 'beat', href: '/(app)/(tabs)/beat', icon: 'route', labelKey: 'tabs.beat', testID: 'tab-beat', module: 'visits', capability: 'beat.view' },
+  beat: { key: 'beat', tab: 'beat', href: '/(app)/(tabs)/beat', icon: 'route', labelKey: 'tabs.beat', testID: 'tab-beat', module: 'visits', capability: 'visits.view' },
   customers: { key: 'customers', tab: 'customers', href: '/(app)/(tabs)/customers', icon: 'customers', labelKey: 'tabs.customers', testID: 'tab-customers', module: 'customers', capability: 'customers.view' },
   sync: { key: 'sync', tab: 'sync', href: '/(app)/(tabs)/sync', icon: 'sync', labelKey: 'tabs.sync', testID: 'tab-sync' },
   profile: { key: 'profile', tab: 'profile', href: '/(app)/(tabs)/profile', icon: 'person', labelKey: 'profile.title', testID: 'tab-profile' },
@@ -65,8 +65,15 @@ function screenKeyOfRoute(route: string | null | undefined): string | null {
   return last;
 }
 
+/**
+ * Server navigation keys / routes (beatplan_back navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER) → app screen.
+ * "Today" is the visit list of the day (Beat tab), "Outlets" the customer list (tenant terminology names them).
+ */
+const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers' };
+const registryKey = (k: string | null | undefined): AppScreen | null => (k ? (APP_SCREENS[SCREEN_ALIASES[k] ?? k] ?? null) : null);
+
 function screenOf(item: NavItem): AppScreen | null {
-  return APP_SCREENS[item.key] ?? APP_SCREENS[screenKeyOfRoute(item.route) ?? ''] ?? null;
+  return registryKey(item.key) ?? registryKey(screenKeyOfRoute(item.route));
 }
 
 /** Server item → entry, or null when the app has no such screen or the item is not allowed any more. */
@@ -145,10 +152,10 @@ export const QUICK_ACTIONS: Gated<'attendance' | 'new-customer' | 'sync' | 'lang
 
 /** Home "Today's overview" stat tiles and cards. */
 export const HOME_SECTIONS: Gated<'hero' | 'attendance-card' | 'stat-planned' | 'stat-done' | 'stat-to-sync'>[] = [
-  { key: 'hero', module: 'visits', capability: 'beat.view' },
+  { key: 'hero', module: 'visits', capability: 'visits.view' },
   { key: 'attendance-card', module: 'attendance', capability: 'attendance.view' },
-  { key: 'stat-planned', module: 'visits', capability: 'beat.view' },
-  { key: 'stat-done', module: 'visits', capability: 'beat.view' },
+  { key: 'stat-planned', module: 'visits', capability: 'visits.view' },
+  { key: 'stat-done', module: 'visits', capability: 'visits.view' },
   { key: 'stat-to-sync' },
 ];
 

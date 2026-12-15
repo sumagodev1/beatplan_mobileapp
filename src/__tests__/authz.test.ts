@@ -4,8 +4,9 @@
  */
 import {
   attendanceOfflineAllowed, can, CAPABILITIES, forbiddenInfo, hasAnyPermission, isScreenAllowed, mobileChannelAllowed,
-  needsLocationDisclosure, permissionsKnown, releasableForbiddenOps,
+  needsLocationDisclosure, permissionsKnown, pushPermissionsFor, releasableForbiddenOps,
 } from '../core/authz';
+import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS } from '../core/api/mockData';
 import { SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import { issueTotal, type LocalApplier, type OutboxOperation, type PushResult, type SyncTransport } from '../core/sync/types';
@@ -13,7 +14,8 @@ import { forbiddenText, groupOperations } from '../ui/syncGroups';
 import { describeError } from '../core/api/errorText';
 import { ApiError } from '../core/api/types';
 
-const FIELD = ['customer.record.view', 'customer.record.create', 'bpl.plan.view', 'att.record.view', 'att.record.mark', 'visit.record.view', 'visit.record.create'];
+/** The backend Field Employee role (Mobile only, PHASE4_CONTRACT §11): MOBILE keys only, no BOTH view keys. */
+const FIELD = FIELD_EMPLOYEE_PERMISSIONS;
 const authz = (permissions: string[] | undefined, extra: Record<string, unknown> = {}) => ({ permissions, authzVersion: 3, ...extra });
 
 describe('permission gating helpers', () => {
@@ -29,21 +31,46 @@ describe('permission gating helpers', () => {
     expect(hasAnyPermission({ permissions: ['legacy.key'] }, ['customer.record.create'])).toBe(true);
     expect(hasAnyPermission(undefined, ['x'])).toBe(true);
   });
-  it('no "Add customer" without customer.record.create', () => {
-    expect(can(authz(FIELD), 'customers.create')).toBe(true);
-    expect(can(authz(FIELD.filter((k) => k !== 'customer.record.create')), 'customers.create')).toBe(false);
-    expect(can(authz(['customer.record.view']), 'customers.view')).toBe(true);
+  it('the Mobile-only Field Employee (MOBILE keys only) can use every field screen and action', () => {
+    for (const cap of ['visits.view', 'customers.view', 'customers.create', 'beat.view', 'visit.execute', 'attendance.view', 'attendance.mark'] as const) {
+      expect([cap, can(authz(FIELD), cap)]).toEqual([cap, true]);
+    }
+    for (const s of ['beat', 'visit', 'customers', 'customer-new', 'attendance']) expect(isScreenAllowed(authz(FIELD), s)).toBe(true);
   });
-  it('beat opens with either plan or visit view; attendance view with view or mark', () => {
-    expect(can(authz(['visit.record.view']), 'beat.view')).toBe(true);
-    expect(can(authz(['bpl.plan.view']), 'beat.view')).toBe(true);
+  it('the Manager (Web + Mobile) can too', () => {
+    for (const cap of Object.keys(CAPABILITIES) as (keyof typeof CAPABILITIES)[]) expect(can(authz(MANAGER_PERMISSIONS), cap)).toBe(true);
+  });
+  it('§11 any-of sets', () => {
+    // Today / visits → visit.record.create | visit.record.view
+    expect(can(authz(['visit.record.view']), 'visits.view')).toBe(true);
+    expect(can(authz(['visit.record.create']), 'visits.view')).toBe(true);
+    expect(can(authz(['bpl.plan.view']), 'visits.view')).toBe(false);
+    // Outlets list → customer.record.view | customer.field.create | visit.record.create
+    for (const k of ['customer.record.view', 'customer.field.create', 'visit.record.create']) expect(can(authz([k]), 'customers.view')).toBe(true);
+    expect(can(authz(['customer.record.create']), 'customers.view')).toBe(false);
+    // Add outlet → customer.field.create | customer.record.create
+    expect(can(authz(['customer.field.create']), 'customers.create')).toBe(true);
+    expect(can(authz(['customer.record.create']), 'customers.create')).toBe(true);
+    expect(can(authz(FIELD.filter((k) => k !== 'customer.field.create')), 'customers.create')).toBe(false);
+    // Attendance → att.record.mark | att.record.view; marking needs mark
     expect(can(authz(['att.record.mark']), 'attendance.view')).toBe(true);
+    expect(can(authz(['att.record.view']), 'attendance.view')).toBe(true);
     expect(can(authz(['att.record.view']), 'attendance.mark')).toBe(false);
+    // Beat plan view → bpl.plan.view | visit.record.create
+    expect(can(authz(['bpl.plan.view']), 'beat.view')).toBe(true);
+    expect(can(authz(['visit.record.create']), 'beat.view')).toBe(true);
+    expect(can(authz(['visit.record.view']), 'beat.view')).toBe(false);
   });
   it('screens map to capabilities; Home / Sync / Profile need none', () => {
     expect(isScreenAllowed(authz([]), 'customers')).toBe(false);
     expect(isScreenAllowed(authz([]), 'customer-new')).toBe(false);
+    expect(isScreenAllowed(authz(['portal.mobile.access']), 'beat')).toBe(false);
     for (const s of ['index', 'sync', 'profile', 'language']) expect(isScreenAllowed(authz([]), s)).toBe(true);
+  });
+  it('push permissions per entity + op mirror the server any-of sets', () => {
+    expect(pushPermissionsFor({ entity: 'customer', op: 'CREATE' })).toEqual(['customer.field.create', 'customer.record.create']);
+    expect(pushPermissionsFor({ entity: 'visit', op: 'CREATE' })).toEqual(['visit.record.create', 'visit.unplanned.create']);
+    expect(pushPermissionsFor({ entity: 'attendance', op: 'ACTION' })).toEqual(['att.record.mark']);
   });
   it('every capability uses catalogue keys (module.entity.action)', () => {
     for (const keys of Object.values(CAPABILITIES)) for (const k of keys) expect(k).toMatch(/^[a-z]+\.[a-z]+\.[a-z]+$/);
@@ -92,12 +119,13 @@ function authzServer() {
   const granted = new Set(FIELD);
   let disclosureAccepted = true;
   const recorded: string[] = [];
-  const need: Record<string, string> = { customer: 'customer.record.create', visit: 'visit.record.create', attendance: 'att.record.mark' };
   const transport: SyncTransport = {
     async push(ops) {
       return ops.map((op): PushResult => {
-        if (!granted.has(need[op.entity]!)) {
-          return { operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Missing permission', details: { permission: need[op.entity]! } } };
+        // beatplan_back SyncPushService.deniedBy: any-of set per entity + op, details.permission = its first key.
+        const anyOf = pushPermissionsFor(op);
+        if (!anyOf.some((k) => granted.has(k))) {
+          return { operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'You do not have access to this function', details: { permission: anyOf[0]! } } };
         }
         if (!disclosureAccepted) {
           return { operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Disclosure', details: { reason: 'LOCATION_DISCLOSURE' } } };
@@ -107,7 +135,9 @@ function authzServer() {
       });
     },
     async pull() {
-      if (!granted.has('customer.record.view')) throw new TransportError('FORBIDDEN', 'Missing permission', false);
+      if (!['customer.record.view', 'customer.field.create', 'visit.record.create'].some((k) => granted.has(k))) {
+        throw new TransportError('FORBIDDEN', 'You do not have access to this function', false);
+      }
       return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
     },
   };
@@ -123,30 +153,31 @@ function setup() {
 }
 
 describe('sync op refused with FORBIDDEN', () => {
-  it('stays visible under Issues with its permission (not "On hold") and is never dropped', async () => {
+  it('BLOCKED_BY_POLICY { permission } stays visible under Issues with its permission (not "On hold"), never dropped', async () => {
     const { engine, server, store } = setup();
-    server.granted.delete('customer.record.create');
+    server.granted.delete('customer.field.create');
     const op = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'CREATE', payload: { name: 'A' }, baseVersion: null });
     await engine.syncNow();
     const stored = (await store.get(op.operationId))!;
-    expect(stored).toMatchObject({ status: 'BLOCKED_BY_POLICY', lastErrorCode: 'FORBIDDEN', lastErrorDetails: { permission: 'customer.record.create' } });
+    expect(stored).toMatchObject({ status: 'BLOCKED_BY_POLICY', lastErrorCode: 'FORBIDDEN', lastErrorDetails: { permission: 'customer.field.create' } });
     const groups = groupOperations([stored]);
     expect(groups.failed).toHaveLength(1);
     expect(groups.hold).toHaveLength(0);
     expect(issueTotal(await engine.counts())).toBe(1);
-    expect(forbiddenText(stored)).toEqual({ key: 'sync.forbiddenPermission', code: 'FORBIDDEN · customer.record.create', disclosure: false });
+    expect(forbiddenText(stored)).toEqual({ key: 'sync.forbiddenPermission', code: 'FORBIDDEN · customer.field.create', disclosure: false });
     expect(server.recorded).toHaveLength(0);
   });
 
   it('is released (same operationId) once the refreshed bootstrap grants the permission again', async () => {
     const { engine, server, store } = setup();
-    server.granted.delete('customer.record.create');
+    server.granted.delete('customer.field.create');
     const op = await engine.enqueue({ entity: 'customer', entityId: 'c2', op: 'CREATE', payload: { name: 'B' }, baseVersion: null });
     await engine.syncNow();
-    const without = authz(FIELD.filter((k) => k !== 'customer.record.create'));
+    const without = authz(FIELD.filter((k) => k !== 'customer.field.create'));
     expect(releasableForbiddenOps(await engine.listOperations(), without)).toHaveLength(0);
+    // The Org Admin gives the web key of the same any-of set (customer.record.create): that is enough too.
     server.granted.add('customer.record.create');
-    const release = releasableForbiddenOps(await engine.listOperations(), authz(FIELD));
+    const release = releasableForbiddenOps(await engine.listOperations(), authz([...without.permissions!, 'customer.record.create']));
     expect(release.map((o) => o.operationId)).toEqual([op.operationId]);
     for (const o of release) await engine.retry(o.operationId);
     await engine.syncNow();
@@ -167,20 +198,51 @@ describe('sync op refused with FORBIDDEN', () => {
   });
 
   it('a FORBIDDEN without a known permission waits for the manual Retry; other errors are not touched', () => {
-    const base = { operationId: 'x', status: 'BLOCKED_BY_POLICY' as const, lastErrorCode: 'FORBIDDEN', lastErrorDetails: null };
+    const base = { operationId: 'x', entity: 'customer' as const, op: 'CREATE' as const, status: 'BLOCKED_BY_POLICY' as const, lastErrorCode: 'FORBIDDEN', lastErrorDetails: null };
     expect(releasableForbiddenOps([base], authz(FIELD))).toHaveLength(0);
     expect(forbiddenText(base)).toMatchObject({ key: 'errors.FORBIDDEN', code: 'FORBIDDEN' });
-    const other: Pick<OutboxOperation, 'operationId' | 'status' | 'lastErrorCode' | 'lastErrorDetails'> = { operationId: 'y', status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { permission: 'customer.record.create' } };
+    const other: Pick<OutboxOperation, 'operationId' | 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'> = { operationId: 'y', entity: 'customer', op: 'CREATE', status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { permission: 'customer.record.create' } };
     expect(releasableForbiddenOps([other], authz(FIELD))).toHaveLength(0);
     expect(forbiddenText(other)).toBeNull();
   });
 
   it('pull 403 FORBIDDEN skips that dataset only (no sync error, no session end)', async () => {
     const server = authzServer();
-    server.granted.delete('customer.record.view');
+    for (const k of ['customer.record.view', 'customer.field.create', 'visit.record.create']) server.granted.delete(k);
     const engine = new SyncEngine({ store: new MemoryOutboxStore(), applier, cursors: new MemoryCursorStore(), transport: server.transport, uuid: () => `op-${++n}`, datasets: ['customers'] });
     const r = await engine.syncNow();
     expect(r.error).toBeUndefined();
     expect(r.skippedDatasets).toEqual(['customers']);
+  });
+});
+
+describe('data scope change (PHASE4_CONTRACT §11)', () => {
+  it('pull answers resetRequired:true once → the dataset is reset and pulled again from the start', async () => {
+    const cursors = new MemoryCursorStore();
+    await cursors.set('customers', 'old-cursor');
+    const resets: string[] = [];
+    const seen: (string | null)[] = [];
+    let answered = false;
+    const transport: SyncTransport = {
+      push: async () => [],
+      async pull(_ds, cursor) {
+        seen.push(cursor);
+        if (!answered) {
+          answered = true;
+          return { changes: [], nextCursor: '', hasMore: false, resetRequired: true };
+        }
+        return { changes: [{ entity: 'customer', id: 'c9', version: 1, deleted: false, record: { id: 'c9' } }], nextCursor: 'new', hasMore: false, resetRequired: false };
+      },
+    };
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors, transport, uuid: () => `op-${++n}`, datasets: ['customers'],
+      applier: { ...applier, resetDataset: async (ds) => void resets.push(ds) },
+    });
+    const r = await engine.syncNow();
+    expect(r.error).toBeUndefined();
+    expect(resets).toEqual(['customers']);
+    expect(seen).toEqual(['old-cursor', null]);
+    expect(r.pulled).toBe(1);
+    expect(await cursors.get('customers')).toBe('new');
   });
 });

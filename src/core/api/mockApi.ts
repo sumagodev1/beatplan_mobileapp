@@ -3,7 +3,7 @@ import { ApiError } from './types';
 import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { CAPABILITIES, capabilityForOp, LOCATION_DISCLOSURE_REASON } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition } from '../workflow/workflow';
@@ -31,12 +31,8 @@ export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSup
 
 const STATE_KEY = 'mock-server-state-v1';
 
-/** Pull datasets → view permissions (any of); masters and terminology need none. */
-const PULL_PERMISSIONS: Partial<Record<string, readonly string[]>> = {
-  customers: CAPABILITIES['customers.view'],
-  visits: CAPABILITIES['beat.view'],
-  attendance: CAPABILITIES['attendance.view'],
-};
+/** Pull datasets → permissions (any of), as the server (PHASE4_CONTRACT §11); masters and terminology need none. */
+const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
 export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
 
 export function createMockApi(deps: {
@@ -225,7 +221,7 @@ export function createMockApi(deps: {
         }
         // PHASE4_CONTRACT §7: permission, then the location disclosure (field actions). Not recorded either: the phone
         // keeps the op and sends it again (same operationId) once allowed.
-        const needed = CAPABILITIES[capabilityForOp(op)];
+        const needed = pushPermissionsFor(op);
         if (!needed.some((k) => user.permissions.includes(k))) {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Missing permission', details: { permission: needed[0] } } });
           continue;
