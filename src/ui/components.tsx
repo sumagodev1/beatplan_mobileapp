@@ -249,9 +249,25 @@ export function Title({ children }: { children: ReactNode }) {
 }
 /** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
 export const BODY_LINE_HEIGHT = font.md * 1.5;
-export function Body({ children, muted, style, testID }: { children: ReactNode; muted?: boolean; style?: StyleProp<TextStyle>; testID?: string }) {
+export function Body({ children, muted, style, testID, accessibilityLabel }: {
+  children: ReactNode; muted?: boolean; style?: StyleProp<TextStyle>; testID?: string; accessibilityLabel?: string;
+}) {
   const t = useTheme();
-  return <Text testID={testID} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: BODY_LINE_HEIGHT }, style]}>{children}</Text>;
+  return <Text testID={testID} accessibilityLabel={accessibilityLabel} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: BODY_LINE_HEIGHT }, style]}>{children}</Text>;
+}
+
+/**
+ * Small muted section header (Profile cards). Upper case + letter spacing only for Latin-script languages:
+ * letter spacing on Devanagari (hi / mr) can split conjunct clusters on some Android versions.
+ */
+export function sectionLabelStyle(lang: string): TextStyle {
+  const latin = !lang || lang === 'en' || lang.startsWith('en-');
+  return { fontSize: font.xs, fontWeight: '800', ...(latin ? { letterSpacing: 0.6, textTransform: 'uppercase' } : null) };
+}
+export function SectionLabel({ text, testID }: { text: string; testID?: string }) {
+  const t = useTheme();
+  const { i18n } = useTranslation();
+  return <Text testID={testID} accessibilityRole="header" style={[{ color: t.textMuted }, sectionLabelStyle(i18n.language)]}>{text}</Text>;
 }
 
 /** Section heading with an optional trailing link ("See all →"). */

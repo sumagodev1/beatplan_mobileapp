@@ -10,6 +10,7 @@ import { demoBootstrap, demoHierarchy, demoHierarchyFor } from '../core/api/mock
 import type { Bootstrap, HierarchySummary } from '../core/api/contracts';
 import Profile from '../app/(app)/(tabs)/profile';
 import { PositionCard, levelText, positionPath } from '../ui/positionCard';
+import { sectionLabelStyle } from '../ui/components';
 import { SyncEngine } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 
@@ -69,7 +70,7 @@ describe('Profile position card', () => {
     expect(screen.getByTestId('position-card')).toBeTruthy();
     expect(screen.getByRole('header', { name: 'Position' })).toBeTruthy();
     expect(screen.getByText('Nashik Team 1')).toBeTruthy();
-    expect(screen.getByText('Reporting · Team')).toBeTruthy();
+    expect(screen.getByText('Team (reporting line)')).toBeTruthy();
     expect(screen.getByText('Path: India › West Zone › Maharashtra › Nashik Area › Nashik Team 1')).toBeTruthy();
     expect(screen.getByText('Nashik City')).toBeTruthy();
     expect(screen.getByText('Territory · Area')).toBeTruthy();
@@ -77,8 +78,8 @@ describe('Profile position card', () => {
   });
 
   it.each([
-    ['hi', 'रिपोर्टिंग · टीम', 'टेरिटरी · एरिया', 'पथ: '],
-    ['mr', 'रिपोर्टिंग · टीम', 'टेरिटरी · एरिया', 'मार्ग: '],
+    ['hi', 'टीम (रिपोर्टिंग लाइन)', 'क्षेत्र · एरिया', 'पथ: '],
+    ['mr', 'टीम (रिपोर्टिंग लाइन)', 'क्षेत्र · एरिया', 'मार्ग: '],
   ] as const)('translates labels and tenant level names (%s)', async (lng, reporting, territory, pathPrefix) => {
     await act(async () => {
       await i18n.changeLanguage(lng);
@@ -100,6 +101,7 @@ describe('Profile position card', () => {
     render(<PositionCard hierarchy={{ reporting: null, territory: null }} />);
     expect(screen.getByTestId('position-not-placed')).toBeTruthy();
     expect(screen.getByText('Not placed yet')).toBeTruthy();
+    expect(screen.getByText('You have not been placed in the reporting line yet. Your own work is not affected.')).toBeTruthy();
     expect(screen.queryByTestId('position-territory')).toBeNull();
   });
 
@@ -114,6 +116,59 @@ describe('Profile position card', () => {
     render(<Profile />);
     expect(screen.getByText('Nashik Area')).toBeTruthy();
     expect(screen.queryByText('Nashik Team 1')).toBeNull();
+  });
+
+  it('path: one screen-reader label with commas, the visual "›" separators are not read aloud', () => {
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} />);
+    const path = screen.getByTestId('position-reporting-path');
+    expect(path.props.accessibilityLabel).toBe('Path: India, West Zone, Maharashtra, Nashik Area, Nashik Team 1');
+    expect(path.props.accessibilityLabel).not.toContain('›');
+    expect(screen.getByLabelText('Path: India, West Zone, Maharashtra, Nashik Area, Nashik Team 1')).toBeTruthy();
+  });
+
+  it('shows "as of last sync" from the stored sync time, nothing when never synced', () => {
+    const at = new Date('2026-12-14T09:30:00Z').getTime();
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} asOf={at} />);
+    expect(screen.getByTestId('position-as-of').props.children).toMatch(/^As of last sync, /);
+    screen.unmount();
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} asOf={null} />);
+    expect(screen.queryByTestId('position-as-of')).toBeNull();
+  });
+
+  it.each([
+    ['hi', 'अंतिम सिंक के अनुसार, '],
+    ['mr', 'शेवटच्या सिंकनुसार, '],
+  ] as const)('"as of last sync" is translated (%s)', async (lng, prefix) => {
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} asOf={Date.now()} />);
+    expect(screen.getByTestId('position-as-of').props.children).toContain(prefix);
+  });
+
+  it('Profile passes the stored last-sync time to the card', () => {
+    useApp.setState({ lastSyncAt: Date.now() });
+    render(<Profile />);
+    expect(screen.getByTestId('position-as-of')).toBeTruthy();
+    screen.unmount();
+    useApp.setState({ lastSyncAt: null });
+    render(<Profile />);
+    expect(screen.queryByTestId('position-as-of')).toBeNull();
+  });
+
+  it('section header: upper case + letter spacing for English only (Devanagari conjuncts stay intact)', async () => {
+    expect(sectionLabelStyle('en')).toMatchObject({ letterSpacing: 0.6, textTransform: 'uppercase' });
+    for (const lng of ['hi', 'mr']) {
+      expect(sectionLabelStyle(lng).letterSpacing).toBeUndefined();
+      expect(sectionLabelStyle(lng).textTransform).toBeUndefined();
+    }
+    await act(async () => {
+      await i18n.changeLanguage('hi');
+    });
+    render(<PositionCard hierarchy={demoBootstrap.hierarchy} />);
+    const flat = [screen.getByTestId('position-card-title').props.style].flat(3).reduce((a, b) => ({ ...a, ...b }), {});
+    expect(flat.letterSpacing).toBeUndefined();
+    expect(screen.getByRole('header', { name: 'पद' })).toBeTruthy();
   });
 
   it('level labels: resolved string as is, { en, hi, mr } by language with English fallback', () => {

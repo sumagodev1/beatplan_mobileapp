@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
 import { env } from '../../../config/env';
-import { Avatar, Body, Button, Card, Divider, ListRow, MenuButton, Row, Screen, ScreenHeader } from '../../../ui/components';
+import { Avatar, Body, Button, Card, Divider, ListRow, MenuButton, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
 import { useConfirmLogout } from '../../../ui/logout';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { biometricMethodKey } from '../../../ui/authFlow';
@@ -15,7 +15,7 @@ import { PositionCard } from '../../../ui/positionCard';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued } = useApp();
+  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued, lastSyncAt } = useApp();
   const theme = useTheme();
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const method = t(biometricMethodKey(biometric.kind, Platform.OS));
@@ -53,7 +53,7 @@ export default function Profile() {
         </Card>
       ) : null}
       {/* PHASE5: position from the bootstrap (refreshed on authz / scope changes); /auth/me's copy if it is older. */}
-      <PositionCard hierarchy={boot?.hierarchy ?? me?.hierarchy} />
+      <PositionCard hierarchy={boot?.hierarchy ?? me?.hierarchy} asOf={lastSyncAt} />
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />
@@ -155,9 +155,4 @@ export default function Profile() {
       <Button testID="logout" icon="logout" title={t('profile.logout')} variant="danger" onPress={logout} />
     </Screen>
   );
-}
-
-function SectionLabel({ text }: { text: string }) {
-  const theme = useTheme();
-  return <Text accessibilityRole="header" style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' }}>{text}</Text>;
 }

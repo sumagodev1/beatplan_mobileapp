@@ -388,7 +388,7 @@
     "visit": "विज़िट",
     "visits": "विज़िट",
     "position": "पद",
-    "territory": "टेरिटरी"
+    "territory": "क्षेत्र"
   },
   "passwordRule": {
     "minLength": "कम से कम {{count}} अक्षर",
@@ -549,10 +549,11 @@
   },
   "hierarchy": {
     "title": "{{position}}",
-    "reporting": "रिपोर्टिंग · {{level}}",
+    "reporting": "{{level}} (रिपोर्टिंग लाइन)",
     "territory": "{{territory}} · {{level}}",
     "path": "पथ: {{path}}",
     "notPlaced": "अभी स्थान नहीं दिया गया",
-    "notPlacedHint": "आपके एडमिन ने अभी आपको {{position}} नहीं दिया है। आपके अपने काम पर इसका असर नहीं पड़ता।"
+    "notPlacedHint": "आपको अभी रिपोर्टिंग लाइन में स्थान नहीं दिया गया है। आपके अपने काम पर इसका असर नहीं पड़ता।",
+    "asOf": "अंतिम सिंक के अनुसार, {{time}}"
   }
 }

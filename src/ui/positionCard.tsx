@@ -3,11 +3,12 @@
  * stored with the bootstrap (works offline); no tree download. Level labels and node names are tenant data; the
  * words "Position" / "Territory" follow tenant terminology ({{position}} / {{territory}}).
  */
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { HierarchyPosition, HierarchySummary, Labels } from '../core/api/contracts';
-import { Body, Card, Divider, ListRow } from './components';
-import { font, useTheme } from './theme';
+import { formatDateTime } from '../i18n';
+import { Body, Card, Divider, ListRow, SectionLabel } from './components';
+import { font } from './theme';
 
 /** A level label from the server: already resolved (string) or { en, hi, mr } (current language → English → any). */
 export function levelText(label: string | Labels | null | undefined, lang: string): string {
@@ -38,7 +39,8 @@ function PositionRow({ pos, kind }: { pos: HierarchyPosition; kind: 'reporting' 
         value={t(`hierarchy.${kind}`, { level })}
       />
       {path.length > 1 ? (
-        <Body muted testID={`position-${kind}-path`}>
+        // Screen readers get one label with commas; the visual "›" separators are never read aloud.
+        <Body muted testID={`position-${kind}-path`} accessibilityLabel={t('hierarchy.path', { path: path.join(', ') })}>
           {t('hierarchy.path', { path: path.join(SEPARATOR) })}
         </Body>
       ) : null}
@@ -46,17 +48,17 @@ function PositionRow({ pos, kind }: { pos: HierarchyPosition; kind: 'reporting' 
   );
 }
 
-/** Nothing for a server / cached bootstrap without the summary (before Phase 5). */
-export function PositionCard({ hierarchy }: { hierarchy: HierarchySummary | null | undefined }) {
-  const { t } = useTranslation();
-  const theme = useTheme();
+/**
+ * Nothing for a server / cached bootstrap without the summary (before Phase 5). `asOf` is the last successful sync
+ * (epoch ms, already stored on the phone): the summary is cached data, so the card says how fresh it is.
+ */
+export function PositionCard({ hierarchy, asOf }: { hierarchy: HierarchySummary | null | undefined; asOf?: number | null }) {
+  const { t, i18n } = useTranslation();
   if (!hierarchy) return null;
   const { reporting, territory } = hierarchy;
   return (
     <Card testID="position-card">
-      <Text accessibilityRole="header" style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' }}>
-        {t('hierarchy.title')}
-      </Text>
+      <SectionLabel text={t('hierarchy.title')} testID="position-card-title" />
       {reporting ? (
         <PositionRow pos={reporting} kind="reporting" />
       ) : (
@@ -70,6 +72,11 @@ export function PositionCard({ hierarchy }: { hierarchy: HierarchySummary | null
           <Divider />
           <PositionRow pos={territory} kind="territory" />
         </>
+      ) : null}
+      {asOf ? (
+        <Body muted testID="position-as-of" style={{ fontSize: font.xs, lineHeight: font.xs * 1.5 }}>
+          {t('hierarchy.asOf', { time: formatDateTime(asOf, i18n.language) })}
+        </Body>
       ) : null}
     </Card>
   );

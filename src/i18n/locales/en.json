@@ -549,10 +549,11 @@
   },
   "hierarchy": {
     "title": "{{position}}",
-    "reporting": "Reporting · {{level}}",
+    "reporting": "{{level}} (reporting line)",
     "territory": "{{territory}} · {{level}}",
     "path": "Path: {{path}}",
     "notPlaced": "Not placed yet",
-    "notPlacedHint": "Your administrator has not given you a {{position}} yet. Your own work is not affected."
+    "notPlacedHint": "You have not been placed in the reporting line yet. Your own work is not affected.",
+    "asOf": "As of last sync, {{time}}"
   }
 }

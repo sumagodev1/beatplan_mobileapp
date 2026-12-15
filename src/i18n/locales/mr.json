@@ -388,7 +388,7 @@
     "visit": "भेट",
     "visits": "भेटी",
     "position": "पद",
-    "territory": "टेरिटरी"
+    "territory": "क्षेत्र"
   },
   "passwordRule": {
     "minLength": "किमान {{count}} अक्षरे",
@@ -526,7 +526,7 @@
     "scope": {
       "OWN": "फक्त तुमचे स्वतःचे काम",
       "REPORTING_SUBTREE": "तुम्ही आणि तुमची टीम",
-      "TERRITORY_SUBTREE": "तुमचा प्रदेश",
+      "TERRITORY_SUBTREE": "तुमचे क्षेत्र",
       "ORG": "संपूर्ण संस्था"
     }
   },
@@ -549,10 +549,11 @@
   },
   "hierarchy": {
     "title": "{{position}}",
-    "reporting": "रिपोर्टिंग · {{level}}",
+    "reporting": "{{level}} (रिपोर्टिंग लाइन)",
     "territory": "{{territory}} · {{level}}",
     "path": "मार्ग: {{path}}",
     "notPlaced": "अद्याप स्थान दिलेले नाही",
-    "notPlacedHint": "तुमच्या ॲडमिनने अद्याप तुम्हाला {{position}} दिलेले नाही. तुमच्या स्वतःच्या कामावर याचा परिणाम होत नाही."
+    "notPlacedHint": "तुम्हाला अद्याप रिपोर्टिंग लाइनमध्ये स्थान दिलेले नाही. तुमच्या स्वतःच्या कामावर याचा परिणाम होत नाही.",
+    "asOf": "शेवटच्या सिंकनुसार, {{time}}"
   }
 }
