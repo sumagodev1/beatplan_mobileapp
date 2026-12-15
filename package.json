@@ -38,6 +38,7 @@
     "eslint-config-expo": "~58.0.4",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
+    "react-test-renderer": "19.3.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -73,6 +74,9 @@
     "transformIgnorePatterns": [
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|native-base|react-native-svg|i18next|react-i18next|zustand)"
     ],
-    "watchman": false
+    "watchman": false,
+    "moduleNameMapper": {
+      "^react-native/(react-private-interface|setup-env|asset-registry|unstable-internals-do-not-use)$": "<rootDir>/node_modules/react-native/src/$1.js"
+    }
   }
 }

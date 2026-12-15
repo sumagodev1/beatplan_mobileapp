@@ -1,7 +1,8 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, type DemoUser } from './mockData';
+import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
+import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
 
 /**
  * Mock of the Phase 2 auth / device endpoints (PHASE2_CONTRACT §3–4), used by mockApi.
@@ -34,6 +35,45 @@ export const MOCK_DISABLED_MODULES_KEY = 'mock-disabled-modules-v1';
 /** '1' = the mock organization's subscription is not active (decision (a): modules [], push SUBSCRIPTION_EXPIRED). */
 export const MOCK_SUBSCRIPTION_INACTIVE_KEY = 'mock-subscription-inactive-v1';
 
+/** Mock authorization version (PHASE4_CONTRACT §3: bumped on every role / permission change). Starts at 1. */
+export const MOCK_AUTHZ_VERSION_KEY = 'mock-authz-version-v1';
+/** JSON array of permission keys the mock "Org Admin" removed from every role (dev tools). */
+export const MOCK_REVOKED_PERMISSIONS_KEY = 'mock-revoked-permissions-v1';
+
+export async function mockAuthzVersion(kv: KeyValue): Promise<number> {
+  return Number((await kv.getItem(MOCK_AUTHZ_VERSION_KEY)) ?? 1) || 1;
+}
+export async function mockRevokedPermissions(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_REVOKED_PERMISSIONS_KEY));
+}
+function readStringArray(raw: string | null): string[] {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Platform setting location_disclosure.current_version of the mock (dev tools / tests may publish another one; the
+ * default is the platform seed's). '' = unset (any version accepted).
+ */
+export const MOCK_DISCLOSURE_VERSION_KEY = 'mock-disclosure-version-v1';
+export async function mockDisclosureVersion(kv: KeyValue): Promise<string | null> {
+  const v = await kv.getItem(MOCK_DISCLOSURE_VERSION_KEY);
+  if (v === null) return SEED_LOCATION_DISCLOSURE_VERSION;
+  return v || null;
+}
+
+/** Mock "Org Admin" withdraws every location-disclosure acceptance (dev tools): bootstrap asks again. */
+export async function mockResetLocationDisclosures(kv: KeyValue): Promise<void> {
+  const raw = await kv.getItem(MOCK_AUTH_STATE_KEY);
+  if (!raw) return;
+  const s = JSON.parse(raw) as Record<string, unknown>;
+  await kv.setItem(MOCK_AUTH_STATE_KEY, JSON.stringify({ ...s, disclosures: {} }));
+}
+
 export async function mockSubscriptionActive(kv: KeyValue): Promise<boolean> {
   return (await kv.getItem(MOCK_SUBSCRIPTION_INACTIVE_KEY)) !== '1';
 }
@@ -43,12 +83,7 @@ export async function mockTenantConfigVersion(kv: KeyValue): Promise<number> {
   return Number((await kv.getItem(MOCK_TENANT_CONFIG_KEY)) ?? 1) || 1;
 }
 export async function mockDisabledModules(kv: KeyValue): Promise<string[]> {
-  try {
-    const v = JSON.parse((await kv.getItem(MOCK_DISABLED_MODULES_KEY)) ?? '[]') as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+  return readStringArray(await kv.getItem(MOCK_DISABLED_MODULES_KEY));
 }
 
 type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
@@ -61,20 +96,26 @@ type AuthState = {
   passwords: Record<string, string>;
   devices: Record<string, string[]>;
   profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string }>;
+  /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
+  disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
   currentUserId: string | null;
 };
 
-const emptyState = (): AuthState => ({ failures: {}, otpSentAt: {}, otpExpiresAt: {}, passwords: {}, devices: {}, profiles: {}, currentUserId: null });
+const emptyState = (): AuthState => ({ failures: {}, otpSentAt: {}, otpExpiresAt: {}, passwords: {}, devices: {}, profiles: {}, disclosures: {}, currentUserId: null });
 
 type AuthDeps = { kv: KeyValue; now: () => number; online: () => void; wait: () => Promise<unknown> };
 
 type AuthApi = Pick<
   BeatplanApi,
-  'discover' | 'requestOtp' | 'resendOtp' | 'verifyOtp' | 'passwordLogin' | 'forgotPassword' | 'resetPassword' | 'refresh' | 'logout' | 'me' | 'registerDevice' | 'heartbeat' | 'confirmProfile'
+  'discover' | 'requestOtp' | 'resendOtp' | 'verifyOtp' | 'passwordLogin' | 'forgotPassword' | 'resetPassword' | 'refresh' | 'logout' | 'me' | 'registerDevice' | 'heartbeat' | 'confirmProfile' | 'acceptLocationDisclosure'
 > & {
   /** Every authenticated endpoint calls this first (device revoked / account / tenant state). */
   guardSession(): Promise<void>;
+  /** guardSession + the mobile access permission every `/mobile/*` route needs (403 FORBIDDEN { permission }). */
+  guardMobileRoute(): Promise<void>;
   currentUser(): Promise<DemoUser & { name: string }>;
+  /** Has the signed-in user accepted the location disclosure? */
+  locationDisclosureAccepted(): Promise<boolean>;
 };
 
 export function createMockAuth(deps: AuthDeps): AuthApi {
@@ -98,7 +139,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
   };
   const findUser = (identifier: string) => {
     const id = identifier.trim().toLowerCase();
-    return demoUsers.find((u) => u.mobile === id || u.email.toLowerCase() === id || u.employeeCode.toLowerCase() === id) ?? null;
+    return demoUsers.find((u) => u.mobile === id || u.email?.toLowerCase() === id || u.employeeCode.toLowerCase() === id) ?? null;
   };
   const issueTokens = (userId: string): Tokens => ({
     accessToken: `mock-access-${userId}-${deps.now()}`,
@@ -174,7 +215,9 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     const s = await load();
     const u = demoUsers.find((x) => x.id === s.currentUserId) ?? demoUsers[0]!;
     const p = s.profiles[u.id] ?? {};
-    return { ...u, name: p.name ?? u.name, email: p.email ?? u.email };
+    // Permissions the mock "Org Admin" removed from every role (dev tools) are not granted any more.
+    const revoked = await mockRevokedPermissions(deps.kv);
+    return { ...u, name: p.name ?? u.name, email: p.email ?? u.email, permissions: u.permissions.filter((k) => !revoked.includes(k)) };
   }
 
   async function guardSession() {
@@ -187,11 +230,33 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       throw new ApiError('TENANT_SUSPENDED', 'Organization is not active', false, { status: sc === 'TENANT_SUSPENDED' ? 'SUSPENDED' : 'EXPIRED' }, 403);
     }
     if (sc === 'ACCOUNT_INACTIVE') throw new ApiError('ACCOUNT_INACTIVE', 'Account is not active', false, { status: 'INACTIVE' }, 403);
+    // PHASE4: the role lost the mobile channel while signed in (the server revokes the session; refresh → 403).
+    if (sc === 'CHANNEL_NOT_ALLOWED') throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: ['WEB'] }, 403);
+  }
+
+  /**
+   * Every `/mobile/*` route also needs the mobile access permission (PHASE4_CONTRACT review changes): a role can keep
+   * the MOBILE channel without it → 403 FORBIDDEN { permission }.
+   */
+  async function guardMobileRoute() {
+    await guardSession();
+    if (!(await currentUser()).permissions.includes(MOBILE_ACCESS_PERMISSION)) {
+      throw new ApiError('FORBIDDEN', 'You do not have access to this function', false, { permission: MOBILE_ACCESS_PERMISSION }, 403);
+    }
   }
 
   return {
     guardSession,
+    guardMobileRoute,
     currentUser,
+    async locationDisclosureAccepted() {
+      // As the server: accepted, and (when a current version is set) for that version.
+      const s = await load();
+      const accepted = s.disclosures[(await currentUser()).id];
+      const current = await mockDisclosureVersion(deps.kv);
+      return !!accepted && (!current || accepted.textVersion === current);
+    },
+
     async discover(orgCode) {
       deps.online();
       await deps.wait();
@@ -250,6 +315,11 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       await guardSession();
       const s = await load();
       if (!s.currentUserId) throw new ApiError('UNAUTHENTICATED', 'Session revoked', false, undefined, 401);
+      // PHASE4_CONTRACT §7: refresh on a channel the user no longer has → 403 CHANNEL_NOT_ALLOWED.
+      const u = demoUsers.find((x) => x.id === s.currentUserId);
+      if (u && !u.channels.includes('MOBILE')) {
+        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: u.channels }, 403);
+      }
       return issueTokens(s.currentUserId);
     },
     async logout() {
@@ -269,13 +339,17 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         user: { id: u.id, name: u.name, mobile: u.mobile, email: u.email, employeeCode: u.employeeCode, profileConfirmedAt: s.profiles[u.id]?.profileConfirmedAt ?? null },
         tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE' },
         channels: u.channels,
-        roles: u.roles,
+        roles: u.roles.map((r) => ({ ...r })),
+        permissions: [...u.permissions],
+        dataScope: u.dataScope,
+        scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
+        authzVersion: await mockAuthzVersion(deps.kv),
       };
     },
     async registerDevice(input) {
       deps.online();
       await deps.wait();
-      await guardSession();
+      await guardMobileRoute();
       const s = await load();
       const u = await currentUser();
       const list = s.devices[u.id] ?? [];
@@ -297,15 +371,42 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const serverTime = new Date(deps.now()).toISOString();
       if (sc === 'DEVICE_REVOKED_WIPE' || sc === 'DEVICE_REVOKED_KEEP') {
         await consumeScenario();
-        return { status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion, serverTime };
+        return {
+          status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion,
+          tenantConfigVersion: await mockTenantConfigVersion(deps.kv), authzVersion: await mockAuthzVersion(deps.kv), serverTime,
+        };
       }
-      await guardSession();
-      return { status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv), serverTime };
+      await guardMobileRoute();
+      return {
+        status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv),
+        authzVersion: await mockAuthzVersion(deps.kv), serverTime,
+      };
+    },
+    async acceptLocationDisclosure(input) {
+      deps.online();
+      await deps.wait();
+      await guardMobileRoute();
+      if (input.accepted !== true || typeof input.textVersion !== 'string' || !input.textVersion) {
+        throw new ApiError('VALIDATION_FAILED', 'accepted must be true and textVersion is required', false, { fields: { accepted: 'invalid' } }, 422);
+      }
+      const current = await mockDisclosureVersion(deps.kv);
+      if (current && input.textVersion !== current) {
+        throw new ApiError('VALIDATION_FAILED', 'Another disclosure text version is current', false, [{ path: 'textVersion', message: 'not the current version' }], 400);
+      }
+      const s = await load();
+      const u = await currentUser();
+      // Idempotent for the same version: accepting again keeps the first timestamp.
+      const prev = s.disclosures[u.id]?.textVersion === input.textVersion ? s.disclosures[u.id] : undefined;
+      const acceptedAt = prev?.acceptedAt ?? new Date(deps.now()).toISOString();
+      const textVersion = input.textVersion;
+      s.disclosures[u.id] = { acceptedAt, textVersion };
+      await save(s);
+      return { acceptedAt, textVersion };
     },
     async confirmProfile(input) {
       deps.online();
       await deps.wait();
-      await guardSession();
+      await guardMobileRoute();
       const s = await load();
       const u = await currentUser();
       if (input.email !== undefined && input.email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {

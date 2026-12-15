@@ -254,7 +254,11 @@
       "attendanceOut": "Check-out · {{date}}",
       "record": "{{entity}} · {{date}}"
     },
-    "errorCode": "Code for your admin: {{code}}"
+    "errorCode": "Code for your admin: {{code}}",
+    "forbiddenPermission": "Your role does not allow this any more, so the server did not save it. It is kept on this phone. Ask your administrator for access; it will be sent automatically once access is given.",
+    "forbiddenDisclosure": "Waiting for your agreement to the use of your location. Review it to send this item.",
+    "waitingEarlier": "Waiting for an earlier change to this record. It is sent automatically once that one is resolved.",
+    "askAdmin": "Some items are not allowed for your role any more. They stay safely on this phone. Ask your administrator to give the access back; the items are then sent automatically."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -312,7 +316,10 @@
     "app": "App",
     "devModules": "Modules (mock organization)",
     "devModuleToggle": "{{module}} enabled",
-    "devSubscription": "Subscription active (mock organization)"
+    "devSubscription": "Subscription active (mock organization)",
+    "devPermissions": "Permissions (mock Org Admin)",
+    "devPermissionToggle": "Permission {{permission}}",
+    "devResetDisclosure": "Ask for location agreement again"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -355,7 +362,9 @@
     "HIERARCHY_LIMIT_EXCEEDED": "Your organization has reached its hierarchy level limit.",
     "QUOTA_EXCEEDED": "A limit of your organization's plan has been reached.",
     "STORAGE_LIMIT_EXCEEDED": "Your organization has used all of its storage.",
-    "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again."
+    "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again.",
+    "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
+    "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access."
   },
   "validation": {
     "required": "This field is required.",
@@ -414,7 +423,8 @@
     },
     "CHANNEL_NOT_ALLOWED": {
       "title": "Mobile app not available for your role",
-      "body": "Your role uses Beatplan on the web. Please sign in from a computer, or ask your administrator for mobile access."
+      "body": "Your role does not include the mobile app. Use the web portal or ask your administrator.",
+      "bodyAccess": "Your role no longer includes access to the mobile app, so you were signed out. Ask your administrator for access, then sign in again."
     },
     "DEVICE_REVOKED": {
       "title": "This phone was removed",
@@ -438,7 +448,8 @@
     "TENANT_ARCHIVED": {
       "title": "Organization is read-only",
       "body": "Your organization's Beatplan account is archived. You can view data but cannot save changes."
-    }
+    },
+    "unsyncedKept": "Items not yet synced: {{count}}. They stay safely on this phone and are sent after you sign in again with mobile access."
   },
   "profileConfirm": {
     "title": "Confirm your details",
@@ -502,5 +513,36 @@
   "subscription": {
     "inactiveTitle": "Your organization's subscription is not active. Saved work stays on this phone.",
     "contactAdmin": "Please contact your administrator. Your saved work is sent automatically once the subscription is active again."
+  },
+  "authz": {
+    "deniedTitle": "No access",
+    "deniedBody": "Your role does not include this screen. If you need it, ask your administrator.",
+    "viewOnly": "Your role can view this but not change it.",
+    "access": "Access",
+    "roles": "Role",
+    "dataScope": "Data you can see",
+    "scope": {
+      "OWN": "Only your own work",
+      "REPORTING_SUBTREE": "You and your team",
+      "TERRITORY_SUBTREE": "Your territory",
+      "ORG": "Whole organization"
+    }
+  },
+  "disclosure": {
+    "title": "Use of your location",
+    "intro": "Beatplan needs your location for field work. Please read how it is used before you continue.",
+    "use": "Beatplan collects your location when you check in or check out for attendance, when you check in at a {{visit}}, and when you save the place of a new {{customer}}.",
+    "background": "If your organization turns on location tracking, Beatplan also collects your location during your working hours, even when the app is closed or not in use.",
+    "sharing": "Your location is shared only with your organization (your managers and administrators). It is never sold or used for advertising.",
+    "choice": "Without agreeing you can still view and sync work already saved on this phone. Recording new field work needs your agreement.",
+    "accept": "I agree",
+    "notNow": "Not now",
+    "offlineNote": "You are offline. If you agree now, your agreement is saved on this phone and sent automatically when you are back online.",
+    "review": "Review location use",
+    "statusPending": "Not agreed yet — tap to review",
+    "statusAccepted": "Agreed — tap to read again",
+    "textUpdated": "The text about the use of your location was updated. Please read it again and agree to continue.",
+    "close": "Close",
+    "acceptedNote": "You have agreed to this. Your organization can ask you again if the text changes."
   }
 }

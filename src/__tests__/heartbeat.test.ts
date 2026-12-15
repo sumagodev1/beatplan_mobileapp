@@ -1,7 +1,7 @@
 import { HEARTBEAT_MIN_INTERVAL_MS, heartbeatDue, processHeartbeat } from '../core/device/heartbeat';
 
 const res = (over: Partial<Parameters<typeof processHeartbeat>[0]> = {}) => ({
-  status: 'ACTIVE' as const, wipe: false, configurationVersion: 3, serverTime: '2026-12-14T10:00:00Z', ...over,
+  status: 'ACTIVE' as const, wipe: false, configurationVersion: 3, tenantConfigVersion: 1, authzVersion: 1, serverTime: '2026-12-14T10:00:00Z', ...over,
 });
 
 describe('device heartbeat', () => {

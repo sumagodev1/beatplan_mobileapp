@@ -27,16 +27,22 @@ Environment variables (`.env.example`, copy to `.env.local`): `APP_ENV`, `EXPO_P
 server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`. They are read when Metro bundles, so switching only needs a Metro restart.
 After any backend contract change run `npm run gen:api` (types from `../beatplan_back/docs/openapi.json` into the
 committed file `src/core/api/generated.ts`); `src/__tests__/contractDrift.test.ts` fails if the app's hand-written API
-types no longer match the backend contract. No new environment variables in Phase 3.
+types no longer match the backend contract. `npm run gen:api` also writes `src/core/api/authzSeed.generated.ts` from
+`../beatplan_back/docs/authz-seed.json` (permission gates, sync gates, mobile menu, location-disclosure version), so the
+app and its mock server use the server's own keys. No new environment variables in Phases 3 and 4.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 3 (2026-12-14, tag `phase-03`): typecheck and lint clean (0 errors), 302 Jest tests pass.
+Status at the end of Phase 4 (2026-12-16, branch `phase-04-rbac`, pending merge): typecheck and lint clean, 416 Jest
+tests pass, `npx expo-doctor` 20/20. The mobile tester ran every Phase 4 case on the iOS simulator against the real
+backend (location disclosure, "no mobile access" screens, permission removed → work held → sent when given back, manager
+sees only the team's data) — all pass. (End of Phase 3: 302 Jest tests.)
 Nine Maestro flows are written (`e2e/flows/01…09`, including password login, forgot password, device revoked + wipe and
-biometric unlock) but have not been run, because Maestro is not installed on the build Mac (see `../docs/GAPS.md`).
+biometric unlock) but have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be
+written when it is (see `../docs/GAPS.md`).
 
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:
@@ -77,8 +83,28 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
   differed from the server contract; the app now sends `{checkOut: true, checkOutLat, checkOutLng}` and upgrades
   check-outs that were already waiting in the queue.
 
+### Added in Phase 4 (roles, permissions, data scope)
+- **Menus and screens follow the person's permissions** from the server (bootstrap `navigation` and `permissions`): a tab
+  or button the person may not use is not shown; the bottom bar keeps at most 4 tabs, extra items go to the drawer.
+- **Who may use the app**: a role without mobile access gets a clear "your role does not include mobile access" screen
+  at sign-in; if a role loses the mobile channel during a session the person is signed out with an explanation, and any
+  unsynced work is kept and counted.
+- **Permission removed while offline work is waiting**: the work is not lost. It stays in the Sync centre under Issues
+  as "waiting for permission" (with an "ask your admin" hint) and is sent automatically, with the same operation id, once
+  the permission is given back. Changes arrive with the heartbeat, no new sign-in needed.
+- **Data scope**: a manager's phone downloads only the team's customers, visits and attendance; moving people between
+  managers triggers one safe full re-download.
+- **Location disclosure**: a full-screen explanation after profile confirmation, before the first field action. "Not
+  now" keeps viewing and syncing; a field action asks again. The accepted text version comes from the server and the
+  acceptance is queued when offline.
+- **Policies** (attendance, visits, GPS, devices) come resolved for the person (organization → role → employee) in
+  bootstrap.
+- Bootstrap and profile, including permissions and policies, are stored in the encrypted database, not in plain storage.
+- The server now tells the phone not to cache any API answer (`Cache-Control: no-store`).
+
 ## Navigation
-- **Floating 4-tab bar** at the bottom: Home, Today, Outlets (customers; the word follows tenant terminology), Sync.
+- **Floating 4-tab bar** at the bottom: Home, Today, Outlets (customers; the word follows tenant terminology), Sync —
+  each shown only when the person's permissions and the plan's modules allow it (menu from the server).
 - **Drawer** (tap the avatar on the Home header): Profile, Attendance, Language, Security (biometric unlock, shown when the phone supports it), Check for updates,
   About, developer tools (mock mode only), Log out (warns if data is not synced yet).
 - The bell on Home opens the Sync centre until notifications arrive in a later phase.

@@ -10,14 +10,19 @@ import { font, radius, shadow, spacing, useTheme } from '../../ui/theme';
 import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate } from '../../ui/moduleGate';
+import { PermissionGate, useCan, useFieldAction } from '../../ui/permissionGate';
+import { attendanceOfflineAllowed } from '../../core/authz';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
 /** Needs the `attendance` module (PHASE3_CONTRACT §4). */
 export default function AttendanceScreenRoute() {
+  const { t } = useTranslation();
   return (
     <ModuleGate module="attendance">
-      <AttendanceScreen />
+      <PermissionGate capability="attendance.view" title={t('attendance.title')}>
+        <AttendanceScreen />
+      </PermissionGate>
     </ModuleGate>
   );
 }
@@ -26,7 +31,11 @@ function AttendanceScreen() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const online = useApp((s) => s.online);
-  const allowOffline = useApp((s) => s.bootstrap?.policies.allowOfflineAttendance ?? false);
+  // Effective policy (PHASE4 §6: Organization → Role → Employee); Phase 1–3 tenant flag when the server has none.
+  const allowOffline = useApp((s) => attendanceOfflineAllowed(s.bootstrap));
+  // Check-in / out need att.record.mark (PHASE4 §7) and the accepted location disclosure (field action).
+  const canMark = useCan('attendance.mark');
+  const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data: att, loading, error: loadError, reload } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
   const [perm, setPerm] = useState<Perm | null>(null);
@@ -84,10 +93,10 @@ function AttendanceScreen() {
     }
   }
 
-  const action = !att?.checkInAt ? (
-    <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => mark('in')} />
+  const action = !canMark ? undefined : !att?.checkInAt ? (
+    <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('in'))} />
   ) : !att.checkOutAt ? (
-    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => mark('out')} />
+    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('out'))} />
   ) : undefined;
 
   return (
@@ -128,7 +137,8 @@ function AttendanceScreen() {
           <Button testID="attendance-open-settings" title={t('attendance.openSettings')} variant="secondary" icon="location" onPress={() => void Linking.openSettings()} />
         </Card>
       ) : null}
-      {blockedOffline ? <Body muted>{t('attendance.offlineNotAllowed')}</Body> : null}
+      {blockedOffline && canMark ? <Body muted>{t('attendance.offlineNotAllowed')}</Body> : null}
+      {!canMark && !(att?.checkInAt && att.checkOutAt) ? <Body testID="attendance-view-only" muted>{t('authz.viewOnly')}</Body> : null}
       {att?.checkInAt && att.checkOutAt ? (
         <Card>
           <Row style={{ gap: spacing.md }}>

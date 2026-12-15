@@ -9,6 +9,43 @@ export type WorkflowDef = { states: WorkflowState[]; transitions: { from: string
 /** PHASE3_CONTRACT §5: tenant branding (discover + bootstrap). Colours are #RRGGBB; logoUrl is https. */
 export type Branding = { primaryColor: string; secondaryColor: string | null; logoUrl: string | null; appName: string | null };
 
+/** PHASE4_CONTRACT §2: login channels (NONE / PLATFORM never reach the phone). */
+export type Channel = 'WEB' | 'MOBILE';
+/** PHASE4_CONTRACT §5: effective data scope (broadest of the user's granting roles). */
+export type DataScope = 'OWN' | 'REPORTING_SUBTREE' | 'TERRITORY_SUBTREE' | 'ORG';
+/**
+ * PHASE4_CONTRACT "Phase 4 audit close-out" (CR-006): effective data scope per permission key (keys = effective
+ * permissions). `maxDepth` limits REPORTING_SUBTREE / TERRITORY_SUBTREE (null = unlimited). The server filters with it;
+ * the phone only stores it with the bootstrap (no screen reads scope yet — Profile shows the broadest `dataScope`).
+ */
+export type ScopesByPermission = Record<string, { dataScope: DataScope; maxDepth: number | null }>;
+
+/**
+ * PHASE4_CONTRACT §8: one navigation item the caller may see (server-filtered by permission + enabled module).
+ * `permissionKeys` (any of) and `moduleKey` are re-checked on the phone so a cached menu follows a newer bootstrap.
+ */
+export type NavItem = {
+  key: string;
+  labels: Labels;
+  icon: string | null;
+  route: string | null;
+  order: number;
+  /** Any of these (empty = no permission needed). */
+  permissionKeys: string[];
+  moduleKey: string | null;
+  children: NavItem[];
+};
+export type Navigation = { tabs: NavItem[]; drawer: NavItem[] };
+
+/**
+ * PHASE4_CONTRACT §6/§11: caller's effective policy, by section — `gps`, `attendance`, `visit`, `beat`, `device`,
+ * `customer`, `notification` — with the web policy editor's field names (e.g. `attendance.offlineAllowed`).
+ */
+export const POLICY_SECTIONS = ['gps', 'attendance', 'visit', 'beat', 'device', 'customer', 'notification'] as const;
+export type PolicySection = (typeof POLICY_SECTIONS)[number];
+export type EffectivePolicy = Partial<Record<PolicySection, Record<string, boolean | number | string>>> &
+  Record<string, Record<string, boolean | number | string> | undefined>;
+
 export type Bootstrap = {
   user: { id: string; name: string; mobile: string; employeeCode: string };
   tenant: {
@@ -17,13 +54,33 @@ export type Bootstrap = {
      * Decision (a): false while the organization's subscription is not active (modules is then []). The server bumps
      * tenantConfigVersion when it flips, so the heartbeat refreshes the bootstrap. Missing (older server) = true.
      */
-    subscriptionActive?: boolean;
+    subscriptionActive: boolean;
   };
   /** PHASE3_CONTRACT §4: enabled module keys (empty while the subscription is not active). */
   modules: string[];
+  /** PHASE4: catalogue permission keys of the user's granting roles (pre-Phase-4 servers sent legacy keys). */
   permissions: string[];
+  /** Phase 1–3 tenant policy flags; Phase 4 `policy` (effective, per user) wins where it has the value. */
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
   workflows: { visit: WorkflowDef };
+  // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
+  // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
+  channels: Channel[];
+  /** Broadest scope over all roles — display only (Profile). Filters use scopesByPermission (CR-006). */
+  dataScope: DataScope;
+  scopesByPermission: ScopesByPermission;
+  roles: { key: string; name: string }[];
+  /** Bumped by the server on any role / role-assignment / scope change; the heartbeat carries it too. */
+  authzVersion: number;
+  policy: EffectivePolicy;
+  /** true until the user accepted the location disclosure: field actions wait for it. */
+  mustAcceptLocationDisclosure: boolean;
+  /**
+   * Platform setting location_disclosure.current_version (null = any version is accepted). The phone sends it as
+   * `textVersion` when accepting; a bootstrap cached by an older build lacks it (→ the app's own version).
+   */
+  locationDisclosure: { currentVersion: string | null };
+  navigation: Navigation;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -52,7 +109,14 @@ export type Me = {
   user: { id: string; name: string; mobile: string; email: string | null; employeeCode: string; profileConfirmedAt: string | null };
   tenant: { id: string; name: string; orgCode: string; status: string };
   channels: ('WEB' | 'MOBILE')[];
-  roles: { key: string; name: string }[];
+  /** PHASE4 close-out: each role's own scope and depth (CR-002). */
+  roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
+  /** PHASE4_CONTRACT §8. */
+  permissions: string[];
+  /** Broadest — display only. */
+  dataScope: DataScope;
+  scopesByPermission: ScopesByPermission;
+  authzVersion: number;
 };
 
 export type DeviceRegistration = {
@@ -72,7 +136,11 @@ export type HeartbeatInput = {
   batteryLevel?: number;
   locationPermission?: string;
 };
-export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; configurationVersion: number; tenantConfigVersion?: number; serverTime: string };
+export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; configurationVersion: number; tenantConfigVersion: number; authzVersion: number; serverTime: string };
+
+/** POST /mobile/me/location-disclosure (PHASE4_CONTRACT §7). textVersion = the disclosure text the user saw. */
+export type LocationDisclosureInput = { accepted: true; textVersion: string };
+export type LocationDisclosureResult = { acceptedAt: string; textVersion: string };
 
 export interface BeatplanApi {
   appConfig(): Promise<PlatformVersionPolicy>;
@@ -92,6 +160,8 @@ export interface BeatplanApi {
   /** idempotencyKey: one per logical confirmation (kept with the offline queue entry). */
   confirmProfile(input: { name?: string; email?: string }, idempotencyKey?: string): Promise<{ profileConfirmedAt: string }>;
   bootstrap(): Promise<Bootstrap>;
+  /** idempotencyKey: one per logical acceptance (kept with the offline queue entry). */
+  acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
   syncPush(operations: PushRequestItem[]): Promise<{ results: PushResult[] }>;
   syncPull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
 }

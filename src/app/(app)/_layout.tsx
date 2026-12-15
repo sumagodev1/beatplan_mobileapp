@@ -18,6 +18,7 @@ export default function AppLayout() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="profile-confirm" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="biometric-setup" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="location-disclosure" options={{ headerShown: false, gestureEnabled: false }} />
       {/* These screens draw their own brand header (ScreenHeader with a round back button). */}
       <Stack.Screen name="visit/[id]" options={{ title: t('visit.title'), headerShown: false }} />
       <Stack.Screen name="attendance" options={{ title: t('attendance.title'), headerShown: false }} />

@@ -1,51 +1,170 @@
 /**
- * Navigation entries and the module each one needs (PHASE3_CONTRACT §4). Pure data + filters so the gating is
- * unit-tested without rendering. Home, Sync, Profile, Language, security, updates, About, Dev tools and Log out
- * need no module and are always shown.
+ * Navigation: tabs, drawer rows, Home quick actions and Home sections (PHASE3_CONTRACT §4 modules, PHASE4_CONTRACT §8
+ * server navigation + permissions). Pure data + filters so the gating is unit-tested without rendering.
+ *
+ * Server navigation (`bootstrap.navigation {tabs, drawer}`, stored offline with the bootstrap) decides WHICH items show
+ * and in WHAT order. The app knows HOW to open each item (APP_SCREENS registry): an item the app has no screen for is
+ * skipped. Every item is re-checked here against the current permissions and enabled modules. Without server
+ * navigation (older server / older cached bootstrap) the platform seed navigation is used, filtered the same way.
+ *
+ * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
-import { filterByModules, type ModuleKey, type ModuleSet } from '../core/modules';
+import type { Href } from 'expo-router';
+import { can, hasAnyPermission, type AuthzLike, type Capability } from '../core/authz';
+import type { Labels, NavItem } from '../core/api/contracts';
+import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
+import { MOBILE_MAX_TABS, seedMobileNavigation } from '../core/navigationSeed';
 
-export type TabItem = { name: string; icon: IconName; labelKey: string; testID: string; module?: ModuleKey };
+/** A screen the app can open from navigation. `tab` = route name in the tabs navigator (else a stack route). */
+export type AppScreen = {
+  key: string;
+  icon: IconName;
+  labelKey: string;
+  testID: string;
+  tab?: string;
+  href: Href;
+  module?: ModuleKey;
+  capability?: Capability;
+};
 
-/** Bottom tabs, in order. Every other screen in the tabs navigator (e.g. profile) is reached from the drawer. */
-export const TAB_ITEMS: TabItem[] = [
-  { name: 'index', icon: 'home', labelKey: 'tabs.home', testID: 'tab-home' },
-  { name: 'beat', icon: 'route', labelKey: 'tabs.beat', testID: 'tab-beat', module: 'visits' },
-  { name: 'customers', icon: 'customers', labelKey: 'tabs.customers', testID: 'tab-customers', module: 'customers' },
-  { name: 'sync', icon: 'sync', labelKey: 'tabs.sync', testID: 'tab-sync' },
-];
+export const APP_SCREENS: Record<string, AppScreen> = {
+  home: { key: 'home', tab: 'index', href: '/(app)/(tabs)', icon: 'home', labelKey: 'tabs.home', testID: 'tab-home' },
+  beat: { key: 'beat', tab: 'beat', href: '/(app)/(tabs)/beat', icon: 'route', labelKey: 'tabs.beat', testID: 'tab-beat', module: 'visits', capability: 'visits.view' },
+  customers: { key: 'customers', tab: 'customers', href: '/(app)/(tabs)/customers', icon: 'customers', labelKey: 'tabs.customers', testID: 'tab-customers', module: 'customers', capability: 'customers.view' },
+  sync: { key: 'sync', tab: 'sync', href: '/(app)/(tabs)/sync', icon: 'sync', labelKey: 'tabs.sync', testID: 'tab-sync' },
+  profile: { key: 'profile', tab: 'profile', href: '/(app)/(tabs)/profile', icon: 'person', labelKey: 'profile.title', testID: 'tab-profile' },
+  attendance: { key: 'attendance', href: '/(app)/attendance', icon: 'attendance', labelKey: 'home.attendance', testID: 'tab-attendance', module: 'attendance', capability: 'attendance.view' },
+};
 
-/** Drawer rows that depend on a module (the others are always present). */
-export const DRAWER_ITEMS: { key: string; module?: ModuleKey }[] = [
-  { key: 'profile' },
-  { key: 'attendance', module: 'attendance' },
-  { key: 'language' },
-  { key: 'security' },
-  { key: 'updates' },
-  { key: 'about' },
-  { key: 'devtools' },
-  { key: 'logout' },
-];
+/** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
+export const MAX_TABS = MOBILE_MAX_TABS;
+/** Always reachable, whatever the server navigation says. */
+const ALWAYS_TABS = ['home'] as const;
+const ALWAYS_SOMEWHERE = ['sync', 'profile'] as const;
+
+/** Fallback when the bootstrap has no navigation: the platform seed (generated from beatplan_back authz-seed.json). */
+const SEED_NAVIGATION = seedMobileNavigation();
+
+export type NavEntry = AppScreen & { labels?: Labels };
+export type ResolvedNavigation = { tabs: NavEntry[]; drawer: NavEntry[]; source: 'server' | 'static' };
+
+type BootLike = (AuthzLike & { modules?: ModuleSet; navigation?: { tabs?: NavItem[] | null; drawer?: NavItem[] | null } | null }) | null | undefined;
+
+/** Allowed by the enabled modules and the user's permissions (unknown sets → allowed; the server enforces). */
+function screenAllowed(s: AppScreen, boot: BootLike): boolean {
+  return isModuleEnabled(boot?.modules, s.module) && (!s.capability || can(boot, s.capability));
+}
+
+/** `/(app)/(tabs)/beat`, `beat`, `/attendance` … → registry key. */
+function screenKeyOfRoute(route: string | null | undefined): string | null {
+  if (!route) return null;
+  const parts = route.split('/').filter((p) => p && !/^\(.*\)$/.test(p));
+  const last = parts[parts.length - 1];
+  if (!last || last === 'index') return 'home';
+  return last;
+}
+
+/**
+ * Server navigation keys / routes (beatplan_back navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER) → app screen.
+ * "Today" is the visit list of the day (Beat tab), "Outlets" the customer list (tenant terminology names them).
+ */
+const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers' };
+const registryKey = (k: string | null | undefined): AppScreen | null => (k ? (APP_SCREENS[SCREEN_ALIASES[k] ?? k] ?? null) : null);
+
+function screenOf(item: NavItem): AppScreen | null {
+  return registryKey(item.key) ?? registryKey(screenKeyOfRoute(item.route));
+}
+
+/** Server item → entry, or null when the app has no such screen or the item is not allowed any more. */
+function entryOf(item: NavItem, boot: BootLike): NavEntry | null {
+  const s = screenOf(item);
+  if (!s) return null;
+  const perms = item.permissionKeys ?? null;
+  if (!hasAnyPermission(boot, perms) || !isModuleEnabled(boot?.modules, item.moduleKey)) return null;
+  if (!screenAllowed(s, boot)) return null;
+  return { ...s, ...(item.labels ? { labels: item.labels } : {}) };
+}
+
+const byOrder = (a: NavItem, b: NavItem) => (a.order ?? 0) - (b.order ?? 0);
+/** Drawer items may be nested (sections): the phone shows them as one flat list, parents first. */
+function flatten(items: readonly NavItem[]): NavItem[] {
+  return [...items].sort(byOrder).flatMap((i) => [i, ...flatten(i.children ?? [])]);
+}
+
+function dedupe(list: NavEntry[], taken = new Set<string>()): NavEntry[] {
+  const out: NavEntry[] = [];
+  for (const e of list) {
+    if (taken.has(e.key)) continue;
+    taken.add(e.key);
+    out.push(e);
+  }
+  return out;
+}
+
+export function resolveNavigation(boot: BootLike): ResolvedNavigation {
+  const fromServer = !!boot?.navigation && Array.isArray(boot.navigation.tabs);
+  // Server and seed navigation go through the same checks (permissions, modules, app screen registry).
+  const nav = fromServer ? boot!.navigation! : SEED_NAVIGATION;
+  const tabCandidates = [...(nav.tabs ?? [])].sort(byOrder).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
+  const drawerCandidates = flatten(nav.drawer ?? []).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
+  // A stack screen (e.g. Attendance) cannot be a tab: it goes to the drawer.
+  const tabbable = dedupe(tabCandidates.filter((e) => e.tab));
+  const nonTab = tabCandidates.filter((e) => !e.tab);
+  for (const k of ALWAYS_TABS) if (!tabbable.some((e) => e.key === k)) tabbable.unshift(APP_SCREENS[k]!);
+  const tabs = tabbable.slice(0, MAX_TABS);
+  const overflow = tabbable.slice(MAX_TABS);
+  const taken = new Set(tabs.map((e) => e.key));
+  const drawer = dedupe([...overflow, ...nonTab, ...drawerCandidates], taken);
+  for (const k of ALWAYS_SOMEWHERE) {
+    if (taken.has(k)) continue;
+    drawer.push(APP_SCREENS[k]!);
+    taken.add(k);
+  }
+  return { tabs, drawer, source: fromServer ? 'server' : 'static' };
+}
+
+/** Label of a navigation entry: the app's own translation (it carries tenant terminology, e.g. "Outlets"). */
+export function navLabel(e: NavEntry, t: (key: string) => string): string {
+  return t(e.labelKey);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Home quick actions and sections (no server surface for these: modules + permissions decide)
+// ---------------------------------------------------------------------------------------------------------------
+
+type Gated<K extends string> = { key: K; module?: ModuleKey; capability?: Capability };
 
 /** Home "Quick access" tiles. */
-export const QUICK_ACTIONS: { key: 'attendance' | 'new-customer' | 'sync' | 'language'; module?: ModuleKey }[] = [
-  { key: 'attendance', module: 'attendance' },
-  { key: 'new-customer', module: 'customers' },
+export const QUICK_ACTIONS: Gated<'attendance' | 'new-customer' | 'sync' | 'language'>[] = [
+  { key: 'attendance', module: 'attendance', capability: 'attendance.view' },
+  { key: 'new-customer', module: 'customers', capability: 'customers.create' },
   { key: 'sync' },
   { key: 'language' },
 ];
 
 /** Home "Today's overview" stat tiles and cards. */
-export const HOME_SECTIONS: { key: 'hero' | 'attendance-card' | 'stat-planned' | 'stat-done' | 'stat-to-sync'; module?: ModuleKey }[] = [
-  { key: 'hero', module: 'visits' },
-  { key: 'attendance-card', module: 'attendance' },
-  { key: 'stat-planned', module: 'visits' },
-  { key: 'stat-done', module: 'visits' },
+export const HOME_SECTIONS: Gated<'hero' | 'attendance-card' | 'stat-planned' | 'stat-done' | 'stat-to-sync'>[] = [
+  { key: 'hero', module: 'visits', capability: 'visits.view' },
+  { key: 'attendance-card', module: 'attendance', capability: 'attendance.view' },
+  { key: 'stat-planned', module: 'visits', capability: 'visits.view' },
+  { key: 'stat-done', module: 'visits', capability: 'visits.view' },
   { key: 'stat-to-sync' },
 ];
 
-export const visibleTabs = (modules: ModuleSet) => filterByModules(TAB_ITEMS, modules);
-export const visibleDrawerKeys = (modules: ModuleSet) => new Set(filterByModules(DRAWER_ITEMS, modules).map((i) => i.key));
-export const visibleQuickActions = (modules: ModuleSet) => filterByModules(QUICK_ACTIONS, modules).map((i) => i.key);
-export const visibleHomeSections = (modules: ModuleSet) => new Set(filterByModules(HOME_SECTIONS, modules).map((i) => i.key));
+function gate<K extends string>(items: Gated<K>[], modules: ModuleSet, authz: AuthzLike): K[] {
+  return items.filter((i) => isModuleEnabled(modules, i.module) && (!i.capability || can(authz, i.capability))).map((i) => i.key);
+}
+
+/** Static tab layout filtered by modules (+ permissions when known). Kept for the Phase 3 callers / tests. */
+export const visibleTabs = (modules: ModuleSet, authz?: AuthzLike) =>
+  resolveNavigation({ ...(authz ?? {}), modules, navigation: null }).tabs.map((e) => ({ ...e, name: e.tab! }));
+/** Drawer rows: business rows of the static layout + the always-present system rows. */
+export const visibleDrawerKeys = (modules: ModuleSet, authz?: AuthzLike) =>
+  new Set([
+    ...resolveNavigation({ ...(authz ?? {}), modules, navigation: null }).drawer.map((e) => e.key),
+    ...SYSTEM_DRAWER_KEYS,
+  ]);
+export const SYSTEM_DRAWER_KEYS = ['language', 'security', 'updates', 'about', 'devtools', 'logout'] as const;
+export const visibleQuickActions = (modules: ModuleSet, authz?: AuthzLike) => gate(QUICK_ACTIONS, modules, authz);
+export const visibleHomeSections = (modules: ModuleSet, authz?: AuthzLike) => new Set(gate(HOME_SECTIONS, modules, authz));

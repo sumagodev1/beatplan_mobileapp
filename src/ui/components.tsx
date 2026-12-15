@@ -7,7 +7,8 @@ import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-ar
 import { useTranslation } from 'react-i18next';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 import { useApp } from '../core/app';
-import type { SyncStatus } from '../core/sync/types';
+import { attentionTotal, type SyncStatus } from '../core/sync/types';
+import { resolveNavigation } from './navItems';
 import { Icon, type IconName } from './icons';
 import { SkeletonDashboard, SkeletonList } from './skeleton';
 import { useDrawer } from './drawerContext';
@@ -107,18 +108,58 @@ export function HeaderButton({ icon, label, onPress, testID, tone = 'hero' }: { 
   );
 }
 
-/** Opens the drawer; renders nothing where there is no drawer (outside the signed-in tabs). */
+/**
+ * Opens the drawer; renders nothing where there is no drawer (outside the signed-in tabs). When the tenant's tab limit
+ * moved Sync into the drawer, the attention badge moves to this button (and to the drawer row).
+ */
 export function MenuButton({ tone = 'hero' }: { tone?: 'hero' | 'surface' }) {
   const drawer = useDrawer();
   const { t } = useTranslation();
+  const theme = useTheme();
+  const badge = useDrawerSyncBadge();
   if (!drawer) return null;
-  return <HeaderButton testID="drawer-open" icon="menu" label={t('drawer.open')} onPress={drawer.open} tone={tone} />;
+  const label = badge ? `${t('drawer.open')}, ${t('tabs.badge', { count: badge })}` : t('drawer.open');
+  return (
+    <View>
+      <HeaderButton testID="drawer-open" icon="menu" label={label} onPress={drawer.open} tone={tone} />
+      {badge ? <CountBadge testID="drawer-open-badge" count={badge} border={theme.hero} /> : null}
+    </View>
+  );
+}
+
+/** Sync attention count when Sync is a drawer row (not a tab); 0 otherwise. Work on hold is not counted. */
+export function useDrawerSyncBadge(): number {
+  const syncInDrawer = useApp((s) => resolveNavigation(s.bootstrap).drawer.some((e) => e.key === 'sync'));
+  const attention = useApp((s) => attentionTotal(s.counts));
+  return syncInDrawer ? attention : 0;
+}
+
+/** Small red count bubble (tab bar, menu button, drawer row). */
+export function CountBadge({ count, border, testID, inline }: { count: number; border: string; testID?: string; inline?: boolean }) {
+  const t = useTheme();
+  return (
+    <View
+      testID={testID}
+      style={[
+        { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: t.danger, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: border },
+        inline ? null : { position: 'absolute', top: -4, right: -4 },
+      ]}
+    >
+      <Text style={{ color: t.onDanger, fontSize: 10, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
+    </View>
+  );
 }
 
 /**
  * Dark brand header: round back/menu button, optional right action, large white title, subtitle and an
  * optional slot below (search + filter). Pass it to <Screen header={...}/>.
  */
+/**
+ * Headings are already large (24–30 pt): like iOS large titles they stop growing at 1.4× so that, at the
+ * accessibility text sizes, a header does not fill most of the screen. Body text keeps full Dynamic Type.
+ */
+export const HEADING_MAX_FONT_SCALE = 1.4;
+
 export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right, children }: {
   title: string; subtitle?: string | null; onBack?: () => void; backTestID?: string; menu?: boolean; right?: ReactNode; children?: ReactNode;
 }) {
@@ -134,7 +175,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
         </View>
       ) : null}
       <View style={{ gap: spacing.xs }}>
-        <Text accessibilityRole="header" style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
       {children}
@@ -204,11 +245,13 @@ export function OfflineBanner() {
 
 export function Title({ children }: { children: ReactNode }) {
   const t = useTheme();
-  return <Text accessibilityRole="header" style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
+  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
 }
+/** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
+export const BODY_LINE_HEIGHT = font.md * 1.5;
 export function Body({ children, muted, style, testID }: { children: ReactNode; muted?: boolean; style?: StyleProp<TextStyle>; testID?: string }) {
   const t = useTheme();
-  return <Text testID={testID} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: 22 }, style]}>{children}</Text>;
+  return <Text testID={testID} style={[{ fontSize: font.md, color: muted ? t.textMuted : t.text, lineHeight: BODY_LINE_HEIGHT }, style]}>{children}</Text>;
 }
 
 /** Section heading with an optional trailing link ("See all →"). */
@@ -216,7 +259,7 @@ export function SectionTitle({ title, action }: { title: string; action?: { labe
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm }}>
-      <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
       {action ? <LinkText label={action.label} onPress={action.onPress} testID={action.testID} /> : null}
     </View>
   );
@@ -499,7 +542,8 @@ export function Avatar({ name, size = 56, tone = 'tint' }: { name?: string | nul
   const [bg, fg] = { tint: [t.primaryBg, t.primaryText], hero: ['#FFFFFF', t.hero], solid: [t.hero, t.onHero] }[tone];
   return (
     <View importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      {initials ? <Text style={{ color: fg, fontWeight: '800', fontSize: size * 0.36 }}>{initials}</Text> : <Icon name="person" size={size * 0.5} color={fg} />}
+      {/* Decorative initials inside a fixed-size circle (hidden from screen readers): no Dynamic Type, or they overflow. */}
+      {initials ? <Text allowFontScaling={false} style={{ color: fg, fontWeight: '800', fontSize: size * 0.36 }}>{initials}</Text> : <Icon name="person" size={size * 0.5} color={fg} />}
     </View>
   );
 }

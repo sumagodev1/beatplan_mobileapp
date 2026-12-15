@@ -27,7 +27,8 @@ describe('mock auth — same contract as beatplan_back (PHASE2_CONTRACT §3–4)
     const { api } = mk();
     await expect(api.passwordLogin(ORG, EMP, DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
     await expect(api.passwordLogin(ORG, 'emp-0001', DEMO_PASSWORD)).resolves.toHaveProperty('refreshToken');
-    await expect(api.passwordLogin(ORG, 'rahul.patil@demo.local', DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
+    // The backend demo field user has no e-mail; the admin's e-mail is found.
+    await expect(api.passwordLogin(ORG, 'admin@demo.local', DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
   });
 
   it('INVALID_CREDENTIALS for a wrong password AND for an unknown user (no enumeration)', async () => {
@@ -46,10 +47,21 @@ describe('mock auth — same contract as beatplan_back (PHASE2_CONTRACT §3–4)
     await expect(api.passwordLogin(ORG, EMP, DEMO_PASSWORD)).resolves.toHaveProperty('accessToken');
   });
 
-  it('CHANNEL_NOT_ALLOWED for a WEB-only org admin', async () => {
-    const { api } = mk();
-    await expect(api.passwordLogin(ORG, 'admin@demo.local', DEMO_PASSWORD)).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED', status: 403 });
+  it('CHANNEL_NOT_ALLOWED for a role without the mobile channel', async () => {
+    const { api, scenario } = mk();
+    await scenario('CHANNEL_NOT_ALLOWED');
+    await expect(api.passwordLogin(ORG, EMP, DEMO_PASSWORD)).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED', status: 403 });
+    await scenario('');
     await expect(api.passwordLogin(ORG, '9876543211', DEMO_PASSWORD)).resolves.toHaveProperty('accessToken'); // manager: WEB+MOBILE
+  });
+
+  it('Org Admin (Web + Mobile channel, no portal.mobile.access): every /mobile/* route answers 403 FORBIDDEN { permission }', async () => {
+    const { api } = mk();
+    await api.passwordLogin(ORG, 'admin@demo.local', DEMO_PASSWORD);
+    const reg = { deviceId: 'd1', platform: 'ios', model: 'x', osVersion: '1', appVersion: '1', appBuild: 5 };
+    await expect(api.registerDevice(reg, 'k1')).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403, details: { permission: 'portal.mobile.access' } });
+    await expect(api.bootstrap()).rejects.toMatchObject({ code: 'FORBIDDEN', details: { permission: 'portal.mobile.access' } });
+    await expect(api.syncPull('masters', null)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('OTP: server resend timer → RATE_LIMITED with retryAfterSeconds when too soon', async () => {

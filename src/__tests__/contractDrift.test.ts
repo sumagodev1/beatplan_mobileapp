@@ -9,16 +9,28 @@
 import type {
   Bootstrap,
   Branding,
+  DataScope,
   DeviceRegistration,
   DiscoverResponse,
   HeartbeatInput,
   HeartbeatResponse,
+  LocationDisclosureInput,
+  LocationDisclosureResult,
   Me,
+  NavItem,
+  Navigation,
   OtpChallenge,
   PasswordPolicy,
+  ScopesByPermission,
   Tokens,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
+import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
+import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
+import {
+  CAPABILITIES, CAPABILITY_GATE, MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS,
+} from '../core/authz';
+import { MAX_TABS } from '../ui/navItems';
 import type { PullChange, PullResponse, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
 import { activeRules, resolvePasswordPolicy } from '../validation/password';
 
@@ -31,10 +43,15 @@ const available = fs.existsSync(OPENAPI);
 const d = available ? describe : describe.skip;
 if (!available) console.warn(`[contract] SKIPPED: ${OPENAPI} not found (backend checkout missing)`);
 
-type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?: string[]; items?: Schema; $ref?: string };
+type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?: string[]; items?: Schema; $ref?: string; additionalProperties?: Schema | boolean };
 const schemas = (): Record<string, Schema> =>
   (JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { components: { schemas: Record<string, Schema> } }).components.schemas;
 const keysOf = (name: string) => Object.keys(schemas()[name]?.properties ?? {}).sort();
+const propsOf = (name: string, path: string) => {
+  let cur: Schema | undefined = schemas()[name];
+  for (const p of path.split('.').filter(Boolean)) cur = cur?.properties?.[p];
+  return cur;
+};
 const requiredOf = (name: string) => [...(schemas()[name]?.required ?? [])].sort();
 const sorted = (o: object) => Object.keys(o).sort();
 
@@ -49,7 +66,43 @@ const bootstrap: Required<Bootstrap> = {
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
   workflows: { visit: { states: [], transitions: [] } },
+  channels: ['MOBILE'],
+  dataScope: 'OWN',
+  scopesByPermission: {},
+  roles: [],
+  authzVersion: 1,
+  policy: {},
+  mustAcceptLocationDisclosure: false,
+  locationDisclosure: { currentVersion: null },
+  navigation: { tabs: [], drawer: [] },
 };
+/**
+ * Keys a type declares as required (not `?`). Listing them in a `Record<RequiredKeys<T>, true>` makes tsc refuse a
+ * missing or extra key, so the runtime comparison with the spec's `required` below is exact: a field the server always
+ * sends may not be optional on the phone, and an optional server field may not be required on the phone.
+ */
+type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+type ReqList<T> = Record<RequiredKeys<T>, true>;
+const bootstrapRequired: ReqList<Bootstrap> = {
+  user: true, tenant: true, modules: true, permissions: true, policies: true, workflows: true, channels: true, dataScope: true,
+  scopesByPermission: true, roles: true, authzVersion: true, policy: true, mustAcceptLocationDisclosure: true, locationDisclosure: true, navigation: true,
+};
+const meRequired: ReqList<Me> = {
+  user: true, tenant: true, channels: true, roles: true, permissions: true, dataScope: true, scopesByPermission: true, authzVersion: true,
+};
+const hbOutRequired: ReqList<HeartbeatResponse> = {
+  status: true, wipe: true, configurationVersion: true, tenantConfigVersion: true, authzVersion: true, serverTime: true,
+};
+const tenantRequired: ReqList<Bootstrap['tenant']> = { id: true, name: true, code: true, branding: true, configVersion: true, subscriptionActive: true };
+const navItemRequired: ReqList<NavItem> = {
+  key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
+};
+const navigationRequired: ReqList<Navigation> = { tabs: true, drawer: true };
+const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
+const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
+const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '' };
+const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true };
+const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [] };
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
@@ -57,9 +110,13 @@ const me: Required<Me> = {
   tenant: { id: '', name: '', orgCode: '', status: '' },
   channels: [],
   roles: [],
+  permissions: [],
+  dataScope: 'OWN',
+  scopesByPermission: {},
+  authzVersion: 1,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
-const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, serverTime: '' };
+const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
@@ -71,15 +128,77 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     ['DiscoverResponse', discover],
     ['OtpRequestResponse', otp],
     ['TokenResponse', tokens],
-    ['MeResponse', me],
     ['DeviceHeartbeatRequest', hbIn],
-    ['DeviceHeartbeatResponse', hbOut],
     ['SyncOperation', pushItem],
     ['SyncPushResult', pushResult],
     ['PullChange', pullChange],
     ['SyncPullResponse', pullResponse],
   ] as const)('%s has the same fields', (name, sample) => {
     expect(sorted(sample)).toEqual(keysOf(name));
+  });
+
+  it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 included, nothing tolerated)', () => {
+    expect(sorted(me)).toEqual(keysOf('MeResponse'));
+    expect(sorted(hbOut)).toEqual(keysOf('DeviceHeartbeatResponse'));
+  });
+
+  it.each([
+    ['BootstrapResponse', bootstrapRequired],
+    ['MeResponse', meRequired],
+    ['DeviceHeartbeatResponse', hbOutRequired],
+    ['NavigationItem', navItemRequired],
+    ['MobileNavigation', navigationRequired],
+    ['LocationDisclosureRequest', disclosureInRequired],
+    ['LocationDisclosureResponse', disclosureOutRequired],
+  ] as const)('%s: required on the phone exactly where the spec requires it', (name, req) => {
+    expect(sorted(req)).toEqual(requiredOf(name));
+  });
+
+  it('bootstrap tenant: required fields match (subscriptionActive is required now)', () => {
+    expect(sorted(tenantRequired)).toEqual([...(propsOf('BootstrapResponse', 'tenant')?.required ?? [])].sort());
+  });
+
+  it('POST /mobile/me/location-disclosure request / response match', () => {
+    expect(sorted(disclosureIn)).toEqual(keysOf('LocationDisclosureRequest'));
+    expect(sorted(disclosureOut)).toEqual(keysOf('LocationDisclosureResponse'));
+  });
+
+  it('navigation: MobileNavigation { tabs, drawer } of NavigationItem (every field)', () => {
+    expect(sorted({ tabs: [], drawer: [] })).toEqual(keysOf('MobileNavigation'));
+    expect(sorted(navItem)).toEqual(keysOf('NavigationItem'));
+    expect(propsOf('BootstrapResponse', 'navigation')?.$ref).toBe('#/components/schemas/MobileNavigation');
+  });
+
+  it('bootstrap channels / dataScope / roles enums and shapes match', () => {
+    const b$ = schemas().BootstrapResponse!.properties!;
+    const channels: Record<Bootstrap['channels'][number], true> = { WEB: true, MOBILE: true };
+    expect(sorted(channels)).toEqual([...(b$.channels!.items!.enum ?? [])].sort());
+    const scopes: Record<Bootstrap['dataScope'], true> = { OWN: true, REPORTING_SUBTREE: true, TERRITORY_SUBTREE: true, ORG: true };
+    expect(sorted(scopes)).toEqual([...(b$.dataScope!.enum ?? [])].sort());
+    const role: Required<Bootstrap['roles'][number]> = { key: '', name: '' };
+    expect(sorted(role)).toEqual(Object.keys(b$.roles!.items!.properties!).sort());
+  });
+
+  it('scopesByPermission (CR-006) on bootstrap and /auth/me; /auth/me roles carry dataScope + scopeMaxDepth', () => {
+    for (const name of ['BootstrapResponse', 'MeResponse']) {
+      expect(propsOf(name, 'scopesByPermission')?.$ref).toBe('#/components/schemas/ScopesByPermission');
+    }
+    const entry = schemas().ScopesByPermission!.additionalProperties as Schema;
+    const sample: Required<ScopesByPermission[string]> = { dataScope: 'OWN', maxDepth: null };
+    expect(sorted(sample)).toEqual(Object.keys(entry.properties!).sort());
+    expect([...(entry.required ?? [])].sort()).toEqual(sorted(sample));
+    const scopes: Record<DataScope, true> = { OWN: true, REPORTING_SUBTREE: true, TERRITORY_SUBTREE: true, ORG: true };
+    expect(sorted(scopes)).toEqual([...(entry.properties!.dataScope!.enum ?? [])].sort());
+    const meRole: Required<Me['roles'][number]> = { key: '', name: '', dataScope: 'OWN', scopeMaxDepth: null };
+    const meRoles = schemas().MeResponse!.properties!.roles!.items!;
+    expect(sorted(meRole)).toEqual(Object.keys(meRoles.properties!).sort());
+    expect(sorted(meRole)).toEqual([...(meRoles.required ?? [])].sort());
+  });
+
+  it('push result error carries details { permission, reason } (PHASE4 BLOCKED_BY_POLICY refusals)', () => {
+    const err = propsOf('SyncPushResult', 'error');
+    expect(Object.keys(err?.properties ?? {}).sort()).toEqual(['code', 'details', 'message']);
+    expect(Object.keys(err?.properties?.details?.properties ?? {}).sort()).toEqual(['permission', 'reason']);
   });
 
   it('DeviceRegisterRequest: every mobile field exists on the server', () => {
@@ -89,14 +208,11 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(requiredOf('DeviceRegisterRequest').filter((k) => !(k in reg))).toEqual([]);
   });
 
-  it('BootstrapResponse (PHASE3: modules, tenant.branding, tenant.configVersion) fields match', () => {
+  it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
     expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
-    // Decision (a) (shared contract, backend implementing): tenant.subscriptionActive. Optional on the phone (older
-    // server = active), so it is accepted whether or not this backend checkout already has it; nothing else may drift.
-    const serverTenant = Object.keys(b$.tenant!.properties!);
-    expect(sorted(bootstrap.tenant)).toEqual([...new Set([...serverTenant, 'subscriptionActive'])].sort());
+    expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
     expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
   });
@@ -141,5 +257,100 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
       DUPLICATE_ALREADY_PROCESSED: true,
     };
     expect(sorted(all)).toEqual([...(schemas().SyncPushResult!.properties!.status!.enum ?? [])].sort());
+  });
+});
+
+/**
+ * Generated code is current (review H6 / H7): src/core/api/generated.ts records the sha256 of the OpenAPI document it
+ * was generated from, src/core/api/authzSeed.generated.ts the sha256 of beatplan_back/docs/authz-seed.json. A backend
+ * contract change without `npm run gen:api` fails here (and in CI).
+ */
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { createHash } = require('crypto') as { createHash(a: 'sha256'): { update(b: string): { digest(e: 'hex'): string } } };
+const sha256 = (file: string) => createHash('sha256').update(fs.readFileSync(file, 'utf8')).digest('hex');
+const firstLine = (file: string) => fs.readFileSync(file, 'utf8').split('\n')[0]!;
+d('generated API code is current (npm run gen:api)', () => {
+  it('src/core/api/generated.ts was generated from the current docs/openapi.json', () => {
+    expect(firstLine(`${__dirname}/../core/api/generated.ts`)).toBe(`// openapi-sha256: ${sha256(OPENAPI)}`);
+  });
+});
+
+/**
+ * PHASE4_CONTRACT §11: the platform authorization seed (permission gates, sync gates, mobile navigation, surfaces,
+ * system roles, disclosure version) published by the backend as JSON. The app and the mock read ONLY the generated
+ * src/core/api/authzSeed.generated.ts; this compares it with the JSON (no parsing of backend TypeScript).
+ */
+const AUTHZ_JSON = `${__dirname}/../../../beatplan_back/docs/authz-seed.json`;
+const seedAvailable = fs.existsSync(AUTHZ_JSON);
+if (!seedAvailable) console.warn(`[contract] SKIPPED: ${AUTHZ_JSON} not found (backend checkout missing)`);
+(seedAvailable ? describe : describe.skip)('mobile ↔ backend authorization seed (docs/authz-seed.json)', () => {
+  type Json = Record<string, unknown> & {
+    gates: Record<string, string[]>;
+    syncPushGates: Record<string, string>;
+    syncPullGates: Record<string, string>;
+    navigation: { key: string; surface: string; gateKey: string | null; permissionKeys: string[] }[];
+    systemRoles: { key: string; permissionKeys: string[] }[];
+    locationDisclosure: { currentVersion: string | null };
+  };
+  const json = (): Json => JSON.parse(fs.readFileSync(AUTHZ_JSON, 'utf8')) as Json;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const gen = require('../../scripts/gen-api.js') as { mobileAuthzSeed(j: unknown): unknown };
+  const sameSet = (a: readonly string[], b: readonly string[]) => expect([...a].sort()).toEqual([...b].sort());
+
+  it('the committed generated file is exactly what gen:api makes from the current JSON', () => {
+    expect(firstLine(`${__dirname}/../core/api/authzSeed.generated.ts`)).toBe(`// authz-seed-sha256: ${sha256(AUTHZ_JSON)}`);
+    expect(JSON.parse(JSON.stringify(AUTHZ_SEED))).toEqual(gen.mobileAuthzSeed(json()));
+  });
+
+  it('every capability uses a gate the server defines, with the server any-of set', () => {
+    const gates = json().gates;
+    for (const [cap, gate] of Object.entries(CAPABILITY_GATE)) {
+      expect([cap, gate, !!gates[gate]]).toEqual([cap, gate, true]);
+      sameSet(CAPABILITIES[cap as keyof typeof CAPABILITY_GATE], gates[gate]!);
+    }
+  });
+
+  it("sync push any-of sets (entity + op) are the server's", () => {
+    const { gates, syncPushGates } = json();
+    for (const entity of ['customer', 'visit', 'attendance'] as const) {
+      for (const op of ['CREATE', 'UPDATE', 'DELETE', 'ACTION'] as const) {
+        const gate = syncPushGates[`${entity}/${op}`];
+        expect([entity, op, !!gate && !!gates[gate]]).toEqual([entity, op, true]);
+        sameSet(SYNC_PUSH_PERMISSIONS[entity][op], gates[gate!]!);
+      }
+    }
+  });
+
+  it("sync pull any-of sets are the server's, and the list screens use the same sets", () => {
+    const { gates, syncPullGates } = json();
+    expect(Object.keys(SYNC_PULL_PERMISSIONS).sort()).toEqual(Object.keys(syncPullGates).sort());
+    for (const [ds, gate] of Object.entries(syncPullGates)) sameSet(SYNC_PULL_PERMISSIONS[ds] ?? [], gates[gate]!);
+    sameSet(CAPABILITIES['customers.view'], SYNC_PULL_PERMISSIONS.customers!);
+    sameSet(CAPABILITIES['visits.view'], SYNC_PULL_PERMISSIONS.visits!);
+    sameSet(CAPABILITIES['attendance.view'], SYNC_PULL_PERMISSIONS.attendance!);
+  });
+
+  it('mock demo roles hold exactly the backend system role permissions (Field Employee = MOBILE keys only)', () => {
+    const role = (k: string) => json().systemRoles.find((r) => r.key === k)!.permissionKeys;
+    sameSet(FIELD_EMPLOYEE_PERMISSIONS, role('FIELD_EMPLOYEE'));
+    sameSet(MANAGER_PERMISSIONS, role('MANAGER'));
+    sameSet(ORG_ADMIN_PERMISSIONS, role('ORG_ADMIN'));
+  });
+
+  it('mobile navigation (mock + offline fallback): same items and resolved any-of sets as the server rows', () => {
+    const { gates, navigation } = json();
+    const server = navigation.filter((n) => n.surface.startsWith('MOBILE_'));
+    const mine = [...demoNavigation.tabs, ...demoNavigation.drawer];
+    expect(mine.map((i) => i.key).sort()).toEqual(server.map((r) => r.key).sort());
+    for (const item of mine) {
+      const row = server.find((r) => r.key === item.key)!;
+      sameSet(item.permissionKeys, row.gateKey ? gates[row.gateKey]! : row.permissionKeys);
+    }
+    expect(MAX_TABS).toBe((json().surfaces as { key: string; maxItems: number | null }[]).find((x) => x.key === 'MOBILE_TAB')!.maxItems);
+  });
+
+  it('mobile access key and disclosure version come from the seed', () => {
+    expect(MOBILE_ACCESS_PERMISSION).toBe((json().surfaces as { key: string; accessPermissionKey: string }[]).find((x) => x.key === 'MOBILE_TAB')!.accessPermissionKey);
+    expect(SEED_LOCATION_DISCLOSURE_VERSION).toBe(json().locationDisclosure.currentVersion);
   });
 });

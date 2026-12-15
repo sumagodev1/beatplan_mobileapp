@@ -4,23 +4,34 @@ import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from '../
 type Row = {
   operation_id: string; seq: number; entity: string; entity_id: string; op: string; action: string | null;
   payload: string; base_version: number | null; depends_on: string | null; status: string; attempts: number;
-  last_error_code: string | null; last_error_message: string | null; next_attempt_at: number;
+  last_error_code: string | null; last_error_message: string | null; last_error_details: string | null; next_attempt_at: number;
   server_record: string | null; resolution: string | null; client_time: string; created_at: number; updated_at: number;
 };
 
 const COLS: Record<keyof OutboxOperation, string> = {
   operationId: 'operation_id', seq: 'seq', entity: 'entity', entityId: 'entity_id', op: 'op', action: 'action',
   payload: 'payload', baseVersion: 'base_version', dependsOn: 'depends_on', status: 'status', attempts: 'attempts',
-  lastErrorCode: 'last_error_code', lastErrorMessage: 'last_error_message', nextAttemptAt: 'next_attempt_at',
+  lastErrorCode: 'last_error_code', lastErrorMessage: 'last_error_message', lastErrorDetails: 'last_error_details', nextAttemptAt: 'next_attempt_at',
   serverRecord: 'server_record', resolution: 'resolution', clientTime: 'client_time', createdAt: 'created_at', updatedAt: 'updated_at',
 };
+
+/** Details are informational: a damaged value must never make the outbox unreadable. */
+function parseJson(v: string | null): Record<string, unknown> | null {
+  if (!v) return null;
+  try {
+    const o = JSON.parse(v) as unknown;
+    return o && typeof o === 'object' ? (o as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
 
 function fromRow(r: Row): OutboxOperation {
   return {
     operationId: r.operation_id, seq: r.seq, entity: r.entity as OutboxOperation['entity'], entityId: r.entity_id,
     op: r.op as OutboxOperation['op'], action: r.action, payload: JSON.parse(r.payload), baseVersion: r.base_version,
     dependsOn: r.depends_on, status: r.status as OutboxOperation['status'], attempts: r.attempts,
-    lastErrorCode: r.last_error_code, lastErrorMessage: r.last_error_message, nextAttemptAt: r.next_attempt_at,
+    lastErrorCode: r.last_error_code, lastErrorMessage: r.last_error_message, lastErrorDetails: parseJson(r.last_error_details), nextAttemptAt: r.next_attempt_at,
     serverRecord: r.server_record ? JSON.parse(r.server_record) : null, resolution: r.resolution as OutboxOperation['resolution'],
     clientTime: r.client_time, createdAt: r.created_at, updatedAt: r.updated_at,
   };
@@ -28,7 +39,7 @@ function fromRow(r: Row): OutboxOperation {
 
 function toDb(key: keyof OutboxOperation, value: unknown): string | number | null {
   if (value === undefined || value === null) return null;
-  if (key === 'payload' || key === 'serverRecord') return JSON.stringify(value);
+  if (key === 'payload' || key === 'serverRecord' || key === 'lastErrorDetails') return JSON.stringify(value);
   return value as string | number;
 }
 

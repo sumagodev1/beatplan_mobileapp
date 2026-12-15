@@ -5,14 +5,17 @@ import { router, type Href } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { env } from '../config/env';
-import { Avatar, HeaderButton, IconChip } from './components';
+import { Avatar, CountBadge, HEADING_MAX_FONT_SCALE, HeaderButton, IconChip, useDrawerSyncBadge } from './components';
 import { DrawerContext, type DrawerApi } from './drawerContext';
 import { Icon, type IconName } from './icons';
 import { useConfirmLogout } from './logout';
 import { useErrorText } from './hooks';
-import { visibleDrawerKeys } from './navItems';
+import { resolveNavigation } from './navItems';
 import { overrideStatusBar } from './statusBar';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
+
+/** Largest Dynamic Type factor for drawer item labels (16 pt → max ~26 pt). */
+const DRAWER_LABEL_MAX_FONT_SCALE = 1.6;
 
 /**
  * App drawer built from React Native core only (Modal + Animated) — no gesture-handler / reanimated native
@@ -86,9 +89,11 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   const boot = useApp((s) => s.bootstrap);
   const orgCode = useApp((s) => s.orgCode);
   const biometric = useApp((s) => s.biometric);
-  const modules = useApp((s) => s.bootstrap?.modules);
-  // Rows of modules the organization has not enabled are not shown (PHASE3_CONTRACT §4).
-  const shown = visibleDrawerKeys(modules);
+  // Business rows: server navigation (PHASE4_CONTRACT §8) + tabs beyond the 4-tab maximum, filtered by permissions and
+  // enabled modules (PHASE3_CONTRACT §4). System rows (language, security, updates, about, log out) always stay.
+  const rows = resolveNavigation(boot).drawer;
+  // Sync moved here by the tab limit (surface MOBILE_TAB maxItems): its attention badge comes along.
+  const syncBadge = useDrawerSyncBadge();
   const confirmLogout = useConfirmLogout();
   const errorText = useErrorText();
   const [checking, setChecking] = useState(false);
@@ -130,7 +135,7 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
             <HeaderButton testID="drawer-close" icon="close" label={tr('drawer.close')} onPress={() => onClose()} />
           </View>
           <View style={{ gap: 2 }}>
-            <Text accessibilityRole="header" numberOfLines={2} style={{ color: t.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name ?? ''}</Text>
+            <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name ?? ''}</Text>
             <Text numberOfLines={2} style={{ color: t.onHeroMuted, fontSize: font.sm }}>
               {[boot?.tenant.name, orgCode].filter(Boolean).join(' · ')}
             </Text>
@@ -139,8 +144,17 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
         </View>
 
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.xs, paddingBottom: spacing.lg }}>
-          <DrawerItem k="profile" icon="person" label={tr('profile.title')} onPress={() => go('/(app)/(tabs)/profile')} />
-          {shown.has('attendance') ? <DrawerItem k="attendance" icon="attendance" label={tr('home.attendance')} onPress={() => go('/(app)/attendance')} /> : null}
+          {rows.map((r) => (
+            <DrawerItem
+              key={r.key}
+              k={r.key}
+              icon={r.icon}
+              label={tr(r.labelKey)}
+              badge={r.key === 'sync' ? syncBadge : 0}
+              value={r.key === 'sync' && syncBadge ? tr('tabs.badge', { count: syncBadge }) : null}
+              onPress={() => go(r.href)}
+            />
+          ))}
           <DrawerItem k="language" icon="language" label={tr('profile.language')} value={tr(`language.${i18n.language}`)} onPress={() => go('/language')} />
           {biometric.available ? <DrawerItem k="security" icon="shield" label={tr('profile.security')} onPress={() => go('/(app)/(tabs)/profile')} /> : null}
           <DrawerItem k="updates" icon="update" label={tr('profile.checkUpdates')} value={checking ? tr('common.loading') : checkMsg} onPress={checkUpdates} busy={checking} />
@@ -161,8 +175,8 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   );
 }
 
-function DrawerItem({ k, icon, label, value, onPress, tone = 'default', busy }: {
-  k: string; icon: IconName; label: string; value?: string | null; onPress?: () => void; tone?: 'default' | 'danger'; busy?: boolean;
+function DrawerItem({ k, icon, label, value, onPress, tone = 'default', busy, badge }: {
+  k: string; icon: IconName; label: string; value?: string | null; onPress?: () => void; tone?: 'default' | 'danger'; busy?: boolean; badge?: number;
 }) {
   const t = useTheme();
   const danger = tone === 'danger';
@@ -170,9 +184,11 @@ function DrawerItem({ k, icon, label, value, onPress, tone = 'default', busy }: 
     <>
       <IconChip name={icon} size={40} tone={danger ? 'danger' : 'primary'} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: danger ? t.danger : t.text, fontSize: font.md, fontWeight: '700' }}>{label}</Text>
+        {/* Navigation chrome (like the tab bar): capped so long words ("Attendance") never break mid-word at the largest sizes. */}
+        <Text maxFontSizeMultiplier={DRAWER_LABEL_MAX_FONT_SCALE} style={{ color: danger ? t.danger : t.text, fontSize: font.md, fontWeight: '700' }}>{label}</Text>
         {value ? <Text style={{ color: t.textMuted, fontSize: font.xs, lineHeight: 16 }}>{value}</Text> : null}
       </View>
+      {badge ? <CountBadge testID={`drawer-item-${k}-badge`} count={badge} border={t.bg} inline /> : null}
       {onPress && !danger ? <Icon name="chevronRight" size={14} color={t.textMuted} /> : null}
     </>
   );

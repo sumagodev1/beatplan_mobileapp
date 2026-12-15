@@ -5,6 +5,7 @@ import { actions, repos, todayStr, useApp } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
+  HEADING_MAX_FONT_SCALE,
 } from '../../../ui/components';
 import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
@@ -14,6 +15,7 @@ import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/module
 import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
+import { useFieldAction } from '../../../ui/permissionGate';
 
 function greetingKey(now = new Date()) {
   const h = now.getHours();
@@ -26,11 +28,14 @@ export default function Home() {
   const gate = useApp((s) => s.gate);
   const counts = useApp((s) => s.counts);
   const modules = useApp((s) => s.bootstrap?.modules);
+  // Home shows only what the organization's modules AND the user's permissions allow (PHASE3 §4, PHASE4 §7–8).
   // M-M3: subscription not active (or no module at all) → one calm state instead of empty tiles.
   const inactive = showsSubscriptionInactive(boot);
   // Home shows only what the organization's modules enable (PHASE3_CONTRACT §4); Sync is always there.
-  const sections = visibleHomeSections(modules);
-  const quick = visibleQuickActions(modules);
+  const sections = visibleHomeSections(modules, boot);
+  const quick = visibleQuickActions(modules, boot);
+  // New customer is a field action: the location disclosure comes first when it is still needed (PHASE4 §7).
+  const fieldAction = useFieldAction();
   const drawer = useDrawer();
   const today = todayStr();
   const theme = useTheme();
@@ -76,7 +81,7 @@ export default function Home() {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
-          <Text accessibilityRole="header" numberOfLines={1} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
+          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
             {name}
           </Text>
         </View>
@@ -134,7 +139,7 @@ export default function Home() {
             </Row>
             <View style={{ gap: 4 }}>
               <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>
-              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
                 {heroTitle}
               </Text>
               {next?.customerAddress ? <Text numberOfLines={1} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{next.customerAddress}</Text> : null}
@@ -188,7 +193,7 @@ export default function Home() {
       <SectionTitle title={t('home.quickAccess')} />
       <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
         {quick.includes('attendance') ? <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
-        {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} /> : null}
+        {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => fieldAction(() => router.push('/(app)/customer-new'))} /> : null}
         <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
         <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
       </Row>

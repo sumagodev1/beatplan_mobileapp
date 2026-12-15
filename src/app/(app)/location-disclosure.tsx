@@ -1,0 +1,106 @@
+import { useState } from 'react';
+import { View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp } from '../../core/app';
+import { Body, Button, Card, IconChip, Row, Screen, Title } from '../../ui/components';
+import { InlineError } from '../../ui/authComponents';
+import { useErrorText } from '../../ui/hooks';
+import { spacing } from '../../ui/theme';
+import { needsLocationDisclosure } from '../../core/authz';
+import { takePendingFieldAction } from '../../ui/permissionGate';
+
+/**
+ * Prominent location disclosure (PHASE4_CONTRACT §7; Google Play "prominent disclosure" / App Store purpose text).
+ * Shown after sign-in while the bootstrap says mustAcceptLocationDisclosure, and before any field action. "Not now"
+ * keeps the app usable for viewing and syncing work already saved on this phone; field actions ask again.
+ * The OS location permission prompt is a separate, later step (on the first action that needs a fix).
+ * After "I agree" the field action that opened this screen continues. Once agreed, Profile opens it read-only.
+ */
+export default function LocationDisclosure() {
+  const { t } = useTranslation();
+  const { from } = useLocalSearchParams<{ from?: string }>();
+  const online = useApp((s) => s.online);
+  // Already agreed (opened from Profile): read-only review, nothing to accept.
+  const accepted = useApp((s) => !!s.bootstrap && !needsLocationDisclosure(s.bootstrap));
+  const textUpdated = useApp((s) => s.disclosureTextUpdated);
+  const [reviewOnly] = useState(accepted);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const errorText = useErrorText();
+  const fromAction = from === 'action' || from === 'review';
+
+  const leave = () => {
+    if (fromAction && router.canGoBack()) router.back();
+    else router.replace(actions.nextRoute());
+  };
+
+  async function accept() {
+    setBusy(true);
+    setError(null);
+    try {
+      const outcome = await actions.acceptLocationDisclosure();
+      // A newer text was published meanwhile: stay, show the notice, the user reads and agrees again.
+      if (outcome === 'TEXT_UPDATED') return;
+      const resume = takePendingFieldAction();
+      leave();
+      // Continue the field action that opened this screen (no second tap).
+      if (resume) setTimeout(() => void resume(), 0);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function notNow() {
+    takePendingFieldAction();
+    actions.deferLocationDisclosure();
+    leave();
+  }
+
+  const points = [
+    { key: 'use', icon: 'location' as const },
+    { key: 'background', icon: 'clock' as const },
+    { key: 'sharing', icon: 'shield' as const },
+    { key: 'choice', icon: 'info' as const },
+  ];
+
+  return (
+    <Screen
+      testID="location-disclosure-screen"
+      footer={
+        reviewOnly ? (
+          <Button testID="disclosure-close" title={t('disclosure.close')} variant="secondary" onPress={leave} />
+        ) : (
+          <View style={{ gap: spacing.sm }}>
+            <Button testID="disclosure-accept" title={t('disclosure.accept')} onPress={accept} loading={busy} />
+            <Button testID="disclosure-not-now" title={t('disclosure.notNow')} variant="ghost" onPress={notNow} disabled={busy} />
+          </View>
+        )
+      }
+    >
+      <IconChip name="location" size={64} />
+      <Title>{t('disclosure.title')}</Title>
+      {textUpdated && !reviewOnly ? (
+        <Card testID="disclosure-text-updated">
+          <Body>{t('disclosure.textUpdated')}</Body>
+        </Card>
+      ) : null}
+      <Body>{t('disclosure.intro')}</Body>
+      <Card>
+        {points.map((p) => (
+          <Row key={p.key} style={{ alignItems: 'flex-start', gap: spacing.md }}>
+            <IconChip name={p.icon} size={36} />
+            <View style={{ flex: 1 }}>
+              <Body testID={`disclosure-${p.key}`}>{t(`disclosure.${p.key}`)}</Body>
+            </View>
+          </Row>
+        ))}
+      </Card>
+      {reviewOnly ? <Body muted testID="disclosure-accepted-note">{t('disclosure.acceptedNote')}</Body> : null}
+      {!online && !reviewOnly ? <Body muted testID="disclosure-offline-note">{t('disclosure.offlineNote')}</Body> : null}
+      <InlineError message={error} />
+    </Screen>
+  );
+}

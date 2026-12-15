@@ -5,6 +5,7 @@
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
 import { isHeldOp, type OutboxOperation } from '../core/sync/types';
+import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
 export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'hold'];
@@ -52,3 +53,39 @@ export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | '
   return d.t('sync.opTitle.record', { entity: d.entityLabel, date: d.date });
 }
 
+
+/**
+ * Review L6: a queued op that waits behind an earlier op of the same record which is blocked (refused for
+ * authorization) or in conflict. The engine keeps record order, so it is not sent until that one is resolved; the card
+ * says so instead of looking stuck. (Ops behind held ops are held themselves and explained as such.)
+ */
+export function waitsForEarlierChange(
+  op: Pick<OutboxOperation, 'entityId' | 'seq' | 'status'>,
+  all: readonly Pick<OutboxOperation, 'entityId' | 'seq' | 'status' | 'lastErrorCode'>[],
+): boolean {
+  if (op.status !== 'QUEUED') return false;
+  return all.some(
+    (o) => o.entityId === op.entityId && o.seq < op.seq && (o.status === 'CONFLICT' || (o.status === 'BLOCKED_BY_POLICY' && !isHeldOp(o as OutboxOperation))),
+  );
+}
+
+/** Any op refused because the role lacks a permission (Issues shows "ask your administrator" guidance once). */
+export function hasPermissionRefusals(ops: readonly Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails' | 'status'>[]): boolean {
+  return ops.some((o) => o.status !== 'SYNCED' && !!forbiddenInfo(o)?.permission);
+}
+
+/**
+ * Readable reason of an op refused for authorization (PHASE4: push FORBIDDEN { permission } / { reason }), or null for
+ * any other error (the generic error text applies). `code` is what support needs ("FORBIDDEN · customer.record.create").
+ * It stays under Issues (never "On hold": only the organization's module / subscription switches are held).
+ */
+export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): { key: string; code: string; disclosure: boolean } | null {
+  const info = forbiddenInfo(op);
+  if (!info) return null;
+  if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  return {
+    key: info.permission ? 'sync.forbiddenPermission' : 'errors.FORBIDDEN',
+    code: info.permission ? `FORBIDDEN · ${info.permission}` : 'FORBIDDEN',
+    disclosure: false,
+  };
+}

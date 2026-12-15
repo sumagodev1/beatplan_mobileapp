@@ -1,4 +1,6 @@
-import type { Bootstrap, Branding } from './contracts';
+import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation, ScopesByPermission } from './contracts';
+import { AUTHZ_SEED } from './authzSeed.generated';
+import { seedMobileNavigation } from '../navigationSeed';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -9,16 +11,57 @@ export const DEMO_MOBILE = '9876543210';
 export const DEMO_OTP = '123456';
 export const DEMO_PASSWORD = 'Demo@1234';
 
-/** Seed users — same as the backend DEMO seed (PHASE2_CONTRACT §3). */
-export type DemoUser = {
-  id: string; name: string; mobile: string; email: string; employeeCode: string;
-  channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string }[];
+/**
+ * Role permission seeds — the backend system roles, generated from beatplan_back/docs/authz-seed.json (`systemRoles`,
+ * PHASE4_CONTRACT §11). Field Employee = Mobile only (MOBILE keys only); Manager = Web + Mobile; Organization Admin =
+ * calculated Web + Mobile (fix round 2) but without portal.mobile.access, so every /mobile/* route answers 403 FORBIDDEN
+ * { permission } and the phone shows "mobile app not available" (review M5).
+ */
+const systemRolePermissions = (key: string): string[] => {
+  const role = AUTHZ_SEED.systemRoles.find((r) => r.key === key);
+  if (!role) throw new Error(`authz seed has no system role ${key}: run npm run gen:api`);
+  return [...role.permissionKeys];
 };
+export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE');
+export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
+export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
+
+/** Seed users — same as the backend DEMO seed (prisma/seed-demo.ts: field, manager, admin; reporting field → manager → admin). */
+export type DemoUser = {
+  id: string; name: string; mobile: string; email: string | null; employeeCode: string;
+  channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
+  permissions: string[]; dataScope: DataScope;
+};
+/**
+ * Mock of the server's scopesByPermission (CR-006): every effective permission at the user's scope. The demo users hold
+ * one role each, so per-permission scope = the role's scope (the server computes the real per-permission union).
+ */
+export function mockScopesByPermission(permissions: readonly string[], dataScope: DataScope, maxDepth: number | null = null): ScopesByPermission {
+  return Object.fromEntries(permissions.map((k) => [k, { dataScope, maxDepth }]));
+}
+
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: 'rahul.patil@demo.local', employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }] },
-  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: 'sneha.kulkarni@demo.local', employeeCode: 'EMP-0002', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }] },
-  { id: 'u-3', name: 'Demo Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0003', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization admin' }] },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
+  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
+
+/**
+ * Navigation seed (PHASE4_CONTRACT §8, platform tables navigation_items / navigation_surfaces): MOBILE_TAB +
+ * MOBILE_DRAWER, generated from the backend seed. The server filters by permission + enabled module before sending.
+ */
+export const demoNavigation: Navigation = seedMobileNavigation();
+
+/** Effective policy seed (PHASE4_CONTRACT §6; section / field names as the web policy editor). */
+export const demoEffectivePolicy: EffectivePolicy = {
+  gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
+  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
+  visit: { radiusM: 200, allowUnplanned: true },
+  beat: { approvalRequired: true, allowAdhoc: true },
+  device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
+  customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true },
+  notification: { dailyDigestEmail: false },
+};
 
 /** Tenant policy seed (tenant data, not app logic). */
 export const demoTenantPolicy = {
@@ -48,8 +91,17 @@ export const demoBootstrap: Bootstrap = {
     subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
-  permissions: ['attendance.self.mark', 'visit.self.execute', 'customer.self.create', 'sync.self.use'],
+  permissions: [...FIELD_EMPLOYEE_PERMISSIONS],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
+  channels: ['MOBILE'],
+  dataScope: 'OWN',
+  scopesByPermission: mockScopesByPermission(FIELD_EMPLOYEE_PERMISSIONS, 'OWN'),
+  roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }],
+  authzVersion: 1,
+  policy: demoEffectivePolicy,
+  mustAcceptLocationDisclosure: false,
+  locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
+  navigation: demoNavigation,
   workflows: {
     visit: {
       states: [

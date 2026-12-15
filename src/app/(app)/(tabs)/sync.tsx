@@ -3,7 +3,8 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
-import { ALERT_TABS, groupOperations, opTitle, SYNC_TABS as TABS, type SyncTab } from '../../../ui/syncGroups';
+import { router } from 'expo-router';
+import { ALERT_TABS, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
@@ -14,6 +15,8 @@ import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../c
 import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
 
+/** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
+const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
 const EMPTY_KEY: Record<SyncTab, string> = { queue: 'sync.emptyQueue', conflicts: 'sync.emptyConflicts', failed: 'sync.emptyFailed', hold: 'sync.emptyHold' };
 
 /**
@@ -93,15 +96,23 @@ export default function SyncCentre() {
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}
       {tab === 'hold' && lists.hold.length > 0 ? <HeldNotice heldModules={lists.hold.map((o) => ENTITY_MODULE[o.entity])} /> : null}
+      {tab === 'failed' && hasPermissionRefusals(lists.failed) ? (
+        <Card testID="sync-ask-admin">
+          <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+            <IconChip name="info" size={36} />
+            <Body style={{ flex: 1 }}>{t('sync.askAdmin')}</Body>
+          </Row>
+        </Card>
+      ) : null}
       {data !== null && shown.length === 0 ? <Empty icon={tab === 'failed' || tab === 'hold' ? 'info' : 'check'} message={t(EMPTY_KEY[tab])} /> : null}
       {shown.map((op) => (
-        <OpCard key={op.operationId} op={op} errorText={(c) => errorText(new ApiError(toErrorCode(c), '', false))} />
+        <OpCard key={op.operationId} op={op} waiting={waitsForEarlierChange(op, ops)} errorText={(c) => errorText(new ApiError(toErrorCode(c), '', false))} />
       ))}
     </Screen>
   );
 }
 
-function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: string) => string }) {
+function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: boolean; errorText: (code: string) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -114,6 +125,8 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
   const waitingForSubscription = held && op.lastErrorCode === SUBSCRIPTION_EXPIRED;
   const moduleKey = ENTITY_MODULE[op.entity];
   const stillOff = held && (!subscriptionActive || !isModuleEnabled(modules, moduleKey));
+  // PHASE4: refused for authorization — readable reason, the permission / reason for support, stays under Issues.
+  const forbidden = forbiddenText(op);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -155,15 +168,24 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
       </Row>
       <Body style={{ fontWeight: '700' }}>{title}</Body>
       <Body muted>{formatDateTime(op.createdAt, i18n.language)} · {t('sync.attempts', { count: op.attempts })}</Body>
+      {waiting ? <Body testID="op-waiting-earlier" muted>{t('sync.waitingEarlier')}</Body> : null}
       {waitingForSubscription ? (
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
+      ) : forbidden && op.status !== 'CONFLICT' ? (
+        <>
+          <Body testID="op-forbidden">{t(forbidden.key)}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: forbidden.code })}</Body>
+          {forbidden.disclosure ? (
+            <Button testID="op-review-disclosure" icon="location" title={t('disclosure.review')} variant="secondary" onPress={() => router.push({ pathname: '/(app)/location-disclosure', params: { from: 'action' } })} />
+          ) : null}
+        </>
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
         <>
           <Body muted>{errorText(op.lastErrorCode)}</Body>
           {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
-            <Body testID="op-error-code" muted style={{ fontSize: 12 }}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+            <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           ) : null}
         </>
       ) : null}

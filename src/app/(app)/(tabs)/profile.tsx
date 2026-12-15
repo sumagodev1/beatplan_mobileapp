@@ -51,6 +51,23 @@ export default function Profile() {
           <ListRow icon="pending" title={t('profile.confirmQueued')} />
         </Card>
       ) : null}
+      {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
+        <Card testID="access-card">
+          <SectionLabel text={t('authz.access')} />
+          {boot?.roles?.length ? <ListRow testID="profile-roles" icon="person" title={t('authz.roles')} value={boot.roles.map((r) => r.name).join(', ')} /> : null}
+          {boot?.dataScope ? <ListRow testID="profile-data-scope" icon="building" title={t('authz.dataScope')} value={t(`authz.scope.${boot.dataScope}`, { defaultValue: boot.dataScope })} /> : null}
+          {typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
+            <ListRow
+              testID="profile-location-disclosure"
+              icon="location"
+              title={t('disclosure.title')}
+              value={boot.mustAcceptLocationDisclosure ? t('disclosure.statusPending') : t('disclosure.statusAccepted')}
+              // Pending → review and agree; agreed → read the text again (read-only).
+              onPress={() => router.push({ pathname: '/(app)/location-disclosure', params: { from: boot.mustAcceptLocationDisclosure ? 'action' : 'review' } })}
+            />
+          ) : null}
+        </Card>
+      ) : null}
       {biometric.available ? (
         <Card testID="security-card">
           <SectionLabel text={t('profile.security')} />
