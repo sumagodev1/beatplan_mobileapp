@@ -1,8 +1,9 @@
-import type { BeatplanApi } from './contracts';
+import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
-import { DATASET_MODULE, ENTITY_MODULE } from '../modules';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
+import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
+import { CAPABILITIES, capabilityForOp, LOCATION_DISCLOSURE_REASON } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition } from '../workflow/workflow';
@@ -29,6 +30,13 @@ type ServerState = {
 export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
 
 const STATE_KEY = 'mock-server-state-v1';
+
+/** Pull datasets → view permissions (any of); masters and terminology need none. */
+const PULL_PERMISSIONS: Partial<Record<string, readonly string[]>> = {
+  customers: CAPABILITIES['customers.view'],
+  visits: CAPABILITIES['beat.view'],
+  attendance: CAPABILITIES['attendance.view'],
+};
 export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
 
 export function createMockApi(deps: {
@@ -46,7 +54,7 @@ export function createMockApi(deps: {
     if (!deps.isOnline()) throw new ApiError('NETWORK_ERROR', 'Network unavailable', true);
   };
   const auth = createMockAuth({ kv: deps.kv, now: deps.now ?? Date.now, online, wait });
-  const { guardSession, currentUser, ...authApi } = auth;
+  const { guardSession, currentUser, locationDisclosureAccepted, ...authApi } = auth;
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -169,12 +177,23 @@ export function createMockApi(deps: {
       const u = await currentUser();
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
+      // Decision (a): no module while the subscription is not active.
+      const modules = subscriptionActive ? demoBootstrap.modules.filter((m) => !disabled.includes(m)) : [];
+      // PHASE4_CONTRACT §8: the server sends only the items the caller may see (permission any-of + enabled module).
+      const visible = (items: NavItem[]) =>
+        items.filter((i) => (!i.permissionKeys?.length || i.permissionKeys.some((k) => u.permissions.includes(k))) && isModuleEnabled(modules, i.moduleKey));
       return {
         ...demoBootstrap,
         tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv), subscriptionActive },
-        // Decision (a): no module while the subscription is not active.
-        modules: subscriptionActive ? demoBootstrap.modules.filter((m) => !disabled.includes(m)) : [],
+        modules,
         user: { id: u.id, name: u.name, mobile: u.mobile, employeeCode: u.employeeCode },
+        permissions: [...u.permissions],
+        channels: [...u.channels],
+        dataScope: u.dataScope,
+        roles: [...u.roles],
+        authzVersion: await mockAuthzVersion(deps.kv),
+        mustAcceptLocationDisclosure: !(await locationDisclosureAccepted()),
+        navigation: { tabs: visible(demoBootstrap.navigation!.tabs), drawer: visible(demoBootstrap.navigation!.drawer) },
       };
     },
     async syncPush(operations) {
@@ -184,6 +203,8 @@ export function createMockApi(deps: {
       const s = await load();
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
+      const user = await currentUser();
+      const disclosureAccepted = await locationDisclosureAccepted();
       const results: PushResult[] = [];
       for (const op of operations) {
         // Decision (b): an already-processed operationId returns its original result before any module check.
@@ -200,6 +221,17 @@ export function createMockApi(deps: {
         // Module switched off: the op is NOT recorded, so the phone keeps it and it succeeds after re-enabling.
         if (disabled.includes(ENTITY_MODULE[op.entity])) {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'MODULE_NOT_ENABLED', message: 'Module not enabled' } });
+          continue;
+        }
+        // PHASE4_CONTRACT §7: permission, then the location disclosure (field actions). Not recorded either: the phone
+        // keeps the op and sends it again (same operationId) once allowed.
+        const needed = CAPABILITIES[capabilityForOp(op)];
+        if (!needed.some((k) => user.permissions.includes(k))) {
+          results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Missing permission', details: { permission: needed[0] } } });
+          continue;
+        }
+        if (!disclosureAccepted) {
+          results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
         const r = await applyOp(s, op);
@@ -219,6 +251,14 @@ export function createMockApi(deps: {
       }
       if (moduleKey && (await mockDisabledModules(deps.kv)).includes(moduleKey)) {
         throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: moduleKey, upgradeHint: true }, 403);
+      }
+      // PHASE4: reading a dataset needs its view permission (any of) → 403 FORBIDDEN { permission }.
+      const viewPerms = PULL_PERMISSIONS[dataset];
+      if (viewPerms) {
+        const { permissions } = await currentUser();
+        if (!viewPerms.some((k) => permissions.includes(k))) {
+          throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: viewPerms[0] }, 403);
+        }
       }
       const s = await load();
       if (dataset === 'masters') {

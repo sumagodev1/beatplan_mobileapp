@@ -8,10 +8,16 @@ function kvMem() {
 }
 const mk = (online = true, kv = kvMem()) =>
   ({ kv, api: createMockApi({ kv, platform: 'android', buildNumber: 5, isOnline: () => online, today: () => '2026-12-14', latencyMs: 0 }) });
+/** Field ops need the accepted location disclosure (PHASE4_CONTRACT §7); these tests are about the sync contract. */
+async function mkAccepted() {
+  const m = mk();
+  await m.api.acceptLocationDisclosure({ accepted: true, textVersion: 't1' });
+  return m;
+}
 
 describe('mock server (same contract as beatplan_back)', () => {
   it('disabled module: push → BLOCKED_BY_POLICY and NOT recorded; pull → 403 MODULE_NOT_ENABLED; bootstrap omits it', async () => {
-    const { api, kv } = mk();
+    const { api, kv } = await mkAccepted();
     await kv.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['customers']));
     const op = { operationId: 'om1', entity: 'customer' as const, entityId: 'cm', op: 'CREATE' as const, payload: { name: 'M' }, baseVersion: null, clientTime: '' };
     expect((await api.syncPush([op])).results[0]).toMatchObject({ status: 'BLOCKED_BY_POLICY', error: { code: 'MODULE_NOT_ENABLED' } });
@@ -23,20 +29,20 @@ describe('mock server (same contract as beatplan_back)', () => {
   });
 
   it('is idempotent by operationId', async () => {
-    const { api } = mk();
+    const { api } = await mkAccepted();
     const op = { operationId: 'o1', entity: 'customer' as const, entityId: 'cx', op: 'CREATE' as const, payload: { name: 'X' }, baseVersion: null, clientTime: '' };
     expect((await api.syncPush([op])).results[0]?.status).toBe('ACCEPTED');
     expect((await api.syncPush([op])).results[0]?.status).toBe('DUPLICATE_ALREADY_PROCESSED');
   });
   it('validates visit workflow transitions', async () => {
-    const { api } = mk();
+    const { api } = await mkAccepted();
     const bad = await api.syncPush([{ operationId: 'o2', entity: 'visit', entityId: 'v-2026-12-14-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED' }, baseVersion: 1, clientTime: '' }]);
     expect(bad.results[0]).toMatchObject({ status: 'REJECTED', error: { code: 'INVALID_TRANSITION' } });
     const ok = await api.syncPush([{ operationId: 'o3', entity: 'visit', entityId: 'v-2026-12-14-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS' }, baseVersion: 1, clientTime: '' }]);
     expect(ok.results[0]).toMatchObject({ status: 'ACCEPTED', serverVersion: 2 });
   });
   it('detects stale baseVersion as CONFLICT', async () => {
-    const { api } = mk();
+    const { api } = await mkAccepted();
     const r = await api.syncPush([{ operationId: 'o4', entity: 'customer', entityId: 'c-1', op: 'UPDATE', payload: { name: 'Y' }, baseVersion: 0, clientTime: '' }]);
     expect(r.results[0]).toMatchObject({ status: 'CONFLICT', serverRecord: { id: 'c-1', version: 1 } });
   });

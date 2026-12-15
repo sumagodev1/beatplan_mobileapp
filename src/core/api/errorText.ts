@@ -27,6 +27,11 @@ export function describeError(e: unknown): ErrorText {
     const max = detailNumber(e, 'maxDevices');
     if (max !== null) return { key: 'errors.DEVICE_LIMIT_REACHED_max', params: { count: max } };
   }
+  if (e.code === 'FORBIDDEN') {
+    // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
+    if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
+    if (detailString(e, 'permission') || detailString(e, 'capability')) return { key: 'errors.FORBIDDEN_permission' };
+  }
   return { key: `errors.${e.code}` };
 }
 

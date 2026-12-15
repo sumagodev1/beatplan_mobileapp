@@ -1,4 +1,4 @@
-import type { Bootstrap, Branding } from './contracts';
+import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation } from './contracts';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -9,16 +9,58 @@ export const DEMO_MOBILE = '9876543210';
 export const DEMO_OTP = '123456';
 export const DEMO_PASSWORD = 'Demo@1234';
 
-/** Seed users — same as the backend DEMO seed (PHASE2_CONTRACT §3). */
+/**
+ * Role permission seeds (PHASE4_CONTRACT §1/§3, catalogue keys). Field employee = mobile-only role template;
+ * manager = web + mobile; organization admin = web only (CHANNEL_NOT_ALLOWED on the phone).
+ */
+export const FIELD_EMPLOYEE_PERMISSIONS = [
+  'portal.mobile.access',
+  'customer.record.view', 'customer.record.create',
+  'bpl.plan.view',
+  'att.record.view', 'att.record.mark',
+  'visit.record.view', 'visit.record.create', 'visit.unplanned.create',
+  'notify.center.view',
+];
+export const MANAGER_PERMISSIONS = [...FIELD_EMPLOYEE_PERMISSIONS, 'portal.manager.access', 'dashboard.team.view', 'bpl.plan.approve', 'approval.inbox.view'];
+export const ORG_ADMIN_PERMISSIONS = ['portal.org.access', 'org.profile.view', 'org.profile.manage', 'employee.record.view', 'role.record.view', 'role.record.manage'];
+
+/** Seed users — same as the backend DEMO seed (PHASE2_CONTRACT §3, PHASE4_CONTRACT §3). */
 export type DemoUser = {
   id: string; name: string; mobile: string; email: string; employeeCode: string;
   channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string }[];
+  permissions: string[]; dataScope: DataScope;
 };
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: 'rahul.patil@demo.local', employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }] },
-  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: 'sneha.kulkarni@demo.local', employeeCode: 'EMP-0002', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }] },
-  { id: 'u-3', name: 'Demo Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0003', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization admin' }] },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: 'rahul.patil@demo.local', employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: 'sneha.kulkarni@demo.local', employeeCode: 'EMP-0002', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
+  { id: 'u-3', name: 'Demo Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0003', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
+
+/**
+ * Navigation seed (PHASE4_CONTRACT §8, platform table navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER): the
+ * mobile 4 tabs + drawer. The server filters by permission + enabled module before sending.
+ */
+export const demoNavigation: Navigation = {
+  tabs: [
+    { key: 'home', route: '/(app)/(tabs)', icon: 'home', order: 1, labels: { en: 'Home', hi: 'होम', mr: 'होम' } },
+    { key: 'beat', route: '/(app)/(tabs)/beat', icon: 'route', order: 2, permissionKeys: ['bpl.plan.view', 'visit.record.view'], moduleKey: 'visits', labels: { en: 'Today', hi: 'आज', mr: 'आज' } },
+    { key: 'customers', route: '/(app)/(tabs)/customers', icon: 'customers', order: 3, permissionKeys: ['customer.record.view'], moduleKey: 'customers', labels: { en: 'Customers', hi: 'ग्राहक', mr: 'ग्राहक' } },
+    { key: 'sync', route: '/(app)/(tabs)/sync', icon: 'sync', order: 4, labels: { en: 'Sync', hi: 'सिंक', mr: 'सिंक' } },
+  ],
+  drawer: [
+    { key: 'profile', route: '/(app)/(tabs)/profile', icon: 'person', order: 1, labels: { en: 'Profile', hi: 'प्रोफ़ाइल', mr: 'प्रोफाइल' } },
+    { key: 'attendance', route: '/(app)/attendance', icon: 'attendance', order: 2, permissionKeys: ['att.record.view', 'att.record.mark'], moduleKey: 'attendance', labels: { en: 'Attendance', hi: 'हाज़िरी', mr: 'हजेरी' } },
+  ],
+};
+
+/** Effective policy seed (PHASE4_CONTRACT §6; section / field names as the web policy editor). */
+export const demoEffectivePolicy: EffectivePolicy = {
+  gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
+  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
+  visit: { radiusM: 200, allowUnplanned: true },
+  device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
+  notification: { dailyDigestEmail: false },
+};
 
 /** Tenant policy seed (tenant data, not app logic). */
 export const demoTenantPolicy = {
@@ -48,8 +90,15 @@ export const demoBootstrap: Bootstrap = {
     subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
-  permissions: ['attendance.self.mark', 'visit.self.execute', 'customer.self.create', 'sync.self.use'],
+  permissions: [...FIELD_EMPLOYEE_PERMISSIONS],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
+  channels: ['MOBILE'],
+  dataScope: 'OWN',
+  roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field employee' }],
+  authzVersion: 1,
+  policy: demoEffectivePolicy,
+  mustAcceptLocationDisclosure: false,
+  navigation: demoNavigation,
   workflows: {
     visit: {
       states: [

@@ -277,6 +277,7 @@ export class SyncEngine {
           attempts: op.attempts + 1,
           lastErrorCode: null,
           lastErrorMessage: null,
+          lastErrorDetails: null,
           updatedAt: t,
         });
         report.accepted++;
@@ -288,6 +289,7 @@ export class SyncEngine {
           serverRecord: r.serverRecord ?? null,
           lastErrorCode: 'CONFLICT',
           lastErrorMessage: r.error?.message ?? null,
+          lastErrorDetails: null,
           updatedAt: t,
         });
         report.conflicts++;
@@ -298,6 +300,7 @@ export class SyncEngine {
           attempts: op.attempts + 1,
           lastErrorCode: r.error?.code ?? 'VALIDATION_FAILED',
           lastErrorMessage: r.error?.message ?? null,
+          lastErrorDetails: r.error?.details ?? null,
           updatedAt: t,
         });
         report.failed++;
@@ -312,6 +315,8 @@ export class SyncEngine {
           attempts: op.attempts + 1,
           lastErrorCode: code,
           lastErrorMessage: r.error?.message ?? null,
+          // FORBIDDEN { permission } / { reason: LOCATION_DISCLOSURE }: shown under Issues, released when allowed.
+          lastErrorDetails: r.error?.details ?? null,
           updatedAt: t,
         });
         report.blocked++;
@@ -353,6 +358,7 @@ export class SyncEngine {
       attempts,
       lastErrorCode: code,
       lastErrorMessage: message ?? null,
+      lastErrorDetails: null,
       nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }),
       updatedAt: this.now(),
     });
@@ -410,6 +416,11 @@ export class SyncEngine {
           if (code === SUBSCRIPTION_EXPIRED) {
             (report.skippedDatasets ??= []).push(ds);
             this.deps.onSubscriptionInactive?.();
+            break;
+          }
+          // 403 FORBIDDEN (PHASE4: the role has no permission to read this dataset): skip it, the rest goes on.
+          if (code === 'FORBIDDEN') {
+            (report.skippedDatasets ??= []).push(ds);
             break;
           }
           throw e;

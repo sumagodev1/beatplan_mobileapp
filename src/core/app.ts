@@ -12,10 +12,12 @@ import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
 import {
-  MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_SCENARIO_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
-  mockDisabledModules, mockTenantConfigVersion,
+  MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
+  MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
+  mockAuthzVersion, mockDisabledModules, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
+import { can, LOCATION_DISCLOSURE_REASON, mobileChannelAllowed, needsLocationDisclosure, releasableForbiddenOps, type Capability } from './authz';
 import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
@@ -86,6 +88,11 @@ type AppStore = {
    * Sign-in is paused on /(auth)/previous-user-data until they cancel or explicitly discard that work.
    */
   previousUserPending: { count: number } | null;
+  // ---- Phase 4: authorization ----
+  /** The user chose "Not now" on the location disclosure this session: it opens again on the next field action. */
+  disclosureDeferred: boolean;
+  /** Disclosure accepted offline, waiting to be sent (field actions are allowed meanwhile; sent before any push). */
+  disclosureQueued: boolean;
 };
 
 export type AuthNoticeCode = AccountStateCode | 'ACCOUNT_LOCKED' | 'SESSION_EXPIRED' | 'SIGN_IN_INCOMPLETE';
@@ -131,6 +138,8 @@ export const useApp = create<AppStore>(() => ({
   locked: false,
   authNotice: null,
   previousUserPending: null,
+  disclosureDeferred: false,
+  disclosureQueued: false,
 }));
 const set = useApp.setState;
 const get = useApp.getState;
@@ -352,7 +361,7 @@ export const actions = {
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Session restore (works offline: data and bootstrap are local).
-    const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country] = await Promise.all([
+    const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
       secure.get(KEYS.accessToken),
       kv.getItem(KEYS.orgCode),
       kv.getJSON<Bootstrap>(KEYS.bootstrap),
@@ -367,6 +376,7 @@ export const actions = {
       getBiometricCapability(),
       kv.getJSON<Branding>(KEYS.discoverBranding),
       kv.getItem(KEYS.country),
+      kv.getItem(KEYS.pendingLocationDisclosure),
     ]);
     setPhoneCountry(country);
     const signedIn = !!(at && boot);
@@ -384,6 +394,7 @@ export const actions = {
       session: signedIn ? 'signedIn' : 'signedOut',
       needsProfileConfirm: signedIn && needsConfirm === '1',
       profileConfirmQueued: signedIn && !!queuedConfirm,
+      disclosureQueued: signedIn && !!queuedDisclosure,
       biometric,
       locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
@@ -396,6 +407,7 @@ export const actions = {
       await refreshCounts();
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
+      void actions.flushLocationDisclosure();
     } else if (at) {
       // Tokens without a finished sign-in (app killed mid sign-in): start clean.
       accessToken = null;
@@ -422,7 +434,7 @@ export const actions = {
     if (get().online && get().session === 'signedIn') {
       void actions.heartbeat();
       void actions.flushProfileConfirm();
-      void actions.syncNow();
+      void actions.syncNow(); // sends a disclosure accepted offline first
     }
   },
 
@@ -462,6 +474,8 @@ export const actions = {
     const gate = get().gate;
     if (gate && (gate.kind === 'FORCE_UPDATE' || gate.kind === 'MAINTENANCE')) return null;
     set({ syncing: true });
+    // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
+    if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
@@ -554,7 +568,13 @@ export const actions = {
         }
         await wipeDatabase();
       }
-      const boot = await api.bootstrap();
+      const fetched = await api.bootstrap();
+      // PHASE4_CONTRACT §2/§7: a role without the mobile channel never gets a session on the phone.
+      if (!mobileChannelAllowed(fetched)) {
+        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: fetched.channels });
+      }
+      const queuedDisclosure = await kv.getItem(KEYS.pendingLocationDisclosure);
+      const boot = withLocalDisclosure(fetched, !!queuedDisclosure);
       const queued = await kv.getItem(KEYS.pendingProfileConfirm);
       const needsProfileConfirm = !me.user.profileConfirmedAt && !queued;
       const cap = await getBiometricCapability();
@@ -565,6 +585,7 @@ export const actions = {
         kv.setJSON(KEYS.me, me),
         kv.setJSON(KEYS.bootstrap, boot),
         typeof boot.tenant.configVersion === 'number' ? kv.setItem(KEYS.tenantConfigVersion, String(boot.tenant.configVersion)) : Promise.resolve(),
+        typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
         kv.removeItem(KEYS.authNotice),
         // Signed in: branding now comes from the bootstrap only (M-L4); the discover copy is stale from here on.
@@ -586,6 +607,8 @@ export const actions = {
         previousUserPending: null,
         moduleNotice: null,
         discoverBranding: null,
+        disclosureDeferred: false,
+        disclosureQueued: !!queuedDisclosure,
       });
       registerKey = null;
       engine.resume();
@@ -608,11 +631,57 @@ export const actions = {
   },
 
   /** Where to go after sign-in / unlock: profile confirmation (MB-05) → biometric offer (MB-04) → home. */
-  nextRoute(): '/(app)/profile-confirm' | '/(app)/biometric-setup' | '/(app)/(tabs)' {
+  nextRoute(): '/(app)/profile-confirm' | '/(app)/location-disclosure' | '/(app)/biometric-setup' | '/(app)/(tabs)' {
     const s = get();
     if (s.needsProfileConfirm) return '/(app)/profile-confirm';
+    // PHASE4_CONTRACT §7: prominent location disclosure before field work (shown once per sign-in; "Not now" allowed).
+    if (needsLocationDisclosure(s.bootstrap) && !s.disclosureDeferred) return '/(app)/location-disclosure';
     if (s.biometricOfferPending) return '/(app)/biometric-setup';
     return '/(app)/(tabs)';
+  },
+
+  /**
+   * Location disclosure accepted (PHASE4_CONTRACT §7). Online → POST now. Offline / server unreachable → saved on the
+   * phone and sent before the next push (idempotent), so field work is never blocked by a missing connection.
+   */
+  async acceptLocationDisclosure(): Promise<'ACCEPTED' | 'QUEUED'> {
+    const idempotencyKey = uuid();
+    const body = { accepted: true as const, textVersion: LOCATION_DISCLOSURE_TEXT_VERSION };
+    if (get().online) {
+      try {
+        await api.acceptLocationDisclosure(body, idempotencyKey);
+        await applyDisclosureAccepted(false);
+        return 'ACCEPTED';
+      } catch (e) {
+        if (!(e instanceof ApiError) || !e.retryable) throw e;
+      }
+    }
+    await kv.setJSON(KEYS.pendingLocationDisclosure, { ...body, idempotencyKey } satisfies QueuedDisclosure);
+    await applyDisclosureAccepted(true);
+    return 'QUEUED';
+  },
+  /** "Not now": the app stays usable for viewing and syncing; the disclosure opens again on a field action. */
+  deferLocationDisclosure() {
+    set({ disclosureDeferred: true });
+  },
+  async flushLocationDisclosure(): Promise<void> {
+    const queued = await kv.getJSON<QueuedDisclosure>(KEYS.pendingLocationDisclosure);
+    if (!queued || !get().online || get().session !== 'signedIn') return;
+    const { idempotencyKey, ...body } = queued;
+    try {
+      await api.acceptLocationDisclosure(body, idempotencyKey);
+      await kv.removeItem(KEYS.pendingLocationDisclosure);
+      set({ disclosureQueued: false });
+    } catch (e) {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+        // Refused (e.g. an older text version): ask again instead of retrying forever.
+        await kv.removeItem(KEYS.pendingLocationDisclosure);
+        const boot = get().bootstrap;
+        const next = boot ? { ...boot, mustAcceptLocationDisclosure: true } : boot;
+        if (next) await kv.setJSON(KEYS.bootstrap, next);
+        set({ disclosureQueued: false, bootstrap: next, disclosureDeferred: false });
+      }
+    }
   },
 
   /**
@@ -688,12 +757,15 @@ export const actions = {
       await kv.setItem(KEYS.configVersion, String(outcome.configurationVersion));
       await actions.checkGate(); // re-check version / maintenance policy
     }
-    // Tenant settings (branding, policies, …) changed on the server: reload bootstrap without a new sign-in.
-    if (typeof res.tenantConfigVersion === 'number') {
-      const known = await kv.getItem(KEYS.tenantConfigVersion);
-      if (known !== String(res.tenantConfigVersion) && (await refreshBootstrap())) {
-        await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
-      }
+    // Tenant settings (branding, policies, …) or authorization (roles, permissions, PHASE4 authzVersion) changed on the
+    // server: reload bootstrap without a new sign-in.
+    const [knownTenant, knownAuthz] = await Promise.all([kv.getItem(KEYS.tenantConfigVersion), kv.getItem(KEYS.authzVersion)]);
+    const tenantChanged = typeof res.tenantConfigVersion === 'number' && knownTenant !== String(res.tenantConfigVersion);
+    const authzChanged = typeof res.authzVersion === 'number' && knownAuthz !== String(res.authzVersion);
+    if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
+      if (typeof res.tenantConfigVersion === 'number') await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
+      // The bootstrap's own authzVersion was stored by refreshBootstrap; the heartbeat's wins if they differ.
+      if (typeof res.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(res.authzVersion));
     }
     return outcome;
   },
@@ -794,6 +866,7 @@ export const actions = {
 
   // ---------- field actions (offline-first: local write + outbox in ONE transaction) ----------
   async checkInVisit(visitId: string, loc: { lat: number; lng: number } | null) {
+    assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'check_in', {
       checkInAt: new Date().toISOString(),
       checkInLat: loc?.lat ?? null,
@@ -801,12 +874,15 @@ export const actions = {
     });
   },
   async completeVisit(visitId: string, outcome: string, notes: string | null) {
+    assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() });
   },
   async markVisitMissed(visitId: string, reason: string, notes: string | null) {
+    assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes });
   },
   async createCustomer(input: { name: string; phone: string | null; category: string; address: string | null; lat: number | null; lng: number | null }) {
+    assertFieldAction('customers.create');
     const id = uuid();
     const customer = { id, code: null, version: null, ...input };
     const db = await getDb();
@@ -818,6 +894,7 @@ export const actions = {
     return id;
   },
   async attendanceCheckIn(loc: { lat: number; lng: number } | null) {
+    assertFieldAction('attendance.mark');
     const date = todayStr();
     const existing = await repos.attendance.forDate(date);
     if (existing?.checkInAt) return;
@@ -830,6 +907,7 @@ export const actions = {
     await afterLocalWrite();
   },
   async attendanceCheckOut(loc: { lat: number; lng: number } | null) {
+    assertFieldAction('attendance.mark');
     const a = await repos.attendance.forDate(todayStr());
     if (!a?.checkInAt || a.checkOutAt) return;
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
@@ -890,6 +968,21 @@ export const actions = {
     await kv.setItem(MOCK_TENANT_CONFIG_KEY, String((await mockTenantConfigVersion(kv)) + 1));
     if (get().session === 'signedIn') await actions.heartbeat(true);
   },
+  /** Mock "Org Admin" removes / gives back a permission on every role: authzVersion bump → the heartbeat refreshes. */
+  async setMockPermissionRevoked(key: string, revoked: boolean) {
+    const list = new Set(await mockRevokedPermissions(kv));
+    if (revoked) list.add(key);
+    else list.delete(key);
+    await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...list]));
+    await kv.setItem(MOCK_AUTHZ_VERSION_KEY, String((await mockAuthzVersion(kv)) + 1));
+    if (get().session === 'signedIn') await actions.heartbeat(true);
+  },
+  /** Mock "Org Admin" withdraws the location-disclosure acceptance (the next bootstrap asks again). */
+  async resetMockLocationDisclosure() {
+    await mockResetLocationDisclosures(kv);
+    await kv.setItem(MOCK_AUTHZ_VERSION_KEY, String((await mockAuthzVersion(kv)) + 1));
+    if (get().session === 'signedIn') await actions.heartbeat(true);
+  },
   async resetMockAuth() {
     await kv.removeItem(MOCK_AUTH_STATE_KEY);
     await kv.setItem(MOCK_SCENARIO_KEY, '');
@@ -925,7 +1018,7 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.pendingLocationDisclosure],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -955,6 +1048,8 @@ function resetSessionState(forgetOrg: boolean) {
     biometric: { ...get().biometric, enabled: false },
     biometricOfferPending: false,
     locked: false,
+    disclosureDeferred: false,
+    disclosureQueued: false,
     ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null, discoverBranding: null, country: null } : {}),
   });
 }
@@ -1010,6 +1105,9 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     newSessionEpoch();
     engine.pause();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+    // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
+    const unsynced = unsyncedTotal(get().counts);
+    if (unsynced > 0 && endingNotice) endingNotice = { ...endingNotice, details: { ...(endingNotice.details ?? {}), unsynced } };
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem }, SESSION_KEYS);
     resetSessionState(false);
     const final = preferNotice(get().authNotice, endingNotice);
@@ -1025,11 +1123,18 @@ function endSession(notice: AuthNotice | null): Promise<void> {
 async function refreshBootstrap(): Promise<boolean> {
   const epoch = sessionEpoch;
   try {
-    const boot = await api.bootstrap();
+    const fetched = await api.bootstrap();
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
+    // PHASE4: the role lost the mobile channel (the server also revokes the session; this covers a cached token).
+    if (!mobileChannelAllowed(fetched)) {
+      void endSession({ code: 'CHANNEL_NOT_ALLOWED', details: { allowedChannels: fetched.channels } });
+      return false;
+    }
+    const boot = withLocalDisclosure(fetched, get().disclosureQueued);
     const prev = get().bootstrap;
     const before = prev?.modules;
     await kv.setJSON(KEYS.bootstrap, boot);
+    if (typeof boot.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(boot.authzVersion));
     const lost = lostModules(before, boot.modules);
     const gained = gainedModules(before, boot.modules);
     const active = isSubscriptionActive(boot);
@@ -1041,7 +1146,9 @@ async function refreshBootstrap(): Promise<boolean> {
     set({ bootstrap: boot, moduleNotice: keys.length ? { keys } : null });
     // A module or the subscription came back: ops held for it (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED) are sent
     // now with their original operationId (the engine releases them at the start of the run).
-    if ((gained.length || reactivated) && get().online) void actions.syncNow();
+    // Permissions granted back / disclosure accepted elsewhere: ops refused with FORBIDDEN go again (same operationId).
+    const released = await releaseForbiddenOps();
+    if ((gained.length || reactivated || released) && get().online) void actions.syncNow();
     return true;
   } catch {
     return false; // keep the stored bootstrap; the next heartbeat retries
@@ -1094,6 +1201,44 @@ async function applyProfileConfirmed(body: { name?: string; email?: string }) {
   if (nextMe) await kv.setJSON(KEYS.me, nextMe);
   if (nextBoot) await kv.setJSON(KEYS.bootstrap, nextBoot);
   set({ needsProfileConfirm: false, profileConfirmQueued: false, me: nextMe, bootstrap: nextBoot });
+}
+
+/** Version of the location-disclosure text (en/hi/mr `disclosure.*`). Bump it whenever that text changes. */
+export const LOCATION_DISCLOSURE_TEXT_VERSION = '2026-12-v1';
+type QueuedDisclosure = { accepted: true; textVersion: string; idempotencyKey: string };
+
+/** A disclosure accepted on this phone but not sent yet still counts as accepted locally. */
+function withLocalDisclosure(boot: Bootstrap, queued: boolean): Bootstrap {
+  return queued && boot.mustAcceptLocationDisclosure ? { ...boot, mustAcceptLocationDisclosure: false } : boot;
+}
+
+async function applyDisclosureAccepted(queued: boolean) {
+  const boot = get().bootstrap;
+  const next = boot ? { ...boot, mustAcceptLocationDisclosure: false } : boot;
+  if (next) await kv.setJSON(KEYS.bootstrap, next);
+  set({ bootstrap: next, disclosureQueued: queued, disclosureDeferred: false });
+  if (await releaseForbiddenOps()) await afterLocalWrite();
+}
+
+/** Re-queue ops refused with FORBIDDEN that the current bootstrap now allows. Returns how many. */
+async function releaseForbiddenOps(): Promise<number> {
+  try {
+    const ops = releasableForbiddenOps(await engine.listOperations(), get().bootstrap);
+    for (const op of ops) await engine.retry(op.operationId);
+    return ops.length;
+  } catch {
+    return 0; // DB not ready / being wiped: the next refresh tries again
+  }
+}
+
+/**
+ * Defense in depth for field actions (the screens already hide / redirect): a role without the permission, or a user
+ * who has not accepted the location disclosure, cannot write field work into the outbox.
+ */
+function assertFieldAction(cap: Capability) {
+  const boot = get().bootstrap;
+  if (!can(boot, cap)) throw new ApiError('FORBIDDEN', 'Your role does not allow this action', false, { capability: cap });
+  if (needsLocationDisclosure(boot)) throw new ApiError('FORBIDDEN', 'Location disclosure not accepted', false, { reason: LOCATION_DISCLOSURE_REASON });
 }
 
 async function loadTerminology() {

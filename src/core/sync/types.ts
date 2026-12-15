@@ -31,6 +31,8 @@ export type OutboxOperation = {
   attempts: number;
   lastErrorCode?: string | null;
   lastErrorMessage?: string | null;
+  /** Server error details of the last refusal (e.g. FORBIDDEN { permission } / { reason }). */
+  lastErrorDetails?: Record<string, unknown> | null;
   nextAttemptAt: number;
   serverRecord?: Record<string, unknown> | null;
   resolution?: Resolution;
@@ -60,7 +62,8 @@ export type PushResult = {
   status: PushResultStatus;
   serverVersion?: number;
   serverRecord?: Record<string, unknown>;
-  error?: { code: string; message: string };
+  /** details: PHASE4 FORBIDDEN carries { permission } or { reason: 'LOCATION_DISCLOSURE' } (optional). */
+  error?: { code: string; message: string; details?: Record<string, unknown> };
 };
 
 export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology';

@@ -34,6 +34,34 @@ export const MOCK_DISABLED_MODULES_KEY = 'mock-disabled-modules-v1';
 /** '1' = the mock organization's subscription is not active (decision (a): modules [], push SUBSCRIPTION_EXPIRED). */
 export const MOCK_SUBSCRIPTION_INACTIVE_KEY = 'mock-subscription-inactive-v1';
 
+/** Mock authorization version (PHASE4_CONTRACT §3: bumped on every role / permission change). Starts at 1. */
+export const MOCK_AUTHZ_VERSION_KEY = 'mock-authz-version-v1';
+/** JSON array of permission keys the mock "Org Admin" removed from every role (dev tools). */
+export const MOCK_REVOKED_PERMISSIONS_KEY = 'mock-revoked-permissions-v1';
+
+export async function mockAuthzVersion(kv: KeyValue): Promise<number> {
+  return Number((await kv.getItem(MOCK_AUTHZ_VERSION_KEY)) ?? 1) || 1;
+}
+export async function mockRevokedPermissions(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_REVOKED_PERMISSIONS_KEY));
+}
+function readStringArray(raw: string | null): string[] {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Mock "Org Admin" withdraws every location-disclosure acceptance (dev tools): bootstrap asks again. */
+export async function mockResetLocationDisclosures(kv: KeyValue): Promise<void> {
+  const raw = await kv.getItem(MOCK_AUTH_STATE_KEY);
+  if (!raw) return;
+  const s = JSON.parse(raw) as Record<string, unknown>;
+  await kv.setItem(MOCK_AUTH_STATE_KEY, JSON.stringify({ ...s, disclosures: {} }));
+}
+
 export async function mockSubscriptionActive(kv: KeyValue): Promise<boolean> {
   return (await kv.getItem(MOCK_SUBSCRIPTION_INACTIVE_KEY)) !== '1';
 }
@@ -43,12 +71,7 @@ export async function mockTenantConfigVersion(kv: KeyValue): Promise<number> {
   return Number((await kv.getItem(MOCK_TENANT_CONFIG_KEY)) ?? 1) || 1;
 }
 export async function mockDisabledModules(kv: KeyValue): Promise<string[]> {
-  try {
-    const v = JSON.parse((await kv.getItem(MOCK_DISABLED_MODULES_KEY)) ?? '[]') as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+  return readStringArray(await kv.getItem(MOCK_DISABLED_MODULES_KEY));
 }
 
 type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
@@ -61,20 +84,24 @@ type AuthState = {
   passwords: Record<string, string>;
   devices: Record<string, string[]>;
   profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string }>;
+  /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
+  disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
   currentUserId: string | null;
 };
 
-const emptyState = (): AuthState => ({ failures: {}, otpSentAt: {}, otpExpiresAt: {}, passwords: {}, devices: {}, profiles: {}, currentUserId: null });
+const emptyState = (): AuthState => ({ failures: {}, otpSentAt: {}, otpExpiresAt: {}, passwords: {}, devices: {}, profiles: {}, disclosures: {}, currentUserId: null });
 
 type AuthDeps = { kv: KeyValue; now: () => number; online: () => void; wait: () => Promise<unknown> };
 
 type AuthApi = Pick<
   BeatplanApi,
-  'discover' | 'requestOtp' | 'resendOtp' | 'verifyOtp' | 'passwordLogin' | 'forgotPassword' | 'resetPassword' | 'refresh' | 'logout' | 'me' | 'registerDevice' | 'heartbeat' | 'confirmProfile'
+  'discover' | 'requestOtp' | 'resendOtp' | 'verifyOtp' | 'passwordLogin' | 'forgotPassword' | 'resetPassword' | 'refresh' | 'logout' | 'me' | 'registerDevice' | 'heartbeat' | 'confirmProfile' | 'acceptLocationDisclosure'
 > & {
   /** Every authenticated endpoint calls this first (device revoked / account / tenant state). */
   guardSession(): Promise<void>;
   currentUser(): Promise<DemoUser & { name: string }>;
+  /** Has the signed-in user accepted the location disclosure? */
+  locationDisclosureAccepted(): Promise<boolean>;
 };
 
 export function createMockAuth(deps: AuthDeps): AuthApi {
@@ -174,7 +201,9 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     const s = await load();
     const u = demoUsers.find((x) => x.id === s.currentUserId) ?? demoUsers[0]!;
     const p = s.profiles[u.id] ?? {};
-    return { ...u, name: p.name ?? u.name, email: p.email ?? u.email };
+    // Permissions the mock "Org Admin" removed from every role (dev tools) are not granted any more.
+    const revoked = await mockRevokedPermissions(deps.kv);
+    return { ...u, name: p.name ?? u.name, email: p.email ?? u.email, permissions: u.permissions.filter((k) => !revoked.includes(k)) };
   }
 
   async function guardSession() {
@@ -187,11 +216,18 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       throw new ApiError('TENANT_SUSPENDED', 'Organization is not active', false, { status: sc === 'TENANT_SUSPENDED' ? 'SUSPENDED' : 'EXPIRED' }, 403);
     }
     if (sc === 'ACCOUNT_INACTIVE') throw new ApiError('ACCOUNT_INACTIVE', 'Account is not active', false, { status: 'INACTIVE' }, 403);
+    // PHASE4: the role lost the mobile channel while signed in (the server revokes the session; refresh → 403).
+    if (sc === 'CHANNEL_NOT_ALLOWED') throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: ['WEB'] }, 403);
   }
 
   return {
     guardSession,
     currentUser,
+    async locationDisclosureAccepted() {
+      const s = await load();
+      return !!s.disclosures[(await currentUser()).id];
+    },
+
     async discover(orgCode) {
       deps.online();
       await deps.wait();
@@ -250,6 +286,11 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       await guardSession();
       const s = await load();
       if (!s.currentUserId) throw new ApiError('UNAUTHENTICATED', 'Session revoked', false, undefined, 401);
+      // PHASE4_CONTRACT §7: refresh on a channel the user no longer has → 403 CHANNEL_NOT_ALLOWED.
+      const u = demoUsers.find((x) => x.id === s.currentUserId);
+      if (u && !u.channels.includes('MOBILE')) {
+        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: u.channels }, 403);
+      }
       return issueTokens(s.currentUserId);
     },
     async logout() {
@@ -270,6 +311,9 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE' },
         channels: u.channels,
         roles: u.roles,
+        permissions: [...u.permissions],
+        dataScope: u.dataScope,
+        authzVersion: await mockAuthzVersion(deps.kv),
       };
     },
     async registerDevice(input) {
@@ -300,7 +344,26 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         return { status: 'REVOKED', wipe: sc === 'DEVICE_REVOKED_WIPE', configurationVersion, serverTime };
       }
       await guardSession();
-      return { status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv), serverTime };
+      return {
+        status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv),
+        authzVersion: await mockAuthzVersion(deps.kv), serverTime,
+      };
+    },
+    async acceptLocationDisclosure(input) {
+      deps.online();
+      await deps.wait();
+      await guardSession();
+      if (input.accepted !== true || typeof input.textVersion !== 'string' || !input.textVersion) {
+        throw new ApiError('VALIDATION_FAILED', 'accepted must be true and textVersion is required', false, { fields: { accepted: 'invalid' } }, 422);
+      }
+      const s = await load();
+      const u = await currentUser();
+      // Idempotent: accepting again keeps the first timestamp.
+      const prev = s.disclosures[u.id];
+      const acceptedAt = prev?.acceptedAt ?? new Date(deps.now()).toISOString();
+      s.disclosures[u.id] = { acceptedAt, textVersion: prev?.textVersion ?? input.textVersion };
+      await save(s);
+      return { acceptedAt };
     },
     async confirmProfile(input) {
       deps.online();

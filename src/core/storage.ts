@@ -54,6 +54,10 @@ export const KEYS = {
   pendingProfileConfirm: 'auth.pendingProfileConfirm',
   configVersion: 'device.configVersion',
   tenantConfigVersion: 'tenant.configVersion',
+  /** PHASE4: authorization version the stored bootstrap belongs to (heartbeat authzVersion change → refresh). */
+  authzVersion: 'auth.authzVersion',
+  /** Location disclosure accepted offline, waiting to be sent (PHASE4_CONTRACT §7). */
+  pendingLocationDisclosure: 'auth.pendingLocationDisclosure',
   biometricEnabled: 'security.biometric.enabled',
   biometricOffered: 'security.biometric.offered',
   authNotice: 'auth.notice',

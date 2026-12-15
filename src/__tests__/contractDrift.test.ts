@@ -13,6 +13,7 @@ import type {
   DiscoverResponse,
   HeartbeatInput,
   HeartbeatResponse,
+  LocationDisclosureInput,
   Me,
   OtpChallenge,
   PasswordPolicy,
@@ -49,7 +50,23 @@ const bootstrap: Required<Bootstrap> = {
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
   workflows: { visit: { states: [], transitions: [] } },
+  channels: ['MOBILE'],
+  dataScope: 'OWN',
+  roles: [],
+  authzVersion: 1,
+  policy: {},
+  mustAcceptLocationDisclosure: false,
+  navigation: { tabs: [], drawer: [] },
 };
+/**
+ * PHASE4_CONTRACT §6–8 fields (shared contract, backend implementing in parallel). Optional on the phone, so they are
+ * accepted whether or not this backend checkout already has them; nothing else may drift. Once the backend spec has
+ * them, the union equals the server's list and the test is exact again.
+ */
+const PHASE4_BOOTSTRAP = ['channels', 'dataScope', 'roles', 'authzVersion', 'policy', 'mustAcceptLocationDisclosure', 'navigation'];
+const PHASE4_ME = ['permissions', 'dataScope', 'authzVersion'];
+const PHASE4_HEARTBEAT = ['authzVersion'];
+const withOptional = (server: string[], optional: string[]) => [...new Set([...server, ...optional])].sort();
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
@@ -57,9 +74,12 @@ const me: Required<Me> = {
   tenant: { id: '', name: '', orgCode: '', status: '' },
   channels: [],
   roles: [],
+  permissions: [],
+  dataScope: 'OWN',
+  authzVersion: 1,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
-const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, serverTime: '' };
+const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
@@ -71,15 +91,25 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     ['DiscoverResponse', discover],
     ['OtpRequestResponse', otp],
     ['TokenResponse', tokens],
-    ['MeResponse', me],
     ['DeviceHeartbeatRequest', hbIn],
-    ['DeviceHeartbeatResponse', hbOut],
     ['SyncOperation', pushItem],
     ['SyncPushResult', pushResult],
     ['PullChange', pullChange],
     ['SyncPullResponse', pullResponse],
   ] as const)('%s has the same fields', (name, sample) => {
     expect(sorted(sample)).toEqual(keysOf(name));
+  });
+
+  it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 additions tolerated until the spec has them)', () => {
+    expect(sorted(me)).toEqual(withOptional(keysOf('MeResponse'), PHASE4_ME));
+    expect(sorted(hbOut)).toEqual(withOptional(keysOf('DeviceHeartbeatResponse'), PHASE4_HEARTBEAT));
+  });
+
+  it('POST /mobile/me/location-disclosure body matches when the spec has it', () => {
+    const name = Object.keys(schemas()).find((k) => /LocationDisclosure.*(Request|Body|Input)/.test(k));
+    if (!name) return; // backend not there yet (PHASE4_CONTRACT §7)
+    const body: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
+    expect(sorted(body)).toEqual(keysOf(name));
   });
 
   it('DeviceRegisterRequest: every mobile field exists on the server', () => {
@@ -90,7 +120,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('BootstrapResponse (PHASE3: modules, tenant.branding, tenant.configVersion) fields match', () => {
-    expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
+    expect(sorted(bootstrap)).toEqual(withOptional(keysOf('BootstrapResponse'), PHASE4_BOOTSTRAP));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
     // Decision (a) (shared contract, backend implementing): tenant.subscriptionActive. Optional on the phone (older

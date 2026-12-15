@@ -37,6 +37,8 @@ const MIGRATIONS: string[] = [
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
    CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, seq);
    CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity_id, seq);`,
+  // Phase 4: server error details of a refused op (FORBIDDEN { permission } / { reason }), JSON.
+  `ALTER TABLE outbox ADD COLUMN last_error_details TEXT;`,
 ];
 
 async function getKey(): Promise<string> {
