@@ -16,7 +16,7 @@ import SyncCentre from '../app/(app)/(tabs)/sync';
 import { PermissionDenied, useFieldAction } from '../ui/permissionGate';
 import { FloatingTabBar } from '../ui/FloatingTabBar';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Avatar, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
+import { Avatar, Body, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
 import { DrawerContext } from '../ui/drawerContext';
 
 jest.mock('expo-router', () => {
@@ -299,10 +299,16 @@ describe('Dynamic Type at the accessibility sizes (mobile-tester P4)', () => {
       <>
         <ScreenHeader title="Route plan — Today" subtitle="Tue, 15 Dec" />
         <Title>Use of your location</Title>
+        <Body>Your work is saved on this phone.</Body>
       </>,
     );
     for (const h of screen.getAllByRole('header')) expect(h.props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
-    expect(screen.getByText('Tue, 15 Dec').props.maxFontSizeMultiplier).toBeUndefined();
+    expect(screen.getByText('Your work is saved on this phone.').props.maxFontSizeMultiplier).toBeUndefined();
+  });
+
+  it('the fixed dark header (subtitle too) is capped: at AX5 it covered the whole screen (mobile-tester P5)', () => {
+    render(<ScreenHeader title="Profile" subtitle="Your account and app settings" />);
+    expect(screen.getByText('Your account and app settings').props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
   });
 
   it('avatar initials inside the fixed circle do not scale (they overflowed it)', () => {

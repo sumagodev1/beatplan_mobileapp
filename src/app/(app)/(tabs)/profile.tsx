@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
 import { env } from '../../../config/env';
-import { Avatar, Body, Button, Card, Divider, ListRow, MenuButton, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
+import { Avatar, Body, Button, Card, Divider, HEADING_MAX_FONT_SCALE, ListRow, MenuButton, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
 import { useConfirmLogout } from '../../../ui/logout';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { biometricMethodKey } from '../../../ui/authFlow';
@@ -35,11 +35,11 @@ export default function Profile() {
           <Row style={{ gap: spacing.md }}>
             <Avatar name={boot?.user.name} size={64} tone="hero" />
             <View style={{ flex: 1, gap: 2 }}>
-              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name}</Text>
-              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name}</Text>
+              <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
                 {t('profile.employeeCode')}: {boot?.user.employeeCode}
               </Text>
-              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+              <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
                 {t('profile.organization')}: {boot?.tenant.name} ({orgCode})
               </Text>
             </View>

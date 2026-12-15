@@ -157,6 +157,8 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
 /**
  * Headings are already large (24–30 pt): like iOS large titles they stop growing at 1.4× so that, at the
  * accessibility text sizes, a header does not fill most of the screen. Body text keeps full Dynamic Type.
+ * The header is fixed above the scrolling sheet, so every text in it (subtitle, hero details) uses this cap too:
+ * at the largest sizes an uncapped header covered the whole screen and the sheet could not be reached.
  */
 export const HEADING_MAX_FONT_SCALE = 1.4;
 
@@ -176,7 +178,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
       ) : null}
       <View style={{ gap: spacing.xs }}>
         <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
-        {subtitle ? <Text style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
+        {subtitle ? <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
       {children}
     </View>
