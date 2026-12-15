@@ -20,7 +20,7 @@ export default function VisitScreenRoute() {
   const { t } = useTranslation();
   return (
     <ModuleGate module="visits">
-      <PermissionGate capability="beat.view" title={t('visit.title')}>
+      <PermissionGate capability="visits.view" title={t('visit.title')}>
         <VisitScreen />
       </PermissionGate>
     </ModuleGate>

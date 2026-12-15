@@ -17,13 +17,18 @@ import {
   mockAuthzVersion, mockDisabledModules, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
-import { can, LOCATION_DISCLOSURE_REASON, mobileChannelAllowed, needsLocationDisclosure, releasableForbiddenOps, type Capability } from './authz';
+import {
+  can, canPullDataset, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  needsLocationDisclosure,
+  releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
+} from './authz';
 import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
+import { removeStored, sessionVault } from './db/sessionVault';
 import { heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
@@ -32,7 +37,7 @@ import { locationPermission } from './location';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
-import { EMPTY_COUNTS, unsyncedTotal, type SyncCounts, type SyncReport } from './sync/types';
+import { EMPTY_COUNTS, unsyncedTotal, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
@@ -93,6 +98,8 @@ type AppStore = {
   disclosureDeferred: boolean;
   /** Disclosure accepted offline, waiting to be sent (field actions are allowed meanwhile; sent before any push). */
   disclosureQueued: boolean;
+  /** The server refused the disclosure version this phone sent (the text was updated): ask again with a notice. */
+  disclosureTextUpdated: boolean;
 };
 
 export type AuthNoticeCode = AccountStateCode | 'ACCOUNT_LOCKED' | 'SESSION_EXPIRED' | 'SIGN_IN_INCOMPLETE';
@@ -140,6 +147,7 @@ export const useApp = create<AppStore>(() => ({
   previousUserPending: null,
   disclosureDeferred: false,
   disclosureQueued: false,
+  disclosureTextUpdated: false,
 }));
 const set = useApp.setState;
 const get = useApp.getState;
@@ -205,11 +213,20 @@ function onApiError(e: unknown) {
     void actions.handleDeviceRevoked(wipe);
   } else if (e.code === 'FORCE_UPDATE_REQUIRED' || e.code === 'MAINTENANCE_BLOCKED') {
     blockFromServer(e.code);
+  } else if (isMobileAccessForbidden(e.code, e.details) && get().session === 'signedIn') {
+    // Review M5: the role lost the mobile access permission (it may keep the MOBILE channel): every /mobile/* route
+    // answers 403, so nothing would ever sync. End the session like CHANNEL_NOT_ALLOWED; unsynced work stays encrypted.
+    void endSession(mobileAccessNotice());
   } else if (SESSION_ENDING_CODES.has(e.code) && get().session === 'signedIn') {
     // ARCHIVED tenants are read-only: keep the session, writes simply fail.
     if (e.code === 'TENANT_SUSPENDED' && detailString(e, 'status') === 'ARCHIVED') return;
     void endSession({ code: e.code as AuthNoticeCode, details: (e.details as Record<string, unknown>) ?? undefined });
   }
+}
+
+/** Session-end notice when the mobile access permission is missing (shown as "Mobile app not available"). */
+function mobileAccessNotice(): AuthNotice {
+  return { code: 'CHANNEL_NOT_ALLOWED', details: { permission: MOBILE_ACCESS_PERMISSION } };
 }
 
 /** Refresh failures that say nothing about the session: keep the tokens and try again later. */
@@ -294,10 +311,13 @@ export const engine = new SyncEngine({
   subscriptionActive: () => isSubscriptionActive(get().bootstrap),
   onModuleDisabled: (key) => void markModuleDisabled(key, syncRunEpoch ?? sessionEpoch),
   onSubscriptionInactive: () => void markSubscriptionInactive(syncRunEpoch ?? sessionEpoch),
+  // Review M4: a dataset the role may not read any more is forgotten (rows with unsynced work stay).
+  datasetAllowed: (ds) => canPullDataset(get().bootstrap, ds),
+  isSessionForbidden: (details) => isMobileAccessForbidden('FORBIDDEN', details),
 });
 
 function asTransportError(e: unknown) {
-  if (e instanceof ApiError) return new TransportError(e.code, e.message, e.retryable);
+  if (e instanceof ApiError) return new TransportError(e.code, e.message, e.retryable, (e.details as Record<string, unknown> | undefined) ?? undefined);
   return new TransportError('NETWORK_ERROR', String(e));
 }
 
@@ -361,12 +381,14 @@ export const actions = {
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Session restore (works offline: data and bootstrap are local).
+    // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
+    const storedToken = await secure.get(KEYS.accessToken);
     const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
-      secure.get(KEYS.accessToken),
+      Promise.resolve(storedToken),
       kv.getItem(KEYS.orgCode),
-      kv.getJSON<Bootstrap>(KEYS.bootstrap),
+      storedToken ? sessionVault.getJSON<Bootstrap>(KEYS.bootstrap) : Promise.resolve(null),
       kv.getItem(KEYS.lastSyncAt),
-      kv.getJSON<Me>(KEYS.me),
+      storedToken ? sessionVault.getJSON<Me>(KEYS.me) : Promise.resolve(null),
       kv.getJSON<LoginMethod[]>(KEYS.loginMethods),
       kv.getJSON<Partial<PasswordPolicy>>(KEYS.passwordPolicy),
       kv.getItem(KEYS.needsProfileConfirm),
@@ -570,8 +592,9 @@ export const actions = {
       }
       const fetched = await api.bootstrap();
       // PHASE4_CONTRACT §2/§7: a role without the mobile channel never gets a session on the phone.
-      if (!mobileChannelAllowed(fetched)) {
-        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: fetched.channels });
+      // Review M5: the MOBILE channel without the mobile access permission cannot use any /mobile/* route either.
+      if (!mobileAccessAllowed(fetched)) {
+        throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: fetched.channels, permission: MOBILE_ACCESS_PERMISSION });
       }
       const queuedDisclosure = await kv.getItem(KEYS.pendingLocationDisclosure);
       const boot = withLocalDisclosure(fetched, !!queuedDisclosure);
@@ -582,8 +605,8 @@ export const actions = {
       const enabled = (await kv.getItem(KEYS.biometricEnabled)) === '1';
       await Promise.all([
         kv.setItem(KEYS.lastUserId, me.user.id),
-        kv.setJSON(KEYS.me, me),
-        kv.setJSON(KEYS.bootstrap, boot),
+        sessionVault.setJSON(KEYS.me, me),
+        sessionVault.setJSON(KEYS.bootstrap, boot),
         typeof boot.tenant.configVersion === 'number' ? kv.setItem(KEYS.tenantConfigVersion, String(boot.tenant.configVersion)) : Promise.resolve(),
         typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
@@ -612,7 +635,12 @@ export const actions = {
       });
       registerKey = null;
       engine.resume();
-    } catch (e) {
+    } catch (caught) {
+      // A /mobile/* route refused for the missing mobile access permission = this role cannot use the app (M5).
+      const e =
+        caught instanceof ApiError && isMobileAccessForbidden(caught.code, caught.details)
+          ? new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { permission: MOBILE_ACCESS_PERMISSION }, 403)
+          : caught;
       if (e instanceof PreviousUserDataError) {
         // Tokens are kept: the user decides on /(auth)/previous-user-data (cancel → logout(false)).
         throw e;
@@ -644,15 +672,21 @@ export const actions = {
    * Location disclosure accepted (PHASE4_CONTRACT §7). Online → POST now. Offline / server unreachable → saved on the
    * phone and sent before the next push (idempotent), so field work is never blocked by a missing connection.
    */
-  async acceptLocationDisclosure(): Promise<'ACCEPTED' | 'QUEUED'> {
+  async acceptLocationDisclosure(): Promise<'ACCEPTED' | 'QUEUED' | 'TEXT_UPDATED'> {
     const idempotencyKey = uuid();
-    const body = { accepted: true as const, textVersion: LOCATION_DISCLOSURE_TEXT_VERSION };
+    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap) };
     if (get().online) {
       try {
         await api.acceptLocationDisclosure(body, idempotencyKey);
         await applyDisclosureAccepted(false);
         return 'ACCEPTED';
       } catch (e) {
+        if (isDisclosureVersionRefused(e)) {
+          // The platform published a new text version after our bootstrap: re-read it, explain, ask again.
+          await refreshBootstrap();
+          set({ disclosureTextUpdated: true });
+          return 'TEXT_UPDATED';
+        }
         if (!(e instanceof ApiError) || !e.retryable) throw e;
       }
     }
@@ -672,14 +706,17 @@ export const actions = {
       await api.acceptLocationDisclosure(body, idempotencyKey);
       await kv.removeItem(KEYS.pendingLocationDisclosure);
       set({ disclosureQueued: false });
+      // Review M6: ops pushed while the acceptance was still queued were refused (LOCATION_DISCLOSURE): send them now.
+      if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     } catch (e) {
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
-        // Refused (e.g. an older text version): ask again instead of retrying forever.
+        // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await kv.removeItem(KEYS.pendingLocationDisclosure);
         const boot = get().bootstrap;
         const next = boot ? { ...boot, mustAcceptLocationDisclosure: true } : boot;
-        if (next) await kv.setJSON(KEYS.bootstrap, next);
-        set({ disclosureQueued: false, bootstrap: next, disclosureDeferred: false });
+        if (next) await sessionVault.setJSON(KEYS.bootstrap, next);
+        set({ disclosureQueued: false, bootstrap: next, disclosureDeferred: false, disclosureTextUpdated: isDisclosureVersionRefused(e) });
+        if (isDisclosureVersionRefused(e)) void refreshBootstrap();
       }
     }
   },
@@ -781,7 +818,7 @@ export const actions = {
       if (wipe) lockDatabaseUntilSignIn(); // nothing may re-create the DB until the next sign-in
       await clearLocalData(
         wipe,
-        { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem },
+        { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored },
         wipe ? REVOKE_WIPE_KEYS : SESSION_KEYS,
       );
       resetSessionState(wipe);
@@ -854,7 +891,7 @@ export const actions = {
     engine.pause();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) await wipeDatabase();
-    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem }, SESSION_KEYS);
+    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     set({ previousUserPending: null });
   },
@@ -1050,6 +1087,7 @@ function resetSessionState(forgetOrg: boolean) {
     locked: false,
     disclosureDeferred: false,
     disclosureQueued: false,
+  disclosureTextUpdated: false,
     ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null, discoverBranding: null, country: null } : {}),
   });
 }
@@ -1108,7 +1146,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);
     if (unsynced > 0 && endingNotice) endingNotice = { ...endingNotice, details: { ...(endingNotice.details ?? {}), unsynced } };
-    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: kv.removeItem }, SESSION_KEYS);
+    await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     const final = preferNotice(get().authNotice, endingNotice);
     if (final && final !== get().authNotice) actions.showAuthNotice(final);
@@ -1126,14 +1164,21 @@ async function refreshBootstrap(): Promise<boolean> {
     const fetched = await api.bootstrap();
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
     // PHASE4: the role lost the mobile channel (the server also revokes the session; this covers a cached token).
-    if (!mobileChannelAllowed(fetched)) {
-      void endSession({ code: 'CHANNEL_NOT_ALLOWED', details: { allowedChannels: fetched.channels } });
+    // Review M5: the mobile access permission is needed for every /mobile/* route, like the channel itself.
+    if (!mobileAccessAllowed(fetched)) {
+      void endSession(
+        mobileChannelAllowed(fetched) ? mobileAccessNotice() : { code: 'CHANNEL_NOT_ALLOWED', details: { allowedChannels: fetched.channels } },
+      );
       return false;
     }
     const boot = withLocalDisclosure(fetched, get().disclosureQueued);
     const prev = get().bootstrap;
+    // Review M4: datasets the role may no longer read are forgotten now (rows with unsynced work stay).
+    for (const ds of Object.keys(SYNC_PULL_PERMISSIONS) as PullDataset[]) {
+      if (canPullDataset(prev, ds) && !canPullDataset(boot, ds)) await engine.forgetDataset(ds).catch(() => undefined);
+    }
     const before = prev?.modules;
-    await kv.setJSON(KEYS.bootstrap, boot);
+    await sessionVault.setJSON(KEYS.bootstrap, boot);
     if (typeof boot.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(boot.authzVersion));
     const lost = lostModules(before, boot.modules);
     const gained = gainedModules(before, boot.modules);
@@ -1168,7 +1213,7 @@ async function markModuleDisabled(key: string, epoch: number) {
   if (modules) {
     const next = { ...boot, modules: modules.filter((m) => m !== key) };
     set({ bootstrap: next });
-    await kv.setJSON(KEYS.bootstrap, next);
+    await sessionVault.setJSON(KEYS.bootstrap, next);
   }
   // Our bootstrap was stale: make the next heartbeat re-fetch it even if the server version looks known.
   await kv.removeItem(KEYS.tenantConfigVersion);
@@ -1188,7 +1233,7 @@ async function markSubscriptionInactive(epoch: number) {
   if (!isSubscriptionActive(boot) && Array.isArray(boot.modules) && boot.modules.length === 0) return;
   const next = { ...boot, tenant: { ...boot.tenant, subscriptionActive: false }, modules: [] };
   set({ bootstrap: next, moduleNotice: null });
-  await kv.setJSON(KEYS.bootstrap, next);
+  await sessionVault.setJSON(KEYS.bootstrap, next);
   await kv.removeItem(KEYS.tenantConfigVersion);
 }
 
@@ -1198,13 +1243,30 @@ async function applyProfileConfirmed(body: { name?: string; email?: string }) {
   const boot = get().bootstrap;
   const nextMe = me ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString() } } : null;
   const nextBoot = boot && body.name ? { ...boot, user: { ...boot.user, name: body.name } } : boot;
-  if (nextMe) await kv.setJSON(KEYS.me, nextMe);
-  if (nextBoot) await kv.setJSON(KEYS.bootstrap, nextBoot);
+  if (nextMe) await sessionVault.setJSON(KEYS.me, nextMe);
+  if (nextBoot) await sessionVault.setJSON(KEYS.bootstrap, nextBoot);
   set({ needsProfileConfirm: false, profileConfirmQueued: false, me: nextMe, bootstrap: nextBoot });
 }
 
-/** Version of the location-disclosure text (en/hi/mr `disclosure.*`). Bump it whenever that text changes. */
+/**
+ * Version of the location-disclosure text (en/hi/mr `disclosure.*`). Bump it whenever that text changes. Sent only
+ * when the bootstrap does not name the platform's current version (older server / older cached bootstrap).
+ */
 export const LOCATION_DISCLOSURE_TEXT_VERSION = '2026-12-v1';
+
+/** The version to send when accepting: the server's `locationDisclosure.currentVersion`, else the app's own. */
+export function disclosureTextVersion(boot: Pick<Bootstrap, 'locationDisclosure'> | null | undefined): string {
+  return boot?.locationDisclosure?.currentVersion || LOCATION_DISCLOSURE_TEXT_VERSION;
+}
+
+/** 400 VALIDATION_FAILED on `textVersion`: the platform's current disclosure version is another one. */
+function isDisclosureVersionRefused(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED') return false;
+  const d = e.details as unknown;
+  if (Array.isArray(d)) return d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
+  const fields = (d as { fields?: Record<string, unknown> } | undefined)?.fields;
+  return !!fields && 'textVersion' in fields;
+}
 type QueuedDisclosure = { accepted: true; textVersion: string; idempotencyKey: string };
 
 /** A disclosure accepted on this phone but not sent yet still counts as accepted locally. */
@@ -1215,8 +1277,8 @@ function withLocalDisclosure(boot: Bootstrap, queued: boolean): Bootstrap {
 async function applyDisclosureAccepted(queued: boolean) {
   const boot = get().bootstrap;
   const next = boot ? { ...boot, mustAcceptLocationDisclosure: false } : boot;
-  if (next) await kv.setJSON(KEYS.bootstrap, next);
-  set({ bootstrap: next, disclosureQueued: queued, disclosureDeferred: false });
+  if (next) await sessionVault.setJSON(KEYS.bootstrap, next);
+  set({ bootstrap: next, disclosureQueued: queued, disclosureDeferred: false, disclosureTextUpdated: false });
   if (await releaseForbiddenOps()) await afterLocalWrite();
 }
 

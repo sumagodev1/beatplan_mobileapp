@@ -39,6 +39,8 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity_id, seq);`,
   // Phase 4: server error details of a refused op (FORBIDDEN { permission } / { reason }), JSON.
   `ALTER TABLE outbox ADD COLUMN last_error_details TEXT;`,
+  // Phase 4 review L4: bootstrap / profile of the signed-in user, encrypted with the rest of the data (sessionVault).
+  `CREATE TABLE IF NOT EXISTS session_vault (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);`,
 ];
 
 async function getKey(): Promise<string> {
@@ -97,7 +99,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM sync_cursors; DELETE FROM outbox;',
+    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
   );
 }
 

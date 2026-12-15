@@ -35,7 +35,8 @@ function Customers() {
   const { data, loading, error, reload } = useLocalQuery(() => repos.customers.list(q), [q]);
   const { data: categories } = useLocalQuery(() => repos.masters.list('customer_category'));
   const shown = (data ?? []).filter((c) => category === ALL || c.category === category);
-  // PHASE4 §7: "Add" only with customer.record.create; it is a field action (location disclosure first).
+  // PHASE4 §7/§11: "Add" needs the any-of gate `customers.create` (customer.field.create | customer.record.create); it
+  // is a field action (location disclosure first).
   const canAdd = useCan('customers.create');
   const fieldAction = useFieldAction();
   const add = () => fieldAction(() => router.push('/(app)/customer-new'));

@@ -46,6 +46,17 @@ export type SyncEngineDeps = {
    * subscription inactive until the next bootstrap refresh says otherwise (no session end).
    */
   onSubscriptionInactive?: () => void;
+  /**
+   * PHASE4: may the current bootstrap read this dataset (its any-of gate)? Unknown permission set → true (the server
+   * enforces). A dataset that is not allowed any more is emptied (rows with unsynced work stay) and its cursor reset,
+   * so data the user may no longer see does not stay readable offline (least privilege).
+   */
+  datasetAllowed?: (dataset: PullDataset) => boolean;
+  /**
+   * PHASE4: is this 403 FORBIDDEN about the app itself (route-level `portal.mobile.access`) rather than one dataset?
+   * Then the run stops (the app ends the session; unsynced work stays) instead of emptying a dataset.
+   */
+  isSessionForbidden?: (details: Record<string, unknown> | undefined) => boolean;
 };
 
 /** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
@@ -53,7 +64,13 @@ export { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED };
 
 /** Thrown by transports when the whole request failed (network down, 5xx, timeout). */
 export class TransportError extends Error {
-  constructor(public readonly code: string, message: string, public readonly retryable = true) {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly retryable = true,
+    /** Server error details (e.g. FORBIDDEN { permission }). */
+    public readonly details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'TransportError';
   }
@@ -400,13 +417,21 @@ export class SyncEngine {
         continue;
       }
       let cursor = await this.deps.cursors.get(ds);
+      // PHASE4 M4: the role lost the permission to read this dataset (bootstrap refresh): forget what was downloaded.
+      if (this.deps.datasetAllowed && !this.deps.datasetAllowed(ds)) {
+        if (cursor !== null) await this.forgetDataset(ds);
+        (report.skippedDatasets ??= []).push(ds);
+        continue;
+      }
+      let resets = 0;
       for (let page = 0; page < 200; page++) {
         let res;
         try {
           res = await this.deps.transport.pull(ds, cursor);
         } catch (e) {
           // 403 MODULE_NOT_ENABLED for one dataset: stop pulling that module only; the rest of the sync goes on.
-          const code = (e as TransportError).code;
+          const err = e as TransportError;
+          const code = err.code;
           if (code === MODULE_NOT_ENABLED) {
             (report.skippedDatasets ??= []).push(ds);
             if (moduleKey) this.deps.onModuleDisabled?.(moduleKey);
@@ -418,9 +443,12 @@ export class SyncEngine {
             this.deps.onSubscriptionInactive?.();
             break;
           }
-          // 403 FORBIDDEN (PHASE4: the role has no permission to read this dataset): skip it, the rest goes on.
-          if (code === 'FORBIDDEN') {
+          // 403 FORBIDDEN for the dataset (PHASE4: the role may not read it any more): skip it, forget what was
+          // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
+          // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
+          if (code === 'FORBIDDEN' && !this.deps.isSessionForbidden?.(err.details)) {
             (report.skippedDatasets ??= []).push(ds);
+            await this.forgetDataset(ds);
             break;
           }
           throw e;
@@ -429,7 +457,9 @@ export class SyncEngine {
           await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
           cursor = null;
-          if (page > 0) break; // avoid reset loops
+          // L5: a reset in the middle of paging (scope changed between pages) starts once more from scratch instead
+          // of leaving the dataset empty until the next run; a second reset in the same run stops (no loop).
+          if (++resets > 1) break;
           continue;
         }
         if (res.changes.length) await this.deps.applier.applyChanges(ds, res.changes);
@@ -439,6 +469,16 @@ export class SyncEngine {
         if (!res.hasMore) break;
       }
     }
+  }
+
+  /**
+   * Forget a dataset the user may no longer read: local rows go (rows with unsynced ops stay, they are the user's
+   * own work) and the cursor is reset, so a later grant pulls everything again.
+   */
+  async forgetDataset(ds: PullDataset): Promise<void> {
+    await this.deps.applier.resetDataset(ds);
+    await this.deps.cursors.set(ds, null);
+    this.emit();
   }
 
   /** User taps "Retry" on a FAILED / BLOCKED item. */

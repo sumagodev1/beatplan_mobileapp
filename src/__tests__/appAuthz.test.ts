@@ -4,11 +4,12 @@
  * gating of field actions, effective policy and navigation stored offline.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, useApp } from '../core/app';
+import { actions, engine, LOCATION_DISCLOSURE_TEXT_VERSION, useApp } from '../core/app';
 import { wipeDatabase } from '../core/db/database';
 import {
-  MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
+  MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_DISCLOSURE_VERSION_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
 } from '../core/api/mockAuth';
+import type { OutboxOperation } from '../core/sync/types';
 import { attendanceOfflineAllowed, can, needsLocationDisclosure } from '../core/authz';
 import { KEYS } from '../core/storage';
 import { resolveNavigation } from '../ui/navItems';
@@ -64,7 +65,9 @@ beforeEach(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await AsyncStorage.removeItem(MOCK_REVOKED_PERMISSIONS_KEY);
   await AsyncStorage.removeItem(MOCK_AUTHZ_VERSION_KEY);
+  await AsyncStorage.removeItem(MOCK_DISCLOSURE_VERSION_KEY);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
+  jest.restoreAllMocks();
   if (useApp.getState().session === 'signedIn') await actions.logout(true);
   actions.clearAuthNotice();
   useApp.setState({ online: true, devOffline: false, gate: null });
@@ -80,7 +83,14 @@ describe('bootstrap authorization (stored offline)', () => {
     expect(boot).toMatchObject({ channels: ['MOBILE'], dataScope: 'OWN', authzVersion: 1, roles: [{ key: 'FIELD_EMPLOYEE' }] });
     expect(boot.permissions).toContain('customer.field.create');
     expect(attendanceOfflineAllowed(boot)).toBe(true);
-    const stored = JSON.parse((await AsyncStorage.getItem(KEYS.bootstrap))!);
+    // Review L4: stored in the encrypted database (session_vault), never in plain AsyncStorage.
+    expect(await AsyncStorage.getItem(KEYS.bootstrap)).toBeNull();
+    expect(await AsyncStorage.getItem(KEYS.me)).toBeNull();
+    const write = (mockDb.runAsync.mock.calls as unknown as [string, string[]][])
+      .filter(([sql, args]) => sql.includes('session_vault') && args?.[0] === KEYS.bootstrap)
+      .pop();
+    expect(write).toBeDefined();
+    const stored = JSON.parse(write![1][1]!);
     expect(stored.navigation.tabs.map((t: { key: string }) => t.key)).toEqual(['home', 'today', 'outlets', 'sync']);
     expect(await AsyncStorage.getItem(KEYS.authzVersion)).toBe('1');
     expect(resolveNavigation(stored).source).toBe('server');
@@ -139,7 +149,7 @@ describe('location disclosure (PHASE4_CONTRACT §7)', () => {
     expect(needsLocationDisclosure(useApp.getState().bootstrap)).toBe(false);
     const mockState = JSON.parse((await AsyncStorage.getItem(MOCK_AUTH_STATE_KEY))!);
     expect(mockState.disclosures['u-1']).toMatchObject({ textVersion: expect.any(String) });
-    await actions.setMockPermissionRevoked('portal.mobile.access', true); // any authz bump → bootstrap refresh
+    await actions.setMockPermissionRevoked('exp.claim.submit', true); // any authz bump → bootstrap refresh
     expect(needsLocationDisclosure(useApp.getState().bootstrap)).toBe(false);
   });
 
@@ -171,7 +181,10 @@ describe('location disclosure (PHASE4_CONTRACT §7)', () => {
 describe('channel denied (CHANNEL_NOT_ALLOWED)', () => {
   it('at sign-in: no session, tokens dropped, state screen code', async () => {
     await actions.discover('DEMO');
-    await expect(actions.passwordLogin('admin@demo.local', 'Demo@1234')).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    // The Org Admin is calculated Web + Mobile but has no portal.mobile.access: /mobile/* answers 403 (review M5).
+    await expect(actions.passwordLogin('admin@demo.local', 'Demo@1234')).rejects.toMatchObject({
+      code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access' },
+    });
     expect(useApp.getState().session).toBe('signedOut');
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
   });
@@ -187,5 +200,85 @@ describe('channel denied (CHANNEL_NOT_ALLOWED)', () => {
     expect(wipeDatabase).not.toHaveBeenCalled(); // encrypted unsynced work stays for the next sign-in
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
     expect(useApp.getState().orgCode).toBe('DEMO');
+  });
+});
+
+describe('mobile access permission missing (review M5)', () => {
+  it('at sign-in: MOBILE channel but no portal.mobile.access → CHANNEL_NOT_ALLOWED, no session', async () => {
+    await AsyncStorage.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify(['portal.mobile.access']));
+    await actions.discover('DEMO');
+    await expect(actions.passwordLogin('9876543210', 'Demo@1234')).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    expect(useApp.getState().session).toBe('signedOut');
+    expect(mockSecure.has(KEYS.accessToken)).toBe(false);
+  });
+
+  it('in session: removed from the role → signed out with the channel notice; unsynced work kept and counted', async () => {
+    await signIn();
+    useApp.setState({ counts: { pending: 1, failed: 0, conflicts: 0, blocked: 1, held: 0 } });
+    await actions.setMockPermissionRevoked('portal.mobile.access', true);
+    for (let i = 0; i < 20 && useApp.getState().session === 'signedIn'; i++) await flush();
+    const s = useApp.getState();
+    expect(s.session).toBe('signedOut');
+    expect(s.authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED', details: { permission: 'portal.mobile.access', unsynced: 2 } });
+    expect(wipeDatabase).not.toHaveBeenCalled();
+  });
+});
+
+describe('dataset permission removed by a bootstrap refresh (review M4)', () => {
+  it('forgets exactly the datasets the role may not read any more', async () => {
+    await signIn();
+    const forget = jest.spyOn(engine, 'forgetDataset');
+    await actions.setMockPermissionRevoked('customer.field.create', true);
+    expect(forget).not.toHaveBeenCalled(); // Outlets still readable through visit.record.create
+    await actions.setMockPermissionRevoked('visit.record.create', true);
+    expect(forget.mock.calls.map((c) => c[0]).sort()).toEqual(['customers', 'visits']);
+    expect(useApp.getState().session).toBe('signedIn');
+  });
+});
+
+describe('location disclosure version (review M6)', () => {
+  it("sends the server's current version from the bootstrap", async () => {
+    await AsyncStorage.setItem(MOCK_DISCLOSURE_VERSION_KEY, '2027-01-v2');
+    await signIn();
+    expect(useApp.getState().bootstrap!.locationDisclosure.currentVersion).toBe('2027-01-v2');
+    await expect(actions.acceptLocationDisclosure()).resolves.toBe('ACCEPTED');
+    const mockState = JSON.parse((await AsyncStorage.getItem(MOCK_AUTH_STATE_KEY))!);
+    expect(mockState.disclosures['u-1'].textVersion).toBe('2027-01-v2');
+  });
+
+  it('falls back to the app version only when the bootstrap names none', async () => {
+    await AsyncStorage.setItem(MOCK_DISCLOSURE_VERSION_KEY, '');
+    await signIn();
+    useApp.setState({ bootstrap: { ...useApp.getState().bootstrap!, locationDisclosure: undefined } as never });
+    await actions.acceptLocationDisclosure();
+    const mockState = JSON.parse((await AsyncStorage.getItem(MOCK_AUTH_STATE_KEY))!);
+    expect(mockState.disclosures['u-1'].textVersion).toBe(LOCATION_DISCLOSURE_TEXT_VERSION);
+  });
+
+  it('a newer version published meanwhile → 400 → bootstrap re-read, "text updated" notice, next accept works', async () => {
+    await signIn();
+    await AsyncStorage.setItem(MOCK_DISCLOSURE_VERSION_KEY, '2027-02-v3');
+    await expect(actions.acceptLocationDisclosure()).resolves.toBe('TEXT_UPDATED');
+    expect(useApp.getState().disclosureTextUpdated).toBe(true);
+    expect(useApp.getState().bootstrap!.locationDisclosure.currentVersion).toBe('2027-02-v3');
+    await expect(actions.acceptLocationDisclosure()).resolves.toBe('ACCEPTED');
+    expect(useApp.getState().disclosureTextUpdated).toBe(false);
+  });
+
+  it('after the queued acceptance is sent, ops it blocked are released and synced', async () => {
+    await signIn();
+    useApp.setState({ online: false });
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: true });
+    const blocked = {
+      operationId: 'op-blocked', entity: 'attendance', op: 'CREATE', status: 'BLOCKED_BY_POLICY',
+      lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'LOCATION_DISCLOSURE' },
+    } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([blocked]);
+    const retry = jest.spyOn(engine, 'retry').mockResolvedValue(undefined);
+    const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null);
+    await actions.flushLocationDisclosure();
+    expect(retry).toHaveBeenCalledWith('op-blocked');
+    expect(sync).toHaveBeenCalled();
   });
 });
