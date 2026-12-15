@@ -78,18 +78,21 @@ const bootstrap: Required<Bootstrap> = {
   locationDisclosure: { currentVersion: null },
   navigation: { tabs: [], drawer: [] },
   hierarchy: { reporting: null, territory: null },
+  hierarchyFetchedAt: 0,
 };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
-const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: '', breadcrumb: [] };
-const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name: '', levelLabel: '' };
+const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: {}, breadcrumb: [] };
+const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name: '', levelLabel: {} };
 /**
  * PHASE5 fields the phone already reads but the backend's openapi.json may not publish yet: tolerated (left out of the
  * exact key comparison) only while the spec lacks them; once the spec has them the comparison is exact again.
  */
 const PHASE5_OPTIONAL = ['hierarchy'];
 const pending = (name: string) => PHASE5_OPTIONAL.filter((k) => !(k in (schemas()[name]?.properties ?? {})));
-const mobileKeys = (name: string, o: object) => sorted(o).filter((k) => !pending(name).includes(k));
+/** Phone-local fields stored with a server payload (never on the wire, review L13): left out of the comparison. */
+const LOCAL_ONLY = ['hierarchyFetchedAt'];
+const mobileKeys = (name: string, o: object) => sorted(o).filter((k) => !pending(name).includes(k) && !LOCAL_ONLY.includes(k));
 /**
  * Keys a type declares as required (not `?`). Listing them in a `Record<RequiredKeys<T>, true>` makes tsc refuse a
  * missing or extra key, so the runtime comparison with the spec's `required` below is exact: a field the server always
@@ -129,6 +132,7 @@ const me: Required<Me> = {
   scopesByPermission: {},
   authzVersion: 1,
   hierarchy: { reporting: null, territory: null },
+  hierarchyFetchedAt: 0,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };

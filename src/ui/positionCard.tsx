@@ -7,6 +7,7 @@ import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { HierarchyPosition, HierarchySummary, Labels } from '../core/api/contracts';
 import { formatDateTime } from '../i18n';
+import { parseHierarchySummary } from '../core/hierarchy';
 import { Body, Card, Divider, ListRow, SectionLabel } from './components';
 import { font } from './theme';
 
@@ -49,13 +50,15 @@ function PositionRow({ pos, kind }: { pos: HierarchyPosition; kind: 'reporting' 
 }
 
 /**
- * Nothing for a server / cached bootstrap without the summary (before Phase 5). `asOf` is the last successful sync
- * (epoch ms, already stored on the phone): the summary is cached data, so the card says how fresh it is.
+ * Nothing for a server / cached bootstrap without the summary (before Phase 5) or with a malformed one (review L14:
+ * validated again here, never crashes). `asOf` is when the summary was fetched from the server (epoch ms, stored with
+ * it): the summary is cached data, so the card says how fresh it is.
  */
 export function PositionCard({ hierarchy, asOf }: { hierarchy: HierarchySummary | null | undefined; asOf?: number | null }) {
   const { t, i18n } = useTranslation();
-  if (!hierarchy) return null;
-  const { reporting, territory } = hierarchy;
+  const summary = parseHierarchySummary(hierarchy);
+  if (!summary) return null;
+  const { reporting, territory } = summary;
   return (
     <Card testID="position-card">
       <SectionLabel text={t('hierarchy.title')} testID="position-card-title" />

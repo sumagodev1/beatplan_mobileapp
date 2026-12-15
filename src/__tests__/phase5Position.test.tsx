@@ -4,12 +4,13 @@
  * Also: the mock server returns the demo tree summary, and a sync `resetRequired` asks for a bootstrap refresh.
  */
 import { act, render, screen } from '@testing-library/react-native';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { formatDateTime, setTenantTerminology } from '../i18n';
 import { useApp } from '../core/app';
 import { demoBootstrap, demoHierarchy, demoHierarchyFor } from '../core/api/mockData';
 import type { Bootstrap, HierarchySummary } from '../core/api/contracts';
 import Profile from '../app/(app)/(tabs)/profile';
 import { PositionCard, levelText, positionPath } from '../ui/positionCard';
+import { parseHierarchySummary, withValidHierarchy } from '../core/hierarchy';
 import { sectionLabelStyle } from '../ui/components';
 import { SyncEngine } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
@@ -73,13 +74,13 @@ describe('Profile position card', () => {
     expect(screen.getByText('Team (reporting line)')).toBeTruthy();
     expect(screen.getByText('Path: India › West Zone › Maharashtra › Nashik Area › Nashik Team 1')).toBeTruthy();
     expect(screen.getByText('Nashik City')).toBeTruthy();
-    expect(screen.getByText('Territory · Area')).toBeTruthy();
+    expect(screen.getByText('Territory · City')).toBeTruthy();
     expect(screen.getByTestId('position-territory-path')).toBeTruthy();
   });
 
   it.each([
-    ['hi', 'टीम (रिपोर्टिंग लाइन)', 'क्षेत्र · एरिया', 'पथ: '],
-    ['mr', 'टीम (रिपोर्टिंग लाइन)', 'क्षेत्र · एरिया', 'मार्ग: '],
+    ['hi', 'टीम (रिपोर्टिंग लाइन)', 'क्षेत्र · शहर', 'पथ: '],
+    ['mr', 'संघ (रिपोर्टिंग लाइन)', 'क्षेत्र · शहर', 'मार्ग: '],
   ] as const)('translates labels and tenant level names (%s)', async (lng, reporting, territory, pathPrefix) => {
     await act(async () => {
       await i18n.changeLanguage(lng);
@@ -94,7 +95,7 @@ describe('Profile position card', () => {
     setTenantTerminology({ position: { en: 'Placement' }, territory: { en: 'Beat area' } });
     render(<PositionCard hierarchy={demoBootstrap.hierarchy} />);
     expect(screen.getByRole('header', { name: 'Placement' })).toBeTruthy();
-    expect(screen.getByText('Beat area · Area')).toBeTruthy();
+    expect(screen.getByText('Beat area · City')).toBeTruthy();
   });
 
   it('not placed in the reporting tree: explains it, no territory row', () => {
@@ -146,14 +147,26 @@ describe('Profile position card', () => {
     expect(screen.getByTestId('position-as-of').props.children).toContain(prefix);
   });
 
-  it('Profile passes the stored last-sync time to the card', () => {
-    useApp.setState({ lastSyncAt: Date.now() });
+  it('Profile shows when the summary was fetched (stored with it), not the last data sync (review L13)', () => {
+    const fetchedAt = new Date('2026-12-10T08:00:00Z').getTime();
+    useApp.setState({ lastSyncAt: Date.now(), bootstrap: boot({ hierarchyFetchedAt: fetchedAt }) });
     render(<Profile />);
-    expect(screen.getByTestId('position-as-of')).toBeTruthy();
+    expect(screen.getByTestId('position-as-of').props.children).toBe(
+      i18n.t('hierarchy.asOf', { time: formatDateTime(fetchedAt, 'en') }),
+    );
     screen.unmount();
-    useApp.setState({ lastSyncAt: null });
+    // No fetch time stored (summary cached by an older build): no "as of" line, even after a data sync.
+    useApp.setState({ lastSyncAt: Date.now(), bootstrap: boot() });
     render(<Profile />);
     expect(screen.queryByTestId('position-as-of')).toBeNull();
+    screen.unmount();
+    // /auth/me's copy is the fallback: its own fetch time goes with it.
+    const { hierarchy: _h, ...old } = demoBootstrap;
+    void _h;
+    useApp.setState({ bootstrap: old as Bootstrap, me: { hierarchy: demoHierarchy['u-2'], hierarchyFetchedAt: fetchedAt } as never });
+    render(<Profile />);
+    expect(screen.getByText('Nashik Area')).toBeTruthy();
+    expect(screen.getByTestId('position-as-of')).toBeTruthy();
   });
 
   it('section header: upper case + letter spacing for English only (Devanagari conjuncts stay intact)', async () => {
@@ -185,15 +198,96 @@ describe('Profile position card', () => {
   });
 });
 
-describe('mock hierarchy summary (backend demo tree Country → Zone → Region → Area → Team)', () => {
-  it('field employee in a Team, manager on its Area, admin at the top, unknown user not placed', () => {
-    const levels = (h: HierarchySummary) => h.reporting!.breadcrumb.map((c) => levelText(c.levelLabel, 'en'));
-    expect(levels(demoHierarchyFor('u-1'))).toEqual(['Country', 'Zone', 'Region', 'Area', 'Team']);
-    expect(levels(demoHierarchyFor('u-2'))).toEqual(['Country', 'Zone', 'Region', 'Area']);
-    expect(demoHierarchyFor('u-3').reporting!.nodeName).toBe('India');
-    expect(demoHierarchyFor('nobody')).toEqual({ reporting: null, territory: null });
+describe('mock hierarchy summary mirrors the backend demo seed (prisma/seed-hierarchy.ts DEMO_TREES)', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const levels = (p: HierarchySummary['reporting']) => p!.breadcrumb.map((c) => levelText(c.levelLabel, 'en'));
+  const names = (p: HierarchySummary['reporting']) => p!.breadcrumb.map((c) => c.name);
+
+  it('reporting: India → West Zone → Maharashtra → Nashik Area → Nashik Team 1; field in the team, manager on the area', () => {
+    const field = demoHierarchyFor('u-1').reporting!;
+    expect(names(field)).toEqual(['India', 'West Zone', 'Maharashtra', 'Nashik Area', 'Nashik Team 1']);
+    expect(levels(field)).toEqual(['Country', 'Zone', 'Region', 'Area', 'Team']);
+    expect(field).toMatchObject({ nodeName: 'Nashik Team 1', nodeCode: 'NSK-T1' });
+    expect(demoHierarchyFor('u-2').reporting).toMatchObject({ nodeName: 'Nashik Area', nodeCode: 'NSK-A' });
+    expect(demoHierarchyFor('u-3').reporting).toMatchObject({ nodeName: 'India', nodeCode: 'IN' });
     // The manager's node is the field employee's parent (team view scope stays on the server).
-    expect(demoHierarchyFor('u-1').reporting!.breadcrumb.map((c) => c.id)).toContain(demoHierarchyFor('u-2').reporting!.nodeId);
+    expect(field.breadcrumb.map((c) => c.id)).toContain(demoHierarchyFor('u-2').reporting!.nodeId);
+  });
+
+  it('territory: Country → State → City; manager on Maharashtra (State), field on Nashik City (City), admin not placed', () => {
+    const field = demoHierarchyFor('u-1').territory!;
+    expect(names(field)).toEqual(['India', 'Maharashtra', 'Nashik City']);
+    expect(levels(field)).toEqual(['Country', 'State', 'City']);
+    expect(field).toMatchObject({ nodeName: 'Nashik City', nodeCode: 'NSK', levelLabel: { en: 'City', hi: 'शहर', mr: 'शहर' } });
+    const manager = demoHierarchyFor('u-2').territory!;
+    expect(manager).toMatchObject({ nodeName: 'Maharashtra', nodeCode: 'MH', levelLabel: { en: 'State' } });
+    expect(names(manager)).toEqual(['India', 'Maharashtra']);
+    expect(demoHierarchyFor('u-3').territory).toBeNull();
+    expect(demoHierarchyFor('nobody')).toEqual({ reporting: null, territory: null });
+    expect(demoBootstrap.hierarchy).toEqual(demoHierarchyFor('u-1'));
+  });
+
+  it('node ids are UUID-shaped and unique across both trees; every position has a node code', () => {
+    const ids = new Set<string>();
+    for (const h of Object.values(demoHierarchy)) {
+      for (const p of [h.reporting, h.territory]) {
+        if (!p) continue;
+        expect(p.nodeId).toMatch(UUID);
+        expect(p.nodeCode).toEqual(expect.any(String));
+        p.breadcrumb.forEach((c) => {
+          expect(c.id).toMatch(UUID);
+          ids.add(`${c.id}:${c.name}`);
+        });
+      }
+    }
+    expect(new Set([...ids].map((x) => x.split(':')[0])).size).toBe(ids.size);
+  });
+});
+
+describe('runtime validation of the hierarchy summary (review L14)', () => {
+  const good = demoHierarchyFor('u-1');
+
+  it('a well-formed summary passes unchanged', () => {
+    expect(parseHierarchySummary(good)).toEqual(good);
+    expect(parseHierarchySummary({ reporting: null, territory: null })).toEqual({ reporting: null, territory: null });
+  });
+
+  it('a plain-string level label (cached by an older build) is still shown, as { en }', () => {
+    const old = { reporting: { ...good.reporting!, levelLabel: 'Team', breadcrumb: [{ id: 'x', name: 'India', levelLabel: 'Country' }] }, territory: null };
+    expect(parseHierarchySummary(old)!.reporting).toMatchObject({ levelLabel: { en: 'Team' }, breadcrumb: [{ levelLabel: { en: 'Country' } }] });
+    render(<PositionCard hierarchy={old as never} />);
+    expect(screen.getByText('Team (reporting line)')).toBeTruthy();
+  });
+
+  it.each([
+    ['not an object', 'oops'],
+    ['missing territory', { reporting: null }],
+    ['position without nodeId', { reporting: { nodeName: 'X', levelLabel: {}, breadcrumb: [] }, territory: null }],
+    ['breadcrumb not a list', { reporting: { ...demoHierarchyFor('u-1').reporting!, breadcrumb: 'India' }, territory: null }],
+    ['level label a number', { reporting: { ...demoHierarchyFor('u-1').reporting!, levelLabel: 7 }, territory: null }],
+  ])('malformed (%s) → treated as absent, no crash', (_name, raw) => {
+    expect(parseHierarchySummary(raw)).toBeUndefined();
+    render(<PositionCard hierarchy={raw as never} />);
+    expect(screen.queryByTestId('position-card')).toBeNull();
+  });
+
+  it('withValidHierarchy drops a malformed summary, keeps the rest, stamps the fetch time only with a summary', () => {
+    const bad = withValidHierarchy({ ...demoBootstrap, hierarchy: { reporting: 1 } as never }, 123);
+    expect(bad.hierarchy).toBeUndefined();
+    expect(bad.hierarchyFetchedAt).toBeUndefined();
+    expect(bad.user).toEqual(demoBootstrap.user);
+    const ok = withValidHierarchy(demoBootstrap, 456);
+    expect(ok).toMatchObject({ hierarchy: demoBootstrap.hierarchy, hierarchyFetchedAt: 456 });
+    // A cached copy keeps the time it was stored with.
+    expect(withValidHierarchy(ok).hierarchyFetchedAt).toBe(456);
+    expect(withValidHierarchy(null)).toBeNull();
+  });
+
+  it('a malformed cached summary never crashes Profile', () => {
+    useApp.setState({ bootstrap: { ...demoBootstrap, hierarchy: { reporting: { nodeId: 5 } } } as never });
+    render(<Profile />);
+    expect(screen.getByTestId('profile-screen')).toBeTruthy();
+    expect(screen.queryByTestId('position-card')).toBeNull();
   });
 });
 

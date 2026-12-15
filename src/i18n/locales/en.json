@@ -404,7 +404,8 @@
     "contactAdmin": "If you think this is a mistake, contact your administrator.",
     "ACCOUNT_INACTIVE": {
       "title": "Account not active",
-      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator."
+      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator.",
+      "bodyDeactivated": "Your account has been deactivated. Contact your administrator."
     },
     "ACCOUNT_LOCKED": {
       "title": "Account locked",

@@ -44,6 +44,8 @@ import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
 import { nextStateFor } from './workflow/workflow';
+import { withValidHierarchy } from './hierarchy';
+import { createScopeRefresh } from './sync/scopeRefresh';
 
 export const uuid = () => Crypto.randomUUID();
 export const todayStr = () => {
@@ -220,7 +222,15 @@ function onApiError(e: unknown) {
   } else if (SESSION_ENDING_CODES.has(e.code) && get().session === 'signedIn') {
     // ARCHIVED tenants are read-only: keep the session, writes simply fail.
     if (e.code === 'TENANT_SUSPENDED' && detailString(e, 'status') === 'ARCHIVED') return;
-    void endSession({ code: e.code as AuthNoticeCode, details: (e.details as Record<string, unknown>) ?? undefined });
+    const details = (e.details as Record<string, unknown> | undefined) ?? undefined;
+    // PHASE5_CONTRACT §11: an administrator deactivated the user → 401 ACCOUNT_INACTIVE on the session's next call
+    // (or 403 with status INACTIVE). Say so ("account deactivated") instead of the generic session-ended text;
+    // unsynced work stays encrypted on the phone as for every session end.
+    if (e.code === 'ACCOUNT_INACTIVE' && (e.status === 401 || details?.status === 'INACTIVE')) {
+      void endSession({ code: 'ACCOUNT_INACTIVE', details: { ...(details ?? {}), deactivated: true } });
+      return;
+    }
+    void endSession({ code: e.code as AuthNoticeCode, details });
   }
 }
 
@@ -323,14 +333,8 @@ export const engine = new SyncEngine({
   onResetRequired: () => void refreshBootstrapOnce(),
 });
 
-let scopeRefresh: Promise<boolean> | null = null;
-/** One bootstrap refresh at a time for scope resets (several datasets may say resetRequired in the same run). */
-function refreshBootstrapOnce(): Promise<boolean> {
-  scopeRefresh ??= refreshBootstrap().finally(() => {
-    scopeRefresh = null;
-  });
-  return scopeRefresh;
-}
+/** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */
+const refreshBootstrapOnce = createScopeRefresh({ exclusive: (fn) => engine.exclusive(fn), refresh: refreshBootstrapNow });
 
 function asTransportError(e: unknown) {
   if (e instanceof ApiError) return new TransportError(e.code, e.message, e.retryable, (e.details as Record<string, unknown> | undefined) ?? undefined);
@@ -424,8 +428,9 @@ export const actions = {
     const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };
     set({
       orgCode: org,
-      bootstrap: boot,
-      me,
+      // Review L14: cached copies are validated too (an older build's or a damaged summary never crashes Profile).
+      bootstrap: withValidHierarchy(boot),
+      me: withValidHierarchy(me),
       loginMethods: methods?.length ? methods : ['OTP'],
       passwordPolicy: pwPolicy,
       discoverBranding: discBranding,
@@ -597,7 +602,8 @@ export const actions = {
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
       }, registerKey);
-      const me = await api.me();
+      // Review L14: the hierarchy summary is validated (malformed → treated as absent) and stamped with its fetch time.
+      const me = withValidHierarchy(await api.me(), Date.now());
       if (!me.channels.includes('MOBILE')) {
         throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: me.channels });
       }
@@ -614,7 +620,7 @@ export const actions = {
         }
         await wipeDatabase();
       }
-      const fetched = await api.bootstrap();
+      const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
       // PHASE4_CONTRACT §2/§7: a role without the mobile channel never gets a session on the phone.
       // Review M5: the MOBILE channel without the mobile access permission cannot use any /mobile/* route either.
       if (!mobileAccessAllowed(fetched)) {
@@ -1181,11 +1187,19 @@ function endSession(notice: AuthNotice | null): Promise<void> {
   return ending;
 }
 
-/** Re-fetch tenant bootstrap after a config change. Best effort: offline / errors keep the stored copy. */
-async function refreshBootstrap(): Promise<boolean> {
+/**
+ * Re-fetch tenant bootstrap after a config change. Best effort: offline / errors keep the stored copy.
+ * Review L13: runs as an engine exclusive section — never beside a push / pull in flight (it may forget datasets) nor
+ * beside another refresh; a sync requested meanwhile starts right after it.
+ */
+function refreshBootstrap(): Promise<boolean> {
+  return engine.exclusive(refreshBootstrapNow);
+}
+
+async function refreshBootstrapNow(): Promise<boolean> {
   const epoch = sessionEpoch;
   try {
-    const fetched = await api.bootstrap();
+    const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
     // PHASE4: the role lost the mobile channel (the server also revokes the session; this covers a cached token).
     // Review M5: the mobile access permission is needed for every /mobile/* route, like the channel itself.

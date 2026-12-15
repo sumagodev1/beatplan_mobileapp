@@ -40,6 +40,9 @@ export default function AccountState() {
     // Review M5: the role kept the mobile channel but lost the mobile access permission mid-session ("you were signed
     // out"). Refused at sign-in (never had access, e.g. an Org Admin) → the plain "not for your role" body.
     bodyKey = 'accountState.CHANNEL_NOT_ALLOWED.bodyAccess';
+  } else if (code === 'ACCOUNT_INACTIVE' && d.deactivated === true) {
+    // PHASE5_CONTRACT §11: deactivated by an administrator while signed in (401 ACCOUNT_INACTIVE).
+    bodyKey = 'accountState.ACCOUNT_INACTIVE.bodyDeactivated';
   } else if (code === 'DEVICE_LIMIT_REACHED' && typeof d.maxDevices === 'number') {
     bodyKey = 'accountState.DEVICE_LIMIT_REACHED.bodyMax';
     params = { count: d.maxDevices };

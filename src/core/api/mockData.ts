@@ -81,30 +81,34 @@ export const DEMO_COUNTRY = 'IN';
 export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports'] as const;
 
 /**
- * Hierarchy seed (PHASE5_CONTRACT §7): the backend demo tree Country → Zone → Region → Area → Team. Level labels are
- * tenant data ({ en, hi, mr }); node names are tenant data too. Field employee sits in a Team, the manager on the Area
- * above it, the admin at the top. Territory tree: the same levels down to the Area the team covers.
+ * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
+ * Country → Zone → Region → Area → Team (field employee in Nashik Team 1, manager on Nashik Area, admin at the top) and
+ * territory tree Country → State → City (manager on Maharashtra, field employee on Nashik City, admin not placed).
+ * Level labels, node codes and node names are tenant data; ids are UUID-shaped like the server's.
  */
-const LEVEL: Record<'country' | 'zone' | 'region' | 'area' | 'team', Labels> = {
+const LEVEL: Record<'country' | 'zone' | 'region' | 'area' | 'team' | 'state' | 'city', Labels> = {
   country: { en: 'Country', hi: 'देश', mr: 'देश' },
-  zone: { en: 'Zone', hi: 'ज़ोन', mr: 'झोन' },
-  region: { en: 'Region', hi: 'क्षेत्र', mr: 'प्रदेश' },
-  area: { en: 'Area', hi: 'एरिया', mr: 'एरिया' },
-  team: { en: 'Team', hi: 'टीम', mr: 'टीम' },
+  zone: { en: 'Zone', hi: 'ज़ोन', mr: 'विभाग' },
+  region: { en: 'Region', hi: 'मंडल', mr: 'प्रदेश' },
+  area: { en: 'Area', hi: 'एरिया', mr: 'परिसर' },
+  team: { en: 'Team', hi: 'टीम', mr: 'संघ' },
+  state: { en: 'State', hi: 'राज्य', mr: 'राज्य' },
+  city: { en: 'City', hi: 'शहर', mr: 'शहर' },
 };
-type DemoNode = { id: string; name: string; level: keyof typeof LEVEL };
+type DemoNode = { id: string; code: string; name: string; level: keyof typeof LEVEL };
+/** Deterministic UUID-shaped demo node id (tree 1 = reporting, 2 = territory). */
+const nodeId = (tree: 1 | 2, n: number) => `5e1d0000-0000-4000-8${tree}00-${String(n).padStart(12, '0')}`;
 const reportingPath: DemoNode[] = [
-  { id: 'hn-r-in', name: 'India', level: 'country' },
-  { id: 'hn-r-west', name: 'West Zone', level: 'zone' },
-  { id: 'hn-r-mh', name: 'Maharashtra', level: 'region' },
-  { id: 'hn-r-nsk', name: 'Nashik Area', level: 'area' },
-  { id: 'hn-r-nsk-t1', name: 'Nashik Team 1', level: 'team' },
+  { id: nodeId(1, 1), code: 'IN', name: 'India', level: 'country' },
+  { id: nodeId(1, 2), code: 'WZ', name: 'West Zone', level: 'zone' },
+  { id: nodeId(1, 3), code: 'MH', name: 'Maharashtra', level: 'region' },
+  { id: nodeId(1, 4), code: 'NSK-A', name: 'Nashik Area', level: 'area' },
+  { id: nodeId(1, 5), code: 'NSK-T1', name: 'Nashik Team 1', level: 'team' },
 ];
 const territoryPath: DemoNode[] = [
-  { id: 'hn-t-in', name: 'India', level: 'country' },
-  { id: 'hn-t-west', name: 'West', level: 'zone' },
-  { id: 'hn-t-mh', name: 'Maharashtra', level: 'region' },
-  { id: 'hn-t-nsk', name: 'Nashik City', level: 'area' },
+  { id: nodeId(2, 1), code: 'IN', name: 'India', level: 'country' },
+  { id: nodeId(2, 2), code: 'MH', name: 'Maharashtra', level: 'state' },
+  { id: nodeId(2, 3), code: 'NSK', name: 'Nashik City', level: 'city' },
 ];
 /** Position at `path[depth]`; the breadcrumb runs from the top of the tree down to the node itself. */
 function demoPosition(path: DemoNode[], depth: number): HierarchyPosition {
@@ -113,14 +117,15 @@ function demoPosition(path: DemoNode[], depth: number): HierarchyPosition {
   return {
     nodeId: node.id,
     nodeName: node.name,
+    nodeCode: node.code,
     levelLabel: LEVEL[node.level],
     breadcrumb: nodes.map((n) => ({ id: n.id, name: n.name, levelLabel: LEVEL[n.level] })),
   };
 }
 /** Demo user id → hierarchy summary (unknown user = not placed). */
 export const demoHierarchy: Record<string, HierarchySummary> = {
-  'u-1': { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 3) },
-  'u-2': { reporting: demoPosition(reportingPath, 3), territory: demoPosition(territoryPath, 3) },
+  'u-1': { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
+  'u-2': { reporting: demoPosition(reportingPath, 3), territory: demoPosition(territoryPath, 1) },
   'u-3': { reporting: demoPosition(reportingPath, 0), territory: null },
 };
 export const demoHierarchyFor = (userId: string): HierarchySummary => demoHierarchy[userId] ?? { reporting: null, territory: null };
@@ -147,7 +152,7 @@ export const demoBootstrap: Bootstrap = {
   mustAcceptLocationDisclosure: false,
   locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
-  hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 3) },
+  hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
   workflows: {
     visit: {
       states: [

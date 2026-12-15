@@ -15,7 +15,10 @@ import { PositionCard } from '../../../ui/positionCard';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued, lastSyncAt } = useApp();
+  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued } = useApp();
+  // PHASE5: position from the bootstrap (refreshed on authz / scope changes); /auth/me's copy if the bootstrap has none.
+  // Review L13: "as of" is when that copy was fetched from the server (stored with it), not the last data sync.
+  const positionSource = boot?.hierarchy ? boot : me?.hierarchy ? me : null;
   const theme = useTheme();
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const method = t(biometricMethodKey(biometric.kind, Platform.OS));
@@ -52,8 +55,7 @@ export default function Profile() {
           <ListRow icon="pending" title={t('profile.confirmQueued')} />
         </Card>
       ) : null}
-      {/* PHASE5: position from the bootstrap (refreshed on authz / scope changes); /auth/me's copy if it is older. */}
-      <PositionCard hierarchy={boot?.hierarchy ?? me?.hierarchy} asOf={lastSyncAt} />
+      <PositionCard hierarchy={positionSource?.hierarchy} asOf={positionSource?.hierarchyFetchedAt ?? null} />
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />

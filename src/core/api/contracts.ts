@@ -48,16 +48,18 @@ export type EffectivePolicy = Partial<Record<PolicySection, Record<string, boole
 
 /**
  * PHASE5_CONTRACT §7/§9: one tree position of the signed-in user (primary assignment valid today). `levelLabel` is the
- * tenant's level label (tenant data, e.g. "Area"): the server sends it resolved, or as { en, hi, mr }. `breadcrumb` is
- * the path from the top of the tree (it may end with the node itself). Display only: scope stays on the server.
+ * tenant's level label (tenant data, e.g. "Area") as { en, hi, mr } (generated LanguageLabels). `breadcrumb` is the path
+ * from the top of the tree (it may end with the node itself). Display only: scope stays on the server.
+ * Read through core/hierarchy.ts (runtime-validated): a summary cached by an older build with a plain-string label is
+ * turned into { en: label }; anything malformed is treated as "no summary".
  */
 export type HierarchyPosition = {
   nodeId: string;
   nodeName: string;
   /** node code (tenant data); optional so cached pre-Phase-5 summaries still parse */
   nodeCode?: string;
-  levelLabel: string | Labels;
-  breadcrumb: { id: string; name: string; levelLabel: string | Labels }[];
+  levelLabel: Labels;
+  breadcrumb: { id: string; name: string; levelLabel: Labels }[];
 };
 /** `reporting` null = not placed in the reporting tree yet; `territory` null = no territory assignment. */
 export type HierarchySummary = { reporting: HierarchyPosition | null; territory: HierarchyPosition | null };
@@ -102,6 +104,8 @@ export type Bootstrap = {
    * download on mobile). Optional: servers before Phase 5 and bootstraps cached by older builds lack it.
    */
   hierarchy?: HierarchySummary;
+  /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
+  hierarchyFetchedAt?: number;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -140,6 +144,8 @@ export type Me = {
   authzVersion: number;
   /** PHASE5_CONTRACT §7: same summary as the bootstrap (optional: servers before Phase 5). */
   hierarchy?: HierarchySummary;
+  /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
+  hierarchyFetchedAt?: number;
 };
 
 export type DeviceRegistration = {

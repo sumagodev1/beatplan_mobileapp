@@ -215,6 +215,33 @@ describe('account state: mobile app not available for the role', () => {
   });
 });
 
+describe('account state: deactivated while signed in (PHASE5_CONTRACT §11, 401 ACCOUNT_INACTIVE)', () => {
+  it.each([
+    ['en', 'Your account has been deactivated. Contact your administrator.'],
+    ['hi', 'आपका खाता निष्क्रिय कर दिया गया है। अपने एडमिन से संपर्क करें।'],
+    ['mr', 'तुमचे खाते निष्क्रिय करण्यात आले आहे. तुमच्या ॲडमिनशी संपर्क साधा.'],
+  ] as const)('says the account was deactivated, not "administrator reset this phone"; unsynced work kept (%s)', async (lng, text) => {
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'ACCOUNT_INACTIVE', details: { status: 'INACTIVE', deactivated: true, unsynced: 3 } } });
+    render(<AccountState />);
+    expect(screen.getByTestId('account-state-ACCOUNT_INACTIVE')).toBeTruthy();
+    expect(screen.getByTestId('account-state-body')).toHaveTextContent(text);
+    expect(screen.getByTestId('account-state-body')).not.toHaveTextContent(i18n.t('accountState.SESSION_EXPIRED.bodyRevoked'));
+    expect(screen.getByTestId('account-state-unsynced')).toHaveTextContent(i18n.t('accountState.unsyncedKept', { count: 3 }));
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+
+  it('refused at sign-in (no deactivated flag): the existing "inactive or suspended" text', () => {
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'ACCOUNT_INACTIVE', details: { status: 'SUSPENDED' } } });
+    render(<AccountState />);
+    expect(screen.getByTestId('account-state-body')).toHaveTextContent(i18n.t('accountState.ACCOUNT_INACTIVE.body'));
+  });
+});
+
 const op = (over: Partial<OutboxOperation>): OutboxOperation => ({
   operationId: 'o1', seq: 1, entity: 'customer', entityId: 'c1', op: 'CREATE', action: null, payload: { name: 'Shree Stores' },
   baseVersion: null, dependsOn: null, status: 'QUEUED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-15T10:00:00Z',
