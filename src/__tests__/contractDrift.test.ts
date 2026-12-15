@@ -234,9 +234,12 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
 });
 
 /**
- * PHASE4_CONTRACT §11 any-of sets and demo roles: the phone mirrors beatplan_back/src/rbac/permission-keys.ts
- * (SYNC_PUSH_PERMISSIONS / SYNC_PULL_PERMISSIONS) and the role templates / mobile navigation seed of
- * prisma/seed-rbac.ts. Read as text (another repository): PERM.x references are resolved through the PERM table.
+ * PHASE4_CONTRACT §11 any-of sets and demo roles. Since the Phase 4 review the server's any-of sets are platform data
+ * (`permission_gates`, prisma/seed-rbac.ts PERMISSION_GATES); beatplan_back/src/rbac/permission-keys.ts only names
+ * the gate of each sync push op (SYNC_PUSH_GATES) and pull dataset (SYNC_PULL_GATES), and mobile navigation rows
+ * reference a gate (`gate:`) or list `perms:`. Read as text (another repository): GATE.x → gate key → any-of set.
+ * Any-of sets are compared as sets (order carries no meaning), except that the server reports the FIRST key in
+ * details.permission, which the phone treats as "any key of the set" (releasableForbiddenOps).
  */
 const BACK = `${__dirname}/../../../beatplan_back`;
 const keysFile = `${BACK}/src/rbac/permission-keys.ts`;
@@ -244,35 +247,73 @@ const rbacSeed = `${BACK}/prisma/seed-rbac.ts`;
 const rbacAvailable = fs.existsSync(keysFile) && fs.existsSync(rbacSeed);
 (rbacAvailable ? describe : describe.skip)('mobile ↔ backend authorization data (PHASE4_CONTRACT §11)', () => {
   const src = () => fs.readFileSync(keysFile, 'utf8');
-  const perm = (): Record<string, string> => {
-    const block = src().split('export const PERM = {')[1]!.split('} as const')[0]!;
-    return Object.fromEntries([...block.matchAll(/(\w+): '([a-z.]+)'/g)].map((m) => [m[1]!, m[2]!]));
-  };
-  const list = (body: string) => [...body.matchAll(/PERM\.(\w+)/g)].map((m) => perm()[m[1]!]);
-  const block = (name: string) => src().split(`export const ${name}`)[1]!.split('\n};')[0]!;
   const seed = () => fs.readFileSync(rbacSeed, 'utf8');
-  const stringArray = (name: string) => [...seed().split(`const ${name} = [`)[1]!.split('];')[0]!.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!);
+  const after = (text: string, marker: string) => {
+    const parts = text.split(marker);
+    if (parts.length < 2) throw new Error(`[contract] "${marker}" not found in the backend source: update this test`);
+    return parts[1]!;
+  };
+  /** GATE.<name> → gate key (permission-keys.ts). */
+  const gateNames = (): Record<string, string> => {
+    const b = after(src(), 'export const GATE = {').split('} as const')[0]!;
+    return Object.fromEntries([...b.matchAll(/(\w+): '([a-z.]+)'/g)].map((m) => [m[1]!, m[2]!]));
+  };
+  /** gate key → any-of permission keys (seed-rbac.ts PERMISSION_GATES). */
+  const gateSets = (): Record<string, string[]> => {
+    const b = after(seed(), 'export const PERMISSION_GATES').split('\n];')[0]!;
+    return Object.fromEntries(
+      [...b.matchAll(/key: '([a-z.]+)',\s*anyOf: \[([^\]]*)\]/g)].map((m) => [
+        m[1]!,
+        [...m[2]!.matchAll(/'([a-z.]+)'/g)].map((k) => k[1]!),
+      ]),
+    );
+  };
+  const setOf = (gateRef: string) => {
+    const key = gateNames()[gateRef];
+    const set = key ? gateSets()[key] : undefined;
+    if (!set) throw new Error(`[contract] gate GATE.${gateRef} has no seeded any-of set`);
+    return [...set].sort();
+  };
+  const block = (name: string) => after(src(), `export const ${name}`).split('\n};')[0]!;
+  const stringArray = (name: string) =>
+    [...after(seed(), `const ${name} = [`).split('];')[0]!.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!);
 
-  it('sync push any-of sets (entity + op) are the server\'s', () => {
-    const b = block('SYNC_PUSH_PERMISSIONS');
+  it('every gate the server names is seeded with a non-empty any-of set', () => {
+    const sets = gateSets();
+    const names = gateNames();
+    expect(Object.keys(names).length).toBeGreaterThanOrEqual(8);
+    for (const [ref, key] of Object.entries(names)) expect([ref, (sets[key] ?? []).length > 0]).toEqual([ref, true]);
+  });
+
+  it("sync push any-of sets (entity + op) are the server's", () => {
+    const b = block('SYNC_PUSH_GATES');
     for (const entity of ['customer', 'visit', 'attendance'] as const) {
-      const ent = b.split(`${entity}: {`)[1]!.split('},')[0]!;
+      const ent = after(b, `${entity}: {`).split('}')[0]!;
       for (const op of ['CREATE', 'UPDATE', 'DELETE', 'ACTION'] as const) {
-        const line = ent.split('\n').find((l) => l.trim().startsWith(`${op}:`))!;
-        expect([entity, op, [...SYNC_PUSH_PERMISSIONS[entity][op]]]).toEqual([entity, op, list(line)]);
+        const ref = new RegExp(`${op}: GATE\\.(\\w+)`).exec(ent)?.[1];
+        expect([entity, op, !!ref]).toEqual([entity, op, true]);
+        expect([entity, op, [...SYNC_PUSH_PERMISSIONS[entity][op]].sort()]).toEqual([entity, op, setOf(ref!)]);
       }
     }
   });
 
-  it('sync pull any-of sets are the server\'s (and the screen gates use the same sets)', () => {
-    const b = block('SYNC_PULL_PERMISSIONS');
+  it("sync pull any-of sets are the server's (and the screen gates use the same sets)", () => {
+    const b = block('SYNC_PULL_GATES');
     for (const ds of ['customers', 'visits', 'attendance']) {
-      const line = b.split('\n').find((l) => l.trim().startsWith(`${ds}:`))!;
-      expect([ds, [...(SYNC_PULL_PERMISSIONS[ds] ?? [])].sort()]).toEqual([ds, list(line).sort()]);
+      const ref = new RegExp(`${ds}: GATE\\.(\\w+)`).exec(b)?.[1];
+      expect([ds, !!ref]).toEqual([ds, true]);
+      expect([ds, [...(SYNC_PULL_PERMISSIONS[ds] ?? [])].sort()]).toEqual([ds, setOf(ref!)]);
     }
     expect([...CAPABILITIES['customers.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.customers!].sort());
     expect([...CAPABILITIES['visits.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.visits!].sort());
     expect([...CAPABILITIES['attendance.view']].sort()).toEqual([...SYNC_PULL_PERMISSIONS.attendance!].sort());
+  });
+
+  it('screen capabilities use the server gate sets (§11: add outlet, mark attendance, execute visit)', () => {
+    const sets = gateSets();
+    expect([...CAPABILITIES['customers.create']].sort()).toEqual([...sets['mobile.customer.create']!].sort());
+    expect([...CAPABILITIES['attendance.mark']].sort()).toEqual([...sets['mobile.attendance.mark']!].sort());
+    expect([...CAPABILITIES['visit.execute']].sort()).toEqual([...sets['mobile.visit.edit']!].sort());
   });
 
   it('demo roles hold exactly the backend template permissions (Field Employee = MOBILE keys only)', () => {
@@ -284,17 +325,23 @@ const rbacAvailable = fs.existsSync(keysFile) && fs.existsSync(rbacSeed);
   });
 
   it('mobile navigation seed: same items, routes and any-of permission keys as the server rows', () => {
-    const rows = seed().split('\n  N(').filter((r) => r.startsWith("'MOBILE_TAB'") || r.startsWith("'MOBILE_DRAWER'"));
+    const sets = gateSets();
+    const rows = seed()
+      .split('\n  N(')
+      .filter((r) => r.startsWith("'MOBILE_TAB'") || r.startsWith("'MOBILE_DRAWER'"))
+      .map((r) => r.split('\n  N(')[0]!.split('}),')[0]!);
     const server = rows.map((r) => {
       const key = /^'MOBILE_\w+', '([\w.-]+)'/.exec(r)![1]!;
+      const gate = /gate: '([a-z.]+)'/.exec(r)?.[1];
       const perms = /perms: \[([^\]]*)\]/.exec(r)?.[1];
-      return { key, perms: perms ? [...perms.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!) : [] };
+      const keys = gate ? (sets[gate] ?? ['<unknown gate>']) : perms ? [...perms.matchAll(/'([a-z.]+)'/g)].map((m) => m[1]!) : [];
+      return { key, perms: [...keys].sort() };
     });
     const mine = [...demoNavigation.tabs, ...demoNavigation.drawer];
     for (const item of mine) {
       const row = server.find((r) => r.key === item.key);
       expect([item.key, !!row]).toEqual([item.key, true]);
-      expect([item.key, item.permissionKeys]).toEqual([item.key, row!.perms]);
+      expect([item.key, [...item.permissionKeys].sort()]).toEqual([item.key, row!.perms]);
     }
   });
 });
