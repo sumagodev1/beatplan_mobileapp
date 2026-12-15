@@ -9,15 +9,19 @@ import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { ModuleGate } from '../../../ui/moduleGate';
+import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 
 const ALL = '__all__';
 
 /** Customer search works fully offline against the local DB. Category filter values are tenant master data. */
 /** Needs the `customers` module (PHASE3_CONTRACT §4). */
 export default function CustomersRoute() {
+  const { t } = useTranslation();
   return (
     <ModuleGate module="customers">
-      <Customers />
+      <PermissionGate capability="customers.view" title={t('customers.title')}>
+        <Customers />
+      </PermissionGate>
     </ModuleGate>
   );
 }
@@ -31,6 +35,10 @@ function Customers() {
   const { data, loading, error, reload } = useLocalQuery(() => repos.customers.list(q), [q]);
   const { data: categories } = useLocalQuery(() => repos.masters.list('customer_category'));
   const shown = (data ?? []).filter((c) => category === ALL || c.category === category);
+  // PHASE4 §7: "Add" only with customer.record.create; it is a field action (location disclosure first).
+  const canAdd = useCan('customers.create');
+  const fieldAction = useFieldAction();
+  const add = () => fieldAction(() => router.push('/(app)/customer-new'));
   const categoryLabel = (code: string | null) => {
     if (!code) return null;
     const m = (categories ?? []).find((c) => c.code === code);
@@ -42,7 +50,7 @@ function Customers() {
       menu
       title={t('customers.title')}
       subtitle={data ? t('customers.count', { count: shown.length }) : null}
-      right={<HeaderButton testID="add-customer-header" icon="add" label={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} />}
+      right={canAdd ? <HeaderButton testID="add-customer-header" icon="add" label={t('customers.add')} onPress={add} /> : null}
     >
       <SearchBar
         testID="customer-search"
@@ -70,7 +78,7 @@ function Customers() {
             options={[{ value: ALL, label: t('customers.filterAll') }, ...(categories ?? []).map((c) => ({ value: c.code, label: label(c.labels, i18n.language, c.code) }))]}
           />
         ) : null}
-        <Button testID="add-customer" icon="add" title={t('customers.add')} onPress={() => router.push('/(app)/customer-new')} />
+        {canAdd ? <Button testID="add-customer" icon="add" title={t('customers.add')} onPress={add} /> : null}
       </View>
       {loading ? (
         <View style={{ padding: spacing.lg }}><Loading variant="list" /></View>

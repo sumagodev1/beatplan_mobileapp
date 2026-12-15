@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
 import { attentionTotal } from '../core/sync/types';
 import { Icon } from './icons';
-import { visibleTabs } from './navItems';
+import { resolveNavigation } from './navItems';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 
 /** Widest a single tab grows when only 2–3 tabs are left (modules switched off), so the bar stays balanced. */
@@ -21,9 +21,10 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: Bottom
   // Alert badge: work on hold (feature / subscription off) is not counted (M-M1); it is shown in the Sync centre.
   const attention = useApp((s) => attentionTotal(s.counts));
   const focusedName = state.routes[state.index]?.name;
-  const modules = useApp((s) => s.bootstrap?.modules);
-  // Tabs of modules the organization has not enabled are not shown (PHASE3_CONTRACT §4); Home and Sync always are.
-  const routes = visibleTabs(modules).map((item) => ({ item, route: state.routes.find((r) => r.name === item.name) })).filter((x) => x.route);
+  const boot = useApp((s) => s.bootstrap);
+  // Server navigation (PHASE4_CONTRACT §8), filtered by permissions and enabled modules (PHASE3_CONTRACT §4); static
+  // layout when the bootstrap has none. At most 4 tabs; the rest is in the drawer.
+  const routes = resolveNavigation(boot).tabs.map((item) => ({ item, route: state.routes.find((r) => r.name === item.tab) })).filter((x) => x.route);
 
   return (
     <View style={{ backgroundColor: t.bg, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: Math.max(insets.bottom, spacing.md) }}>
@@ -34,7 +35,7 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: Bottom
         {routes.map(({ item, route }, i) => {
           const focused = route!.name === focusedName;
           const label = tr(item.labelKey);
-          const badge = item.name === 'sync' && attention > 0 ? attention : 0;
+          const badge = item.key === 'sync' && attention > 0 ? attention : 0;
           const onPress = () => {
             const event = emitter.emit({ type: 'tabPress', target: route!.key, canPreventDefault: true });
             if (!focused && !event.defaultPrevented) navigateToTab(route!.key);

@@ -10,7 +10,7 @@ import { DrawerContext, type DrawerApi } from './drawerContext';
 import { Icon, type IconName } from './icons';
 import { useConfirmLogout } from './logout';
 import { useErrorText } from './hooks';
-import { visibleDrawerKeys } from './navItems';
+import { resolveNavigation } from './navItems';
 import { overrideStatusBar } from './statusBar';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 
@@ -86,9 +86,9 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   const boot = useApp((s) => s.bootstrap);
   const orgCode = useApp((s) => s.orgCode);
   const biometric = useApp((s) => s.biometric);
-  const modules = useApp((s) => s.bootstrap?.modules);
-  // Rows of modules the organization has not enabled are not shown (PHASE3_CONTRACT §4).
-  const shown = visibleDrawerKeys(modules);
+  // Business rows: server navigation (PHASE4_CONTRACT §8) + tabs beyond the 4-tab maximum, filtered by permissions and
+  // enabled modules (PHASE3_CONTRACT §4). System rows (language, security, updates, about, log out) always stay.
+  const rows = resolveNavigation(boot).drawer;
   const confirmLogout = useConfirmLogout();
   const errorText = useErrorText();
   const [checking, setChecking] = useState(false);
@@ -139,8 +139,9 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
         </View>
 
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.xs, paddingBottom: spacing.lg }}>
-          <DrawerItem k="profile" icon="person" label={tr('profile.title')} onPress={() => go('/(app)/(tabs)/profile')} />
-          {shown.has('attendance') ? <DrawerItem k="attendance" icon="attendance" label={tr('home.attendance')} onPress={() => go('/(app)/attendance')} /> : null}
+          {rows.map((r) => (
+            <DrawerItem key={r.key} k={r.key} icon={r.icon} label={tr(r.labelKey)} onPress={() => go(r.href)} />
+          ))}
           <DrawerItem k="language" icon="language" label={tr('profile.language')} value={tr(`language.${i18n.language}`)} onPress={() => go('/language')} />
           {biometric.available ? <DrawerItem k="security" icon="shield" label={tr('profile.security')} onPress={() => go('/(app)/(tabs)/profile')} /> : null}
           <DrawerItem k="updates" icon="update" label={tr('profile.checkUpdates')} value={checking ? tr('common.loading') : checkMsg} onPress={checkUpdates} busy={checking} />

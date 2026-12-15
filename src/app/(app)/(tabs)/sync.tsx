@@ -3,7 +3,8 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
-import { ALERT_TABS, groupOperations, opTitle, SYNC_TABS as TABS, type SyncTab } from '../../../ui/syncGroups';
+import { router } from 'expo-router';
+import { ALERT_TABS, forbiddenText, groupOperations, opTitle, SYNC_TABS as TABS, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
@@ -114,6 +115,8 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
   const waitingForSubscription = held && op.lastErrorCode === SUBSCRIPTION_EXPIRED;
   const moduleKey = ENTITY_MODULE[op.entity];
   const stillOff = held && (!subscriptionActive || !isModuleEnabled(modules, moduleKey));
+  // PHASE4: refused for authorization — readable reason, the permission / reason for support, stays under Issues.
+  const forbidden = forbiddenText(op);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -159,6 +162,14 @@ function OpCard({ op, errorText }: { op: OutboxOperation; errorText: (code: stri
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
+      ) : forbidden && op.status !== 'CONFLICT' ? (
+        <>
+          <Body testID="op-forbidden">{t(forbidden.key)}</Body>
+          <Body testID="op-error-code" muted style={{ fontSize: 12 }}>{t('sync.errorCode', { code: forbidden.code })}</Body>
+          {forbidden.disclosure ? (
+            <Button testID="op-review-disclosure" icon="location" title={t('disclosure.review')} variant="secondary" onPress={() => router.push({ pathname: '/(app)/location-disclosure', params: { from: 'action' } })} />
+          ) : null}
+        </>
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
         <>
           <Body muted>{errorText(op.lastErrorCode)}</Body>

@@ -71,6 +71,9 @@ export default function AccountState() {
       <Card>
         <Body testID="account-state-body">{t(bodyKey, params)}</Body>
       </Card>
+      {typeof d.unsynced === 'number' && d.unsynced > 0 ? (
+        <Body testID="account-state-unsynced">{t('accountState.unsyncedKept', { count: d.unsynced })}</Body>
+      ) : null}
       {code !== 'SIGN_IN_INCOMPLETE' && code !== 'SESSION_EXPIRED' ? <Body muted>{t('accountState.contactAdmin')}</Body> : null}
       <InlineError message={error} />
       {code === 'SIGN_IN_INCOMPLETE' ? (

@@ -99,6 +99,9 @@ describe('profile confirmation (MB-05)', () => {
     await expect(actions.confirmProfile({ name: 'Rahul Patil' })).resolves.toBe('CONFIRMED');
     expect(useApp.getState().needsProfileConfirm).toBe(false);
     expect(useApp.getState().me?.user.profileConfirmedAt).toBeTruthy();
+    // PHASE4_CONTRACT §7: the prominent location disclosure comes next, then the biometric offer.
+    expect(actions.nextRoute()).toBe('/(app)/location-disclosure');
+    await expect(actions.acceptLocationDisclosure()).resolves.toBe('ACCEPTED');
     expect(actions.nextRoute()).toBe('/(app)/biometric-setup');
   });
 

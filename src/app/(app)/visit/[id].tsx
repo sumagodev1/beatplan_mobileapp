@@ -12,13 +12,17 @@ import { spacing } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate } from '../../../ui/moduleGate';
+import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 
 /** Visit execution. Available actions come from the tenant's visit workflow, not from code. */
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
 export default function VisitScreenRoute() {
+  const { t } = useTranslation();
   return (
     <ModuleGate module="visits">
-      <VisitScreen />
+      <PermissionGate capability="beat.view" title={t('visit.title')}>
+        <VisitScreen />
+      </PermissionGate>
     </ModuleGate>
   );
 }
@@ -27,6 +31,10 @@ function VisitScreen() {
   const { t, i18n } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
+  // (location disclosure first).
+  const canExecute = useCan('visit.execute');
+  const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data, loading, error: loadError, reload } = useLocalQuery(async () => {
     const visit = await repos.visits.get(id);
@@ -56,7 +64,8 @@ function VisitScreen() {
     return bare(<ErrorView message={t('visit.notFound')} action={{ title: t('common.back'), onPress: goBack, testID: 'visit-back' }} />);
   }
   const state = stateOf(wf, visit.status);
-  const acts = availableActions(wf, visit.status);
+  const workflowActs = availableActions(wf, visit.status);
+  const acts = canExecute ? workflowActs : [];
   const opts = (list: { code: string; labels: Record<string, string | undefined> }[]) => list.map((m) => ({ value: m.code, label: label(m.labels, i18n.language, m.code) }));
 
   /** Runs a visit action; true on success. Errors stay on screen (InlineError) and nothing navigates. */
@@ -111,10 +120,10 @@ function VisitScreen() {
         title={t('visit.checkIn')}
         subtitle={customer?.name ?? null}
         loading={busy}
-        onPress={() => run(async () => actions.checkInVisit(visit.id, await getLocation(false)))}
+        onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await getLocation(false))))}
       />
     ) : primary === 'complete' ? (
-      <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => setMode('complete')} />
+      <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => setMode('complete'))} />
     ) : undefined;
 
   return (
@@ -155,11 +164,12 @@ function VisitScreen() {
       {mode === null ? (
         <>
           {acts.includes('check_in') && primary !== 'check_in' ? (
-            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => run(async () => actions.checkInVisit(visit.id, await getLocation(false)))} />
+            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await getLocation(false))))} />
           ) : null}
-          {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => setMode('complete')} /> : null}
-          {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => setMode('missed')} /> : null}
-          {!primary && !acts.includes('mark_missed') ? <Body muted>{t('visit.noActions')}</Body> : null}
+          {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => setMode('complete'))} /> : null}
+          {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}
+          {!canExecute && workflowActs.length ? <Body testID="visit-view-only" muted>{t('authz.viewOnly')}</Body> : null}
+          {!primary && !acts.includes('mark_missed') && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
       ) : (
         <Card>

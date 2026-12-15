@@ -9,12 +9,16 @@ import { Body, Button, Card, Choice, ErrorView, Loading, Screen, ScreenHeader, T
 import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useFieldError, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate } from '../../ui/moduleGate';
+import { PermissionGate } from '../../ui/permissionGate';
 
 /** Needs the `customers` module (PHASE3_CONTRACT §4). */
 export default function NewCustomerRoute() {
+  const { t } = useTranslation();
   return (
     <ModuleGate module="customers">
-      <NewCustomer />
+      <PermissionGate capability="customers.create" title={t('customers.newTitle')}>
+        <NewCustomer />
+      </PermissionGate>
     </ModuleGate>
   );
 }

@@ -10,15 +10,19 @@ import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
 import { ModuleGate } from '../../../ui/moduleGate';
+import { PermissionGate } from '../../../ui/permissionGate';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 type Filter = 'all' | 'pending' | 'done';
 
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
 export default function BeatRoute() {
+  const { t } = useTranslation();
   return (
     <ModuleGate module="visits">
-      <Beat />
+      <PermissionGate capability="beat.view" title={t('tabs.beat')}>
+        <Beat />
+      </PermissionGate>
     </ModuleGate>
   );
 }
