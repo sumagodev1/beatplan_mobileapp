@@ -1,0 +1,39 @@
+{
+  "name": "text length / pattern, date & time, checkbox, multiselect, masters with dependent lists",
+  "context": {
+    "today": "2026-12-15",
+    "masters": {
+      "state": [{ "value": "MH", "labels": { "en": "Maharashtra" } }, { "value": "KA", "labels": { "en": "Karnataka" } }],
+      "city": [{ "value": "PUNE", "labels": { "en": "Pune" }, "parent": "MH" }, { "value": "BLR", "labels": { "en": "Bengaluru" }, "parent": "KA" }]
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "fields": [
+      { "key": "code", "type": "text", "labels": { "en": "Code" }, "minLength": 2, "maxLength": 4, "regex": "^[A-Z0-9]+$" },
+      { "key": "visitOn", "type": "date", "labels": { "en": "Date" }, "min": "2026-01-01" },
+      { "key": "at", "type": "time", "labels": { "en": "Time" } },
+      { "key": "agree", "type": "checkbox", "labels": { "en": "I agree" }, "required": true },
+      { "key": "tags", "type": "multiselect", "labels": { "en": "Tags" }, "maxItems": 2,
+        "options": [{ "value": "a", "labels": { "en": "A" } }, { "value": "b", "labels": { "en": "B" } }, { "value": "c", "labels": { "en": "C" } }] },
+      { "key": "state", "type": "dropdown", "labels": { "en": "State" }, "options": "master:state" },
+      { "key": "city", "type": "lookup", "labels": { "en": "City" }, "lookup": { "source": "master", "key": "city" }, "parentField": "state" },
+      { "key": "soon", "type": "calculated", "labels": { "en": "Days" }, "expression": { "daysBetween": [{ "today": [] }, { "var": "visitOn" }] } }
+    ]
+  },
+  "cases": [
+    { "values": { "code": "AB1", "visitOn": "2026-12-20", "at": "09:30", "agree": true, "tags": ["a"], "state": "MH", "city": "PUNE" },
+      "expected": { "calculated": { "soon": 5 }, "errors": [] } },
+    { "values": { "code": "a", "visitOn": "2025-12-31", "at": "25:00", "agree": false, "tags": ["a", "b", "c"], "state": "MH", "city": "BLR" },
+      "expected": { "errors": [
+        { "path": "code", "code": "MIN", "params": { "min": 2, "unit": "length" } },
+        { "path": "code", "code": "PATTERN" },
+        { "path": "visitOn", "code": "MIN", "params": { "min": "2026-01-01" } },
+        { "path": "at", "code": "TYPE", "params": { "expected": "time" } },
+        { "path": "agree", "code": "REQUIRED" },
+        { "path": "tags", "code": "MAX", "params": { "max": 2, "unit": "items" } },
+        { "path": "city", "code": "OPTION" }
+      ] } },
+    { "values": { "agree": true, "visitOn": "2026-02-30x" }, "expected": { "errors": [{ "path": "visitOn", "code": "TYPE", "params": { "expected": "date" } }] } }
+  ]
+}

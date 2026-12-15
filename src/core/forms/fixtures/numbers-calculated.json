@@ -1,0 +1,24 @@
+{
+  "name": "number / decimal / currency bounds, calculated fields, cross-field rule",
+  "schema": {
+    "schemaVersion": 1,
+    "fields": [
+      { "key": "qty", "type": "number", "labels": { "en": "Quantity" }, "required": true, "min": 1, "max": 100 },
+      { "key": "price", "type": "currency", "labels": { "en": "Price" }, "currency": "INR", "min": 0 },
+      { "key": "discount", "type": "decimal", "labels": { "en": "Discount %" }, "max": 50 },
+      { "key": "amount", "type": "calculated", "labels": { "en": "Amount" },
+        "expression": { "*": [{ "var": "qty" }, { "var": "price" }] } },
+      { "key": "net", "type": "calculated", "labels": { "en": "Net" },
+        "expression": { "-": [{ "var": "amount" }, { "/": [{ "*": [{ "var": "amount" }, { "var": "discount" }] }, 100] }] } },
+      { "key": "rating", "type": "rating", "labels": { "en": "Rating" }, "maxItems": 5 }
+    ],
+    "rules": [{ "key": "big_needs_discount_cap", "path": "discount", "expression": { "or": [{ "<": [{ "var": "amount" }, 10000] }, { "<=": [{ "var": "discount" }, 10] }] } }]
+  },
+  "cases": [
+    { "values": { "qty": 2, "price": 150, "discount": 10 }, "expected": { "calculated": { "amount": 300, "net": 270 }, "errors": [] } },
+    { "values": { "qty": 0, "price": -1 }, "expected": { "errors": [{ "path": "qty", "code": "MIN", "params": { "min": 1 } }, { "path": "price", "code": "MIN", "params": { "min": 0 } }] } },
+    { "values": { "qty": 1.5 }, "expected": { "errors": [{ "path": "qty", "code": "TYPE", "params": { "expected": "integer" } }] } },
+    { "values": { "qty": 100, "price": 200, "discount": 20 }, "expected": { "calculated": { "amount": 20000 }, "errors": [{ "path": "discount", "code": "RULE", "params": { "rule": "big_needs_discount_cap" } }] } },
+    { "values": { "qty": 3, "rating": 6 }, "expected": { "errors": [{ "path": "rating", "code": "MAX", "params": { "max": 5 } }] } }
+  ]
+}

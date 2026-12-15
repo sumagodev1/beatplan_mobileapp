@@ -1,0 +1,17 @@
+{
+  "name": "hidden section hides its fields; hidden fields are not required",
+  "schema": {
+    "schemaVersion": 1,
+    "fields": [
+      { "key": "hasAsset", "type": "checkbox", "labels": { "en": "Has asset" } },
+      { "key": "assetSection", "type": "section", "labels": { "en": "Asset" }, "visibleIf": { "==": [{ "var": "hasAsset" }, true] } },
+      { "key": "assetTag", "type": "text", "labels": { "en": "Tag" }, "required": true },
+      { "key": "otherSection", "type": "section", "labels": { "en": "Other" } },
+      { "key": "remark", "type": "text", "labels": { "en": "Remark" } }
+    ]
+  },
+  "cases": [
+    { "values": {}, "expected": { "visible": { "assetSection": false, "assetTag": false, "otherSection": true, "remark": true }, "errors": [] } },
+    { "values": { "hasAsset": true }, "expected": { "visible": { "assetTag": true }, "errors": [{ "path": "assetTag", "code": "REQUIRED" }] } }
+  ]
+}

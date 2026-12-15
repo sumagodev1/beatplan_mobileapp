@@ -41,6 +41,21 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE outbox ADD COLUMN last_error_details TEXT;`,
   // Phase 4 review L4: bootstrap / profile of the signed-in user, encrypted with the rest of the data (sessionVault).
   `CREATE TABLE IF NOT EXISTS session_vault (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);`,
+  // Phase 6 (PHASE6_CONTRACT §1/§8): optional master value fields (server id, active, dependent-list parent, colour,
+  // metadata), published form definitions and the approvals inbox cache (offline list + queued decisions).
+  `ALTER TABLE masters ADD COLUMN id TEXT;
+   ALTER TABLE masters ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE masters ADD COLUMN parent_id TEXT;
+   ALTER TABLE masters ADD COLUMN parent_code TEXT;
+   ALTER TABLE masters ADD COLUMN color TEXT;
+   ALTER TABLE masters ADD COLUMN metadata TEXT;
+   CREATE INDEX IF NOT EXISTS idx_masters_id ON masters(id);
+   DELETE FROM sync_cursors WHERE dataset = 'masters';
+   CREATE TABLE IF NOT EXISTS forms (form_key TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL, definition TEXT NOT NULL,
+     config_version INTEGER, fetched_at INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY NOT NULL, box TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL,
+     detail TEXT, version INTEGER, sort_key TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_approvals_sort ON approvals(sort_key);`,
 ];
 
 async function getKey(): Promise<string> {
@@ -99,7 +114,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
+    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
   );
 }
 

@@ -8,9 +8,13 @@
  *     gates (any-of sets), sync push / pull gates, mobile navigation surfaces and items, system role permissions and
  *     the default location-disclosure version. The app (src/core/authz.ts, src/ui/navItems.ts) and the mock server
  *     read ONLY this file — no hand copies, no parsing of backend TypeScript.
+ *  3. src/generated/form-engine/ ← beatplan_back/packages/form-engine (PHASE6_CONTRACT §0): the shared form /
+ *     condition engine, copied VERBATIM (src/**) with its conformance fixtures (fixtures/*.json). A manifest
+ *     (src/generated/form-engine.manifest.json) records the sha256 of every copied file; the drift test fails when the
+ *     backend package changed and this was not re-run. The jest conformance suite runs every fixture.
  * A missing backend checkout is not an error: the committed files are kept.
  */
-const { existsSync, readFileSync, writeFileSync } = require('fs');
+const { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } = require('fs');
 const { execSync } = require('child_process');
 const { createHash } = require('crypto');
 const path = require('path');
@@ -20,6 +24,50 @@ const back = path.resolve(root, '../beatplan_back/docs');
 const spec = path.join(back, 'openapi.json');
 const seed = path.join(back, 'authz-seed.json');
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const enginePkg = path.resolve(root, '../beatplan_back/packages/form-engine');
+const engineOut = path.join(root, 'src/generated/form-engine');
+const engineManifest = path.join(root, 'src/generated/form-engine.manifest.json');
+
+/** Files of the backend form-engine package the phone vendors: src/** (no tests) + fixtures/*.json, sorted. */
+function formEngineFiles(pkg) {
+  const out = [];
+  const walk = (dir, rel) => {
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir).sort()) {
+      const abs = path.join(dir, name);
+      const r = rel ? `${rel}/${name}` : name;
+      if (statSync(abs).isDirectory()) walk(abs, r);
+      else if (/\.(ts|json)$/.test(name) && !/\.(spec|test)\.ts$/.test(name)) out.push(r);
+    }
+  };
+  walk(path.join(pkg, 'src'), '');
+  walk(path.join(pkg, 'fixtures'), 'fixtures');
+  return out;
+}
+
+/** Manifest of the vendored engine: relative path (in src/generated/form-engine) → sha256 of the backend file. */
+function formEngineManifest(pkg) {
+  const files = formEngineFiles(pkg);
+  return Object.fromEntries(files.map((r) => [r, sha256(r.startsWith('fixtures/') ? path.join(pkg, r) : path.join(pkg, 'src', r))]));
+}
+
+function vendorFormEngine() {
+  if (!existsSync(enginePkg)) {
+    console.log(`[gen:api] ${enginePkg} not found — keeping the committed src/generated/form-engine (or the interim engine).`);
+    return;
+  }
+  rmSync(engineOut, { recursive: true, force: true });
+  mkdirSync(engineOut, { recursive: true });
+  const manifest = formEngineManifest(enginePkg);
+  for (const r of Object.keys(manifest)) {
+    const from = r.startsWith('fixtures/') ? path.join(enginePkg, r) : path.join(enginePkg, 'src', r);
+    const to = path.join(engineOut, r);
+    mkdirSync(path.dirname(to), { recursive: true });
+    cpSync(from, to);
+  }
+  writeFileSync(engineManifest, JSON.stringify(manifest, null, 2) + '\n');
+  console.log(`[gen:api] vendored ${Object.keys(manifest).length} form-engine files into ${path.relative(root, engineOut)}`);
+}
 
 /**
  * The part of the platform authorization seed the phone uses. Exported for the drift test, which rebuilds it from the
@@ -71,7 +119,9 @@ function main() {
   } else {
     console.log(`[gen:api] ${seed} not found — keeping the committed authzSeed.generated.ts.`);
   }
+
+  vendorFormEngine();
 }
 
-module.exports = { mobileAuthzSeed, renderAuthzSeed };
+module.exports = { mobileAuthzSeed, renderAuthzSeed, formEngineManifest };
 if (require.main === module) main();

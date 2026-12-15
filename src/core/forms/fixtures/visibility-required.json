@@ -1,0 +1,26 @@
+{
+  "name": "visibleIf / requiredIf / readOnlyIf, hidden fields not validated",
+  "schema": {
+    "schemaVersion": 1,
+    "fields": [
+      { "key": "kind", "type": "radio", "labels": { "en": "Kind" }, "required": true,
+        "options": [{ "value": "NEW", "labels": { "en": "New" } }, { "value": "REPAIR", "labels": { "en": "Repair" } }] },
+      { "key": "serial", "type": "text", "labels": { "en": "Serial" }, "visibleIf": { "==": [{ "var": "kind" }, "REPAIR"] }, "required": true },
+      { "key": "notes", "type": "longtext", "labels": { "en": "Notes" }, "requiredIf": { "==": [{ "var": "kind" }, "NEW"] } },
+      { "key": "locked", "type": "text", "labels": { "en": "Locked" }, "readOnlyIf": { "!!": [{ "var": "kind" }] } }
+    ]
+  },
+  "cases": [
+    { "values": {}, "expected": {
+      "visible": { "kind": true, "serial": false, "notes": true, "locked": true },
+      "required": { "kind": true, "serial": false, "notes": false, "locked": false },
+      "readOnly": { "kind": false, "serial": false, "notes": false, "locked": false },
+      "errors": [{ "path": "kind", "code": "REQUIRED" }] } },
+    { "values": { "kind": "NEW" }, "expected": {
+      "visible": { "serial": false }, "required": { "notes": true }, "readOnly": { "locked": true },
+      "errors": [{ "path": "notes", "code": "REQUIRED" }] } },
+    { "values": { "kind": "REPAIR", "serial": "" }, "expected": {
+      "visible": { "serial": true }, "errors": [{ "path": "serial", "code": "REQUIRED" }] } },
+    { "values": { "kind": "OTHER" }, "expected": { "errors": [{ "path": "kind", "code": "OPTION" }] } }
+  ]
+}

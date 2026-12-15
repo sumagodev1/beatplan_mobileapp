@@ -113,10 +113,16 @@ export function createRepositories(db: Db) {
   };
 
   const masters = {
-    async list(listKey: string): Promise<MasterValue[]> {
+    /** Active values of a list, in order (inactive values stay stored for history but are not offered). */
+    async list(listKey: string, opts: { includeInactive?: boolean } = {}): Promise<MasterValue[]> {
       const d = await db();
-      const rows = await d.getAllAsync<R>('SELECT * FROM masters WHERE list_key = ? ORDER BY sort', [listKey]);
-      return rows.map((r) => ({ listKey: String(r.list_key), code: String(r.code), labels: JSON.parse(String(r.labels)), sort: Number(r.sort) }));
+      const rows = await d.getAllAsync<R>(
+        `SELECT m.*, COALESCE(m.parent_code, p.code) AS resolved_parent FROM masters m
+         LEFT JOIN masters p ON p.id IS NOT NULL AND p.id = m.parent_id
+         WHERE m.list_key = ?${opts.includeInactive ? '' : ' AND m.active = 1'} ORDER BY m.sort, m.code`,
+        [listKey],
+      );
+      return rows.map(masterFromRow);
     },
   };
 
@@ -154,9 +160,17 @@ export function createRepositories(db: Db) {
       await d.withTransactionAsync(async () => {
         for (const ch of changes) {
           if (dataset === 'masters') {
-            const m = ch.record as { listKey: string; code: string; labels: unknown; sort: number } | undefined;
-            if (ch.deleted || !m) await d.runAsync('DELETE FROM masters WHERE list_key || \':\' || code = ?', [ch.id]);
-            else await d.runAsync('INSERT OR REPLACE INTO masters (list_key, code, labels, sort) VALUES (?,?,?,?)', [m.listKey, m.code, JSON.stringify(m.labels), m.sort]);
+            const m = ch.record ? masterRecord(ch.record, ch.id) : null;
+            // Tombstones carry the server id (mock: listKey:code); a value whose code changed replaces its old row.
+            await d.runAsync('DELETE FROM masters WHERE id = ? OR list_key || \':\' || code = ?', [ch.id, ch.id]);
+            if (!ch.deleted && m) {
+              await d.runAsync(
+                `INSERT OR REPLACE INTO masters (list_key, code, labels, sort, id, active, parent_id, parent_code, color, metadata)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)`,
+                [m.listKey, m.code, JSON.stringify(m.labels), m.sort, m.id ?? ch.id, m.active === false ? 0 : 1, m.parentId ?? null,
+                  m.parentCode ?? null, m.color ?? null, m.metadata ? JSON.stringify(m.metadata) : null],
+              );
+            }
             continue;
           }
           if (dataset === 'terminology') {
@@ -201,6 +215,32 @@ export function createRepositories(db: Db) {
   }
 
   return { customers, visits, attendance, masters, terminology, applier, outboxCounts };
+}
+
+/**
+ * Pulled master value → local row. Phase 6 fields are optional (PHASE6_CONTRACT §1: "keep the shapes, add new
+ * fields as optional"): parentValueId / parentId (dependent lists), parentCode, active, color, metadata.
+ */
+export function masterRecord(r: R, fallbackId: string): MasterValue {
+  const meta = r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata) ? (r.metadata as Record<string, unknown>) : null;
+  return {
+    listKey: String(r.listKey), code: String(r.code), labels: (r.labels as MasterValue['labels']) ?? {}, sort: num(r.sort) ?? 0,
+    id: str(r.id) ?? fallbackId, active: r.active !== false, parentId: str(r.parentValueId ?? r.parentId), parentCode: str(r.parentCode),
+    color: str(r.color), metadata: meta,
+  };
+}
+function masterFromRow(r: R): MasterValue {
+  let metadata: Record<string, unknown> | null = null;
+  try {
+    metadata = r.metadata ? (JSON.parse(String(r.metadata)) as Record<string, unknown>) : null;
+  } catch {
+    metadata = null;
+  }
+  return {
+    listKey: String(r.list_key), code: String(r.code), labels: JSON.parse(String(r.labels)), sort: Number(r.sort),
+    id: str(r.id), active: r.active === undefined || r.active === null ? true : Number(r.active) === 1,
+    parentId: str(r.parent_id), parentCode: str(r.resolved_parent ?? r.parent_code), color: str(r.color), metadata,
+  };
 }
 
 /** Server records are camelCase; map to our Visit/Attendance shapes. */
