@@ -1,6 +1,6 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, type DemoUser } from './mockData';
+import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
 
@@ -339,9 +339,10 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         user: { id: u.id, name: u.name, mobile: u.mobile, email: u.email, employeeCode: u.employeeCode, profileConfirmedAt: s.profiles[u.id]?.profileConfirmedAt ?? null },
         tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE' },
         channels: u.channels,
-        roles: u.roles,
+        roles: u.roles.map((r) => ({ ...r })),
         permissions: [...u.permissions],
         dataScope: u.dataScope,
+        scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
         authzVersion: await mockAuthzVersion(deps.kv),
       };
     },

@@ -1,4 +1,4 @@
-import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation } from './contracts';
+import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation, ScopesByPermission } from './contracts';
 import { AUTHZ_SEED } from './authzSeed.generated';
 import { seedMobileNavigation } from '../navigationSeed';
 
@@ -29,13 +29,21 @@ export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 /** Seed users — same as the backend DEMO seed (prisma/seed-demo.ts: field, manager, admin; reporting field → manager → admin). */
 export type DemoUser = {
   id: string; name: string; mobile: string; email: string | null; employeeCode: string;
-  channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string }[];
+  channels: ('WEB' | 'MOBILE')[]; roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
   permissions: string[]; dataScope: DataScope;
 };
+/**
+ * Mock of the server's scopesByPermission (CR-006): every effective permission at the user's scope. The demo users hold
+ * one role each, so per-permission scope = the role's scope (the server computes the real per-permission union).
+ */
+export function mockScopesByPermission(permissions: readonly string[], dataScope: DataScope, maxDepth: number | null = null): ScopesByPermission {
+  return Object.fromEntries(permissions.map((k) => [k, { dataScope, maxDepth }]));
+}
+
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
-  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
-  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
+  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
 
 /**
@@ -87,6 +95,7 @@ export const demoBootstrap: Bootstrap = {
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   channels: ['MOBILE'],
   dataScope: 'OWN',
+  scopesByPermission: mockScopesByPermission(FIELD_EMPLOYEE_PERMISSIONS, 'OWN'),
   roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }],
   authzVersion: 1,
   policy: demoEffectivePolicy,

@@ -1,6 +1,6 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
+import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
@@ -187,7 +187,8 @@ export function createMockApi(deps: {
         permissions: [...u.permissions],
         channels: [...u.channels],
         dataScope: u.dataScope,
-        roles: [...u.roles],
+        scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
+        roles: u.roles.map(({ key, name }) => ({ key, name })),
         authzVersion: await mockAuthzVersion(deps.kv),
         mustAcceptLocationDisclosure: !(await locationDisclosureAccepted()),
         locationDisclosure: { currentVersion: await mockDisclosureVersion(deps.kv) },

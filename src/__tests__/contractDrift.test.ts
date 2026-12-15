@@ -9,6 +9,7 @@
 import type {
   Bootstrap,
   Branding,
+  DataScope,
   DeviceRegistration,
   DiscoverResponse,
   HeartbeatInput,
@@ -20,6 +21,7 @@ import type {
   Navigation,
   OtpChallenge,
   PasswordPolicy,
+  ScopesByPermission,
   Tokens,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
@@ -41,7 +43,7 @@ const available = fs.existsSync(OPENAPI);
 const d = available ? describe : describe.skip;
 if (!available) console.warn(`[contract] SKIPPED: ${OPENAPI} not found (backend checkout missing)`);
 
-type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?: string[]; items?: Schema; $ref?: string };
+type Schema = { properties?: Record<string, Schema>; required?: string[]; enum?: string[]; items?: Schema; $ref?: string; additionalProperties?: Schema | boolean };
 const schemas = (): Record<string, Schema> =>
   (JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { components: { schemas: Record<string, Schema> } }).components.schemas;
 const keysOf = (name: string) => Object.keys(schemas()[name]?.properties ?? {}).sort();
@@ -66,6 +68,7 @@ const bootstrap: Required<Bootstrap> = {
   workflows: { visit: { states: [], transitions: [] } },
   channels: ['MOBILE'],
   dataScope: 'OWN',
+  scopesByPermission: {},
   roles: [],
   authzVersion: 1,
   policy: {},
@@ -82,9 +85,11 @@ type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K
 type ReqList<T> = Record<RequiredKeys<T>, true>;
 const bootstrapRequired: ReqList<Bootstrap> = {
   user: true, tenant: true, modules: true, permissions: true, policies: true, workflows: true, channels: true, dataScope: true,
-  roles: true, authzVersion: true, policy: true, mustAcceptLocationDisclosure: true, locationDisclosure: true, navigation: true,
+  scopesByPermission: true, roles: true, authzVersion: true, policy: true, mustAcceptLocationDisclosure: true, locationDisclosure: true, navigation: true,
 };
-const meRequired: ReqList<Me> = { user: true, tenant: true, channels: true, roles: true, permissions: true, dataScope: true, authzVersion: true };
+const meRequired: ReqList<Me> = {
+  user: true, tenant: true, channels: true, roles: true, permissions: true, dataScope: true, scopesByPermission: true, authzVersion: true,
+};
 const hbOutRequired: ReqList<HeartbeatResponse> = {
   status: true, wipe: true, configurationVersion: true, tenantConfigVersion: true, authzVersion: true, serverTime: true,
 };
@@ -107,6 +112,7 @@ const me: Required<Me> = {
   roles: [],
   permissions: [],
   dataScope: 'OWN',
+  scopesByPermission: {},
   authzVersion: 1,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
@@ -171,6 +177,22 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(scopes)).toEqual([...(b$.dataScope!.enum ?? [])].sort());
     const role: Required<Bootstrap['roles'][number]> = { key: '', name: '' };
     expect(sorted(role)).toEqual(Object.keys(b$.roles!.items!.properties!).sort());
+  });
+
+  it('scopesByPermission (CR-006) on bootstrap and /auth/me; /auth/me roles carry dataScope + scopeMaxDepth', () => {
+    for (const name of ['BootstrapResponse', 'MeResponse']) {
+      expect(propsOf(name, 'scopesByPermission')?.$ref).toBe('#/components/schemas/ScopesByPermission');
+    }
+    const entry = schemas().ScopesByPermission!.additionalProperties as Schema;
+    const sample: Required<ScopesByPermission[string]> = { dataScope: 'OWN', maxDepth: null };
+    expect(sorted(sample)).toEqual(Object.keys(entry.properties!).sort());
+    expect([...(entry.required ?? [])].sort()).toEqual(sorted(sample));
+    const scopes: Record<DataScope, true> = { OWN: true, REPORTING_SUBTREE: true, TERRITORY_SUBTREE: true, ORG: true };
+    expect(sorted(scopes)).toEqual([...(entry.properties!.dataScope!.enum ?? [])].sort());
+    const meRole: Required<Me['roles'][number]> = { key: '', name: '', dataScope: 'OWN', scopeMaxDepth: null };
+    const meRoles = schemas().MeResponse!.properties!.roles!.items!;
+    expect(sorted(meRole)).toEqual(Object.keys(meRoles.properties!).sort());
+    expect(sorted(meRole)).toEqual([...(meRoles.required ?? [])].sort());
   });
 
   it('push result error carries details { permission, reason } (PHASE4 BLOCKED_BY_POLICY refusals)', () => {

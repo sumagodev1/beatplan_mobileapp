@@ -13,6 +13,12 @@ export type Branding = { primaryColor: string; secondaryColor: string | null; lo
 export type Channel = 'WEB' | 'MOBILE';
 /** PHASE4_CONTRACT §5: effective data scope (broadest of the user's granting roles). */
 export type DataScope = 'OWN' | 'REPORTING_SUBTREE' | 'TERRITORY_SUBTREE' | 'ORG';
+/**
+ * PHASE4_CONTRACT "Phase 4 audit close-out" (CR-006): effective data scope per permission key (keys = effective
+ * permissions). `maxDepth` limits REPORTING_SUBTREE / TERRITORY_SUBTREE (null = unlimited). The server filters with it;
+ * the phone only stores it with the bootstrap (no screen reads scope yet — Profile shows the broadest `dataScope`).
+ */
+export type ScopesByPermission = Record<string, { dataScope: DataScope; maxDepth: number | null }>;
 
 /**
  * PHASE4_CONTRACT §8: one navigation item the caller may see (server-filtered by permission + enabled module).
@@ -60,7 +66,9 @@ export type Bootstrap = {
   // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
   // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
   channels: Channel[];
+  /** Broadest scope over all roles — display only (Profile). Filters use scopesByPermission (CR-006). */
   dataScope: DataScope;
+  scopesByPermission: ScopesByPermission;
   roles: { key: string; name: string }[];
   /** Bumped by the server on any role / role-assignment / scope change; the heartbeat carries it too. */
   authzVersion: number;
@@ -101,10 +109,13 @@ export type Me = {
   user: { id: string; name: string; mobile: string; email: string | null; employeeCode: string; profileConfirmedAt: string | null };
   tenant: { id: string; name: string; orgCode: string; status: string };
   channels: ('WEB' | 'MOBILE')[];
-  roles: { key: string; name: string }[];
+  /** PHASE4 close-out: each role's own scope and depth (CR-002). */
+  roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
   /** PHASE4_CONTRACT §8. */
   permissions: string[];
+  /** Broadest — display only. */
   dataScope: DataScope;
+  scopesByPermission: ScopesByPermission;
   authzVersion: number;
 };
 
