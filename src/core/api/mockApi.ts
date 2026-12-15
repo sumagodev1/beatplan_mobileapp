@@ -1,7 +1,7 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBootstrap, demoCustomers, demoMasters, demoTerminology, demoVisits } from './mockData';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
@@ -31,7 +31,7 @@ export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSup
 
 const STATE_KEY = 'mock-server-state-v1';
 
-/** Pull datasets → permissions (any of), as the server (PHASE4_CONTRACT §11); masters and terminology need none. */
+/** Pull datasets → permissions (any of): the generated server gates (PHASE4_CONTRACT §11); masters / terminology none. */
 const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
 export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
 
@@ -50,7 +50,8 @@ export function createMockApi(deps: {
     if (!deps.isOnline()) throw new ApiError('NETWORK_ERROR', 'Network unavailable', true);
   };
   const auth = createMockAuth({ kv: deps.kv, now: deps.now ?? Date.now, online, wait });
-  const { guardSession, currentUser, locationDisclosureAccepted, ...authApi } = auth;
+  const { guardSession: _guardSession, guardMobileRoute, currentUser, locationDisclosureAccepted, ...authApi } = auth;
+  void _guardSession;
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -169,7 +170,7 @@ export function createMockApi(deps: {
     async bootstrap() {
       online();
       await wait();
-      await guardSession();
+      await guardMobileRoute();
       const u = await currentUser();
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
@@ -189,13 +190,14 @@ export function createMockApi(deps: {
         roles: [...u.roles],
         authzVersion: await mockAuthzVersion(deps.kv),
         mustAcceptLocationDisclosure: !(await locationDisclosureAccepted()),
+        locationDisclosure: { currentVersion: await mockDisclosureVersion(deps.kv) },
         navigation: { tabs: visible(demoBootstrap.navigation!.tabs), drawer: visible(demoBootstrap.navigation!.drawer) },
       };
     },
     async syncPush(operations) {
       online();
       await wait();
-      await guardSession();
+      await guardMobileRoute();
       const s = await load();
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
@@ -240,7 +242,7 @@ export function createMockApi(deps: {
     async syncPull(dataset, cursor) {
       online();
       await wait();
-      await guardSession();
+      await guardMobileRoute();
       const moduleKey = DATASET_MODULE[dataset];
       if (moduleKey && !(await mockSubscriptionActive(deps.kv))) {
         throw new ApiError('SUBSCRIPTION_EXPIRED', 'Subscription is not active', false, { key: moduleKey }, 403);

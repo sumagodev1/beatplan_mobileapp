@@ -3,13 +3,14 @@
  * FORBIDDEN (kept under Issues with a readable reason, released when allowed again).
  */
 import {
-  attendanceOfflineAllowed, can, CAPABILITIES, forbiddenInfo, hasAnyPermission, isScreenAllowed, mobileChannelAllowed,
+  attendanceOfflineAllowed, can, canPullDataset, CAPABILITIES, gateAllows, forbiddenInfo, hasAnyPermission, isMobileAccessForbidden, isScreenAllowed, MOBILE_ACCESS_PERMISSION,
+  mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure, permissionsKnown, pushPermissionsFor, releasableForbiddenOps,
 } from '../core/authz';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS } from '../core/api/mockData';
 import { SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
-import { issueTotal, type LocalApplier, type OutboxOperation, type PushResult, type SyncTransport } from '../core/sync/types';
+import { issueTotal, type LocalApplier, type OutboxOperation, type PullResponse, type PushResult, type SyncTransport } from '../core/sync/types';
 import { forbiddenText, groupOperations } from '../ui/syncGroups';
 import { describeError } from '../core/api/errorText';
 import { ApiError } from '../core/api/types';
@@ -32,7 +33,7 @@ describe('permission gating helpers', () => {
     expect(hasAnyPermission(undefined, ['x'])).toBe(true);
   });
   it('the Mobile-only Field Employee (MOBILE keys only) can use every field screen and action', () => {
-    for (const cap of ['visits.view', 'customers.view', 'customers.create', 'beat.view', 'visit.execute', 'attendance.view', 'attendance.mark'] as const) {
+    for (const cap of ['visits.view', 'customers.view', 'customers.create', 'visit.execute', 'attendance.view', 'attendance.mark'] as const) {
       expect([cap, can(authz(FIELD), cap)]).toEqual([cap, true]);
     }
     for (const s of ['beat', 'visit', 'customers', 'customer-new', 'attendance']) expect(isScreenAllowed(authz(FIELD), s)).toBe(true);
@@ -56,10 +57,25 @@ describe('permission gating helpers', () => {
     expect(can(authz(['att.record.mark']), 'attendance.view')).toBe(true);
     expect(can(authz(['att.record.view']), 'attendance.view')).toBe(true);
     expect(can(authz(['att.record.view']), 'attendance.mark')).toBe(false);
-    // Beat plan view → bpl.plan.view | visit.record.create
-    expect(can(authz(['bpl.plan.view']), 'beat.view')).toBe(true);
-    expect(can(authz(['visit.record.create']), 'beat.view')).toBe(true);
-    expect(can(authz(['visit.record.view']), 'beat.view')).toBe(false);
+    // Visit detail (review H4) uses the visits gate: a visit.record.view-only role may open it, bpl.plan.view may not.
+    expect(isScreenAllowed(authz(['visit.record.view']), 'visit')).toBe(true);
+    expect(isScreenAllowed(authz(['bpl.plan.view']), 'visit')).toBe(false);
+  });
+  it('gated checks fail closed: an empty any-of set allows nobody (unless the permission set is unknown)', () => {
+    expect(gateAllows(authz(FIELD), [])).toBe(false);
+    expect(gateAllows({ permissions: ['legacy'] }, [])).toBe(true);
+    expect(canPullDataset(authz([]), 'masters')).toBe(true);
+    expect(canPullDataset(authz(['portal.mobile.access']), 'customers')).toBe(false);
+  });
+  it('mobile access: the MOBILE channel without portal.mobile.access is not enough (review M5)', () => {
+    expect(mobileAccessAllowed(authz(FIELD, { channels: ['MOBILE'] }))).toBe(true);
+    expect(mobileAccessAllowed(authz(['att.record.mark'], { channels: ['MOBILE'] }))).toBe(false);
+    expect(mobileAccessAllowed(authz(FIELD, { channels: ['WEB'] }))).toBe(false);
+    expect(mobileAccessAllowed({ permissions: ['legacy'] })).toBe(true); // unknown set (older server): server decides
+    expect(MOBILE_ACCESS_PERMISSION).toBe('portal.mobile.access');
+    expect(isMobileAccessForbidden('FORBIDDEN', { permission: 'portal.mobile.access' })).toBe(true);
+    expect(isMobileAccessForbidden('FORBIDDEN', { permission: 'customer.record.view' })).toBe(false);
+    expect(isMobileAccessForbidden('CHANNEL_NOT_ALLOWED', { permission: 'portal.mobile.access' })).toBe(false);
   });
   it('screens map to capabilities; Home / Sync / Profile need none', () => {
     expect(isScreenAllowed(authz([]), 'customers')).toBe(false);
@@ -213,6 +229,94 @@ describe('sync op refused with FORBIDDEN', () => {
     const r = await engine.syncNow();
     expect(r.error).toBeUndefined();
     expect(r.skippedDatasets).toEqual(['customers']);
+  });
+});
+
+describe('dataset permission removed (review M4: least privilege offline)', () => {
+  it('pull 403 FORBIDDEN empties the dataset (rows with unsynced work stay) and resets its cursor', async () => {
+    const server = authzServer();
+    for (const k of ['customer.record.view', 'customer.field.create', 'visit.record.create']) server.granted.delete(k);
+    const cursors = new MemoryCursorStore();
+    await cursors.set('customers', 'c-42');
+    const resets: string[] = [];
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors, transport: server.transport, uuid: () => `op-${++n}`, datasets: ['customers'],
+      applier: { ...applier, resetDataset: async (ds) => void resets.push(ds) },
+    });
+    const r = await engine.syncNow();
+    expect(r.error).toBeUndefined();
+    expect(r.skippedDatasets).toEqual(['customers']);
+    expect(resets).toEqual(['customers']);
+    expect(await cursors.get('customers')).toBeNull();
+  });
+
+  it('the bootstrap no longer allows the dataset → forgotten without asking the server; nothing pulled', async () => {
+    const cursors = new MemoryCursorStore();
+    await cursors.set('visits', 'v-7');
+    const resets: string[] = [];
+    const pull = jest.fn(async () => ({ changes: [], nextCursor: 'x', hasMore: false, resetRequired: false }));
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors, uuid: () => `op-${++n}`, datasets: ['visits'],
+      transport: { push: async () => [], pull },
+      applier: { ...applier, resetDataset: async (ds) => void resets.push(ds) },
+      datasetAllowed: () => false,
+    });
+    await engine.syncNow();
+    expect(pull).not.toHaveBeenCalled();
+    expect(resets).toEqual(['visits']);
+    expect(await cursors.get('visits')).toBeNull();
+    // Already forgotten (cursor null): later runs do not reset again.
+    await engine.syncNow();
+    expect(resets).toEqual(['visits']);
+  });
+
+  it('a FORBIDDEN about the app itself (portal.mobile.access) stops the run and keeps every dataset', async () => {
+    const cursors = new MemoryCursorStore();
+    await cursors.set('customers', 'c-1');
+    const resets: string[] = [];
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors, uuid: () => `op-${++n}`, datasets: ['customers'],
+      transport: {
+        push: async () => [],
+        pull: async () => { throw new TransportError('FORBIDDEN', 'no', false, { permission: 'portal.mobile.access' }); },
+      },
+      applier: { ...applier, resetDataset: async (ds) => void resets.push(ds) },
+      isSessionForbidden: (d) => d?.permission === 'portal.mobile.access',
+    });
+    const r = await engine.syncNow();
+    expect(r.error).toBe('FORBIDDEN');
+    expect(resets).toEqual([]);
+    expect(await cursors.get('customers')).toBe('c-1');
+  });
+});
+
+describe('resetRequired in the middle of paging (review L5)', () => {
+  it('starts once more from a null cursor instead of leaving the dataset empty until the next run', async () => {
+    const cursors = new MemoryCursorStore();
+    const seen: (string | null)[] = [];
+    const pages: PullResponse[] = [
+      { changes: [{ entity: 'customer', id: 'a', version: 1, deleted: false, record: { id: 'a' } }], nextCursor: 'p1', hasMore: true, resetRequired: false },
+      { changes: [], nextCursor: '', hasMore: false, resetRequired: true },
+      { changes: [{ entity: 'customer', id: 'b', version: 1, deleted: false, record: { id: 'b' } }], nextCursor: 'fresh', hasMore: false, resetRequired: false },
+    ];
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors, applier, uuid: () => `op-${++n}`, datasets: ['customers'],
+      transport: { push: async () => [], pull: async (_ds, c) => (seen.push(c), pages.shift()!) },
+    });
+    const r = await engine.syncNow();
+    expect(seen).toEqual([null, 'p1', null]);
+    expect(r.pulled).toBe(2);
+    expect(await cursors.get('customers')).toBe('fresh');
+  });
+
+  it('a second reset in the same run stops (no reset loop)', async () => {
+    const pull = jest.fn(async () => ({ changes: [], nextCursor: '', hasMore: false, resetRequired: true }));
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), cursors: new MemoryCursorStore(), applier, uuid: () => `op-${++n}`, datasets: ['customers'],
+      transport: { push: async () => [], pull },
+    });
+    await engine.syncNow();
+    expect(pull).toHaveBeenCalledTimes(2);
   });
 });
 

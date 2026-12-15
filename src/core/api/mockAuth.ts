@@ -2,6 +2,7 @@ import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from '.
 import { ApiError } from './types';
 import { demoBranding, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
+import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
 
 /**
  * Mock of the Phase 2 auth / device endpoints (PHASE2_CONTRACT §3–4), used by mockApi.
@@ -54,6 +55,17 @@ function readStringArray(raw: string | null): string[] {
   }
 }
 
+/**
+ * Platform setting location_disclosure.current_version of the mock (dev tools / tests may publish another one; the
+ * default is the platform seed's). '' = unset (any version accepted).
+ */
+export const MOCK_DISCLOSURE_VERSION_KEY = 'mock-disclosure-version-v1';
+export async function mockDisclosureVersion(kv: KeyValue): Promise<string | null> {
+  const v = await kv.getItem(MOCK_DISCLOSURE_VERSION_KEY);
+  if (v === null) return SEED_LOCATION_DISCLOSURE_VERSION;
+  return v || null;
+}
+
 /** Mock "Org Admin" withdraws every location-disclosure acceptance (dev tools): bootstrap asks again. */
 export async function mockResetLocationDisclosures(kv: KeyValue): Promise<void> {
   const raw = await kv.getItem(MOCK_AUTH_STATE_KEY);
@@ -99,6 +111,8 @@ type AuthApi = Pick<
 > & {
   /** Every authenticated endpoint calls this first (device revoked / account / tenant state). */
   guardSession(): Promise<void>;
+  /** guardSession + the mobile access permission every `/mobile/*` route needs (403 FORBIDDEN { permission }). */
+  guardMobileRoute(): Promise<void>;
   currentUser(): Promise<DemoUser & { name: string }>;
   /** Has the signed-in user accepted the location disclosure? */
   locationDisclosureAccepted(): Promise<boolean>;
@@ -220,12 +234,27 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     if (sc === 'CHANNEL_NOT_ALLOWED') throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: ['WEB'] }, 403);
   }
 
+  /**
+   * Every `/mobile/*` route also needs the mobile access permission (PHASE4_CONTRACT review changes): a role can keep
+   * the MOBILE channel without it → 403 FORBIDDEN { permission }.
+   */
+  async function guardMobileRoute() {
+    await guardSession();
+    if (!(await currentUser()).permissions.includes(MOBILE_ACCESS_PERMISSION)) {
+      throw new ApiError('FORBIDDEN', 'You do not have access to this function', false, { permission: MOBILE_ACCESS_PERMISSION }, 403);
+    }
+  }
+
   return {
     guardSession,
+    guardMobileRoute,
     currentUser,
     async locationDisclosureAccepted() {
+      // As the server: accepted, and (when a current version is set) for that version.
       const s = await load();
-      return !!s.disclosures[(await currentUser()).id];
+      const accepted = s.disclosures[(await currentUser()).id];
+      const current = await mockDisclosureVersion(deps.kv);
+      return !!accepted && (!current || accepted.textVersion === current);
     },
 
     async discover(orgCode) {
@@ -319,7 +348,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     async registerDevice(input) {
       deps.online();
       await deps.wait();
-      await guardSession();
+      await guardMobileRoute();
       const s = await load();
       const u = await currentUser();
       const list = s.devices[u.id] ?? [];
@@ -346,7 +375,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
           tenantConfigVersion: await mockTenantConfigVersion(deps.kv), authzVersion: await mockAuthzVersion(deps.kv), serverTime,
         };
       }
-      await guardSession();
+      await guardMobileRoute();
       return {
         status: 'ACTIVE', wipe: false, configurationVersion, tenantConfigVersion: await mockTenantConfigVersion(deps.kv),
         authzVersion: await mockAuthzVersion(deps.kv), serverTime,
@@ -355,16 +384,20 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     async acceptLocationDisclosure(input) {
       deps.online();
       await deps.wait();
-      await guardSession();
+      await guardMobileRoute();
       if (input.accepted !== true || typeof input.textVersion !== 'string' || !input.textVersion) {
         throw new ApiError('VALIDATION_FAILED', 'accepted must be true and textVersion is required', false, { fields: { accepted: 'invalid' } }, 422);
       }
+      const current = await mockDisclosureVersion(deps.kv);
+      if (current && input.textVersion !== current) {
+        throw new ApiError('VALIDATION_FAILED', 'Another disclosure text version is current', false, [{ path: 'textVersion', message: 'not the current version' }], 400);
+      }
       const s = await load();
       const u = await currentUser();
-      // Idempotent: accepting again keeps the first timestamp.
-      const prev = s.disclosures[u.id];
+      // Idempotent for the same version: accepting again keeps the first timestamp.
+      const prev = s.disclosures[u.id]?.textVersion === input.textVersion ? s.disclosures[u.id] : undefined;
       const acceptedAt = prev?.acceptedAt ?? new Date(deps.now()).toISOString();
-      const textVersion = prev?.textVersion ?? input.textVersion;
+      const textVersion = input.textVersion;
       s.disclosures[u.id] = { acceptedAt, textVersion };
       await save(s);
       return { acceptedAt, textVersion };
@@ -372,7 +405,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
     async confirmProfile(input) {
       deps.online();
       await deps.wait();
-      await guardSession();
+      await guardMobileRoute();
       const s = await load();
       const u = await currentUser();
       if (input.email !== undefined && input.email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {

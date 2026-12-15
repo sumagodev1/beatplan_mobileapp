@@ -67,6 +67,11 @@ export type Bootstrap = {
   policy: EffectivePolicy;
   /** true until the user accepted the location disclosure: field actions wait for it. */
   mustAcceptLocationDisclosure: boolean;
+  /**
+   * Platform setting location_disclosure.current_version (null = any version is accepted). The phone sends it as
+   * `textVersion` when accepting; a bootstrap cached by an older build lacks it (→ the app's own version).
+   */
+  locationDisclosure: { currentVersion: string | null };
   navigation: Navigation;
 };
 

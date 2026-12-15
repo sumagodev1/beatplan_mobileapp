@@ -5,7 +5,7 @@
  * Server navigation (`bootstrap.navigation {tabs, drawer}`, stored offline with the bootstrap) decides WHICH items show
  * and in WHAT order. The app knows HOW to open each item (APP_SCREENS registry): an item the app has no screen for is
  * skipped. Every item is re-checked here against the current permissions and enabled modules. Without server
- * navigation (older server / older cached bootstrap) the static layout below is used, filtered the same way.
+ * navigation (older server / older cached bootstrap) the platform seed navigation is used, filtered the same way.
  *
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
@@ -14,6 +14,7 @@ import { can, hasAnyPermission, type AuthzLike, type Capability } from '../core/
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
+import { MOBILE_MAX_TABS, seedMobileNavigation } from '../core/navigationSeed';
 
 /** A screen the app can open from navigation. `tab` = route name in the tabs navigator (else a stack route). */
 export type AppScreen = {
@@ -36,15 +37,14 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   attendance: { key: 'attendance', href: '/(app)/attendance', icon: 'attendance', labelKey: 'home.attendance', testID: 'tab-attendance', module: 'attendance', capability: 'attendance.view' },
 };
 
-/** At most four bottom tabs (BUILD_GUIDE J.3); extra tab items move to the drawer. */
-export const MAX_TABS = 4;
+/** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
+export const MAX_TABS = MOBILE_MAX_TABS;
 /** Always reachable, whatever the server navigation says. */
 const ALWAYS_TABS = ['home'] as const;
 const ALWAYS_SOMEWHERE = ['sync', 'profile'] as const;
 
-/** Static layout (fallback when the bootstrap has no navigation). */
-const STATIC_TABS = ['home', 'beat', 'customers', 'sync'];
-const STATIC_DRAWER = ['profile', 'attendance'];
+/** Fallback when the bootstrap has no navigation: the platform seed (generated from beatplan_back authz-seed.json). */
+const SEED_NAVIGATION = seedMobileNavigation();
 
 export type NavEntry = AppScreen & { labels?: Labels };
 export type ResolvedNavigation = { tabs: NavEntry[]; drawer: NavEntry[]; source: 'server' | 'static' };
@@ -103,18 +103,11 @@ function dedupe(list: NavEntry[], taken = new Set<string>()): NavEntry[] {
 }
 
 export function resolveNavigation(boot: BootLike): ResolvedNavigation {
-  const nav = boot?.navigation;
-  const fromServer = !!nav && Array.isArray(nav.tabs);
-  let tabCandidates: NavEntry[];
-  let drawerCandidates: NavEntry[];
-  if (fromServer) {
-    tabCandidates = [...(nav!.tabs ?? [])].sort(byOrder).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
-    drawerCandidates = flatten(nav!.drawer ?? []).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
-  } else {
-    const allowed = (k: string) => (screenAllowed(APP_SCREENS[k]!, boot) ? [APP_SCREENS[k]!] : []);
-    tabCandidates = STATIC_TABS.flatMap(allowed);
-    drawerCandidates = STATIC_DRAWER.flatMap(allowed);
-  }
+  const fromServer = !!boot?.navigation && Array.isArray(boot.navigation.tabs);
+  // Server and seed navigation go through the same checks (permissions, modules, app screen registry).
+  const nav = fromServer ? boot!.navigation! : SEED_NAVIGATION;
+  const tabCandidates = [...(nav.tabs ?? [])].sort(byOrder).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
+  const drawerCandidates = flatten(nav.drawer ?? []).map((i) => entryOf(i, boot)).filter((e): e is NavEntry => !!e);
   // A stack screen (e.g. Attendance) cannot be a tab: it goes to the drawer.
   const tabbable = dedupe(tabCandidates.filter((e) => e.tab));
   const nonTab = tabCandidates.filter((e) => !e.tab);

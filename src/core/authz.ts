@@ -2,12 +2,13 @@
  * Authorization on the phone (PHASE4_CONTRACT §2, §6–8). Pure functions, unit-tested without React Native.
  *
  * The permission SET, channels, data scope, effective policy and navigation always come from the server (bootstrap,
- * stored offline). This file only knows which app capability needs which catalogue permission — app structure, like
- * SCREEN_MODULE in modules.ts — so buttons and screens stay honest. The server stays authoritative (403 FORBIDDEN /
+ * stored offline). The any-of sets (gates) come from the generated platform seed; this file only knows which app
+ * capability uses which gate — app structure, like SCREEN_MODULE in modules.ts — so buttons and screens stay honest. The server stays authoritative (403 FORBIDDEN /
  * push BLOCKED_BY_POLICY with error FORBIDDEN { permission } / { reason: 'LOCATION_DISCLOSURE' }).
  */
 import type { Channel, EffectivePolicy } from './api/contracts';
 import type { OutboxOperation } from './sync/types';
+import { AUTHZ_SEED } from './api/authzSeed.generated';
 
 export type AuthzLike =
   | {
@@ -36,30 +37,47 @@ export function hasAnyPermission(a: AuthzLike, keys: readonly string[] | null | 
 }
 
 /**
- * App capability → catalogue permission keys (any of). Keys are the permission catalogue's (`module.entity.action`,
- * PHASE4_CONTRACT §1). The any-of sets are PHASE4_CONTRACT §11 (binding): the server uses exactly these for sync pull /
- * push and the navigation seed. The Field Employee role is Mobile-only, so it holds only MOBILE keys
- * (`visit.record.create`, `customer.field.create`, `att.record.mark` …) and never the BOTH view keys — every view
- * capability therefore also accepts the matching field key.
+ * Platform authorization data generated from beatplan_back/docs/authz-seed.json (`npm run gen:api`). The any-of sets
+ * are the server's `permission_gates` (PHASE4_CONTRACT §11): sync pull / push and the navigation seed use exactly
+ * these, so the phone and the server can never disagree. Nothing here is a hand copy.
  */
-export const CAPABILITIES = {
+export type GateKey = keyof typeof AUTHZ_SEED.gates;
+export const PERMISSION_GATES: Readonly<Record<GateKey, readonly string[]>> = AUTHZ_SEED.gates;
+
+/**
+ * App capability → server gate (by key, review M7). Which screen / action uses which gate is app structure, like
+ * SCREEN_MODULE in modules.ts; the permission keys behind a gate are platform data.
+ */
+export const CAPABILITY_GATE = {
   /** Today / visit list and visit detail. */
-  'visits.view': ['visit.record.create', 'visit.record.view'],
+  'visits.view': 'mobile.visits',
   /** Outlets (customers) list. */
-  'customers.view': ['customer.record.view', 'customer.field.create', 'visit.record.create'],
+  'customers.view': 'mobile.customers',
   /** Add outlet from the field. */
-  'customers.create': ['customer.field.create', 'customer.record.create'],
-  /** Beat plan view (plan calendar; the day's visits are `visits.view`). */
-  'beat.view': ['bpl.plan.view', 'visit.record.create'],
+  'customers.create': 'mobile.customer.create',
   /** Check in / outcome / complete a visit. */
-  'visit.execute': ['visit.record.create'],
-  'attendance.view': ['att.record.mark', 'att.record.view'],
-  'attendance.mark': ['att.record.mark'],
-} as const satisfies Record<string, readonly string[]>;
-export type Capability = keyof typeof CAPABILITIES;
+  'visit.execute': 'mobile.visit.edit',
+  'attendance.view': 'mobile.attendance',
+  'attendance.mark': 'mobile.attendance.mark',
+} as const satisfies Record<string, GateKey>;
+export type Capability = keyof typeof CAPABILITY_GATE;
+
+/** Capability → permission keys (any of), resolved through the generated gates. */
+export const CAPABILITIES = Object.fromEntries(
+  Object.entries(CAPABILITY_GATE).map(([cap, gate]) => [cap, PERMISSION_GATES[gate]]),
+) as Readonly<Record<Capability, readonly string[]>>;
+
+/**
+ * Gated checks fail closed (PHASE4_CONTRACT fix round 2): a gate whose any-of set is empty (or unknown) allows nobody,
+ * the same as the server's sync push / pull and navigation. Unknown permission set (older server) → allowed.
+ */
+export function gateAllows(a: AuthzLike, keys: readonly string[]): boolean {
+  if (!permissionsKnown(a)) return true;
+  return keys.some((k) => a!.permissions!.includes(k));
+}
 
 export function can(a: AuthzLike, cap: Capability): boolean {
-  return hasAnyPermission(a, CAPABILITIES[cap]);
+  return gateAllows(a, CAPABILITIES[cap]);
 }
 
 /** Screens (route names) that need a capability to be opened. Home, Sync, Profile, Language … need none. */
@@ -78,40 +96,52 @@ export function isScreenAllowed(a: AuthzLike, screen: string): boolean {
 
 type SyncEntity = 'customer' | 'visit' | 'attendance';
 type SyncOpKind = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
+const SYNC_ENTITIES: readonly SyncEntity[] = ['customer', 'visit', 'attendance'];
+const SYNC_OPS: readonly SyncOpKind[] = ['CREATE', 'UPDATE', 'DELETE', 'ACTION'];
+const pushGates: Readonly<Record<string, GateKey>> = AUTHZ_SEED.syncPushGates;
+const pullGates: Readonly<Record<string, GateKey>> = AUTHZ_SEED.syncPullGates;
 
-/** Push permissions per entity + op (any of) — the server's SYNC_PUSH_PERMISSIONS (PHASE4_CONTRACT §11). */
-export const SYNC_PUSH_PERMISSIONS: Record<SyncEntity, Record<SyncOpKind, readonly string[]>> = {
-  customer: {
-    CREATE: ['customer.field.create', 'customer.record.create'],
-    UPDATE: ['customer.record.edit', 'customer.field.create'],
-    DELETE: ['customer.record.edit', 'customer.field.create'],
-    ACTION: ['customer.record.edit', 'customer.field.create'],
-  },
-  visit: {
-    CREATE: ['visit.record.create', 'visit.unplanned.create'],
-    UPDATE: ['visit.record.create'],
-    DELETE: ['visit.record.create'],
-    ACTION: ['visit.record.create'],
-  },
-  attendance: {
-    CREATE: ['att.record.mark'],
-    UPDATE: ['att.record.mark'],
-    DELETE: ['att.record.mark'],
-    ACTION: ['att.record.mark'],
-  },
-};
+/** Push permissions per entity + op (any of) — the server's SYNC_PUSH_GATES resolved through the gates. */
+export const SYNC_PUSH_PERMISSIONS = Object.fromEntries(
+  SYNC_ENTITIES.map((e) => [e, Object.fromEntries(SYNC_OPS.map((o) => [o, gateSet(pushGates[`${e}/${o}`])]))]),
+) as Readonly<Record<SyncEntity, Readonly<Record<SyncOpKind, readonly string[]>>>>;
 
-/** Pull datasets that need a permission (any of); masters and terminology need only portal.mobile.access. */
-export const SYNC_PULL_PERMISSIONS: Partial<Record<string, readonly string[]>> = {
-  customers: CAPABILITIES['customers.view'],
-  visits: CAPABILITIES['visits.view'],
-  attendance: CAPABILITIES['attendance.view'],
-};
+/** Pull datasets that need a permission (any of); masters and terminology need only the mobile access key. */
+export const SYNC_PULL_PERMISSIONS: Readonly<Partial<Record<string, readonly string[]>>> = Object.fromEntries(
+  Object.entries(pullGates).map(([ds, gate]) => [ds, gateSet(gate)]),
+);
+
+function gateSet(gate: GateKey | undefined): readonly string[] {
+  // An op the server names no gate for: nothing the phone can check (the server decides).
+  return gate ? PERMISSION_GATES[gate] : [];
+}
 
 /** Permissions (any of) the server checks for a push of this op. */
 export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): readonly string[] {
   return SYNC_PUSH_PERMISSIONS[op.entity as SyncEntity]?.[op.op as SyncOpKind] ?? [];
 }
+
+/** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
+export function canPullDataset(a: AuthzLike, dataset: string): boolean {
+  const set = SYNC_PULL_PERMISSIONS[dataset];
+  return set ? gateAllows(a, set) : true; // masters / terminology have no gate (mobile access only)
+}
+
+/**
+ * The permission every `/mobile/*` route needs (navigation surface MOBILE_TAB access key, platform data). A role can
+ * keep the MOBILE channel without it (review M5): the app is then treated like CHANNEL_NOT_ALLOWED.
+ */
+export const MOBILE_ACCESS_PERMISSION: string =
+  AUTHZ_SEED.surfaces.find((s) => s.key === 'MOBILE_TAB')?.accessPermissionKey ?? 'portal.mobile.access';
+
+/** A 403 FORBIDDEN about the app itself (missing mobile access), not about one dataset or action. */
+export function isMobileAccessForbidden(code: string | undefined, details: unknown): boolean {
+  if (code !== 'FORBIDDEN' || !details || typeof details !== 'object') return false;
+  return (details as { permission?: unknown }).permission === MOBILE_ACCESS_PERMISSION;
+}
+
+/** Location-disclosure text version of the platform seed (used only when the bootstrap does not name one). */
+export const SEED_LOCATION_DISCLOSURE_VERSION: string | null = AUTHZ_SEED.locationDisclosure.currentVersion ?? null;
 
 /**
  * Field actions collect location (attendance, visit check-in / outcome, new customer with GPS). They need the
@@ -131,6 +161,11 @@ export function needsLocationDisclosure(a: AuthzLike): boolean {
 export function mobileChannelAllowed(a: AuthzLike): boolean {
   if (!a || !Array.isArray(a.channels)) return true;
   return a.channels.includes('MOBILE');
+}
+
+/** Channel MOBILE and the mobile access permission (review M5). Unknown sets → yes (the server decides). */
+export function mobileAccessAllowed(a: AuthzLike): boolean {
+  return mobileChannelAllowed(a) && hasAnyPermission(a, [MOBILE_ACCESS_PERMISSION]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

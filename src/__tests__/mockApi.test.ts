@@ -1,6 +1,7 @@
 import { createMockApi, MOCK_POLICY_KEY } from '../core/api/mockApi';
 import { MOCK_DISABLED_MODULES_KEY } from '../core/api/mockAuth';
 import { evaluateVersionPolicy } from '../core/version/versionPolicy';
+import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
 
 function kvMem() {
   const m = new Map<string, string>();
@@ -11,7 +12,7 @@ const mk = (online = true, kv = kvMem()) =>
 /** Field ops need the accepted location disclosure (PHASE4_CONTRACT §7); these tests are about the sync contract. */
 async function mkAccepted() {
   const m = mk();
-  await m.api.acceptLocationDisclosure({ accepted: true, textVersion: 't1' });
+  await m.api.acceptLocationDisclosure({ accepted: true, textVersion: SEED_LOCATION_DISCLOSURE_VERSION ?? 't1' });
   return m;
 }
 

@@ -1,4 +1,6 @@
 import type { Bootstrap, Branding, DataScope, EffectivePolicy, Navigation } from './contracts';
+import { AUTHZ_SEED } from './authzSeed.generated';
+import { seedMobileNavigation } from '../navigationSeed';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -10,78 +12,19 @@ export const DEMO_OTP = '123456';
 export const DEMO_PASSWORD = 'Demo@1234';
 
 /**
- * Role permission seeds — exactly the backend system roles (beatplan_back prisma/seed-rbac.ts templates FIELD_EMPLOYEE,
- * MANAGER, ORG_ADMIN; PHASE4_CONTRACT §11). Field Employee = Mobile only (MOBILE keys only); Manager = TEAM + FIELD +
- * report view (Web + Mobile); Organization Admin = Web only (CHANNEL_NOT_ALLOWED on the phone).
+ * Role permission seeds — the backend system roles, generated from beatplan_back/docs/authz-seed.json (`systemRoles`,
+ * PHASE4_CONTRACT §11). Field Employee = Mobile only (MOBILE keys only); Manager = Web + Mobile; Organization Admin =
+ * calculated Web + Mobile (fix round 2) but without portal.mobile.access, so every /mobile/* route answers 403 FORBIDDEN
+ * { permission } and the phone shows "mobile app not available" (review M5).
  */
-export const FIELD_EMPLOYEE_PERMISSIONS = [
-  'portal.mobile.access',
-  'att.record.mark',
-  'visit.record.create',
-  'visit.unplanned.create',
-  'customer.field.create',
-  'task.record.execute',
-  'exp.claim.submit',
-];
-const TEAM_PERMISSIONS = [
-  'portal.manager.access',
-  'dashboard.team.view',
-  'employee.record.view',
-  'customer.record.view',
-  'bpl.plan.view',
-  'bpl.plan.approve',
-  'bpl.plan.reassign',
-  'gps.live.view',
-  'gps.timeline.view',
-  'gps.alert.view',
-  'att.record.view',
-  'att.correction.approve',
-  'leave.request.approve',
-  'visit.record.view',
-  'visit.joint.create',
-  'task.record.view',
-  'task.record.create',
-  'task.record.close',
-  'exp.claim.view',
-  'exp.claim.approve',
-  'approval.inbox.view',
-  'approval.request.act',
-  'notify.center.view',
-  'hierarchy.node.view',
-  'territory.node.view',
-];
-export const MANAGER_PERMISSIONS = [...TEAM_PERMISSIONS, ...FIELD_EMPLOYEE_PERMISSIONS, 'report.standard.view'];
-export const ORG_ADMIN_PERMISSIONS = [
-  'portal.org.access',
-  'org.profile.view',
-  'org.profile.manage',
-  'org.policy.manage',
-  'org.calendar.manage',
-  'org.terminology.manage',
-  'config.version.view',
-  'config.version.rollback',
-  'employee.record.view',
-  'employee.record.create',
-  'employee.record.edit',
-  'employee.record.deactivate',
-  'employee.record.import',
-  'role.record.view',
-  'role.record.manage',
-  'device.record.view',
-  'device.record.revoke',
-  'device.record.wipe',
-  'hierarchy.node.view',
-  'hierarchy.node.manage',
-  'hierarchy.level.manage',
-  'hierarchy.assignment.manage',
-  'hierarchy.restructure.execute',
-  'territory.node.manage',
-  'customer.record.verify',
-  'customer.record.export',
-  'report.standard.view',
-  'report.export.run',
-  'audit.log.view',
-];
+const systemRolePermissions = (key: string): string[] => {
+  const role = AUTHZ_SEED.systemRoles.find((r) => r.key === key);
+  if (!role) throw new Error(`authz seed has no system role ${key}: run npm run gen:api`);
+  return [...role.permissionKeys];
+};
+export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE');
+export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
+export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 
 /** Seed users — same as the backend DEMO seed (prisma/seed-demo.ts: field, manager, admin; reporting field → manager → admin). */
 export type DemoUser = {
@@ -92,26 +35,14 @@ export type DemoUser = {
 export const demoUsers: DemoUser[] = [
   { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
   { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager' }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
-  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
+  { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin' }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
 
 /**
- * Navigation seed (PHASE4_CONTRACT §8, platform table navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER): the
- * mobile 4 tabs + drawer. The server filters by permission + enabled module before sending.
+ * Navigation seed (PHASE4_CONTRACT §8, platform tables navigation_items / navigation_surfaces): MOBILE_TAB +
+ * MOBILE_DRAWER, generated from the backend seed. The server filters by permission + enabled module before sending.
  */
-export const demoNavigation: Navigation = {
-  tabs: [
-    { key: 'home', route: 'home', icon: 'home', order: 10, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Home', hi: 'होम', mr: 'मुख्यपृष्ठ' } },
-    { key: 'today', route: 'today', icon: 'today', order: 20, permissionKeys: ['visit.record.create', 'visit.record.view'], moduleKey: 'visits', children: [], labels: { en: 'Today', hi: 'आज', mr: 'आज' } },
-    { key: 'outlets', route: 'outlets', icon: 'storefront', order: 30, permissionKeys: ['customer.record.view', 'customer.field.create', 'visit.record.create'], moduleKey: 'customers', children: [], labels: { en: 'Outlets', hi: 'आउटलेट', mr: 'आउटलेट' } },
-    { key: 'sync', route: 'sync', icon: 'sync', order: 40, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Sync', hi: 'सिंक', mr: 'सिंक' } },
-  ],
-  drawer: [
-    { key: 'profile', route: 'profile', icon: 'person', order: 10, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Profile', hi: 'प्रोफ़ाइल', mr: 'प्रोफाइल' } },
-    { key: 'attendance', route: 'attendance', icon: 'calendar', order: 20, permissionKeys: ['att.record.mark', 'att.record.view'], moduleKey: 'attendance', children: [], labels: { en: 'Attendance', hi: 'उपस्थिति', mr: 'उपस्थिती' } },
-    { key: 'language', route: 'language', icon: 'language', order: 30, permissionKeys: [], moduleKey: null, children: [], labels: { en: 'Language', hi: 'भाषा', mr: 'भाषा' } },
-  ],
-};
+export const demoNavigation: Navigation = seedMobileNavigation();
 
 /** Effective policy seed (PHASE4_CONTRACT §6; section / field names as the web policy editor). */
 export const demoEffectivePolicy: EffectivePolicy = {
@@ -160,6 +91,7 @@ export const demoBootstrap: Bootstrap = {
   authzVersion: 1,
   policy: demoEffectivePolicy,
   mustAcceptLocationDisclosure: false,
+  locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
   workflows: {
     visit: {

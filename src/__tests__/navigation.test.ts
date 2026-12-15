@@ -4,6 +4,7 @@
  */
 import { demoNavigation, FIELD_EMPLOYEE_PERMISSIONS } from '../core/api/mockData';
 import type { NavItem } from '../core/api/contracts';
+import { isScreenAllowed } from '../core/authz';
 import { MAX_TABS, resolveNavigation, visibleHomeSections, visibleQuickActions } from '../ui/navItems';
 
 const ALL_MODULES = ['visits', 'attendance', 'customers'];
@@ -42,6 +43,16 @@ describe('server navigation', () => {
     expect(keys(nav.drawer)).toEqual(['profile', 'attendance']);
     // A web-style viewer (BOTH keys) sees them too.
     expect(keys(resolveNavigation(boot({ permissions: ['visit.record.view', 'customer.record.view'] })).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
+  });
+
+  it('a visit.record.view-only role sees Today and may open a visit (review H4: visit detail uses the visits gate)', () => {
+    const viewer = boot({ permissions: ['portal.mobile.access', 'visit.record.view'] });
+    expect(keys(resolveNavigation(viewer).tabs)).toEqual(['home', 'beat', 'sync']);
+    expect(isScreenAllowed(viewer, 'visit')).toBe(true);
+    // bpl.plan.view alone is not a visits key: no Today tab, no visit detail.
+    const planner = boot({ permissions: ['portal.mobile.access', 'bpl.plan.view'] });
+    expect(keys(resolveNavigation(planner).tabs)).toEqual(['home', 'sync']);
+    expect(isScreenAllowed(planner, 'visit')).toBe(false);
   });
 
   it('re-checks modules: attendance off → no Attendance row', () => {
