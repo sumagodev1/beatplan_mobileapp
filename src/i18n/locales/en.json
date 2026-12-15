@@ -255,7 +255,7 @@
       "record": "{{entity}} · {{date}}"
     },
     "errorCode": "Code for your admin: {{code}}",
-    "forbiddenPermission": "Your role does not allow this any more, so the server did not save it. It is kept on this phone. Ask your administrator for access, then tap Retry.",
+    "forbiddenPermission": "Your role does not allow this any more, so the server did not save it. It is kept on this phone. Ask your administrator for access; it will be sent automatically once access is given.",
     "forbiddenDisclosure": "Waiting for your agreement to the use of your location. Review it to send this item."
   },
   "status": {
