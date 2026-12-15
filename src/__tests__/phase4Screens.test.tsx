@@ -16,7 +16,7 @@ import SyncCentre from '../app/(app)/(tabs)/sync';
 import { PermissionDenied, useFieldAction } from '../ui/permissionGate';
 import { FloatingTabBar } from '../ui/FloatingTabBar';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Avatar, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
+import { Avatar, Body, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
 import { DrawerContext } from '../ui/drawerContext';
 
 jest.mock('expo-router', () => {
@@ -215,6 +215,33 @@ describe('account state: mobile app not available for the role', () => {
   });
 });
 
+describe('account state: deactivated while signed in (PHASE5_CONTRACT §11, 401 ACCOUNT_INACTIVE)', () => {
+  it.each([
+    ['en', 'Your account has been deactivated. Contact your administrator.'],
+    ['hi', 'आपका खाता निष्क्रिय कर दिया गया है। अपने एडमिन से संपर्क करें।'],
+    ['mr', 'तुमचे खाते निष्क्रिय करण्यात आले आहे. तुमच्या ॲडमिनशी संपर्क साधा.'],
+  ] as const)('says the account was deactivated, not "administrator reset this phone"; unsynced work kept (%s)', async (lng, text) => {
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'ACCOUNT_INACTIVE', details: { status: 'INACTIVE', deactivated: true, unsynced: 3 } } });
+    render(<AccountState />);
+    expect(screen.getByTestId('account-state-ACCOUNT_INACTIVE')).toBeTruthy();
+    expect(screen.getByTestId('account-state-body')).toHaveTextContent(text);
+    expect(screen.getByTestId('account-state-body')).not.toHaveTextContent(i18n.t('accountState.SESSION_EXPIRED.bodyRevoked'));
+    expect(screen.getByTestId('account-state-unsynced')).toHaveTextContent(i18n.t('accountState.unsyncedKept', { count: 3 }));
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+
+  it('refused at sign-in (no deactivated flag): the existing "inactive or suspended" text', () => {
+    useApp.setState({ session: 'signedOut', authNotice: { code: 'ACCOUNT_INACTIVE', details: { status: 'SUSPENDED' } } });
+    render(<AccountState />);
+    expect(screen.getByTestId('account-state-body')).toHaveTextContent(i18n.t('accountState.ACCOUNT_INACTIVE.body'));
+  });
+});
+
 const op = (over: Partial<OutboxOperation>): OutboxOperation => ({
   operationId: 'o1', seq: 1, entity: 'customer', entityId: 'c1', op: 'CREATE', action: null, payload: { name: 'Shree Stores' },
   baseVersion: null, dependsOn: null, status: 'QUEUED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-15T10:00:00Z',
@@ -299,10 +326,16 @@ describe('Dynamic Type at the accessibility sizes (mobile-tester P4)', () => {
       <>
         <ScreenHeader title="Route plan — Today" subtitle="Tue, 15 Dec" />
         <Title>Use of your location</Title>
+        <Body>Your work is saved on this phone.</Body>
       </>,
     );
     for (const h of screen.getAllByRole('header')) expect(h.props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
-    expect(screen.getByText('Tue, 15 Dec').props.maxFontSizeMultiplier).toBeUndefined();
+    expect(screen.getByText('Your work is saved on this phone.').props.maxFontSizeMultiplier).toBeUndefined();
+  });
+
+  it('the fixed dark header (subtitle too) is capped: at AX5 it covered the whole screen (mobile-tester P5)', () => {
+    render(<ScreenHeader title="Profile" subtitle="Your account and app settings" />);
+    expect(screen.getByText('Your account and app settings').props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
   });
 
   it('avatar initials inside the fixed circle do not scale (they overflowed it)', () => {

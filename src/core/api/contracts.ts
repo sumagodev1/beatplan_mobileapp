@@ -46,6 +46,24 @@ export type PolicySection = (typeof POLICY_SECTIONS)[number];
 export type EffectivePolicy = Partial<Record<PolicySection, Record<string, boolean | number | string>>> &
   Record<string, Record<string, boolean | number | string> | undefined>;
 
+/**
+ * PHASE5_CONTRACT §7/§9: one tree position of the signed-in user (primary assignment valid today). `levelLabel` is the
+ * tenant's level label (tenant data, e.g. "Area") as { en, hi, mr } (generated LanguageLabels). `breadcrumb` is the path
+ * from the top of the tree (it may end with the node itself). Display only: scope stays on the server.
+ * Read through core/hierarchy.ts (runtime-validated): a summary cached by an older build with a plain-string label is
+ * turned into { en: label }; anything malformed is treated as "no summary".
+ */
+export type HierarchyPosition = {
+  nodeId: string;
+  nodeName: string;
+  /** node code (tenant data); optional so cached pre-Phase-5 summaries still parse */
+  nodeCode?: string;
+  levelLabel: Labels;
+  breadcrumb: { id: string; name: string; levelLabel: Labels }[];
+};
+/** `reporting` null = not placed in the reporting tree yet; `territory` null = no territory assignment. */
+export type HierarchySummary = { reporting: HierarchyPosition | null; territory: HierarchyPosition | null };
+
 export type Bootstrap = {
   user: { id: string; name: string; mobile: string; employeeCode: string };
   tenant: {
@@ -81,6 +99,13 @@ export type Bootstrap = {
    */
   locationDisclosure: { currentVersion: string | null };
   navigation: Navigation;
+  /**
+   * PHASE5_CONTRACT §7: where the user sits in the hierarchy (stored offline with the bootstrap in the vault; no tree
+   * download on mobile). Optional: servers before Phase 5 and bootstraps cached by older builds lack it.
+   */
+  hierarchy?: HierarchySummary;
+  /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
+  hierarchyFetchedAt?: number;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -117,6 +142,10 @@ export type Me = {
   dataScope: DataScope;
   scopesByPermission: ScopesByPermission;
   authzVersion: number;
+  /** PHASE5_CONTRACT §7: same summary as the bootstrap (optional: servers before Phase 5). */
+  hierarchy?: HierarchySummary;
+  /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
+  hierarchyFetchedAt?: number;
 };
 
 export type DeviceRegistration = {

@@ -115,6 +115,34 @@ describe('authzVersion change on heartbeat', () => {
     expect(useApp.getState().session).toBe('signedIn');
   });
 
+  it('one-minute foreground tick: a change made while the app stays open (person moved) arrives without re-login', async () => {
+    await signIn();
+    const before = useApp.getState().bootstrap!;
+    // Mock Org Admin moves the person: only authzVersion changes on the server; nothing is pulled for an OWN scope.
+    await AsyncStorage.setItem(MOCK_AUTHZ_VERSION_KEY, '7');
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 61_000); // past the 30 s heartbeat throttle
+    try {
+      await actions.foregroundTick();
+      await flush();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(useApp.getState().bootstrap).not.toBe(before);
+    expect(useApp.getState().bootstrap!.authzVersion).toBe(7);
+    expect(await AsyncStorage.getItem(KEYS.authzVersion)).toBe('7');
+    expect(useApp.getState().session).toBe('signedIn');
+  });
+
+  it('foreground tick does nothing offline', async () => {
+    await signIn();
+    useApp.setState({ online: false });
+    const before = useApp.getState().bootstrap;
+    await AsyncStorage.setItem(MOCK_AUTHZ_VERSION_KEY, '9');
+    await actions.foregroundTick();
+    expect(useApp.getState().bootstrap).toBe(before);
+  });
+
   it('same authzVersion → no bootstrap refresh', async () => {
     await signIn();
     const before = useApp.getState().bootstrap;

@@ -4,17 +4,21 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
 import { env } from '../../../config/env';
-import { Avatar, Body, Button, Card, Divider, ListRow, MenuButton, Row, Screen, ScreenHeader } from '../../../ui/components';
+import { Avatar, Body, Button, Card, Divider, HEADING_MAX_FONT_SCALE, ListRow, MenuButton, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
 import { useConfirmLogout } from '../../../ui/logout';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { biometricMethodKey } from '../../../ui/authFlow';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText } from '../../../ui/hooks';
 import { LOCK_POLICY } from '../../../core/security/lockPolicy';
+import { PositionCard } from '../../../ui/positionCard';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { bootstrap: boot, orgCode, biometric, profileConfirmQueued } = useApp();
+  const { bootstrap: boot, me, orgCode, biometric, profileConfirmQueued } = useApp();
+  // PHASE5: position from the bootstrap (refreshed on authz / scope changes); /auth/me's copy if the bootstrap has none.
+  // Review L13: "as of" is when that copy was fetched from the server (stored with it), not the last data sync.
+  const positionSource = boot?.hierarchy ? boot : me?.hierarchy ? me : null;
   const theme = useTheme();
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const method = t(biometricMethodKey(biometric.kind, Platform.OS));
@@ -34,11 +38,11 @@ export default function Profile() {
           <Row style={{ gap: spacing.md }}>
             <Avatar name={boot?.user.name} size={64} tone="hero" />
             <View style={{ flex: 1, gap: 2 }}>
-              <Text numberOfLines={2} style={{ color: theme.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name}</Text>
-              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: font.lg, fontWeight: '800' }}>{boot?.user.name}</Text>
+              <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
                 {t('profile.employeeCode')}: {boot?.user.employeeCode}
               </Text>
-              <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
+              <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>
                 {t('profile.organization')}: {boot?.tenant.name} ({orgCode})
               </Text>
             </View>
@@ -51,6 +55,7 @@ export default function Profile() {
           <ListRow icon="pending" title={t('profile.confirmQueued')} />
         </Card>
       ) : null}
+      <PositionCard hierarchy={positionSource?.hierarchy} asOf={positionSource?.hierarchyFetchedAt ?? null} />
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />
@@ -152,9 +157,4 @@ export default function Profile() {
       <Button testID="logout" icon="logout" title={t('profile.logout')} variant="danger" onPress={logout} />
     </Screen>
   );
-}
-
-function SectionLabel({ text }: { text: string }) {
-  const theme = useTheme();
-  return <Text accessibilityRole="header" style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' }}>{text}</Text>;
 }

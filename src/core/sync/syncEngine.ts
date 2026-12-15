@@ -57,6 +57,12 @@ export type SyncEngineDeps = {
    * Then the run stops (the app ends the session; unsynced work stays) instead of emptying a dataset.
    */
   isSessionForbidden?: (details: Record<string, unknown> | undefined) => boolean;
+  /**
+   * PHASE5: the server answered `resetRequired` (the user's scope_version changed — e.g. moved in the hierarchy tree,
+   * role or scope changed). The dataset is re-pulled from scratch here; the app also refreshes the bootstrap so the
+   * position and scope it shows follow the server.
+   */
+  onResetRequired?: (dataset: PullDataset) => void;
 };
 
 /** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
@@ -90,8 +96,16 @@ const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 
  *  - Failed / conflicting ops stay visible; nothing is silently discarded.
  *  - Only one sync runs at a time (single flight).
  */
+const noop = () => undefined;
+const pausedReport = (): SyncReport => ({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
+
 export class SyncEngine {
+  /** The run syncNow callers join: executing, or scheduled behind an exclusive section. */
   private running: Promise<SyncReport> | null = null;
+  /** The run actually executing (push / pull in progress). */
+  private activeRun: Promise<SyncReport> | null = null;
+  /** Tail of the exclusive sections (see exclusive()); null when none is pending or running. */
+  private held: Promise<void> | null = null;
   private paused = false;
   private readonly now: () => number;
   private readonly batchSize: number;
@@ -174,12 +188,44 @@ export class SyncEngine {
   /** Push then pull. Safe to call often (on reconnect, on foreground, after enqueue, on timer). */
   syncNow(opts: { force?: boolean; pull?: boolean } = {}): Promise<SyncReport> {
     if (this.running) return this.running;
-    if (this.paused) return Promise.resolve({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
-    this.running = this.run(opts).finally(() => {
+    if (this.paused) return Promise.resolve(pausedReport());
+    const gate = this.held;
+    const start = (): Promise<SyncReport> => {
+      if (this.paused) return Promise.resolve(pausedReport());
+      const run = this.run(opts);
+      this.activeRun = run;
+      return run.finally(() => {
+        if (this.activeRun === run) this.activeRun = null;
+      });
+    };
+    // An exclusive section (bootstrap refresh forgetting datasets, …) is pending: the run starts right after it.
+    this.running = (gate ? gate.then(start) : start()).finally(() => {
       this.running = null;
       this.emit();
     });
     return this.running;
+  }
+
+  /**
+   * Review L13: run `fn` while no push / pull is in flight — e.g. a bootstrap refresh that forgets datasets the user
+   * may not read any more, triggered by a pull's resetRequired in the middle of a run. Waits for the run in flight
+   * (never deadlocks with it: the run does not wait for exclusive sections), holds back new runs until `fn` settles
+   * (they start right after, none is dropped), and runs one section at a time in call order.
+   * `fn` must not await syncNow() itself (that run waits for the section); fire-and-forget is fine.
+   */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.held;
+    const section = (async () => {
+      if (prev) await prev;
+      while (this.activeRun) await this.activeRun.then(noop, noop);
+      return fn();
+    })();
+    const done = section.then(noop, noop);
+    this.held = done;
+    void done.then(() => {
+      if (this.held === done) this.held = null;
+    });
+    return section;
   }
 
   private async run(opts: { force?: boolean; pull?: boolean }): Promise<SyncReport> {
@@ -454,6 +500,7 @@ export class SyncEngine {
           throw e;
         }
         if (res.resetRequired) {
+          this.deps.onResetRequired?.(ds);
           await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
           cursor = null;

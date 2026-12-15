@@ -142,6 +142,37 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(useApp.getState().authNotice).toMatchObject({ code, details });
   });
 
+  /** PHASE5_CONTRACT §11: an administrator deactivated the user → 401 ACCOUNT_INACTIVE on the next call. */
+  it('401 ACCOUNT_INACTIVE mid-session → one sign-out with the "deactivated" notice, no refresh, unsynced work kept', async () => {
+    mockRoutes.set('/auth/me', err(401, 'ACCOUNT_INACTIVE', { status: 'INACTIVE' }));
+    await api.me().catch(() => undefined);
+    await settle();
+    const s = useApp.getState();
+    expect(s.session).toBe('signedOut');
+    expect(s.authNotice).toMatchObject({ code: 'ACCOUNT_INACTIVE', details: { deactivated: true } });
+    expect(mockCalls).not.toContain('/auth/refresh');
+    // Not a wipe: the database stays (unsynced work is kept, encrypted, for the next sign-in).
+    expect(database.destroyDatabase).not.toHaveBeenCalled();
+    expect(database.wipeDatabase).not.toHaveBeenCalled();
+  });
+
+  it('expired token whose refresh answers 401 ACCOUNT_INACTIVE → the "deactivated" notice, not SESSION_EXPIRED', async () => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', err(401, 'ACCOUNT_INACTIVE', { status: 'INACTIVE' }));
+    await api.me().catch(() => undefined);
+    await settle();
+    expect(useApp.getState().session).toBe('signedOut');
+    expect(useApp.getState().authNotice).toMatchObject({ code: 'ACCOUNT_INACTIVE', details: { status: 'INACTIVE', deactivated: true } });
+  });
+
+  it('403 ACCOUNT_INACTIVE status SUSPENDED keeps the plain "not active" notice (not "deactivated")', async () => {
+    mockRoutes.set('/auth/me', err(403, 'ACCOUNT_INACTIVE', { status: 'SUSPENDED' }));
+    await api.me().catch(() => undefined);
+    await settle();
+    expect(useApp.getState().authNotice).toMatchObject({ code: 'ACCOUNT_INACTIVE', details: { status: 'SUSPENDED' } });
+    expect(useApp.getState().authNotice?.details?.deactivated).toBeUndefined();
+  });
+
   /** Same race for CHANNEL_NOT_ALLOWED (role changed to WEB-only): the contract's state screen is "channel not allowed". */
   it('refresh fails with CHANNEL_NOT_ALLOWED → signed out with the channel notice', async () => {
     mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));

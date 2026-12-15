@@ -130,7 +130,8 @@ export default function Home() {
             onPress={() => (next ? router.push(`/(app)/visit/${next.id}`) : router.navigate('/(app)/(tabs)/beat'))}
             style={({ pressed }) => ({ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.md, opacity: pressed ? 0.94 : 1, ...shadow(theme, 'float') })}
           >
-            <Row style={{ justifyContent: 'space-between' }}>
+            {/* Wraps at the large accessibility text sizes instead of pushing "Stop n" out of the card. */}
+            <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: spacing.sm }}>
               <View style={{ backgroundColor: theme.heroButton, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Icon name="visit" size={14} color={theme.onHero} />
                 <Text style={{ color: theme.onHero, fontSize: font.xs, fontWeight: '700' }}>{heroCaption}</Text>

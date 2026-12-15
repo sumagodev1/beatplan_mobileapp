@@ -13,6 +13,8 @@ import type {
   DeviceRegistration,
   DiscoverResponse,
   HeartbeatInput,
+  HierarchyPosition,
+  HierarchySummary,
   HeartbeatResponse,
   LocationDisclosureInput,
   LocationDisclosureResult,
@@ -75,7 +77,22 @@ const bootstrap: Required<Bootstrap> = {
   mustAcceptLocationDisclosure: false,
   locationDisclosure: { currentVersion: null },
   navigation: { tabs: [], drawer: [] },
+  hierarchy: { reporting: null, territory: null },
+  hierarchyFetchedAt: 0,
 };
+/** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
+const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
+const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: {}, breadcrumb: [] };
+const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name: '', levelLabel: {} };
+/**
+ * PHASE5 fields the phone already reads but the backend's openapi.json may not publish yet: tolerated (left out of the
+ * exact key comparison) only while the spec lacks them; once the spec has them the comparison is exact again.
+ */
+const PHASE5_OPTIONAL = ['hierarchy'];
+const pending = (name: string) => PHASE5_OPTIONAL.filter((k) => !(k in (schemas()[name]?.properties ?? {})));
+/** Phone-local fields stored with a server payload (never on the wire, review L13): left out of the comparison. */
+const LOCAL_ONLY = ['hierarchyFetchedAt'];
+const mobileKeys = (name: string, o: object) => sorted(o).filter((k) => !pending(name).includes(k) && !LOCAL_ONLY.includes(k));
 /**
  * Keys a type declares as required (not `?`). Listing them in a `Record<RequiredKeys<T>, true>` makes tsc refuse a
  * missing or extra key, so the runtime comparison with the spec's `required` below is exact: a field the server always
@@ -114,6 +131,8 @@ const me: Required<Me> = {
   dataScope: 'OWN',
   scopesByPermission: {},
   authzVersion: 1,
+  hierarchy: { reporting: null, territory: null },
+  hierarchyFetchedAt: 0,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
@@ -138,7 +157,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 included, nothing tolerated)', () => {
-    expect(sorted(me)).toEqual(keysOf('MeResponse'));
+    expect(mobileKeys('MeResponse', me)).toEqual(keysOf('MeResponse'));
     expect(sorted(hbOut)).toEqual(keysOf('DeviceHeartbeatResponse'));
   });
 
@@ -151,7 +170,8 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     ['LocationDisclosureRequest', disclosureInRequired],
     ['LocationDisclosureResponse', disclosureOutRequired],
   ] as const)('%s: required on the phone exactly where the spec requires it', (name, req) => {
-    expect(sorted(req)).toEqual(requiredOf(name));
+    // `hierarchy` stays optional on the phone even if the server always sends it: a bootstrap cached before Phase 5 lacks it.
+    expect(sorted(req)).toEqual(requiredOf(name).filter((k) => !PHASE5_OPTIONAL.includes(k)));
   });
 
   it('bootstrap tenant: required fields match (subscriptionActive is required now)', () => {
@@ -209,12 +229,38 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
-    expect(sorted(bootstrap)).toEqual(keysOf('BootstrapResponse'));
+    expect(mobileKeys('BootstrapResponse', bootstrap)).toEqual(keysOf('BootstrapResponse'));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
     expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
     expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
+  });
+
+  it('PHASE5 hierarchy summary (bootstrap + /auth/me): exact shape once the spec has it, optional on the phone', () => {
+    for (const name of ['BootstrapResponse', 'MeResponse']) {
+      const h = propsOf(name, 'hierarchy');
+      if (!h) {
+        console.warn(`[contract] ${name}.hierarchy not in docs/openapi.json yet (PHASE5_CONTRACT §7): tolerated`);
+        continue;
+      }
+      const resolve = (x: Schema | undefined): Schema | undefined => {
+        if (!x) return x;
+        if (x.$ref) return schemas()[x.$ref.split('/').pop()!];
+        const alt = (x as { anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] });
+        const inner = [...(alt.anyOf ?? []), ...(alt.oneOf ?? []), ...(alt.allOf ?? [])].find((y) => y.$ref || y.properties);
+        return inner ? resolve(inner) : x;
+      };
+      const summary = resolve(h)!;
+      expect(Object.keys(summary.properties ?? {}).sort()).toEqual(sorted(hierarchy));
+      // The phone treats the summary as optional (older servers / cached bootstraps), whatever the spec says.
+      for (const tree of ['reporting', 'territory'] as const) {
+        const pos = resolve(summary.properties![tree])!;
+        expect([name, tree, Object.keys(pos.properties ?? {}).sort()]).toEqual([name, tree, sorted(position)]);
+        const item = resolve(pos.properties!.breadcrumb!.items)!;
+        expect([name, tree, Object.keys(item.properties ?? {}).sort()]).toEqual([name, tree, sorted(crumb)]);
+      }
+    }
   });
 
   it('DiscoverResponse.branding has the same fields as the bootstrap branding', () => {

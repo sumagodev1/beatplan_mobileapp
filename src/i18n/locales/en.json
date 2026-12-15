@@ -386,7 +386,9 @@
     "customers": "Customers",
     "beat": "Beat",
     "visit": "Visit",
-    "visits": "Visits"
+    "visits": "Visits",
+    "position": "Position",
+    "territory": "Territory"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -402,7 +404,8 @@
     "contactAdmin": "If you think this is a mistake, contact your administrator.",
     "ACCOUNT_INACTIVE": {
       "title": "Account not active",
-      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator."
+      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator.",
+      "bodyDeactivated": "Your account has been deactivated. Contact your administrator."
     },
     "ACCOUNT_LOCKED": {
       "title": "Account locked",
@@ -544,5 +547,14 @@
     "textUpdated": "The text about the use of your location was updated. Please read it again and agree to continue.",
     "close": "Close",
     "acceptedNote": "You have agreed to this. Your organization can ask you again if the text changes."
+  },
+  "hierarchy": {
+    "title": "{{position}}",
+    "reporting": "{{level}} (reporting line)",
+    "territory": "{{territory}} · {{level}}",
+    "path": "Path: {{path}}",
+    "notPlaced": "Not placed yet",
+    "notPlacedHint": "You have not been placed in the reporting line yet. Your own work is not affected.",
+    "asOf": "As of last sync, {{time}}"
   }
 }
