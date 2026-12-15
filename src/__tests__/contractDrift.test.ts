@@ -81,7 +81,7 @@ const bootstrap: Required<Bootstrap> = {
 };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
-const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', levelLabel: '', breadcrumb: [] };
+const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: '', breadcrumb: [] };
 const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name: '', levelLabel: '' };
 /**
  * PHASE5 fields the phone already reads but the backend's openapi.json may not publish yet: tolerated (left out of the

@@ -54,6 +54,8 @@ export type EffectivePolicy = Partial<Record<PolicySection, Record<string, boole
 export type HierarchyPosition = {
   nodeId: string;
   nodeName: string;
+  /** node code (tenant data); optional so cached pre-Phase-5 summaries still parse */
+  nodeCode?: string;
   levelLabel: string | Labels;
   breadcrumb: { id: string; name: string; levelLabel: string | Labels }[];
 };
