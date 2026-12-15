@@ -391,9 +391,11 @@ export const actions = {
       }
     });
     engine.subscribe(() => void refreshCounts());
-    const timer = setInterval(() => {
-      if (get().online && get().session === 'signedIn') void actions.syncNow();
-    }, 60_000);
+    // Every minute in the foreground: sync, and a heartbeat (throttled to 30 s) so a change made by the Org Admin
+    // while the app stays open — person moved in the hierarchy, role / permission / scope changed (authzVersion),
+    // tenant settings — reaches the phone within about a minute. A pull only says resetRequired when the user's data
+    // scope binding changed, which an OWN-scope person moved to another node never sees (PHASE5 mobile test).
+    const timer = setInterval(() => void actions.foregroundTick(), 60_000);
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Session restore (works offline: data and bootstrap are local).
@@ -458,6 +460,12 @@ export const actions = {
   dispose() {
     while (disposers.length) disposers.pop()?.();
     started = false;
+  },
+
+  /** The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync. */
+  async foregroundTick() {
+    if (!get().online || get().session !== 'signedIn') return;
+    await Promise.all([actions.heartbeat(), actions.syncNow()]);
   },
 
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
