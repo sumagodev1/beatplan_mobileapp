@@ -232,6 +232,30 @@ describe('approval detail', () => {
     expect(order.slice(0, 2)).toEqual(['approval-record-item_name', 'approval-record-tags']);
   });
 
+  it('record dataSource (§11.8.4): SNAPSHOT → "as submitted" note with the values; HIDDEN → a note, no values (en / hi / mr)', async () => {
+    const snap = { ...detail, record: { ...detail.record!, dataSource: 'SNAPSHOT' as const } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: snap, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: snap });
+    const view = render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-record-snapshot')).toHaveTextContent(tr('approvals.recordSnapshot'));
+    expect(screen.getByTestId('approval-record')).toHaveTextContent(/Laptop/);
+    view.unmount();
+
+    const hidden = { ...detail, record: { ...detail.record!, dataSource: 'HIDDEN' as const, data: {} }, form: { key: 'asset', version: 1, schema: null } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: hidden, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: hidden });
+    for (const lng of LANGS) {
+      await setLang(lng);
+      const v = render(<ApprovalDetailScreen />);
+      expect(await screen.findByTestId('approval-record-hidden')).toHaveTextContent(tr('approvals.recordHidden'));
+      expect(screen.queryByTestId('approval-record-snapshot')).toBeNull();
+      expect(screen.queryByTestId('approval-record-summary')).toBeNull();
+      v.unmount();
+    }
+    // LIVE (the default): no note.
+    expect(detail.record!.dataSource).toBe('LIVE');
+  });
+
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);
     expect(await screen.findByTestId('approval-summary')).toHaveTextContent(/Rahul Patil/);
@@ -263,6 +287,21 @@ describe('approval detail', () => {
     await act(async () => fireEvent.press(screen.getByTestId('approval-confirm')));
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ id: 'apr-1', version: 3 }), 'REJECT', 'Budget closed');
     expect(await screen.findByTestId('approval-done')).toHaveTextContent(contains(tr('approvals.done.REJECT', { status: tr('approvals.status.REJECTED') })));
+  });
+
+  it('server VALIDATION_FAILED [{ path: comment, code, params? }] (§11.8.5) → the reason field shows the translated code', async () => {
+    const decide = jest.spyOn(actions, 'decideApproval').mockRejectedValueOnce(
+      new ApiError('VALIDATION_FAILED', 'server english', false, [{ path: 'comment', code: 'MAX', params: { kind: 'length', limit: 500 } }], 400),
+    ).mockRejectedValueOnce(new ApiError('VALIDATION_FAILED', 'server english', false, [{ path: 'comment', code: 'TYPE', params: { expected: 'string' } }], 400));
+    render(<ApprovalDetailScreen />);
+    fireEvent.press(await screen.findByTestId('approval-reject'));
+    fireEvent.changeText(screen.getByTestId('approval-reason'), 'Budget closed');
+    await act(async () => fireEvent.press(screen.getByTestId('approval-confirm')));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(tr('approvals.reasonTooLong', { max: 500 }))).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('approval-confirm')));
+    expect(screen.getByText(tr('forms.error.TYPE', { expected: tr('forms.type.string') }))).toBeTruthy();
+    expect(screen.queryByText('server english')).toBeNull();
   });
 
   it.each(LANGS)('offline (%s): actions disabled with a clear message, nothing sent, request readable', async (lng) => {

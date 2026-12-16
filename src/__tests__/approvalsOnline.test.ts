@@ -8,7 +8,9 @@ import {
 } from '../core/approvals';
 import { createMockApprovals, mockDecideElsewhere } from '../core/api/mockApprovals';
 import { ApiError } from '../core/api/types';
-import { describeError } from '../core/api/errorText';
+import { describeError, validationIssues } from '../core/api/errorText';
+import i18n from '../i18n';
+import { approverReasonText } from '../ui/approvals';
 import { SyncEngine } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { OutboxOperation } from '../core/sync/types';
@@ -52,6 +54,13 @@ describe('wire parsing (§11.6 shapes)', () => {
     expect(canTake({ ...d, status: 'APPROVED' }, d, 'APPROVE')).toBe(false);
     expect(d.record).toBeNull();
     expect(d.can.delegate).toBe(false);
+  });
+  it('detail record.dataSource: missing (older server) → LIVE; known values kept; unknown newer value → HIDDEN', () => {
+    const rec = { id: 'rec1', entityKey: 'asset', title: 'Laptop', data: { a: 1 }, stateKey: null, version: 1, formKey: 'asset', formVersion: 1 };
+    expect(parseApprovalDetail({ ...item, record: rec }).record!.dataSource).toBe('LIVE');
+    expect(parseApprovalDetail({ ...item, record: { ...rec, dataSource: 'SNAPSHOT' } }).record!.dataSource).toBe('SNAPSHOT');
+    expect(parseApprovalDetail({ ...item, record: { ...rec, dataSource: 'HIDDEN', data: {} } }).record).toMatchObject({ dataSource: 'HIDDEN', data: {} });
+    expect(parseApprovalDetail({ ...item, record: { ...rec, dataSource: 'REDACTED_V2' } }).record!.dataSource).toBe('HIDDEN');
   });
   it('action body: { action, operationId, version, comment? } — comment left out when empty (server: no null)', () => {
     expect(actionBody('APPROVE', 'op', 3, '  ')).toEqual({ action: 'APPROVE', operationId: 'op', version: 3 });
@@ -106,6 +115,33 @@ describe('error mapping: error.code CONFLICT / FORBIDDEN + details.reason', () =
   });
 });
 
+describe('§11.8 review fixes: escalation to FALLBACK, one VALIDATION_FAILED shape', () => {
+  it('ESCALATED params.to FALLBACK (was ORG_ADMIN) reads as the fallback approvers in en / hi / mr; FALLBACK_ORG_ADMIN too', async () => {
+    for (const [lng, dict] of [['en', en], ['hi', hi], ['mr', mr]] as const) {
+      await i18n.changeLanguage(lng);
+      const t = i18n.t.bind(i18n);
+      const fallback = (dict.approvals.escalateTo as Record<string, string>).FALLBACK;
+      expect(fallback).toBeTruthy();
+      expect(approverReasonText(t, { code: 'ESCALATED', params: { to: 'FALLBACK' } })).toBe(t('approvals.approverReason.ESCALATED', { to: fallback }));
+      expect(approverReasonText(t, { code: 'ESCALATED', params: { to: 'FALLBACK' } })).not.toContain('FALLBACK');
+      expect(approverReasonText(t, { code: 'FALLBACK_ORG_ADMIN', params: {} })).toBe(dict.approvals.approverReason.FALLBACK_ORG_ADMIN);
+    }
+    await i18n.changeLanguage('en');
+  });
+
+  it('validationIssues: details are [{ path, code, params? }]; malformed entries and other shapes give nothing', () => {
+    const v = (details: unknown) => new ApiError('VALIDATION_FAILED', 'x', false, details, 400);
+    expect(validationIssues(v([{ path: 'comment', code: 'REQUIRED' }, { path: 'amount', code: 'READ_ONLY', params: { reason: 'APPROVED' } }]))).toEqual([
+      { path: 'comment', code: 'REQUIRED' },
+      { path: 'amount', code: 'READ_ONLY', params: { reason: 'APPROVED' } },
+    ]);
+    expect(validationIssues(v([{ path: 'x', message: 'old shape' }, null, 'str', { path: 'f.city', code: 'TYPE', params: [1] }]))).toEqual([{ path: 'f.city', code: 'TYPE' }]);
+    expect(validationIssues(v({ fields: { email: 'invalid' } }))).toEqual([]);
+    expect(validationIssues(err('CONFLICT', [{ path: 'a', code: 'B' }]))).toEqual([]);
+    expect(validationIssues(new Error('x'))).toEqual([]);
+  });
+});
+
 describe('mock approvals server mirrors §11.6', () => {
   it('module off → 403 MODULE_NOT_ENABLED; inbox without approval.inbox.view → 403 FORBIDDEN { permission }', async () => {
     await expect(server(undefined, []).s.inbox({ box: 'mine' })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED', status: 403 });
@@ -139,6 +175,35 @@ describe('mock approvals server mirrors §11.6', () => {
     await expect(t.s.request('apr-1002')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
     t.as({ id: 'u-1', permissions: [] });
     expect((await t.s.request('apr-1002')).can).toMatchObject({ approve: false, cancel: true });
+  });
+
+  it('detail dataSource (§11.8.4): LIVE for the current approver / requester; SNAPSHOT once decided; HIDDEN for a non-participant rule manager; REMOVED rows are not participants', async () => {
+    const t = server();
+    expect((await t.s.request('apr-1002')).record).toMatchObject({ dataSource: 'LIVE', data: expect.objectContaining({ assetTag: 'FR-0107' }) });
+    t.as({ id: 'u-1', permissions: [] });
+    expect((await t.s.request('apr-1002')).record!.dataSource).toBe('LIVE');
+    t.as({ id: 'u-2', permissions: ACT });
+    await t.s.act('apr-1002', { action: 'APPROVE', operationId: 'ds', version: 1 });
+    const decided = await t.s.request('apr-1002');
+    expect(decided.record).toMatchObject({ dataSource: 'SNAPSHOT', data: expect.objectContaining({ assetTag: 'FR-0107' }) });
+    expect(decided.form?.schema).toBeTruthy();
+    // Requester after the decision: SNAPSHOT too.
+    t.as({ id: 'u-1', permissions: [] });
+    expect((await t.s.request('apr-1002')).record!.dataSource).toBe('SNAPSHOT');
+    // u-3 takes no part in apr-1002: 404 without approval.rule.manage, HIDDEN (no data, no schema, no decisions) with it.
+    t.as({ id: 'u-3', permissions: ACT });
+    await expect(t.s.request('apr-1002')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    t.as({ id: 'u-3', permissions: [...ACT, 'approval.rule.manage'] });
+    const hidden = await t.s.request('apr-1002');
+    expect(hidden.record).toMatchObject({ dataSource: 'HIDDEN', data: {} });
+    expect(hidden.form?.schema ?? null).toBeNull();
+    expect(hidden.can).toMatchObject({ approve: false, comment: false });
+    // A REMOVED approver row (re-routed away) does not make u-4 a participant.
+    const state = JSON.parse(t.kv.m.get('mock-approvals-state-v2')!) as { requests: Record<string, { steps: { approvers: { userId: string; status: string }[] }[] }> };
+    for (const a of state.requests['apr-1003']!.steps[0]!.approvers) if (a.userId === 'u-4') a.status = 'REMOVED';
+    t.kv.m.set('mock-approvals-state-v2', JSON.stringify(state));
+    t.as({ id: 'u-4', permissions: ACT });
+    await expect(t.s.request('apr-1003')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 
   it('ANY step: approve moves to the next step (version + 1); replay = 201 replayed with the CURRENT status', async () => {

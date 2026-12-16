@@ -10,11 +10,13 @@ import {
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
+import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
 import { formatDateTime } from '../../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
 import { recordSummary } from '../../../ui/forms/recordSummary';
+import { errorText as formErrorText } from '../../../ui/forms/formText';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
@@ -166,7 +168,17 @@ function ApprovalDetailScreen() {
         setOutcome({ kind: 'stale', status: conflictStatus(e) });
         setChoice(null);
       } else if (e instanceof ApiError && e.code === 'VALIDATION_FAILED') {
-        setReasonErr(errorText(e));
+        // §11.8.5: details are [{ path, code, params? }] — the reason field's own problem, translated from its code.
+        const issue = validationIssues(e).find((i) => i.path === 'comment');
+        setReasonErr(
+          issue?.code === 'REQUIRED'
+            ? t('approvals.reasonRequired')
+            : issue?.code === 'MAX'
+              ? t('approvals.reasonTooLong', { max: typeof issue.params?.limit === 'number' ? issue.params.limit : REASON_MAX })
+              : issue
+                ? formErrorText(t, issue)
+                : errorText(e),
+        );
       } else {
         setOutcome({ kind: 'refused', error: e });
         setChoice(null);
@@ -263,12 +275,19 @@ function ApprovalDetailScreen() {
 
       <SectionLabel text={t('approvals.record')} />
       <Card testID="approval-record">
-        {d?.record ? (
-          form ? (
+        {d?.record?.dataSource === 'HIDDEN' ? (
+          <Body muted testID="approval-record-hidden">{t('approvals.recordHidden')}</Body>
+        ) : d?.record ? (
+          <>
+            {d.record.dataSource === 'SNAPSHOT' ? (
+              <Body muted testID="approval-record-snapshot">{t('approvals.recordSnapshot')}</Body>
+            ) : null}
+            {form ? (
             <FormRenderer schema={form.schema} values={d.record.data} masters={form.masters} readOnly today={todayStr()} testIDPrefix="record" />
           ) : (
             <RecordSummary data={d.record.data} rawSchema={rawSchema} />
-          )
+            )}
+          </>
         ) : (
           <Body muted>{online ? t('common.loading') : t('approvals.recordOffline')}</Body>
         )}

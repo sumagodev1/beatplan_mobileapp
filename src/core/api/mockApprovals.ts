@@ -5,9 +5,12 @@
  *  - GET inbox `box=mine` (default) = PENDING requests whose CURRENT step waits for me as approver or delegate,
  *    `box=delegated` = the subset where I am a delegate; both need `approval.inbox.view` (403 FORBIDDEN { permission });
  *    `status` filter, newest first, keyset `limit` / `cursor` → { items, nextCursor };
- *  - GET request: requester, anyone who was ever an approver (or delegate) of it; others → 404 NOT_FOUND;
+ *  - GET request (§11.8.4): participants = the requester and approvers (or delegates) whose row is not REMOVED; rule
+ *    managers (`approval.rule.manage`) who are not participants see it without record data; others → 404 NOT_FOUND.
+ *    `record.dataSource`: LIVE (pending, requester or current pending approver), SNAPSHOT (other participants: the
+ *    record as submitted), HIDDEN (non-participant rule managers: `data` {}, no form schema);
  *  - POST actions, checked in the contract's order: same operationId by the same user on the same request → replayed
- *    with the CURRENT status, used elsewhere → 409 CONFLICT { reason: OPERATION_ID_REUSED }; 1 not visible → 404;
+ *    with the CURRENT status, used elsewhere → 409 CONFLICT { reason: OPERATION_ID_REUSED }; 1 not visible (as GET) → 404;
  *    2 not PENDING → 409 CONFLICT { reason: ALREADY_DECIDED, status, currentVersion }; 3 stale version → 409 CONFLICT
  *    { reason: REQUEST_CHANGED, currentVersion }; 4 comment missing for REJECT / RETURN → 400 VALIDATION_FAILED
  *    [{ path: comment, code: REQUIRED }]; 6 requester → 403 FORBIDDEN { reason: SELF_APPROVAL_FORBIDDEN }, without
@@ -36,6 +39,8 @@ type MockRequest = {
   action: string; fromState: string | null; toState: string | null; requesterId: string; ruleKey: string; ruleVersion: number; comment: string | null;
   createdAt: string; updatedAt: string; decidedAt: string | null;
   record: { data: Record<string, unknown>; stateKey: string | null; version: number };
+  /** The record as submitted (`approval_requests.record_snapshot`); older stored mock state has none → `record`. */
+  snapshot?: { data: Record<string, unknown>; title: string };
   steps: Step[]; history: History[];
 };
 type State = {
@@ -87,6 +92,7 @@ function seed(now: number): State {
     id, version: 1, status: 'PENDING', title, entityKey: 'asset', recordId: `rec-${id}`, action: 'submit', fromState: 'DRAFT', toState: 'APPROVED',
     requesterId, ruleKey: 'asset_purchase', ruleVersion: 1, comment: null, createdAt: iso(minsAgo), updatedAt: iso(minsAgo), decidedAt: null,
     record: { data: { assetTag: title.split(' ').pop(), category: 'LAPTOP', amount, qty: 1, customerCategory: 'A', notes: 'Needed for the new territory.' }, stateKey: 'PENDING_APPROVAL', version: 2 },
+    snapshot: { data: { assetTag: title.split(' ').pop(), category: 'LAPTOP', amount, qty: 1, customerCategory: 'A', notes: 'Needed for the new territory.' }, title },
     steps,
     history: [{ id: `${id}-h1`, action: 'SUBMIT', stepIndex: null, actorId: requesterId, onBehalfOfId: null, comment: null, createdAt: iso(minsAgo) }],
   });
@@ -122,7 +128,10 @@ function boxes(r: MockRequest, userId: string): Set<InboxBox> {
   if (rows.some((a) => a.via === 'DELEGATED')) out.add('delegated');
   return out;
 }
-const visible = (r: MockRequest, userId: string) => r.requesterId === userId || r.steps.some((s) => s.approvers.some((a) => a.userId === userId));
+/** Requester or an approver / delegate whose row was not REMOVED (re-routed away, revoked delegation). */
+const participant = (r: MockRequest, userId: string) => r.requesterId === userId || r.steps.some((s) => s.approvers.some((a) => a.userId === userId && a.status !== 'REMOVED'));
+const RULE_MANAGE = 'approval.rule.manage';
+const visible = (r: MockRequest, userId: string, permissions: readonly string[]) => participant(r, userId) || permissions.includes(RULE_MANAGE);
 
 function summary(r: MockRequest, userId: string): ApprovalSummary {
   const st = current(r) ?? r.steps.find((s) => s.status !== 'WAITING' && s.status !== 'APPROVED') ?? r.steps[r.steps.length - 1]!;
@@ -140,11 +149,21 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
 function detail(r: MockRequest, userId: string, permissions: string[]): ApprovalDetail {
   const mayDecide = r.status === 'PENDING' && r.requesterId !== userId && permissions.includes('approval.request.act') && myPending(r, userId).length > 0;
   const form = DEMO_FORMS[r.entityKey];
+  const dataSource: 'LIVE' | 'SNAPSHOT' | 'HIDDEN' = !participant(r, userId)
+    ? 'HIDDEN'
+    : r.status === 'PENDING' && (r.requesterId === userId || myPending(r, userId).length > 0)
+      ? 'LIVE'
+      : 'SNAPSHOT';
+  const snap = r.snapshot ?? { data: r.record.data, title: r.title };
+  const data = dataSource === 'LIVE' ? r.record.data : dataSource === 'SNAPSHOT' ? snap.data : {};
   return {
     ...summary(r, userId),
     ruleVersion: r.ruleVersion, comment: r.comment, decidedAt: r.decidedAt,
-    record: { id: r.recordId, entityKey: r.entityKey, title: r.title, data: { ...r.record.data }, stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1 },
-    form: form ? { key: form.key, version: form.version, schema: JSON.parse(JSON.stringify(form.schema)) } : null,
+    record: {
+      id: r.recordId, entityKey: r.entityKey, title: dataSource === 'LIVE' ? r.title : snap.title, dataSource, data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
+      stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1,
+    },
+    form: form ? { key: form.key, version: form.version, schema: dataSource === 'HIDDEN' ? null : JSON.parse(JSON.stringify(form.schema)) } : null,
     workflow: { key: `${r.entityKey}_workflow`, version: 1 },
     steps: r.steps.map((st) => ({
       index: st.index, mode: st.mode, status: st.status, startedAt: st.startedAt, dueAt: st.dueAt, escalationLevel: 0,
@@ -158,7 +177,7 @@ function detail(r: MockRequest, userId: string, permissions: string[]): Approval
     history: [...r.history].reverse().map((h) => ({
       id: h.id, action: h.action, stepIndex: h.stepIndex, actor: person(h.actorId), onBehalfOf: person(h.onBehalfOfId), comment: h.comment, details: {}, createdAt: h.createdAt,
     })),
-    can: { approve: mayDecide, reject: mayDecide, return: mayDecide, delegate: mayDecide, comment: visible(r, userId) && r.status === 'PENDING', cancel: r.requesterId === userId && r.status === 'PENDING' },
+    can: { approve: mayDecide, reject: mayDecide, return: mayDecide, delegate: mayDecide, comment: participant(r, userId) && r.status === 'PENDING', cancel: r.requesterId === userId && r.status === 'PENDING' },
   };
 }
 
@@ -204,7 +223,7 @@ export function createMockApprovals(deps: {
       const u = await moduleOn();
       const s = await load();
       const r = s.requests[id];
-      if (!r || !visible(r, u.id)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
+      if (!r || !visible(r, u.id, u.permissions)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
       return detail(r, u.id, u.permissions);
     },
     async act(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult> {
@@ -216,7 +235,7 @@ export function createMockApprovals(deps: {
         throw conflict('OPERATION_ID_REUSED', {});
       }
       const r = s.requests[id];
-      if (!r || !visible(r, u.id)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
+      if (!r || !visible(r, u.id, u.permissions)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
       if (r.status !== 'PENDING') throw conflict('ALREADY_DECIDED', { status: r.status, currentVersion: r.version });
       if (body.version !== r.version) throw conflict('REQUEST_CHANGED', { currentVersion: r.version });
       if (!['APPROVE', 'REJECT', 'RETURN'].includes(body.action)) {

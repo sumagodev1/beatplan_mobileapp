@@ -5,6 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
+import type { ValidationIssue } from '../../core/api/errorText';
 import type { FormError, FormLabels } from '../../core/forms/types';
 
 export function pickLabel(labels: FormLabels | null | undefined, lang: string): string {
@@ -21,8 +22,11 @@ export function localize(labels: FormLabels | null | undefined, lang: string): s
   return text.replace(/\{\{\s*([a-zA-Z_]+)\s*\}\}/g, (m, k: string) => vars[k] ?? m);
 }
 
-/** Engine error → user text (en / hi / mr). Unknown codes fall back to a generic "check this value". */
-export function errorText(t: TFunction, e: FormError): string {
+/**
+ * Engine error (or a server VALIDATION_FAILED issue, same `{ path, code, params? }` shape) → user text (en / hi / mr).
+ * Unknown codes fall back to a generic "check this value".
+ */
+export function errorText(t: TFunction, e: FormError | ValidationIssue): string {
   const p = e.params ?? {};
   // A tenant cross-field rule may carry its own message as labels { en, hi, mr }.
   if (e.code === 'RULE' && p.message && typeof p.message === 'object') {
@@ -31,8 +35,11 @@ export function errorText(t: TFunction, e: FormError): string {
   }
   // MIN / MAX carry { kind: value | length | count | rows | files | date | time | datetime, limit }.
   const kind = typeof p.kind === 'string' ? p.kind : null;
+  // READ_ONLY carries { reason } when the server locked the field (APPROVED = approved values stay approved, §11.8.2).
+  const reason = typeof p.reason === 'string' ? p.reason : null;
   const base = `forms.error.${e.code}`;
-  const key = kind && (e.code === 'MIN' || e.code === 'MAX') ? `${base}_${kind}` : base;
+  const key =
+    kind && (e.code === 'MIN' || e.code === 'MAX') ? `${base}_${kind}` : reason && e.code === 'READ_ONLY' ? `${base}_${reason}` : base;
   const values: Record<string, unknown> = { ...p };
   if (e.code === 'TYPE') values.expected = t(`forms.type.${String(p.expected ?? 'value')}`, { defaultValue: t('forms.type.value') });
   let text = t(key, values as Record<string, string>);

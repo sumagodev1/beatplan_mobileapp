@@ -47,7 +47,7 @@ import { nextStateFor } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
-  actionBody, decisionFailure, INBOX_BOXES, isLegacyApprovalOp, legacyNoteOf, reasonError, summaryOf,
+  actionBody, decisionFailure, INBOX_BOXES, isLegacyApprovalOp, legacyNoteOf, REASON_MAX, reasonError, summaryOf,
   type ApprovalAction, type ApprovalActionResult, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
@@ -1132,7 +1132,7 @@ export const actions = {
   async decideApproval(request: Pick<ApprovalSummary, 'id' | 'version'>, action: ApprovalAction, comment: string): Promise<ApprovalActionResult> {
     if (!canActOnApprovals(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow this action', false, { permission: 'approval.request.act' });
     const problem = reasonError(action, comment);
-    if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, [{ path: 'comment', code: problem === 'REQUIRED' ? 'REQUIRED' : 'MAX' }]);
+    if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, [problem === 'REQUIRED' ? { path: 'comment', code: 'REQUIRED' } : { path: 'comment', code: 'MAX', params: { kind: 'length', limit: REASON_MAX } }]);
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Approvals need a connection', true);
     const key = `${request.id}|${request.version}|${action}|${comment.trim()}`;
     const operationId = decisionAttempts.get(key) ?? uuid();
@@ -1480,10 +1480,9 @@ export function disclosureTextVersion(boot: Pick<Bootstrap, 'locationDisclosure'
 /** 400 VALIDATION_FAILED on `textVersion`: the platform's current disclosure version is another one. */
 function isDisclosureVersionRefused(e: unknown): boolean {
   if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED') return false;
+  // details are always [{ path, … }] (PHASE6_CONTRACT §11.8.5).
   const d = e.details as unknown;
-  if (Array.isArray(d)) return d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
-  const fields = (d as { fields?: Record<string, unknown> } | undefined)?.fields;
-  return !!fields && 'textVersion' in fields;
+  return Array.isArray(d) && d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; idempotencyKey: string };
 

@@ -640,7 +640,13 @@
       "MIN_time": "Must be at or after {{limit}}.",
       "MAX_time": "Must be at or before {{limit}}.",
       "MIN_datetime": "Must be on or after {{limit}}.",
-      "MAX_datetime": "Must be on or before {{limit}}."
+      "MAX_datetime": "Must be on or before {{limit}}.",
+      "READ_ONLY": "This value cannot be changed.",
+      "READ_ONLY_APPROVED": "This value was approved and cannot be changed now.",
+      "TOO_COMPLEX": "This form is too complex to check on this phone. Ask your administrator.",
+      "UNSAFE_PATTERN": "This field has a format rule the app cannot use. Ask your administrator.",
+      "INVALID_PATTERN": "This field has a format rule that is not valid. Ask your administrator.",
+      "INVALID_KEY": "This form has a field name that is not allowed. Ask your administrator."
     },
     "picker": {
       "chooseDate": "Choose a date",
@@ -754,7 +760,7 @@
       "LEVELS_UP": "Reporting line, {{levels}} level(s) up — {{node}}",
       "ROLE_AT_ANCESTOR": "{{role}} at {{node}}",
       "USERS": "Named in the approval rule",
-      "FALLBACK_ORG_ADMIN": "Organisation admin (nobody else could approve)",
+      "FALLBACK_ORG_ADMIN": "Fallback approver (nobody else could approve)",
       "DELEGATED": "Delegate",
       "ESCALATED": "Escalated to {{to}}",
       "REROUTED": "Re-routed ({{cause}}) — {{previous}}",
@@ -767,11 +773,14 @@
     },
     "escalateTo": {
       "NEXT_LEVEL": "the next level",
-      "ORG_ADMIN": "organisation admins"
+      "ORG_ADMIN": "organisation admins",
+      "FALLBACK": "the fallback approvers"
     },
     "boxLabel": "Show requests",
     "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
     "moreOnWeb": "Details on the web",
-    "actionsLabel": "Your decision"
+    "actionsLabel": "Your decision",
+    "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
+    "recordHidden": "You can follow this request, but the record details are not shown to you."
   }
 }

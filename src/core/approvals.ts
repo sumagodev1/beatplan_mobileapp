@@ -132,6 +132,9 @@ const canSchema = z
   .catch({ approve: false, reject: false, return: false, delegate: false, comment: false, cancel: false });
 export type ApprovalCan = z.infer<typeof canSchema>;
 
+export const RECORD_DATA_SOURCES = ['LIVE', 'SNAPSHOT', 'HIDDEN'] as const;
+export type RecordDataSource = (typeof RECORD_DATA_SOURCES)[number];
+
 /** `ApprovalRequestDetail` = inbox item + record, form, workflow, steps, history, can. */
 export const approvalDetailSchema = approvalSummarySchema.extend({
   ruleVersion: int,
@@ -143,6 +146,12 @@ export const approvalDetailSchema = approvalSummarySchema.extend({
       id: str,
       entityKey: str,
       title: str,
+      /**
+       * PHASE6_CONTRACT §11.8.4: LIVE = the record as it is now (pending request, requester or current approver);
+       * SNAPSHOT = the record as submitted; HIDDEN = no record data for this viewer (rule managers who do not take part).
+       * Missing (older server) = LIVE; an unknown newer value is treated as HIDDEN (no claim about the data).
+       */
+      dataSource: z.enum(RECORD_DATA_SOURCES).default('LIVE').catch('HIDDEN'),
       data: z.record(z.string(), z.unknown()).catch({}),
       stateKey: nullableStr,
       version: int,

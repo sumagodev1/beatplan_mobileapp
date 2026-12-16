@@ -52,3 +52,34 @@ describe.each(cases)('%s', (_name, fx) => {
     for (const e of ev.errors) if (e.path in ev.visible) expect(ev.visible[e.path]).toBe(true);
   });
 });
+
+/**
+ * §11.8.1: the server injects RE2 (`ctx.regex`); the phone keeps the default RegExp (Hermes). The vendored engine must
+ * stay runnable on the phone: no imports at all (no Node-only module such as re2), and the adapter passes no `regex`.
+ */
+describe('engine 1.1.0 on the phone (no RE2)', () => {
+  const src = readFileSync(path.join(__dirname, '../generated/form-engine/index.ts'), 'utf8');
+  it('the vendored engine imports nothing and needs no Node built-ins', () => {
+    expect(src).not.toMatch(/^\s*import\s[^;]*\sfrom\s/m);
+    expect(src).not.toMatch(/\brequire\(/);
+    expect(src).not.toMatch(/\b(?:process|Buffer|__dirname)\b\./);
+  });
+  it('patterns: an unsafe stored pattern is skipped (no hang, no PATTERN); safe ones run with RegExp; values over 1000 chars → MAX', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const shared = require('../generated/form-engine') as typeof import('../generated/form-engine');
+    const schema = shared.migrate({
+      schemaVersion: 1,
+      fields: [
+        { key: 'evil', type: 'text', regex: '(a+)+b' },
+        { key: 'code', type: 'text', regex: '[A-Z]{3}-\\d{2}' },
+      ],
+    });
+    const started = Date.now();
+    const errs = evaluate(schema, { evil: `${'a'.repeat(40)}!`, code: 'abc' }).errors.map((e) => `${e.path}:${e.code}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(errs).toEqual(['code:PATTERN']);
+    expect(evaluate(schema, { code: 'ABC-12' }).errors).toEqual([]);
+    const long = evaluate(schema, { code: 'A'.repeat(1001) }).errors.find((e) => e.path === 'code');
+    expect(long).toMatchObject({ code: 'MAX', params: { kind: 'length', limit: shared.REGEX_MAX_INPUT } });
+  });
+});

@@ -48,3 +48,22 @@ export function policyFailures(e: unknown): PasswordRule[] {
   const rules = (e.details as { rules?: unknown } | undefined)?.rules;
   return Array.isArray(rules) ? rules.filter(isPasswordRule) : [];
 }
+
+/** One field-level problem of a 400 VALIDATION_FAILED (PHASE6_CONTRACT §11.8.5: details are always this list). */
+export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
+
+/**
+ * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. Entries without a string path / code are skipped; any other
+ * error (or a details shape that is not a list) gives []. Clients translate `code`, never the server's English text.
+ */
+export function validationIssues(e: unknown): ValidationIssue[] {
+  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED' || !Array.isArray(e.details)) return [];
+  const out: ValidationIssue[] = [];
+  for (const raw of e.details as unknown[]) {
+    const i = raw as { path?: unknown; code?: unknown; params?: unknown } | null;
+    if (!i || typeof i.path !== 'string' || typeof i.code !== 'string' || !i.code) continue;
+    const params = i.params && typeof i.params === 'object' && !Array.isArray(i.params) ? (i.params as Record<string, unknown>) : undefined;
+    out.push(params ? { path: i.path, code: i.code, params } : { path: i.path, code: i.code });
+  }
+  return out;
+}

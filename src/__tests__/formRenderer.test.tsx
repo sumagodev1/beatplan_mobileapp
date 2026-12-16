@@ -371,6 +371,49 @@ describe('form text helpers', () => {
     expect(errorText(t, { path: 'a', code: 'MIN', params: { kind: 'date', limit: '2026-01-01' } })).toBe('Must be on or after 2026-01-01.');
     expect(errorText(t, { path: 'a', code: 'MIN', params: { kind: 'brand-new', limit: 1 } })).toBe('Too small.');
   });
+  it('errorText: engine 1.1.0 codes READ_ONLY (+ reason APPROVED), TOO_COMPLEX, UNSAFE_PATTERN, INVALID_PATTERN, INVALID_KEY in en / hi / mr', async () => {
+    const t = i18n.t.bind(i18n);
+    const codes = ['READ_ONLY', 'TOO_COMPLEX', 'UNSAFE_PATTERN', 'INVALID_PATTERN', 'INVALID_KEY'];
+    for (const lng of ['en', 'hi', 'mr']) {
+      await act(async () => {
+        await i18n.changeLanguage(lng);
+      });
+      const unknown = t('forms.error.UNKNOWN');
+      const seen = new Set<string>();
+      for (const code of codes) {
+        const text = errorText(t, { path: '', code });
+        expect([lng, code, text]).toEqual([lng, code, t(`forms.error.${code}`)]);
+        expect(text).not.toBe(unknown);
+        seen.add(text);
+      }
+      expect(seen.size).toBe(codes.length);
+      const approved = errorText(t, { path: 'amount', code: 'READ_ONLY', params: { reason: 'APPROVED' } });
+      expect(approved).toBe(t('forms.error.READ_ONLY_APPROVED'));
+      expect(approved).not.toBe(t('forms.error.READ_ONLY'));
+      // A lock reason the app does not know yet → the plain read-only text.
+      expect(errorText(t, { path: 'amount', code: 'READ_ONLY', params: { reason: 'NEW_REASON' } })).toBe(t('forms.error.READ_ONLY'));
+    }
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    expect(errorText(t, { path: 'amount', code: 'READ_ONLY', params: { reason: 'APPROVED' } })).toBe('This value was approved and cannot be changed now.');
+  });
+  it('readOnly / readOnlyIf fields are rendered read-only (the server answers READ_ONLY if they are changed)', () => {
+    const ro: FormSchema = {
+      schemaVersion: 1,
+      fields: [
+        { key: 'locked', type: 'text', labels: { en: 'Locked' }, readOnly: true },
+        { key: 'qty', type: 'number', labels: { en: 'Qty' } },
+        { key: 'price', type: 'number', labels: { en: 'Price' }, readOnlyIf: { '>': [{ var: 'qty' }, 5] } },
+      ],
+    };
+    const view = render(<FormRenderer schema={ro} values={{ locked: 'A', qty: 9, price: 10 }} onChange={() => undefined} />);
+    expect(screen.getByTestId('form-locked')).toHaveProp('accessibilityLabel', 'Locked: A');
+    expect(screen.getByTestId('form-price')).toHaveProp('accessibilityLabel', 'Price: 10');
+    view.rerender(<FormRenderer schema={ro} values={{ locked: 'A', qty: 1, price: 10 }} onChange={() => undefined} />);
+    expect(screen.getByTestId('form-locked')).toHaveProp('accessibilityLabel', 'Locked: A');
+    expect(screen.getByTestId('form-price').props.accessibilityLabel).not.toBe('Price: 10');
+  });
   it('formatNumber in Indian grouping', () => {
     expect(formatNumber(1234567.5, 'en', { type: 'currency' }, 'INR')).toBe('INR 12,34,567.50');
   });

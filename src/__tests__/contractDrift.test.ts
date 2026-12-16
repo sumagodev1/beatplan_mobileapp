@@ -28,6 +28,7 @@ import type {
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
+import { RECORD_DATA_SOURCES } from '../core/approvals';
 import { masterRecord } from '../core/db/repositories';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
 import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
@@ -394,6 +395,8 @@ if (!seedAvailable) console.warn(`[contract] SKIPPED: ${AUTHZ_JSON} not found (b
       const row = server.find((r) => r.key === item.key)!;
       sameSet(item.permissionKeys, row.gateKey ? gates[row.gateKey]! : row.permissionKeys);
     }
+    // §11.8.2: the mobile drawer has no dynamic records-<key> items until the Phase 10 records screen.
+    expect(mine.filter((i) => i.key.startsWith('records-'))).toEqual([]);
     expect(MAX_TABS).toBe((json().surfaces as { key: string; maxItems: number | null }[]).find((x) => x.key === 'MOBILE_TAB')!.maxItems);
   });
 
@@ -440,7 +443,7 @@ const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', st
 const historyEntry: Required<ApprovalHistoryItem> = { id: '', action: '', stepIndex: null, actor: PERSON, onBehalfOf: null, comment: null, details: {}, createdAt: '' };
 type DetailRecord = NonNullable<ApprovalDetail['record']>;
 type DetailForm = NonNullable<ApprovalDetail['form']>;
-const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
+const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', dataSource: 'LIVE', data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
 const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
 const requestDetail: Required<ApprovalDetail> = {
   ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },
@@ -472,6 +475,9 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(detailForm)).toEqual(nested('ApprovalRequestDetail', 'form'));
     expect(sorted(requestDetail.workflow)).toEqual(nested('ApprovalRequestDetail', 'workflow'));
     expect(sorted(requestDetail.can)).toEqual(nested('ApprovalRequestDetail', 'can'));
+    // §11.8.4: record.dataSource values are the phone's (LIVE / SNAPSHOT / HIDDEN).
+    const ds = ref(propsOf('ApprovalRequestDetail', 'record'))?.properties?.dataSource as Schema | undefined;
+    expect([...(ds?.enum ?? [])].sort()).toEqual([...RECORD_DATA_SOURCES].sort());
   });
 
   it('ApprovalStepView (+ approvers, ApproverReason) and ApprovalHistoryEntry: same fields', () => {
