@@ -14,5 +14,6 @@
   "fixtures/12-review-fixes.json": "e0dffc2087a5972d80105978a7ce42a40ad5c9703b7f3f46d2e636ecce0c082e",
   "fixtures/13-operators.json": "4e5a9f4770299356fbaf324ef2a56a11ebdcf1d9b5023d31383ff79d616bd95f",
   "fixtures/14-context.json": "0f2ced814fcac70bc74d5c4f90b7c4a9ff497d1228ee93b34ff18c69ae241524",
-  "fixtures/15-checklist-scoring.json": "542ba763dbafbd47117110eb33532cbc39444eaf624b7499e7e60767da923462"
+  "fixtures/15-checklist-scoring.json": "542ba763dbafbd47117110eb33532cbc39444eaf624b7499e7e60767da923462",
+  "fixtures/16-operator-and-issue-coverage.json": "583dc0a39ee1f02fb49299ef9e1ff8821e49bc30c086a03129115d5bf7035219"
 }
