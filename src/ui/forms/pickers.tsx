@@ -97,7 +97,7 @@ function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
   return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
 }
 
-function Sheet({ visible, title, onClose, testID, children, footer }: {
+export function Sheet({ visible, title, onClose, testID, children, footer }: {
   visible: boolean; title: string; onClose: () => void; testID: string; children: ReactNode; footer: ReactNode;
 }) {
   const t = useTheme();

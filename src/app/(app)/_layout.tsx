@@ -23,6 +23,7 @@ export default function AppLayout() {
       <Stack.Screen name="visit/[id]" options={{ title: t('visit.title'), headerShown: false }} />
       <Stack.Screen name="attendance" options={{ title: t('attendance.title'), headerShown: false }} />
       <Stack.Screen name="customer-new" options={{ title: t('customers.newTitle'), headerShown: false }} />
+      <Stack.Screen name="customer/[id]" options={{ title: t('customers.detailTitle'), headerShown: false }} />
       <Stack.Screen name="approvals/index" options={{ title: t('approvals.title'), headerShown: false }} />
       <Stack.Screen name="approvals/[id]" options={{ title: t('approvals.detailTitle'), headerShown: false }} />
     </Stack>

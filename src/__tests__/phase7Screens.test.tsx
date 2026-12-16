@@ -1,0 +1,313 @@
+/**
+ * PHASE7_CONTRACT §8 mobile screens: customer list → detail (new fields, contacts, verification badge, beats, upcoming /
+ * recent visits), add customer (GPS accuracy + retry, offline pre-check → duplicate sheet → create with reason / use
+ * existing), Sync centre DUPLICATE_SUSPECTED resolution, Beat tab "My beats" + holiday banner, first-login profile
+ * confirmation with a correction request, Profile work calendar. en / hi / mr with tenant terminology.
+ */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import i18n, { setTenantTerminology } from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
+import { actions, engine, repos, useApp } from '../core/app';
+import { demoBeats, demoBootstrap, demoCalendar, demoCustomers, demoEmployeeProfileFor, demoMasters, demoOrgSettings } from '../core/api/mockData';
+import type { Bootstrap, Me } from '../core/api/contracts';
+import { customerFromServer } from '../core/customers/record';
+import { parseBeat, type Beat } from '../core/beats';
+import type { MasterValue } from '../core/db/models';
+import type { OutboxOperation } from '../core/sync/types';
+import CustomersScreen from '../app/(app)/(tabs)/customers';
+import CustomerDetail from '../app/(app)/customer/[id]';
+import CustomerForm from '../app/(app)/customer-new';
+import SyncCentre from '../app/(app)/(tabs)/sync';
+import BeatScreen from '../app/(app)/(tabs)/beat';
+import ProfileConfirm from '../app/(app)/profile-confirm';
+import Profile from '../app/(app)/(tabs)/profile';
+
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return {
+    router: mockRouter,
+    useRouter: () => mockRouter,
+    useLocalSearchParams: jest.fn(() => ({})),
+    useFocusEffect: jest.fn(),
+  };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({
+  locationPermission: jest.fn(async () => 'granted'),
+  getLocation: jest.fn(async () => null),
+  getFix: jest.fn(async () => ({ lat: 19.99, lng: 73.78, accuracyM: 150, capturedAt: '2026-12-16T05:00:00.000Z' })),
+}));
+
+const { useLocalSearchParams, router } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock; router: { push: jest.Mock; replace: jest.Mock } };
+const { getFix } = jest.requireMock('../core/location') as { getFix: jest.Mock };
+const TODAY = new Date().toISOString().slice(0, 10);
+const customers = demoCustomers().map((c) => ({ ...customerFromServer(c), syncStatus: 'SYNCED' as const }));
+const beats = demoBeats().map((b) => parseBeat(b)!) as Beat[];
+const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }));
+const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({ ...demoBootstrap, orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] }, calendar: demoCalendar(TODAY), ...over });
+
+async function setLang(lng: string) {
+  await act(async () => {
+    await i18n.changeLanguage(lng);
+  });
+}
+
+beforeAll(() => warmUpReactNative(), 30_000);
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  jest.restoreAllMocks();
+  setTenantTerminology({});
+  await setLang('en');
+  useLocalSearchParams.mockReturnValue({ id: 'c-5' });
+  useApp.setState({ session: 'signedIn', online: true, bootstrap: boot(), me: null, counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0, held: 0 } });
+  jest.spyOn(repos.customers, 'list').mockResolvedValue(customers);
+  jest.spyOn(repos.customers, 'get').mockImplementation(async (id: string) => customers.find((c) => c.id === id) ?? null);
+  jest.spyOn(repos.customers, 'byIds').mockImplementation(async (ids: readonly string[]) => customers.filter((c) => ids.includes(c.id)));
+  jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => masterRows(list));
+  jest.spyOn(repos.beats, 'list').mockResolvedValue(beats);
+  jest.spyOn(repos.beats, 'forCustomer').mockImplementation(async (id: string) => beats.filter((b) => b.customers.some((c) => c.customerId === id)));
+  jest.spyOn(repos.visits, 'forCustomer').mockResolvedValue([
+    { id: 'v-up', customerId: 'c-5', plannedDate: '2999-01-01', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, syncStatus: 'SYNCED' },
+    { id: 'v-old', customerId: 'c-5', plannedDate: '2026-01-05', sequence: 1, status: 'COMPLETED', outcome: 'ORDER', notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 2, syncStatus: 'SYNCED' },
+  ]);
+  jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([]);
+  jest.spyOn(actions, 'customerCustomFields').mockResolvedValue(null);
+  jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+});
+
+describe('customers list and detail', () => {
+  it('list shows the pending verification badge, filters by it and opens the detail', async () => {
+    render(<CustomersScreen />);
+    expect(await screen.findByText('Mahalaxmi Super Mart')).toBeTruthy();
+    expect(screen.getAllByTestId('verification-pending')).toHaveLength(2);
+    fireEvent.press(screen.getByTestId('customer-filter'));
+    fireEvent.press(screen.getByTestId('customer-verification-filter-pending'));
+    await waitFor(() => expect(screen.queryByText('Shree Ganesh Kirana')).toBeNull());
+    fireEvent.press(screen.getByTestId('customer-card-c-5'));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/customer/[id]', params: { id: 'c-5' } });
+  });
+
+  it('detail: fields, contacts, beats, upcoming and recent visits (offline data)', async () => {
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-profile')).toBeTruthy();
+    expect(screen.getByTestId('verification-pending')).toBeTruthy();
+    expect(screen.getByText('Class B')).toBeTruthy();
+    expect(screen.getByText('Mahesh Pawar')).toBeTruthy();
+    expect(screen.getByText('Panchavati – Satpur')).toBeTruthy();
+    expect(screen.getByTestId('customer-visit-v-up')).toBeTruthy();
+    expect(screen.getByTestId('customer-visit-v-old')).toBeTruthy();
+    expect(screen.getByText(/Accuracy ±16 m/)).toBeTruthy();
+    expect(screen.getByTestId('customer-edit')).toBeTruthy();
+  });
+
+  it('detail of a customer not on the phone shows a clear state', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'nope' });
+    render(<CustomerDetail />);
+    expect(await screen.findByText(/is not on this phone/)).toBeTruthy();
+  });
+
+  it('detail in Marathi with tenant terminology', async () => {
+    setTenantTerminology({ visits: { en: 'Calls', hi: 'कॉल', mr: 'कॉल' } });
+    await setLang('mr');
+    render(<CustomerDetail />);
+    expect(await screen.findByText('पडताळणी बाकी')).toBeTruthy();
+    expect(screen.getByText('पुढील कॉल')).toBeTruthy();
+  });
+});
+
+describe('add customer', () => {
+  beforeEach(() => useLocalSearchParams.mockReturnValue({}));
+
+  it('captures GPS with accuracy (weak fix warned, retry offered)', async () => {
+    render(<CustomerForm />);
+    fireEvent.press(await screen.findByTestId('customer-location'));
+    expect(await screen.findByTestId('customer-location-accuracy')).toBeTruthy();
+    expect(screen.getByText('Accuracy ±150 m')).toBeTruthy();
+    expect(screen.getByTestId('customer-location-weak')).toBeTruthy();
+    expect(screen.getByText('Capture again')).toBeTruthy();
+    getFix.mockResolvedValueOnce(null);
+    fireEvent.press(screen.getByTestId('customer-location'));
+    expect(await screen.findByTestId('customer-location-error')).toBeTruthy();
+  });
+
+  it('offline pre-check finds a duplicate → create with a reason (sent as duplicateOverride)', async () => {
+    useApp.setState({ online: false });
+    const find = jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 40, score: 1, matchedOn: ['phone'] }]);
+    const create = jest.spyOn(actions, 'createCustomer').mockResolvedValue('new-1');
+    render(<CustomerForm />);
+    fireEvent.changeText(await screen.findByTestId('customer-name'), 'Ganesh Kirana 2');
+    fireEvent.changeText(screen.getByTestId('customer-phone'), '9822010000');
+    fireEvent.press(screen.getByTestId('category-A'));
+    fireEvent.press(screen.getByTestId('contact-add'));
+    fireEvent.changeText(screen.getByTestId('contact-name-0'), 'Ganesh Shinde');
+    expect(screen.getByTestId('customer-location-offline')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ganesh Kirana 2', phone: '9822010000' }));
+    expect(await screen.findByTestId('duplicate-candidate-c-1')).toBeTruthy();
+    expect(screen.getByText('Same phone')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('duplicate-create-anyway'));
+    fireEvent.press(await screen.findByTestId('duplicate-reason-DIFFERENT_BRANCH'));
+    await act(async () => fireEvent.press(screen.getByTestId('duplicate-create-confirm')));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Ganesh Kirana 2', category: 'A', contacts: [expect.objectContaining({ name: 'Ganesh Shinde', isPrimary: true })] }),
+      { duplicateOverride: { reason: 'DIFFERENT_BRANCH', candidateIds: ['c-1'] } },
+    );
+    expect(router.replace).toHaveBeenCalledWith({ pathname: '/(app)/customer/[id]', params: { id: 'new-1' } });
+  });
+
+  it('"use this one" opens the existing customer and saves nothing', async () => {
+    jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: null, distanceM: null, score: 1, matchedOn: ['taxId'] }]);
+    const create = jest.spyOn(actions, 'createCustomer');
+    render(<CustomerForm />);
+    fireEvent.changeText(await screen.findByTestId('customer-name'), 'Ganesh');
+    fireEvent.press(screen.getByTestId('category-A'));
+    await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+    fireEvent.press(await screen.findByTestId('duplicate-use-c-1'));
+    expect(create).not.toHaveBeenCalled();
+    expect(router.replace).toHaveBeenCalledWith({ pathname: '/(app)/customer/[id]', params: { id: 'c-1' } });
+  });
+
+  it('validates required fields, contacts and the custom visit frequency', async () => {
+    const create = jest.spyOn(actions, 'createCustomer');
+    render(<CustomerForm />);
+    fireEvent.press(await screen.findByTestId('frequency-CUSTOM'));
+    fireEvent.press(screen.getByTestId('contact-add'));
+    await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+    expect(screen.getByText('Enter a number of days from 1 to 365.')).toBeTruthy();
+    expect(screen.getAllByText('This field is required.').length).toBeGreaterThan(0);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('edit fills the form and sends an update', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'c-2' });
+    jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([]);
+    const update = jest.spyOn(actions, 'updateCustomer').mockResolvedValue(true);
+    render(<CustomerForm />);
+    expect(await screen.findByDisplayValue('Om Sai General Stores')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('customer-city'), 'Nashik Road');
+    await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+    expect(update).toHaveBeenCalledWith('c-2', expect.objectContaining({ city: 'Nashik Road', name: 'Om Sai General Stores' }), { duplicateOverride: null });
+  });
+});
+
+describe('Sync centre: server duplicate', () => {
+  const op: OutboxOperation = {
+    operationId: 'op-dup', seq: 1, entity: 'customer', entityId: 'local-1', op: 'CREATE', payload: { name: 'Ganesh Kirana 2' }, baseVersion: null,
+    status: 'FAILED', attempts: 1, lastErrorCode: 'DUPLICATE_SUSPECTED', lastErrorMessage: 'dup',
+    lastErrorDetails: { candidates: [{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 20, score: 1, matchedOn: ['phone'] }] },
+    nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+  };
+  it('shows the item under Issues with "Review and choose" (no plain retry) and resolves it', async () => {
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    const resolve = jest.spyOn(actions, 'resolveCustomerDuplicate').mockResolvedValue(null);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findByTestId('op-duplicate')).toBeTruthy();
+    expect(screen.queryByTestId('retry-op')).toBeNull();
+    fireEvent.press(screen.getByTestId('resolve-duplicate'));
+    await act(async () => fireEvent.press(await screen.findByTestId('duplicate-use-c-1')));
+    expect(resolve).toHaveBeenCalledWith('op-dup', { kind: 'USE_EXISTING', existingId: 'c-1' });
+  });
+});
+
+describe('Beat tab: my beats', () => {
+  it('switches to assigned beats with the customer sequence (beat without preferred day is always today)', async () => {
+    render(<BeatScreen />);
+    fireEvent.press(await screen.findByTestId('beat-view-beats'));
+    expect(await screen.findByTestId('beat-card-b-3')).toBeTruthy();
+    expect(screen.getByTestId('beat-stop-c-1')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('beat-span-week'));
+    expect(await screen.findByTestId('beat-card-b-1')).toBeTruthy();
+    expect(screen.getByTestId('beat-card-b-2')).toBeTruthy();
+  });
+  it('a holiday of the calendar shows a banner on the visits view', async () => {
+    const cal = { ...demoCalendar(TODAY), holidays: [{ date: TODAY, name: 'Test Day', labels: { en: 'Test Day', hi: 'टेस्ट दिवस', mr: 'चाचणी दिवस' }, type: 'NATIONAL', optional: false }] };
+    useApp.setState({ bootstrap: boot({ calendar: cal }) });
+    render(<BeatScreen />);
+    expect(await screen.findByText('Today is a holiday: Test Day')).toBeTruthy();
+  });
+  it('without the beat planning module only the visits view is offered', async () => {
+    useApp.setState({ bootstrap: boot({ modules: ['visits', 'customers'] }) });
+    render(<BeatScreen />);
+    await screen.findByTestId('beat-screen');
+    expect(screen.queryByTestId('beat-view-beats')).toBeNull();
+  });
+});
+
+describe('profile confirmation (first login)', () => {
+  const me: Me = {
+    user: { id: 'u-1', name: 'Rahul Patil', mobile: '9876543210', email: null, employeeCode: 'EMP-0001', profileConfirmedAt: null },
+    tenant: { id: 't', name: 'Demo', orgCode: 'DEMO', status: 'ACTIVE', timezone: 'Asia/Kolkata' },
+    channels: ['MOBILE'], roles: [], permissions: [], dataScope: 'OWN', scopesByPermission: {}, authzVersion: 1,
+    employeeProfile: demoEmployeeProfileFor('u-1'),
+  };
+  beforeEach(() => useApp.setState({ me }));
+
+  it('shows the profile from the organization and sends a correction request', async () => {
+    const confirm = jest.spyOn(actions, 'confirmProfile').mockResolvedValue('CONFIRMED');
+    jest.spyOn(actions, 'nextRoute').mockReturnValue('/(app)/(tabs)');
+    render(<ProfileConfirm />);
+    expect(await screen.findByText('Sales Officer')).toBeTruthy();
+    expect(screen.getByText('Nashik Team 1')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('confirm-correction-toggle'));
+    await act(async () => fireEvent.press(screen.getByTestId('confirm-profile')));
+    expect(screen.getByText('Choose at least one item that is wrong.')).toBeTruthy();
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('correction-field-grade'));
+    fireEvent.changeText(screen.getByTestId('correction-note'), 'My grade is G4 since April');
+    await act(async () => fireEvent.press(screen.getByTestId('confirm-profile')));
+    expect(confirm).toHaveBeenCalledWith({ name: 'Rahul Patil', correction: { fields: ['grade'], note: 'My grade is G4 since April' } });
+  });
+
+  it('plain confirmation (Hindi) without a profile from the server', async () => {
+    useApp.setState({ me: { ...me, employeeProfile: undefined } });
+    const confirm = jest.spyOn(actions, 'confirmProfile').mockResolvedValue('QUEUED');
+    jest.spyOn(actions, 'nextRoute').mockReturnValue('/(app)/(tabs)');
+    await setLang('hi');
+    render(<ProfileConfirm />);
+    expect(await screen.findByTestId('confirm-profile-basic')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('confirm-profile')));
+    expect(confirm).toHaveBeenCalledWith({ name: 'Rahul Patil' });
+  });
+});
+
+describe('Profile: work calendar from the bootstrap (offline)', () => {
+  it('shows shift, weekly offs and next holidays; hidden without a calendar', async () => {
+    const { unmount } = render(<Profile />);
+    expect(await screen.findByTestId('calendar-card')).toBeTruthy();
+    expect(screen.getByText(/09:30–18:30/)).toBeTruthy();
+    expect(screen.getByTestId('calendar-weekly-offs')).toBeTruthy();
+    unmount();
+    useApp.setState({ bootstrap: boot({ calendar: undefined, orgSettings: undefined }) });
+    render(<Profile />);
+    expect(screen.queryByTestId('calendar-card')).toBeNull();
+  });
+});

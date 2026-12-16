@@ -12,8 +12,10 @@ import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
-import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
+import { DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
+import { candidatesFromDetails } from '../../../core/customers/duplicates';
+import { DuplicateSheet, type DuplicateChoice } from '../../../ui/customers';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -127,6 +129,20 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
   const stillOff = held && (!subscriptionActive || !isModuleEnabled(modules, moduleKey));
   // PHASE4: refused for authorization — readable reason, the permission / reason for support, stays under Issues.
   const forbidden = forbiddenText(op);
+  // PHASE7 §4: the server suspects a duplicate customer — the user decides (use existing / create with a reason).
+  const duplicate = op.status === 'FAILED' && op.lastErrorCode === DUPLICATE_SUSPECTED;
+  const candidates = duplicate ? candidatesFromDetails(op.lastErrorDetails) : [];
+  const [dupOpen, setDupOpen] = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
+  const chooseDuplicate = async (choice: DuplicateChoice) => {
+    setDupOpen(false);
+    setDupBusy(true);
+    try {
+      await actions.resolveCustomerDuplicate(op.operationId, choice);
+    } finally {
+      setDupBusy(false);
+    }
+  };
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -173,6 +189,16 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
+      ) : duplicate ? (
+        <>
+          <Body testID="op-duplicate">{t('sync.duplicateHelp', { count: candidates.length })}</Body>
+          {candidates.slice(0, 3).map((c) => (
+            <Body key={c.id} muted>{`• ${c.name}${c.code ? ` (${c.code})` : ''}`}</Body>
+          ))}
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DUPLICATE_SUSPECTED })}</Body>
+          <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
+          <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
+        </>
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
           <Body testID="op-forbidden">{t(forbidden.key)}</Body>
@@ -189,7 +215,7 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
           ) : null}
         </>
       ) : null}
-      {op.status === 'FAILED' || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (
