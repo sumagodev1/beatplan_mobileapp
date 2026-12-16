@@ -580,6 +580,7 @@
   "forms": {
     "required": "required",
     "noValue": "Not filled",
+    "autoNumberAssigned": "Assigned automatically",
     "dateFormat": "YYYY-MM-DD",
     "timeFormat": "HH:MM",
     "today": "Today",
@@ -643,6 +644,7 @@
       "MAX_datetime": "Must be on or before {{limit}}.",
       "READ_ONLY": "This value cannot be changed.",
       "READ_ONLY_APPROVED": "This value was approved and cannot be changed now.",
+      "READ_ONLY_AUTO_NUMBER": "This number is assigned automatically and cannot be changed.",
       "TOO_COMPLEX": "This form is too complex to check on this phone. Ask your administrator.",
       "UNSAFE_PATTERN": "This field has a format rule the app cannot use. Ask your administrator.",
       "INVALID_PATTERN": "This field has a format rule that is not valid. Ask your administrator.",

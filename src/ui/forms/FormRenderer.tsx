@@ -9,7 +9,8 @@
 import { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf } from '../../core/forms/engine';
+import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
+import { useApp } from '../../core/app';
 import { parentFieldOf, type EngineContext, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from '../../core/forms/types';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { Icon } from '../icons';
@@ -48,12 +49,24 @@ export type FormRendererProps = {
   readOnly?: boolean;
   today?: string;
   testIDPrefix?: string;
+  /** Record shown / edited: its parts of `$ctx` (entityKey, recordId, state). */
+  record?: { entityKey?: string | null; recordId?: string | null; state?: string | null };
+  /**
+   * Entity auto-numbering (PHASE6_CONTRACT §11.9.3): the server writes this field on create; the phone shows it
+   * read-only ("Assigned automatically" while it has no number yet) and never edits it.
+   */
+  autoNumberField?: string | null;
 };
 
-export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly, today, testIDPrefix = 'form' }: FormRendererProps) {
+export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly, today, testIDPrefix = 'form', record, autoNumberField }: FormRendererProps) {
   const { i18n } = useTranslation();
   const lang = i18n.language;
-  const ctx: EngineContext = useMemo(() => ({ today, masters: masters ?? {} }), [today, masters]);
+  // `$ctx` (§11.9.4): the signed-in person's role keys (bootstrap) + channel MOBILE, built by the engine's buildContextData.
+  const userId = useApp((s) => s.bootstrap?.user.id ?? null);
+  const roles = useApp((s) => s.bootstrap?.roles);
+  const { entityKey = null, recordId = null, state = null } = record ?? {};
+  const data = useMemo(() => phoneContextData({ userId, roles }, { entityKey, recordId, state }), [userId, roles, entityKey, recordId, state]);
+  const ctx: EngineContext = useMemo(() => ({ today, masters: masters ?? {}, data }), [today, masters, data]);
   const result = useMemo(() => evaluate(schema, values, ctx), [schema, values, ctx]);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const errorsByPath = useMemo(() => {
@@ -90,7 +103,8 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
           help: f.help ? localize(f.help, lang) : '',
           value: f.type === 'calculated' ? result.calculated[f.key] : values[f.key],
           required: !!result.required[f.key],
-          readOnly: !!readOnly || !!result.readOnly[f.key],
+          readOnly: !!readOnly || !!result.readOnly[f.key] || f.key === autoNumberField,
+          autoNumber: f.key === autoNumberField,
           error: errs.length ? errorText(i18n.t.bind(i18n), errs[0]!) : null,
           options: optionsOf(f, values, ctx) ?? [],
           onChange: (v) => change(f, v),
@@ -109,6 +123,8 @@ type FieldProps = {
   options: MasterOption[]; onChange: (v: unknown) => void; testID: string; lang: string; today?: string;
   /** currency: ISO code from the renderer hint `ui.currency` (display only). */
   currency?: string | null;
+  /** The entity's auto-numbered field (§11.9.3): read-only, "Assigned automatically" until the server numbers it. */
+  autoNumber?: boolean;
 };
 
 function FieldView(p: FieldProps) {
@@ -169,20 +185,25 @@ function SectionHeader({ label, help, testID }: FieldProps) {
   );
 }
 
-function ReadOnlyValue({ label, help, text, testID, required }: { label: string; help: string; text: string; testID: string; required?: boolean }) {
+function ReadOnlyValue({ label, help, text, testID, required, empty }: { label: string; help: string; text: string; testID: string; required?: boolean; empty?: string }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
+  const none = empty ?? tr('forms.noValue');
   return (
-    <View style={{ gap: spacing.xs }} testID={testID} accessible accessibilityLabel={`${label}: ${text || tr('forms.noValue')}`}>
+    <View style={{ gap: spacing.xs }} testID={testID} accessible accessibilityLabel={`${label}: ${text || none}`}>
       <FieldLabel text={label} help={help} required={required} />
-      <Text style={{ fontSize: font.md, color: text ? t.text : t.textMuted, lineHeight: font.md * 1.4 }}>{text || tr('forms.noValue')}</Text>
+      <Text style={{ fontSize: font.md, color: text ? t.text : t.textMuted, lineHeight: font.md * 1.4 }}>{text || none}</Text>
     </View>
   );
 }
 
 function TextValue(p: FieldProps) {
   const label = useLabelText(p);
-  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={p.value == null ? '' : String(p.value)} testID={p.testID} />;
+  const { t: tr } = useTranslation();
+  if (p.readOnly) {
+    const empty = p.autoNumber ? tr('forms.autoNumberAssigned') : undefined;
+    return <ReadOnlyValue label={p.label} help={p.help} text={p.value == null ? '' : String(p.value)} testID={p.testID} empty={empty} />;
+  }
   return (
     <View style={{ gap: spacing.xs }}>
       <TextField

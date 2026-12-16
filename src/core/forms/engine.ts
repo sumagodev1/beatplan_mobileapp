@@ -7,10 +7,34 @@
 import * as shared from '../../generated/form-engine';
 import { parentFieldOf, type EngineContext, type EvaluateResult, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from './types';
 
+/** The phone's login channel in `$ctx.channel` (PHASE6_CONTRACT §11.9.4). */
+export const PHONE_CHANNEL = 'MOBILE' as const;
+export const ENGINE_VERSION = shared.ENGINE_VERSION;
+
+/**
+ * `$ctx` for the signed-in person on the phone (§11.9.4): the engine's own `buildContextData` with the bootstrap's role
+ * keys and channel MOBILE, so role / channel conditions behave exactly as on the server (which builds it the same way
+ * from the verified session). Record parts (entityKey, recordId, state) when a record is shown.
+ */
+export function phoneContextData(
+  session: { userId?: string | null; roles?: readonly ({ key: string } | string)[] | null } | null,
+  record: { entityKey?: string | null; recordId?: string | null; state?: string | null } = {},
+): shared.ExprContextData {
+  return shared.buildContextData({
+    userId: session?.userId ?? null,
+    roles: (session?.roles ?? []).map((r) => (typeof r === 'string' ? r : r.key)),
+    channel: PHONE_CHANNEL,
+    entityKey: record.entityKey ?? null,
+    recordId: record.recordId ?? null,
+    state: record.state ?? null,
+  });
+}
+
 export function toEngineContext(ctx: EngineContext = {}): shared.EngineContext {
   const masters = ctx.masters ?? {};
   return {
     today: ctx.today,
+    // Screens pass `phoneContextData(...)` (engine buildContextData); passed through as given (fixtures carry their own).
     data: ctx.data,
     // Unknown list (not pulled yet) → undefined = not checked on the phone; the server always checks.
     optionsFor: (source) => (source.startsWith('master:') ? masters[source.slice('master:'.length)]?.map((o) => o.value) : undefined),

@@ -11,6 +11,7 @@ import { FormRenderer, formatNumber, parseNumberInput, unsupportedFields } from 
 import { formatDateValue, formatTimeValue, localDigits, monthWeeks, parseDateValue } from '../ui/forms/pickers';
 import { errorText, localize } from '../ui/forms/formText';
 import type { FormSchema, FormValues, MasterOption } from '../core/forms/types';
+import { useApp } from '../core/app';
 
 jest.mock('expo-router', () => {
   const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -390,6 +391,11 @@ describe('form text helpers', () => {
       const approved = errorText(t, { path: 'amount', code: 'READ_ONLY', params: { reason: 'APPROVED' } });
       expect(approved).toBe(t('forms.error.READ_ONLY_APPROVED'));
       expect(approved).not.toBe(t('forms.error.READ_ONLY'));
+      // §11.9.3: the auto-numbered field (server-written) has its own text.
+      const auto = errorText(t, { path: 'assetNo', code: 'READ_ONLY', params: { reason: 'AUTO_NUMBER' } });
+      expect(auto).toBe(t('forms.error.READ_ONLY_AUTO_NUMBER'));
+      expect(auto).not.toBe(t('forms.error.READ_ONLY'));
+      expect(t('forms.autoNumberAssigned')).not.toBe('forms.autoNumberAssigned');
       // A lock reason the app does not know yet → the plain read-only text.
       expect(errorText(t, { path: 'amount', code: 'READ_ONLY', params: { reason: 'NEW_REASON' } })).toBe(t('forms.error.READ_ONLY'));
     }
@@ -413,6 +419,36 @@ describe('form text helpers', () => {
     view.rerender(<FormRenderer schema={ro} values={{ locked: 'A', qty: 1, price: 10 }} onChange={() => undefined} />);
     expect(screen.getByTestId('form-locked')).toHaveProp('accessibilityLabel', 'Locked: A');
     expect(screen.getByTestId('form-price').props.accessibilityLabel).not.toBe('Price: 10');
+  });
+  it('auto-numbered field (§11.9.3): read-only, "Assigned automatically" until the server numbers it', () => {
+    const sch: FormSchema = { schemaVersion: 1, fields: [{ key: 'assetNo', type: 'text', labels: { en: 'Asset no.' } }, { key: 'name', type: 'text', labels: { en: 'Name' } }] };
+    const view = render(<FormRenderer schema={sch} values={{}} onChange={() => undefined} autoNumberField="assetNo" />);
+    expect(screen.getByTestId('form-assetNo')).toHaveProp('accessibilityLabel', 'Asset no.: Assigned automatically');
+    view.rerender(<FormRenderer schema={sch} values={{ assetNo: 'AST-2026-00042' }} onChange={() => undefined} autoNumberField="assetNo" />);
+    expect(screen.getByTestId('form-assetNo')).toHaveProp('accessibilityLabel', 'Asset no.: AST-2026-00042');
+    // Other fields stay editable.
+    expect(screen.getByTestId('form-name').props.accessibilityLabel).not.toBe('Name: Not filled');
+  });
+  it('$ctx (§11.9.4): role- and channel-bound fields follow the signed-in role keys and channel MOBILE', () => {
+    const sch: FormSchema = {
+      schemaVersion: 1,
+      fields: [
+        { key: 'cost', type: 'number', labels: { en: 'Cost' }, visibleIf: { in: ['MANAGER', { var: '$ctx.roles' }] } },
+        { key: 'webOnly', type: 'text', labels: { en: 'Web only' }, visibleIf: { '==': [{ var: '$ctx.channel' }, 'WEB'] } },
+        { key: 'onPhone', type: 'text', labels: { en: 'On phone' }, visibleIf: { '==': [{ var: '$ctx.channel' }, 'MOBILE'] } },
+      ],
+    };
+    const prev = useApp.getState().bootstrap;
+    act(() => useApp.setState({ bootstrap: { user: { id: 'u1' }, roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field' }] } as never }));
+    const view = render(<FormRenderer schema={sch} values={{}} onChange={() => undefined} />);
+    expect(screen.queryByTestId('form-cost')).toBeNull();
+    expect(screen.queryByTestId('form-webOnly')).toBeNull();
+    expect(screen.getByTestId('form-onPhone')).toBeTruthy();
+    act(() => useApp.setState({ bootstrap: { user: { id: 'u1' }, roles: [{ key: 'MANAGER', name: 'Manager' }] } as never }));
+    view.rerender(<FormRenderer schema={sch} values={{}} onChange={() => undefined} />);
+    expect(screen.getByTestId('form-cost')).toBeTruthy();
+    expect(screen.queryByTestId('form-webOnly')).toBeNull();
+    act(() => useApp.setState({ bootstrap: prev }));
   });
   it('formatNumber in Indian grouping', () => {
     expect(formatNumber(1234567.5, 'en', { type: 'currency' }, 'INR')).toBe('INR 12,34,567.50');

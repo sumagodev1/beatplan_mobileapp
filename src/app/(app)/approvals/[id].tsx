@@ -286,7 +286,15 @@ function ApprovalDetailScreen() {
               <Body muted testID="approval-record-snapshot">{t('approvals.recordSnapshot')}</Body>
             ) : null}
             {form ? (
-            <FormRenderer schema={form.schema} values={d.record.data} masters={form.masters} readOnly today={todayStr()} testIDPrefix="record" />
+            <FormRenderer
+              schema={form.schema}
+              values={d.record.data}
+              masters={form.masters}
+              readOnly
+              today={todayStr()}
+              record={{ entityKey: s.entityKey, recordId: s.recordId, state: d.record.stateKey }}
+              testIDPrefix="record"
+            />
           ) : (
             <RecordSummary data={d.record.data} rawSchema={rawSchema} />
             )}

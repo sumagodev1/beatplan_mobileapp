@@ -35,7 +35,8 @@ export function errorText(t: TFunction, e: FormError | ValidationIssue): string 
   }
   // MIN / MAX carry { kind: value | length | count | rows | files | date | time | datetime, limit }.
   const kind = typeof p.kind === 'string' ? p.kind : null;
-  // READ_ONLY carries { reason } when the server locked the field (APPROVED = approved values stay approved, §11.8.2).
+  // READ_ONLY carries { reason } when the server locked the field (APPROVED = approved values stay approved, §11.8.2;
+  // AUTO_NUMBER = the entity's auto-numbered field, written by the server, §11.9.3).
   const reason = typeof p.reason === 'string' ? p.reason : null;
   const base = `forms.error.${e.code}`;
   const key =

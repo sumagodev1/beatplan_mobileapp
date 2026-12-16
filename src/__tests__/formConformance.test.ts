@@ -57,7 +57,7 @@ describe.each(cases)('%s', (_name, fx) => {
  * §11.8.1: the server injects RE2 (`ctx.regex`); the phone keeps the default RegExp (Hermes). The vendored engine must
  * stay runnable on the phone: no imports at all (no Node-only module such as re2), and the adapter passes no `regex`.
  */
-describe('engine 1.1.0 on the phone (no RE2)', () => {
+describe('engine 1.1.0+ on the phone (no RE2)', () => {
   const src = readFileSync(path.join(__dirname, '../generated/form-engine/index.ts'), 'utf8');
   it('the vendored engine imports nothing and needs no Node built-ins', () => {
     expect(src).not.toMatch(/^\s*import\s[^;]*\sfrom\s/m);
@@ -81,5 +81,59 @@ describe('engine 1.1.0 on the phone (no RE2)', () => {
     expect(evaluate(schema, { code: 'ABC-12' }).errors).toEqual([]);
     const long = evaluate(schema, { code: 'A'.repeat(1001) }).errors.find((e) => e.path === 'code');
     expect(long).toMatchObject({ code: 'MAX', params: { kind: 'length', limit: shared.REGEX_MAX_INPUT } });
+  });
+});
+
+/**
+ * §11.9.4 (engine 1.2.0): one `$ctx` — the phone builds it with the engine's own `buildContextData` from the bootstrap
+ * role keys and channel MOBILE (`phoneContextData`), so role / channel conditions behave exactly as on the server.
+ */
+describe('engine 1.2.0 $ctx on the phone (roles + channel MOBILE)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const shared = require('../generated/form-engine') as typeof import('../generated/form-engine');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { phoneContextData, PHONE_CHANNEL, ENGINE_VERSION } = require('../core/forms/engine') as typeof import('../core/forms/engine');
+  const fx14 = cases.filter(([n]) => n.startsWith('14-context.json')).map(([, fx]) => fx);
+
+  it('vendored engine is 1.2.0 with fixtures 14 and 15', () => {
+    expect(ENGINE_VERSION).toBe('1.2.0');
+    expect(files).toEqual(expect.arrayContaining(['14-context.json', '15-checklist-scoring.json']));
+    expect(fx14.length).toBeGreaterThan(0);
+  });
+
+  it('phoneContextData = buildContextData(bootstrap roles, MOBILE): documented keys only, roles deduped + sorted', () => {
+    const data = phoneContextData({ userId: 'u1', roles: [{ key: 'MANAGER' }, { key: 'FIELD_EMPLOYEE' }, { key: 'MANAGER' }] }, { entityKey: 'asset' });
+    expect(PHONE_CHANNEL).toBe('MOBILE');
+    expect(data).toEqual({ user: { id: 'u1' }, userId: 'u1', state: null, entityKey: 'asset', recordId: null, roles: ['FIELD_EMPLOYEE', 'MANAGER'], channel: 'MOBILE' });
+    expect(Object.keys(data).sort()).toEqual([...shared.CTX_KEYS].sort());
+    expect(phoneContextData(null)).toEqual(shared.buildContextData({ channel: 'MOBILE' }));
+  });
+
+  it('fixture 14: every MOBILE case gets the same $ctx from phoneContextData and passes through the phone adapter', () => {
+    let mobile = 0;
+    for (const fx of fx14) {
+      const d = fx.ctx?.data as { userId: string | null; roles: string[]; channel: string | null; entityKey: string | null; recordId: string | null; state: string | null } | undefined;
+      if (!d || d.channel !== 'MOBILE') continue;
+      mobile += 1;
+      const built = phoneContextData({ userId: d.userId, roles: d.roles.map((key) => ({ key })) }, { entityKey: d.entityKey, recordId: d.recordId, state: d.state });
+      expect(built).toEqual(d);
+      expect(runFixture({ ...fx, ctx: { ...fx.ctx, data: built } })).toEqual([]);
+    }
+    expect(mobile).toBeGreaterThan(0);
+  });
+
+  it('fixture 14 WEB cases evaluated as the phone (MOBILE) differ only through channel-bound fields', () => {
+    for (const fx of fx14) {
+      const d = fx.ctx?.data as { roles: string[]; channel: string | null } | undefined;
+      if (!d || d.channel !== 'WEB') continue;
+      const schema = shared.migrate(fx.schema);
+      const asPhone = evaluate(schema, fx.values, { today: fx.ctx?.today, data: phoneContextData({ userId: 'u1', roles: d.roles }, { entityKey: 'asset' }) });
+      const asWeb = evaluate(schema, fx.values, { today: fx.ctx?.today, data: fx.ctx?.data });
+      // Role-bound visibility is the same on both channels; only fields that read $ctx.channel may change.
+      const channelBound = new Set(
+        (schema.fields ?? []).filter((f) => JSON.stringify([f.visibleIf, f.requiredIf, f.readOnlyIf]).includes('$ctx.channel')).map((f) => f.key),
+      );
+      for (const k of Object.keys(asWeb.visible)) if (!channelBound.has(k)) expect([k, asPhone.visible[k]]).toEqual([k, asWeb.visible[k]]);
+    }
   });
 });
