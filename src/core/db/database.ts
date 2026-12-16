@@ -59,6 +59,9 @@ const MIGRATIONS: string[] = [
   // 2026-12-16 (PHASE6_CONTRACT §11.6 shipped): the inbox cache held the guessed pre-contract shapes; drop it (it is
   // re-fetched from the server online). Decisions left in the outbox are handled at start (migrateLegacyApprovals).
   `DELETE FROM approvals;`,
+  // Phase 6 code review L1: the only writer of `forms` was the approval screen's fallback, which keyed rows by the
+  // ENTITY key (wrong namespace). The fallback is gone; drop those rows so config refreshes do not refetch them.
+  `DELETE FROM forms;`,
 ];
 
 async function getKey(): Promise<string> {

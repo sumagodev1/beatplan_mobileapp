@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import type { PublishedForm } from '../api/contracts';
-import type { ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
+import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
@@ -207,7 +207,7 @@ export function createRepositories(db: Db) {
     async putDetail(detail: ApprovalDetail, summary: ApprovalSummary) {
       const d = await db();
       const prev = await d.getFirstAsync<R>('SELECT box, sort_key FROM approvals WHERE id = ?', [detail.id]);
-      const box: InboxBox = prev ? (String(prev.box) as InboxBox) : summary.mine?.delegatedFrom ? 'delegated' : 'mine';
+      const box: InboxBox = prev ? (String(prev.box) as InboxBox) : inboxBoxOf(summary);
       await d.runAsync(
         'INSERT OR REPLACE INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
         [detail.id, box, detail.status, JSON.stringify(summary), JSON.stringify(detail), detail.version, prev ? String(prev.sort_key) : `9-${detail.id}`, Date.now()],

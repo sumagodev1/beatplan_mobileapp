@@ -136,6 +136,7 @@ export const demoBootstrap: Bootstrap = {
     id: 't-demo',
     name: 'Sumago Demo FMCG',
     code: DEMO_ORG,
+    timezone: 'Asia/Kolkata',
     branding: demoBranding,
     configVersion: 1,
     subscriptionActive: true,

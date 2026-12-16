@@ -11,6 +11,7 @@ import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native'
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
 import { useApp } from '../../core/app';
+import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { parentFieldOf, type EngineContext, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from '../../core/forms/types';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { Icon } from '../icons';
@@ -45,8 +46,16 @@ export type FormRendererProps = {
   masters?: Record<string, MasterOption[]>;
   /** Show every error (after a submit attempt); otherwise only for fields the user touched. */
   showErrors?: boolean;
-  /** Whole form read-only (e.g. an approval's record summary). */
+  /** Whole form read-only. */
   readOnly?: boolean;
+  /**
+   * Read-only REVIEW of a stored record (an approval request, PHASE6 code review H2): the reviewer sees what the
+   * requester submitted, not what the reviewer's own `$ctx` would show. Every field with a stored value is shown
+   * whatever its visibility for the reviewer's roles / channel; calculated fields show the STORED value (never
+   * recomputed); no required markers. Fields with no stored value follow the engine's visibility. Implies readOnly.
+   */
+  reviewMode?: boolean;
+  /** `today` override (tests / fixtures). Default: the ORGANIZATION's day in the tenant time zone (H1), never the device date. */
   today?: string;
   testIDPrefix?: string;
   /** Record shown / edited: its parts of `$ctx` (entityKey, recordId, state). */
@@ -58,8 +67,12 @@ export type FormRendererProps = {
   autoNumberField?: string | null;
 };
 
-export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly, today, testIDPrefix = 'form', record, autoNumberField }: FormRendererProps) {
+export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly: readOnlyProp, reviewMode, today: todayProp, testIDPrefix = 'form', record, autoNumberField }: FormRendererProps) {
   const { i18n } = useTranslation();
+  const readOnly = !!readOnlyProp || !!reviewMode;
+  // §11.8.1: `today` is the organization's calendar day (tenant time zone), as the server evaluates it.
+  const timeZone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const today = todayProp ?? orgDayOf(timeZone);
   const lang = i18n.language;
   // `$ctx` (§11.9.4): the signed-in person's role keys (bootstrap) + channel MOBILE, built by the engine's buildContextData.
   const userId = useApp((s) => s.bootstrap?.user.id ?? null);
@@ -68,6 +81,7 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
   const data = useMemo(() => phoneContextData({ userId, roles }, { entityKey, recordId, state }), [userId, roles, entityKey, recordId, state]);
   const ctx: EngineContext = useMemo(() => ({ today, masters: masters ?? {}, data }), [today, masters, data]);
   const result = useMemo(() => evaluate(schema, values, ctx), [schema, values, ctx]);
+  const shown = useMemo(() => (reviewMode ? reviewVisibility(schema, values, result.visible) : result.visible), [reviewMode, schema, values, result.visible]);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const errorsByPath = useMemo(() => {
     const m: Record<string, FormError[]> = {};
@@ -94,15 +108,15 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
         <ErrorLine key={`form-${i}`} text={errorText(i18n.t.bind(i18n), e)} />
       ))}
       {(schema.fields ?? []).map((f) => {
-        if (!result.visible[f.key]) return null;
+        if (!shown[f.key]) return null;
         const errs = showErrors || touched[f.key] ? (errorsByPath[f.key] ?? []) : [];
         const props: FieldProps = {
           field: f,
           label: localize(f.labels, lang) || f.key,
           currency: typeof f.ui?.currency === 'string' ? f.ui.currency : null,
           help: f.help ? localize(f.help, lang) : '',
-          value: f.type === 'calculated' ? result.calculated[f.key] : values[f.key],
-          required: !!result.required[f.key],
+          value: f.type === 'calculated' && !reviewMode ? result.calculated[f.key] : values[f.key],
+          required: !reviewMode && !!result.required[f.key],
           readOnly: !!readOnly || !!result.readOnly[f.key] || f.key === autoNumberField,
           autoNumber: f.key === autoNumberField,
           error: errs.length ? errorText(i18n.t.bind(i18n), errs[0]!) : null,
@@ -116,6 +130,23 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
       })}
     </View>
   );
+}
+
+/**
+ * Review mode (H2): a field is shown when it has a stored value (whatever the reviewer's `$ctx` says) or when the
+ * engine shows it; a section is shown when it is visible or any field under it (up to the next section) is shown.
+ */
+export function reviewVisibility(schema: FormSchema, values: FormValues, visible: Record<string, boolean>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  const fields = schema.fields ?? [];
+  for (const f of fields) if (f.type !== 'section') out[f.key] = !isEmpty(values[f.key]) || !!visible[f.key];
+  fields.forEach((f, i) => {
+    if (f.type !== 'section') return;
+    let any = false;
+    for (let j = i + 1; j < fields.length && fields[j]!.type !== 'section'; j++) any ||= !!out[fields[j]!.key];
+    out[f.key] = !!visible[f.key] || any;
+  });
+  return out;
 }
 
 type FieldProps = {

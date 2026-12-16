@@ -337,7 +337,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const u = await currentUser();
       return {
         user: { id: u.id, name: u.name, mobile: u.mobile, email: u.email, employeeCode: u.employeeCode, profileConfirmedAt: s.profiles[u.id]?.profileConfirmedAt ?? null },
-        tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE' },
+        tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE', timezone: 'Asia/Kolkata' },
         channels: u.channels,
         roles: u.roles.map((r) => ({ ...r })),
         permissions: [...u.permissions],

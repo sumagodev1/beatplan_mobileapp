@@ -4,13 +4,14 @@
  * delegates, version rules); decisions queued by builds before 2026-12-16 are taken out of the outbox with a note.
  */
 import {
-  actionBody, approvalErrorReason, canTake, conflictStatus, decisionFailure, isLegacyApprovalOp, legacyNoteOf, parseApprovalDetail, parseInboxPage, reasonError,
+  actionBody, approvalErrorReason, canTake, conflictStatus, decisionFailure, historyShowsDecision, inboxBoxOf, legacyNoteOf, migrateLegacyDecisions,
+  parseApprovalDetail, parseInboxPage, reasonError, type LegacyDecisionNote,
 } from '../core/approvals';
 import { createMockApprovals, mockDecideElsewhere } from '../core/api/mockApprovals';
 import { ApiError } from '../core/api/types';
 import { describeError, validationIssues } from '../core/api/errorText';
 import i18n from '../i18n';
-import { approverReasonText } from '../ui/approvals';
+import { approverReasonText, roleLabelFrom } from '../ui/approvals';
 import { SyncEngine } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { OutboxOperation } from '../core/sync/types';
@@ -276,22 +277,96 @@ describe('decisions queued by the previous build (offline outbox) — migration'
       baseVersion: 1, status, attempts: 0, nextAttemptAt: 0, clientTime: '2026-12-15T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null,
     }) as unknown as OutboxOperation;
 
-  it('are taken out of the outbox (never pushed) and kept as a visible note; other ops stay', async () => {
-    const store = new MemoryOutboxStore();
-    await store.insert(legacy('QUEUED', 'l1'));
-    await store.insert({ ...legacy('CONFLICT', 'l2'), seq: 2 });
-    const pushed: unknown[] = [];
-    const engine = new SyncEngine({
+  const newEngine = (store: MemoryOutboxStore, pushed: unknown[]) =>
+    new SyncEngine({
       store, cursors: new MemoryCursorStore(), uuid: () => 'v1',
       applier: { onAccepted: async () => undefined, applyChanges: async () => undefined, resetDataset: async () => undefined, applyServerRecord: async () => undefined },
       transport: { push: async (ops) => (pushed.push(...ops), ops.map((o) => ({ operationId: o.operationId, status: 'ACCEPTED' as const }))), pull: async () => ({ changes: [], nextCursor: '', hasMore: false, resetRequired: false }) },
     });
+  const depsFor = (engine: SyncEngine, notes: { value: LegacyDecisionNote[] | null }, writeNotes?: (n: LegacyDecisionNote[]) => Promise<void>) => ({
+    exclusive: <T,>(fn: () => Promise<T>) => engine.exclusive(fn),
+    listOperations: () => engine.listOperations(),
+    dropOperations: (m: (op: OutboxOperation) => boolean) => engine.dropOperations(m),
+    readNotes: async () => notes.value,
+    writeNotes: writeNotes ?? (async (n: LegacyDecisionNote[]) => void (notes.value = n)),
+  });
+
+  it('are kept as a visible note, THEN taken out of the outbox (never pushed); other ops stay', async () => {
+    const store = new MemoryOutboxStore();
+    await store.insert(legacy('QUEUED', 'l1'));
+    await store.insert({ ...legacy('CONFLICT', 'l2'), seq: 2 });
+    await store.insert({ ...legacy('SYNCED', 'l3'), seq: 3 });
+    const pushed: unknown[] = [];
+    const engine = newEngine(store, pushed);
     await engine.enqueue({ entity: 'visit', entityId: 'v-1', op: 'UPDATE', payload: { notes: 'x' }, baseVersion: 1 });
-    const dropped = await engine.exclusive(() => engine.dropOperations(isLegacyApprovalOp));
-    expect(dropped.map((o) => o.operationId)).toEqual(['l1', 'l2']);
-    expect(dropped.map(legacyNoteOf)[0]).toEqual({ requestId: 'apr-1001', action: 'REJECT', title: 'Laptop LP-0042', comment: 'Too costly', decidedAt: '2026-12-15T10:00:00Z', status: 'QUEUED' });
+    const notes = { value: null as LegacyDecisionNote[] | null };
+    await expect(migrateLegacyDecisions(depsFor(engine, notes))).resolves.toEqual({ noted: 2, dropped: 3 });
+    expect(notes.value!.map((n) => n.operationId)).toEqual(['l1', 'l2']); // settled (SYNCED) rows: no note
+    expect(notes.value![0]).toEqual({ operationId: 'l1', requestId: 'apr-1001', action: 'REJECT', title: 'Laptop LP-0042', comment: 'Too costly', decidedAt: '2026-12-15T10:00:00Z', status: 'QUEUED' });
     expect((await engine.listOperations()).map((o) => o.entity)).toEqual(['visit']);
     await engine.syncNow({ pull: false });
     expect(pushed).toEqual([expect.objectContaining({ entity: 'visit' })]);
+  });
+
+  it('review M1: a failing vault write drops NOTHING (the decision is never lost without a note)', async () => {
+    const store = new MemoryOutboxStore();
+    await store.insert(legacy('QUEUED', 'l1'));
+    const engine = newEngine(store, []);
+    const notes = { value: null as LegacyDecisionNote[] | null };
+    const failing = depsFor(engine, notes, async () => {
+      throw new Error('vault locked');
+    });
+    await expect(migrateLegacyDecisions(failing)).rejects.toThrow('vault locked');
+    expect((await engine.listOperations()).map((o) => o.operationId)).toEqual(['l1']);
+    expect(notes.value).toBeNull();
+    // A failing READ must not be taken as "no notes" either (it would overwrite the earlier ones).
+    await expect(migrateLegacyDecisions({ ...depsFor(engine, notes), readNotes: async () => { throw new Error('db busy'); } })).rejects.toThrow('db busy');
+    expect((await engine.listOperations()).map((o) => o.operationId)).toEqual(['l1']);
+    // Next start, vault fine: noted once and dropped.
+    await expect(migrateLegacyDecisions(depsFor(engine, notes))).resolves.toEqual({ noted: 1, dropped: 1 });
+    expect(notes.value!.map((n) => n.operationId)).toEqual(['l1']);
+  });
+
+  it('review M1: a crash between the note write and the drop is idempotent (notes de-duplicated by operationId)', async () => {
+    const store = new MemoryOutboxStore();
+    await store.insert(legacy('QUEUED', 'l1'));
+    await store.insert({ ...legacy('QUEUED', 'l2'), seq: 2 });
+    const engine = newEngine(store, []);
+    // The previous run wrote the note of l1 (and an older note without an id), then died before dropping.
+    const older: LegacyDecisionNote = { requestId: 'apr-9', action: 'APPROVE', title: null, comment: null, decidedAt: '2026-12-14T10:00:00Z', status: 'QUEUED' };
+    const notes = { value: [older, legacyNoteOf(legacy('QUEUED', 'l1'))] as LegacyDecisionNote[] | null };
+    await expect(migrateLegacyDecisions(depsFor(engine, notes))).resolves.toEqual({ noted: 1, dropped: 2 });
+    expect(notes.value!.map((n) => n.operationId ?? n.requestId)).toEqual(['apr-9', 'l1', 'l2']);
+    expect(await engine.listOperations()).toEqual([]);
+    // Nothing left: a further run is a no-op.
+    await expect(migrateLegacyDecisions(depsFor(engine, notes))).resolves.toEqual({ noted: 0, dropped: 0 });
+  });
+});
+
+describe('review M8 / M2 / L7 helpers', () => {
+  it('inbox box from the item itself (no second delegated fetch)', () => {
+    expect(inboxBoxOf({ mine: { via: 'ROUTE', delegatedFrom: null } })).toBe('mine');
+    expect(inboxBoxOf({ mine: { via: 'DELEGATED', delegatedFrom: { id: 'u-4', name: 'Neha' } } })).toBe('delegated');
+    expect(inboxBoxOf({ mine: { via: 'DELEGATED', delegatedFrom: null } })).toBe('delegated');
+    expect(inboxBoxOf({ mine: null })).toBe('mine');
+  });
+
+  it('historyShowsDecision: my decision with that action and reason only', () => {
+    const h = (action: string, actor: string, comment: string | null) => ({ id: action + actor, action, stepIndex: 0, actor: { id: actor, name: actor }, onBehalfOf: null, comment, details: {}, createdAt: '' });
+    const detail = { history: [h('SUBMIT', 'u-1', null), h('APPROVE', 'u-3', null), h('RETURN', 'u-2', 'Add invoice')] };
+    expect(historyShowsDecision(detail, 'u-2', { action: 'RETURN', comment: ' Add invoice ' })).toMatchObject({ action: 'RETURN' });
+    expect(historyShowsDecision(detail, 'u-2', { action: 'APPROVE', comment: '' })).toBeNull(); // someone else's
+    expect(historyShowsDecision(detail, 'u-2', { action: 'RETURN', comment: 'other' })).toBeNull();
+    expect(historyShowsDecision(null, 'u-2', { action: 'RETURN', comment: '' })).toBeNull();
+  });
+
+  it('L7: the approver reason names the role, never the raw key when a name is known', () => {
+    const t = i18n.t.bind(i18n);
+    const reason = { code: 'ROLE_AT_ANCESTOR', params: { roleKey: 'AREA_MANAGER', nodeName: 'Pune Area' } };
+    const labels = roleLabelFrom([{ key: 'AREA_MANAGER', name: 'Area Manager' }]);
+    expect(approverReasonText(t, reason, labels)).toContain('Area Manager');
+    expect(approverReasonText(t, reason, labels)).not.toContain('AREA_MANAGER');
+    // The server's roleName wins.
+    expect(approverReasonText(t, { ...reason, params: { ...reason.params, roleName: 'Zonal Head' } }, labels)).toContain('Zonal Head');
   });
 });

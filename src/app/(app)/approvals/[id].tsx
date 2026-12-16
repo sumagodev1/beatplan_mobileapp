@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { actions, repos, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
   APPROVAL_ACTIONS, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
-  type ApprovalAction, type ApprovalDetail, type ApprovalSummary,
+  type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type PendingDecision,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
@@ -21,7 +21,7 @@ import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing } from '../../../ui/theme';
-import { approvalStatusLabel, approverReasonText, historyActionLabel, useLegacyApprovalNotes } from '../../../ui/approvals';
+import { approvalStatusLabel, approverReasonText, historyActionLabel, roleLabelFrom, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
   const { t } = useTranslation();
@@ -55,6 +55,8 @@ function ApprovalDetailScreen() {
   const online = useApp((s) => s.online);
   const dataVersion = useApp((s) => s.dataVersion);
   const mayAct = useApp((s) => canActOnApprovals(s.bootstrap));
+  const roles = useApp((s) => s.bootstrap?.roles);
+  const roleLabel = useMemo(() => roleLabelFrom(roles), [roles]);
   const legacy = useLegacyApprovalNotes();
   const legacyNote = legacy.notes.find((n) => n.requestId === id) ?? null;
   const [state, setState] = useState<{ loading: boolean; data: Loaded | null }>({ loading: true, data: null });
@@ -104,17 +106,17 @@ function ApprovalDetailScreen() {
     };
   }, [id, dataVersion, online]);
 
-  // The record is rendered with the schema sent with the request; the published form (stored offline) otherwise.
+  // The record is rendered with the schema sent with the request (§11.6: always sent unless the record is HIDDEN;
+  // `record.formKey` is the ENTITY key, not a form key, so there is no published-form fallback — review L1). Without
+  // a schema the values are shown as a readable summary.
   const detailForm = state.data?.detail?.form ?? null;
-  const formKey = state.data?.detail?.record?.formKey || null;
   useEffect(() => {
     let alive = true;
-    if (!detailForm?.schema && !formKey) return;
+    if (!detailForm?.schema) return;
     void (async () => {
       let raw: unknown = null;
       try {
-        raw = detailForm?.schema ?? (formKey ? (await actions.publishedForm(formKey))?.schema : null);
-        if (!raw) return;
+        raw = detailForm.schema;
         if (alive) setRawSchema(raw);
         const schema = migrate(raw);
         const masters: Record<string, MasterOption[]> = {};
@@ -131,7 +133,28 @@ function ApprovalDetailScreen() {
     return () => {
       alive = false;
     };
-  }, [detailForm, formKey]);
+  }, [detailForm]);
+
+  // Review M2: a decision on this request version sent without an answer locks the action and reason: "Try again"
+  // resends exactly that decision (same operationId) until the server answers.
+  const reqId = state.data?.summary?.id ?? null;
+  const reqVersion = state.data?.summary?.version ?? null;
+  const [locked, setLocked] = useState<PendingDecision | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!reqId || reqVersion === null) return;
+    void actions.pendingApprovalDecision({ id: reqId, version: reqVersion }).then((p) => {
+      if (!alive) return;
+      setLocked(p);
+      if (p) {
+        setChoice(p.action);
+        setReason(p.comment);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [reqId, reqVersion, dataVersion, busy]);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/approvals'));
   const data = state.data;
@@ -202,6 +225,11 @@ function ApprovalDetailScreen() {
       ) : null}
       {choice ? (
         <>
+          {locked ? (
+            <Body testID="approval-pending-locked" muted>
+              {t('approvals.pendingLocked')}
+            </Body>
+          ) : null}
           <TextField
             testID="approval-reason"
             label={REASON_REQUIRED.has(choice) ? `${t('approvals.reason')} *` : t('approvals.commentOptional')}
@@ -211,15 +239,16 @@ function ApprovalDetailScreen() {
               setReasonErr(null);
             }}
             multiline
+            editable={!locked}
             maxLength={REASON_MAX}
             error={reasonErr}
             style={{ minHeight: 72, maxHeight: 140 }}
           />
           <View style={ACTION_ROW}>
-            <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={actionButton} onPress={() => setChoice(null)} />
+            {locked ? null : <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={actionButton} onPress={() => setChoice(null)} />}
             <Button
               testID="approval-confirm"
-              title={t(`approvals.confirm.${choice}`)}
+              title={locked ? t('approvals.retrySame') : t(`approvals.confirm.${choice}`)}
               variant={choice === 'REJECT' ? 'danger' : 'primary'}
               style={actionButton}
               loading={busy}
@@ -290,8 +319,7 @@ function ApprovalDetailScreen() {
               schema={form.schema}
               values={d.record.data}
               masters={form.masters}
-              readOnly
-              today={todayStr()}
+              reviewMode
               record={{ entityKey: s.entityKey, recordId: s.recordId, state: d.record.stateKey }}
               testIDPrefix="record"
             />
@@ -321,7 +349,7 @@ function ApprovalDetailScreen() {
                       {a.name} · {approvalStatusLabel(t, a.status)}
                       {a.delegatedFrom ? ` ${t('approvals.onBehalfOf', { name: a.delegatedFrom.name })}` : ''}
                     </Body>
-                    {a.reason.code ? <Body muted>{approverReasonText(t, a.reason)}</Body> : null}
+                    {a.reason.code ? <Body muted>{approverReasonText(t, a.reason, roleLabel)}</Body> : null}
                   </View>
                 ))}
               </View>

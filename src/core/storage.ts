@@ -61,6 +61,8 @@ export const KEYS = {
   biometricEnabled: 'security.biometric.enabled',
   biometricOffered: 'security.biometric.offered',
   authNotice: 'auth.notice',
+  /** Approval decisions sent without an answer, by request id + version (session vault, review M2). */
+  pendingDecisions: 'approvals.pendingDecisions',
   // secure
   accessToken: 'auth_access_token',
   refreshToken: 'auth_refresh_token',

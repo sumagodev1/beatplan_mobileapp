@@ -1,0 +1,53 @@
+/**
+ * The organization's calendar day (PHASE6_CONTRACT §11.8.1 / §11.9.4): the server evaluates form `today`,
+ * `daysBetween`, date bounds and `today`-based conditions in the TENANT time zone, so the phone must too — never the
+ * device date (travel, a phone set to another zone, an org outside IST, the 00:00–05:30 IST window against UTC).
+ *
+ * The time zone is read through one adapter (`orgTimeZone`): bootstrap `tenant.timezone` (also accepted as
+ * `timeZone`), else `/auth/me` `tenant.timezone`, else DEFAULT_ORG_TIME_ZONE (the server's Tenant.timezone default,
+ * DECISIONS_LOG 2026-12-16). An unknown / invalid zone also falls back to the default. Pure module: unit-tested.
+ */
+
+/** Server default of Tenant.timezone (prisma schema) and the documented fallback when a payload lacks the field. */
+export const DEFAULT_ORG_TIME_ZONE = 'Asia/Kolkata';
+
+type WithTenantZone = { tenant?: { timezone?: unknown; timeZone?: unknown } | null } | null | undefined;
+
+function zoneOf(src: WithTenantZone): string | null {
+  const v = src?.tenant?.timezone ?? src?.tenant?.timeZone;
+  return typeof v === 'string' && v.trim() && isValidTimeZone(v.trim()) ? v.trim() : null;
+}
+
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The tenant time zone: bootstrap first, then /auth/me, then the documented default. */
+export function orgTimeZone(bootstrap: WithTenantZone, me?: WithTenantZone): string {
+  return zoneOf(bootstrap) ?? zoneOf(me) ?? DEFAULT_ORG_TIME_ZONE;
+}
+
+/** Fixed offsets (minutes) used only when the runtime has no time-zone data for Intl (never for other zones). */
+const FIXED_OFFSETS: Record<string, number> = { 'Asia/Kolkata': 330, 'Asia/Calcutta': 330, UTC: 0, 'Etc/UTC': 0 };
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** `YYYY-MM-DD` of `now` in the organization's time zone. */
+export function orgDayOf(timeZone: string, now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+    const day = `${get('year')}-${get('month')}-${get('day')}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  } catch {
+    // runtime without time-zone data: fixed offset below
+  }
+  const offset = FIXED_OFFSETS[timeZone] ?? FIXED_OFFSETS[DEFAULT_ORG_TIME_ZONE]!;
+  const d = new Date(now.getTime() + offset * 60_000);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}

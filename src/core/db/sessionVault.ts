@@ -4,10 +4,10 @@
  * plain AsyncStorage. Values stored by older builds in AsyncStorage are moved here on first read.
  */
 import { getDb } from './database';
-import { kv } from '../storage';
+import { KEYS, kv } from '../storage';
 
 /** Keys kept in the vault instead of AsyncStorage. */
-export const VAULT_KEYS: ReadonlySet<string> = new Set(['auth.bootstrap', 'auth.me']);
+export const VAULT_KEYS: ReadonlySet<string> = new Set<string>([KEYS.bootstrap, KEYS.me, KEYS.pendingDecisions]);
 
 export const sessionVault = {
   async getJSON<T>(key: string): Promise<T | null> {
@@ -27,6 +27,20 @@ export const sessionVault = {
         raw = legacy;
       }
     }
+    if (raw === null) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  },
+  /**
+   * Vault-only read that THROWS when the database cannot be read (no legacy fallback). For read-modify-write of
+   * values that must never be overwritten from a failed read (legacy approval notes, review M1).
+   */
+  async getJSONStrict<T>(key: string): Promise<T | null> {
+    const db = await getDb();
+    const raw = (await db.getFirstAsync<{ value: string }>('SELECT value FROM session_vault WHERE key = ?', [key]))?.value ?? null;
     if (raw === null) return null;
     try {
       return JSON.parse(raw) as T;

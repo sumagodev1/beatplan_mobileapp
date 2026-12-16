@@ -34,6 +34,10 @@ export const REASON_MAX = 2000;
 
 export type InboxBox = 'mine' | 'delegated';
 export const INBOX_BOXES: readonly InboxBox[] = ['mine', 'delegated'];
+/** Which tab an inbox item belongs to: `delegated` when my pending part is as a delegate (review M8). */
+export function inboxBoxOf(item: Pick<ApprovalSummary, 'mine'>): InboxBox {
+  return item.mine?.delegatedFrom || item.mine?.via === 'DELEGATED' ? 'delegated' : 'mine';
+}
 
 const str = z.string().catch('');
 const nullableStr = z.string().nullable().catch(null);
@@ -295,10 +299,15 @@ export function approvalTitle(a: Pick<ApprovalSummary, 'title' | 'entityKey' | '
  * out of the outbox at start and kept as a visible note: the approver opens the request online and decides again on
  * what the server shows now (DECISIONS_LOG 2026-12-16).
  */
-export type LegacyDecisionNote = { requestId: string; action: string; title: string | null; comment: string | null; decidedAt: string; status: string };
+export type LegacyDecisionNote = {
+  /** The dropped outbox op (de-duplication key; missing in notes written before 2026-12-16 review M1). */
+  operationId?: string;
+  requestId: string; action: string; title: string | null; comment: string | null; decidedAt: string; status: string;
+};
 export function legacyNoteOf(op: OutboxOperation): LegacyDecisionNote {
   const p = op.payload ?? {};
   return {
+    operationId: op.operationId,
     requestId: op.entityId,
     action: String(op.action ?? p.action ?? ''),
     title: typeof p.name === 'string' ? p.name : null,
@@ -309,4 +318,71 @@ export function legacyNoteOf(op: OutboxOperation): LegacyDecisionNote {
 }
 export function isLegacyApprovalOp(op: Pick<OutboxOperation, 'entity'>): boolean {
   return (op.entity as string) === LEGACY_APPROVAL_ENTITY;
+}
+
+export type LegacyMigrationDeps = {
+  /** Runs `fn` with no sync push / pull in flight (engine.exclusive). */
+  exclusive: <T>(fn: () => Promise<T>) => Promise<T>;
+  listOperations: () => Promise<OutboxOperation[]>;
+  dropOperations: (match: (op: OutboxOperation) => boolean) => Promise<OutboxOperation[]>;
+  /** Stored notes; MUST throw when the store cannot be read (a silent empty read would overwrite earlier notes). */
+  readNotes: () => Promise<LegacyDecisionNote[] | null>;
+  writeNotes: (notes: LegacyDecisionNote[]) => Promise<void>;
+};
+
+/**
+ * Review M1: legacy approval ops leave the outbox only AFTER their notes are persisted. In one exclusive section:
+ * list the legacy ops → append a note per unsent op (de-duplicated by operationId, so a crash between the write and
+ * the drop is idempotent) → drop exactly those operationIds. A failing read / write throws before anything is
+ * dropped (the ops stay for the next start; the engine never sends them). Settled (SYNCED) legacy rows are dropped
+ * without a note.
+ */
+export async function migrateLegacyDecisions(deps: LegacyMigrationDeps): Promise<{ noted: number; dropped: number }> {
+  return deps.exclusive(async () => {
+    const ops = (await deps.listOperations()).filter(isLegacyApprovalOp);
+    if (!ops.length) return { noted: 0, dropped: 0 };
+    const unsent = ops.filter((op) => op.status !== 'SYNCED');
+    let noted = 0;
+    if (unsent.length) {
+      const prev = (await deps.readNotes()) ?? [];
+      const known = new Set(prev.map((n) => n.operationId).filter((id): id is string => !!id));
+      const seen = new Set<string>();
+      const add: LegacyDecisionNote[] = [];
+      for (const op of unsent) {
+        if (known.has(op.operationId) || seen.has(op.operationId)) continue;
+        seen.add(op.operationId);
+        add.push(legacyNoteOf(op));
+      }
+      if (add.length) await deps.writeNotes([...prev, ...add]);
+      noted = add.length;
+    }
+    const ids = new Set(ops.map((op) => op.operationId));
+    const dropped = await deps.dropOperations((op) => ids.has(op.operationId));
+    return { noted, dropped: dropped.length };
+  });
+}
+
+/**
+ * Review M2: a decision sent without an answer (network / timeout / 5xx) is remembered per request id + version in
+ * the session vault (survives an app restart, wiped at sign-out). Until it is answered, a retry resends the SAME
+ * operationId, action and reason (the screen locks both), so the server replays it instead of refusing it.
+ */
+export type PendingDecision = { operationId: string; action: ApprovalAction; comment: string; at: string };
+export type PendingDecisions = Record<string, PendingDecision>;
+export const pendingDecisionKey = (requestId: string, version: number) => `${requestId}|${version}`;
+
+/**
+ * After a retry was refused with NOT_APPROVER: did the first attempt actually land? True when the reloaded history
+ * holds my decision with that action (and reason) — then the screen reports it as done, not refused.
+ */
+export function historyShowsDecision(
+  detail: Pick<ApprovalDetail, 'history'> | null | undefined,
+  userId: string | null | undefined,
+  pending: Pick<PendingDecision, 'action' | 'comment'>,
+): ApprovalHistoryItem | null {
+  if (!detail || !userId) return null;
+  const comment = pending.comment.trim();
+  return (
+    detail.history.find((h) => h.action === pending.action && h.actor?.id === userId && (h.comment ?? '').trim() === comment) ?? null
+  );
 }

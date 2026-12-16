@@ -783,6 +783,8 @@
     "moreOnWeb": "Details on the web",
     "actionsLabel": "Your decision",
     "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
-    "recordHidden": "You can follow this request, but the record details are not shown to you."
+    "recordHidden": "You can follow this request, but the record details are not shown to you.",
+    "pendingLocked": "Your earlier decision got no answer yet. Send it again — the decision and reason cannot be changed until the server answers.",
+    "retrySame": "Send again"
   }
 }

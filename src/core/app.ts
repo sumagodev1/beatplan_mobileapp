@@ -22,7 +22,7 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -47,8 +47,9 @@ import { nextStateFor } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
-  actionBody, decisionFailure, INBOX_BOXES, isLegacyApprovalOp, legacyNoteOf, REASON_MAX, reasonError, summaryOf,
+  actionBody, approvalErrorReason, inboxBoxOf, decisionFailure, historyShowsDecision, migrateLegacyDecisions, pendingDecisionKey, REASON_MAX, reasonError, summaryOf,
   type ApprovalAction, type ApprovalActionResult, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
+  type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -354,29 +355,55 @@ async function storeTokens(access: string, refresh: string) {
   await secure.set(KEYS.refreshToken, refresh);
 }
 
-/** Decision attempts that got no answer yet (request|version|action|comment → operationId): a retry is replayed. */
-const decisionAttempts = new Map<string, string>();
 /** Encrypted DB (session vault, wiped with the session): notes of legacy decisions that were not sent. */
 const LEGACY_APPROVAL_NOTES_KEY = 'approvals.legacyDecisionNotes';
 
 /**
  * Builds before 2026-12-16 queued approval decisions in the offline outbox. Approvals are online-only now (F.7): such
  * decisions are NOT sent automatically — a decision taken offline on a possibly outdated request would be applied
- * without the approver seeing the current state. They are taken out of the outbox (before any sync run) and kept as a
- * visible note on the approvals screens ("decide again"); the requests themselves stay in the inbox while pending.
- * DECISIONS_LOG 2026-12-16. Never throws (start-up must finish).
+ * without the approver seeing the current state. They are kept as a visible note on the approvals screens ("decide
+ * again") and only THEN taken out of the outbox (review M1, see migrateLegacyDecisions); the requests themselves stay
+ * in the inbox while pending. DECISIONS_LOG 2026-12-16. Never throws (start-up must finish).
  */
 export async function migrateLegacyApprovals() {
   try {
-    const dropped = await engine.exclusive(() => engine.dropOperations((op) => isLegacyApprovalOp(op) && op.status !== 'SYNCED'));
-    // Settled history rows of the old entity are removed too (they are not sync entities any more).
-    await engine.exclusive(() => engine.dropOperations((op) => isLegacyApprovalOp(op)));
-    if (!dropped.length) return;
-    const prev = (await sessionVault.getJSON<LegacyDecisionNote[]>(LEGACY_APPROVAL_NOTES_KEY)) ?? [];
-    await sessionVault.setJSON(LEGACY_APPROVAL_NOTES_KEY, [...prev, ...dropped.map(legacyNoteOf)]);
-    await refreshCounts();
+    const { dropped } = await migrateLegacyDecisions({
+      exclusive: (fn) => engine.exclusive(fn),
+      listOperations: () => engine.listOperations(),
+      dropOperations: (match) => engine.dropOperations(match),
+      readNotes: () => sessionVault.getJSONStrict<LegacyDecisionNote[]>(LEGACY_APPROVAL_NOTES_KEY),
+      writeNotes: (notes) => sessionVault.setJSON(LEGACY_APPROVAL_NOTES_KEY, notes),
+    });
+    if (dropped) await refreshCounts();
   } catch {
-    // DB not ready: tried again at the next start / sign-in; the engine never sends them (no approval sync entity)
+    // DB not ready / vault write failed: nothing was dropped; tried again at the next start / sign-in. The engine never
+    // sends them (no approval sync entity).
+  }
+}
+
+/**
+ * Review M2: decisions sent without an answer, by request id + version, in the session vault (survive a restart,
+ * removed at sign-out via SESSION_KEYS). `pendingMemory` mirrors it for this run and is read only when the vault cannot
+ * be read; it is cleared with the session too.
+ */
+let pendingMemory: PendingDecisions = {};
+async function readPendingDecisions(): Promise<PendingDecisions> {
+  try {
+    return (await sessionVault.getJSONStrict<PendingDecisions>(KEYS.pendingDecisions)) ?? {};
+  } catch {
+    return { ...pendingMemory }; // vault unreadable: this run's mirror
+  }
+}
+async function writePendingDecision(key: string, value: PendingDecision | null) {
+  const all = await readPendingDecisions();
+  if (value) all[key] = value;
+  else delete all[key];
+  if (value) pendingMemory[key] = value;
+  else delete pendingMemory[key];
+  try {
+    await sessionVault.setJSON(KEYS.pendingDecisions, all);
+  } catch {
+    // vault unavailable: the in-memory copy still covers retries in this run
   }
 }
 
@@ -1065,42 +1092,29 @@ export const actions = {
     }
   },
 
-  /** A published form, from the phone when stored (offline), else fetched (online) and stored. */
-  async publishedForm(key: string): Promise<PublishedForm | null> {
-    const stored = await repos.forms.get(key);
-    if (stored) return stored;
-    if (!get().online) return null;
-    const form = await api.publishedForm(key);
-    const cv = await kv.getItem(KEYS.tenantConfigVersion);
-    await repos.forms.put(form, cv === null ? null : Number(cv));
-    return form;
-  },
-
   /**
-   * Fetches the inbox (online) into the phone's cache: `box=mine` (everything waiting for me) and `box=delegated` (the
-   * subset I decide as a delegate). Offline → the cached copy stays readable.
+   * Fetches the inbox (online) into the phone's cache. Only `box=mine` is fetched: it already holds everything waiting
+   * for me, and `delegated` is its subset, classified from each item's `mine.delegatedFrom` / `mine.via` (review M8 —
+   * no second, redundant box fetch). Offline → the cached copy stays readable.
    */
   async refreshApprovals(): Promise<{ ok: boolean; error?: unknown }> {
     if (!canViewApprovals(get().bootstrap)) return { ok: false, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'approval.inbox.view' }) };
     if (!get().online) return { ok: false, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
     try {
-      const byBox: Record<InboxBox, ApprovalSummary[]> = { mine: [], delegated: [] };
-      for (const box of INBOX_BOXES) {
-        let cursor: string | null = null;
-        for (let page = 0; page < 20; page++) {
-          const res = await api.approvalsInbox({ box, cursor, limit: 50 });
-          byBox[box].push(...res.items);
-          cursor = res.nextCursor;
-          if (!cursor) break;
-        }
+      const items: ApprovalSummary[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 20; page++) {
+        const res = await api.approvalsInbox({ box: 'mine', cursor, limit: 50 });
+        items.push(...res.items);
+        cursor = res.nextCursor;
+        if (!cursor) break;
       }
-      const delegated = new Set(byBox.delegated.map((i) => i.id));
       const seen = new Set<string>();
       const entries: { item: ApprovalSummary; box: InboxBox }[] = [];
-      for (const item of [...byBox.mine, ...byBox.delegated]) {
+      for (const item of items) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
-        entries.push({ item, box: delegated.has(item.id) ? 'delegated' : 'mine' });
+        entries.push({ item, box: inboxBoxOf(item) });
       }
       await repos.approvals.replaceInbox(entries);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
@@ -1138,25 +1152,44 @@ export const actions = {
     const problem = reasonError(action, comment);
     if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, [problem === 'REQUIRED' ? { path: 'comment', code: 'REQUIRED' } : { path: 'comment', code: 'MAX', params: { kind: 'length', limit: REASON_MAX } }]);
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Approvals need a connection', true);
-    const key = `${request.id}|${request.version}|${action}|${comment.trim()}`;
-    const operationId = decisionAttempts.get(key) ?? uuid();
-    decisionAttempts.set(key, operationId);
+    const key = pendingDecisionKey(request.id, request.version);
+    const pending = (await readPendingDecisions())[key] ?? null;
+    // A decision on this version is still waiting for its answer: only that same decision may be retried (the screen
+    // locks the action and reason). Anything else would be a second, different decision on the same step.
+    if (pending && (pending.action !== action || pending.comment !== comment.trim())) {
+      throw new ApiError('CONFLICT', 'An earlier decision on this request is still waiting for an answer', false, { reason: 'DECISION_PENDING' });
+    }
+    const attempt: PendingDecision = pending ?? { operationId: uuid(), action, comment: comment.trim(), at: new Date().toISOString() };
+    if (!pending) await writePendingDecision(key, attempt);
     try {
-      const res = await api.approvalAction(request.id, actionBody(action, operationId, request.version, comment));
-      decisionAttempts.delete(key);
+      const res = await api.approvalAction(request.id, actionBody(action, attempt.operationId, request.version, attempt.comment));
+      await writePendingDecision(key, null);
       await actions.approvalDetail(request.id);
       void actions.refreshApprovals();
       return res;
     } catch (e) {
       const failure = decisionFailure(e);
-      if (failure !== 'RETRY') decisionAttempts.delete(key);
+      if (failure === 'RETRY') throw e; // kept: the next try resends the same operationId / action / reason
+      await writePendingDecision(key, null);
       // Server wins: reload what the server holds now (decided elsewhere / next step / no longer mine).
-      if (failure !== 'RETRY') {
-        await actions.approvalDetail(request.id);
-        void actions.refreshApprovals();
+      const { detail } = await actions.approvalDetail(request.id);
+      void actions.refreshApprovals();
+      // A retry refused with NOT_APPROVER: the first attempt may have landed (ALL step: I am no longer pending).
+      // The history decides — my decision there means it was applied, not refused.
+      if (pending && approvalErrorReason(e) === 'NOT_APPROVER') {
+        const landed = historyShowsDecision(detail, get().bootstrap?.user.id, attempt);
+        if (landed && detail) {
+          return { requestId: request.id, action, status: detail.status, stepIndex: landed.stepIndex ?? detail.step.index, replayed: true, version: detail.version };
+        }
       }
       throw e;
     }
+  },
+
+  /** The decision on this request version still waiting for an answer (the screen locks action + reason), if any. */
+  async pendingApprovalDecision(request: Pick<ApprovalSummary, 'id' | 'version'>): Promise<PendingDecision | null> {
+    if (get().session !== 'signedIn') return null;
+    return (await readPendingDecisions())[pendingDecisionKey(request.id, request.version)] ?? null;
   },
 
   /** Decisions queued offline by a build before 2026-12-16 that were not sent (see migrateLegacyApprovals). */
@@ -1269,7 +1302,7 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.pendingLocationDisclosure],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -1281,6 +1314,7 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   setTenantTerminology({});
+  pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
   // bootstrap's), which then is the pre-sign-in source until the next discover / sign-in.
   const lastBranding = forgetOrg ? null : get().bootstrap?.tenant.branding ?? null;

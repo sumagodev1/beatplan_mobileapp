@@ -12,6 +12,7 @@ import { formatDateValue, formatTimeValue, localDigits, monthWeeks, parseDateVal
 import { errorText, localize } from '../ui/forms/formText';
 import type { FormSchema, FormValues, MasterOption } from '../core/forms/types';
 import { useApp } from '../core/app';
+import { DEFAULT_ORG_TIME_ZONE, orgDayOf, orgTimeZone } from '../core/orgTime';
 
 jest.mock('expo-router', () => {
   const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -452,5 +453,82 @@ describe('form text helpers', () => {
   });
   it('formatNumber in Indian grouping', () => {
     expect(formatNumber(1234567.5, 'en', { type: 'currency' }, 'INR')).toBe('INR 12,34,567.50');
+  });
+});
+
+describe('review H1: `today` is the organization\'s day (tenant time zone), not the device date', () => {
+  const sch: FormSchema = {
+    schemaVersion: 1,
+    fields: [
+      { key: 'on', type: 'date', labels: { en: 'Visit date' } },
+      { key: 'age', type: 'calculated', labels: { en: 'Days ago' }, expression: { daysBetween: [{ var: 'on' }, { today: [] }] } },
+      { key: 'todayOnly', type: 'text', labels: { en: 'Today flag' }, visibleIf: { '==': [{ today: [] }, '2026-12-17'] } },
+      { key: 'yesterdayOnly', type: 'text', labels: { en: 'UTC flag' }, visibleIf: { '==': [{ today: [] }, '2026-12-16'] } },
+    ],
+  };
+  afterEach(() => jest.useRealTimers());
+
+  it('orgDayOf / orgTimeZone: 23:00 UTC is already the next day in Asia/Kolkata; documented fallback', () => {
+    const at = new Date('2026-12-16T23:00:00Z');
+    expect(orgDayOf('Asia/Kolkata', at)).toBe('2026-12-17');
+    expect(orgDayOf('UTC', at)).toBe('2026-12-16');
+    expect(orgDayOf('America/New_York', at)).toBe('2026-12-16');
+    expect(orgTimeZone({ tenant: { timezone: 'America/New_York' } })).toBe('America/New_York');
+    expect(orgTimeZone({ tenant: {} }, { tenant: { timezone: 'Asia/Dubai' } })).toBe('Asia/Dubai');
+    expect(orgTimeZone(null)).toBe(DEFAULT_ORG_TIME_ZONE);
+    expect(orgTimeZone({ tenant: { timezone: 'Not/AZone' } })).toBe('Asia/Kolkata');
+  });
+
+  it('fake clock at 23:00 UTC, org in Asia/Kolkata: the renderer evaluates `today` as 2026-12-17', () => {
+    jest.useFakeTimers({ now: new Date('2026-12-16T23:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    const prev = useApp.getState().bootstrap;
+    act(() => useApp.setState({ bootstrap: { user: { id: 'u1' }, roles: [], tenant: { timezone: 'Asia/Kolkata' } } as never }));
+    render(<FormRenderer schema={sch} values={{ on: '2026-12-16' }} onChange={() => undefined} showErrors />);
+    expect(screen.getByTestId('form-todayOnly')).toBeTruthy();
+    expect(screen.queryByTestId('form-yesterdayOnly')).toBeNull();
+    // daysBetween(visit date, today): one day on the organization's calendar (0 with the UTC date).
+    expect(screen.getByTestId('form-age')).toHaveProp('accessibilityLabel', 'Days ago: 1');
+    act(() => useApp.setState({ bootstrap: prev }));
+  });
+
+  it('same clock, org in UTC: the day is 2026-12-16', () => {
+    jest.useFakeTimers({ now: new Date('2026-12-16T23:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    const prev = useApp.getState().bootstrap;
+    act(() => useApp.setState({ bootstrap: { user: { id: 'u1' }, roles: [], tenant: { timezone: 'UTC' } } as never }));
+    render(<FormRenderer schema={sch} values={{}} onChange={() => undefined} />);
+    expect(screen.getByTestId('form-yesterdayOnly')).toBeTruthy();
+    expect(screen.queryByTestId('form-todayOnly')).toBeNull();
+    act(() => useApp.setState({ bootstrap: prev }));
+  });
+});
+
+describe('review H2: reviewMode renders what the requester submitted', () => {
+  const sch: FormSchema = {
+    schemaVersion: 1,
+    fields: [
+      { key: 'sec', type: 'section', labels: { en: 'Sales only' }, visibleIf: { in: ['SALES', { var: '$ctx.roles' }] } },
+      { key: 'discount', type: 'number', labels: { en: 'Discount' }, required: true, visibleIf: { in: ['SALES', { var: '$ctx.roles' }] } },
+      { key: 'emptyHidden', type: 'text', labels: { en: 'Empty hidden' }, visibleIf: { in: ['SALES', { var: '$ctx.roles' }] } },
+      { key: 'sec2', type: 'section', labels: { en: 'Totals' } },
+      { key: 'qty', type: 'number', labels: { en: 'Qty' }, required: true },
+      { key: 'total', type: 'calculated', labels: { en: 'Total' }, expression: { '*': [{ var: 'qty' }, { var: '$ctx.roles.length' }] } },
+    ],
+  };
+  const values = { discount: 12, qty: 3, total: 42 };
+
+  it('a role-bound field with a stored value is shown to an approver without that role; stored calculated value, no required marks', () => {
+    const prev = useApp.getState().bootstrap;
+    act(() => useApp.setState({ bootstrap: { user: { id: 'u2' }, roles: [{ key: 'MANAGER', name: 'Manager' }] } as never }));
+    const view = render(<FormRenderer schema={sch} values={values} readOnly />);
+    // Plain read-only uses the approver's $ctx: the SALES-only field is hidden.
+    expect(screen.queryByTestId('form-discount')).toBeNull();
+    view.rerender(<FormRenderer schema={sch} values={values} reviewMode />);
+    expect(screen.getByTestId('form-discount')).toHaveProp('accessibilityLabel', 'Discount: 12');
+    expect(screen.getByTestId('form-sec')).toBeTruthy(); // its section, because a field under it is shown
+    expect(screen.queryByTestId('form-emptyHidden')).toBeNull(); // hidden for me and nothing stored
+    expect(screen.getByTestId('form-total')).toHaveProp('accessibilityLabel', 'Total: 42'); // stored, not 3 × 1
+    expect(screen.getByTestId('form-qty')).toHaveProp('accessibilityLabel', 'Qty: 3');
+    expect(screen.queryByText(/\*/)).toBeNull();
+    act(() => useApp.setState({ bootstrap: prev }));
   });
 });

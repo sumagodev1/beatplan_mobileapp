@@ -104,7 +104,6 @@ beforeEach(async () => {
   jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
   jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail, box: 'mine', fetchedAt: 1 });
   jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail });
-  jest.spyOn(actions, 'publishedForm').mockResolvedValue(null);
   jest.spyOn(actions, 'legacyApprovalNotes').mockResolvedValue([]);
 });
 
@@ -428,21 +427,164 @@ describe('app actions: decisions are online-only (F.7)', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('start-up migration: legacy approval ops leave the outbox, their notes are kept (not sent)', async () => {
+  it('start-up migration: notes written first, then exactly those legacy ops leave the outbox (not sent)', async () => {
     const legacy = {
       operationId: 'l1', seq: 1, entity: 'approval', entityId: 'apr-1', op: 'ACTION', action: 'APPROVE', payload: { action: 'APPROVE', name: 'Laptop' },
       baseVersion: 3, status: 'QUEUED', attempts: 0, nextAttemptAt: 0, clientTime: '2026-12-15T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null,
     } as unknown as OutboxOperation;
+    const visit = { ...legacy, operationId: 'v1', entity: 'visit' } as OutboxOperation;
+    const order: string[] = [];
     jest.spyOn(engine, 'exclusive').mockImplementation((fn) => fn());
-    const drop = jest.spyOn(engine, 'dropOperations').mockResolvedValueOnce([legacy]).mockResolvedValueOnce([]);
-    jest.spyOn(sessionVault, 'getJSON').mockResolvedValue(null);
-    const save = jest.spyOn(sessionVault, 'setJSON').mockResolvedValue(undefined);
+    (engine.listOperations as jest.Mock).mockResolvedValue([legacy, visit]);
+    const drop = jest.spyOn(engine, 'dropOperations').mockImplementation(async () => (order.push('drop'), [legacy]));
+    jest.spyOn(sessionVault, 'getJSONStrict').mockResolvedValue(null);
+    const save = jest.spyOn(sessionVault, 'setJSON').mockImplementation(async () => void order.push('save'));
     const send = jest.spyOn(api, 'approvalAction');
     await migrateLegacyApprovals();
-    expect(drop).toHaveBeenCalledTimes(2);
+    expect(order).toEqual(['save', 'drop']);
     expect(drop.mock.calls[0]![0](legacy)).toBe(true);
-    expect(drop.mock.calls[0]![0]({ ...legacy, entity: 'visit' } as OutboxOperation)).toBe(false);
-    expect(save).toHaveBeenCalledWith('approvals.legacyDecisionNotes', [expect.objectContaining({ requestId: 'apr-1', action: 'APPROVE', title: 'Laptop' })]);
+    expect(drop.mock.calls[0]![0](visit)).toBe(false);
+    expect(save).toHaveBeenCalledWith('approvals.legacyDecisionNotes', [expect.objectContaining({ operationId: 'l1', requestId: 'apr-1', action: 'APPROVE', title: 'Laptop' })]);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('start-up migration with a failing vault write: nothing dropped, start-up still finishes', async () => {
+    const legacy = { operationId: 'l1', entity: 'approval', entityId: 'apr-1', status: 'QUEUED', payload: {}, clientTime: '2026-12-15T10:00:00Z' } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'exclusive').mockImplementation((fn) => fn());
+    (engine.listOperations as jest.Mock).mockResolvedValue([legacy]);
+    const drop = jest.spyOn(engine, 'dropOperations');
+    jest.spyOn(sessionVault, 'getJSONStrict').mockResolvedValue(null);
+    jest.spyOn(sessionVault, 'setJSON').mockRejectedValue(new Error('vault locked'));
+    await expect(migrateLegacyApprovals()).resolves.toBeUndefined();
+    expect(drop).not.toHaveBeenCalled();
+  });
+});
+
+describe('review M2: a decision without an answer is kept per request + version (session vault)', () => {
+  /** The session vault, in memory. */
+  let vault: Map<string, unknown>;
+  const ok = { requestId: 'apr-1', action: 'APPROVE', status: 'PENDING', stepIndex: 0, replayed: false, version: 3 };
+  beforeEach(() => {
+    vault = new Map();
+    jest.spyOn(sessionVault, 'getJSONStrict').mockImplementation(async (k: string) => (vault.has(k) ? JSON.parse(JSON.stringify(vault.get(k))) : null) as never);
+    jest.spyOn(sessionVault, 'setJSON').mockImplementation(async (k: string, v: unknown) => void vault.set(k, JSON.parse(JSON.stringify(v))));
+    (actions.approvalDetail as jest.Mock).mockResolvedValue({ detail });
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+  });
+
+  it('stored in the vault (not in memory only): the retry after a "restart" reuses operationId, action and reason', async () => {
+    const send = jest.spyOn(api, 'approvalAction').mockRejectedValueOnce(new ApiError('TIMEOUT', 'x', true));
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).rejects.toMatchObject({ code: 'TIMEOUT' });
+    const stored = (vault.get('approvals.pendingDecisions') as Record<string, { operationId: string; action: string; comment: string }>)['apr-1|3'];
+    expect(stored).toMatchObject({ action: 'APPROVE', comment: 'ok', operationId: send.mock.calls[0]![1].operationId });
+    await expect(actions.pendingApprovalDecision(summary)).resolves.toMatchObject({ action: 'APPROVE', comment: 'ok' });
+    // Another version of the request (step completed) is not locked.
+    await expect(actions.pendingApprovalDecision({ ...summary, version: 4 })).resolves.toBeNull();
+    send.mockResolvedValueOnce({ ...ok, replayed: true });
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).resolves.toMatchObject({ replayed: true });
+    expect(send.mock.calls[1]![1].operationId).toBe(stored!.operationId);
+    expect((vault.get('approvals.pendingDecisions') as Record<string, unknown>)['apr-1|3']).toBeUndefined();
+  });
+
+  it('while pending, a different action or reason is refused locally (never a second decision)', async () => {
+    const send = jest.spyOn(api, 'approvalAction').mockRejectedValueOnce(new ApiError('TIMEOUT', 'x', true));
+    await expect(actions.decideApproval(summary, 'RETURN', 'Add invoice')).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await expect(actions.decideApproval(summary, 'APPROVE', '')).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'DECISION_PENDING' } });
+    await expect(actions.decideApproval(summary, 'RETURN', 'Edited reason')).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('NOT_APPROVER after a retry: reloads, and my decision in the history means it was applied (not "refused")', async () => {
+    const mine = { id: 'h2', action: 'APPROVE', stepIndex: 0, actor: { id: demoBootstrap.user.id, name: 'Me' }, onBehalfOf: null, comment: 'ok', details: {}, createdAt: '2026-12-16T10:00:00Z' };
+    (actions.approvalDetail as jest.Mock).mockResolvedValue({ detail: { ...detail, history: [...detail.history, mine] } });
+    jest.spyOn(api, 'approvalAction')
+      .mockRejectedValueOnce(new ApiError('TIMEOUT', 'x', true))
+      .mockRejectedValueOnce(new ApiError('FORBIDDEN', 'x', false, { reason: 'NOT_APPROVER' }, 403));
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).resolves.toMatchObject({ requestId: 'apr-1', action: 'APPROVE', replayed: true });
+    expect(actions.approvalDetail).toHaveBeenCalledWith('apr-1');
+    await expect(actions.pendingApprovalDecision(summary)).resolves.toBeNull();
+  });
+
+  it('NOT_APPROVER after a retry with no such decision in the history: refused, pending cleared', async () => {
+    jest.spyOn(api, 'approvalAction')
+      .mockRejectedValueOnce(new ApiError('TIMEOUT', 'x', true))
+      .mockRejectedValueOnce(new ApiError('FORBIDDEN', 'x', false, { reason: 'NOT_APPROVER' }, 403));
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(actions.pendingApprovalDecision(summary)).resolves.toBeNull();
+  });
+
+  it('cleared on sign-out (session vault key removed with the session)', async () => {
+    jest.spyOn(api, 'approvalAction').mockRejectedValueOnce(new ApiError('TIMEOUT', 'x', true));
+    await expect(actions.decideApproval(summary, 'APPROVE', 'ok')).rejects.toMatchObject({ code: 'TIMEOUT' });
+    const removed = jest.spyOn(sessionVault, 'remove').mockImplementation(async (k: string) => void vault.delete(k));
+    await actions.logout(false);
+    expect(removed).toHaveBeenCalledWith('approvals.pendingDecisions');
+    useApp.setState({ session: 'signedIn', bootstrap: perms(MANAGER) });
+    await expect(actions.pendingApprovalDecision(summary)).resolves.toBeNull();
+  });
+
+  it('screen: a pending decision locks the action and reason; only "send again"', async () => {
+    vault.set('approvals.pendingDecisions', { 'apr-1|3': { operationId: 'op-9', action: 'RETURN', comment: 'Add invoice', at: '2026-12-16T10:00:00Z' } });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-pending-locked')).toHaveTextContent(contains(tr('approvals.pendingLocked')));
+    expect(screen.getByTestId('approval-reason').props.value).toBe('Add invoice');
+    expect(screen.getByTestId('approval-reason').props.editable).toBe(false);
+    expect(screen.queryByTestId('approval-cancel')).toBeNull();
+    expect(screen.getByTestId('approval-confirm')).toHaveTextContent(contains(tr('approvals.retrySame')));
+  });
+});
+
+describe('review M8 / L1 / L7 / H2 on the approval screens', () => {
+  it('M8: the inbox fetches box=mine only and classifies delegated items from the item', async () => {
+    const delegatedItem = { ...summary, id: 'apr-2', mine: { via: 'DELEGATED', delegatedFrom: { id: 'u-4', name: 'Neha' } } };
+    const inbox = jest.spyOn(api, 'approvalsInbox').mockResolvedValue({ items: [summary, delegatedItem], nextCursor: null });
+    const replace = jest.spyOn(repos.approvals, 'replaceInbox').mockResolvedValue(undefined);
+    await expect(actions.refreshApprovals()).resolves.toEqual({ ok: true });
+    expect(inbox).toHaveBeenCalledTimes(1);
+    expect(inbox.mock.calls[0]![0]).toMatchObject({ box: 'mine' });
+    expect(replace.mock.calls[0]![0].map((e) => [e.item.id, e.box])).toEqual([['apr-1', 'mine'], ['apr-2', 'delegated']]);
+  });
+
+  it('L1: no form with the request → readable summary, never /forms/<entityKey>/published', async () => {
+    const published = jest.spyOn(api, 'publishedForm');
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-record')).toBeTruthy();
+    expect(published).not.toHaveBeenCalled();
+  });
+
+  it('L7: approver reasons show the role name the phone knows, not the role key', async () => {
+    const withRole = parseApprovalDetail({
+      ...detail,
+      steps: [{ ...detail.steps[0]!, approvers: [{ ...detail.steps[0]!.approvers[0]!, reason: { code: 'ROLE_AT_ANCESTOR', params: { roleKey: 'AREA_MANAGER', nodeName: 'Pune Area' } } }] }],
+    });
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: withRole, box: 'mine', fetchedAt: 1 });
+    (actions.approvalDetail as jest.Mock).mockResolvedValue({ detail: withRole });
+    useApp.setState({ bootstrap: { ...perms(MANAGER), roles: [{ key: 'AREA_MANAGER', name: 'Area Manager' }] } });
+    render(<ApprovalDetailScreen />);
+    const approver = await screen.findByTestId('approver-0-u-2');
+    expect(approver).toHaveTextContent(/Area Manager at Pune Area/);
+    expect(approver).not.toHaveTextContent(/AREA_MANAGER/);
+  });
+
+  it('H2: review mode — a role-bound field the approver cannot fill and the STORED calculated value are shown', async () => {
+    const schema = {
+      schemaVersion: 1,
+      fields: [
+        { key: 'item', type: 'text', labels: { en: 'Item' } },
+        { key: 'cost', type: 'number', labels: { en: 'Cost' }, visibleIf: { in: ['SALES', { var: '$ctx.roles' }] } },
+        { key: 'qty', type: 'number', labels: { en: 'Qty' } },
+        { key: 'total', type: 'calculated', labels: { en: 'Total' }, expression: { '*': [{ var: 'qty' }, { var: 'cost' }] } },
+        { key: 'mobileNote', type: 'text', labels: { en: 'Phone note' }, visibleIf: { '==': [{ var: '$ctx.channel' }, 'WEB'] } },
+      ],
+    };
+    const withForm = { ...detail, record: { ...detail.record!, data: { item: 'Laptop', cost: 50000, qty: 2, total: 99999 } }, form: { key: 'asset', version: 1, schema } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: withForm, box: 'mine', fetchedAt: 1 });
+    (actions.approvalDetail as jest.Mock).mockResolvedValue({ detail: withForm });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('record-cost')).toHaveTextContent(/50,000/);
+    expect(screen.getByTestId('record-total')).toHaveTextContent(/99,999/); // stored, not recomputed (100,000)
+    expect(screen.queryByTestId('record-mobileNote')).toBeNull(); // hidden for me AND no stored value
   });
 });
