@@ -4,6 +4,7 @@
  * gating of field actions, effective policy and navigation stored offline.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { emptyCustomer } from '../core/customers/record';
 import { actions, engine, LOCATION_DISCLOSURE_TEXT_VERSION, useApp } from '../core/app';
 import { wipeDatabase } from '../core/db/database';
 import {
@@ -75,7 +76,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
 });
 
-const customer = { name: 'New Outlet', phone: null, category: 'A', address: null, lat: null, lng: null };
+const customer = { ...emptyCustomer('x'), name: 'New Outlet', category: 'A' };
 
 describe('bootstrap authorization (stored offline)', () => {
   it('carries permissions, channels, scope, roles, authzVersion, effective policy and navigation; all stored', async () => {

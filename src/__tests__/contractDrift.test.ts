@@ -82,6 +82,8 @@ const bootstrap: Required<Bootstrap> = {
   navigation: { tabs: [], drawer: [] },
   hierarchy: { reporting: null, territory: null },
   hierarchyFetchedAt: 0,
+  orgSettings: null,
+  calendar: null,
 };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
@@ -91,7 +93,11 @@ const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name:
  * PHASE5 fields the phone already reads but the backend's openapi.json may not publish yet: tolerated (left out of the
  * exact key comparison) only while the spec lacks them; once the spec has them the comparison is exact again.
  */
-const PHASE5_OPTIONAL = ['hierarchy'];
+/**
+ * PHASE7_CONTRACT §1/§2 (orgSettings, calendar on the bootstrap; employeeProfile on /auth/me): same rule — tolerated
+ * while the spec lacks them, exact once it has them, and always optional on the phone (cached copies lack them).
+ */
+const PHASE5_OPTIONAL = ['hierarchy', 'orgSettings', 'calendar', 'employeeProfile'];
 const pending = (name: string) => PHASE5_OPTIONAL.filter((k) => !(k in (schemas()[name]?.properties ?? {})));
 /** Phone-local fields stored with a server payload (never on the wire, review L13): left out of the comparison. */
 const LOCAL_ONLY = ['hierarchyFetchedAt'];
@@ -136,6 +142,7 @@ const me: Required<Me> = {
   authzVersion: 1,
   hierarchy: { reporting: null, territory: null },
   hierarchyFetchedAt: 0,
+  employeeProfile: null,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };

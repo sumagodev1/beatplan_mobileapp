@@ -1,5 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
+import { customerFromServer } from '../customers/record';
+import type { DuplicateRow } from '../customers/duplicates';
+import { parseBeat, type Beat } from '../beats';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
@@ -14,11 +17,34 @@ const SYNC_STATUS_SQL = (alias: string) =>
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
 const str = (v: unknown) => (v == null ? null : String(v));
 
+/**
+ * Local row → Customer. Column values win; the Phase 7 extras live as JSON in `data` (rows written before Phase 7
+ * have none → empty Phase 7 fields).
+ */
 export function customerFromRow(r: R): WithSync<Customer> {
-  return {
-    id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), category: str(r.category),
-    address: str(r.address), lat: num(r.lat), lng: num(r.lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
-  };
+  let extra: R = {};
+  try {
+    extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+  } catch {
+    extra = {};
+  }
+  const c = customerFromServer({
+    ...extra,
+    id: r.id, code: r.code, name: r.name, phone: r.phone, category: r.category, address: r.address, lat: r.lat, lng: r.lng,
+    version: r.version, taxId: r.tax_id ?? extra.taxId, email: r.email ?? extra.email, type: r.type ?? extra.type,
+    customerClass: r.class_code ?? extra.customerClass, status: r.status ?? extra.status,
+    verificationStatus: r.verification_status ?? extra.verificationStatus, territoryNodeId: r.territory_node_id ?? extra.territoryNodeId,
+  });
+  return { ...c, syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED' };
+}
+/** Everything not in a column goes to `data` (JSON). */
+function customerData(c: Customer): string {
+  return JSON.stringify({
+    priority: c.priority, visitFrequency: c.visitFrequency, visitEveryDays: c.visitEveryDays, city: c.city, pincode: c.pincode,
+    territoryName: c.territoryName, assignedUserId: c.assignedUserId, verificationLabels: c.verificationLabels,
+    locationAccuracyM: c.locationAccuracyM, locationCapturedAt: c.locationCapturedAt, parentCustomerId: c.parentCustomerId,
+    contacts: c.contacts, customData: c.customData,
+  });
 }
 export function visitFromRow(r: R): WithSync<Visit> {
   return {
@@ -38,16 +64,40 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
 
 export function createRepositories(db: Db) {
   const customers = {
+    /** Search by name, code, address or phone (offline). */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
       const q = `%${search.trim().toLowerCase()}%`;
       const rows = await d.getAllAsync<R>(
         `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c
          WHERE lower(c.name) LIKE ? OR lower(coalesce(c.code,'')) LIKE ? OR lower(coalesce(c.address,'')) LIKE ?
+           OR coalesce(c.phone,'') LIKE ?
          ORDER BY c.name LIMIT 500`,
-        [q, q, q],
+        [q, q, q, q],
       );
       return rows.map(customerFromRow);
+    },
+    /** Every stored customer's duplicate-check fields (PHASE7 §4 offline pre-check). */
+    async duplicateRows(): Promise<DuplicateRow[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT id, code, name, phone, tax_id, lat, lng, status FROM customers');
+      return rows.map((r) => ({
+        id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
+        lat: num(r.lat), lng: num(r.lng), status: str(r.status),
+      }));
+    },
+    async byIds(ids: readonly string[]): Promise<WithSync<Customer>[]> {
+      if (!ids.length) return [];
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c WHERE c.id IN (${ids.map(() => '?').join(',')})`,
+        [...ids],
+      );
+      return rows.map(customerFromRow);
+    },
+    async remove(id: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM customers WHERE id = ?', [id]);
     },
     async get(id: string) {
       const d = await db();
@@ -57,16 +107,51 @@ export function createRepositories(db: Db) {
     async upsert(c: Customer) {
       const d = await db();
       await d.runAsync(
-        `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
+        `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, tax_id, email, type, class_code, status,
+           verification_status, territory_node_id, data, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
          phone=excluded.phone, category=excluded.category, address=excluded.address, lat=excluded.lat, lng=excluded.lng,
-         version=excluded.version, updated_at=excluded.updated_at`,
-        [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, Date.now()],
+         version=excluded.version, tax_id=excluded.tax_id, email=excluded.email, type=excluded.type, class_code=excluded.class_code,
+         status=excluded.status, verification_status=excluded.verification_status, territory_node_id=excluded.territory_node_id,
+         data=excluded.data, updated_at=excluded.updated_at`,
+        [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, c.taxId, c.email, c.type, c.customerClass,
+          c.status, c.verificationStatus, c.territoryNodeId, customerData(c), Date.now()],
       );
     },
   };
 
+  /** Assigned beats (PHASE7 §5), read-only: written by the pull only. */
+  const beats = {
+    async list(): Promise<Beat[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT data FROM beats ORDER BY name');
+      const out: Beat[] = [];
+      for (const r of rows) {
+        try {
+          const b = parseBeat(JSON.parse(String(r.data)));
+          if (b) out.push(b);
+        } catch {
+          // a row this build cannot read is skipped (it is replaced on the next pull)
+        }
+      }
+      return out;
+    },
+    /** Beats whose customer list contains this customer. */
+    async forCustomer(customerId: string): Promise<Beat[]> {
+      return (await beats.list()).filter((b) => b.customers.some((c) => c.customerId === customerId));
+    },
+  };
+
   const visits = {
+    /** Customer 360 lite (PHASE7 §8): this customer's visits stored on the phone, newest planned date first. */
+    async forCustomer(customerId: string): Promise<WithSync<Visit>[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.customer_id = ? ORDER BY v.planned_date DESC, v.sequence LIMIT 100`,
+        [customerId],
+      );
+      return rows.map(visitFromRow);
+    },
     async listForDate(date: string): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
       const d = await db();
       const rows = await d.getAllAsync<R>(
@@ -225,7 +310,7 @@ export function createRepositories(db: Db) {
   }
 
   async function writeRecord(entity: SyncEntity | string, rec: R) {
-    if (entity === 'customer') return customers.upsert(customerFromRow(rec as R) as Customer);
+    if (entity === 'customer') return customers.upsert(customerFromServer(rec));
     if (entity === 'visit') return visits.upsert(fromCamelVisit(rec));
     if (entity === 'attendance') return attendance.upsert(fromCamelAttendance(rec));
   }
@@ -260,6 +345,13 @@ export function createRepositories(db: Db) {
             else await d.runAsync('INSERT OR REPLACE INTO terminology (key, labels) VALUES (?,?)', [t.key, JSON.stringify(t.labels)]);
             continue;
           }
+          if (dataset === 'beats') {
+            // Read-only dataset: the server copy always wins; a record this build cannot read is dropped.
+            const b = !ch.deleted && ch.record ? parseBeat(ch.record) : null;
+            if (!b) await d.runAsync('DELETE FROM beats WHERE id = ?', [ch.id]);
+            else await d.runAsync('INSERT OR REPLACE INTO beats (id, name, data, version, updated_at) VALUES (?,?,?,?,?)', [b.id, b.name, JSON.stringify(ch.record), b.version, Date.now()]);
+            continue;
+          }
           if (await hasPendingOps(ch.id)) continue; // keep local edit; push decides (may CONFLICT)
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
@@ -269,8 +361,8 @@ export function createRepositories(db: Db) {
     },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
-      const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology' }[dataset];
-      if (table === 'masters' || table === 'terminology') await d.runAsync(`DELETE FROM ${table}`);
+      const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
+      if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
       else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
     },
     async applyServerRecord(entity: SyncEntity, record: R) {
@@ -295,7 +387,7 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
+  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
 }
 
 /**

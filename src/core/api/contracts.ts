@@ -1,6 +1,8 @@
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../sync/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
+import type { OrgCalendar, OrgSettings } from '../calendar';
+import type { EmployeeProfile, ProfileConfirmInput } from '../employeeProfile';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -113,6 +115,14 @@ export type Bootstrap = {
   hierarchy?: HierarchySummary;
   /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
   hierarchyFetchedAt?: number;
+  /**
+   * PHASE7_CONTRACT §1: organization settings the phone needs offline (week start, working days, distance unit,
+   * currency, date / time format). Optional: servers before Phase 7 and bootstraps cached by older builds lack it.
+   * Read through core/calendar.ts `parseOrgSettings` (runtime-validated).
+   */
+  orgSettings?: OrgSettings | null;
+  /** PHASE7 §1: the employee's calendar (shifts, weekly offs, holidays ±1 year). Read via `parseCalendar`. */
+  calendar?: OrgCalendar | null;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -153,6 +163,8 @@ export type Me = {
   hierarchy?: HierarchySummary;
   /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
   hierarchyFetchedAt?: number;
+  /** PHASE7_CONTRACT §2: profile fields shown for the first-login confirmation (optional: older servers). */
+  employeeProfile?: EmployeeProfile | null;
 };
 
 export type DeviceRegistration = {
@@ -200,7 +212,8 @@ export interface BeatplanApi {
   registerDevice(input: DeviceRegistration, idempotencyKey?: string): Promise<{ deviceId: string }>;
   heartbeat(input: HeartbeatInput): Promise<HeartbeatResponse>;
   /** idempotencyKey: one per logical confirmation (kept with the offline queue entry). */
-  confirmProfile(input: { name?: string; email?: string }, idempotencyKey?: string): Promise<{ profileConfirmedAt: string }>;
+  /** PHASE7 §2: may carry `correction` (fields + note) — the admin gets a correction request. */
+  confirmProfile(input: ProfileConfirmInput, idempotencyKey?: string): Promise<{ profileConfirmedAt: string }>;
   bootstrap(): Promise<Bootstrap>;
   /** idempotencyKey: one per logical acceptance (kept with the offline queue entry). */
   acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
@@ -220,4 +233,10 @@ export interface BeatplanApi {
    * ONLY (F.7). Same operationId again → `replayed: true` (also sent as Idempotency-Key).
    */
   approvalAction(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult>;
+  // ---- PHASE7_CONTRACT §4 ----
+  /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
+  customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
 }
+
+/** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
+export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };

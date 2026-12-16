@@ -55,6 +55,8 @@ export const CAPABILITY_GATE = {
   'customers.view': 'mobile.customers',
   /** Add outlet from the field. */
   'customers.create': 'mobile.customer.create',
+  /** Edit an outlet from the field (PHASE7 §8; push UPDATE gate). */
+  'customers.edit': 'mobile.customer.edit',
   /** Check in / outcome / complete a visit. */
   'visit.execute': 'mobile.visit.edit',
   'attendance.view': 'mobile.attendance',
@@ -86,6 +88,7 @@ export const SCREEN_CAPABILITY: Record<string, Capability> = {
   visit: 'visits.view',
   customers: 'customers.view',
   'customer-new': 'customers.create',
+  customer: 'customers.view',
   attendance: 'attendance.view',
 };
 

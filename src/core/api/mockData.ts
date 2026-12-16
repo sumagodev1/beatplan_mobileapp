@@ -1,6 +1,7 @@
 import type { Bootstrap, Branding, DataScope, EffectivePolicy, HierarchyPosition, HierarchySummary, Labels, Navigation, ScopesByPermission } from './contracts';
 import { AUTHZ_SEED } from './authzSeed.generated';
 import { seedMobileNavigation } from '../navigationSeed';
+import type { OrgCalendar } from '../calendar';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -171,7 +172,32 @@ export const demoBootstrap: Bootstrap = {
   },
 };
 
-export const demoMasters = [
+/** Master lists added by Phase 7 (PHASE7_CONTRACT §0, seed A2.1): seed data, never read by screens directly. */
+const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+export const demoMasters: { listKey: string; code: string; sort: number; labels: Labels; metadata?: Record<string, unknown> }[] = [
+  { listKey: 'customer_type', code: 'RETAILER', sort: 1, labels: L('Retailer', 'खुदरा विक्रेता', 'किरकोळ विक्रेता') },
+  { listKey: 'customer_type', code: 'WHOLESALER', sort: 2, labels: L('Wholesaler', 'थोक विक्रेता', 'घाऊक विक्रेता') },
+  { listKey: 'customer_type', code: 'DISTRIBUTOR', sort: 3, labels: L('Distributor', 'वितरक', 'वितरक') },
+  { listKey: 'customer_class', code: 'A', sort: 1, labels: L('Class A', 'श्रेणी A', 'वर्ग A') },
+  { listKey: 'customer_class', code: 'B', sort: 2, labels: L('Class B', 'श्रेणी B', 'वर्ग B') },
+  { listKey: 'customer_class', code: 'C', sort: 3, labels: L('Class C', 'श्रेणी C', 'वर्ग C') },
+  { listKey: 'customer_priority', code: 'HIGH', sort: 1, labels: L('High', 'उच्च', 'उच्च') },
+  { listKey: 'customer_priority', code: 'MEDIUM', sort: 2, labels: L('Medium', 'मध्यम', 'मध्यम') },
+  { listKey: 'customer_priority', code: 'LOW', sort: 3, labels: L('Low', 'निम्न', 'कमी') },
+  { listKey: 'visit_frequency', code: 'WEEKLY', sort: 1, labels: L('Weekly', 'साप्ताहिक', 'साप्ताहिक') },
+  { listKey: 'visit_frequency', code: 'FORTNIGHTLY', sort: 2, labels: L('Fortnightly', 'पाक्षिक', 'पाक्षिक') },
+  { listKey: 'visit_frequency', code: 'MONTHLY', sort: 3, labels: L('Monthly', 'मासिक', 'मासिक') },
+  { listKey: 'visit_frequency', code: 'CUSTOM', sort: 9, labels: L('Every few days', 'हर कुछ दिनों में', 'दर काही दिवसांनी'), metadata: { custom: true } },
+  { listKey: 'duplicate_override_reason', code: 'DIFFERENT_BRANCH', sort: 1, labels: L('Different branch of the same business', 'उसी व्यवसाय की दूसरी शाखा', 'त्याच व्यवसायाची दुसरी शाखा') },
+  { listKey: 'duplicate_override_reason', code: 'SHARED_PHONE', sort: 2, labels: L('Phone number is shared', 'फ़ोन नंबर साझा है', 'फोन नंबर सामायिक आहे') },
+  { listKey: 'duplicate_override_reason', code: 'NEW_OWNER', sort: 3, labels: L('New owner at the same place', 'उसी जगह नया मालिक', 'त्याच ठिकाणी नवीन मालक') },
+  { listKey: 'duplicate_override_reason', code: 'OTHER', sort: 9, labels: L('Other', 'अन्य', 'इतर') },
+  { listKey: 'department', code: 'SALES', sort: 1, labels: L('Sales', 'बिक्री', 'विक्री') },
+  { listKey: 'designation', code: 'SO', sort: 1, labels: L('Sales Officer', 'सेल्स ऑफ़िसर', 'सेल्स ऑफिसर') },
+  { listKey: 'designation', code: 'ASM', sort: 2, labels: L('Area Sales Manager', 'एरिया सेल्स मैनेजर', 'एरिया सेल्स मॅनेजर') },
+  { listKey: 'grade', code: 'G3', sort: 3, labels: L('Grade 3', 'ग्रेड 3', 'ग्रेड 3') },
+  { listKey: 'employment_type', code: 'PERMANENT', sort: 1, labels: L('Permanent', 'स्थायी', 'कायम') },
+
   { listKey: 'customer_category', code: 'A', sort: 1, labels: { en: 'Category A (key)', hi: 'श्रेणी A (मुख्य)', mr: 'श्रेणी A (मुख्य)' } },
   { listKey: 'customer_category', code: 'B', sort: 2, labels: { en: 'Category B', hi: 'श्रेणी B', mr: 'श्रेणी B' } },
   { listKey: 'customer_category', code: 'C', sort: 3, labels: { en: 'Category C', hi: 'श्रेणी C', mr: 'श्रेणी C' } },
@@ -201,6 +227,8 @@ const names = [
   ['Annapurna Stores', 'Satpur'],
 ];
 
+const TYPES = ['RETAILER', 'RETAILER', 'WHOLESALER'] as const;
+/** Demo customers (PHASE7 §4 fields included). Two are still waiting for verification. */
 export function demoCustomers() {
   return names.map(([name, area], i) => ({
     id: `c-${i + 1}`,
@@ -212,8 +240,102 @@ export function demoCustomers() {
     lat: 19.9975 + i * 0.004,
     lng: 73.7898 + i * 0.003,
     version: 1,
+    type: TYPES[i % 3]!,
+    customerClass: ['A', 'B', 'C'][i % 3]!,
+    priority: ['HIGH', 'MEDIUM', 'LOW'][i % 3]!,
+    visitFrequency: i % 2 ? 'FORTNIGHTLY' : 'WEEKLY',
+    visitEveryDays: null,
+    taxId: i === 0 ? '27AABCS1234F1Z5' : null,
+    email: null,
+    city: 'Nashik',
+    pincode: '42200' + (i % 9),
+    territoryNodeId: territoryPath[2]!.id,
+    territoryName: territoryPath[2]!.name,
+    assignedUserId: 'u-1',
+    status: 'ACTIVE',
+    verificationStatus: i >= 4 ? 'PENDING_VERIFICATION' : 'VERIFIED',
+    verificationLabels: i >= 4 ? L('Pending verification', 'सत्यापन बाकी', 'पडताळणी बाकी') : L('Verified', 'सत्यापित', 'पडताळलेले'),
+    locationAccuracyM: 12 + i,
+    locationCapturedAt: '2026-11-02T10:15:00.000Z',
+    parentCustomerId: null,
+    contacts: [{ id: `cc-${i + 1}`, name: ['Ganesh Shinde', 'Sai Jadhav', 'Vikas Patil', 'Laxman More', 'Mahesh Pawar', 'Anil Deshmukh'][i]!, phone: `98500${String(20000 + i * 211).slice(0, 5)}`, email: null, designation: 'Owner', isPrimary: true }],
+    customData: i === 0 ? { shopSize: 'LARGE', monthlyPotential: 45000 } : {},
   }));
 }
+
+/**
+ * Assigned beats of the demo field employee (PHASE7 §5). One beat has no preferred day, so "today" always shows one.
+ * Mirrors the shape the phone reads (core/beats.ts).
+ */
+export function demoBeats() {
+  return [
+    { id: 'b-1', code: 'BT-NSK-01', name: 'Nashik Road – College Road', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
+      preferredDays: ['MON', 'THU'], frequency: 'WEEKLY', priority: 'HIGH', active: true,
+      customers: [{ customerId: 'c-1', sequence: 1 }, { customerId: 'c-2', sequence: 2 }, { customerId: 'c-3', sequence: 3 }],
+      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'EMPLOYEE' }, version: 1 },
+    { id: 'b-2', code: 'BT-NSK-02', name: 'Panchavati – Satpur', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
+      preferredDays: ['TUE', 'FRI'], frequency: 'WEEKLY', priority: 'MEDIUM', active: true,
+      customers: [{ customerId: 'c-4', sequence: 1 }, { customerId: 'c-6', sequence: 2 }, { customerId: 'c-5', sequence: 3 }],
+      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'TEAM' }, version: 1 },
+    { id: 'b-3', code: 'BT-NSK-03', name: 'Key outlets round', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
+      preferredDays: [], frequency: 'FORTNIGHTLY', priority: 'HIGH', active: true,
+      customers: [{ customerId: 'c-1', sequence: 1 }, { customerId: 'c-4', sequence: 2 }],
+      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'EMPLOYEE' }, version: 1 },
+  ];
+}
+
+/** Org settings + the employee's calendar for the bootstrap (PHASE7 §1). Holidays for the year of `today` and the next. */
+export const demoOrgSettings = { weekStart: 'MON', workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], distanceUnit: 'KM', currency: 'INR', dateFormat: 'DD/MM/YYYY', timeFormat: '12h' } as const;
+export function demoCalendar(today: string): OrgCalendar {
+  const y = Number(today.slice(0, 4));
+  const fixed: [string, string, ReturnType<typeof L>, boolean][] = [
+    ['01-26', 'Republic Day', L('Republic Day', 'गणतंत्र दिवस', 'प्रजासत्ताक दिन'), false],
+    ['05-01', 'Maharashtra Day', L('Maharashtra Day', 'महाराष्ट्र दिवस', 'महाराष्ट्र दिन'), false],
+    ['08-15', 'Independence Day', L('Independence Day', 'स्वतंत्रता दिवस', 'स्वातंत्र्य दिन'), false],
+    ['10-02', 'Gandhi Jayanti', L('Gandhi Jayanti', 'गांधी जयंती', 'गांधी जयंती'), false],
+    ['12-25', 'Christmas', L('Christmas', 'क्रिसमस', 'नाताळ'), true],
+  ];
+  return {
+    id: 'cal-1',
+    name: 'Maharashtra field calendar',
+    shifts: [{ code: 'GEN', name: 'General', labels: L('General', 'सामान्य', 'सामान्य'), start: '09:30', end: '18:30', graceMinutes: 15, breakMinutes: 60 }],
+    weeklyOffs: [{ day: 'SUN', weeks: null }, { day: 'SAT', weeks: [2, 4] }],
+    holidays: [y, y + 1].flatMap((yy) => fixed.map(([md, name, labels, optional]) => ({ date: `${yy}-${md}`, name, labels, type: optional ? 'OPTIONAL' : 'NATIONAL', optional }))),
+  };
+}
+
+/** Employee profile per demo user (PHASE7 §2) for the first-login confirmation. */
+export function demoEmployeeProfileFor(userId: string) {
+  if (userId === 'u-1') {
+    return { department: 'SALES', designation: 'SO', grade: 'G3', employmentType: 'PERMANENT', joiningDate: '2024-06-03',
+      team: { id: 'team-1', name: 'Nashik Team 1' }, primaryTerritory: { id: territoryPath[2]!.id, name: territoryPath[2]!.name }, managerName: 'Sneha Kulkarni' };
+  }
+  if (userId === 'u-2') {
+    return { department: 'SALES', designation: 'ASM', grade: null, employmentType: 'PERMANENT', joiningDate: '2021-04-01',
+      team: null, primaryTerritory: { id: territoryPath[1]!.id, name: territoryPath[1]!.name }, managerName: 'Org Admin' };
+  }
+  return null;
+}
+
+/** Published custom fields of customers (PHASE6 §11.3 shape; GET /custom-fields/customer). */
+export const demoCustomerCustomFields = {
+  target: 'customer',
+  version: 1,
+  publishedAt: '2026-12-01T00:00:00.000Z',
+  wired: true,
+  schema: {
+    schemaVersion: 1,
+    fields: [
+      { key: 'shopSize', type: 'dropdown', labels: L('Shop size', 'दुकान का आकार', 'दुकानाचा आकार'), options: [
+        { value: 'SMALL', labels: L('Small', 'छोटा', 'लहान') },
+        { value: 'MEDIUM', labels: L('Medium', 'मध्यम', 'मध्यम') },
+        { value: 'LARGE', labels: L('Large', 'बड़ा', 'मोठा') },
+      ] },
+      { key: 'monthlyPotential', type: 'currency', labels: L('Monthly potential', 'मासिक संभावना', 'मासिक क्षमता'), min: 0, ui: { currency: 'INR' } },
+      { key: 'coldStorage', type: 'checkbox', labels: L('Has cold storage', 'कोल्ड स्टोरेज है', 'कोल्ड स्टोरेज आहे') },
+    ],
+  },
+};
 
 export function demoVisits(today: string) {
   return names.slice(0, 5).map((_, i) => ({

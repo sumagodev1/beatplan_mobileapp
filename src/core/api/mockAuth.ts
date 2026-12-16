@@ -1,6 +1,6 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoBranding, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
+import { demoBranding, demoEmployeeProfileFor, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
 
@@ -95,7 +95,7 @@ type AuthState = {
   otpExpiresAt: Record<string, number>;
   passwords: Record<string, string>;
   devices: Record<string, string[]>;
-  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string }>;
+  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string; correction?: { fields: string[]; note: string; at: string } }>;
   /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
   disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
   currentUserId: string | null;
@@ -345,6 +345,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
         authzVersion: await mockAuthzVersion(deps.kv),
         hierarchy: demoHierarchyFor(u.id),
+        employeeProfile: demoEmployeeProfileFor(u.id),
       };
     },
     async registerDevice(input) {
@@ -416,7 +417,12 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const prev = s.profiles[u.id] ?? {};
       // Idempotent: confirming twice keeps the first timestamp.
       const profileConfirmedAt = prev.profileConfirmedAt ?? new Date(deps.now()).toISOString();
-      s.profiles[u.id] = { ...prev, ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), profileConfirmedAt };
+      if (input.correction && (!Array.isArray(input.correction.fields) || typeof input.correction.note !== 'string' || input.correction.note.trim().length < 3)) {
+        throw new ApiError('VALIDATION_FAILED', 'correction.note: too short', false, [{ path: 'correction.note', code: 'TOO_SHORT' }], 400);
+      }
+      // PHASE7 §2: a correction request goes to the admin (kept here; the first one is not overwritten by a replay).
+      const correction = input.correction ? (prev.correction ?? { ...input.correction, at: new Date(deps.now()).toISOString() }) : prev.correction;
+      s.profiles[u.id] = { ...prev, ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), profileConfirmedAt, ...(correction ? { correction } : {}) };
       await save(s);
       return { profileConfirmedAt };
     },

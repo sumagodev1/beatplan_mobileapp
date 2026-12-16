@@ -63,7 +63,15 @@ export type SyncEngineDeps = {
    * position and scope it shows follow the server.
    */
   onResetRequired?: (dataset: PullDataset) => void;
+  /**
+   * PHASE7: datasets newer than the server may be (e.g. `beats` before the backend ships it). A pull refused with
+   * VALIDATION_FAILED / NOT_FOUND for one of these is skipped for this run instead of failing the whole sync.
+   */
+  isOptionalDataset?: (dataset: PullDataset) => boolean;
 };
+
+/** PHASE7_CONTRACT §4: the server suspects a duplicate customer (error details carry { candidates }). */
+export const DUPLICATE_SUSPECTED = 'DUPLICATE_SUSPECTED';
 
 /** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
 export { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED };
@@ -330,6 +338,21 @@ export class SyncEngine {
 
   private async applyResult(op: OutboxOperation, r: PushResult, report: SyncReport) {
     const t = this.now();
+    // PHASE7 §4: a suspected duplicate is never "server wins" nor a silent failure, whatever status carries it
+    // (REJECTED or CONFLICT): it waits under Issues for the user's choice (use existing / create with a reason).
+    if (r.error?.code === DUPLICATE_SUSPECTED && r.status !== 'ACCEPTED' && r.status !== 'DUPLICATE_ALREADY_PROCESSED') {
+      await this.deps.store.update(op.operationId, {
+        status: 'FAILED',
+        attempts: op.attempts + 1,
+        serverRecord: null,
+        lastErrorCode: DUPLICATE_SUSPECTED,
+        lastErrorMessage: r.error.message ?? null,
+        lastErrorDetails: r.error.details ?? null,
+        updatedAt: t,
+      });
+      report.failed++;
+      return;
+    }
     switch (r.status) {
       case 'ACCEPTED':
       case 'DUPLICATE_ALREADY_PROCESSED':
@@ -466,7 +489,7 @@ export class SyncEngine {
   }
 
   private async pullAll(report: SyncReport) {
-    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance'];
+    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats'];
     for (const ds of datasets) {
       const moduleKey = DATASET_MODULE[ds];
       // Disabled module: its data is not pulled at all (the server would answer 403 MODULE_NOT_ENABLED).
@@ -504,6 +527,10 @@ export class SyncEngine {
           // 403 FORBIDDEN for the dataset (PHASE4: the role may not read it any more): skip it, forget what was
           // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
           // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
+          if ((code === 'VALIDATION_FAILED' || code === 'NOT_FOUND') && this.deps.isOptionalDataset?.(ds)) {
+            (report.skippedDatasets ??= []).push(ds);
+            break;
+          }
           if (code === 'FORBIDDEN' && !this.deps.isSessionForbidden?.(err.details)) {
             (report.skippedDatasets ??= []).push(ds);
             await this.forgetDataset(ds);
@@ -544,6 +571,8 @@ export class SyncEngine {
   async retry(operationId: string): Promise<void> {
     const op = await this.deps.store.get(operationId);
     if (!op || !['FAILED', 'BLOCKED_BY_POLICY', 'QUEUED'].includes(op.status)) return;
+    // A suspected duplicate needs the user's choice (resolveDuplicate); a plain retry would be refused again.
+    if (op.lastErrorCode === DUPLICATE_SUSPECTED) return;
     await this.deps.store.update(operationId, { status: 'QUEUED', nextAttemptAt: 0, updatedAt: this.now() });
     this.emit();
   }
@@ -573,6 +602,62 @@ export class SyncEngine {
       payload: op.payload,
       baseVersion: serverVersion,
     });
+  }
+
+  /**
+   * PHASE7 §4 — the user's answer to a server DUPLICATE_SUSPECTED (op FAILED with that code):
+   *  - CREATE_WITH_REASON: the same op goes again with `duplicateOverride { reason, candidateIds }` under a NEW
+   *    operationId (the server remembers the refusal under the old one), keeping its place in the queue.
+   *  - USE_EXISTING: the op is closed (USED_EXISTING); later queued ops of the same local record are closed too
+   *    (they edit a record the server never created). The caller removes the local copy and repoints references.
+   * Returns the op as it is now, or null when it is not a pending duplicate.
+   */
+  async resolveDuplicate(
+    operationId: string,
+    choice: { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds?: string[] } | { kind: 'USE_EXISTING'; existingId: string },
+  ): Promise<OutboxOperation | null> {
+    const op = await this.deps.store.get(operationId);
+    if (!op || op.status !== 'FAILED' || op.lastErrorCode !== DUPLICATE_SUSPECTED) return null;
+    const t = this.now();
+    if (choice.kind === 'CREATE_WITH_REASON') {
+      const newId = this.deps.uuid();
+      await this.deps.store.rekey(operationId, newId);
+      const override = { reason: choice.reason, ...(choice.candidateIds?.length ? { candidateIds: choice.candidateIds } : {}) };
+      await this.deps.store.update(newId, {
+        payload: { ...op.payload, duplicateOverride: override },
+        status: 'QUEUED',
+        nextAttemptAt: 0,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastErrorDetails: null,
+        updatedAt: t,
+      });
+      this.emit();
+      return this.deps.store.get(newId);
+    }
+    await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', serverRecord: { existingId: choice.existingId }, updatedAt: t });
+    for (const o of await this.deps.store.listAll()) {
+      if (o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED') {
+        await this.deps.store.update(o.operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', updatedAt: t });
+      }
+    }
+    this.emit();
+    return this.deps.store.get(operationId);
+  }
+
+  /**
+   * Repoint queued ops that reference a local customer the user replaced with an existing one (payload.customerId).
+   * Returns how many ops changed.
+   */
+  async repointCustomer(fromId: string, toId: string): Promise<number> {
+    let n = 0;
+    for (const o of await this.deps.store.listAll()) {
+      if (o.status === 'SYNCED' || o.payload?.customerId !== fromId) continue;
+      await this.deps.store.update(o.operationId, { payload: { ...o.payload, customerId: toId }, updatedAt: this.now() });
+      n++;
+    }
+    if (n) this.emit();
+    return n;
   }
 
   /**

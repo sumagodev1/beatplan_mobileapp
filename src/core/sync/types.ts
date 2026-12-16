@@ -17,7 +17,11 @@ export type PushResultStatus =
   | 'BLOCKED_BY_POLICY'
   | 'DUPLICATE_ALREADY_PROCESSED';
 
-export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | null;
+/**
+ * How a closed op ended without being applied as sent: SERVER_WON / SUPERSEDED (Conflict Manager), USED_EXISTING (a
+ * suspected duplicate the user replaced with an existing customer, PHASE7 §4).
+ */
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | null;
 
 export type OutboxOperation = {
   operationId: string;
@@ -70,7 +74,8 @@ export type PushResult = {
   error?: { code: string; message: string; details?: Record<string, unknown> };
 };
 
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology';
+/** `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. */
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats';
 
 export type PullChange = {
   entity: string;
@@ -104,6 +109,11 @@ export interface OutboxStore {
   nextSeq(): Promise<number>;
   /** Crash recovery: anything left SYNCING by a killed app goes back to QUEUED. */
   resetInFlight(): Promise<number>;
+  /**
+   * Give an op a new operationId, keeping its place (seq) and everything else; ops that depend on it follow. Used when
+   * the user re-sends a refused op with a changed payload (the server remembers the refusal under the old id).
+   */
+  rekey(oldId: string, newId: string): Promise<void>;
 }
 
 /** Applies server data to local tables. */

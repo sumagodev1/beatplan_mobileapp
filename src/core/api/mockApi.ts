@@ -1,6 +1,7 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBootstrap, demoCustomers, demoHierarchyFor, demoMasters, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { DEFAULT_DUPLICATE_RULES, findDuplicates, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
@@ -16,7 +17,9 @@ import { createMockApprovals } from './mockApprovals';
  * without a backend. State is persisted so "kill app → reopen → sync" behaves like a real server.
  *
  * Dev triggers (mock only): visit notes containing "#conflict" simulate another user's edit;
- * "#reject" simulates a server validation rejection. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
+ * "#reject" simulates a server validation rejection.
+ * Customers (PHASE7 §4): a CREATE / UPDATE that looks like an existing active customer (exact phone / tax ID / code, or
+ * a similar name within 200 m) is refused with DUPLICATE_SUSPECTED { candidates } unless it carries `duplicateOverride`. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
  */
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
@@ -30,7 +33,8 @@ type ServerState = {
 
 export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
 
-const STATE_KEY = 'mock-server-state-v1';
+/** v2 (Phase 7): demo customers carry the PHASE7 §4 fields. */
+const STATE_KEY = 'mock-server-state-v2';
 
 /** Pull datasets → permissions (any of): the generated server gates (PHASE4_CONTRACT §11); masters / terminology none. */
 const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
@@ -103,9 +107,41 @@ export function createMockApi(deps: {
     if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Rejected by server validation' } };
     }
+    if (op.entity === 'customer' && (op.op === 'CREATE' || op.op === 'UPDATE') && !payload.duplicateOverride) {
+      const base = op.op === 'UPDATE' && existing ? existing : {};
+      const probe = { ...base, ...payload, id: op.entityId } as Record<string, unknown>;
+      const touches = op.op === 'CREATE' || ['name', 'phone', 'taxId', 'lat', 'lng'].some((k) => k in payload);
+      if (touches) {
+        const rows: DuplicateRow[] = Object.values(table).filter((r) => !r._deleted).map((r) => ({
+          id: r.id, name: String(r.name ?? ''), phone: (r.phone as string) ?? null, taxId: (r.taxId as string) ?? null, code: (r.code as string) ?? null,
+          lat: (r.lat as number) ?? null, lng: (r.lng as number) ?? null, status: (r.status as string) ?? null,
+        }));
+        const candidates = findDuplicates({ id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, lat: probe.lat as number, lng: probe.lng as number }, rows, DEFAULT_DUPLICATE_RULES);
+        if (candidates.length) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates } as Record<string, unknown> } };
+        }
+      }
+    }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
-      const rec = { ...payload, id: op.entityId, version: 1, _seq: 0 } as Rec;
+      const { duplicateOverride: _override, ...data } = payload;
+      void _override;
+      // Server-owned customer fields (PHASE7 §4): code, status, verification (policy), assignment, territory.
+      const serverFields =
+        op.entity === 'customer'
+          ? {
+              code: `OUT-${String(Object.keys(table).length + 1).padStart(4, '0')}`,
+              status: 'ACTIVE',
+              verificationStatus: demoBootstrap.policy.customer?.onboardingNeedsVerification ? 'PENDING_VERIFICATION' : 'VERIFIED',
+              verificationLabels: demoBootstrap.policy.customer?.onboardingNeedsVerification
+                ? { en: 'Pending verification', hi: 'सत्यापन बाकी', mr: 'पडताळणी बाकी' }
+                : { en: 'Verified', hi: 'सत्यापित', mr: 'पडताळलेले' },
+              assignedUserId: 'u-1',
+              territoryNodeId: demoHierarchyFor('u-1').territory?.nodeId ?? null,
+              territoryName: demoHierarchyFor('u-1').territory?.nodeName ?? null,
+            }
+          : {};
+      const rec = { ...data, ...serverFields, id: op.entityId, version: 1, _seq: 0 } as Rec;
       put(op.entity, rec);
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
     }
@@ -141,7 +177,13 @@ export function createMockApi(deps: {
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
     } else {
-      put(op.entity, { ...current, ...payload, id: current.id, version: current.version + 1, _seq: 0 });
+      const { duplicateOverride: _o, customData, ...rest } = payload;
+      void _o;
+      // customData merges per key (PHASE6 §2); null clears a key.
+      const merged = customData && typeof customData === 'object'
+        ? { customData: Object.fromEntries(Object.entries({ ...((current.customData as object) ?? {}), ...(customData as object) }).filter(([, v]) => v !== null)) }
+        : {};
+      put(op.entity, { ...current, ...rest, ...merged, id: current.id, version: current.version + 1, _seq: 0 });
     }
     const after = table[op.entityId]!;
     return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: after.version, serverRecord: strip(after) };
@@ -207,7 +249,15 @@ export function createMockApi(deps: {
         locationDisclosure: { currentVersion: await mockDisclosureVersion(deps.kv) },
         navigation: { tabs: visible(demoBootstrap.navigation!.tabs), drawer: visible(demoBootstrap.navigation!.drawer) },
         hierarchy: demoHierarchyFor(u.id),
+        orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] },
+        calendar: demoCalendar(deps.today()),
       };
+    },
+    async customFields(target) {
+      online();
+      await wait();
+      if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
+      return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
     async syncPush(operations) {
       online();
@@ -298,6 +348,11 @@ export function createMockApi(deps: {
         return cursor === 'm1'
           ? { changes: [], nextCursor: 'm1', hasMore: false, resetRequired: false }
           : { changes: demoMasters.map((m) => ({ entity: 'master', id: `${m.listKey}:${m.code}`, version: 1, deleted: false, record: m })), nextCursor: 'm1', hasMore: false, resetRequired: false };
+      }
+      if (dataset === 'beats') {
+        return cursor === 'b1'
+          ? { changes: [], nextCursor: 'b1', hasMore: false, resetRequired: false }
+          : { changes: demoBeats().map((b) => ({ entity: 'beat', id: b.id, version: b.version, deleted: false, record: b })), nextCursor: 'b1', hasMore: false, resetRequired: false };
       }
       if (dataset === 'terminology') {
         return cursor === 't1'

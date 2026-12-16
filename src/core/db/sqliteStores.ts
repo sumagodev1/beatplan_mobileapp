@@ -90,6 +90,11 @@ export class SqliteOutboxStore implements OutboxStore {
     const r = await db.runAsync("UPDATE outbox SET status = 'QUEUED' WHERE status = 'SYNCING'");
     return r.changes;
   }
+  async rekey(oldId: string, newId: string) {
+    const db = await this.db();
+    await db.runAsync('UPDATE outbox SET operation_id = ? WHERE operation_id = ?', [newId, oldId]);
+    await db.runAsync('UPDATE outbox SET depends_on = ? WHERE depends_on = ?', [newId, oldId]);
+  }
 }
 
 export class SqliteCursorStore implements CursorStore {

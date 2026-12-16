@@ -62,6 +62,22 @@ const MIGRATIONS: string[] = [
   // Phase 6 code review L1: the only writer of `forms` was the approval screen's fallback, which keyed rows by the
   // ENTITY key (wrong namespace). The fallback is gone; drop those rows so config refreshes do not refetch them.
   `DELETE FROM forms;`,
+  // Phase 7 (PHASE7_CONTRACT §4/§5): customer fields used by search, filters and the duplicate pre-check get columns;
+  // the rest of the record (contacts, custom data, address parts, location accuracy …) is kept as JSON in `data`.
+  // Assigned beats (read-only) are their own table. Customers are pulled again so the new fields arrive.
+  `ALTER TABLE customers ADD COLUMN tax_id TEXT;
+   ALTER TABLE customers ADD COLUMN email TEXT;
+   ALTER TABLE customers ADD COLUMN type TEXT;
+   ALTER TABLE customers ADD COLUMN class_code TEXT;
+   ALTER TABLE customers ADD COLUMN status TEXT;
+   ALTER TABLE customers ADD COLUMN verification_status TEXT;
+   ALTER TABLE customers ADD COLUMN territory_node_id TEXT;
+   ALTER TABLE customers ADD COLUMN data TEXT;
+   CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
+   CREATE INDEX IF NOT EXISTS idx_visits_customer ON visits(customer_id, planned_date);
+   CREATE TABLE IF NOT EXISTS beats (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, version INTEGER,
+     updated_at INTEGER NOT NULL);
+   DELETE FROM sync_cursors WHERE dataset = 'customers';`,
 ];
 
 async function getKey(): Promise<string> {
@@ -120,7 +136,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
+    'DELETE FROM customers; DELETE FROM beats; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
   );
 }
 

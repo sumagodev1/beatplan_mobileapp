@@ -18,7 +18,7 @@ describe('validation', () => {
   });
   it('customer: name required, phone optional but valid, category required', () => {
     const ok = validate(customerSchema, { name: ' Shree Kirana ', phone: '', category: 'A', address: '  ', lat: null, lng: null });
-    expect(ok).toEqual({ ok: true, data: { name: 'Shree Kirana', phone: null, category: 'A', address: null, lat: null, lng: null } });
+    expect(ok).toEqual({ ok: true, data: { name: 'Shree Kirana', phone: null, category: 'A', address: null, lat: null, lng: null, email: null, taxId: null, city: null, pincode: null } });
     const bad = validate(customerSchema, { name: 'A', phone: '123', category: '' });
     expect(bad).toMatchObject({ ok: false, errors: { name: { key: 'validation.nameLength' }, phone: { key: 'validation.phone' }, category: { key: 'validation.required' } } });
   });

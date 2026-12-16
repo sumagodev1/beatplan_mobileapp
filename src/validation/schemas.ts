@@ -97,6 +97,47 @@ export const customerSchema = z.object({
   address: optionalText(250),
   lat: z.number().min(-90).max(90).nullable().default(null),
   lng: z.number().min(-180).max(180).nullable().default(null),
+  // PHASE7 §4 (all optional; the server validates again)
+  email: z
+    .string()
+    .optional()
+    .transform((s) => (s ?? '').trim())
+    .pipe(z.union([z.literal(''), z.string().email('validation.email').max(120, 'validation.email')]))
+    .transform((s) => (s === '' ? null : s)),
+  taxId: z
+    .string()
+    .optional()
+    .transform((s) => (s ?? '').trim().toUpperCase())
+    .pipe(z.union([z.literal(''), z.string().regex(/^[0-9A-Z-]{5,20}$/, 'validation.taxId')]))
+    .transform((s) => (s === '' ? null : s)),
+  city: optionalText(60),
+  pincode: z
+    .string()
+    .optional()
+    .transform((s) => (s ?? '').replace(/\s/g, ''))
+    .pipe(z.union([z.literal(''), z.string().regex(/^[0-9A-Za-z]{3,10}$/, 'validation.pincode')]))
+    .transform((s) => (s === '' ? null : s)),
+});
+
+/** One contact person of a customer (PHASE7 §4). */
+export const contactSchema = z.object({
+  name: z.string().trim().min(2, 'validation.nameLength').max(100, 'validation.nameLength'),
+  phone: z
+    .string()
+    .optional()
+    .transform((s) => (s ? digitsOnly(s) : ''))
+    .pipe(z.union([z.literal(''), z.string().regex(INDIAN_MOBILE, 'validation.phone')]))
+    .transform((s) => (s === '' ? null : s)),
+  designation: optionalText(60),
+});
+
+/** "Every N days" of a custom visit frequency (PHASE7 §4). */
+export const everyDaysSchema = z.coerce.number().int('validation.everyDays').min(1, 'validation.everyDays').max(365, 'validation.everyDays');
+
+/** A correction request on the first-login profile confirmation (PHASE7 §2): what is wrong, in the user's words. */
+export const correctionSchema = z.object({
+  fields: z.array(z.string()).min(1, 'validation.correctionPickField'),
+  note: z.string().trim().min(3, 'validation.correctionNoteShort').max(500, 'validation.maxLength'),
 });
 
 /** "Other" outcome / reason codes require notes. The code itself comes from tenant masters. */

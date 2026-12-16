@@ -22,7 +22,7 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -52,6 +52,9 @@ import {
   type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
+import { createPayload, emptyCustomer, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
+import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
+import type { ProfileConfirmInput } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 
 export const uuid = () => Crypto.randomUUID();
@@ -339,6 +342,8 @@ export const engine = new SyncEngine({
   // PHASE5: scope_version changed (position moved in the tree, role/scope changed): fetch the new bootstrap
   // (hierarchy summary, scopes) once per change; offline / errors keep the stored copy.
   onResetRequired: () => void refreshBootstrapOnce(),
+  // PHASE7: `beats` is newer than a Phase 6 server; its 400 / 404 skips the dataset instead of failing the sync.
+  isOptionalDataset: (ds) => ds === 'beats',
 });
 
 /** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */
@@ -415,6 +420,25 @@ async function refreshCounts() {
   } catch {
     // keep the previous counts; the next local write or sync refreshes them
   }
+}
+
+/** Forms-table key of the customer custom-field schema (stored with the published forms, refreshed with them). */
+export const CUSTOMER_FIELDS_FORM_KEY = 'custom-fields:customer';
+
+/** Published form by key, or a custom-field schema (`custom-fields:<target>`) in the same stored shape. */
+async function fetchFormOrCustomFields(key: string): Promise<PublishedForm> {
+  if (key.startsWith('custom-fields:')) {
+    const target = key.slice('custom-fields:'.length) as 'customer' | 'user';
+    const v = await api.customFields(target);
+    return { key, version: v.version, schema: v.schema, purpose: 'custom_fields' };
+  }
+  return api.publishedForm(key);
+}
+
+/** Effective policy (PHASE4 §6) `customer` section: does a new customer wait for a manager's verification? */
+export function customerVerificationRequired(boot: Pick<Bootstrap, 'policy'> | null | undefined = get().bootstrap): boolean {
+  const c = boot?.policy?.customer as Record<string, unknown> | undefined;
+  return c?.verificationRequired === true || c?.onboardingNeedsVerification === true;
 }
 
 async function afterLocalWrite() {
@@ -821,8 +845,8 @@ export const actions = {
    * MB-05. Online → PATCH now. Offline → saved on the phone and sent automatically on reconnect /
    * resume (idempotent PATCH), so a field user is never blocked from working. See DECISIONS_LOG.
    */
-  async confirmProfile(input: { name?: string; email?: string }): Promise<'CONFIRMED' | 'QUEUED'> {
-    const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
+  async confirmProfile(input: ProfileConfirmInput): Promise<'CONFIRMED' | 'QUEUED'> {
+    const body: ProfileConfirmInput = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), ...(input.correction ? { correction: input.correction } : {}) };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
     const idempotencyKey = uuid();
     if (get().online) {
@@ -1017,17 +1041,88 @@ export const actions = {
     assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes });
   },
-  async createCustomer(input: { name: string; phone: string | null; category: string; address: string | null; lat: number | null; lng: number | null }) {
+  /**
+   * PHASE7 §4/§8: add a customer from the field — local row + CREATE op in ONE transaction (offline-first). The server
+   * may still answer DUPLICATE_SUSPECTED (it is the authority): the op then waits under Sync › Issues for the user.
+   * `duplicateOverride` = the user already chose "create with reason" on the phone's own pre-check.
+   */
+  async createCustomer(input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
     assertFieldAction('customers.create');
     const id = uuid();
-    const customer = { id, code: null, version: null, ...input };
+    const verificationRequired = customerVerificationRequired();
+    const customer = {
+      ...emptyCustomer(id),
+      ...input,
+      // Until the server answers: "pending verification" when the organization's onboarding policy asks for it.
+      verificationStatus: verificationRequired ? 'PENDING_VERIFICATION' : null,
+      territoryNodeId: get().bootstrap?.hierarchy?.territory?.nodeId ?? null,
+      territoryName: get().bootstrap?.hierarchy?.territory?.nodeName ?? null,
+      assignedUserId: get().bootstrap?.user.id ?? null,
+    };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.customers.upsert(customer);
-      await engine.enqueue({ entity: 'customer', entityId: id, op: 'CREATE', payload: customer, baseVersion: null });
+      await engine.enqueue({ entity: 'customer', entityId: id, op: 'CREATE', payload: createPayload(input, opts.duplicateOverride), baseVersion: null });
     });
     await afterLocalWrite();
     return id;
+  },
+  /** PHASE7 §8: edit a customer (only changed fields are sent; waits for its own unsynced CREATE). */
+  async updateCustomer(id: string, input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
+    assertFieldAction('customers.edit');
+    const before = await repos.customers.get(id);
+    if (!before) throw new ApiError('NOT_FOUND', 'Customer not found', false);
+    const payload = updatePayload(before, input);
+    if (opts.duplicateOverride) payload.duplicateOverride = opts.duplicateOverride;
+    if (Object.keys(payload).length === 0) return false;
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await repos.customers.upsert({ ...before, ...input });
+      const ops = await engine.listOperations();
+      const createOp = ops.find((o) => o.entityId === id && o.op === 'CREATE' && o.status !== 'SYNCED');
+      await engine.enqueue({ entity: 'customer', entityId: id, op: 'UPDATE', payload, baseVersion: before.version, dependsOn: createOp?.operationId ?? null });
+    });
+    await afterLocalWrite();
+    return true;
+  },
+  /** PHASE7 §4: offline duplicate PRE-check on the customers stored on this phone (the server stays the authority). */
+  async findCustomerDuplicates(probe: DuplicateProbe): Promise<DuplicateCandidate[]> {
+    const policy = get().bootstrap?.policy?.customer as Record<string, unknown> | undefined;
+    return findDuplicates(probe, await repos.customers.duplicateRows(), duplicateRules(policy));
+  },
+  /**
+   * The user's answer to a server DUPLICATE_SUSPECTED in the Sync centre. USE_EXISTING drops the local copy (it never
+   * reached the server) and repoints queued work that referenced it; CREATE_WITH_REASON re-sends it with the reason.
+   */
+  async resolveCustomerDuplicate(
+    operationId: string,
+    choice: { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds?: string[] } | { kind: 'USE_EXISTING'; existingId: string },
+  ) {
+    const op = await engine.resolveDuplicate(operationId, choice);
+    if (op && choice.kind === 'USE_EXISTING') {
+      await engine.repointCustomer(op.entityId, choice.existingId);
+      if (op.op === 'CREATE') await repos.customers.remove(op.entityId);
+    }
+    await afterLocalWrite();
+    return op;
+  },
+  /**
+   * Published custom fields of customers (PHASE6 §11.3 GET /custom-fields/customer), stored offline with the tenant
+   * configuration version: refetched online when the version moved; offline → the stored copy (or none).
+   */
+  async customerCustomFields(): Promise<{ schema: unknown; version: number } | null> {
+    const key = CUSTOMER_FIELDS_FORM_KEY;
+    const cv = get().bootstrap?.tenant.configVersion ?? null;
+    const stored = await repos.forms.get(key).catch(() => null);
+    if (stored && (stored.configVersion === cv || !get().online)) return { schema: stored.schema, version: stored.version };
+    if (!get().online) return null;
+    try {
+      const form = await fetchFormOrCustomFields(key);
+      await repos.forms.put(form, cv);
+      return { schema: form.schema, version: form.version };
+    } catch {
+      return stored ? { schema: stored.schema, version: stored.version } : null;
+    }
   },
   async attendanceCheckIn(loc: { lat: number; lng: number } | null) {
     assertFieldAction('attendance.mark');
@@ -1080,7 +1175,7 @@ export const actions = {
           exclusive: (fn) => engine.exclusive(fn),
           cursors: new SqliteCursorStore(getDb),
           forms: repos.forms,
-          fetchForm: (key) => api.publishedForm(key),
+          fetchForm: fetchFormOrCustomFields,
           sync: () => (get().online ? actions.syncNow() : Promise.resolve(null)),
         },
         configVersion,
@@ -1340,7 +1435,7 @@ function resetSessionState(forgetOrg: boolean) {
   });
 }
 
-type QueuedProfileConfirm = { name?: string; email?: string; idempotencyKey?: string };
+type QueuedProfileConfirm = ProfileConfirmInput & { idempotencyKey?: string };
 
 async function ensureDeviceId(): Promise<string> {
   if (deviceId) return deviceId;
@@ -1493,7 +1588,9 @@ async function markSubscriptionInactive(epoch: number) {
   await kv.removeItem(KEYS.tenantConfigVersion);
 }
 
-async function applyProfileConfirmed(body: { name?: string; email?: string }) {
+async function applyProfileConfirmed(input: ProfileConfirmInput) {
+  // A correction request is for the admin; only name / e-mail change the stored profile.
+  const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
   await kv.setItem(KEYS.needsProfileConfirm, '0');
   const me = get().me;
   const boot = get().bootstrap;
