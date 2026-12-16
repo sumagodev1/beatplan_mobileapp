@@ -7,7 +7,21 @@ import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } fro
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
 export type WorkflowState = { code: string; category: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'; labels: Labels };
-export type WorkflowDef = { states: WorkflowState[]; transitions: { from: string; to: string; action: string }[] };
+/**
+ * A workflow transition (tenant data). PHASE7 §11.7.4: the visit workflow may carry `labels` (the action's name),
+ * `reasonRequired` / `evidence.comment` (a comment is needed: sent as `payload.comment`), `evidence.gps` (check-in
+ * coordinates needed) and `permissions` (any-of). The server enforces all of them on the sync push.
+ */
+export type WorkflowTransition = {
+  from: string;
+  to: string;
+  action: string;
+  labels?: Labels;
+  reasonRequired?: boolean;
+  evidence?: { gps?: boolean; comment?: boolean; photo?: boolean; signature?: boolean; form?: string };
+  permissions?: string[];
+};
+export type WorkflowDef = { states: WorkflowState[]; transitions: WorkflowTransition[] };
 
 /** PHASE3_CONTRACT §5: tenant branding (discover + bootstrap). Colours are #RRGGBB; logoUrl is https. */
 export type Branding = { primaryColor: string; secondaryColor: string | null; logoUrl: string | null; appName: string | null };

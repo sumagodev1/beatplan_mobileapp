@@ -646,6 +646,30 @@ export class SyncEngine {
   }
 
   /**
+   * PHASE7 §11.7.4 — the user added what a refused op lacked (EVIDENCE_REQUIRED `details.missing`: a comment, the GPS
+   * position): the same op goes again with `patch` merged into its payload under a NEW operationId (the server
+   * remembers the refusal under the old one), keeping its place in the queue. Returns the op as it is now, or null when
+   * it is not a refused (FAILED) op.
+   */
+  async resubmitWithPayload(operationId: string, patch: Record<string, unknown>): Promise<OutboxOperation | null> {
+    const op = await this.deps.store.get(operationId);
+    if (!op || op.status !== 'FAILED') return null;
+    const newId = this.deps.uuid();
+    await this.deps.store.rekey(operationId, newId);
+    await this.deps.store.update(newId, {
+      payload: { ...op.payload, ...patch },
+      status: 'QUEUED',
+      nextAttemptAt: 0,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      lastErrorDetails: null,
+      updatedAt: this.now(),
+    });
+    this.emit();
+    return this.deps.store.get(newId);
+  }
+
+  /**
    * Repoint queued ops that reference a local customer the user replaced with an existing one (payload.customerId).
    * Returns how many ops changed.
    */

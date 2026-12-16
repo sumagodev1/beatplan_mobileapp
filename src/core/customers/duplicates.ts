@@ -7,6 +7,9 @@
  *  - fuzzy: name similarity ≥ threshold AND both points known AND distance ≤ radius (default 200 m).
  * Thresholds come from the effective policy (`customer` section) with the contract defaults. Pure (unit-tested).
  */
+import type { MasterValue } from '../db/models';
+import { isActiveStatus } from './record';
+
 export type MatchKind = 'phone' | 'taxId' | 'code' | 'name';
 export type DuplicateCandidate = { id: string; name: string; code: string | null; distanceM: number | null; score: number; matchedOn: MatchKind[] };
 
@@ -97,14 +100,20 @@ const hasPoint = (p: { lat?: number | null; lng?: number | null }): p is { lat: 
  * Candidates for `probe` among `rows` (the probe itself — same id — and inactive rows are skipped). Exact matches
  * score 1; fuzzy name matches score their similarity. Sorted: exact first, then score, then distance.
  */
-export function findDuplicates(probe: DuplicateProbe, rows: readonly DuplicateRow[], rules: DuplicateRules = DEFAULT_DUPLICATE_RULES): DuplicateCandidate[] {
+export function findDuplicates(
+  probe: DuplicateProbe,
+  rows: readonly DuplicateRow[],
+  rules: DuplicateRules = DEFAULT_DUPLICATE_RULES,
+  /** Offline `customer_status` values: their `metadata.active` says which rows are inactive (PHASE7 §11.5). */
+  statuses?: readonly Pick<MasterValue, 'code' | 'metadata'>[] | null,
+): DuplicateCandidate[] {
   const phone = normalizePhone(probe.phone);
   const tax = normalizeTaxId(probe.taxId);
   const code = normalizeCode(probe.code);
   const out: DuplicateCandidate[] = [];
   for (const r of rows) {
     if (probe.id && r.id === probe.id) continue;
-    if (r.status && r.status.toUpperCase() === 'INACTIVE') continue;
+    if (!isActiveStatus(r.status, statuses)) continue;
     const matchedOn: MatchKind[] = [];
     if (phone && normalizePhone(r.phone) === phone) matchedOn.push('phone');
     if (tax && normalizeTaxId(r.taxId) === tax) matchedOn.push('taxId');

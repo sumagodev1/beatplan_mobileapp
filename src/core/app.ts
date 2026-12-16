@@ -18,9 +18,9 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
-  releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
+  releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
 import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
@@ -29,7 +29,7 @@ import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
-import { heartbeatDue, processHeartbeat } from './device/heartbeat';
+import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
@@ -43,7 +43,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { nextStateFor } from './workflow/workflow';
+import { needsComment, needsGps, nextStateFor, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
@@ -52,7 +52,7 @@ import {
   type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
-import { createPayload, emptyCustomer, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
+import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -722,6 +722,7 @@ export const actions = {
         kv.setItem(KEYS.lastUserId, me.user.id),
         sessionVault.setJSON(KEYS.me, me),
         sessionVault.setJSON(KEYS.bootstrap, boot),
+        kv.setItem(KEYS.bootstrapFetchedAt, String(Date.now())),
         typeof boot.tenant.configVersion === 'number' ? kv.setItem(KEYS.tenantConfigVersion, String(boot.tenant.configVersion)) : Promise.resolve(),
         typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
@@ -916,10 +917,14 @@ export const actions = {
     }
     // Tenant settings (branding, policies, …) or authorization (roles, permissions, PHASE4 authzVersion) changed on the
     // server: reload bootstrap without a new sign-in.
-    const [knownTenant, knownAuthz] = await Promise.all([kv.getItem(KEYS.tenantConfigVersion), kv.getItem(KEYS.authzVersion)]);
+    const [knownTenant, knownAuthz, fetchedAt] = await Promise.all([kv.getItem(KEYS.tenantConfigVersion), kv.getItem(KEYS.authzVersion), kv.getItem(KEYS.bootstrapFetchedAt)]);
     const tenantChanged = typeof res.tenantConfigVersion === 'number' && knownTenant !== String(res.tenantConfigVersion);
     const authzChanged = typeof res.authzVersion === 'number' && knownAuthz !== String(res.authzVersion);
-    if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
+    // PHASE7 §11.7.8: the holiday window (today ± 1 year) does not move by itself → also refresh at least daily.
+    const stale = bootstrapStale(fetchedAt === null ? null : Number(fetchedAt), now);
+    if (stale && !tenantChanged && !authzChanged) {
+      await refreshBootstrap();
+    } else if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
       if (typeof res.tenantConfigVersion === 'number') await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
       // PHASE6: a published form / master / terminology change bumps config_version → refetch them.
       // (Not on the first heartbeat after sign-in: the first sync pulls everything anyway.)
@@ -1042,6 +1047,64 @@ export const actions = {
     return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes });
   },
   /**
+   * PHASE7 §11.7.4: any other workflow action of a visit (seed v2: `cancel`, `request_reschedule`). A transition with
+   * `reasonRequired` / `evidence.comment` needs the comment (refused here with EVIDENCE_REQUIRED { missing: ['comment'] }
+   * before anything is queued); it is sent as `payload.comment` and becomes the visit notes on the server.
+   */
+  async runVisitAction(visitId: string, action: string, comment: string | null) {
+    assertFieldAction('visit.execute');
+    const text = comment?.trim() || null;
+    return transitionVisit(visitId, action, text ? { comment: text } : {});
+  },
+  /**
+   * PHASE7 §11.7.4: a visit added on the spot (no plan): local row + CREATE op with `payload.status` = the workflow's
+   * unplanned entry state (seed UNPLANNED), in ONE transaction. Needs visit.unplanned.create. Returns the new visit id.
+   */
+  async createUnplannedVisit(customerId: string): Promise<string> {
+    assertFieldAction('visit.execute');
+    const boot = get().bootstrap;
+    if (!canCreateUnplannedVisit(boot)) throw new ApiError('FORBIDDEN', 'Your role does not allow unplanned visits', false, { permission: VISIT_UNPLANNED_PERMISSION });
+    const entry = boot ? unplannedEntryState(boot.workflows.visit) : null;
+    if (!entry) throw new ApiError('INVALID_TRANSITION', 'The visit workflow has no unplanned entry state', false);
+    const customer = await repos.customers.get(customerId);
+    if (!customer) throw new ApiError('NOT_FOUND', 'Customer not found', false);
+    const visit = {
+      id: uuid(), customerId, plannedDate: todayStr(), sequence: null, status: entry.code, outcome: null, notes: null,
+      missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: null,
+    };
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await repos.visits.upsert(visit);
+      await engine.enqueue({ entity: 'visit', entityId: visit.id, op: 'CREATE', payload: { customerId, plannedDate: visit.plannedDate, status: entry.code }, baseVersion: null });
+    });
+    await afterLocalWrite();
+    return visit.id;
+  },
+  /**
+   * PHASE7 §11.7.4: the server refused a visit action with EVIDENCE_REQUIRED (`details.missing`): the user adds what
+   * was missing (a comment, the GPS position) under Sync › Issues. The same op goes again with the evidence under a NEW
+   * operationId (the server remembers the refusal under the old one); the local visit shows it too.
+   */
+  async supplyVisitEvidence(operationId: string, evidence: { comment?: string | null; location?: { lat: number; lng: number } | null }) {
+    const patch: Record<string, unknown> = {};
+    const comment = evidence.comment?.trim();
+    if (comment) patch.comment = comment;
+    if (evidence.location) Object.assign(patch, { checkInLat: evidence.location.lat, checkInLng: evidence.location.lng });
+    const op = await engine.resubmitWithPayload(operationId, patch);
+    if (op && op.entity === 'visit') {
+      const v = await repos.visits.get(op.entityId);
+      if (v) {
+        await repos.visits.upsert({
+          ...v,
+          ...(comment && !v.notes ? { notes: comment } : {}),
+          ...(evidence.location ? { checkInLat: evidence.location.lat, checkInLng: evidence.location.lng } : {}),
+        });
+      }
+    }
+    await afterLocalWrite();
+    return op;
+  },
+  /**
    * PHASE7 §4/§8: add a customer from the field — local row + CREATE op in ONE transaction (offline-first). The server
    * may still answer DUPLICATE_SUSPECTED (it is the authority): the op then waits under Sync › Issues for the user.
    * `duplicateOverride` = the user already chose "create with reason" on the phone's own pre-check.
@@ -1088,7 +1151,8 @@ export const actions = {
   /** PHASE7 §4: offline duplicate PRE-check on the customers stored on this phone (the server stays the authority). */
   async findCustomerDuplicates(probe: DuplicateProbe): Promise<DuplicateCandidate[]> {
     const policy = get().bootstrap?.policy?.customer as Record<string, unknown> | undefined;
-    return findDuplicates(probe, await repos.customers.duplicateRows(), duplicateRules(policy));
+    const statuses = await repos.masters.list(CUSTOMER_STATUS_LIST, { includeInactive: true }).catch(() => []);
+    return findDuplicates(probe, await repos.customers.duplicateRows(), duplicateRules(policy), statuses);
   },
   /**
    * The user's answer to a server DUPLICATE_SUSPECTED in the Sync centre. USE_EXISTING drops the local copy (it never
@@ -1380,10 +1444,19 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
+  // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
+  const tr = transitionFor(boot.workflows.visit, v.status, action);
+  const missing: string[] = [];
+  if (needsGps(tr) && (patch.checkInLat == null || patch.checkInLng == null)) missing.push('gps');
+  if (needsComment(tr) && !(patch.comment ?? patch.notes)) missing.push('comment');
+  if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
   const payload = { ...patch, status: to };
+  // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
+  const local = { ...patch, status: to, ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}) };
+  delete (local as Record<string, unknown>).comment;
   const db = await getDb();
   await db.withTransactionAsync(async () => {
-    await repos.visits.upsert({ ...v, ...(payload as object) } as typeof v);
+    await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
     await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
   });
   await afterLocalWrite();
@@ -1397,7 +1470,7 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -1530,6 +1603,7 @@ async function refreshBootstrapNow(): Promise<boolean> {
     }
     const before = prev?.modules;
     await sessionVault.setJSON(KEYS.bootstrap, boot);
+    await kv.setItem(KEYS.bootstrapFetchedAt, String(Date.now()));
     if (typeof boot.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(boot.authzVersion));
     const lost = lostModules(before, boot.modules);
     const gained = gainedModules(before, boot.modules);

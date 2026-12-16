@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
 import { getLocation } from '../../../core/location';
 import { formatTime } from '../../../i18n';
-import { availableActions, label, stateOf } from '../../../core/workflow/workflow';
+import { actionLabel, availableActions, label, needsComment, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchema, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { spacing } from '../../../ui/theme';
@@ -14,7 +14,11 @@ import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 
-/** Visit execution. Available actions come from the tenant's visit workflow, not from code. */
+/**
+ * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
+ * mark-missed have their own forms; any other transition of the workflow (seed v2: cancel, request reschedule) is a
+ * button named by the transition's labels, asking for a comment when the transition needs one (PHASE7 §11.7.4).
+ */
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
 export default function VisitScreenRoute() {
   const { t } = useTranslation();
@@ -43,7 +47,9 @@ function VisitScreen() {
     return { visit, customer, outcomes, reasons };
   }, [id]);
 
-  const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
+  const [mode, setMode] = useState<'complete' | 'missed' | 'action' | null>(null);
+  /** The generic workflow action waiting for its comment (mode 'action'). */
+  const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -87,6 +93,12 @@ function VisitScreen() {
   }
 
   async function submit() {
+    if (mode === 'action' && pending) {
+      if (!notes.trim()) return setErrors({ notes: { key: 'visit.commentRequired' } });
+      setErrors({});
+      if (await run(() => actions.runVisitAction(visit!.id, pending, notes))) setPending(null);
+      return;
+    }
     if (mode === 'complete') {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
@@ -100,6 +112,22 @@ function VisitScreen() {
     }
   }
 
+  // PHASE7 §11.7.4: other transitions of the workflow (cancel, request reschedule …) named by their own labels.
+  const STANDARD = new Set(['check_in', 'complete', 'mark_missed']);
+  const otherActs = acts.filter((a) => !STANDARD.has(a));
+  const nameOf = (a: string) => actionLabel(wf, a, i18n.language, visit.status) ?? t(`sync.action.${a}`, { defaultValue: label(stateOf(wf, transitionFor(wf, visit.status, a)?.to ?? '')?.labels, i18n.language, a) });
+  const startAction = (a: string) =>
+    fieldAction(() => {
+      if (needsComment(transitionFor(wf, visit.status, a))) {
+        setPending(a);
+        setNotes('');
+        setErrors({});
+        setMode('action');
+      } else {
+        void run(() => actions.runVisitAction(visit.id, a, null));
+      }
+    });
+
   const customer = data?.customer;
   const statusLabel = label(state?.labels, i18n.language, visit.status);
   // Primary action goes in the sticky CTA bar; the workflow (tenant data) decides which actions exist.
@@ -111,7 +139,7 @@ function VisitScreen() {
     mode !== null ? (
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
-        <Button title={t('common.cancel')} variant="ghost" onPress={() => setMode(null)} />
+        <Button title={t('common.cancel')} variant="ghost" onPress={() => { setMode(null); setPending(null); }} />
       </>
     ) : primary === 'check_in' ? (
       <CtaBar
@@ -168,9 +196,17 @@ function VisitScreen() {
           ) : null}
           {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => setMode('complete'))} /> : null}
           {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}
+          {otherActs.map((a) => (
+            <Button key={a} testID={`visit-action-${a}`} title={nameOf(a)} variant="secondary" loading={busy && pending === a} onPress={() => startAction(a)} />
+          ))}
           {!canExecute && workflowActs.length ? <Body testID="visit-view-only" muted>{t('authz.viewOnly')}</Body> : null}
-          {!primary && !acts.includes('mark_missed') && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
+          {!primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
+      ) : mode === 'action' && pending ? (
+        <Card testID="visit-action-form">
+          <Body style={{ fontWeight: '700' }}>{nameOf(pending)}</Body>
+          <TextField testID="visit-comment" label={t('visit.comment')} placeholder={t('visit.commentPlaceholder')} value={notes} onChangeText={setNotes} multiline maxLength={2000} error={fieldError('notes')} />
+        </Card>
       ) : (
         <Card>
           <Choice

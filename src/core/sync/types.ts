@@ -193,4 +193,8 @@ export type PushErrorDetails = {
   candidates?: Record<string, unknown>[];
   issues?: Record<string, unknown>[];
   field?: string;
+  /** PHASE7 §11.7.4: EVIDENCE_REQUIRED — what the transition lacks (gps / comment). */
+  missing?: string[];
+  /** PHASE7 §11.7.4: FORBIDDEN by a transition's permissions — any one of them would allow it. */
+  anyOf?: string[];
 };

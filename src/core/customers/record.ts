@@ -6,7 +6,7 @@
  * "unknown" (null / empty) and never break a screen.
  */
 import type { Labels } from '../api/contracts';
-import type { Customer, CustomerContact } from '../db/models';
+import type { Customer, CustomerContact, MasterValue } from '../db/models';
 
 type R = Record<string, unknown>;
 
@@ -139,9 +139,24 @@ function contactPayload(c: CustomerContact): R {
   return { ...(c.id ? { id: c.id } : {}), name: c.name, phone: c.phone, email: c.email, designation: c.designation, isPrimary: c.isPrimary };
 }
 
+/** Master list whose values say whether a customer status counts as active (`metadata.active`, PHASE7 §11.5). */
+export const CUSTOMER_STATUS_LIST = 'customer_status';
+
+/**
+ * Does a `customer_status` code count as active? PHASE7 §11.5: the offline master value's `metadata.active` decides
+ * (tenant data — e.g. seed CLOSED is inactive too). No list on the phone yet, the code not in it, or no
+ * `metadata.active` on it → the seeded code INACTIVE is the only inactive one (older servers). No status = active.
+ */
+export function isActiveStatus(code: string | null | undefined, statuses?: readonly Pick<MasterValue, 'code' | 'metadata'>[] | null): boolean {
+  if (!code) return true;
+  const active = statuses?.find((m) => m.code === code)?.metadata?.active;
+  if (typeof active === 'boolean') return active;
+  return code.toUpperCase() !== 'INACTIVE';
+}
+
 /** Inactive customers stay for history but are not offered (lists, duplicate checks, beats). */
-export function isActiveCustomer(c: Pick<Customer, 'status'>): boolean {
-  return !c.status || c.status.toUpperCase() !== 'INACTIVE';
+export function isActiveCustomer(c: Pick<Customer, 'status'>, statuses?: readonly Pick<MasterValue, 'code' | 'metadata'>[] | null): boolean {
+  return isActiveStatus(c.status, statuses);
 }
 
 export type VerificationTone = 'pending' | 'verified' | 'rejected' | null;

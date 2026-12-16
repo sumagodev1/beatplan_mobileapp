@@ -1,7 +1,7 @@
 /** Approvals UI helpers (labels, approver reasons, notes of legacy offline decisions). */
 import type { TFunction } from 'i18next';
 import { actions } from '../core/app';
-import type { ApproverReason, LegacyDecisionNote } from '../core/approvals';
+import type { ApprovalDisplay, ApproverReason, LegacyDecisionNote } from '../core/approvals';
 import { useLocalQuery } from './hooks';
 
 /** Request / step / approver status label: known statuses are translated, an unknown (newer) one shows its code. */
@@ -48,4 +48,9 @@ export function approverReasonText(t: TFunction, reason: ApproverReason | null |
 export function useLegacyApprovalNotes(): { notes: LegacyDecisionNote[]; dismiss: () => Promise<void> } {
   const { data } = useLocalQuery(() => actions.legacyApprovalNotes(), []);
   return { notes: data ?? [], dismiss: () => actions.dismissLegacyApprovalNotes() };
+}
+
+/** "Asset · Submit for approval (Draft → Approved)" from the server labels (PHASE7 §11.7.3; keys as fallback). */
+export function approvalTransitionText(t: TFunction, d: ApprovalDisplay): string {
+  return d.from && d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
 }

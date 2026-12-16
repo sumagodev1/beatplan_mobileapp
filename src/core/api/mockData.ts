@@ -158,16 +158,28 @@ export const demoBootstrap: Bootstrap = {
   hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
   workflows: {
     visit: {
+      // Seeded default visit workflow v2 (PHASE7 §11.7.4 — beatplan_back prisma/seed-catalogue.ts VISIT_WORKFLOW).
       states: [
         { code: 'PLANNED', category: 'OPEN', labels: { en: 'Planned', hi: 'नियोजित', mr: 'नियोजित' } },
+        { code: 'UNPLANNED', category: 'OPEN', labels: { en: 'Unplanned', hi: 'अनियोजित', mr: 'अनियोजित' } },
+        { code: 'RESCHEDULE_REQUESTED', category: 'OPEN', labels: { en: 'Reschedule requested', hi: 'पुनर्निर्धारण का अनुरोध', mr: 'वेळ बदलण्याची विनंती' } },
         { code: 'IN_PROGRESS', category: 'IN_PROGRESS', labels: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' } },
         { code: 'COMPLETED', category: 'DONE', labels: { en: 'Completed', hi: 'पूर्ण', mr: 'पूर्ण' } },
         { code: 'MISSED', category: 'CANCELLED', labels: { en: 'Missed', hi: 'छूट गई', mr: 'चुकलेली' } },
+        { code: 'CANCELLED', category: 'CANCELLED', labels: { en: 'Cancelled', hi: 'रद्द', mr: 'रद्द' } },
       ],
       transitions: [
         { from: 'PLANNED', to: 'IN_PROGRESS', action: 'check_in' },
+        { from: 'UNPLANNED', to: 'IN_PROGRESS', action: 'check_in' },
+        { from: 'RESCHEDULE_REQUESTED', to: 'IN_PROGRESS', action: 'check_in' },
         { from: 'IN_PROGRESS', to: 'COMPLETED', action: 'complete' },
         { from: 'PLANNED', to: 'MISSED', action: 'mark_missed' },
+        {
+          from: 'PLANNED', to: 'RESCHEDULE_REQUESTED', action: 'request_reschedule', reasonRequired: true,
+          labels: { en: 'Request reschedule', hi: 'पुनर्निर्धारण का अनुरोध करें', mr: 'वेळ बदलण्याची विनंती करा' },
+        },
+        { from: 'PLANNED', to: 'CANCELLED', action: 'cancel', reasonRequired: true, labels: { en: 'Cancel', hi: 'रद्द करें', mr: 'रद्द करा' } },
+        { from: 'RESCHEDULE_REQUESTED', to: 'CANCELLED', action: 'cancel', reasonRequired: true, labels: { en: 'Cancel', hi: 'रद्द करें', mr: 'रद्द करा' } },
       ],
     },
   },
@@ -185,6 +197,10 @@ export const demoMasters: { listKey: string; code: string; sort: number; labels:
   { listKey: 'customer_priority', code: 'HIGH', sort: 1, labels: L('High', 'उच्च', 'उच्च') },
   { listKey: 'customer_priority', code: 'MEDIUM', sort: 2, labels: L('Medium', 'मध्यम', 'मध्यम') },
   { listKey: 'customer_priority', code: 'LOW', sort: 3, labels: L('Low', 'निम्न', 'कमी') },
+  // metadata.active: counts as an active customer (PHASE7 §11.5; seed prisma/seed-masters.ts).
+  { listKey: 'customer_status', code: 'ACTIVE', sort: 1, labels: L('Active', 'सक्रिय', 'सक्रिय'), metadata: { active: true } },
+  { listKey: 'customer_status', code: 'INACTIVE', sort: 2, labels: L('Inactive', 'निष्क्रिय', 'निष्क्रिय'), metadata: { active: false } },
+  { listKey: 'customer_status', code: 'CLOSED', sort: 3, labels: L('Closed / shut down', 'बंद', 'बंद'), metadata: { active: false } },
   { listKey: 'visit_frequency', code: 'WEEKLY', sort: 1, labels: L('Weekly', 'साप्ताहिक', 'साप्ताहिक') },
   { listKey: 'visit_frequency', code: 'FORTNIGHTLY', sort: 2, labels: L('Fortnightly', 'पाक्षिक', 'पाक्षिक') },
   { listKey: 'visit_frequency', code: 'MONTHLY', sort: 3, labels: L('Monthly', 'मासिक', 'मासिक') },

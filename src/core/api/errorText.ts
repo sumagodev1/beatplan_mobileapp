@@ -39,6 +39,13 @@ export function describeError(e: unknown): ErrorText {
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
     if (detailString(e, 'permission') || detailString(e, 'capability')) return { key: 'errors.FORBIDDEN_permission' };
   }
+  if (e.code === 'EVIDENCE_REQUIRED') {
+    // PHASE7 §11.7.4: details.missing names what the workflow transition needs (gps / comment).
+    const missing = (e.details as { missing?: unknown } | undefined)?.missing;
+    const list = Array.isArray(missing) ? missing : [];
+    if (list.includes('gps')) return { key: 'errors.EVIDENCE_REQUIRED_gps' };
+    if (list.includes('comment')) return { key: 'errors.EVIDENCE_REQUIRED_comment' };
+  }
   return { key: `errors.${e.code}` };
 }
 

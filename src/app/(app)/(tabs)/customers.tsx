@@ -11,7 +11,7 @@ import { font, spacing, useTheme } from '../../../ui/theme';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { VerificationBadge } from '../../../ui/customers';
-import { isActiveCustomer, verificationTone } from '../../../core/customers/record';
+import { CUSTOMER_STATUS_LIST, isActiveCustomer, verificationTone } from '../../../core/customers/record';
 
 const ALL = '__all__';
 
@@ -40,6 +40,8 @@ function Customers() {
   const [verification, setVerification] = useState<'all' | 'pending'>('all');
   const { data, loading, error, reload } = useLocalQuery(() => repos.customers.list(q), [q]);
   const { data: categories } = useLocalQuery(() => repos.masters.list('customer_category'));
+  // PHASE7 §11.5: which status counts as active is the `customer_status` list's metadata.active (tenant data).
+  const { data: statuses } = useLocalQuery(() => repos.masters.list(CUSTOMER_STATUS_LIST, { includeInactive: true }));
   const shown = (data ?? [])
     .filter((c) => category === ALL || c.category === category)
     .filter((c) => verification === 'all' || verificationTone(c) === 'pending');
@@ -113,7 +115,7 @@ function Customers() {
             <Card
               testID={`customer-card-${item.id}`}
               onPress={() => router.push({ pathname: '/(app)/customer/[id]', params: { id: item.id } })}
-              accessibilityLabel={[item.name, categoryLabel(item.category), item.address, verificationTone(item) === 'pending' ? t('customers.verification.pending') : null, !isActiveCustomer(item) ? t('customers.inactive') : null, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ')}
+              accessibilityLabel={[item.name, categoryLabel(item.category), item.address, verificationTone(item) === 'pending' ? t('customers.verification.pending') : null, !isActiveCustomer(item, statuses) ? t('customers.inactive') : null, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ')}
             >
               <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                 <IconChip name="customers" />
@@ -129,10 +131,10 @@ function Customers() {
                 </View>
                 <SyncBadge status={item.syncStatus} />
               </Row>
-              {verificationTone(item) === 'pending' || verificationTone(item) === 'rejected' || !isActiveCustomer(item) ? (
+              {verificationTone(item) === 'pending' || verificationTone(item) === 'rejected' || !isActiveCustomer(item, statuses) ? (
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
                   <VerificationBadge customer={item} />
-                  {!isActiveCustomer(item) ? <Pill label={t('customers.inactive')} /> : null}
+                  {!isActiveCustomer(item, statuses) ? <Pill label={t('customers.inactive')} /> : null}
                 </Row>
               ) : null}
             </Card>

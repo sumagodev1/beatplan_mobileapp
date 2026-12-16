@@ -21,6 +21,7 @@ import SyncCentre from '../app/(app)/(tabs)/sync';
 import BeatScreen from '../app/(app)/(tabs)/beat';
 import ProfileConfirm from '../app/(app)/profile-confirm';
 import Profile from '../app/(app)/(tabs)/profile';
+import VisitScreen from '../app/(app)/visit/[id]';
 
 jest.mock('expo-router', () => {
   const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -309,5 +310,88 @@ describe('Profile: work calendar from the bootstrap (offline)', () => {
     useApp.setState({ bootstrap: boot({ calendar: undefined, orgSettings: undefined }) });
     render(<Profile />);
     expect(screen.queryByTestId('calendar-card')).toBeNull();
+  });
+});
+
+describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
+  const visit = { id: 'v-1', customerId: 'c-5', plannedDate: TODAY, sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, syncStatus: 'SYNCED' as const };
+
+  it('customer detail: "Start unplanned visit" with visit.unplanned.create → creates it and opens it', async () => {
+    const create = jest.spyOn(actions, 'createUnplannedVisit').mockResolvedValue('v-new');
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-profile')).toBeTruthy();
+    await act(async () => fireEvent.press(await screen.findByTestId('customer-unplanned-visit')));
+    expect(create).toHaveBeenCalledWith('c-5');
+    expect(router.push).toHaveBeenCalledWith('/(app)/visit/v-new');
+  });
+
+  it('customer detail: hidden without visit.unplanned.create', async () => {
+    useApp.setState({ bootstrap: boot({ permissions: demoBootstrap.permissions.filter((p) => p !== 'visit.unplanned.create') }) });
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-profile')).toBeTruthy();
+    expect(screen.queryByTestId('customer-unplanned-visit')).toBeNull();
+  });
+
+  it('customer status is read from customer_status metadata (CLOSED shows inactive, no unplanned visit)', async () => {
+    jest.spyOn(repos.customers, 'get').mockImplementation(async (id: string) => ({ ...customers.find((c) => c.id === id)!, status: 'CLOSED' }));
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-inactive')).toBeTruthy();
+    expect(screen.queryByTestId('customer-unplanned-visit')).toBeNull();
+  });
+
+  it('visit: cancel and request reschedule are named by the workflow; the reason is required and sent', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'v-1' });
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit);
+    const run = jest.spyOn(actions, 'runVisitAction').mockResolvedValue(undefined);
+    render(<VisitScreen />);
+    expect(await screen.findByText('Request reschedule')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('visit-action-cancel'));
+    await act(async () => fireEvent.press(await screen.findByTestId('visit-submit')));
+    expect(screen.getByText('Enter a reason.')).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByTestId('visit-comment'), 'Shop closed');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    expect(run).toHaveBeenCalledWith('v-1', 'cancel', 'Shop closed');
+  });
+
+  it('visit in Hindi: action labels from the transition', async () => {
+    await setLang('hi');
+    useLocalSearchParams.mockReturnValue({ id: 'v-1' });
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit);
+    render(<VisitScreen />);
+    expect(await screen.findByText('रद्द करें')).toBeTruthy();
+    expect(screen.getByText('पुनर्निर्धारण का अनुरोध करें')).toBeTruthy();
+  });
+
+  it('Sync: EVIDENCE_REQUIRED says what is missing and sends it again with the comment', async () => {
+    const op: OutboxOperation = {
+      operationId: 'op-ev', seq: 1, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'cancel', payload: { status: 'CANCELLED' }, baseVersion: 1,
+      status: 'FAILED', attempts: 1, lastErrorCode: 'EVIDENCE_REQUIRED', lastErrorMessage: 'x', lastErrorDetails: { missing: ['comment'] },
+      nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+    };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    const supply = jest.spyOn(actions, 'supplyVisitEvidence').mockResolvedValue(null);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findByText('• Comment needed')).toBeTruthy();
+    expect(screen.queryByTestId('retry-op')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('op-evidence-send')));
+    expect(screen.getByText('Enter a comment.')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('op-evidence-comment'), 'Closed today');
+    await act(async () => fireEvent.press(screen.getByTestId('op-evidence-send')));
+    expect(supply).toHaveBeenCalledWith('op-ev', { comment: 'Closed today', location: null });
+  });
+
+  it('Sync: a missing GPS position is listed readably', async () => {
+    const op: OutboxOperation = {
+      operationId: 'op-gps', seq: 1, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS' }, baseVersion: 1,
+      status: 'FAILED', attempts: 1, lastErrorCode: 'EVIDENCE_REQUIRED', lastErrorMessage: 'x', lastErrorDetails: { missing: ['gps'] },
+      nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+    };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findByText('• GPS location needed')).toBeTruthy();
+    expect(screen.getByText('Add my location and send again')).toBeTruthy();
   });
 });

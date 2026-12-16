@@ -83,9 +83,32 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   const info = forbiddenInfo(op);
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  // PHASE7 §11.7.4: a transition with several permissions names them all (any one of them is enough).
+  const keys = info.anyOf.length > 1 ? info.anyOf.join(' / ') : info.permission;
   return {
     key: info.permission ? 'sync.forbiddenPermission' : 'errors.FORBIDDEN',
-    code: info.permission ? `FORBIDDEN · ${info.permission}` : 'FORBIDDEN',
+    code: keys ? `FORBIDDEN · ${keys}` : 'FORBIDDEN',
     disclosure: false,
   };
+}
+
+/** PHASE7 §11.7.4: the server refused an op until evidence is added (`details.missing`: gps / comment / …). */
+export const EVIDENCE_REQUIRED = 'EVIDENCE_REQUIRED';
+/** Evidence kinds the phone can add from Sync › Issues (others — photo, signature, form — arrive in Phase 9). */
+export const RESOLVABLE_EVIDENCE: ReadonlySet<string> = new Set(['gps', 'comment']);
+
+/**
+ * What an op refused with EVIDENCE_REQUIRED lacks (`details.missing`, else `details.anyOf`), or null for any other op.
+ * An empty list = the server named nothing (the generic text applies).
+ */
+export function evidenceMissing(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): string[] | null {
+  if (op.status !== 'FAILED' || op.lastErrorCode !== EVIDENCE_REQUIRED) return null;
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const list = Array.isArray(d.missing) && d.missing.length ? d.missing : Array.isArray(d.anyOf) ? d.anyOf : [];
+  return [...new Set(list.filter((k): k is string => typeof k === 'string' && k.length > 0))];
+}
+
+/** The user can add everything that is missing on the phone (comment typed, GPS captured) and send again. */
+export function evidenceResolvable(missing: readonly string[] | null): boolean {
+  return !!missing && missing.length > 0 && missing.every((k) => RESOLVABLE_EVIDENCE.has(k));
 }

@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { actions, engine, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
-import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
+import { ALERT_TABS, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
+import { getLocation } from '../../../core/location';
+import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
@@ -143,6 +145,8 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
       setDupBusy(false);
     }
   };
+  // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
+  const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -199,6 +203,8 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
           <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
           <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
         </>
+      ) : missing ? (
+        <EvidenceFix op={op} missing={missing} />
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
           <Body testID="op-forbidden">{t(forbidden.key)}</Body>
@@ -215,7 +221,7 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
           ) : null}
         </>
       ) : null}
-      {(op.status === 'FAILED' && !duplicate) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (
@@ -230,6 +236,61 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         </>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * PHASE7 §11.7.4 — an op refused with EVIDENCE_REQUIRED: what is missing in words ("GPS location needed", "Comment
+ * needed"), and the means to add it here (type the comment, capture the position); it is then sent again.
+ */
+function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }) {
+  const { t } = useTranslation();
+  const fieldAction = useFieldAction();
+  const errorText = useErrorText();
+  const [comment, setComment] = useState('');
+  const [commentErr, setCommentErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const needsComment = missing.includes('comment');
+  const needsGps = missing.includes('gps');
+  const resolvable = evidenceResolvable(missing);
+  const send = async () => {
+    if (needsComment && !comment.trim()) return setCommentErr(t('sync.evidence.commentRequired'));
+    setCommentErr(null);
+    setErr(null);
+    setBusy(true);
+    try {
+      const location = needsGps ? await getLocation(true) : null;
+      if (needsGps && !location) return setErr(t('sync.evidence.gpsFailed'));
+      await actions.supplyVisitEvidence(op.operationId, { comment: needsComment ? comment : null, location });
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Body testID="op-evidence">{t('sync.evidence.help')}</Body>
+      {missing.map((k) => (
+        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
+      ))}
+      {missing.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
+      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: missing.length ? `${EVIDENCE_REQUIRED} · ${missing.join(', ')}` : EVIDENCE_REQUIRED })}</Body>
+      {resolvable && needsComment ? (
+        <TextField testID="op-evidence-comment" label={t('sync.evidence.commentLabel')} value={comment} onChangeText={setComment} multiline maxLength={2000} error={commentErr} />
+      ) : null}
+      {err ? <Body testID="op-evidence-error" muted>{err}</Body> : null}
+      {resolvable ? (
+        <Button
+          testID="op-evidence-send"
+          icon={needsGps ? 'location' : 'sync'}
+          title={needsGps ? t('sync.evidence.sendWithLocation') : t('sync.evidence.send')}
+          loading={busy}
+          onPress={() => (needsGps ? fieldAction(() => void send()) : void send())}
+        />
+      ) : null}
+    </>
   );
 }
 

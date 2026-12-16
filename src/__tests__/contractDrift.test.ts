@@ -25,6 +25,7 @@ import type {
   PasswordPolicy,
   ScopesByPermission,
   Tokens,
+  WorkflowTransition,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
@@ -157,7 +158,7 @@ const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion:
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
-const pushErrorDetails: Required<PushErrorDetails> = { permission: '', reason: '', candidates: [], issues: [], field: '' };
+const pushErrorDetails: Required<PushErrorDetails> = { permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [] };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
 const pullResponse: Required<PullResponse> = { changes: [], nextCursor: '', hasMore: false, resetRequired: false };
@@ -452,6 +453,7 @@ describe('vendored form engine (npm run gen:api)', () => {
 const PERSON = { id: '', name: '' };
 const inboxItem: Required<ApprovalSummary> = {
   id: '', title: '', entityKey: '', recordId: '', action: '', fromState: null, toState: null, status: 'PENDING', requester: PERSON, ruleKey: '',
+  entityLabels: {}, actionLabels: {}, fromStateLabels: {}, toStateLabels: {}, ruleLabels: {},
   step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
 };
 const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
@@ -647,5 +649,21 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect([...datasets].sort()).toEqual(sorted(phone));
     expect(DATASET_MODULE.beats).toBe('beat_planning');
     expect(AUTHZ_SEED.syncPullGates).toMatchObject({ beats: 'mobile.beats' });
+  });
+});
+
+/**
+ * PHASE7 §11.7.4: the visit workflow fields the phone reads from the bootstrap (transition labels, reasonRequired,
+ * evidence gps / comment, permissions) and the WorkflowState fields, against the shipped openapi.json.
+ */
+d('visit workflow v2 (§11.7.4) ↔ docs/openapi.json', () => {
+  it('WorkflowTransition carries every field the phone reads', () => {
+    const transition: Required<WorkflowTransition> = { from: '', to: '', action: '', labels: {}, reasonRequired: true, evidence: {}, permissions: [] };
+    for (const k of Object.keys(transition)) expect(keysOf('WorkflowTransition')).toContain(k);
+    const evidence: Required<WorkflowTransition['evidence'] & object> = { gps: true, comment: true, photo: true, signature: true, form: '' };
+    expect(sorted(evidence)).toEqual(keysOf('WorkflowEvidence'));
+  });
+  it('WorkflowState: code / category / labels', () => {
+    for (const k of ['code', 'category', 'labels']) expect(keysOf('WorkflowState')).toContain(k);
   });
 });

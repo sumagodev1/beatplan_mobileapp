@@ -1,13 +1,16 @@
+import { useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Linking, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { repos, todayStr, useApp } from '../../../core/app';
-import { isActiveCustomer } from '../../../core/customers/record';
-import { label, stateOf } from '../../../core/workflow/workflow';
+import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { canCreateUnplannedVisit } from '../../../core/authz';
+import { CUSTOMER_STATUS_LIST, isActiveCustomer } from '../../../core/customers/record';
+import { label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
 import { formatDateTime, formatDay } from '../../../i18n';
-import { Body, Card, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
-import { useLocalQuery } from '../../../ui/hooks';
-import { ModuleGate } from '../../../ui/moduleGate';
+import { Body, Button, Card, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
+import { useErrorText, useLocalQuery } from '../../../ui/hooks';
+import { InlineError } from '../../../ui/authComponents';
+import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { FormRenderer } from '../../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, useCustomerCustomFields, useMasters, VerificationBadge } from '../../../ui/customers';
@@ -15,7 +18,7 @@ import { font, spacing, useTheme } from '../../../ui/theme';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 const RECENT = 5;
-const LISTS = [...CUSTOMER_LISTS, 'visit_outcome'];
+const LISTS = [...CUSTOMER_LISTS, 'visit_outcome', CUSTOMER_STATUS_LIST];
 
 /**
  * MB-15 Customer details (PHASE7 §8): profile with the Phase 7 fields, contacts, verification badge, the beats it is
@@ -40,6 +43,15 @@ function CustomerDetail() {
   const canEdit = useCan('customers.edit');
   const fieldAction = useFieldAction();
   const masters = useMasters(LISTS);
+  // PHASE7 §11.7.4: "Unplanned visit" only with visit.unplanned.create, the visits module, and a workflow that has an
+  // unplanned entry state (tenant data); the server checks it again.
+  const canExecuteVisit = useCan('visit.execute');
+  const canUnplanned = useApp((s) => canCreateUnplannedVisit(s.bootstrap)) && canExecuteVisit;
+  const meId = useApp((s) => s.bootstrap?.user.id ?? s.me?.user.id ?? null);
+  const visitsOn = useModuleEnabled('visits');
+  const errorText = useErrorText();
+  const [unplannedBusy, setUnplannedBusy] = useState(false);
+  const [unplannedErr, setUnplannedErr] = useState<string | null>(null);
   const custom = useCustomerCustomFields();
   const q = useLocalQuery(async () => {
     const customer = await repos.customers.get(String(id));
@@ -76,6 +88,20 @@ function CustomerDetail() {
   }
 
   const today = todayStr();
+  const unplannedEntry = wf ? unplannedEntryState(wf) : null;
+  const startUnplanned = () =>
+    fieldAction(async () => {
+      setUnplannedBusy(true);
+      setUnplannedErr(null);
+      try {
+        const visitId = await actions.createUnplannedVisit(c.id);
+        router.push(`/(app)/visit/${visitId}`);
+      } catch (e) {
+        setUnplannedErr(errorText(e));
+      } finally {
+        setUnplannedBusy(false);
+      }
+    });
   const isDone = (status: string) => {
     const cat = wf ? stateOf(wf, status)?.category : undefined;
     return cat === 'DONE' || cat === 'CANCELLED';
@@ -105,7 +131,7 @@ function CustomerDetail() {
     <Screen testID="customer-detail-screen" header={header}>
       <Row style={{ flexWrap: 'wrap' }}>
         <VerificationBadge customer={c} showVerified />
-        {!isActiveCustomer(c) ? <Pill testID="customer-inactive" tone="neutral" label={t('customers.inactive')} /> : null}
+        {!isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) ? <Pill testID="customer-inactive" tone="neutral" label={t('customers.inactive')} /> : null}
         {c.customerClass ? <Pill tone="primary" label={masters.labelOf('customer_class', c.customerClass) ?? c.customerClass} /> : null}
         {c.category ? <Pill label={masters.labelOf('customer_category', c.category) ?? c.category} /> : null}
         {c.type ? <Pill label={masters.labelOf('customer_type', c.type) ?? c.type} /> : null}
@@ -163,6 +189,13 @@ function CustomerDetail() {
               </View>
             ))}
           </Card>
+        </>
+      ) : null}
+
+      {unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) && (!c.assignedUserId || c.assignedUserId === meId) ? (
+        <>
+          <Button testID="customer-unplanned-visit" icon="location" variant="secondary" title={t('visit.startUnplanned')} loading={unplannedBusy} onPress={startUnplanned} />
+          <InlineError testID="customer-unplanned-error" message={unplannedErr} />
         </>
       ) : null}
 

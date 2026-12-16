@@ -197,7 +197,11 @@
     "nextStep": "Next step",
     "noActions": "No further actions for this {{visit}}.",
     "noNotes": "No notes yet.",
-    "syncDetails": "Sync details"
+    "syncDetails": "Sync details",
+    "startUnplanned": "Start unplanned {{visit}}",
+    "comment": "Reason",
+    "commentPlaceholder": "Why? This is sent with the request.",
+    "commentRequired": "Enter a reason."
   },
   "customers": {
     "title": "{{customers}}",
@@ -327,7 +331,9 @@
       "mark_missed": "Marked missed",
       "APPROVE": "Approve",
       "REJECT": "Reject",
-      "RETURN": "Return"
+      "RETURN": "Return",
+      "cancel": "Cancelled",
+      "request_reschedule": "Reschedule requested"
     },
     "tab": {
       "queue": "Queue",
@@ -353,7 +359,23 @@
     "waitingEarlier": "Waiting for an earlier change to this record. It is sent automatically once that one is resolved.",
     "askAdmin": "Some items are not allowed for your role any more. They stay safely on this phone. Ask your administrator to give the access back; the items are then sent automatically.",
     "duplicateHelp": "The server thinks this may already exist (matches: {{count}}). Choose what to do — nothing is lost.",
-    "resolveDuplicate": "Review and choose"
+    "resolveDuplicate": "Review and choose",
+    "evidence": {
+      "help": "This change needs more details before it can be saved:",
+      "kind": {
+        "gps": "GPS location needed",
+        "comment": "Comment needed",
+        "photo": "Photo needed",
+        "signature": "Signature needed",
+        "form": "Form needed",
+        "other": "More details needed ({{code}})"
+      },
+      "commentLabel": "Comment",
+      "commentRequired": "Enter a comment.",
+      "gpsFailed": "Could not get your location. Turn on location and try again.",
+      "send": "Add and send again",
+      "sendWithLocation": "Add my location and send again"
+    }
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -460,7 +482,7 @@
     "HIERARCHY_LIMIT_EXCEEDED": "Your organization has reached its hierarchy level limit.",
     "QUOTA_EXCEEDED": "A limit of your organization's plan has been reached.",
     "STORAGE_LIMIT_EXCEEDED": "Your organization has used all of its storage.",
-    "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again.",
+    "EVIDENCE_REQUIRED": "Add the required details and try again.",
     "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
     "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access.",
     "UNSUPPORTED_OPERATOR": "This form has a rule the app cannot use. Ask your administrator.",
@@ -475,7 +497,9 @@
       "NOT_REQUESTER": "Only the person who raised this request can do that."
     },
     "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
-    "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web."
+    "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web.",
+    "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
+    "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again."
   },
   "validation": {
     "required": "This field is required.",
@@ -899,7 +923,10 @@
     "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
     "recordHidden": "You can follow this request, but the record details are not shown to you.",
     "pendingLocked": "Your earlier decision got no answer yet. Send it again — the decision and reason cannot be changed until the server answers.",
-    "retrySame": "Send again"
+    "retrySame": "Send again",
+    "what": "{{entity}} · {{action}} ({{from}} → {{to}})",
+    "whatShort": "{{entity}} · {{action}}",
+    "rule": "Rule: {{rule}}"
   },
   "calendar": {
     "title": "Work calendar",

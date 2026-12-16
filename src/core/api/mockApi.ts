@@ -4,10 +4,10 @@ import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoC
 import { duplicateRules, findDuplicates, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
-import { canTransition } from '../workflow/workflow';
+import { canTransition, initialState, needsComment, needsGps, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
 
 /**
@@ -91,7 +91,7 @@ export function createMockApi(deps: {
     return rest;
   };
 
-  async function applyOp(s: ServerState, op: PushRequestItem): Promise<PushResult> {
+  async function applyOp(s: ServerState, op: PushRequestItem, permissions: readonly string[] = []): Promise<PushResult> {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
@@ -102,7 +102,7 @@ export function createMockApi(deps: {
     }
     const table = s.records[op.entity];
     const existing = table[op.entityId];
-    const payload = op.payload as Record<string, unknown>;
+    const payload = { ...(op.payload as Record<string, unknown>) };
 
     if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'notes: INVALID', details: { issues: [{ path: 'notes', code: 'INVALID' }] } } };
@@ -120,6 +120,7 @@ export function createMockApi(deps: {
           { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number },
           rows,
           duplicateRules(demoBootstrap.policy.customer),
+          demoMasters.filter((m) => m.listKey === 'customer_status'),
         );
         if (candidates.length) {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates } as Record<string, unknown> } };
@@ -128,6 +129,28 @@ export function createMockApi(deps: {
     }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
+      // PHASE7 §11.7.4 (mirrors sync-push.service applyVisit): the start state is the first OPEN state, or another OPEN
+      // state no transition leads to (UNPLANNED) — that one needs visit.unplanned.create.
+      if (op.entity === 'visit') {
+        const wf = demoBootstrap.workflows.visit;
+        const first = initialState(wf);
+        const wanted = typeof payload.status === 'string' && payload.status ? payload.status : null;
+        if (wanted && wanted !== first?.code) {
+          const st = wf.states.find((x) => x.code === wanted);
+          if (!st || st.category !== 'OPEN' || wf.transitions.some((t) => t.to === wanted)) {
+            return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `A visit cannot start in ${wanted}` } };
+          }
+          if (!permissions.includes(VISIT_UNPLANNED_PERMISSION)) {
+            return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not add unplanned visits', details: { permission: VISIT_UNPLANNED_PERMISSION } } };
+          }
+        }
+        const rec = {
+          id: op.entityId, customerId: payload.customerId, plannedDate: payload.plannedDate, sequence: payload.sequence ?? 0, status: wanted ?? first?.code ?? 'PLANNED',
+          outcome: null, notes: payload.notes ?? null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, _seq: 0,
+        } as Rec;
+        put('visit', rec);
+        return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
+      }
       const { duplicateOverride: _override, ...raw } = payload;
       void _override;
       const data = op.entity === 'customer' ? customerWrite(raw, op.operationId) : raw;
@@ -180,6 +203,18 @@ export function createMockApi(deps: {
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
       }
+      // PHASE7 §11.7.4 engine rules: transition permissions (any of), gps / comment evidence (reasonRequired).
+      const tr = transitionFor(demoBootstrap.workflows.visit, String(current.status), op.action ?? '');
+      if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not run this action', details: { permission: tr.permissions[0], anyOf: tr.permissions } } };
+      }
+      const missing: string[] = [];
+      if (needsGps(tr) && (payload.checkInLat == null || payload.checkInLng == null)) missing.push('gps');
+      if (needsComment(tr) && !(payload.comment ?? payload.notes)) missing.push('comment');
+      if (missing.length) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED', message: 'Add the required evidence', details: { missing } } };
+      // The comment becomes the visit notes when no notes were sent.
+      if (typeof payload.comment === 'string' && payload.notes === undefined) payload.notes = payload.comment;
+      delete payload.comment;
     }
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
@@ -305,7 +340,7 @@ export function createMockApi(deps: {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
-        const r = await applyOp(s, op);
+        const r = await applyOp(s, op, user.permissions);
         if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
         results.push(r);
       }
