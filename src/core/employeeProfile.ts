@@ -5,6 +5,7 @@
  * (labels from the offline `masters` dataset).
  */
 import { z } from 'zod';
+import { MASTER_LIST } from './masterLists';
 
 // ── Wire shapes (§11.2; src/__tests__/contractDrift.test.ts compares every field with docs/openapi.json) ──
 /** ProfileCorrection: an employee's "something is wrong" request, OPEN until an admin resolves it. */
@@ -60,10 +61,10 @@ export function parseEmployeeProfile(v: unknown): EmployeeProfile | null {
 
 /** Master list of each coded profile field (seed list keys, PHASE7 §11.1). */
 export const PROFILE_MASTER_LIST = {
-  departmentCode: 'department',
-  designationCode: 'designation',
-  gradeCode: 'grade',
-  employmentTypeCode: 'employment_type',
+  departmentCode: MASTER_LIST.department,
+  designationCode: MASTER_LIST.designation,
+  gradeCode: MASTER_LIST.grade,
+  employmentTypeCode: MASTER_LIST.employmentType,
 } as const;
 
 /**

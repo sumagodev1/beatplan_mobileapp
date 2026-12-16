@@ -15,10 +15,11 @@ import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGa
 import { FormRenderer } from '../../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, useCustomerCustomFields, useMasters, VerificationBadge } from '../../../ui/customers';
 import { font, spacing, useTheme } from '../../../ui/theme';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 const RECENT = 5;
-const LISTS = [...CUSTOMER_LISTS, 'visit_outcome', CUSTOMER_STATUS_LIST];
+const LISTS = [...CUSTOMER_LISTS, MASTER_LIST.visitOutcome, CUSTOMER_STATUS_LIST];
 
 /**
  * MB-15 Customer details (PHASE7 §8): profile with the Phase 7 fields, contacts, verification badge, the beats it is
@@ -109,7 +110,7 @@ function CustomerDetail() {
   const visits = q.data?.visits ?? [];
   const upcoming = visits.filter((v) => v.plannedDate >= today && !isDone(v.status)).sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
   const recent = visits.filter((v) => !upcoming.includes(v)).slice(0, RECENT);
-  const freq = masters.labelOf('visit_frequency', c.visitFrequency);
+  const freq = masters.labelOf(MASTER_LIST.visitFrequency, c.visitFrequency);
   const freqText = c.visitEveryDays ? t('customers.everyNDays', { count: c.visitEveryDays }) : freq;
   const address = [c.address, c.addressLine2, c.city, c.district, c.state, c.pincode].filter(Boolean).join(', ');
   const hasCustom = custom.status === 'ready' && Object.values(c.customData).some((v) => v !== null && v !== undefined && v !== '');
@@ -122,7 +123,7 @@ function CustomerDetail() {
           <Pill label={label(st?.labels, i18n.language, v.status)} tone={st ? TONE[st.category] : 'neutral'} />
           <SyncBadge status={v.syncStatus} />
         </Row>
-        {v.outcome ? <Body muted>{masters.labelOf('visit_outcome', v.outcome) ?? v.outcome}</Body> : null}
+        {v.outcome ? <Body muted>{masters.labelOf(MASTER_LIST.visitOutcome, v.outcome) ?? v.outcome}</Body> : null}
       </Card>
     );
   };
@@ -132,10 +133,10 @@ function CustomerDetail() {
       <Row style={{ flexWrap: 'wrap' }}>
         <VerificationBadge customer={c} showVerified />
         {!isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) ? <Pill testID="customer-inactive" tone="neutral" label={t('customers.inactive')} /> : null}
-        {c.customerClass ? <Pill tone="primary" label={masters.labelOf('customer_class', c.customerClass) ?? c.customerClass} /> : null}
-        {c.category ? <Pill label={masters.labelOf('customer_category', c.category) ?? c.category} /> : null}
-        {c.type ? <Pill label={masters.labelOf('customer_type', c.type) ?? c.type} /> : null}
-        {c.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf('customer_priority', c.priority) ?? c.priority} /> : null}
+        {c.customerClass ? <Pill tone="primary" label={masters.labelOf(MASTER_LIST.customerClass, c.customerClass) ?? c.customerClass} /> : null}
+        {c.category ? <Pill label={masters.labelOf(MASTER_LIST.customerCategory, c.category) ?? c.category} /> : null}
+        {c.type ? <Pill label={masters.labelOf(MASTER_LIST.customerType, c.type) ?? c.type} /> : null}
+        {c.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf(MASTER_LIST.priority, c.priority) ?? c.priority} /> : null}
         <SyncBadge status={c.syncStatus} />
       </Row>
 

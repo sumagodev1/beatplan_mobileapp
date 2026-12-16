@@ -12,6 +12,7 @@ import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { VerificationBadge } from '../../../ui/customers';
 import { CUSTOMER_STATUS_LIST, isActiveCustomer, verificationTone } from '../../../core/customers/record';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 const ALL = '__all__';
 
@@ -39,7 +40,7 @@ function Customers() {
   const [category, setCategory] = useState<string>(ALL);
   const [verification, setVerification] = useState<'all' | 'pending'>('all');
   const { data, loading, error, reload } = useLocalQuery(() => repos.customers.list(q), [q]);
-  const { data: categories } = useLocalQuery(() => repos.masters.list('customer_category'));
+  const { data: categories } = useLocalQuery(() => repos.masters.list(MASTER_LIST.customerCategory));
   // PHASE7 §11.5: which status counts as active is the `customer_status` list's metadata.active (tenant data).
   const { data: statuses } = useLocalQuery(() => repos.masters.list(CUSTOMER_STATUS_LIST, { includeInactive: true }));
   const shown = (data ?? [])

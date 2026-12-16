@@ -17,9 +17,12 @@ import { Body, Button, Card, Choice, Pill, Row } from './components';
 import { useLocalQuery } from './hooks';
 import { Sheet } from './forms/pickers';
 import { font, spacing, useTheme } from './theme';
+import { MASTER_LIST } from '../core/masterLists';
 
 /** Master lists a customer screen shows (seed list keys, PHASE7 §0). */
-export const CUSTOMER_LISTS = ['customer_category', 'customer_type', 'customer_class', 'customer_priority', 'visit_frequency', 'duplicate_override_reason'] as const;
+export const CUSTOMER_LISTS = [
+  MASTER_LIST.customerCategory, MASTER_LIST.customerType, MASTER_LIST.customerClass, MASTER_LIST.priority, MASTER_LIST.visitFrequency, MASTER_LIST.duplicateOverrideReason,
+] as const;
 export type CustomerList = (typeof CUSTOMER_LISTS)[number];
 
 /** Master values of several lists (inactive included, so stored codes still get their label). */
@@ -87,10 +90,10 @@ export function DuplicateSheet({ visible, candidates, onChoose, onClose, source,
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
-  const masters = useMasters(useMemo(() => ['duplicate_override_reason'], []));
+  const masters = useMasters(useMemo(() => [MASTER_LIST.duplicateOverrideReason], []));
   const [reason, setReason] = useState<string | null>(null);
   const [showReason, setShowReason] = useState(false);
-  const reasons = masters.options('duplicate_override_reason');
+  const reasons = masters.options(MASTER_LIST.duplicateOverrideReason);
   const close = () => {
     setReason(null);
     setShowReason(false);

@@ -16,6 +16,7 @@ import { beatsForDay, beatsForWeek, type Beat as BeatRecord } from '../../../cor
 import { dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../../../core/calendar';
 import { useMasters } from '../../../ui/customers';
 import type { Customer } from '../../../core/db/models';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 type Filter = 'all' | 'pending' | 'done';
@@ -265,8 +266,8 @@ function MyBeats() {
               </Row>
               <Row style={{ flexWrap: 'wrap' }}>
                 {span === 'week' ? days.map((d) => <Pill key={d} tone={d === today ? 'primary' : 'neutral'} label={dayName(d)} />) : null}
-                {beat.frequency ? <Pill label={masters.labelOf('visit_frequency', beat.frequency) ?? beat.frequency} /> : null}
-                {beat.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf('customer_priority', beat.priority) ?? beat.priority} /> : null}
+                {beat.frequency ? <Pill label={masters.labelOf(MASTER_LIST.visitFrequency, beat.frequency) ?? beat.frequency} /> : null}
+                {beat.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf(MASTER_LIST.priority, beat.priority) ?? beat.priority} /> : null}
               </Row>
               {beat.customers.map((bc) => (
                 <BeatStop key={bc.customerId} n={bc.sequence} customer={data?.customers.get(bc.customerId) ?? null} />
@@ -278,7 +279,7 @@ function MyBeats() {
     </View>
   );
 }
-const BEAT_LISTS = ['visit_frequency', 'customer_priority'];
+const BEAT_LISTS = [MASTER_LIST.visitFrequency, MASTER_LIST.priority];
 
 function BeatStop({ n, customer }: { n: number; customer: Customer | null }) {
   const { t } = useTranslation();

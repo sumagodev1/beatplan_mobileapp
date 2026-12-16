@@ -7,6 +7,7 @@
  */
 import type { Labels } from '../api/contracts';
 import type { Customer, CustomerContact, MasterValue } from '../db/models';
+import { MASTER_LIST } from '../masterLists';
 
 type R = Record<string, unknown>;
 
@@ -140,7 +141,7 @@ function contactPayload(c: CustomerContact): R {
 }
 
 /** Master list whose values say whether a customer status counts as active (`metadata.active`, PHASE7 §11.5). */
-export const CUSTOMER_STATUS_LIST = 'customer_status';
+export const CUSTOMER_STATUS_LIST = MASTER_LIST.customerStatus;
 
 /**
  * Does a `customer_status` code count as active? PHASE7 §11.5: the offline master value's `metadata.active` decides

@@ -13,6 +13,7 @@ import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -43,7 +44,7 @@ function VisitScreen() {
   const { data, loading, error: loadError, reload } = useLocalQuery(async () => {
     const visit = await repos.visits.get(id);
     const customer = visit ? await repos.customers.get(visit.customerId) : null;
-    const [outcomes, reasons] = await Promise.all([repos.masters.list('visit_outcome'), repos.masters.list('missed_reason')]);
+    const [outcomes, reasons] = await Promise.all([repos.masters.list(MASTER_LIST.visitOutcome), repos.masters.list(MASTER_LIST.missedReason)]);
     return { visit, customer, outcomes, reasons };
   }, [id]);
 

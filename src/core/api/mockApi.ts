@@ -9,6 +9,7 @@ import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
+import { MASTER_LIST } from '../masterLists';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -120,7 +121,7 @@ export function createMockApi(deps: {
           { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number },
           rows,
           duplicateRules(demoBootstrap.policy.customer),
-          demoMasters.filter((m) => m.listKey === 'customer_status'),
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.customerStatus),
         );
         if (candidates.length) {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates } as Record<string, unknown> } };

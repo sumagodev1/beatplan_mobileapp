@@ -194,9 +194,9 @@ export const demoMasters: { listKey: string; code: string; sort: number; labels:
   { listKey: 'customer_class', code: 'A', sort: 1, labels: L('Class A', 'श्रेणी A', 'वर्ग A') },
   { listKey: 'customer_class', code: 'B', sort: 2, labels: L('Class B', 'श्रेणी B', 'वर्ग B') },
   { listKey: 'customer_class', code: 'C', sort: 3, labels: L('Class C', 'श्रेणी C', 'वर्ग C') },
-  { listKey: 'customer_priority', code: 'HIGH', sort: 1, labels: L('High', 'उच्च', 'उच्च') },
-  { listKey: 'customer_priority', code: 'MEDIUM', sort: 2, labels: L('Medium', 'मध्यम', 'मध्यम') },
-  { listKey: 'customer_priority', code: 'LOW', sort: 3, labels: L('Low', 'निम्न', 'कमी') },
+  { listKey: 'priority', code: 'HIGH', sort: 1, labels: L('High', 'उच्च', 'उच्च') },
+  { listKey: 'priority', code: 'MEDIUM', sort: 2, labels: L('Medium', 'मध्यम', 'मध्यम') },
+  { listKey: 'priority', code: 'LOW', sort: 3, labels: L('Low', 'निम्न', 'कमी') },
   // metadata.active: counts as an active customer (PHASE7 §11.5; seed prisma/seed-masters.ts).
   { listKey: 'customer_status', code: 'ACTIVE', sort: 1, labels: L('Active', 'सक्रिय', 'सक्रिय'), metadata: { active: true } },
   { listKey: 'customer_status', code: 'INACTIVE', sort: 2, labels: L('Inactive', 'निष्क्रिय', 'निष्क्रिय'), metadata: { active: false } },

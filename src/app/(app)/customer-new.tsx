@@ -21,6 +21,7 @@ import { AllowedGate, useCan } from '../../ui/permissionGate';
 import { FormRenderer } from '../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, DuplicateSheet, useCustomerCustomFields, useMasters, type DuplicateChoice } from '../../ui/customers';
 import { font, radius, TOUCH_MIN, useTheme } from '../../ui/theme';
+import { MASTER_LIST } from '../../core/masterLists';
 
 /** A fix worse than this is shown as "weak": the user may retry (never blocks saving). */
 const WEAK_ACCURACY_M = 100;
@@ -99,7 +100,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   }
 
   const customFrequency = useMemo(
-    () => masters.values('visit_frequency').find((v) => v.code === form.visitFrequency)?.metadata?.custom === true,
+    () => masters.values(MASTER_LIST.visitFrequency).find((v) => v.code === form.visitFrequency)?.metadata?.custom === true,
     [masters, form.visitFrequency],
   );
 
@@ -213,7 +214,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       </Screen>
     );
   }
-  const categories = masters.options('customer_category');
+  const categories = masters.options(MASTER_LIST.customerCategory);
   const noCategories = categories.length === 0;
   const opt = (list: string) => masters.options(list);
   const weak = fix?.accuracyM != null && fix.accuracyM > WEAK_ACCURACY_M;
@@ -234,10 +235,10 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
         </Card>
       ) : null}
       <Choice testIDPrefix="category" label={t('customers.category')} options={categories} value={form.category || null} onChange={setField('category')} error={fieldError('category')} />
-      {opt('customer_type').length ? <Choice testIDPrefix="type" label={`${t('customers.type')} (${t('common.optional')})`} options={opt('customer_type')} value={form.type || null} onChange={setField('type')} /> : null}
-      {opt('customer_class').length ? <Choice testIDPrefix="class" label={`${t('customers.class')} (${t('common.optional')})`} options={opt('customer_class')} value={form.customerClass || null} onChange={setField('customerClass')} /> : null}
-      {opt('customer_priority').length ? <Choice testIDPrefix="priority" label={`${t('customers.priority')} (${t('common.optional')})`} options={opt('customer_priority')} value={form.priority || null} onChange={setField('priority')} /> : null}
-      {opt('visit_frequency').length ? <Choice testIDPrefix="frequency" label={`${t('customers.frequency')} (${t('common.optional')})`} options={opt('visit_frequency')} value={form.visitFrequency || null} onChange={setField('visitFrequency')} /> : null}
+      {opt(MASTER_LIST.customerType).length ? <Choice testIDPrefix="type" label={`${t('customers.type')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerType)} value={form.type || null} onChange={setField('type')} /> : null}
+      {opt(MASTER_LIST.customerClass).length ? <Choice testIDPrefix="class" label={`${t('customers.class')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerClass)} value={form.customerClass || null} onChange={setField('customerClass')} /> : null}
+      {opt(MASTER_LIST.priority).length ? <Choice testIDPrefix="priority" label={`${t('customers.priority')} (${t('common.optional')})`} options={opt(MASTER_LIST.priority)} value={form.priority || null} onChange={setField('priority')} /> : null}
+      {opt(MASTER_LIST.visitFrequency).length ? <Choice testIDPrefix="frequency" label={`${t('customers.frequency')} (${t('common.optional')})`} options={opt(MASTER_LIST.visitFrequency)} value={form.visitFrequency || null} onChange={setField('visitFrequency')} /> : null}
       {customFrequency ? (
         <TextField testID="customer-every-days" label={t('customers.everyDays')} keyboardType="number-pad" value={form.visitEveryDays} onChangeText={setField('visitEveryDays')} maxLength={3} error={fieldError('visitEveryDays')} />
       ) : null}
