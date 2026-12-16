@@ -1,5 +1,5 @@
 {
-  "index.ts": "92ddb682124b585e39f45001c222fcdc450670044eaea6147b9d13b087b0efdd",
+  "index.ts": "bb1ae7ad33f34e2c1871832f084be4322af71c0472f963cfd7bb12b73539a690",
   "fixtures/01-required-and-hidden.json": "264b207b7e1899c69328c6a4b20677594e77010a9f1169e15dd6f72ecd0354f0",
   "fixtures/02-conditions.json": "26119595a5736d48748b1718abaafbab32d06ab5d392fea0f6e3e67bfbfa7b8a",
   "fixtures/03-types.json": "58b7d6ed75f4a4736bf0260dd179395e96aabc2fde2fa75dd50ab05152885613",
@@ -15,5 +15,6 @@
   "fixtures/13-operators.json": "4e5a9f4770299356fbaf324ef2a56a11ebdcf1d9b5023d31383ff79d616bd95f",
   "fixtures/14-context.json": "0f2ced814fcac70bc74d5c4f90b7c4a9ff497d1228ee93b34ff18c69ae241524",
   "fixtures/15-checklist-scoring.json": "542ba763dbafbd47117110eb33532cbc39444eaf624b7499e7e60767da923462",
-  "fixtures/16-operator-and-issue-coverage.json": "583dc0a39ee1f02fb49299ef9e1ff8821e49bc30c086a03129115d5bf7035219"
+  "fixtures/16-operator-and-issue-coverage.json": "583dc0a39ee1f02fb49299ef9e1ff8821e49bc30c086a03129115d5bf7035219",
+  "fixtures/17-bounds-order.json": "1d2ccb53e5828d4b193052bb2fec5fb062ae93e621aaa7b873f0569bd545a21d"
 }

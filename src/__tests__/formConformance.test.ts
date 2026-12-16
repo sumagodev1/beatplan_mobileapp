@@ -95,9 +95,9 @@ describe('engine 1.2.0 $ctx on the phone (roles + channel MOBILE)', () => {
   const { phoneContextData, PHONE_CHANNEL, ENGINE_VERSION } = require('../core/forms/engine') as typeof import('../core/forms/engine');
   const fx14 = cases.filter(([n]) => n.startsWith('14-context.json')).map(([, fx]) => fx);
 
-  it('vendored engine is 1.2.0 with fixtures 14 and 15', () => {
-    expect(ENGINE_VERSION).toBe('1.2.0');
-    expect(files).toEqual(expect.arrayContaining(['14-context.json', '15-checklist-scoring.json']));
+  it('vendored engine is 1.2.1 with fixtures 14, 15 and 17 (bounds order, §11.10.5)', () => {
+    expect(ENGINE_VERSION).toBe('1.2.1');
+    expect(files).toEqual(expect.arrayContaining(['14-context.json', '15-checklist-scoring.json', '17-bounds-order.json']));
     expect(fx14.length).toBeGreaterThan(0);
   });
 

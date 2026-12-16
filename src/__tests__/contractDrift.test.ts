@@ -66,7 +66,7 @@ const branding: Required<Branding> = { primaryColor: '#0F5C57', secondaryColor: 
 const discover: Required<DiscoverResponse> = { tenantName: '', orgCode: '', loginMethods: ['OTP'], passwordPolicy: {}, branding, country: 'IN' };
 const bootstrap: Required<Bootstrap> = {
   user: { id: '', name: '', mobile: '', employeeCode: '' },
-  tenant: { id: '', name: '', code: '', branding, configVersion: 1, subscriptionActive: true },
+  tenant: { id: '', name: '', code: '', branding, configVersion: 1, subscriptionActive: true, timezone: 'Asia/Kolkata' },
   modules: [],
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
@@ -113,7 +113,7 @@ const meRequired: ReqList<Me> = {
 const hbOutRequired: ReqList<HeartbeatResponse> = {
   status: true, wipe: true, configurationVersion: true, tenantConfigVersion: true, authzVersion: true, serverTime: true,
 };
-const tenantRequired: ReqList<Bootstrap['tenant']> = { id: true, name: true, code: true, branding: true, configVersion: true, subscriptionActive: true };
+const tenantRequired: ReqList<Bootstrap['tenant']> = { id: true, name: true, code: true, branding: true, configVersion: true, subscriptionActive: true, timezone: true };
 const navItemRequired: ReqList<NavItem> = {
   key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
 };
@@ -127,7 +127,7 @@ const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
   user: { id: '', name: '', mobile: '', email: null, employeeCode: '', profileConfirmedAt: null },
-  tenant: { id: '', name: '', orgCode: '', status: '' },
+  tenant: { id: '', name: '', orgCode: '', status: '', timezone: 'Asia/Kolkata' },
   channels: [],
   roles: [],
   permissions: [],

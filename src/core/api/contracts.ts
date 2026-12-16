@@ -75,10 +75,11 @@ export type Bootstrap = {
      */
     subscriptionActive: boolean;
     /**
-     * IANA tenant time zone (PHASE6 code review H1): the organization's day for form `today`. Optional: servers before
-     * engine 1.2.1 and bootstraps cached by older builds lack it — read only via core/orgTime `orgTimeZone`.
+     * IANA tenant time zone (PHASE6_CONTRACT §11.10, required on the wire): the organization's day for form `today`.
+     * A bootstrap cached by an older build may still lack it — read it only via core/orgTime `orgTimeZone`
+     * (falls back to Asia/Kolkata).
      */
-    timezone?: string;
+    timezone: string;
   };
   /** PHASE3_CONTRACT §4: enabled module keys (empty while the subscription is not active). */
   modules: string[];
@@ -138,7 +139,7 @@ export type OtpChallenge = { resendAfterSeconds: number; expiresInSeconds: numbe
 
 export type Me = {
   user: { id: string; name: string; mobile: string; email: string | null; employeeCode: string; profileConfirmedAt: string | null };
-  tenant: { id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (optional, see Bootstrap). */ timezone?: string };
+  tenant: { id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (§11.10, required; read via core/orgTime, see Bootstrap). */ timezone: string };
   channels: ('WEB' | 'MOBILE')[];
   /** PHASE4 close-out: each role's own scope and depth (CR-002). */
   roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
