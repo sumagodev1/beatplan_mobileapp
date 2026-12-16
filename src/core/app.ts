@@ -46,7 +46,10 @@ import { KEYS, kv, secure } from './storage';
 import { nextStateFor } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
-import { approvalOperation, pushMixed, reasonError, type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type InboxBox } from './approvals';
+import {
+  actionBody, decisionFailure, INBOX_BOXES, isLegacyApprovalOp, legacyNoteOf, reasonError, summaryOf,
+  type ApprovalAction, type ApprovalActionResult, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
+} from './approvals';
 import { refreshTenantConfig } from './configRefresh';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 
@@ -310,8 +313,8 @@ export const engine = new SyncEngine({
   transport: {
     async push(ops) {
       try {
-        // Approval decisions go to /approvals/requests/:id/actions (idempotent on operationId), the rest to sync push.
-        return await pushMixed(ops, async (rest) => (await api.syncPush(rest)).results, api);
+        // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
+        return (await api.syncPush(ops)).results;
       } catch (e) {
         throw asTransportError(e);
       }
@@ -349,6 +352,32 @@ async function storeTokens(access: string, refresh: string) {
   accessToken = access;
   await secure.set(KEYS.accessToken, access);
   await secure.set(KEYS.refreshToken, refresh);
+}
+
+/** Decision attempts that got no answer yet (request|version|action|comment → operationId): a retry is replayed. */
+const decisionAttempts = new Map<string, string>();
+/** Encrypted DB (session vault, wiped with the session): notes of legacy decisions that were not sent. */
+const LEGACY_APPROVAL_NOTES_KEY = 'approvals.legacyDecisionNotes';
+
+/**
+ * Builds before 2026-12-16 queued approval decisions in the offline outbox. Approvals are online-only now (F.7): such
+ * decisions are NOT sent automatically — a decision taken offline on a possibly outdated request would be applied
+ * without the approver seeing the current state. They are taken out of the outbox (before any sync run) and kept as a
+ * visible note on the approvals screens ("decide again"); the requests themselves stay in the inbox while pending.
+ * DECISIONS_LOG 2026-12-16. Never throws (start-up must finish).
+ */
+export async function migrateLegacyApprovals() {
+  try {
+    const dropped = await engine.exclusive(() => engine.dropOperations((op) => isLegacyApprovalOp(op) && op.status !== 'SYNCED'));
+    // Settled history rows of the old entity are removed too (they are not sync entities any more).
+    await engine.exclusive(() => engine.dropOperations((op) => isLegacyApprovalOp(op)));
+    if (!dropped.length) return;
+    const prev = (await sessionVault.getJSON<LegacyDecisionNote[]>(LEGACY_APPROVAL_NOTES_KEY)) ?? [];
+    await sessionVault.setJSON(LEGACY_APPROVAL_NOTES_KEY, [...prev, ...dropped.map(legacyNoteOf)]);
+    await refreshCounts();
+  } catch {
+    // DB not ready: tried again at the next start / sign-in; the engine never sends them (no approval sync entity)
+  }
 }
 
 /** Badge counts are cosmetic: never let a failed read (e.g. DB being wiped) become an unhandled rejection. */
@@ -452,6 +481,7 @@ export const actions = {
     if (signedIn) {
       await getDb();
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
+      await migrateLegacyApprovals();
       await loadTerminology();
       await refreshCounts();
       void actions.heartbeat(true);
@@ -650,6 +680,7 @@ export const actions = {
       ]);
       await getDb();
       await engine.recoverAfterRestart(); // ops left SYNCING by a run the previous session ended
+      await migrateLegacyApprovals();
       lastHeartbeatAt = null;
       set({
         me,
@@ -1041,23 +1072,33 @@ export const actions = {
     return form;
   },
 
-  /** Fetches both inbox boxes (online) into the phone's cache. Offline → the cached copy stays. */
+  /**
+   * Fetches the inbox (online) into the phone's cache: `box=mine` (everything waiting for me) and `box=delegated` (the
+   * subset I decide as a delegate). Offline → the cached copy stays readable.
+   */
   async refreshApprovals(): Promise<{ ok: boolean; error?: unknown }> {
     if (!canViewApprovals(get().bootstrap)) return { ok: false, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'approval.inbox.view' }) };
     if (!get().online) return { ok: false, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
     try {
-      const boxes: InboxBox[] = ['mine', 'delegated'];
-      for (const box of boxes) {
-        const items: ApprovalSummary[] = [];
+      const byBox: Record<InboxBox, ApprovalSummary[]> = { mine: [], delegated: [] };
+      for (const box of INBOX_BOXES) {
         let cursor: string | null = null;
         for (let page = 0; page < 20; page++) {
           const res = await api.approvalsInbox({ box, cursor, limit: 50 });
-          items.push(...res.items);
+          byBox[box].push(...res.items);
           cursor = res.nextCursor;
           if (!cursor) break;
         }
-        await repos.approvals.replaceBox(box, items);
       }
+      const delegated = new Set(byBox.delegated.map((i) => i.id));
+      const seen = new Set<string>();
+      const entries: { item: ApprovalSummary; box: InboxBox }[] = [];
+      for (const item of [...byBox.mine, ...byBox.delegated]) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        entries.push({ item, box: delegated.has(item.id) ? 'delegated' : 'mine' });
+      }
+      await repos.approvals.replaceInbox(entries);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return { ok: true };
     } catch (e) {
@@ -1070,8 +1111,8 @@ export const actions = {
     if (get().online) {
       try {
         const detail = await api.approvalRequest(id);
-        const cached = await repos.approvals.get(id);
-        await repos.approvals.putDetail(detail, cached?.box ?? (detail.delegated ? 'delegated' : 'mine'));
+        await repos.approvals.putDetail(detail, summaryOf(detail));
+        set((s) => ({ dataVersion: s.dataVersion + 1 }));
         return { detail };
       } catch (e) {
         const cached = await repos.approvals.get(id);
@@ -1082,16 +1123,46 @@ export const actions = {
   },
 
   /**
-   * Approve / reject / return: queued in the outbox first (works offline), sent when online with the same operationId.
-   * Reject / return need a reason (validated here and by the server).
+   * Approve / reject / return — ONLINE ONLY (BUILD_GUIDE F.7, PHASE6_CONTRACT §11.6). Offline → NETWORK_ERROR at once
+   * (the screen disables the buttons). Sent with `{ action, operationId, version, comment? }`; when no answer came back
+   * (network / timeout / 5xx) the same decision on the same version reuses its operationId, so a retry is replayed by
+   * the server instead of applied twice. After any answer the request is reloaded (server wins: a conflict shows the
+   * server's state). Reject / return need a reason (validated here and by the server).
    */
-  async decideApproval(request: Pick<ApprovalSummary, 'id' | 'version' | 'status' | 'recordTitle'>, action: ApprovalAction, comment: string) {
+  async decideApproval(request: Pick<ApprovalSummary, 'id' | 'version'>, action: ApprovalAction, comment: string): Promise<ApprovalActionResult> {
     if (!canActOnApprovals(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow this action', false, { permission: 'approval.request.act' });
     const problem = reasonError(action, comment);
-    if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, { field: 'comment', reason: problem });
-    const op = await engine.enqueue(approvalOperation(request, action, comment));
-    await afterLocalWrite();
-    return op;
+    if (problem) throw new ApiError('VALIDATION_FAILED', problem === 'REQUIRED' ? 'A reason is required' : 'Reason too long', false, [{ path: 'comment', code: problem === 'REQUIRED' ? 'REQUIRED' : 'MAX' }]);
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Approvals need a connection', true);
+    const key = `${request.id}|${request.version}|${action}|${comment.trim()}`;
+    const operationId = decisionAttempts.get(key) ?? uuid();
+    decisionAttempts.set(key, operationId);
+    try {
+      const res = await api.approvalAction(request.id, actionBody(action, operationId, request.version, comment));
+      decisionAttempts.delete(key);
+      await actions.approvalDetail(request.id);
+      void actions.refreshApprovals();
+      return res;
+    } catch (e) {
+      const failure = decisionFailure(e);
+      if (failure !== 'RETRY') decisionAttempts.delete(key);
+      // Server wins: reload what the server holds now (decided elsewhere / next step / no longer mine).
+      if (failure !== 'RETRY') {
+        await actions.approvalDetail(request.id);
+        void actions.refreshApprovals();
+      }
+      throw e;
+    }
+  },
+
+  /** Decisions queued offline by a build before 2026-12-16 that were not sent (see migrateLegacyApprovals). */
+  async legacyApprovalNotes(): Promise<LegacyDecisionNote[]> {
+    if (get().session !== 'signedIn') return [];
+    return (await sessionVault.getJSON<LegacyDecisionNote[]>(LEGACY_APPROVAL_NOTES_KEY)) ?? [];
+  },
+  async dismissLegacyApprovalNotes() {
+    await sessionVault.remove(LEGACY_APPROVAL_NOTES_KEY);
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
   },
 
   // ---------- dev tools (mock mode only) ----------

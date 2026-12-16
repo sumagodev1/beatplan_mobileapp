@@ -1,0 +1,232 @@
+/**
+ * PHASE6_CONTRACT §11.6 on the phone: decisions are online-only (F.7) and read errors as error.code + details.reason;
+ * the mock approvals server mirrors the shipped contract (boxes, visibility, action check order, replay, ALL / ANY,
+ * delegates, version rules); decisions queued by builds before 2026-12-16 are taken out of the outbox with a note.
+ */
+import {
+  actionBody, approvalErrorReason, canTake, conflictStatus, decisionFailure, isLegacyApprovalOp, legacyNoteOf, parseApprovalDetail, parseInboxPage, reasonError,
+} from '../core/approvals';
+import { createMockApprovals, mockDecideElsewhere } from '../core/api/mockApprovals';
+import { ApiError } from '../core/api/types';
+import { describeError } from '../core/api/errorText';
+import { SyncEngine } from '../core/sync/syncEngine';
+import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
+import type { OutboxOperation } from '../core/sync/types';
+import en from '../i18n/locales/en.json';
+import hi from '../i18n/locales/hi.json';
+import mr from '../i18n/locales/mr.json';
+
+function memoryKv() {
+  const m = new Map<string, string>();
+  return { getItem: async (k: string) => m.get(k) ?? null, setItem: async (k: string, v: string) => void m.set(k, v), m };
+}
+const ACT = ['approval.inbox.view', 'approval.request.act'];
+
+function server(initial: { id: string; permissions: string[] } = { id: 'u-2', permissions: ACT }, modules = ['approvals']) {
+  const kv = memoryKv();
+  let user = initial;
+  const s = createMockApprovals({ kv, now: () => Date.parse('2026-12-16T09:00:00Z'), user: async () => user, modules: async () => modules });
+  return { s, kv, as: (u: { id: string; permissions: string[] }) => (user = u) };
+}
+const err = (code: string, details?: unknown, status = 409) => new ApiError(code as never, 'x', false, details, status);
+
+describe('wire parsing (§11.6 shapes)', () => {
+  const item = {
+    id: 'r1', title: 'Laptop', entityKey: 'asset', recordId: 'rec1', action: 'submit', fromState: 'DRAFT', toState: 'APPROVED', status: 'PENDING',
+    requester: { id: 'u-1', name: 'Rahul' }, ruleKey: 'asset_purchase', step: { index: 0, count: 2, mode: 'ANY', dueAt: null, overdue: false },
+    mine: { via: 'DELEGATED', delegatedFrom: { id: 'u-4', name: 'Amit' } }, version: 3, createdAt: '2026-12-16T08:00:00Z', updatedAt: '2026-12-16T08:00:00Z',
+  };
+  it('inbox page: array data, malformed items dropped (never the whole list)', () => {
+    const page = parseInboxPage([item, { nope: true }, { ...item, id: 'r2', step: 'broken', mine: 7 }]);
+    expect(page.items.map((i) => i.id)).toEqual(['r1', 'r2']);
+    expect(page.dropped).toBe(1);
+    expect(page.items[1]!.step).toEqual({ index: 0, count: 0, mode: 'ANY', dueAt: null, overdue: false });
+    expect(page.items[1]!.mine).toBeNull();
+  });
+  it('detail: can flags decide the buttons; inbox item alone → my pending part', () => {
+    const d = parseApprovalDetail({ ...item, can: { approve: true, reject: false, return: true, delegate: false, comment: true, cancel: false } });
+    expect(canTake(d, d, 'APPROVE')).toBe(true);
+    expect(canTake(d, d, 'REJECT')).toBe(false);
+    expect(canTake(d, null, 'REJECT')).toBe(true);
+    expect(canTake({ ...d, mine: null }, null, 'APPROVE')).toBe(false);
+    expect(canTake({ ...d, status: 'APPROVED' }, d, 'APPROVE')).toBe(false);
+    expect(d.record).toBeNull();
+    expect(d.can.delegate).toBe(false);
+  });
+  it('action body: { action, operationId, version, comment? } — comment left out when empty (server: no null)', () => {
+    expect(actionBody('APPROVE', 'op', 3, '  ')).toEqual({ action: 'APPROVE', operationId: 'op', version: 3 });
+    expect(actionBody('REJECT', 'op', 3, ' Budget ')).toEqual({ action: 'REJECT', operationId: 'op', version: 3, comment: 'Budget' });
+    expect(reasonError('RETURN', ' ')).toBe('REQUIRED');
+    expect(reasonError('APPROVE', '')).toBeNull();
+    expect(reasonError('APPROVE', 'x'.repeat(2001))).toBe('TOO_LONG');
+  });
+});
+
+describe('error mapping: error.code CONFLICT / FORBIDDEN + details.reason', () => {
+  it.each([
+    ['CONFLICT', { reason: 'ALREADY_DECIDED', status: 'APPROVED', currentVersion: 4 }, 'ALREADY_DECIDED', 'STALE'],
+    ['CONFLICT', { reason: 'REQUEST_CHANGED', currentVersion: 4 }, 'REQUEST_CHANGED', 'STALE'],
+    ['CONFLICT', { reason: 'OPERATION_ID_REUSED' }, 'OPERATION_ID_REUSED', 'REFUSED'],
+    ['CONFLICT', { reason: 'NO_APPROVER', ruleKey: 'r' }, 'NO_APPROVER', 'REFUSED'],
+    ['FORBIDDEN', { reason: 'NOT_APPROVER' }, 'NOT_APPROVER', 'REFUSED'],
+    ['FORBIDDEN', { reason: 'SELF_APPROVAL_FORBIDDEN' }, 'SELF_APPROVAL_FORBIDDEN', 'REFUSED'],
+    ['FORBIDDEN', { reason: 'NOT_REQUESTER' }, 'NOT_REQUESTER', 'REFUSED'],
+    ['FORBIDDEN', { permission: 'approval.request.act' }, null, 'REFUSED'],
+    ['CONFLICT', { reason: 'VERSION_CONFLICT' }, null, 'REFUSED'],
+    // A reason under the wrong code is not an approvals reason.
+    ['FORBIDDEN', { reason: 'ALREADY_DECIDED' }, null, 'REFUSED'],
+    // The guessed pre-contract codes are gone.
+    ['APPROVAL_ALREADY_DECIDED', undefined, null, 'REFUSED'],
+  ] as const)('%s %j → reason %s, %s', (code, details, reason, failure) => {
+    const e = err(code, details, code === 'FORBIDDEN' ? 403 : 409);
+    expect(approvalErrorReason(e)).toBe(reason);
+    expect(decisionFailure(e)).toBe(failure);
+  });
+  it('no answer → RETRY (network, timeout, 5xx, rate limit, non-API error)', () => {
+    expect(decisionFailure(new ApiError('NETWORK_ERROR', 'x', true))).toBe('RETRY');
+    expect(decisionFailure(new ApiError('TIMEOUT', 'x', true))).toBe('RETRY');
+    expect(decisionFailure(new ApiError('INTERNAL_ERROR', 'x', true, undefined, 503))).toBe('RETRY');
+    expect(decisionFailure(new ApiError('RATE_LIMITED', 'x', true, undefined, 429))).toBe('RETRY');
+    expect(decisionFailure(new Error('socket'))).toBe('RETRY');
+  });
+  it('conflict status from details.status', () => {
+    expect(conflictStatus(err('CONFLICT', { reason: 'ALREADY_DECIDED', status: 'REJECTED' }))).toBe('REJECTED');
+    expect(conflictStatus(err('CONFLICT', { reason: 'REQUEST_CHANGED' }))).toBeNull();
+  });
+  it('user text: errors.approval.<REASON> (+ out-of-scope variant), translated in en / hi / mr', () => {
+    expect(describeError(err('CONFLICT', { reason: 'ALREADY_DECIDED' }))).toEqual({ key: 'errors.approval.ALREADY_DECIDED' });
+    expect(describeError(err('FORBIDDEN', { reason: 'NOT_APPROVER', scope: 'OUT_OF_SCOPE' }, 403))).toEqual({ key: 'errors.approval.NOT_APPROVER_OUT_OF_SCOPE' });
+    expect(describeError(err('FORBIDDEN', { permission: 'approval.request.act' }, 403))).toEqual({ key: 'errors.FORBIDDEN_permission' });
+    const keys = ['ALREADY_DECIDED', 'REQUEST_CHANGED', 'OPERATION_ID_REUSED', 'NO_APPROVER', 'NOT_APPROVER', 'NOT_APPROVER_OUT_OF_SCOPE', 'SELF_APPROVAL_FORBIDDEN', 'NOT_REQUESTER'];
+    for (const dict of [en, hi, mr]) {
+      const approval = (dict.errors as unknown as { approval: Record<string, string> }).approval;
+      for (const k of keys) expect(approval[k]).toBeTruthy();
+      expect((dict.errors as Record<string, unknown>).APPROVAL_ALREADY_DECIDED).toBeUndefined();
+    }
+  });
+});
+
+describe('mock approvals server mirrors §11.6', () => {
+  it('module off → 403 MODULE_NOT_ENABLED; inbox without approval.inbox.view → 403 FORBIDDEN { permission }', async () => {
+    await expect(server(undefined, []).s.inbox({ box: 'mine' })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED', status: 403 });
+    await expect(server({ id: 'u-2', permissions: [] }).s.inbox({ box: 'mine' })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { permission: 'approval.inbox.view' } });
+  });
+
+  it('box=mine (approver or delegate, newest first) ⊇ box=delegated; status filter; keyset pages', async () => {
+    const { s } = server();
+    const mine = await s.inbox({ box: 'mine', status: 'PENDING' });
+    expect(mine.items.map((i) => i.id)).toEqual(['apr-1004', 'apr-1003', 'apr-1001', 'apr-1002']);
+    const delegated = await s.inbox({ box: 'delegated' });
+    expect(delegated.items.map((i) => i.id)).toEqual(['apr-1003']);
+    expect(delegated.items[0]!.mine).toEqual({ via: 'DELEGATED', delegatedFrom: { id: 'u-4', name: 'Amit Deshmukh' } });
+    expect(mine.items[0]).toMatchObject({ step: { index: 0, count: 1, mode: 'ALL' }, mine: { via: 'ROUTE', delegatedFrom: null } });
+    const p1 = await s.inbox({ box: 'mine', limit: 3 });
+    expect(p1.nextCursor).toBe('apr-1001');
+    const p2 = await s.inbox({ box: 'mine', limit: 3, cursor: p1.nextCursor });
+    expect(p2).toEqual({ items: [expect.objectContaining({ id: 'apr-1002' })], nextCursor: null });
+    expect((await s.inbox({ box: 'mine', status: 'APPROVED' })).items).toEqual([]);
+  });
+
+  it('detail: requester / approvers only (else 404); record + form schema + steps with reasons + history + can', async () => {
+    const t = server();
+    const d = await t.s.request('apr-1003');
+    expect(d.record).toMatchObject({ formKey: 'asset', formVersion: 1, entityKey: 'asset' });
+    expect(d.form?.key).toBe('asset');
+    expect(d.steps[0]!.approvers.map((a) => [a.userId, a.via, a.reason.code])).toEqual([['u-4', 'ROUTE', 'LEVELS_UP'], ['u-2', 'DELEGATED', 'DELEGATED']]);
+    expect(d.history[0]).toMatchObject({ action: 'SUBMIT', stepIndex: null, actor: { id: 'u-1' } });
+    expect(d.can).toEqual({ approve: true, reject: true, return: true, delegate: true, comment: true, cancel: false });
+    t.as({ id: 'u-3', permissions: ACT });
+    await expect(t.s.request('apr-1002')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+    t.as({ id: 'u-1', permissions: [] });
+    expect((await t.s.request('apr-1002')).can).toMatchObject({ approve: false, cancel: true });
+  });
+
+  it('ANY step: approve moves to the next step (version + 1); replay = 201 replayed with the CURRENT status', async () => {
+    const t = server();
+    const r1 = await t.s.act('apr-1001', { action: 'APPROVE', operationId: 'o1', version: 1 });
+    expect(r1).toEqual({ requestId: 'apr-1001', action: 'APPROVE', status: 'PENDING', stepIndex: 1, replayed: false, version: 2 });
+    const again = await t.s.act('apr-1001', { action: 'APPROVE', operationId: 'o1', version: 1 });
+    expect(again).toMatchObject({ replayed: true, version: 2, status: 'PENDING' });
+    // Now waits for u-3 only: no longer in my inbox.
+    expect((await t.s.inbox({ box: 'mine' })).items.map((i) => i.id)).not.toContain('apr-1001');
+    t.as({ id: 'u-3', permissions: ACT });
+    expect((await t.s.inbox({ box: 'mine' })).items.map((i) => i.id)).toContain('apr-1001');
+    expect(await t.s.act('apr-1001', { action: 'APPROVE', operationId: 'o2', version: 2 })).toMatchObject({ status: 'APPROVED', version: 3 });
+  });
+
+  it('same operationId by another user / on another request → 409 CONFLICT OPERATION_ID_REUSED', async () => {
+    const t = server();
+    await t.s.act('apr-1002', { action: 'APPROVE', operationId: 'dup', version: 1 });
+    await expect(t.s.act('apr-1001', { action: 'APPROVE', operationId: 'dup', version: 1 })).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'OPERATION_ID_REUSED' } });
+  });
+
+  it('decided → 409 ALREADY_DECIDED { status, currentVersion }; stale version → 409 REQUEST_CHANGED { currentVersion }', async () => {
+    const t = server();
+    await mockDecideElsewhere(t.kv, 'u-2', () => 0, 'apr-1002');
+    await expect(t.s.act('apr-1002', { action: 'APPROVE', operationId: 'a', version: 1 })).rejects.toMatchObject({
+      code: 'CONFLICT', status: 409, details: { reason: 'ALREADY_DECIDED', status: 'APPROVED', currentVersion: 2 },
+    });
+    await expect(t.s.act('apr-1001', { action: 'APPROVE', operationId: 'b', version: 7 })).rejects.toMatchObject({
+      code: 'CONFLICT', details: { reason: 'REQUEST_CHANGED', currentVersion: 1 },
+    });
+  });
+
+  it('reject / return need a comment → 400 VALIDATION_FAILED [{ path: comment, code: REQUIRED }]; reject decides', async () => {
+    const t = server();
+    await expect(t.s.act('apr-1002', { action: 'REJECT', operationId: 'r', version: 1 })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED', status: 400, details: [{ path: 'comment', code: 'REQUIRED' }],
+    });
+    expect(await t.s.act('apr-1002', { action: 'REJECT', operationId: 'r', version: 1, comment: 'No budget' })).toMatchObject({ status: 'REJECTED', version: 2 });
+    const d = await t.s.request('apr-1002');
+    expect(d.history[0]).toMatchObject({ action: 'REJECT', comment: 'No budget', actor: { id: 'u-2' } });
+    expect(d.can.approve).toBe(false);
+  });
+
+  it('own request → 403 SELF_APPROVAL_FORBIDDEN; no approval.request.act → 403 { permission }; not my turn → 403 NOT_APPROVER', async () => {
+    const t = server();
+    await expect(t.s.act('apr-1005', { action: 'APPROVE', operationId: 's', version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'SELF_APPROVAL_FORBIDDEN' } });
+    t.as({ id: 'u-2', permissions: ['approval.inbox.view'] });
+    await expect(t.s.act('apr-1002', { action: 'APPROVE', operationId: 'p', version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { permission: 'approval.request.act' } });
+    t.as({ id: 'u-2', permissions: ACT });
+    // ALL step: my approval does not change the version (still waiting for u-3), and I cannot decide twice.
+    expect(await t.s.act('apr-1004', { action: 'APPROVE', operationId: 'all-1', version: 1 })).toMatchObject({ status: 'PENDING', stepIndex: 0, version: 1 });
+    await expect(t.s.act('apr-1004', { action: 'APPROVE', operationId: 'all-2', version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'NOT_APPROVER' } });
+    t.as({ id: 'u-3', permissions: ACT });
+    expect(await t.s.act('apr-1004', { action: 'APPROVE', operationId: 'all-3', version: 1 })).toMatchObject({ status: 'APPROVED', version: 2 });
+  });
+
+  it('a delegate decides for the principal (history onBehalfOf; the principal row is settled)', async () => {
+    const t = server();
+    expect(await t.s.act('apr-1003', { action: 'RETURN', operationId: 'd', version: 1, comment: 'Add the invoice' })).toMatchObject({ status: 'RETURNED' });
+    const d = await t.s.request('apr-1003');
+    expect(d.history[0]).toMatchObject({ action: 'RETURN', actor: { id: 'u-2' }, onBehalfOf: { id: 'u-4' } });
+    expect(d.steps[0]!.approvers.map((a) => a.status)).toEqual(['SKIPPED', 'RETURNED']);
+  });
+});
+
+describe('decisions queued by the previous build (offline outbox) — migration', () => {
+  const legacy = (status: OutboxOperation['status'], id: string): OutboxOperation =>
+    ({
+      operationId: id, seq: 1, entity: 'approval', entityId: 'apr-1001', op: 'ACTION', action: 'REJECT', payload: { action: 'REJECT', comment: 'Too costly', name: 'Laptop LP-0042' },
+      baseVersion: 1, status, attempts: 0, nextAttemptAt: 0, clientTime: '2026-12-15T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null,
+    }) as unknown as OutboxOperation;
+
+  it('are taken out of the outbox (never pushed) and kept as a visible note; other ops stay', async () => {
+    const store = new MemoryOutboxStore();
+    await store.insert(legacy('QUEUED', 'l1'));
+    await store.insert({ ...legacy('CONFLICT', 'l2'), seq: 2 });
+    const pushed: unknown[] = [];
+    const engine = new SyncEngine({
+      store, cursors: new MemoryCursorStore(), uuid: () => 'v1',
+      applier: { onAccepted: async () => undefined, applyChanges: async () => undefined, resetDataset: async () => undefined, applyServerRecord: async () => undefined },
+      transport: { push: async (ops) => (pushed.push(...ops), ops.map((o) => ({ operationId: o.operationId, status: 'ACCEPTED' as const }))), pull: async () => ({ changes: [], nextCursor: '', hasMore: false, resetRequired: false }) },
+    });
+    await engine.enqueue({ entity: 'visit', entityId: 'v-1', op: 'UPDATE', payload: { notes: 'x' }, baseVersion: 1 });
+    const dropped = await engine.exclusive(() => engine.dropOperations(isLegacyApprovalOp));
+    expect(dropped.map((o) => o.operationId)).toEqual(['l1', 'l2']);
+    expect(dropped.map(legacyNoteOf)[0]).toEqual({ requestId: 'apr-1001', action: 'REJECT', title: 'Laptop LP-0042', comment: 'Too costly', decidedAt: '2026-12-15T10:00:00Z', status: 'QUEUED' });
+    expect((await engine.listOperations()).map((o) => o.entity)).toEqual(['visit']);
+    await engine.syncNow({ pull: false });
+    expect(pushed).toEqual([expect.objectContaining({ entity: 'visit' })]);
+  });
+});

@@ -91,9 +91,9 @@ export function createMockApi(deps: {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
-    // Approval decisions have their own endpoint (/approvals/requests/:id/actions): the sync push contract does not
-    // know the entity, so the server refuses it as invalid input (never recorded).
-    if (op.entity === 'approval') {
+    // Not a sync entity (approval decisions are online-only, /approvals/requests/:id/actions): the server refuses it
+    // as invalid input (never recorded).
+    if (!(op.entity in s.records)) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } };
     }
     const table = s.records[op.entity];
@@ -259,10 +259,10 @@ export function createMockApi(deps: {
       await wait();
       return approvals.publishedForm(key);
     },
-    async approvalsInbox({ box }) {
+    async approvalsInbox({ box, cursor, limit }) {
       online();
       await wait();
-      return approvals.inbox(box);
+      return approvals.inbox({ box, cursor, limit, status: 'PENDING' });
     },
     async approvalRequest(id) {
       online();

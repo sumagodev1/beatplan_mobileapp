@@ -1,37 +1,55 @@
 /**
- * Mock approvals server + published forms (PHASE6_CONTRACT §3/§5, mirrored as strictly as the contract allows —
- * a permissive mock hides bugs, Phase 5 lesson):
- *  - inbox / detail need module `approvals` (403 MODULE_NOT_ENABLED) and `approval.inbox.view` (403 FORBIDDEN);
- *    a request is visible only to the approvers of its current step (mine) or their delegates (delegated);
- *  - actions need `approval.request.act`; idempotent on operationId (same result, `replayed: true`, nothing applied
- *    twice); stale `version` or a request that is no longer pending → 409 CONFLICT with details.request (server wins);
- *    reject / return without a comment → 400 VALIDATION_FAILED { field: 'comment' }; not an approver → 404 NOT_FOUND;
- *    self-approval → 403 SELF_APPROVAL_FORBIDDEN;
- *  - ANY mode: one approval moves to the next step (or APPROVED after the last); ALL mode: every approver.
- * State persists in the key-value store so kill → reopen → sync behaves like a real server.
+ * Mock approvals server + published forms, mirroring PHASE6_CONTRACT §11.6 as shipped (a permissive mock hides bugs,
+ * Phase 5 lesson):
+ *  - every route needs module `approvals` (403 MODULE_NOT_ENABLED);
+ *  - GET inbox `box=mine` (default) = PENDING requests whose CURRENT step waits for me as approver or delegate,
+ *    `box=delegated` = the subset where I am a delegate; both need `approval.inbox.view` (403 FORBIDDEN { permission });
+ *    `status` filter, newest first, keyset `limit` / `cursor` → { items, nextCursor };
+ *  - GET request: requester, anyone who was ever an approver (or delegate) of it; others → 404 NOT_FOUND;
+ *  - POST actions, checked in the contract's order: same operationId by the same user on the same request → replayed
+ *    with the CURRENT status, used elsewhere → 409 CONFLICT { reason: OPERATION_ID_REUSED }; 1 not visible → 404;
+ *    2 not PENDING → 409 CONFLICT { reason: ALREADY_DECIDED, status, currentVersion }; 3 stale version → 409 CONFLICT
+ *    { reason: REQUEST_CHANGED, currentVersion }; 4 comment missing for REJECT / RETURN → 400 VALIDATION_FAILED
+ *    [{ path: comment, code: REQUIRED }]; 6 requester → 403 FORBIDDEN { reason: SELF_APPROVAL_FORBIDDEN }, without
+ *    `approval.request.act` → 403 FORBIDDEN { permission }, not a pending approver of the current step → 403 FORBIDDEN
+ *    { reason: NOT_APPROVER };
+ *  - outcomes: APPROVE on ANY (or the last missing principal of ALL; a delegate's approval counts for its principal)
+ *    → next step or APPROVED; REJECT → REJECTED; RETURN → RETURNED. The version changes ONLY when the request moves to
+ *    the next step or is decided. Result `ApprovalActionResult { requestId, action, status, stepIndex, replayed, version }`.
+ * State persists in the key-value store so kill → reopen behaves like a real server.
  */
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
 import type { PublishedForm } from './contracts';
-import type { ApprovalAction, ApprovalActionBody, ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
 
-const STATE_KEY = 'mock-approvals-state-v1';
+const STATE_KEY = 'mock-approvals-state-v2';
 
-type Step = { order: number; mode: 'ANY' | 'ALL'; approverIds: string[]; decided: Record<string, string>; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'WAITING'; dueAt: string | null };
-type MockRequest = {
-  id: string; version: number; status: string; entityKey: string; entityLabels: Record<string, string>; recordId: string; recordTitle: string;
-  transitionKey: string; transitionLabels: Record<string, string>; requesterId: string; requestedAt: string; amount: number | null; currency: string | null;
-  record: { data: Record<string, unknown>; formKey: string | null; formVersion: number | null; stateKey: string; stateLabels: Record<string, string> };
-  steps: Step[];
-  history: { id: string; action: string; actorId: string; comment: string | null; at: string; stepOrder: number | null; onBehalfOfId?: string | null }[];
+type ApproverRow = { userId: string; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'REMOVED' | 'SKIPPED'; via: 'ROUTE' | 'DELEGATED'; delegatedFrom: string | null; decidedAt: string | null };
+type Step = {
+  index: number; mode: 'ANY' | 'ALL'; status: 'WAITING' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'CANCELLED';
+  startedAt: string | null; dueAt: string | null; principals: string[]; approvers: ApproverRow[];
 };
-type State = { requests: Record<string, MockRequest>; processed: Record<string, { body: unknown }>; delegations: { fromId: string; toId: string }[] };
+type History = { id: string; action: string; stepIndex: number | null; actorId: string | null; onBehalfOfId: string | null; comment: string | null; createdAt: string };
+type MockRequest = {
+  id: string; version: number; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'CANCELLED'; title: string; entityKey: string; recordId: string;
+  action: string; fromState: string | null; toState: string | null; requesterId: string; ruleKey: string; ruleVersion: number; comment: string | null;
+  createdAt: string; updatedAt: string; decidedAt: string | null;
+  record: { data: Record<string, unknown>; stateKey: string | null; version: number };
+  steps: Step[]; history: History[];
+};
+type State = {
+  requests: Record<string, MockRequest>;
+  /** operationId → who used it on which request. */
+  operations: Record<string, { userId: string; requestId: string }>;
+  delegations: { fromId: string; toId: string }[];
+};
 
 const NAMES: Record<string, string> = { 'u-1': 'Rahul Patil', 'u-2': 'Sneha Kulkarni', 'u-3': 'Org Admin', 'u-4': 'Amit Deshmukh' };
 const person = (id: string | null | undefined) => (id ? { id, name: NAMES[id] ?? id } : null);
 const ASSET = { en: 'Asset', hi: 'संपत्ति', mr: 'मालमत्ता' };
 
-/** Published "asset" form (exit criterion entity): the approval detail renders the record with it. */
+/** Published "asset" form (exit criterion entity): the approval detail sends its schema with the record. */
 export const DEMO_FORMS: Record<string, PublishedForm> = {
   asset: {
     key: 'asset',
@@ -61,62 +79,92 @@ export const DEMO_FORMS: Record<string, PublishedForm> = {
 function seed(now: number): State {
   const iso = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
   const due = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
-  const req = (id: string, title: string, amount: number, steps: Step[], requesterId = 'u-1', minsAgo = 90): MockRequest => ({
-    id, version: 1, status: 'PENDING', entityKey: 'asset', entityLabels: ASSET, recordId: `rec-${id}`, recordTitle: title,
-    transitionKey: 'submit', transitionLabels: { en: 'Submit', hi: 'जमा करें', mr: 'सादर करा' }, requesterId, requestedAt: iso(minsAgo),
-    amount, currency: 'INR',
-    record: { data: { assetTag: title.split(' ').pop(), category: 'LAPTOP', amount, qty: 1, customerCategory: 'A', notes: 'Needed for the new territory.' }, formKey: 'asset', formVersion: 1, stateKey: 'PENDING_APPROVAL', stateLabels: { en: 'Pending approval', hi: 'अनुमोदन लंबित', mr: 'मंजुरी प्रलंबित' } },
-    steps,
-    history: [{ id: `${id}-h1`, action: 'SUBMITTED', actorId: requesterId, comment: null, at: iso(minsAgo), stepOrder: null }],
+  const step = (index: number, principals: string[], mode: 'ANY' | 'ALL' = 'ANY', started = index === 0): Step => ({
+    index, mode, status: started ? 'PENDING' : 'WAITING', startedAt: started ? iso(60) : null, dueAt: started ? due(24) : null, principals,
+    approvers: started ? principals.map((userId) => ({ userId, status: 'PENDING', via: 'ROUTE', delegatedFrom: null, decidedAt: null })) : [],
   });
-  const step = (order: number, approverIds: string[], mode: 'ANY' | 'ALL' = 'ANY', status: Step['status'] = 'PENDING'): Step => ({ order, mode, approverIds, decided: {}, status, dueAt: status === 'PENDING' ? due(24) : null });
+  const req = (id: string, title: string, amount: number, steps: Step[], requesterId = 'u-1', minsAgo = 90): MockRequest => ({
+    id, version: 1, status: 'PENDING', title, entityKey: 'asset', recordId: `rec-${id}`, action: 'submit', fromState: 'DRAFT', toState: 'APPROVED',
+    requesterId, ruleKey: 'asset_purchase', ruleVersion: 1, comment: null, createdAt: iso(minsAgo), updatedAt: iso(minsAgo), decidedAt: null,
+    record: { data: { assetTag: title.split(' ').pop(), category: 'LAPTOP', amount, qty: 1, customerCategory: 'A', notes: 'Needed for the new territory.' }, stateKey: 'PENDING_APPROVAL', version: 2 },
+    steps,
+    history: [{ id: `${id}-h1`, action: 'SUBMIT', stepIndex: null, actorId: requesterId, onBehalfOfId: null, comment: null, createdAt: iso(minsAgo) }],
+  });
   const requests = [
-    req('apr-1001', 'Laptop LP-0042', 7500, [step(1, ['u-2']), step(2, ['u-3'], 'ANY', 'WAITING')]),
-    req('apr-1002', 'Display fridge FR-0107', 18000, [step(1, ['u-2'])], 'u-1', 300),
-    req('apr-1003', 'Laptop LP-0051', 6200, [step(1, ['u-4'])], 'u-4', 45), // delegated u-4 → u-2
-    req('apr-1004', 'Display fridge FR-0200', 25000, [step(1, ['u-3', 'u-2'], 'ALL')], 'u-1', 20),
+    req('apr-1001', 'Laptop LP-0042', 7500, [step(0, ['u-2']), step(1, ['u-3'])]),
+    req('apr-1002', 'Display fridge FR-0107', 18000, [step(0, ['u-2'])], 'u-1', 300),
+    req('apr-1003', 'Laptop LP-0051', 6200, [step(0, ['u-4'])], 'u-1', 45), // u-4 delegated to u-2
+    req('apr-1004', 'Display fridge FR-0200', 25000, [step(0, ['u-3', 'u-2'], 'ALL')], 'u-1', 20),
+    req('apr-1005', 'Laptop LP-0060', 5400, [step(0, ['u-3'])], 'u-2', 10), // my own request
   ];
-  return { requests: Object.fromEntries(requests.map((r) => [r.id, r])), processed: {}, delegations: [{ fromId: 'u-4', toId: 'u-2' }] };
+  const delegations = [{ fromId: 'u-4', toId: 'u-2' }];
+  // Delegate rows next to their principals on started steps (§11.6 "Delegations … add the delegate next to each approver").
+  for (const r of requests) for (const st of r.steps) if (st.status === 'PENDING') addDelegates(st, delegations, r.requesterId);
+  return { requests: Object.fromEntries(requests.map((r) => [r.id, r])), operations: {}, delegations };
 }
 
-const current = (r: MockRequest) => r.steps.find((s) => s.status === 'PENDING') ?? null;
-
-function boxOf(r: MockRequest, userId: string, s: State): InboxBox | null {
-  const st = current(r);
-  if (r.status !== 'PENDING' || !st) return null;
-  if (st.approverIds.includes(userId) && !st.decided[userId]) return 'mine';
-  if (s.delegations.some((d) => d.toId === userId && st.approverIds.includes(d.fromId) && !st.decided[d.fromId])) return 'delegated';
-  return null;
-}
-/** Approver the caller acts as (self, or the delegator). */
-function actingFor(r: MockRequest, userId: string, s: State): string | null {
-  const st = current(r);
-  if (!st) return null;
-  if (st.approverIds.includes(userId) && !st.decided[userId]) return userId;
-  return s.delegations.find((d) => d.toId === userId && st.approverIds.includes(d.fromId) && !st.decided[d.fromId])?.fromId ?? null;
+function addDelegates(st: Step, delegations: State['delegations'], requesterId: string) {
+  for (const d of delegations) {
+    if (!st.principals.includes(d.fromId) || d.toId === requesterId) continue;
+    if (st.approvers.some((a) => a.userId === d.toId && a.delegatedFrom === d.fromId)) continue;
+    st.approvers.push({ userId: d.toId, status: 'PENDING', via: 'DELEGATED', delegatedFrom: d.fromId, decidedAt: null });
+  }
 }
 
-function summary(r: MockRequest, userId: string, s: State): ApprovalSummary {
-  const st = current(r);
-  const box = boxOf(r, userId, s);
-  const via = box === 'delegated' ? actingFor(r, userId, s) : null;
+const current = (r: MockRequest) => (r.status === 'PENDING' ? (r.steps.find((s) => s.status === 'PENDING') ?? null) : null);
+/** My pending rows in the current step (as approver and / or delegate). */
+const myPending = (r: MockRequest, userId: string) => current(r)?.approvers.filter((a) => a.userId === userId && a.status === 'PENDING') ?? [];
+
+function boxes(r: MockRequest, userId: string): Set<InboxBox> {
+  const rows = myPending(r, userId);
+  const out = new Set<InboxBox>();
+  if (rows.length) out.add('mine');
+  if (rows.some((a) => a.via === 'DELEGATED')) out.add('delegated');
+  return out;
+}
+const visible = (r: MockRequest, userId: string) => r.requesterId === userId || r.steps.some((s) => s.approvers.some((a) => a.userId === userId));
+
+function summary(r: MockRequest, userId: string): ApprovalSummary {
+  const st = current(r) ?? r.steps.find((s) => s.status !== 'WAITING' && s.status !== 'APPROVED') ?? r.steps[r.steps.length - 1]!;
+  const rows = myPending(r, userId);
+  const mineRow = rows.find((a) => a.via === 'ROUTE') ?? rows[0];
   return {
-    id: r.id, version: r.version, status: r.status, entityKey: r.entityKey, entityLabels: r.entityLabels, recordId: r.recordId, recordTitle: r.recordTitle,
-    transitionKey: r.transitionKey, transitionLabels: r.transitionLabels, requester: person(r.requesterId), requestedAt: r.requestedAt, dueAt: st?.dueAt ?? null,
-    stepOrder: st?.order ?? null, stepCount: r.steps.length, delegated: box === 'delegated', delegatedFrom: person(via), amount: r.amount, currency: r.currency,
-    canAct: !!box && r.requesterId !== userId,
+    id: r.id, title: r.title, entityKey: r.entityKey, recordId: r.recordId, action: r.action, fromState: r.fromState, toState: r.toState, status: r.status,
+    requester: person(r.requesterId)!, ruleKey: r.ruleKey,
+    step: { index: st.index, count: r.steps.length, mode: st.mode, dueAt: st.dueAt, overdue: !!st.dueAt && st.status === 'PENDING' && Date.parse(st.dueAt) < Date.now() },
+    mine: mineRow ? { via: mineRow.via, delegatedFrom: person(mineRow.delegatedFrom) } : null,
+    version: r.version, createdAt: r.createdAt, updatedAt: r.updatedAt,
   };
 }
-function detail(r: MockRequest, userId: string, s: State): ApprovalDetail {
+
+function detail(r: MockRequest, userId: string, permissions: string[]): ApprovalDetail {
+  const mayDecide = r.status === 'PENDING' && r.requesterId !== userId && permissions.includes('approval.request.act') && myPending(r, userId).length > 0;
+  const form = DEMO_FORMS[r.entityKey];
   return {
-    ...summary(r, userId, s),
-    record: { ...r.record },
-    steps: r.steps.map((st) => ({ order: st.order, mode: st.mode, status: st.status, dueAt: st.dueAt, approvers: st.approverIds.map((id) => ({ id, name: NAMES[id] ?? id, decision: st.decided[id] ?? null })) })),
-    history: r.history.map((h) => ({ id: h.id, action: h.action, actor: person(h.actorId), comment: h.comment, at: h.at, stepOrder: h.stepOrder, onBehalfOf: person(h.onBehalfOfId) })),
+    ...summary(r, userId),
+    ruleVersion: r.ruleVersion, comment: r.comment, decidedAt: r.decidedAt,
+    record: { id: r.recordId, entityKey: r.entityKey, title: r.title, data: { ...r.record.data }, stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1 },
+    form: form ? { key: form.key, version: form.version, schema: JSON.parse(JSON.stringify(form.schema)) } : null,
+    workflow: { key: `${r.entityKey}_workflow`, version: 1 },
+    steps: r.steps.map((st) => ({
+      index: st.index, mode: st.mode, status: st.status, startedAt: st.startedAt, dueAt: st.dueAt, escalationLevel: 0,
+      approvers: st.approvers.map((a) => ({
+        userId: a.userId, name: NAMES[a.userId] ?? a.userId, status: a.status, via: a.via, delegatedFrom: person(a.delegatedFrom), decidedAt: a.decidedAt,
+        reason: a.via === 'DELEGATED'
+          ? { code: 'DELEGATED', params: { fromUserId: a.delegatedFrom } }
+          : { code: 'LEVELS_UP', params: { levels: st.index + 1, depth: st.index + 1, nodeId: `node-${st.index + 1}`, nodeName: st.index ? 'West Region' : 'Pune Area' } },
+      })),
+    })),
+    history: [...r.history].reverse().map((h) => ({
+      id: h.id, action: h.action, stepIndex: h.stepIndex, actor: person(h.actorId), onBehalfOf: person(h.onBehalfOfId), comment: h.comment, details: {}, createdAt: h.createdAt,
+    })),
+    can: { approve: mayDecide, reject: mayDecide, return: mayDecide, delegate: mayDecide, comment: visible(r, userId) && r.status === 'PENDING', cancel: r.requesterId === userId && r.status === 'PENDING' },
   };
 }
 
-const DECIDED: Record<ApprovalAction, string> = { APPROVE: 'APPROVED', REJECT: 'REJECTED', RETURN: 'RETURNED' };
+const DECIDED = { APPROVE: 'APPROVED', REJECT: 'REJECTED', RETURN: 'RETURNED' } as const;
+const conflict = (reason: string, extra: Record<string, unknown>) => new ApiError('CONFLICT', 'The request changed', false, { reason, ...extra }, 409);
+const forbidden = (details: Record<string, unknown>) => new ApiError('FORBIDDEN', 'Not allowed', false, details, 403);
 
 export function createMockApprovals(deps: {
   kv: KeyValue;
@@ -126,81 +174,107 @@ export function createMockApprovals(deps: {
 }) {
   // Read from the store on every call: dev tools (mockDecideElsewhere) change the same state.
   let state: State | null = null;
-  async function load(): Promise<State> {
-    state = await loadState(deps.kv, deps.now);
-    return state;
-  }
+  const load = async () => (state = await loadState(deps.kv, deps.now));
   const save = () => deps.kv.setItem(STATE_KEY, JSON.stringify(state));
 
-  async function guard(permission: string) {
+  async function moduleOn() {
     if (!(await deps.modules()).includes('approvals')) throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: 'approvals', upgradeHint: true }, 403);
-    const u = await deps.user();
-    if (!u.permissions.includes(permission)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission }, 403);
-    return u;
+    return deps.user();
   }
+  const result = (r: MockRequest, action: string, replayed: boolean): ApprovalActionResult => ({
+    requestId: r.id, action, status: r.status, stepIndex: (current(r) ?? r.steps.find((s) => s.status !== 'APPROVED') ?? r.steps[r.steps.length - 1]!).index, replayed, version: r.version,
+  });
 
   return {
-    async inbox(box: InboxBox) {
-      const u = await guard('approval.inbox.view');
+    async inbox(params: { box?: InboxBox; status?: string; limit?: number; cursor?: string | null } = {}) {
+      const u = await moduleOn();
+      if (!u.permissions.includes('approval.inbox.view')) throw forbidden({ permission: 'approval.inbox.view' });
       const s = await load();
-      const items = Object.values(s.requests)
-        .filter((r) => boxOf(r, u.id, s) === box)
-        .sort((a, b) => (a.requestedAt < b.requestedAt ? -1 : 1))
-        .map((r) => summary(r, u.id, s));
-      return { items, nextCursor: null };
+      const box = params.box ?? 'mine';
+      const all = Object.values(s.requests)
+        .filter((r) => boxes(r, u.id).has(box) && (!params.status || r.status === params.status))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
+      const limit = Math.min(Math.max(params.limit ?? 50, 1), 200);
+      const start = params.cursor ? Math.max(0, all.findIndex((r) => r.id === params.cursor) + 1) : 0;
+      const page = all.slice(start, start + limit);
+      const hasMore = start + limit < all.length;
+      return { items: page.map((r) => summary(r, u.id)), nextCursor: hasMore ? page[page.length - 1]!.id : null };
     },
     async request(id: string) {
-      const u = await guard('approval.inbox.view');
+      const u = await moduleOn();
       const s = await load();
       const r = s.requests[id];
-      // Visible to current approvers / delegates and to anyone who already acted on it (history).
-      if (!r || (!boxOf(r, u.id, s) && !r.history.some((h) => h.actorId === u.id))) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
-      return detail(r, u.id, s);
+      if (!r || !visible(r, u.id)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
+      return detail(r, u.id, u.permissions);
     },
-    async act(id: string, body: ApprovalActionBody) {
-      const u = await guard('approval.request.act');
+    async act(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult> {
+      const u = await moduleOn();
       const s = await load();
-      const prior = s.processed[body.operationId];
-      // Same operationId again (retry after a lost response / app kill): the first result, nothing applied twice.
-      if (prior) return { ...(prior.body as { request: ApprovalSummary }), replayed: true };
-      // Refusals are not recorded (like a refused sync op): the same operationId may succeed once allowed.
-      const fail = (e: ApiError): never => {
-        throw e;
-      };
+      const used = s.operations[body.operationId];
+      if (used) {
+        if (used.userId === u.id && used.requestId === id) return result(s.requests[id]!, body.action, true);
+        throw conflict('OPERATION_ID_REUSED', {});
+      }
       const r = s.requests[id];
-      if (!r) return fail(new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404));
-      if (!['APPROVE', 'REJECT', 'RETURN'].includes(body.action)) return fail(new ApiError('VALIDATION_FAILED', 'Unknown action', false, { field: 'action' }, 400));
+      if (!r || !visible(r, u.id)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
+      if (r.status !== 'PENDING') throw conflict('ALREADY_DECIDED', { status: r.status, currentVersion: r.version });
+      if (body.version !== r.version) throw conflict('REQUEST_CHANGED', { currentVersion: r.version });
+      if (!['APPROVE', 'REJECT', 'RETURN'].includes(body.action)) {
+        throw new ApiError('VALIDATION_FAILED', 'Invalid action', false, [{ path: 'action', code: 'INVALID' }], 400);
+      }
       const comment = (body.comment ?? '').trim();
       if ((body.action === 'REJECT' || body.action === 'RETURN') && !comment) {
-        return fail(new ApiError('VALIDATION_FAILED', 'A reason is required', false, { field: 'comment' }, 400));
+        throw new ApiError('VALIDATION_FAILED', 'A comment is required', false, [{ path: 'comment', code: 'REQUIRED' }], 400);
       }
-      if (r.status !== 'PENDING' || (body.version !== null && body.version !== r.version)) {
-        // Server wins: the current request travels with the conflict.
-        return fail(new ApiError('CONFLICT', 'The request was already decided or changed', false, { request: summary(r, u.id, s) }, 409));
-      }
-      if (r.requesterId === u.id) return fail(new ApiError('SELF_APPROVAL_FORBIDDEN', 'You cannot decide your own request', false, undefined, 403));
-      const as = actingFor(r, u.id, s);
-      if (!as) return fail(new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404));
+      if (r.requesterId === u.id) throw forbidden({ reason: 'SELF_APPROVAL_FORBIDDEN' });
+      if (!u.permissions.includes('approval.request.act')) throw forbidden({ permission: 'approval.request.act' });
+      const rows = myPending(r, u.id);
+      if (!rows.length) throw forbidden({ reason: 'NOT_APPROVER' });
+
       const st = current(r)!;
       const at = new Date(deps.now()).toISOString();
-      st.decided[as] = body.action;
-      r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: DECIDED[body.action], actorId: u.id, comment: comment || null, at, stepOrder: st.order, onBehalfOfId: as === u.id ? null : as });
-      if (body.action !== 'APPROVE') {
-        st.status = DECIDED[body.action] as Step['status'];
-        r.status = DECIDED[body.action]!;
-      } else if (st.mode === 'ANY' || st.approverIds.every((a) => st.decided[a] === 'APPROVE')) {
-        st.status = 'APPROVED';
-        const next = r.steps.find((x) => x.status === 'WAITING');
-        if (next) {
-          next.status = 'PENDING';
-          next.dueAt = new Date(deps.now() + 24 * 3_600_000).toISOString();
-        } else r.status = 'APPROVED';
+      const decided = DECIDED[body.action];
+      // My own row first; a delegate decision counts for its principal (both rows of that principal are settled).
+      const row = rows.find((a) => a.via === 'ROUTE') ?? rows[0]!;
+      const principal = row.via === 'DELEGATED' ? row.delegatedFrom! : row.userId;
+      for (const a of st.approvers) {
+        if (a.status !== 'PENDING') continue;
+        if (a.userId === principal || a.delegatedFrom === principal) {
+          a.status = a === row ? decided : 'SKIPPED';
+          a.decidedAt = at;
+        }
       }
-      r.version += 1;
-      const result = { request: summary(r, u.id, s) };
-      s.processed[body.operationId] = { body: result };
+      r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: body.action, stepIndex: st.index, actorId: u.id, onBehalfOfId: row.via === 'DELEGATED' ? principal : null, comment: comment || null, createdAt: at });
+      s.operations[body.operationId] = { userId: u.id, requestId: id };
+      r.updatedAt = at;
+      if (body.action !== 'APPROVE') {
+        st.status = decided;
+        r.status = decided;
+        r.decidedAt = at;
+        for (const a of st.approvers) if (a.status === 'PENDING') a.status = 'SKIPPED';
+        r.version += 1;
+      } else {
+        const approvedPrincipals = new Set(st.approvers.filter((a) => a.status === 'APPROVED').map((a) => a.delegatedFrom ?? a.userId));
+        if (st.mode === 'ANY' || st.principals.every((p) => approvedPrincipals.has(p))) {
+          st.status = 'APPROVED';
+          for (const a of st.approvers) if (a.status === 'PENDING') a.status = 'SKIPPED';
+          const next = r.steps.find((x) => x.status === 'WAITING');
+          if (next) {
+            next.status = 'PENDING';
+            next.startedAt = at;
+            next.dueAt = new Date(deps.now() + 24 * 3_600_000).toISOString();
+            next.approvers = next.principals.map((userId) => ({ userId, status: 'PENDING', via: 'ROUTE', delegatedFrom: null, decidedAt: null }));
+            addDelegates(next, s.delegations, r.requesterId);
+          } else {
+            r.status = 'APPROVED';
+            r.decidedAt = at;
+          }
+          r.version += 1;
+        }
+        // ALL step with principals still missing: same version (§11.6: only a step move / decision changes it).
+      }
       await save();
-      return result;
+      return result(r, body.action, false);
     },
     async publishedForm(key: string): Promise<PublishedForm> {
       await deps.user();
@@ -220,16 +294,20 @@ async function loadState(kv: KeyValue, now: () => number): Promise<State> {
   return s;
 }
 
-/** Dev tools (mock only): another approver decides the first pending request of `userId` (→ CONFLICT on the phone). */
+/** Dev tools (mock only): another approver (Org Admin) decides the first pending request of `userId` (→ conflict). */
 export async function mockDecideElsewhere(kv: KeyValue, userId: string, now: () => number = Date.now, requestId?: string): Promise<string | null> {
   const s = await loadState(kv, now);
-  const r = Object.values(s.requests).find((x) => (!requestId || x.id === requestId) && boxOf(x, userId, s));
+  const r = Object.values(s.requests).find((x) => (!requestId || x.id === requestId) && boxes(x, userId).has('mine'));
   if (!r) return null;
   const st = current(r)!;
+  const at = new Date(now()).toISOString();
   st.status = 'APPROVED';
+  for (const a of st.approvers) if (a.status === 'PENDING') a.status = 'SKIPPED';
   r.status = 'APPROVED';
+  r.decidedAt = at;
+  r.updatedAt = at;
   r.version += 1;
-  r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: 'APPROVED', actorId: 'u-3', comment: null, at: new Date(now()).toISOString(), stepOrder: st.order });
+  r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: 'APPROVE', stepIndex: st.index, actorId: 'u-3', onBehalfOfId: null, comment: null, createdAt: at });
   await kv.setItem(STATE_KEY, JSON.stringify(s));
   return r.id;
 }

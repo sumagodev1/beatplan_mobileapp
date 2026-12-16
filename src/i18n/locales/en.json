@@ -374,10 +374,16 @@
     "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
     "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access.",
     "UNSUPPORTED_OPERATOR": "This form has a rule the app cannot use. Ask your administrator.",
-    "APPROVAL_ALREADY_DECIDED": "This request was already decided.",
-    "APPROVAL_NOT_PENDING": "This request is no longer waiting for a decision.",
-    "NOT_APPROVER": "You are not an approver of this request any more.",
-    "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request."
+    "approval": {
+      "ALREADY_DECIDED": "Someone already decided this request. You are now seeing its current state.",
+      "REQUEST_CHANGED": "This request moved to another step while you were looking at it. Check it again before deciding.",
+      "OPERATION_ID_REUSED": "This decision could not be matched to the request. Please try again.",
+      "NO_APPROVER": "Nobody can approve this right now. Ask your administrator to check the approval rule.",
+      "NOT_APPROVER": "This request is not waiting for your decision any more.",
+      "NOT_APPROVER_OUT_OF_SCOPE": "This record is no longer in the area you look after, so you cannot decide it.",
+      "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request.",
+      "NOT_REQUESTER": "Only the person who raised this request can do that."
+    }
   },
   "validation": {
     "required": "This field is required.",
@@ -666,15 +672,11 @@
     "commentOptional": "Comment (optional)",
     "reasonRequired": "Enter a reason.",
     "reasonTooLong": "Keep the reason under {{max}} characters.",
-    "willSendLater": "You are offline. Your decision is saved on this phone and sent when you are online.",
     "cannotAct": "Your role can see approvals but not decide them.",
     "notYourTurn": "This request is not waiting for your decision right now.",
     "alreadyDecided": "Decided: {{status}}.",
     "conflictDecided": "Someone else already decided this request: {{status}}. Your decision was not applied.",
     "conflictChanged": "This request changed before your decision reached the server. Your decision was not applied.",
-    "conflictOk": "OK, keep the server decision",
-    "conflictOkTitle": "Keep the server decision?",
-    "conflictOkBody": "Your decision is removed from this phone. Open the request again to see what changed.",
     "action": {
       "APPROVE": "Approve",
       "REJECT": "Reject",
@@ -684,11 +686,6 @@
       "APPROVE": "Confirm approval",
       "REJECT": "Confirm rejection",
       "RETURN": "Confirm return"
-    },
-    "local": {
-      "APPROVE": "Your approval is saved and waiting to sync.",
-      "REJECT": "Your rejection is saved and waiting to sync.",
-      "RETURN": "Your return is saved and waiting to sync."
     },
     "status": {
       "PENDING": "Pending",
@@ -700,17 +697,60 @@
       "WAITING": "Waiting",
       "APPROVE": "Approved",
       "REJECT": "Rejected",
-      "RETURN": "Returned"
+      "RETURN": "Returned",
+      "REMOVED": "Removed",
+      "SKIPPED": "Not needed"
     },
     "historyAction": {
-      "SUBMITTED": "Submitted",
-      "APPROVED": "Approved",
-      "REJECTED": "Rejected",
-      "RETURNED": "Returned",
-      "DELEGATED": "Delegated",
-      "ESCALATED": "Escalated",
-      "COMMENTED": "Comment",
-      "REROUTED": "Re-routed"
+      "SUBMIT": "Submitted",
+      "APPROVE": "Approved",
+      "REJECT": "Rejected",
+      "RETURN": "Returned",
+      "DELEGATE": "Delegated",
+      "COMMENT": "Comment",
+      "REMIND": "Reminder sent",
+      "ESCALATE": "Escalated",
+      "REROUTE": "Re-routed",
+      "CANCEL": "Cancelled"
+    },
+    "offlineDisabled": "You are offline. Approve, reject and return need a connection — connect to the internet to decide.",
+    "offlineReadOnly": "You are offline. Showing what was last downloaded; connect to decide.",
+    "overdue": "Overdue",
+    "system": "System",
+    "requesterComment": "Requester's note: {{text}}",
+    "decidedAt": "Decided {{when}}",
+    "conflictReloaded": "The request has been reloaded from the server. Your decision was not applied.",
+    "retryHint": "No answer from the server. Tap confirm again — your decision will not be applied twice.",
+    "done": {
+      "APPROVE": "Approved. The request is now: {{status}}.",
+      "REJECT": "Rejected. The request is now: {{status}}.",
+      "RETURN": "Returned for changes. The request is now: {{status}}."
+    },
+    "legacy": {
+      "title": "Decisions not sent ({{count}})",
+      "body": "These decisions were saved offline by an earlier version of the app and were not sent. Approvals now need a connection: open each request and decide again.",
+      "item": "{{action}} · {{title}} · {{when}}",
+      "one": "Your earlier offline decision ({{action}}, {{when}}) was not sent. Check the request and decide again.",
+      "dismiss": "Got it"
+    },
+    "approverReason": {
+      "LEVELS_UP": "Reporting line, {{levels}} level(s) up — {{node}}",
+      "ROLE_AT_ANCESTOR": "{{role}} at {{node}}",
+      "USERS": "Named in the approval rule",
+      "FALLBACK_ORG_ADMIN": "Organisation admin (nobody else could approve)",
+      "DELEGATED": "Delegate",
+      "ESCALATED": "Escalated to {{to}}",
+      "REROUTED": "Re-routed ({{cause}}) — {{previous}}",
+      "OTHER": "Approver"
+    },
+    "rerouteCause": {
+      "DEACTIVATED": "approver deactivated",
+      "TRANSFERRED": "approver moved",
+      "NODE_REMOVED": "position removed"
+    },
+    "escalateTo": {
+      "NEXT_LEVEL": "the next level",
+      "ORG_ADMIN": "organisation admins"
     }
   }
 }

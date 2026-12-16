@@ -1,6 +1,6 @@
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../sync/types';
-import type { ApprovalActionBody, ApprovalDetail, ApprovalSummary, InboxBox, InboxPage } from '../approvals';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -200,12 +200,18 @@ export interface BeatplanApi {
   acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
   syncPush(operations: PushRequestItem[]): Promise<{ results: PushResult[] }>;
   syncPull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
-  // ---- PHASE6_CONTRACT §3 / §5 ----
+  // ---- PHASE6_CONTRACT §11.4 / §11.6 ----
   publishedForm(key: string): Promise<PublishedForm>;
-  /** GET /approvals/inbox — box `mine` (current approver) or `delegated` (delegated to me); pending first. */
+  /**
+   * GET /approvals/inbox?box=mine|delegated&status=PENDING&limit&cursor — `mine` = pending requests whose current step
+   * waits for me (approver or delegate), `delegated` = the subset where I am a delegate. Keyset paged (envelope).
+   */
   approvalsInbox(params: { box: InboxBox; cursor?: string | null; limit?: number }): Promise<InboxPage>;
-  /** GET /approvals/requests/:id — summary + record + steps + history. */
+  /** GET /approvals/requests/:id — ApprovalRequestDetail (record + form schema + steps + history + can). */
   approvalRequest(id: string): Promise<ApprovalDetail>;
-  /** POST /approvals/requests/:id/actions — idempotent on operationId (also sent as Idempotency-Key). */
-  approvalAction(id: string, body: ApprovalActionBody): Promise<{ request: ApprovalSummary; replayed?: boolean }>;
+  /**
+   * POST /approvals/requests/:id/actions `{ action, operationId, version, comment? }` → ApprovalActionResult. ONLINE
+   * ONLY (F.7). Same operationId again → `replayed: true` (also sent as Idempotency-Key).
+   */
+  approvalAction(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult>;
 }

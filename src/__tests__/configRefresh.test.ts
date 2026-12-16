@@ -72,7 +72,7 @@ describe('mock approvals through the mock API (module + session gates)', () => {
     await kv.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['approvals']));
     await expect(api.approvalsInbox({ box: 'mine', cursor: null, limit: 50 })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED', status: 403 });
     await expect(api.approvalRequest('apr-1001')).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
-    await expect(api.approvalAction('apr-1001', { action: 'APPROVE', comment: null, operationId: 'x', version: 1 })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
+    await expect(api.approvalAction('apr-1001', { action: 'APPROVE', operationId: 'x', version: 1 })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
   });
   it('offline → NETWORK_ERROR (retryable)', async () => {
     const kv = kvMem();
@@ -91,7 +91,18 @@ describe('dependent lists (ui.parentField) with and without parent links', () =>
     expect(optionsOf(f, { state: 'MH' }, { masters })?.map((o) => o.value)).toEqual(['PUNE']);
     expect(optionsOf(f, {}, { masters })).toEqual([]);
   });
-  it('server not sending parent links yet: the whole list (never an empty, blocking list)', () => {
+  it('pulled values (§11.2): parentCode, or parentValueId resolved to the parent code, drive the filter', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { masterRecord } = require('../core/db/repositories') as typeof import('../core/db/repositories');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { masterOptions } = require('../core/forms/engine') as typeof import('../core/forms/engine');
+    const pune = masterRecord({ id: 'v-1', listKey: 'city', code: 'PUNE', sort: 10, active: true, labels: { en: 'Pune' }, parentValueId: 'p-mh', parentCode: 'MH', color: null, metadata: {} }, 'x');
+    const blr = masterRecord({ id: 'v-2', listKey: 'city', code: 'BLR', sort: 20, active: true, labels: { en: 'Bengaluru' }, parentValueId: 'p-ka', parentCode: 'KA' }, 'y');
+    expect(pune).toMatchObject({ parentId: 'p-mh', parentCode: 'MH' });
+    const masters = { city: masterOptions([pune, blr]) };
+    expect(optionsOf(f, { state: 'KA' }, { masters })?.map((o) => o.value)).toEqual(['BLR']);
+  });
+  it('a list configured without parent links: the whole list (never an empty, blocking list)', () => {
     const masters = { city: [{ value: 'PUNE', labels: {} }, { value: 'BLR', labels: {} }] };
     expect(optionsOf(f, { state: 'MH' }, { masters })?.map((o) => o.value)).toEqual(['PUNE', 'BLR']);
   });

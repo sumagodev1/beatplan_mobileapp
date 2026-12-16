@@ -1,42 +1,43 @@
-/** Approvals UI helpers (labels, amounts, the decisions the phone still holds). */
+/** Approvals UI helpers (labels, approver reasons, notes of legacy offline decisions). */
 import type { TFunction } from 'i18next';
-import { engine, useApp } from '../core/app';
-import { APPROVAL_ENTITY } from '../core/approvals';
-import type { OutboxOperation } from '../core/sync/types';
+import { actions } from '../core/app';
+import type { ApproverReason, LegacyDecisionNote } from '../core/approvals';
 import { useLocalQuery } from './hooks';
 
-/** Request status label: known statuses are translated, an unknown (newer) status shows its code. */
+/** Request / step / approver status label: known statuses are translated, an unknown (newer) one shows its code. */
 export function approvalStatusLabel(t: TFunction, status: string): string {
   return t(`approvals.status.${status}`, { defaultValue: status });
 }
 
-export function amountText(amount: number, currency: string | null | undefined, lang: string): string {
-  const tag = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : 'en-IN';
-  let n: string;
-  try {
-    n = amount.toLocaleString(tag, { maximumFractionDigits: 2 });
-  } catch {
-    n = String(amount);
-  }
-  return currency ? `${currency} ${n}` : n;
+/** History action label (SUBMIT, APPROVE, … REROUTE); an unknown action shows its code. */
+export function historyActionLabel(t: TFunction, action: string): string {
+  return t(`approvals.historyAction.${action}`, { defaultValue: action });
 }
 
 /**
- * Latest decision op per request that is not settled yet (queued, syncing, failed, conflict, on hold) or that was just
- * accepted — so lists and details show "Approval waiting to sync" / the conflict right where the user decided.
+ * Why a person is an approver (§11.6 ApproverReason): the sentence comes from the code + params. REROUTED wraps the
+ * previous reason; an unknown code falls back to the generic text.
  */
-export function useLocalDecisions(): Map<string, OutboxOperation> {
-  const counts = useApp((s) => s.counts);
-  const { data } = useLocalQuery(() => engine.listOperations(), [counts]);
-  const m = new Map<string, OutboxOperation>();
-  for (const op of data ?? []) {
-    if (op.entity !== APPROVAL_ENTITY || op.resolution != null) continue;
-    if (op.status === 'SYNCED') {
-      m.delete(op.entityId);
-      continue;
-    }
-    const prev = m.get(op.entityId);
-    if (!prev || op.seq > prev.seq) m.set(op.entityId, op);
+export function approverReasonText(t: TFunction, reason: ApproverReason | null | undefined, depth = 0): string {
+  if (!reason?.code) return '';
+  const p = reason.params ?? {};
+  const s = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
+  if (reason.code === 'REROUTED' && depth < 3) {
+    const prev = p.previous && typeof p.previous === 'object' ? approverReasonText(t, p.previous as ApproverReason, depth + 1) : '';
+    const cause = t(`approvals.rerouteCause.${s('cause')}`, { defaultValue: s('cause') });
+    return t('approvals.approverReason.REROUTED', { cause, previous: prev });
   }
-  return m;
+  return t(`approvals.approverReason.${reason.code}`, {
+    defaultValue: t('approvals.approverReason.OTHER'),
+    levels: s('levels'),
+    node: s('nodeName'),
+    role: s('roleKey'),
+    to: s('to') ? t(`approvals.escalateTo.${s('to')}`, { defaultValue: s('to') }) : '',
+  });
+}
+
+/** Decisions queued offline by an earlier build that were not sent (visible until dismissed). */
+export function useLegacyApprovalNotes(): { notes: LegacyDecisionNote[]; dismiss: () => Promise<void> } {
+  const { data } = useLocalQuery(() => actions.legacyApprovalNotes(), []);
+  return { notes: data ?? [], dismiss: () => actions.dismissLegacyApprovalNotes() };
 }

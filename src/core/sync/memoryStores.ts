@@ -16,6 +16,9 @@ export class MemoryOutboxStore implements OutboxStore {
     const r = this.rows.get(id);
     if (r) this.rows.set(id, { ...r, ...patch });
   }
+  async remove(id: string) {
+    this.rows.delete(id);
+  }
   async listQueued() {
     return [...this.rows.values()].filter((r) => r.status === 'QUEUED').sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
   }

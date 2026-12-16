@@ -2,7 +2,7 @@ import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
-import { parseApprovalDetail, parseInboxPage, approvalSummarySchema } from '../approvals';
+import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -39,22 +39,22 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),
     publishedForm: (key) => http.request(`/forms/${encodeURIComponent(key)}/published`),
     async approvalsInbox({ box, cursor, limit }) {
-      const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null } | null }>('/approvals/inbox', {
+      const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null; hasMore?: boolean } | null }>('/approvals/inbox', {
         query: { box, cursor, limit, status: 'PENDING' },
         envelope: true,
       });
       const page = parseInboxPage(res.data);
-      return { items: page.items, nextCursor: page.nextCursor ?? res.pagination?.nextCursor ?? null };
+      const next = res.pagination?.hasMore === false ? null : (res.pagination?.nextCursor ?? null);
+      return { items: page.items, nextCursor: next };
     },
     approvalRequest: async (id) => parseApprovalDetail(await http.request(`/approvals/requests/${encodeURIComponent(id)}`)),
     async approvalAction(id, body) {
-      const res = await http.request<Record<string, unknown>>(`/approvals/requests/${encodeURIComponent(id)}/actions`, {
+      const res = await http.request<unknown>(`/approvals/requests/${encodeURIComponent(id)}/actions`, {
         method: 'POST',
         body,
         idempotencyKey: body.operationId,
       });
-      const raw = (res && typeof res === 'object' && 'request' in res ? res.request : res) as unknown;
-      return { request: approvalSummarySchema.parse(raw), replayed: res?.replayed === true };
+      return approvalActionResultSchema.parse(res);
     },
   };
 }

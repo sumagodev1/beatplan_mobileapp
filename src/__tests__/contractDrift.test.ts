@@ -27,6 +27,8 @@ import type {
   Tokens,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
+import { masterRecord } from '../core/db/repositories';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
 import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
 import {
@@ -419,5 +421,89 @@ describe('vendored form engine (npm run gen:api)', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const gen = require('../../scripts/gen-api.js') as { formEngineManifest(pkg: string): Record<string, string> };
     expect(manifest()).toEqual(gen.formEngineManifest(ENGINE_PKG));
+  });
+});
+
+/**
+ * PHASE6_CONTRACT §11.6 (approvals) and §11.2 (masters pull): every field of the phone's approval types against the
+ * shipped openapi.json — inbox item (+ step / mine / requester), request detail (+ record / form / workflow / steps /
+ * approvers / ApproverReason / history / can), action request and result; the paths and query enums the phone calls;
+ * and the MasterValueRecord fields the masters pull reads (parentCode, color, metadata, parentValueId).
+ */
+const PERSON = { id: '', name: '' };
+const inboxItem: Required<ApprovalSummary> = {
+  id: '', title: '', entityKey: '', recordId: '', action: '', fromState: null, toState: null, status: 'PENDING', requester: PERSON, ruleKey: '',
+  step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
+};
+const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
+const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', startedAt: null, dueAt: null, escalationLevel: 0, approvers: [approver] };
+const historyEntry: Required<ApprovalHistoryItem> = { id: '', action: '', stepIndex: null, actor: PERSON, onBehalfOf: null, comment: null, details: {}, createdAt: '' };
+type DetailRecord = NonNullable<ApprovalDetail['record']>;
+type DetailForm = NonNullable<ApprovalDetail['form']>;
+const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
+const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
+const requestDetail: Required<ApprovalDetail> = {
+  ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },
+  steps: [stepView], history: [historyEntry], can: { approve: true, reject: true, return: true, delegate: true, comment: true, cancel: true },
+};
+const actionResult: Required<ApprovalActionResult> = { requestId: '', action: '', status: '', stepIndex: 0, replayed: false, version: 1 };
+const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '' };
+const actionRequestRequired: ReqList<ApprovalActionBody> = { action: true, operationId: true, version: true };
+/** Fields of the masters pull record the phone reads (src/core/db/repositories.ts masterRecord). */
+const MASTER_PULL_FIELDS = ['active', 'code', 'color', 'id', 'labels', 'listKey', 'metadata', 'parentCode', 'parentValueId', 'sort'];
+
+d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
+  type Spec = { paths: Record<string, Record<string, { parameters?: { name: string; schema?: { enum?: string[] } }[] }>> };
+  const spec = (): Spec => JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as Spec;
+  const ref = (s: Schema | undefined): Schema | undefined => (s?.$ref ? schemas()[s.$ref.split('/').pop()!] : s);
+  const nested = (name: string, path: string) => Object.keys(ref(propsOf(name, path))?.properties ?? {}).sort();
+
+  it('ApprovalInboxItem: same fields (and step / mine / requester)', () => {
+    expect(sorted(inboxItem)).toEqual(keysOf('ApprovalInboxItem'));
+    expect(requiredOf('ApprovalInboxItem')).toEqual(sorted(inboxItem));
+    expect(sorted(inboxItem.step)).toEqual(nested('ApprovalInboxItem', 'step'));
+    expect(sorted(inboxItem.mine!)).toEqual(nested('ApprovalInboxItem', 'mine'));
+    expect(sorted(PERSON)).toEqual(nested('ApprovalInboxItem', 'requester'));
+  });
+
+  it('ApprovalRequestDetail: same fields (record / form / workflow / can)', () => {
+    expect(sorted(requestDetail)).toEqual(keysOf('ApprovalRequestDetail'));
+    expect(sorted(detailRecord)).toEqual(nested('ApprovalRequestDetail', 'record'));
+    expect(sorted(detailForm)).toEqual(nested('ApprovalRequestDetail', 'form'));
+    expect(sorted(requestDetail.workflow)).toEqual(nested('ApprovalRequestDetail', 'workflow'));
+    expect(sorted(requestDetail.can)).toEqual(nested('ApprovalRequestDetail', 'can'));
+  });
+
+  it('ApprovalStepView (+ approvers, ApproverReason) and ApprovalHistoryEntry: same fields', () => {
+    expect(sorted(stepView)).toEqual(keysOf('ApprovalStepView'));
+    expect(sorted(approver)).toEqual(Object.keys(propsOf('ApprovalStepView', 'approvers')?.items?.properties ?? {}).sort());
+    expect(sorted(approver.reason)).toEqual(keysOf('ApproverReason'));
+    expect(sorted(historyEntry)).toEqual(keysOf('ApprovalHistoryEntry'));
+  });
+
+  it('action request: phone fields exist on the server, server-required ones are required on the phone; result has the same fields', () => {
+    const server = keysOf('ApprovalActionRequest');
+    expect(sorted(actionRequest).filter((k) => !server.includes(k))).toEqual([]);
+    expect(sorted(actionRequestRequired)).toEqual(requiredOf('ApprovalActionRequest'));
+    // The phone only sends APPROVE / REJECT / RETURN, all known to the server.
+    expect(propsOf('ApprovalActionRequest', 'action')?.enum).toEqual(expect.arrayContaining(['APPROVE', 'REJECT', 'RETURN']));
+    expect(sorted(actionResult)).toEqual(keysOf('ApprovalActionResult'));
+  });
+
+  it('paths and query enums the phone calls exist (box mine / delegated, status PENDING)', () => {
+    const p = spec().paths;
+    expect(p['/api/v1/approvals/requests/{id}']?.get).toBeTruthy();
+    expect(p['/api/v1/approvals/requests/{id}/actions']?.post).toBeTruthy();
+    const params = p['/api/v1/approvals/inbox']!.get!.parameters ?? [];
+    const enumOf = (n: string) => params.find((x) => x.name === n)?.schema?.enum ?? [];
+    expect(enumOf('box')).toEqual(expect.arrayContaining(['mine', 'delegated']));
+    expect(enumOf('status')).toContain('PENDING');
+    expect(params.map((x) => x.name)).toEqual(expect.arrayContaining(['cursor', 'limit']));
+  });
+
+  it('masters pull: MasterValueRecord fields are the ones the phone reads (parentCode / parentValueId / color / metadata)', () => {
+    expect(keysOf('MasterValueRecord')).toEqual(MASTER_PULL_FIELDS);
+    const rec = masterRecord({ id: 'v1', listKey: 'city', code: 'PUNE', sort: 10, active: false, labels: { en: 'Pune' }, color: '#112233', metadata: { a: 1 }, parentValueId: 'p1', parentCode: 'MH' }, 'x');
+    expect(rec).toEqual({ id: 'v1', listKey: 'city', code: 'PUNE', sort: 10, active: false, labels: { en: 'Pune' }, color: '#112233', metadata: { a: 1 }, parentId: 'p1', parentCode: 'MH' });
   });
 });

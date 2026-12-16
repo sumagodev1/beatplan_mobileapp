@@ -1,4 +1,5 @@
 import { ApiError, detailNumber, detailString } from './types';
+import { approvalErrorReason } from '../approvals';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
 
 export type ErrorText = { key: string; params?: Record<string, unknown> };
@@ -26,6 +27,12 @@ export function describeError(e: unknown): ErrorText {
   if (e.code === 'DEVICE_LIMIT_REACHED') {
     const max = detailNumber(e, 'maxDevices');
     if (max !== null) return { key: 'errors.DEVICE_LIMIT_REACHED_max', params: { count: max } };
+  }
+  // PHASE6_CONTRACT §11.6: approvals errors are CONFLICT / FORBIDDEN + details.reason (no approval-specific codes).
+  const approval = approvalErrorReason(e);
+  if (approval) {
+    if (approval === 'NOT_APPROVER' && detailString(e, 'scope') === 'OUT_OF_SCOPE') return { key: 'errors.approval.NOT_APPROVER_OUT_OF_SCOPE' };
+    return { key: `errors.approval.${approval}` };
   }
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.

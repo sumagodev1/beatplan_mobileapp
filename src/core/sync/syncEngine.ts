@@ -88,12 +88,6 @@ const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CO
 const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'DEVICE_REVOKED', 'UNAUTHENTICATED']);
 
 /**
- * Entities whose conflicts the server always wins (no "keep mine"): an approval decision on a request someone else
- * decided / that moved on cannot be re-applied (PHASE6 §8).
- */
-export const SERVER_WINS_ENTITIES: ReadonlySet<string> = new Set(['approval']);
-
-/**
  * Outbox-based sync engine.
  * Guarantees:
  *  - Every local mutation is persisted in the outbox BEFORE any network call (no data loss on kill).
@@ -416,6 +410,18 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Takes operations out of the outbox for good (e.g. a kind of op this build no longer sends: approval decisions of
+   * builds before 2026-12-16). Callers keep what the user must still see. Run inside exclusive() so no push is in
+   * flight. Returns the removed operations.
+   */
+  async dropOperations(match: (op: OutboxOperation) => boolean): Promise<OutboxOperation[]> {
+    const gone = (await this.deps.store.listAll()).filter(match);
+    for (const op of gone) await this.deps.store.remove(op.operationId);
+    if (gone.length) this.emit();
+    return gone;
+  }
+
   listOperations(): Promise<OutboxOperation[]> {
     return this.deps.store.listAll();
   }
@@ -550,7 +556,6 @@ export class SyncEngine {
   async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
     const op = await this.deps.store.get(operationId);
     if (!op || op.status !== 'CONFLICT') return null;
-    if (choice === 'KEEP_MINE' && SERVER_WINS_ENTITIES.has(op.entity)) return null;
     const server = op.serverRecord ?? null;
     const serverVersion = typeof server?.version === 'number' ? server.version : null;
     if (choice === 'KEEP_SERVER') {

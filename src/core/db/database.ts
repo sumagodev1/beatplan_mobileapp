@@ -56,6 +56,9 @@ const MIGRATIONS: string[] = [
    CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY NOT NULL, box TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL,
      detail TEXT, version INTEGER, sort_key TEXT NOT NULL, fetched_at INTEGER NOT NULL);
    CREATE INDEX IF NOT EXISTS idx_approvals_sort ON approvals(sort_key);`,
+  // 2026-12-16 (PHASE6_CONTRACT §11.6 shipped): the inbox cache held the guessed pre-contract shapes; drop it (it is
+  // re-fetched from the server online). Decisions left in the outbox are handled at start (migrateLegacyApprovals).
+  `DELETE FROM approvals;`,
 ];
 
 async function getKey(): Promise<string> {

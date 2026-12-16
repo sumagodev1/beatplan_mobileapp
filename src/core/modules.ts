@@ -25,7 +25,7 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   approval: 'approvals',
 };
 
-export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance', approval: 'approvals' };
+export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance' };
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
 export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = { customers: 'customers', visits: 'visits', attendance: 'attendance' };

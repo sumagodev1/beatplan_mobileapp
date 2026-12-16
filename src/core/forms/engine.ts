@@ -49,6 +49,15 @@ export function isMultiValue(f: FormField): boolean {
   return f.type === 'multiselect' || (f.type === 'lookup' && !!f.lookup?.multiple);
 }
 
+/**
+ * Pulled master values → renderer options. `parent` = the parent value's CODE (what a parent field stores): the pull's
+ * `parentCode`, else the code of `parentValueId` (resolved by repos.masters.list). Which values (active only, or
+ * also inactive ones for showing a stored record) is the caller's choice.
+ */
+export function masterOptions(values: readonly { code: string; labels: Record<string, string | undefined>; parentCode?: string | null }[]): MasterOption[] {
+  return values.map((m) => ({ value: m.code, labels: m.labels as MasterOption['labels'], parent: m.parentCode ?? null }));
+}
+
 /** Options of a field (static or offline master list), filtered by the parent field's value for dependent lists. */
 export function optionsOf(f: FormField, values: FormValues, ctx: EngineContext): MasterOption[] | null {
   let opts: MasterOption[] | null = null;
@@ -60,8 +69,9 @@ export function optionsOf(f: FormField, values: FormValues, ctx: EngineContext):
   const parentKey = parentFieldOf(f);
   if (opts && parentKey) {
     const parent = values[parentKey];
-    // A pulled list without parent links (server not sending parentValueId yet, PHASE6 §11.2 GAPS) is not filtered:
-    // an empty dependent list would block the form.
+    // Parent links come from the masters pull (PHASE6_CONTRACT §11.2: `parentCode`, or `parentValueId` resolved to the
+    // parent's code on the phone). A list whose values carry no parent at all (configured without links) is not
+    // filtered: an empty dependent list would block the form.
     const linked = opts.some((o) => o.parent != null);
     opts = shared.isEmpty(parent) ? [] : linked ? opts.filter((o) => o.parent === String(parent)) : opts;
   }

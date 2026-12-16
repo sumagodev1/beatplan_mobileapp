@@ -118,7 +118,6 @@ function gateSet(gate: GateKey | undefined): readonly string[] {
 
 /** Permissions (any of) the server checks for a push of this op. */
 export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): readonly string[] {
-  if (op.entity === 'approval') return APPROVAL_ACT_PERMISSIONS;
   return SYNC_PUSH_PERMISSIONS[op.entity as SyncEntity]?.[op.op as SyncOpKind] ?? [];
 }
 
