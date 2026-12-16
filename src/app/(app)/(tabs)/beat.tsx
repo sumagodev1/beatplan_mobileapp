@@ -186,10 +186,10 @@ function DayBanner() {
   const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
   if (!settings && !cal) return null;
   const info = dayInfo(todayStr(), settings, cal);
-  if (info.workingDay && !info.holiday) return null;
+  if (info.workingDay && !info.holiday && !info.weeklyOff) return null;
   const text = info.holiday
     ? t(info.holiday.optional ? 'beat.optionalHoliday' : 'beat.holiday', { name: localizedName(info.holiday, i18n.language) })
-    : t('beat.weeklyOff');
+    : t(info.weeklyOff === 'HALF' ? 'beat.halfDayOff' : 'beat.weeklyOff');
   return (
     <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md }}>
       <Card testID="beat-day-banner">

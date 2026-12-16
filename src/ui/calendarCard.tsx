@@ -28,9 +28,10 @@ export function CalendarCard() {
   const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
   if (!cal && !settings) return null;
   const lang = i18n.language;
-  const offs = (cal?.weeklyOffs ?? []).map((o) =>
-    o.weeks?.length ? t('calendar.offSomeWeeks', { day: weekdayName(o.day, lang), weeks: o.weeks.join(', ') }) : weekdayName(o.day, lang),
-  );
+  const offs = (cal?.weeklyOffs ?? []).map((o) => {
+    const day = o.weeks.length ? t('calendar.offSomeWeeks', { day: weekdayName(o.weekday, lang), weeks: o.weeks.join(', ') }) : weekdayName(o.weekday, lang);
+    return o.halfDay ? t('calendar.halfDay', { day }) : day;
+  });
   const holidays = upcomingHolidays(cal, todayStr(), 3);
   return (
     <Card testID="calendar-card">
@@ -43,7 +44,7 @@ export function CalendarCard() {
             testID={`calendar-shift-${i}`}
             icon="clock"
             title={localizedName(s, lang)}
-            value={[`${s.start}–${s.end}`, s.graceMinutes ? t('calendar.grace', { count: s.graceMinutes }) : null, s.breakMinutes ? t('calendar.break', { count: s.breakMinutes }) : null].filter(Boolean).join(' · ')}
+            value={[`${s.startTime}–${s.endTime}`, s.graceMinutes ? t('calendar.grace', { count: s.graceMinutes }) : null, s.breakMinutes ? t('calendar.break', { count: s.breakMinutes }) : null].filter(Boolean).join(' · ')}
           />
         </View>
       ))}

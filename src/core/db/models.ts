@@ -16,7 +16,9 @@ export type Customer = {
   type: string | null; customerClass: string | null; priority: string | null;
   /** Master code of `visit_frequency`; a value whose metadata says `custom` uses visitEveryDays. */
   visitFrequency: string | null; visitEveryDays: number | null;
-  taxId: string | null; email: string | null; city: string | null; pincode: string | null;
+  taxId: string | null; email: string | null;
+  /** Flat address (§11.5): `address` is line 1. `pincode` = wire `pinCode` (alias `pincode`). */
+  addressLine2: string | null; city: string | null; district: string | null; state: string | null; pincode: string | null;
   territoryNodeId: string | null; territoryName: string | null; assignedUserId: string | null;
   /** Customer status master code (ACTIVE / INACTIVE by seed); null = active (older server). */
   status: string | null;
@@ -24,6 +26,8 @@ export type Customer = {
   verificationStatus: string | null;
   /** Workflow state labels when the server sends them (display only). */
   verificationLabels: Labels | null;
+  /** Workflow category of the verification state (OPEN | IN_PROGRESS | DONE | CANCELLED) — decides the badge tone. */
+  verificationCategory: string | null;
   locationAccuracyM: number | null; locationCapturedAt: string | null;
   parentCustomerId: string | null;
   contacts: CustomerContact[];

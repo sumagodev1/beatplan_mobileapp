@@ -70,8 +70,11 @@ export type PushResult = {
   status: PushResultStatus;
   serverVersion?: number;
   serverRecord?: Record<string, unknown>;
-  /** details: PHASE4 FORBIDDEN carries { permission } or { reason: 'LOCATION_DISCLOSURE' } (optional). */
-  error?: { code: string; message: string; details?: Record<string, unknown> };
+  /**
+   * details (optional): PHASE4 FORBIDDEN carries { permission } or { reason: 'LOCATION_DISCLOSURE' }; PHASE7 §11.5
+   * customer ops: DUPLICATE_SUSPECTED { candidates }, VALIDATION_FAILED { issues[{path, code}] }, DUPLICATE { field }.
+   */
+  error?: { code: string; message: string; details?: PushErrorDetails };
 };
 
 /** `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. */
@@ -182,3 +185,12 @@ export const HELD_CODES: readonly string[] = [MODULE_NOT_ENABLED, SUBSCRIPTION_E
 export function isHeldOp(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'>): boolean {
   return op.status === 'BLOCKED_BY_POLICY' && HELD_CODES.includes(op.lastErrorCode ?? '');
 }
+
+/** SyncPushResult.error.details (every field the server may send; contractDrift.test.ts compares them). */
+export type PushErrorDetails = {
+  permission?: string;
+  reason?: string;
+  candidates?: Record<string, unknown>[];
+  issues?: Record<string, unknown>[];
+  field?: string;
+};

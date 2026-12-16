@@ -147,20 +147,20 @@ export default function ProfileConfirm() {
 }
 
 const ICON: Record<CorrectableField, 'phone' | 'person' | 'building' | 'flag' | 'shield' | 'note' | 'calendar' | 'route'> = {
-  mobile: 'phone', employeeCode: 'person', department: 'building', designation: 'flag', grade: 'shield', employmentType: 'note',
-  joiningDate: 'calendar', team: 'person', primaryTerritory: 'route', managerName: 'person',
+  mobile: 'phone', employeeCode: 'person', departmentCode: 'building', designationCode: 'flag', gradeCode: 'shield', employmentTypeCode: 'note',
+  joiningDate: 'calendar', team: 'person', territory: 'route', manager: 'person',
 };
 
 /** Profile → display values (master labels, joining date in the user's language). */
 function profileValues(p: EmployeeProfile, labelOf: (list: string, code: string | null) => string | null, day: (d: string) => string): Partial<Record<CorrectableField, string | null>> {
   return {
-    department: labelOf(PROFILE_MASTER_LIST.department, p.department),
-    designation: labelOf(PROFILE_MASTER_LIST.designation, p.designation),
-    grade: labelOf(PROFILE_MASTER_LIST.grade, p.grade),
-    employmentType: labelOf(PROFILE_MASTER_LIST.employmentType, p.employmentType),
+    departmentCode: labelOf(PROFILE_MASTER_LIST.departmentCode, p.departmentCode),
+    designationCode: labelOf(PROFILE_MASTER_LIST.designationCode, p.designationCode),
+    gradeCode: labelOf(PROFILE_MASTER_LIST.gradeCode, p.gradeCode),
+    employmentTypeCode: labelOf(PROFILE_MASTER_LIST.employmentTypeCode, p.employmentTypeCode),
     joiningDate: p.joiningDate ? day(p.joiningDate) : null,
     team: p.team?.name ?? null,
-    primaryTerritory: p.primaryTerritory?.name ?? null,
-    managerName: p.managerName,
+    territory: p.territory?.name ?? null,
+    manager: p.manager?.name ?? null,
   };
 }

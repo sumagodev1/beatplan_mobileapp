@@ -1,7 +1,8 @@
 import type { Bootstrap, Branding, DataScope, EffectivePolicy, HierarchyPosition, HierarchySummary, Labels, Navigation, ScopesByPermission } from './contracts';
 import { AUTHZ_SEED } from './authzSeed.generated';
 import { seedMobileNavigation } from '../navigationSeed';
-import type { OrgCalendar } from '../calendar';
+import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
+import type { MeEmployeeProfile } from '../employeeProfile';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -60,7 +61,7 @@ export const demoEffectivePolicy: EffectivePolicy = {
   visit: { radiusM: 200, allowUnplanned: true },
   beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
-  customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true },
+  customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true, duplicateRadiusM: 200, duplicateNameThreshold: 0.8 },
   notification: { dailyDigestEmail: false },
 };
 
@@ -247,7 +248,11 @@ export function demoCustomers() {
     visitEveryDays: null,
     taxId: i === 0 ? '27AABCS1234F1Z5' : null,
     email: null,
+    addressLine2: null,
     city: 'Nashik',
+    district: 'Nashik',
+    state: 'Maharashtra',
+    pinCode: '42200' + (i % 9),
     pincode: '42200' + (i % 9),
     territoryNodeId: territoryPath[2]!.id,
     territoryName: territoryPath[2]!.name,
@@ -255,6 +260,7 @@ export function demoCustomers() {
     status: 'ACTIVE',
     verificationStatus: i >= 4 ? 'PENDING_VERIFICATION' : 'VERIFIED',
     verificationLabels: i >= 4 ? L('Pending verification', 'सत्यापन बाकी', 'पडताळणी बाकी') : L('Verified', 'सत्यापित', 'पडताळलेले'),
+    verificationCategory: i >= 4 ? 'OPEN' : 'DONE',
     locationAccuracyM: 12 + i,
     locationCapturedAt: '2026-11-02T10:15:00.000Z',
     parentCustomerId: null,
@@ -264,29 +270,33 @@ export function demoCustomers() {
 }
 
 /**
- * Assigned beats of the demo field employee (PHASE7 §5). One beat has no preferred day, so "today" always shows one.
- * Mirrors the shape the phone reads (core/beats.ts).
+ * Assigned beats of the demo field employee: pull dataset `beats` records (PHASE7 §11.6 BeatRecord, every field).
+ * One beat has no preferred day, so "today" always shows one.
  */
 export function demoBeats() {
+  const t = territoryPath[2]!;
+  const beat = (id: string, code: string, name: string, preferredDays: string[], frequency: string, priority: string, customerIds: string[], via: 'EMPLOYEE' | 'TEAM') => ({
+    id, code, name, labels: { en: name }, territoryNodeId: t.id, territoryName: t.name, preferredDays,
+    frequency, frequencyCode: frequency, priority, priorityCode: priority, active: true,
+    customers: customerIds.map((customerId, i) => ({ customerId, sequence: i + 1 })), customerIds,
+    assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via }, effectiveFrom: '2026-01-01', effectiveTo: null, version: 1,
+  });
   return [
-    { id: 'b-1', code: 'BT-NSK-01', name: 'Nashik Road – College Road', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
-      preferredDays: ['MON', 'THU'], frequency: 'WEEKLY', priority: 'HIGH', active: true,
-      customers: [{ customerId: 'c-1', sequence: 1 }, { customerId: 'c-2', sequence: 2 }, { customerId: 'c-3', sequence: 3 }],
-      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'EMPLOYEE' }, version: 1 },
-    { id: 'b-2', code: 'BT-NSK-02', name: 'Panchavati – Satpur', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
-      preferredDays: ['TUE', 'FRI'], frequency: 'WEEKLY', priority: 'MEDIUM', active: true,
-      customers: [{ customerId: 'c-4', sequence: 1 }, { customerId: 'c-6', sequence: 2 }, { customerId: 'c-5', sequence: 3 }],
-      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'TEAM' }, version: 1 },
-    { id: 'b-3', code: 'BT-NSK-03', name: 'Key outlets round', territoryNodeId: territoryPath[2]!.id, territoryName: territoryPath[2]!.name,
-      preferredDays: [], frequency: 'FORTNIGHTLY', priority: 'HIGH', active: true,
-      customers: [{ customerId: 'c-1', sequence: 1 }, { customerId: 'c-4', sequence: 2 }],
-      assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via: 'EMPLOYEE' }, version: 1 },
+    beat('b-1', 'BT-NSK-01', 'Nashik Road – College Road', ['MON', 'THU'], 'WEEKLY', 'HIGH', ['c-1', 'c-2', 'c-3'], 'EMPLOYEE'),
+    beat('b-2', 'BT-NSK-02', 'Panchavati – Satpur', ['TUE', 'FRI'], 'WEEKLY', 'MEDIUM', ['c-4', 'c-6', 'c-5'], 'TEAM'),
+    beat('b-3', 'BT-NSK-03', 'Key outlets round', [], 'FORTNIGHTLY', 'HIGH', ['c-1', 'c-4'], 'EMPLOYEE'),
   ];
 }
 
-/** Org settings + the employee's calendar for the bootstrap (PHASE7 §1). Holidays for the year of `today` and the next. */
-export const demoOrgSettings = { weekStart: 'MON', workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], distanceUnit: 'KM', currency: 'INR', dateFormat: 'DD/MM/YYYY', timeFormat: '12h' } as const;
-export function demoCalendar(today: string): OrgCalendar {
+/**
+ * Org settings + the employee's calendar for the bootstrap (PHASE7 §11.1 wire shapes: ISO weekdays 1–7, shifts with
+ * startTime / endTime, weekly offs { weekday, weeks, halfDay }, holidays with typeCode). Holidays: today ± 1 year.
+ */
+export const demoOrgSettings: BootstrapOrgSettings = {
+  timezone: 'Asia/Kolkata', languages: ['en', 'hi', 'mr'], defaultLanguage: 'en', currency: 'INR', dateFormat: 'DD/MM/YYYY',
+  timeFormat: 'hh:mm A', distanceUnit: 'KM', weekStart: 1, workingDays: [1, 2, 3, 4, 5, 6], privacyText: {},
+};
+export function demoCalendar(today: string): BootstrapCalendar {
   const y = Number(today.slice(0, 4));
   const fixed: [string, string, ReturnType<typeof L>, boolean][] = [
     ['01-26', 'Republic Day', L('Republic Day', 'गणतंत्र दिवस', 'प्रजासत्ताक दिन'), false],
@@ -297,22 +307,29 @@ export function demoCalendar(today: string): OrgCalendar {
   ];
   return {
     id: 'cal-1',
+    code: 'MH-FIELD',
     name: 'Maharashtra field calendar',
-    shifts: [{ code: 'GEN', name: 'General', labels: L('General', 'सामान्य', 'सामान्य'), start: '09:30', end: '18:30', graceMinutes: 15, breakMinutes: 60 }],
-    weeklyOffs: [{ day: 'SUN', weeks: null }, { day: 'SAT', weeks: [2, 4] }],
-    holidays: [y, y + 1].flatMap((yy) => fixed.map(([md, name, labels, optional]) => ({ date: `${yy}-${md}`, name, labels, type: optional ? 'OPTIONAL' : 'NATIONAL', optional }))),
+    labels: L('Maharashtra field calendar', 'महाराष्ट्र फील्ड कैलेंडर', 'महाराष्ट्र फील्ड दिनदर्शिका'),
+    shifts: [{ id: 'shift-1', calendarId: 'cal-1', code: 'GEN', name: 'General', labels: L('General', 'सामान्य', 'सामान्य'), startTime: '09:30', endTime: '18:30',
+      graceMinutes: 15, breakMinutes: 60, isDefault: true, active: true, version: 1 }],
+    weeklyOffs: [{ weekday: 7, weeks: [], halfDay: false }, { weekday: 6, weeks: [2, 4], halfDay: false }],
+    holidays: [y - 1, y, y + 1]
+      .flatMap((yy) => fixed.map(([md, name, labels, optional]) => ({ id: `hol-${yy}-${md}`, date: `${yy}-${md}`, name, labels, typeCode: optional ? 'OPTIONAL' : 'NATIONAL', optional })))
+      .filter((h) => h.date >= `${y - 1}${today.slice(4)}` && h.date <= `${y + 1}${today.slice(4)}`),
   };
 }
 
-/** Employee profile per demo user (PHASE7 §2) for the first-login confirmation. */
-export function demoEmployeeProfileFor(userId: string) {
+/** Employee profile per demo user (PHASE7 §11.2 MeEmployeeProfile) for the first-login confirmation. */
+export function demoEmployeeProfileFor(userId: string): MeEmployeeProfile | null {
+  const t = territoryPath;
   if (userId === 'u-1') {
-    return { department: 'SALES', designation: 'SO', grade: 'G3', employmentType: 'PERMANENT', joiningDate: '2024-06-03',
-      team: { id: 'team-1', name: 'Nashik Team 1' }, primaryTerritory: { id: territoryPath[2]!.id, name: territoryPath[2]!.name }, managerName: 'Sneha Kulkarni' };
+    return { departmentCode: 'SALES', designationCode: 'SO', gradeCode: 'G3', employmentTypeCode: 'PERMANENT', joiningDate: '2024-06-03',
+      team: { id: 'team-1', name: 'Nashik Team 1' }, territory: { nodeId: t[2]!.id, code: t[2]!.code, name: t[2]!.name },
+      manager: { id: 'u-2', name: 'Sneha Kulkarni' }, correctionRequest: null };
   }
   if (userId === 'u-2') {
-    return { department: 'SALES', designation: 'ASM', grade: null, employmentType: 'PERMANENT', joiningDate: '2021-04-01',
-      team: null, primaryTerritory: { id: territoryPath[1]!.id, name: territoryPath[1]!.name }, managerName: 'Org Admin' };
+    return { departmentCode: 'SALES', designationCode: 'ASM', gradeCode: null, employmentTypeCode: 'PERMANENT', joiningDate: '2021-04-01',
+      team: null, territory: { nodeId: t[1]!.id, code: t[1]!.code, name: t[1]!.name }, manager: { id: 'u-3', name: 'Org Admin' }, correctionRequest: null };
   }
   return null;
 }

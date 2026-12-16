@@ -249,7 +249,7 @@ describe('Beat tab: my beats', () => {
     expect(screen.getByTestId('beat-card-b-2')).toBeTruthy();
   });
   it('a holiday of the calendar shows a banner on the visits view', async () => {
-    const cal = { ...demoCalendar(TODAY), holidays: [{ date: TODAY, name: 'Test Day', labels: { en: 'Test Day', hi: 'टेस्ट दिवस', mr: 'चाचणी दिवस' }, type: 'NATIONAL', optional: false }] };
+    const cal = { ...demoCalendar(TODAY), holidays: [{ id: 'h-test', date: TODAY, name: 'Test Day', labels: { en: 'Test Day', hi: 'टेस्ट दिवस', mr: 'चाचणी दिवस' }, typeCode: 'NATIONAL', optional: false }] };
     useApp.setState({ bootstrap: boot({ calendar: cal }) });
     render(<BeatScreen />);
     expect(await screen.findByText('Today is a holiday: Test Day')).toBeTruthy();
@@ -281,10 +281,10 @@ describe('profile confirmation (first login)', () => {
     await act(async () => fireEvent.press(screen.getByTestId('confirm-profile')));
     expect(screen.getByText('Choose at least one item that is wrong.')).toBeTruthy();
     expect(confirm).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByTestId('correction-field-grade'));
+    fireEvent.press(screen.getByTestId('correction-field-gradeCode'));
     fireEvent.changeText(screen.getByTestId('correction-note'), 'My grade is G4 since April');
     await act(async () => fireEvent.press(screen.getByTestId('confirm-profile')));
-    expect(confirm).toHaveBeenCalledWith({ name: 'Rahul Patil', correction: { fields: ['grade'], note: 'My grade is G4 since April' } });
+    expect(confirm).toHaveBeenCalledWith({ name: 'Rahul Patil', correction: { fields: ['gradeCode'], note: 'My grade is G4 since April' } });
   });
 
   it('plain confirmation (Hindi) without a profile from the server', async () => {

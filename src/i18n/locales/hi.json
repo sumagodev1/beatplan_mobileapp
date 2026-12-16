@@ -172,7 +172,8 @@
     "customerNotOnPhone": "अभी इस फ़ोन पर नहीं — देखने के लिए सिंक करें",
     "holiday": "आज छुट्टी है: {{name}}",
     "optionalHoliday": "आज वैकल्पिक छुट्टी: {{name}}",
-    "weeklyOff": "आज आपकी साप्ताहिक छुट्टी है।"
+    "weeklyOff": "आज आपकी साप्ताहिक छुट्टी है।",
+    "halfDayOff": "आज आधे दिन की साप्ताहिक छुट्टी है।"
   },
   "visit": {
     "title": "{{visit}}",
@@ -473,7 +474,8 @@
       "SELF_APPROVAL_FORBIDDEN": "आप अपने ही अनुरोध पर निर्णय नहीं ले सकते।",
       "NOT_REQUESTER": "यह केवल वही व्यक्ति कर सकता है जिसने यह अनुरोध किया है।"
     },
-    "DUPLICATE_SUSPECTED": "यह किसी मौजूदा रिकॉर्ड का डुप्लिकेट हो सकता है।"
+    "DUPLICATE_SUSPECTED": "यह किसी मौजूदा रिकॉर्ड का डुप्लिकेट हो सकता है।",
+    "IMPACT_CONFIRMATION_REQUIRED": "यह बदलाव योजनाबद्ध काम पर असर डालता है और इसकी पुष्टि वेब पर करनी होगी।"
   },
   "validation": {
     "required": "यह फ़ील्ड ज़रूरी है।",
@@ -587,14 +589,14 @@
     "field": {
       "mobile": "मोबाइल नंबर",
       "employeeCode": "कर्मचारी कोड",
-      "department": "विभाग",
-      "designation": "पद",
-      "grade": "ग्रेड",
-      "employmentType": "रोज़गार का प्रकार",
+      "departmentCode": "विभाग",
+      "designationCode": "पद",
+      "gradeCode": "ग्रेड",
+      "employmentTypeCode": "रोज़गार का प्रकार",
       "joiningDate": "जॉइनिंग की तारीख",
       "team": "टीम",
-      "primaryTerritory": "मुख्य {{territory}}",
-      "managerName": "मैनेजर"
+      "territory": "मुख्य {{territory}}",
+      "manager": "मैनेजर"
     }
   },
   "biometric": {
@@ -906,6 +908,7 @@
     "break": "ब्रेक {{count}} मिनट",
     "weeklyOffs": "साप्ताहिक छुट्टी",
     "offSomeWeeks": "{{day}} (महीने के {{weeks}} सप्ताह)",
+    "halfDay": "{{day}} (आधा दिन)",
     "nextHolidays": "आने वाली छुट्टियाँ",
     "noHolidays": "कोई आने वाली छुट्टी नहीं।",
     "optional": "वैकल्पिक"

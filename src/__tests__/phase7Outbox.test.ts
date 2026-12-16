@@ -159,16 +159,20 @@ describe('Phase 7 datasets and mock contract', () => {
   it('bootstrap carries org settings + calendar; /auth/me the employee profile; custom fields of customers', async () => {
     const api = await server();
     const b = await api.bootstrap();
-    expect(b.orgSettings).toMatchObject({ weekStart: 'MON' });
+    expect(b.orgSettings).toMatchObject({ weekStart: 1, workingDays: [1, 2, 3, 4, 5, 6] });
     expect(b.calendar?.holidays.length).toBeGreaterThan(0);
-    expect((await api.me()).employeeProfile).toMatchObject({ department: 'SALES' });
+    expect((await api.me()).employeeProfile).toMatchObject({ departmentCode: 'SALES', territory: { code: 'NSK' }, manager: { name: 'Sneha Kulkarni' }, correctionRequest: null });
     expect((await api.customFields('customer')).version).toBe(1);
     expect((await api.customFields('user')).version).toBe(0);
   });
 
-  it('profile confirmation accepts a correction request (validated)', async () => {
+  it('profile confirmation accepts a correction request (validated like the server) and /auth/me shows it OPEN', async () => {
     const api = await server();
-    await expect(api.confirmProfile({ name: 'Rahul Patil', correction: { fields: ['grade'], note: 'G4' } })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
-    await expect(api.confirmProfile({ name: 'Rahul Patil', correction: { fields: ['grade'], note: 'Grade should be G4' } })).resolves.toMatchObject({ profileConfirmedAt: expect.any(String) });
+    await expect(api.confirmProfile({ name: 'Rahul Patil', correction: { fields: [], note: 'G4' } })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    const res = await api.confirmProfile({ name: 'Rahul Patil', correction: { fields: ['gradeCode'] } });
+    expect(res).toMatchObject({ profileConfirmedAt: expect.any(String), correctionRequest: { fields: ['gradeCode'], note: null, status: 'OPEN', resolvedAt: null } });
+    // A replay (same request again) keeps the open request.
+    await expect(api.confirmProfile({ name: 'Rahul Patil', correction: { fields: ['team'], note: 'x' } })).resolves.toMatchObject({ correctionRequest: { fields: ['gradeCode'] } });
+    expect((await api.me()).employeeProfile?.correctionRequest).toMatchObject({ status: 'OPEN', fields: ['gradeCode'] });
   });
 });

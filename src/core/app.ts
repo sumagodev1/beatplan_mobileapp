@@ -54,7 +54,7 @@ import {
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, emptyCustomer, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
-import type { ProfileConfirmInput } from './employeeProfile';
+import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 
 export const uuid = () => Crypto.randomUUID();
@@ -851,8 +851,8 @@ export const actions = {
     const idempotencyKey = uuid();
     if (get().online) {
       try {
-        await api.confirmProfile(body, idempotencyKey);
-        await applyProfileConfirmed(body);
+        const result = await api.confirmProfile(body, idempotencyKey);
+        await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
         if (!(e instanceof ApiError) || !e.retryable) throw e;
@@ -874,9 +874,9 @@ export const actions = {
       return actions.flushProfileConfirm();
     }
     try {
-      await api.confirmProfile(body, idempotencyKey);
+      const result = await api.confirmProfile(body, idempotencyKey);
       await kv.removeItem(KEYS.pendingProfileConfirm);
-      await applyProfileConfirmed(body);
+      await applyProfileConfirmed(body, result);
     } catch (e) {
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
@@ -1588,13 +1588,17 @@ async function markSubscriptionInactive(epoch: number) {
   await kv.removeItem(KEYS.tenantConfigVersion);
 }
 
-async function applyProfileConfirmed(input: ProfileConfirmInput) {
-  // A correction request is for the admin; only name / e-mail change the stored profile.
+async function applyProfileConfirmed(input: ProfileConfirmInput, result: ProfileConfirmResult) {
+  // Name / e-mail change the stored profile; a correction request is for the admin (§11.2: the server answers with the
+  // OPEN request, kept on the cached /auth/me profile until the next /auth/me refresh).
   const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
   await kv.setItem(KEYS.needsProfileConfirm, '0');
   const me = get().me;
   const boot = get().bootstrap;
-  const nextMe = me ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString() } } : null;
+  const profile = me?.employeeProfile ? { ...me.employeeProfile, correctionRequest: result.correctionRequest ?? me.employeeProfile.correctionRequest } : me?.employeeProfile;
+  const nextMe = me
+    ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? result.profileConfirmedAt }, ...(profile !== undefined ? { employeeProfile: profile } : {}) }
+    : null;
   const nextBoot = boot && body.name ? { ...boot, user: { ...boot.user, name: body.name } } : boot;
   if (nextMe) await sessionVault.setJSON(KEYS.me, nextMe);
   if (nextBoot) await sessionVault.setJSON(KEYS.bootstrap, nextBoot);

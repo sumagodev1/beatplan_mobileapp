@@ -12,6 +12,8 @@ export const ERROR_CODES = [
   'UNSUPPORTED_OPERATOR',
   // Phase 7 (PHASE7_CONTRACT §4): 409 with details { candidates } — create / update of a suspected duplicate customer.
   'DUPLICATE_SUSPECTED',
+  // Phase 7 §11.6: 409 with details { impact } — a beat change with future work needs confirmImpact (web only today).
+  'IMPACT_CONFIRMATION_REQUIRED',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;

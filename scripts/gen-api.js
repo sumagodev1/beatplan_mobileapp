@@ -13,6 +13,9 @@
  *     (src/generated/form-engine.manifest.json) records the sha256 of every copied file; the drift test fails when the
  *     backend package changed and this was not re-run. The jest conformance suite runs every fixture.
  * A missing backend checkout is not an error: the committed files are kept.
+ * BEATPLAN_BACK_DIR overrides the backend checkout (default ../beatplan_back), e.g. a directory holding docs/ and
+ * packages/form-engine extracted from a backend commit (`git show <sha>:docs/openapi.json`). The drift test reads the
+ * same variable.
  */
 const { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } = require('fs');
 const { execSync } = require('child_process');
@@ -20,11 +23,12 @@ const { createHash } = require('crypto');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const back = path.resolve(root, '../beatplan_back/docs');
+const backRoot = process.env.BEATPLAN_BACK_DIR ? path.resolve(process.env.BEATPLAN_BACK_DIR) : path.resolve(root, '../beatplan_back');
+const back = path.join(backRoot, 'docs');
 const spec = path.join(back, 'openapi.json');
 const seed = path.join(back, 'authz-seed.json');
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const enginePkg = path.resolve(root, '../beatplan_back/packages/form-engine');
+const enginePkg = path.join(backRoot, 'packages/form-engine');
 const engineOut = path.join(root, 'src/generated/form-engine');
 const engineManifest = path.join(root, 'src/generated/form-engine.manifest.json');
 

@@ -76,22 +76,29 @@ describe('customer wire mapping', () => {
     expect(c).toMatchObject({ id: 'c1', name: 'Shop', version: 2, contacts: [], customData: {}, verificationStatus: null, status: null, customerClass: null });
     expect(isActiveCustomer(c)).toBe(true);
   });
-  it('reads Phase 7 fields (alternate shapes: class, territory object, addressParts)', () => {
-    const c = customerFromServer({ id: 'c', name: 'S', class: 'A', territory: { id: 'n1', name: 'Nashik' }, addressParts: { city: 'Nashik', pincode: '422001' },
-      contacts: [{ name: 'Ganesh', phone: '98', isPrimary: true }, { phone: 'no name' }], status: 'INACTIVE', locationAccuracy: 8 });
-    expect(c).toMatchObject({ customerClass: 'A', territoryNodeId: 'n1', territoryName: 'Nashik', city: 'Nashik', pincode: '422001', locationAccuracyM: 8 });
+  it('reads the §11.5 CustomerRecord (pinCode, alias pincode, flat address, verification category)', () => {
+    const c = customerFromServer({ id: 'c', name: 'S', customerClass: 'A', territoryNodeId: 'n1', territoryName: 'Nashik', addressLine2: 'Near bus stand', city: 'Nashik',
+      district: 'Nashik', state: 'Maharashtra', pinCode: '422001', pincode: '422001', verificationStatus: 'PENDING_VERIFICATION', verificationCategory: 'OPEN',
+      contacts: [{ name: 'Ganesh', phone: '98', isPrimary: true }, { phone: 'no name' }], status: 'INACTIVE', locationAccuracyM: 8 });
+    expect(c).toMatchObject({ customerClass: 'A', territoryNodeId: 'n1', territoryName: 'Nashik', addressLine2: 'Near bus stand', city: 'Nashik', district: 'Nashik',
+      state: 'Maharashtra', pincode: '422001', locationAccuracyM: 8, verificationCategory: 'OPEN' });
+    expect(verificationTone(c)).toBe('pending');
+    // Only the alias (a row stored by an older build): still read.
+    expect(customerFromServer({ id: 'c', name: 'S', pincode: '422002' }).pincode).toBe('422002');
     expect(c.contacts).toEqual([{ id: null, name: 'Ganesh', phone: '98', email: null, designation: null, isPrimary: true }]);
     expect(isActiveCustomer(c)).toBe(false);
   });
   it('create payload carries editable fields only (+ the duplicate override); update sends changes only', () => {
     const base = { ...emptyCustomer('x'), name: 'A', category: 'A', code: 'SERVER', verificationStatus: 'VERIFIED', customData: { a: 1, b: 2 } };
     const p = createPayload(base, { reason: 'NEW_OWNER' });
-    expect(p).toMatchObject({ name: 'A', category: 'A', duplicateOverride: { reason: 'NEW_OWNER' } });
+    expect(p).toMatchObject({ name: 'A', category: 'A', pinCode: null, duplicateOverride: { reason: 'NEW_OWNER' } });
+    expect(p).not.toHaveProperty('pincode');
     expect(p).not.toHaveProperty('code');
     expect(p).not.toHaveProperty('verificationStatus');
     const u = updatePayload(base, { ...base, phone: '9876543210', customData: { a: 1, b: null, c: 3 } });
     expect(u).toEqual({ phone: '9876543210', customData: { b: null, c: 3 } });
     expect(updatePayload(base, base)).toEqual({});
+    expect(updatePayload(base, { ...base, pincode: '422001' })).toEqual({ pinCode: '422001' });
   });
   it('verification tone: category from the server wins, else the seeded codes', () => {
     expect(verificationTone({ verificationStatus: null })).toBeNull();
@@ -114,7 +121,13 @@ describe('org calendar', () => {
     expect(parseCalendar(null)).toBeNull();
     expect(parseCalendar({ id: 1 })).toBeNull();
     expect(parseOrgSettings('x')).toBeNull();
+    expect(settings).toMatchObject({ weekStart: 'MON', workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], timezone: 'Asia/Kolkata' });
+    // ISO weekday numbers on the wire (1 = Monday … 7 = Sunday); codes from an older cached copy still read.
+    expect(parseOrgSettings({ weekStart: 7, workingDays: [1, 3, 9] })).toMatchObject({ weekStart: 'SUN', workingDays: ['MON', 'WED'] });
     expect(parseOrgSettings({ weekStart: 'sunday', workingDays: 'bad' })).toMatchObject({ weekStart: 'SUN', distanceUnit: 'KM' });
+    expect(cal.shifts[0]).toMatchObject({ startTime: '09:30', endTime: '18:30', isDefault: true });
+    expect(cal.weeklyOffs).toEqual([{ weekday: 'SUN', weeks: [], halfDay: false }, { weekday: 'SAT', weeks: [2, 4], halfDay: false }]);
+    expect(cal.holidays[0]).toMatchObject({ id: expect.any(String), typeCode: expect.any(String) });
   });
   it('weekday, week of month, org week', () => {
     expect(weekdayOf('2026-12-16')).toBe('WED');
@@ -126,10 +139,14 @@ describe('org calendar', () => {
   it('holidays, optional holidays, weekly offs (every week and 2nd / 4th Saturday)', () => {
     expect(dayInfo('2027-01-26', settings, cal)).toMatchObject({ workingDay: false, holiday: expect.objectContaining({ name: 'Republic Day' }) });
     expect(dayInfo('2026-12-25', settings, cal)).toMatchObject({ workingDay: true, holiday: expect.objectContaining({ optional: true }) });
-    expect(dayInfo('2026-12-20', settings, cal)).toMatchObject({ weeklyOff: true, workingDay: false }); // Sunday
+    expect(dayInfo('2026-12-20', settings, cal)).toMatchObject({ weeklyOff: 'FULL', workingDay: false }); // Sunday
     expect(dayInfo('2026-12-12', settings, cal).workingDay).toBe(false); // 2nd Saturday
     expect(dayInfo('2026-12-19', settings, cal).workingDay).toBe(true); // 3rd Saturday
     expect(dayInfo('2026-12-16', null, null).workingDay).toBe(true);
+    // Server rule: a half-day weekly off is still a working day; without a calendar the org working days decide.
+    const half = { ...cal, weeklyOffs: [{ weekday: 'WED' as const, weeks: [], halfDay: true }] };
+    expect(dayInfo('2026-12-16', settings, half)).toMatchObject({ weeklyOff: 'HALF', workingDay: true });
+    expect(dayInfo('2026-12-20', settings, null)).toMatchObject({ weeklyOff: 'FULL', workingDay: false });
     expect(upcomingHolidays(cal, '2026-12-16', 2).map((h) => h.date)).toEqual(['2026-12-25', '2027-01-26']);
   });
 });
@@ -141,6 +158,11 @@ describe('assigned beats', () => {
     expect(beats[1]!.customers.map((c) => c.customerId)).toEqual(['c-4', 'c-6', 'c-5']);
     expect(parseBeat({ id: 'x' })).toBeNull();
     expect(parseBeat({ id: 'x', name: 'N', preferredDays: ['monday', 'XYZ'] })!.preferredDays).toEqual(['MON']);
+    // §11.6: customerIds (sequence order, deleted customers dropped) wins; codes over aliases; top-level dates as fallback.
+    const b = parseBeat({ id: 'x', name: 'N', frequency: 'W', frequencyCode: 'WEEKLY', priorityCode: 'HIGH', customers: [{ customerId: 'a', sequence: 1 }, { customerId: 'gone', sequence: 2 }, { customerId: 'b', sequence: 3 }],
+      customerIds: ['a', 'b'], effectiveFrom: '2026-01-01', effectiveTo: '2026-12-31' })!;
+    expect(b).toMatchObject({ frequency: 'WEEKLY', priority: 'HIGH', customers: [{ customerId: 'a', sequence: 1 }, { customerId: 'b', sequence: 3 }],
+      assignment: { effectiveFrom: '2026-01-01', effectiveTo: '2026-12-31', via: null } });
   });
   it('day: preferred days (none = any day); week: each beat with its days', () => {
     expect(beatsForDay(beats, '2026-12-14').map((b) => b.id)).toEqual(['b-1', 'b-3']); // Monday
@@ -159,7 +181,10 @@ describe('assigned beats', () => {
 
 describe('employee profile', () => {
   it('parses; missing / malformed → null', () => {
-    expect(parseEmployeeProfile({ department: 'SALES', team: { id: 't', name: 'T' } })).toMatchObject({ department: 'SALES', team: { id: 't', name: 'T' }, grade: null });
+    expect(parseEmployeeProfile({ departmentCode: 'SALES', team: { id: 't', name: 'T' }, territory: { nodeId: 'n', code: 'NSK', name: 'Nashik' }, manager: { id: 'm', name: 'M' } }))
+      .toMatchObject({ departmentCode: 'SALES', team: { id: 't', name: 'T' }, territory: { nodeId: 'n', name: 'Nashik' }, manager: { name: 'M' }, gradeCode: null, correctionRequest: null });
+    const open = { fields: ['gradeCode'], note: null, requestedAt: '2026-12-16T10:00:00Z', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null };
+    expect(parseEmployeeProfile({ correctionRequest: open })?.correctionRequest).toEqual(open);
     expect(parseEmployeeProfile(undefined)).toBeNull();
     expect(parseEmployeeProfile({ team: 5 })).toBeNull();
   });

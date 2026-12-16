@@ -172,7 +172,8 @@
     "customerNotOnPhone": "Not on this phone yet — sync to see it",
     "holiday": "Today is a holiday: {{name}}",
     "optionalHoliday": "Optional holiday today: {{name}}",
-    "weeklyOff": "Today is your weekly off."
+    "weeklyOff": "Today is your weekly off.",
+    "halfDayOff": "Today is a half-day weekly off."
   },
   "visit": {
     "title": "{{visit}}",
@@ -473,7 +474,8 @@
       "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request.",
       "NOT_REQUESTER": "Only the person who raised this request can do that."
     },
-    "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record."
+    "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
+    "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web."
   },
   "validation": {
     "required": "This field is required.",
@@ -587,14 +589,14 @@
     "field": {
       "mobile": "Mobile number",
       "employeeCode": "Employee code",
-      "department": "Department",
-      "designation": "Designation",
-      "grade": "Grade",
-      "employmentType": "Employment type",
+      "departmentCode": "Department",
+      "designationCode": "Designation",
+      "gradeCode": "Grade",
+      "employmentTypeCode": "Employment type",
       "joiningDate": "Joining date",
       "team": "Team",
-      "primaryTerritory": "Main {{territory}}",
-      "managerName": "Manager"
+      "territory": "Main {{territory}}",
+      "manager": "Manager"
     }
   },
   "biometric": {
@@ -906,6 +908,7 @@
     "break": "Break {{count}} min",
     "weeklyOffs": "Weekly off",
     "offSomeWeeks": "{{day}} (weeks {{weeks}} of the month)",
+    "halfDay": "{{day}} (half day)",
     "nextHolidays": "Next holidays",
     "noHolidays": "No holidays coming up.",
     "optional": "optional"

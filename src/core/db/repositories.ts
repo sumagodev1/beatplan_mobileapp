@@ -40,8 +40,9 @@ export function customerFromRow(r: R): WithSync<Customer> {
 /** Everything not in a column goes to `data` (JSON). */
 function customerData(c: Customer): string {
   return JSON.stringify({
-    priority: c.priority, visitFrequency: c.visitFrequency, visitEveryDays: c.visitEveryDays, city: c.city, pincode: c.pincode,
-    territoryName: c.territoryName, assignedUserId: c.assignedUserId, verificationLabels: c.verificationLabels,
+    priority: c.priority, visitFrequency: c.visitFrequency, visitEveryDays: c.visitEveryDays, addressLine2: c.addressLine2, city: c.city,
+    district: c.district, state: c.state, pinCode: c.pincode,
+    territoryName: c.territoryName, assignedUserId: c.assignedUserId, verificationLabels: c.verificationLabels, verificationCategory: c.verificationCategory,
     locationAccuracyM: c.locationAccuracyM, locationCapturedAt: c.locationCapturedAt, parentCustomerId: c.parentCustomerId,
     contacts: c.contacts, customData: c.customData,
   });

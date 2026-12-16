@@ -1,7 +1,7 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
-import { DEFAULT_DUPLICATE_RULES, findDuplicates, type DuplicateRow } from '../customers/duplicates';
+import { duplicateRules, findDuplicates, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
@@ -105,7 +105,7 @@ export function createMockApi(deps: {
     const payload = op.payload as Record<string, unknown>;
 
     if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
-      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Rejected by server validation' } };
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'notes: INVALID', details: { issues: [{ path: 'notes', code: 'INVALID' }] } } };
     }
     if (op.entity === 'customer' && (op.op === 'CREATE' || op.op === 'UPDATE') && !payload.duplicateOverride) {
       const base = op.op === 'UPDATE' && existing ? existing : {};
@@ -116,7 +116,11 @@ export function createMockApi(deps: {
           id: r.id, name: String(r.name ?? ''), phone: (r.phone as string) ?? null, taxId: (r.taxId as string) ?? null, code: (r.code as string) ?? null,
           lat: (r.lat as number) ?? null, lng: (r.lng as number) ?? null, status: (r.status as string) ?? null,
         }));
-        const candidates = findDuplicates({ id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, lat: probe.lat as number, lng: probe.lng as number }, rows, DEFAULT_DUPLICATE_RULES);
+        const candidates = findDuplicates(
+          { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number },
+          rows,
+          duplicateRules(demoBootstrap.policy.customer),
+        );
         if (candidates.length) {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates } as Record<string, unknown> } };
         }
@@ -124,8 +128,9 @@ export function createMockApi(deps: {
     }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
-      const { duplicateOverride: _override, ...data } = payload;
+      const { duplicateOverride: _override, ...raw } = payload;
       void _override;
+      const data = op.entity === 'customer' ? customerWrite(raw, op.operationId) : raw;
       // Server-owned customer fields (PHASE7 §4): code, status, verification (policy), assignment, territory.
       const serverFields =
         op.entity === 'customer'
@@ -136,6 +141,8 @@ export function createMockApi(deps: {
               verificationLabels: demoBootstrap.policy.customer?.onboardingNeedsVerification
                 ? { en: 'Pending verification', hi: 'सत्यापन बाकी', mr: 'पडताळणी बाकी' }
                 : { en: 'Verified', hi: 'सत्यापित', mr: 'पडताळलेले' },
+              verificationCategory: demoBootstrap.policy.customer?.onboardingNeedsVerification ? 'OPEN' : 'DONE',
+              source: 'MOBILE',
               assignedUserId: 'u-1',
               territoryNodeId: demoHierarchyFor('u-1').territory?.nodeId ?? null,
               territoryName: demoHierarchyFor('u-1').territory?.nodeName ?? null,
@@ -177,8 +184,9 @@ export function createMockApi(deps: {
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
     } else {
-      const { duplicateOverride: _o, customData, ...rest } = payload;
+      const { duplicateOverride: _o, customData, ...raw } = payload;
       void _o;
+      const rest = op.entity === 'customer' ? customerWrite(raw, op.operationId) : raw;
       // customData merges per key (PHASE6 §2); null clears a key.
       const merged = customData && typeof customData === 'object'
         ? { customData: Object.fromEntries(Object.entries({ ...((current.customData as object) ?? {}), ...(customData as object) }).filter(([, v]) => v !== null)) }
@@ -369,4 +377,26 @@ export function createMockApi(deps: {
       return { changes, nextCursor: String(last), hasMore: rows.length > page.length, resetRequired: false };
     },
   };
+}
+
+/**
+ * Customer push payload → stored fields, like the server (PHASE7 §11.5): `pinCode` is the field (`pincode` its alias,
+ * both sent back), new contacts get an id.
+ */
+function customerWrite(p: Record<string, unknown>, operationId: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...p };
+  if ('pinCode' in p || 'pincode' in p) {
+    const pin = (p.pinCode ?? p.pincode ?? null) as string | null;
+    out.pinCode = pin;
+    out.pincode = pin;
+  }
+  if (Array.isArray(p.contacts)) {
+    out.contacts = (p.contacts as Record<string, unknown>[]).map((c, i) => ({
+      id: c.id ?? `ct-${operationId}-${i}`, name: c.name, designation: c.designation ?? null, phone: c.phone ?? null, email: c.email ?? null,
+      isPrimary: c.isPrimary === true,
+    }));
+    const list = out.contacts as { isPrimary: boolean }[];
+    if (list.length && !list.some((c) => c.isPrimary)) list[0]!.isPrimary = true;
+  }
+  return out;
 }

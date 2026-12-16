@@ -85,7 +85,7 @@ function CustomerDetail() {
   const recent = visits.filter((v) => !upcoming.includes(v)).slice(0, RECENT);
   const freq = masters.labelOf('visit_frequency', c.visitFrequency);
   const freqText = c.visitEveryDays ? t('customers.everyNDays', { count: c.visitEveryDays }) : freq;
-  const address = [c.address, c.city, c.pincode].filter(Boolean).join(', ');
+  const address = [c.address, c.addressLine2, c.city, c.district, c.state, c.pincode].filter(Boolean).join(', ');
   const hasCustom = custom.status === 'ready' && Object.values(c.customData).some((v) => v !== null && v !== undefined && v !== '');
   const visitRow = (v: (typeof visits)[number]) => {
     const st = wf ? stateOf(wf, v.status) : undefined;

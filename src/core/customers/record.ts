@@ -1,14 +1,32 @@
 /**
- * Customer wire mapping (PHASE7_CONTRACT §4) — the ONE place that knows the server's field names, so §11 changes land
- * here only. Pure: no React Native imports (unit-tested).
+ * Customer wire mapping (PHASE7_CONTRACT §11.0 / §11.5) — the ONE place that knows the server's field names, so
+ * contract changes land here only. Pure: no React Native imports (unit-tested).
  *
- * Every Phase 7 field is optional on the wire: rows pulled from an older server, or stored before the upgrade, read as
+ * Every Phase 7 field is optional when read: rows pulled from an older server, or stored before the upgrade, read as
  * "unknown" (null / empty) and never break a screen.
  */
 import type { Labels } from '../api/contracts';
 import type { Customer, CustomerContact } from '../db/models';
 
 type R = Record<string, unknown>;
+
+// ── Wire shapes (src/__tests__/contractDrift.test.ts compares every field with docs/openapi.json) ──
+/** CustomerContact as the server sends it. */
+export type CustomerContactWire = { id: string; name: string; designation: string | null; phone: string | null; email: string | null; isPrimary: boolean };
+/** Pull dataset `customers` record (CustomerRecord = CustomerRow fields + contacts, customData, verification labels / category). */
+export type CustomerRecordWire = {
+  id: string; code: string | null; name: string; phone: string | null; category: string | null; address: string | null;
+  lat: number | null; lng: number | null; customData: Record<string, unknown>; version: number;
+  type: string | null; customerClass: string | null; priority: string | null; visitFrequency: string | null; visitEveryDays: number | null;
+  parentCustomerId: string | null; territoryNodeId: string | null; territoryName: string | null; assignedUserId: string | null;
+  status: string; verificationStatus: string | null; verificationLabels: Record<string, string> | null; verificationCategory: string | null;
+  taxId: string | null; email: string | null; addressLine2: string | null; city: string | null; district: string | null; state: string | null;
+  pinCode: string | null; /** alias of pinCode */ pincode: string | null;
+  locationAccuracyM: number | null; locationCapturedAt: string | null; contacts: CustomerContactWire[];
+};
+/** "Create / save anyway" after DUPLICATE_SUSPECTED (DuplicateOverride): reason = master `duplicate_override_reason`. */
+export type DuplicateOverride = { reason: string; remark?: string | null; candidateIds?: string[] };
+
 const str = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : String(v));
 const num = (v: unknown): number | null => {
   if (v === undefined || v === null || v === '') return null;
@@ -32,10 +50,8 @@ function labelsOf(v: unknown): Labels | null {
   return Object.keys(out).length ? out : null;
 }
 
-/** Server / pulled record (camelCase) → local Customer. Unknown or missing Phase 7 fields → null / []. */
+/** Server / pulled record (CustomerRecordWire) or a stored row → local Customer. Missing fields → null / []. */
 export function customerFromServer(r: R): Customer {
-  const addr = obj(r.addressParts);
-  const territory = obj(r.territory);
   return {
     id: String(r.id),
     code: str(r.code),
@@ -47,21 +63,25 @@ export function customerFromServer(r: R): Customer {
     lng: num(r.lng),
     version: num(r.version),
     type: str(r.type),
-    customerClass: str(r.customerClass ?? r.class),
+    customerClass: str(r.customerClass),
     priority: str(r.priority),
     visitFrequency: str(r.visitFrequency),
     visitEveryDays: num(r.visitEveryDays),
     taxId: str(r.taxId),
     email: str(r.email),
-    city: str(r.city ?? addr?.city),
-    pincode: str(r.pincode ?? addr?.pincode),
-    territoryNodeId: str(r.territoryNodeId ?? territory?.id),
-    territoryName: str(r.territoryName ?? territory?.name),
+    addressLine2: str(r.addressLine2),
+    city: str(r.city),
+    district: str(r.district),
+    state: str(r.state),
+    pincode: str(r.pinCode ?? r.pincode),
+    territoryNodeId: str(r.territoryNodeId),
+    territoryName: str(r.territoryName),
     assignedUserId: str(r.assignedUserId),
     status: str(r.status),
     verificationStatus: str(r.verificationStatus),
     verificationLabels: labelsOf(r.verificationLabels),
-    locationAccuracyM: num(r.locationAccuracyM ?? r.locationAccuracy),
+    verificationCategory: str(r.verificationCategory),
+    locationAccuracyM: num(r.locationAccuracyM),
     locationCapturedAt: str(r.locationCapturedAt),
     parentCustomerId: str(r.parentCustomerId),
     contacts: Array.isArray(r.contacts) ? r.contacts.map(contactFromServer).filter((c): c is CustomerContact => !!c) : [],
@@ -74,7 +94,10 @@ export function emptyCustomer(id: string): Customer {
   return customerFromServer({ id, name: '' });
 }
 
-/** Fields the phone may write (create / update payload). Server-owned fields (code, status, verification, version, assignment) are never sent. */
+/**
+ * Fields the phone may write (create / update payload, local names). Server-owned on mobile pushes (§11.5): code,
+ * status, verification, version, assignee and territory (the caller / the caller's primary node).
+ */
 export const EDITABLE_FIELDS = [
   'name', 'phone', 'email', 'taxId', 'category', 'type', 'customerClass', 'priority', 'visitFrequency', 'visitEveryDays',
   'address', 'city', 'pincode', 'lat', 'lng', 'locationAccuracyM', 'locationCapturedAt', 'contacts', 'customData',
@@ -82,10 +105,14 @@ export const EDITABLE_FIELDS = [
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
 export type CustomerInput = Pick<Customer, EditableField>;
 
+/** Local field → push payload (CustomerCreatePayload) name; the same name when absent. */
+const WIRE_NAME: Partial<Record<EditableField, string>> = { pincode: 'pinCode' };
+const wire = (k: EditableField) => WIRE_NAME[k] ?? k;
+
 /** Push payload of a CREATE: every editable field (+ an optional duplicate override chosen by the user). */
 export function createPayload(c: CustomerInput, duplicateOverride?: DuplicateOverride | null): R {
   const p: R = {};
-  for (const k of EDITABLE_FIELDS) p[k] = k === 'contacts' ? c.contacts.map(contactPayload) : c[k];
+  for (const k of EDITABLE_FIELDS) p[wire(k)] = k === 'contacts' ? c.contacts.map(contactPayload) : c[k];
   if (duplicateOverride) p.duplicateOverride = duplicateOverride;
   return p;
 }
@@ -103,7 +130,7 @@ export function updatePayload(before: CustomerInput, after: CustomerInput): R {
       if (Object.keys(changed).length) p.customData = changed;
       continue;
     }
-    if (JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) p[k] = k === 'contacts' ? after.contacts.map(contactPayload) : after[k];
+    if (JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) p[wire(k)] = k === 'contacts' ? after.contacts.map(contactPayload) : after[k];
   }
   return p;
 }
@@ -111,9 +138,6 @@ export function updatePayload(before: CustomerInput, after: CustomerInput): R {
 function contactPayload(c: CustomerContact): R {
   return { ...(c.id ? { id: c.id } : {}), name: c.name, phone: c.phone, email: c.email, designation: c.designation, isPrimary: c.isPrimary };
 }
-
-/** PHASE7 §4: the reason (master `duplicate_override_reason`) and the candidates the user saw. */
-export type DuplicateOverride = { reason: string; candidateIds?: string[] };
 
 /** Inactive customers stay for history but are not offered (lists, duplicate checks, beats). */
 export function isActiveCustomer(c: Pick<Customer, 'status'>): boolean {

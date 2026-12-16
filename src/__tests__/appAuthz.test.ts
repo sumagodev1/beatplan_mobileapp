@@ -263,7 +263,8 @@ describe('dataset permission removed by a bootstrap refresh (review M4)', () => 
     await actions.setMockPermissionRevoked('customer.field.create', true);
     expect(forget).not.toHaveBeenCalled(); // Outlets still readable through visit.record.create
     await actions.setMockPermissionRevoked('visit.record.create', true);
-    expect(forget.mock.calls.map((c) => c[0]).sort()).toEqual(['customers', 'visits']);
+    // §11.1 gate mobile.beats = beat.record.view | visit.record.create: the field employee reads beats through the latter.
+    expect(forget.mock.calls.map((c) => c[0]).sort()).toEqual(['beats', 'customers', 'visits']);
     expect(useApp.getState().session).toBe('signedIn');
   });
 });

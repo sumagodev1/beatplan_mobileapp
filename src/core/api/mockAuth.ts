@@ -3,6 +3,7 @@ import { ApiError } from './types';
 import { demoBranding, demoEmployeeProfileFor, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
+import type { MeEmployeeProfile, ProfileCorrection } from '../employeeProfile';
 
 /**
  * Mock of the Phase 2 auth / device endpoints (PHASE2_CONTRACT §3–4), used by mockApi.
@@ -95,7 +96,7 @@ type AuthState = {
   otpExpiresAt: Record<string, number>;
   passwords: Record<string, string>;
   devices: Record<string, string[]>;
-  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string; correction?: { fields: string[]; note: string; at: string } }>;
+  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string; correction?: ProfileCorrection }>;
   /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
   disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
   currentUserId: string | null;
@@ -345,7 +346,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
         authzVersion: await mockAuthzVersion(deps.kv),
         hierarchy: demoHierarchyFor(u.id),
-        employeeProfile: demoEmployeeProfileFor(u.id),
+        employeeProfile: withCorrection(demoEmployeeProfileFor(u.id), s.profiles[u.id]?.correction),
       };
     },
     async registerDevice(input) {
@@ -417,14 +418,28 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const prev = s.profiles[u.id] ?? {};
       // Idempotent: confirming twice keeps the first timestamp.
       const profileConfirmedAt = prev.profileConfirmedAt ?? new Date(deps.now()).toISOString();
-      if (input.correction && (!Array.isArray(input.correction.fields) || typeof input.correction.note !== 'string' || input.correction.note.trim().length < 3)) {
-        throw new ApiError('VALIDATION_FAILED', 'correction.note: too short', false, [{ path: 'correction.note', code: 'TOO_SHORT' }], 400);
+      // Server rules (ProfileConfirmRequest): fields 1–20 non-empty names (≤ 64), note optional ≤ 1000.
+      const c = input.correction;
+      if (c && (!Array.isArray(c.fields) || c.fields.length < 1 || c.fields.length > 20 || c.fields.some((f) => typeof f !== 'string' || !f.trim() || f.length > 64))) {
+        throw new ApiError('VALIDATION_FAILED', 'correction.fields: invalid', false, [{ path: 'correction.fields', code: 'INVALID' }], 400);
       }
-      // PHASE7 §2: a correction request goes to the admin (kept here; the first one is not overwritten by a replay).
-      const correction = input.correction ? (prev.correction ?? { ...input.correction, at: new Date(deps.now()).toISOString() }) : prev.correction;
+      if (c?.note && c.note.length > 1000) {
+        throw new ApiError('VALIDATION_FAILED', 'correction.note: too long', false, [{ path: 'correction.note', code: 'TOO_LONG' }], 400);
+      }
+      // PHASE7 §11.2: an OPEN correction request goes to the admin (a replay does not overwrite the open one).
+      const open = prev.correction?.status === 'OPEN' ? prev.correction : undefined;
+      const correction: ProfileCorrection | undefined = c
+        ? (open ?? { fields: c.fields.map((f) => f.trim()), note: c.note?.trim() || null, requestedAt: new Date(deps.now()).toISOString(), status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null })
+        : prev.correction;
       s.profiles[u.id] = { ...prev, ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), profileConfirmedAt, ...(correction ? { correction } : {}) };
       await save(s);
-      return { profileConfirmedAt };
+      return { profileConfirmedAt, correctionRequest: correction ?? null };
     },
   };
+}
+
+/** /auth/me employeeProfile with the user's stored correction request (as the server reads it from employee_profiles). */
+function withCorrection(p: MeEmployeeProfile | null, c: ProfileCorrection | undefined): MeEmployeeProfile | null {
+  // A request stored by an older mock build (no status) is not a ProfileCorrection: ignored.
+  return p ? { ...p, correctionRequest: c?.status ? c : p.correctionRequest } : null;
 }
