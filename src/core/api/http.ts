@@ -42,6 +42,8 @@ export type RequestOptions = {
   auth?: boolean;
   idempotencyKey?: string;
   query?: Record<string, string | number | undefined | null>;
+  /** Return { data, pagination } of the envelope (keyset-paged lists) instead of data only. */
+  envelope?: boolean;
 };
 
 export function createHttpClient(ctx: HttpContext) {
@@ -98,7 +100,7 @@ export function createHttpClient(ctx: HttpContext) {
       json = null;
     }
 
-    if (json && json.success) return json.data;
+    if (json && json.success) return (opts.envelope ? { data: json.data, pagination: json.pagination ?? null } : json.data) as T;
 
     const code = json && !json.success ? toErrorCode(json.error.code) : res.status >= 500 ? 'NETWORK_ERROR' : 'UNKNOWN';
     const message = json && !json.success ? json.error.message : `HTTP ${res.status}`;

@@ -68,6 +68,10 @@ export class SqliteOutboxStore implements OutboxStore {
       [...keys.map((k) => toDb(k, patch[k])), id],
     );
   }
+  async remove(id: string) {
+    const db = await this.db();
+    await db.runAsync('DELETE FROM outbox WHERE operation_id = ?', [id]);
+  }
   async listQueued() {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE status = 'QUEUED' ORDER BY seq")).map(fromRow);

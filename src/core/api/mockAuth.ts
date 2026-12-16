@@ -337,7 +337,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const u = await currentUser();
       return {
         user: { id: u.id, name: u.name, mobile: u.mobile, email: u.email, employeeCode: u.employeeCode, profileConfirmedAt: s.profiles[u.id]?.profileConfirmedAt ?? null },
-        tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE' },
+        tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE', timezone: 'Asia/Kolkata' },
         channels: u.channels,
         roles: u.roles.map((r) => ({ ...r })),
         permissions: [...u.permissions],
@@ -388,11 +388,11 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       await deps.wait();
       await guardMobileRoute();
       if (input.accepted !== true || typeof input.textVersion !== 'string' || !input.textVersion) {
-        throw new ApiError('VALIDATION_FAILED', 'accepted must be true and textVersion is required', false, { fields: { accepted: 'invalid' } }, 422);
+        throw new ApiError('VALIDATION_FAILED', 'accepted must be true and textVersion is required', false, [{ path: input.accepted !== true ? 'accepted' : 'textVersion', code: 'INVALID' }], 400);
       }
       const current = await mockDisclosureVersion(deps.kv);
       if (current && input.textVersion !== current) {
-        throw new ApiError('VALIDATION_FAILED', 'Another disclosure text version is current', false, [{ path: 'textVersion', message: 'not the current version' }], 400);
+        throw new ApiError('VALIDATION_FAILED', 'Another disclosure text version is current', false, [{ path: 'textVersion', code: 'NOT_CURRENT' }], 400);
       }
       const s = await load();
       const u = await currentUser();
@@ -411,7 +411,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const s = await load();
       const u = await currentUser();
       if (input.email !== undefined && input.email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
-        throw new ApiError('VALIDATION_FAILED', 'Invalid e-mail', false, { fields: { email: 'invalid' } }, 422);
+        throw new ApiError('VALIDATION_FAILED', 'Invalid e-mail', false, [{ path: 'email', code: 'INVALID' }], 400);
       }
       const prev = s.profiles[u.id] ?? {};
       // Idempotent: confirming twice keeps the first timestamp.

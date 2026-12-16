@@ -14,5 +14,13 @@ export type Attendance = {
   id: string; date: string; checkInAt: string | null; checkInLat: number | null; checkInLng: number | null;
   checkOutAt: string | null; checkOutLat: number | null; checkOutLng: number | null; version: number | null;
 };
-export type MasterValue = { listKey: string; code: string; labels: Labels; sort: number };
+/**
+ * A tenant master value (pulled `masters` dataset). Phase 6 fields are optional: rows pulled before the upgrade and
+ * older servers lack them (active defaults to true).
+ */
+export type MasterValue = {
+  listKey: string; code: string; labels: Labels; sort: number;
+  id?: string | null; active?: boolean; parentId?: string | null; parentCode?: string | null; color?: string | null;
+  metadata?: Record<string, unknown> | null;
+};
 export type WithSync<T> = T & { syncStatus: SyncStatus };

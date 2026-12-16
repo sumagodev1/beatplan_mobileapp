@@ -1,0 +1,441 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useWindowDimensions, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, repos, useApp } from '../../../core/app';
+import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
+import {
+  APPROVAL_ACTIONS, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
+  type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type PendingDecision,
+} from '../../../core/approvals';
+import { masterOptions, migrate } from '../../../core/forms/engine';
+import { ApiError } from '../../../core/api/types';
+import { validationIssues } from '../../../core/api/errorText';
+import type { FormSchema, MasterOption } from '../../../core/forms/types';
+import { formatDateTime } from '../../../i18n';
+import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
+import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
+import { recordSummary } from '../../../ui/forms/recordSummary';
+import { errorText as formErrorText } from '../../../ui/forms/formText';
+import { useErrorText } from '../../../ui/hooks';
+import { ModuleGate } from '../../../ui/moduleGate';
+import { AllowedGate } from '../../../ui/permissionGate';
+import { spacing } from '../../../ui/theme';
+import { approvalStatusLabel, approverReasonText, historyActionLabel, roleLabelFrom, useLegacyApprovalNotes } from '../../../ui/approvals';
+
+export default function ApprovalDetailRoute() {
+  const { t } = useTranslation();
+  const allowed = useApp((s) => canViewApprovals(s.bootstrap));
+  return (
+    <ModuleGate module="approvals">
+      <AllowedGate allowed={allowed} title={t('approvals.detailTitle')}>
+        <ApprovalDetailScreen />
+      </AllowedGate>
+    </ModuleGate>
+  );
+}
+
+type Loaded = { summary: ApprovalSummary | null; detail: ApprovalDetail | null; error: unknown };
+/** Outcome of the last decision attempt on this screen. */
+type Outcome =
+  | { kind: 'done'; action: ApprovalAction; status: string }
+  | { kind: 'stale'; status: string | null }
+  | { kind: 'refused'; error: unknown }
+  | { kind: 'retry'; error: unknown };
+
+/**
+ * Approval request (PHASE6_CONTRACT §11.6): record (rendered with the form schema the server sends), steps with why
+ * each approver was chosen, history. Approve / reject / return are ONLINE-ONLY (F.7): offline the buttons are disabled
+ * with a message; the request stays readable from the phone's cache.
+ */
+function ApprovalDetailScreen() {
+  const { t, i18n } = useTranslation();
+  const errorText = useErrorText();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const online = useApp((s) => s.online);
+  const dataVersion = useApp((s) => s.dataVersion);
+  const mayAct = useApp((s) => canActOnApprovals(s.bootstrap));
+  const roles = useApp((s) => s.bootstrap?.roles);
+  const roleLabel = useMemo(() => roleLabelFrom(roles), [roles]);
+  const legacy = useLegacyApprovalNotes();
+  const legacyNote = legacy.notes.find((n) => n.requestId === id) ?? null;
+  const [state, setState] = useState<{ loading: boolean; data: Loaded | null }>({ loading: true, data: null });
+  const [form, setForm] = useState<{ schema: FormSchema; masters: Record<string, MasterOption[]> } | null>(null);
+  /** The form definition as received, kept when it cannot be rendered: its labels still name the values (MM3). */
+  const [rawSchema, setRawSchema] = useState<unknown>(null);
+  const [choice, setChoice] = useState<ApprovalAction | null>(null);
+  const [reason, setReason] = useState('');
+  const [reasonErr, setReasonErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** Large accessibility text: one button per line, so labels never break inside a word (mobile test P6). */
+  const { fontScale } = useWindowDimensions();
+  const actionButton = fontScale >= STACK_FONT_SCALE ? ACTION_BUTTON_STACKED : ACTION_BUTTON;
+
+  const fetching = useRef(false);
+  /** Server copy (online): stored on the phone, then shown from there. */
+  const fetchRemote = useCallback(async () => {
+    if (!id || fetching.current) return;
+    fetching.current = true;
+    try {
+      const r = await actions.approvalDetail(id);
+      const after = await repos.approvals.get(id);
+      const summary = after?.summary ?? r.detail ?? null;
+      setState({
+        loading: false,
+        data: summary ? { summary, detail: after?.detail ?? r.detail, error: r.error ?? null } : r.error ? { summary: null, detail: null, error: r.error } : null,
+      });
+    } finally {
+      fetching.current = false;
+    }
+  }, [id]);
+  useEffect(() => {
+    if (online) void fetchRemote();
+  }, [online, fetchRemote]);
+  // The phone's copy: on open, offline, and after every refresh (a decision answered, a conflict reloaded).
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    void repos.approvals.get(id).then((cached) => {
+      if (!alive) return;
+      if (cached) setState((p) => ({ loading: false, data: { summary: cached.summary, detail: cached.detail, error: p.data?.error ?? null } }));
+      else if (!online) setState({ loading: false, data: null });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [id, dataVersion, online]);
+
+  // The record is rendered with the schema sent with the request (§11.6: always sent unless the record is HIDDEN;
+  // `record.formKey` is the ENTITY key, not a form key, so there is no published-form fallback — review L1). Without
+  // a schema the values are shown as a readable summary.
+  const detailForm = state.data?.detail?.form ?? null;
+  useEffect(() => {
+    let alive = true;
+    if (!detailForm?.schema) return;
+    void (async () => {
+      let raw: unknown = null;
+      try {
+        raw = detailForm.schema;
+        if (alive) setRawSchema(raw);
+        const schema = migrate(raw);
+        const masters: Record<string, MasterOption[]> = {};
+        // Dependent lists: options carry their parent's code (pull `parentCode` / `parentValueId`).
+        for (const key of masterKeysOf(schema)) masters[key] = masterOptions(await repos.masters.list(key, { includeInactive: true }));
+        if (alive) setForm({ schema, masters });
+      } catch {
+        if (alive) {
+          setForm(null); // no usable form: a readable summary of the values is shown instead
+          setRawSchema(raw);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [detailForm]);
+
+  // Review M2: a decision on this request version sent without an answer locks the action and reason: "Try again"
+  // resends exactly that decision (same operationId) until the server answers.
+  const reqId = state.data?.summary?.id ?? null;
+  const reqVersion = state.data?.summary?.version ?? null;
+  const [locked, setLocked] = useState<PendingDecision | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!reqId || reqVersion === null) return;
+    void actions.pendingApprovalDecision({ id: reqId, version: reqVersion }).then((p) => {
+      if (!alive) return;
+      setLocked(p);
+      if (p) {
+        setChoice(p.action);
+        setReason(p.comment);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [reqId, reqVersion, dataVersion, busy]);
+
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/approvals'));
+  const data = state.data;
+  if (state.loading && !data) return <Screen testID="approval-loading" header={<ScreenHeader title={t('approvals.detailTitle')} onBack={goBack} backTestID="approval-back" />}><Loading /></Screen>;
+  if (!data || !data.summary) {
+    return (
+      <Screen testID="approval-missing" header={<ScreenHeader title={t('approvals.detailTitle')} onBack={goBack} backTestID="approval-back" />}>
+        {online && data?.error ? <ErrorView message={errorText(data.error)} onRetry={() => void fetchRemote()} /> : <Empty icon="offline" message={t('approvals.notOnPhone')} />}
+      </Screen>
+    );
+  }
+  const s = data.summary;
+  const d = data.detail;
+  const from = delegatedFrom(s);
+  const offered = APPROVAL_ACTIONS.filter((a) => canTake(s, d, a));
+  const showActions = mayAct && offered.length > 0;
+
+  async function submit(action: ApprovalAction) {
+    const text = reason.trim();
+    if (REASON_REQUIRED.has(action) && !text) return setReasonErr(t('approvals.reasonRequired'));
+    if (text.length > REASON_MAX) return setReasonErr(t('approvals.reasonTooLong', { max: REASON_MAX }));
+    if (!online) return setReasonErr(t('approvals.offlineDisabled'));
+    setBusy(true);
+    setOutcome(null);
+    try {
+      const res = await actions.decideApproval(s, action, text);
+      setOutcome({ kind: 'done', action, status: res.status });
+      setChoice(null);
+      setReason('');
+      setReasonErr(null);
+    } catch (e) {
+      const failure = decisionFailure(e);
+      if (failure === 'RETRY') {
+        // No answer: keep the choice and reason — "Try again" sends the same decision (same operationId).
+        setOutcome({ kind: 'retry', error: e });
+      } else if (failure === 'STALE') {
+        setOutcome({ kind: 'stale', status: conflictStatus(e) });
+        setChoice(null);
+      } else if (e instanceof ApiError && e.code === 'VALIDATION_FAILED') {
+        // §11.8.5: details are [{ path, code, params? }] — the reason field's own problem, translated from its code.
+        const issue = validationIssues(e).find((i) => i.path === 'comment');
+        setReasonErr(
+          issue?.code === 'REQUIRED'
+            ? t('approvals.reasonRequired')
+            : issue?.code === 'MAX'
+              ? t('approvals.reasonTooLong', { max: typeof issue.params?.limit === 'number' ? issue.params.limit : REASON_MAX })
+              : issue
+                ? formErrorText(t, issue)
+                : errorText(e),
+        );
+      } else {
+        setOutcome({ kind: 'refused', error: e });
+        setChoice(null);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Decision controls in the sticky footer (UI review MM1): reachable without scrolling past the record, steps and
+  // history, and kept above the keyboard while the reason is typed.
+  const footer = showActions ? (
+    <View testID="approval-actions" accessibilityLabel={t('approvals.actionsLabel')} style={{ gap: spacing.sm }}>
+      {!online ? (
+        <Body testID="approval-offline-disabled" style={{ fontWeight: '700' }}>
+          {t('approvals.offlineDisabled')}
+        </Body>
+      ) : null}
+      {choice ? (
+        <>
+          {locked ? (
+            <Body testID="approval-pending-locked" muted>
+              {t('approvals.pendingLocked')}
+            </Body>
+          ) : null}
+          <TextField
+            testID="approval-reason"
+            label={REASON_REQUIRED.has(choice) ? `${t('approvals.reason')} *` : t('approvals.commentOptional')}
+            value={reason}
+            onChangeText={(v) => {
+              setReason(v);
+              setReasonErr(null);
+            }}
+            multiline
+            editable={!locked}
+            maxLength={REASON_MAX}
+            error={reasonErr}
+            style={{ minHeight: 72, maxHeight: 140 }}
+          />
+          <View style={ACTION_ROW}>
+            {locked ? null : <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={actionButton} onPress={() => setChoice(null)} />}
+            <Button
+              testID="approval-confirm"
+              title={locked ? t('approvals.retrySame') : t(`approvals.confirm.${choice}`)}
+              variant={choice === 'REJECT' ? 'danger' : 'primary'}
+              style={actionButton}
+              loading={busy}
+              disabled={!online}
+              onPress={() => void submit(choice)}
+            />
+          </View>
+        </>
+      ) : (
+        <View style={ACTION_ROW}>
+          {offered.map((a) => (
+            <Button
+              key={a}
+              testID={`approval-${a.toLowerCase()}`}
+              title={t(`approvals.action.${a}`)}
+              icon={a === 'APPROVE' ? 'check' : a === 'REJECT' ? 'error' : 'back'}
+              variant={a === 'APPROVE' ? 'primary' : a === 'REJECT' ? 'danger' : 'secondary'}
+              style={actionButton}
+              disabled={!online}
+              accessibilityHint={!online ? t('approvals.offlineDisabled') : undefined}
+              onPress={() => {
+                setChoice(a);
+                setReason('');
+                setReasonErr(null);
+                setOutcome(null);
+              }}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  ) : undefined;
+  const header = <ScreenHeader title={approvalTitle(s)} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
+  return (
+    <Screen testID="approval-screen" header={header} footer={footer}>
+      {legacyNote ? (
+        <Card testID="approval-legacy-note">
+          <Body>{t('approvals.legacy.one', { action: t(`approvals.action.${legacyNote.action}`, { defaultValue: legacyNote.action }), when: formatDateTime(legacyNote.decidedAt, i18n.language) })}</Body>
+        </Card>
+      ) : null}
+      {outcome ? <OutcomeCard outcome={outcome} /> : null}
+      {data.error && online ? <Body testID="approval-stale" muted>{errorText(data.error)}</Body> : null}
+      {!online ? <Body testID="approval-offline" muted>{t('approvals.offlineCached')}</Body> : null}
+
+      <Card testID="approval-summary">
+        <Row>
+          {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
+          {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
+        </Row>
+        <Body muted>{t('approvals.requestedBy', { name: s.requester.name || t('common.notAvailable'), when: formatDateTime(s.createdAt, i18n.language) })}</Body>
+        {isPending(s) && s.step.count ? <Body muted>{t('approvals.step', { n: s.step.index + 1, total: s.step.count })}</Body> : null}
+        {isPending(s) && s.step.dueAt ? <Body muted>{t('approvals.due', { when: formatDateTime(s.step.dueAt, i18n.language) })}</Body> : null}
+        {d?.comment ? <Body>{t('approvals.requesterComment', { text: d.comment })}</Body> : null}
+        {d?.decidedAt ? <Body muted>{t('approvals.decidedAt', { when: formatDateTime(d.decidedAt, i18n.language) })}</Body> : null}
+      </Card>
+
+      <SectionLabel text={t('approvals.record')} />
+      <Card testID="approval-record">
+        {d?.record?.dataSource === 'HIDDEN' ? (
+          <Body muted testID="approval-record-hidden">{t('approvals.recordHidden')}</Body>
+        ) : d?.record ? (
+          <>
+            {d.record.dataSource === 'SNAPSHOT' ? (
+              <Body muted testID="approval-record-snapshot">{t('approvals.recordSnapshot')}</Body>
+            ) : null}
+            {form ? (
+            <FormRenderer
+              schema={form.schema}
+              values={d.record.data}
+              masters={form.masters}
+              reviewMode
+              record={{ entityKey: s.entityKey, recordId: s.recordId, state: d.record.stateKey }}
+              testIDPrefix="record"
+            />
+          ) : (
+            <RecordSummary data={d.record.data} rawSchema={rawSchema} />
+            )}
+          </>
+        ) : (
+          <Body muted>{online ? t('common.loading') : t('approvals.recordOffline')}</Body>
+        )}
+      </Card>
+
+      {d?.steps?.length ? (
+        <>
+          <SectionLabel text={t('approvals.steps')} />
+          <Card testID="approval-steps">
+            {d.steps.map((st) => (
+              <View key={st.index} style={{ gap: spacing.xs }}>
+                <Row>
+                  <Body style={{ fontWeight: '700', flex: 1 }}>{t('approvals.stepN', { n: st.index + 1 })}</Body>
+                  <Pill label={approvalStatusLabel(t, st.status)} tone={st.status === 'PENDING' ? 'warning' : st.status === 'APPROVED' ? 'success' : 'neutral'} />
+                </Row>
+                <Body muted>{t(st.mode === 'ALL' ? 'approvals.modeAll' : 'approvals.modeAny')}</Body>
+                {st.approvers.map((a) => (
+                  <View key={`${a.userId}-${a.delegatedFrom?.id ?? ''}`} testID={`approver-${st.index}-${a.userId}`}>
+                    <Body>
+                      {a.name} · {approvalStatusLabel(t, a.status)}
+                      {a.delegatedFrom ? ` ${t('approvals.onBehalfOf', { name: a.delegatedFrom.name })}` : ''}
+                    </Body>
+                    {a.reason.code ? <Body muted>{approverReasonText(t, a.reason, roleLabel)}</Body> : null}
+                  </View>
+                ))}
+              </View>
+            ))}
+          </Card>
+        </>
+      ) : null}
+
+      {d?.history?.length ? (
+        <>
+          <SectionLabel text={t('approvals.history')} />
+          <Card testID="approval-history">
+            {d.history.map((h) => (
+              <View key={h.id || `${h.action}-${h.createdAt}`} style={{ gap: 2 }}>
+                <Body style={{ fontWeight: '700' }}>
+                  {historyActionLabel(t, h.action)} · {h.actor?.name ?? t('approvals.system')}
+                  {h.onBehalfOf ? ` ${t('approvals.onBehalfOf', { name: h.onBehalfOf.name })}` : ''}
+                </Body>
+                <Body muted>{formatDateTime(h.createdAt, i18n.language)}</Body>
+                {h.comment ? <Body>{t('approvals.comment', { text: h.comment })}</Body> : null}
+              </View>
+            ))}
+          </Card>
+        </>
+      ) : null}
+
+      {showActions || outcome?.kind === 'done' ? null : (
+        <Body testID="approval-no-action" muted>
+          {!mayAct ? t('approvals.cannotAct') : isPending(s) ? t('approvals.notYourTurn') : t('approvals.alreadyDecided', { status: approvalStatusLabel(t, s.status) })}
+        </Body>
+      )}
+    </Screen>
+  );
+}
+
+/** Footer buttons share a row and wrap onto a second line with large text or long translations. */
+const ACTION_ROW = { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm } as const;
+const ACTION_BUTTON = { flexGrow: 1, flexBasis: 120 } as const;
+const ACTION_BUTTON_STACKED = { flexGrow: 1, flexBasis: '100%' } as const;
+/** From this text scale two buttons no longer fit side by side on a phone. */
+const STACK_FONT_SCALE = 1.4;
+
+/** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
+function RecordSummary({ data, rawSchema }: { data: Record<string, unknown>; rawSchema: unknown }) {
+  const { t, i18n } = useTranslation();
+  const rows = recordSummary(data, rawSchema, i18n.language, t);
+  return (
+    <View testID="approval-record-summary" style={{ gap: spacing.md }}>
+      <Body muted>{t('approvals.recordWithoutForm')}</Body>
+      {rows.map((r) => (
+        <View key={r.key} testID={`approval-record-${r.key}`} accessible accessibilityLabel={`${r.label}: ${r.value}`} style={{ gap: 2 }}>
+          <Body style={{ fontWeight: '700' }}>{r.label}</Body>
+          <Body muted={r.empty}>{r.value}</Body>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** What happened to the decision just sent: applied / request moved on (server wins) / refused / no answer. */
+function OutcomeCard({ outcome }: { outcome: Outcome }) {
+  const { t } = useTranslation();
+  const errorText = useErrorText();
+  if (outcome.kind === 'done') {
+    return (
+      <Card testID="approval-done">
+        <Body>{t(`approvals.done.${outcome.action}`, { status: approvalStatusLabel(t, outcome.status) })}</Body>
+      </Card>
+    );
+  }
+  if (outcome.kind === 'stale') {
+    return (
+      <Card testID="approval-conflict">
+        <Body style={{ fontWeight: '700' }}>
+          {outcome.status ? t('approvals.conflictDecided', { status: approvalStatusLabel(t, outcome.status) }) : t('approvals.conflictChanged')}
+        </Body>
+        <Body muted>{t('approvals.conflictReloaded')}</Body>
+      </Card>
+    );
+  }
+  const reason = approvalErrorReason(outcome.error);
+  return (
+    <Card testID={outcome.kind === 'retry' ? 'approval-retry-needed' : 'approval-refused'}>
+      <Body>{errorText(outcome.error)}</Body>
+      {outcome.kind === 'retry' ? <Body muted>{t('approvals.retryHint')}</Body> : null}
+      {reason ? <Body testID="approval-refused-reason" muted>{t('sync.errorCode', { code: reason })}</Body> : null}
+    </Card>
+  );
+}

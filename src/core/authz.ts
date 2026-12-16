@@ -121,6 +121,21 @@ export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): 
   return SYNC_PUSH_PERMISSIONS[op.entity as SyncEntity]?.[op.op as SyncOpKind] ?? [];
 }
 
+/**
+ * Approvals (PHASE6_CONTRACT §6/§8). The inbox needs `approval.inbox.view`, a decision `approval.request.act`
+ * (catalogue keys named by the contract). A seeded gate (`mobile.approvals` / `mobile.approvals.act`) wins when the
+ * platform seed defines one, so the phone and the server never disagree.
+ */
+const seedGate = (key: string): readonly string[] | undefined => (PERMISSION_GATES as Readonly<Record<string, readonly string[]>>)[key];
+export const APPROVAL_INBOX_PERMISSIONS: readonly string[] = seedGate('mobile.approvals') ?? ['approval.inbox.view'];
+export const APPROVAL_ACT_PERMISSIONS: readonly string[] = seedGate('mobile.approvals.act') ?? ['approval.request.act'];
+export function canViewApprovals(a: AuthzLike): boolean {
+  return gateAllows(a, APPROVAL_INBOX_PERMISSIONS);
+}
+export function canActOnApprovals(a: AuthzLike): boolean {
+  return gateAllows(a, APPROVAL_ACT_PERMISSIONS);
+}
+
 /** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
 export function canPullDataset(a: AuthzLike, dataset: string): boolean {
   const set = SYNC_PULL_PERMISSIONS[dataset];

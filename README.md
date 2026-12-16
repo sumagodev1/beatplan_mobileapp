@@ -29,18 +29,22 @@ After any backend contract change run `npm run gen:api` (types from `../beatplan
 committed file `src/core/api/generated.ts`); `src/__tests__/contractDrift.test.ts` fails if the app's hand-written API
 types no longer match the backend contract. `npm run gen:api` also writes `src/core/api/authzSeed.generated.ts` from
 `../beatplan_back/docs/authz-seed.json` (permission gates, sync gates, mobile menu, location-disclosure version), so the
-app and its mock server use the server's own keys. No new environment variables in Phases 3, 4 and 5.
+app and its mock server use the server's own keys. Since Phase 6 it also copies the shared **form engine**
+(`../beatplan_back/packages/form-engine/src/**` and `fixtures/*.json`, version 1.2.1) verbatim into
+`src/generated/form-engine/` and records a SHA-256 of every file in `src/generated/form-engine.manifest.json`; the
+drift test fails when the backend engine changed and `gen:api` was not re-run. Never edit the copy by hand (see
+`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–6.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 5 (2026-12-15, branch `phase-05-hierarchy`, merge pending): typecheck and lint clean, 460
-Jest tests pass (including `src/__tests__/contractDrift.test.ts` against the final backend spec and
-`phase5Position.test.tsx`), `npx expo-doctor` 20/20. The mobile tester ran the Phase 5 cases on the iOS simulator
-against the real backend (position card, a move by an admin shown within a minute, deactivated account, Hindi /
-Marathi level names). (End of Phase 4: 416 Jest tests. End of Phase 3: 302 Jest tests.)
+Status at the end of Phase 6 (2026-12-16, branch `phase-06-forms`, merge pending): typecheck and lint clean, 723
+Jest tests pass (including `src/__tests__/formConformance.test.ts` over all 17 shared engine fixture files,
+`contractDrift.test.ts` against the final backend spec and the approvals screens). The mobile tester ran the Phase 6
+cases on the iOS simulator against the real backend (approvals inbox and decisions, terminology after a new sign-in,
+large text sizes). (End of Phase 5: 460 Jest tests. End of Phase 4: 416.)
 Nine Maestro flows are written (`e2e/flows/01…09`, including password login, forgot password, device revoked + wipe and
 biometric unlock) but have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be
 written when it is (see `../docs/GAPS.md`).
@@ -116,6 +120,25 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
   in the encrypted database.
 - The built-in mock server's tree mirrors the backend's DEMO seed, and the position summary is validated when it
   arrives.
+
+### Added in Phase 6 (forms, masters, terminology, approvals)
+- **Form renderer** driven by the organization's published forms and the same form engine as the server and the web
+  (`src/ui/forms/FormRenderer.tsx`, engine through `src/core/forms/engine.ts`): text, long text, number, decimal,
+  currency, date, time, dropdown, radio, checkbox, multiselect, rating, section, calculated and master lookups;
+  conditions, required-if, read-only-if, calculated values and cross-field rules work offline. Fields can depend on the
+  person's roles and on the channel (`MOBILE`). Errors are shown in English, Hindi and Marathi. Other field types (photo,
+  file, signature, geo, date-time, repeat, entity lookup) show a clear "use the web / update the app" note until
+  Phase 10.
+- **Date and time pickers** written in JavaScript (calendar with en / hi / mr month and day names, hour and minute
+  picker); typing the value stays possible.
+- **Masters and terminology** arrive with sync pull (dependent lists filter by their parent) and are refreshed when the
+  organization's configuration version changes; the organization's own words (e.g. "Outlet") are used across the app.
+- **Approvals inbox** (`src/app/(app)/approvals`): requests waiting for the person (also as a delegate) with the record
+  shown read-only as submitted; **approve, reject or return** with a reason (required for reject / return). Decisions
+  are **online only** (buttons disabled offline with an explanation); a retry after a lost answer re-uses the same
+  operation id so nothing is applied twice; if someone else decided first, the screen explains and reloads. Decisions
+  left in the queue by an older build are dropped with a visible note, never sent silently.
+- The organization's time zone (`tenant.timezone`) decides "today" for forms.
 
 ## Navigation
 - **Floating 4-tab bar** at the bottom: Home, Today, Outlets (customers; the word follows tenant terminology), Sync —

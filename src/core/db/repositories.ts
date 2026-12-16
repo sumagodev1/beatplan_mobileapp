@@ -1,5 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
+import type { PublishedForm } from '../api/contracts';
+import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
@@ -113,10 +115,16 @@ export function createRepositories(db: Db) {
   };
 
   const masters = {
-    async list(listKey: string): Promise<MasterValue[]> {
+    /** Active values of a list, in order (inactive values stay stored for history but are not offered). */
+    async list(listKey: string, opts: { includeInactive?: boolean } = {}): Promise<MasterValue[]> {
       const d = await db();
-      const rows = await d.getAllAsync<R>('SELECT * FROM masters WHERE list_key = ? ORDER BY sort', [listKey]);
-      return rows.map((r) => ({ listKey: String(r.list_key), code: String(r.code), labels: JSON.parse(String(r.labels)), sort: Number(r.sort) }));
+      const rows = await d.getAllAsync<R>(
+        `SELECT m.*, COALESCE(m.parent_code, p.code) AS resolved_parent FROM masters m
+         LEFT JOIN masters p ON p.id IS NOT NULL AND p.id = m.parent_id
+         WHERE m.list_key = ?${opts.includeInactive ? '' : ' AND m.active = 1'} ORDER BY m.sort, m.code`,
+        [listKey],
+      );
+      return rows.map(masterFromRow);
     },
   };
 
@@ -125,6 +133,85 @@ export function createRepositories(db: Db) {
       const d = await db();
       const rows = await d.getAllAsync<R>('SELECT * FROM terminology');
       return Object.fromEntries(rows.map((r) => [String(r.key), JSON.parse(String(r.labels))]));
+    },
+  };
+
+  /** Published forms (PHASE6 §3), stored offline; refetched when the tenant configuration version changes. */
+  const forms = {
+    async get(key: string): Promise<(PublishedForm & { configVersion: number | null; fetchedAt: number }) | null> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT * FROM forms WHERE form_key = ?', [key]);
+      if (!r) return null;
+      return { ...(JSON.parse(String(r.definition)) as PublishedForm), configVersion: num(r.config_version), fetchedAt: Number(r.fetched_at) };
+    },
+    async put(form: PublishedForm, configVersion: number | null) {
+      const d = await db();
+      await d.runAsync(
+        'INSERT OR REPLACE INTO forms (form_key, version, definition, config_version, fetched_at) VALUES (?,?,?,?,?)',
+        [form.key, form.version, JSON.stringify(form), configVersion, Date.now()],
+      );
+    },
+    async keys(): Promise<string[]> {
+      const d = await db();
+      return (await d.getAllAsync<R>('SELECT form_key FROM forms ORDER BY form_key')).map((r) => String(r.form_key));
+    },
+    async remove(key: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM forms WHERE form_key = ?', [key]);
+    },
+  };
+
+  /**
+   * Approvals inbox cache (PHASE6_CONTRACT §11.6): the last fetched inbox (box mine / delegated) and details, so the
+   * inbox and a request stay readable offline. Decisions are online-only: nothing here is waiting to be sent.
+   */
+  const approvals = {
+    async list(box?: InboxBox): Promise<(ApprovalSummary & { box: InboxBox })[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(`SELECT a.* FROM approvals a ${box ? 'WHERE a.box = ?' : ''} ORDER BY a.sort_key`, box ? [box] : []);
+      return rows.map((r) => ({ ...(JSON.parse(String(r.summary)) as ApprovalSummary), box: String(r.box) as InboxBox }));
+    },
+    async get(id: string): Promise<{ summary: ApprovalSummary; detail: ApprovalDetail | null; box: InboxBox; fetchedAt: number } | null> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT a.* FROM approvals a WHERE a.id = ?', [id]);
+      if (!r) return null;
+      return {
+        summary: JSON.parse(String(r.summary)) as ApprovalSummary,
+        detail: r.detail ? (JSON.parse(String(r.detail)) as ApprovalDetail) : null,
+        box: String(r.box) as InboxBox,
+        fetchedAt: Number(r.fetched_at),
+      };
+    },
+    /**
+     * A fresh server inbox replaces the cached one (server wins): requests no longer in it are removed. `box` is
+     * `delegated` when the request is in the delegated box (I decide as a delegate), else `mine`. A stored detail is
+     * kept while the request version is the same.
+     */
+    async replaceInbox(entries: { item: ApprovalSummary; box: InboxBox }[]) {
+      const d = await db();
+      await d.withTransactionAsync(async () => {
+        const keep = new Set(entries.map((e) => e.item.id));
+        const rows = await d.getAllAsync<R>('SELECT id FROM approvals');
+        for (const r of rows) if (!keep.has(String(r.id))) await d.runAsync('DELETE FROM approvals WHERE id = ?', [String(r.id)]);
+        for (const [i, { item, box }] of entries.entries()) {
+          const prev = await d.getFirstAsync<R>('SELECT version, detail FROM approvals WHERE id = ?', [item.id]);
+          const detail = prev && num(prev.version) === item.version ? (prev.detail as string | null) : null;
+          await d.runAsync(
+            'INSERT OR REPLACE INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
+            [item.id, box, item.status, JSON.stringify(item), detail, item.version, String(i).padStart(5, '0'), Date.now()],
+          );
+        }
+      });
+    },
+    /** A fresh detail (opened online, or reloaded after a decision / conflict): the server copy wins locally. */
+    async putDetail(detail: ApprovalDetail, summary: ApprovalSummary) {
+      const d = await db();
+      const prev = await d.getFirstAsync<R>('SELECT box, sort_key FROM approvals WHERE id = ?', [detail.id]);
+      const box: InboxBox = prev ? (String(prev.box) as InboxBox) : inboxBoxOf(summary);
+      await d.runAsync(
+        'INSERT OR REPLACE INTO approvals (id, box, status, summary, detail, version, sort_key, fetched_at) VALUES (?,?,?,?,?,?,?,?)',
+        [detail.id, box, detail.status, JSON.stringify(summary), JSON.stringify(detail), detail.version, prev ? String(prev.sort_key) : `9-${detail.id}`, Date.now()],
+      );
     },
   };
 
@@ -154,9 +241,17 @@ export function createRepositories(db: Db) {
       await d.withTransactionAsync(async () => {
         for (const ch of changes) {
           if (dataset === 'masters') {
-            const m = ch.record as { listKey: string; code: string; labels: unknown; sort: number } | undefined;
-            if (ch.deleted || !m) await d.runAsync('DELETE FROM masters WHERE list_key || \':\' || code = ?', [ch.id]);
-            else await d.runAsync('INSERT OR REPLACE INTO masters (list_key, code, labels, sort) VALUES (?,?,?,?)', [m.listKey, m.code, JSON.stringify(m.labels), m.sort]);
+            const m = ch.record ? masterRecord(ch.record, ch.id) : null;
+            // Tombstones carry the server id (mock: listKey:code); a value whose code changed replaces its old row.
+            await d.runAsync('DELETE FROM masters WHERE id = ? OR list_key || \':\' || code = ?', [ch.id, ch.id]);
+            if (!ch.deleted && m) {
+              await d.runAsync(
+                `INSERT OR REPLACE INTO masters (list_key, code, labels, sort, id, active, parent_id, parent_code, color, metadata)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)`,
+                [m.listKey, m.code, JSON.stringify(m.labels), m.sort, m.id ?? ch.id, m.active === false ? 0 : 1, m.parentId ?? null,
+                  m.parentCode ?? null, m.color ?? null, m.metadata ? JSON.stringify(m.metadata) : null],
+              );
+            }
             continue;
           }
           if (dataset === 'terminology') {
@@ -200,7 +295,33 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, visits, attendance, masters, terminology, applier, outboxCounts };
+  return { customers, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
+}
+
+/**
+ * Pulled master value → local row. Phase 6 fields are optional (PHASE6_CONTRACT §1: "keep the shapes, add new
+ * fields as optional"): parentValueId / parentId (dependent lists), parentCode, active, color, metadata.
+ */
+export function masterRecord(r: R, fallbackId: string): MasterValue {
+  const meta = r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata) ? (r.metadata as Record<string, unknown>) : null;
+  return {
+    listKey: String(r.listKey), code: String(r.code), labels: (r.labels as MasterValue['labels']) ?? {}, sort: num(r.sort) ?? 0,
+    id: str(r.id) ?? fallbackId, active: r.active !== false, parentId: str(r.parentValueId ?? r.parentId), parentCode: str(r.parentCode),
+    color: str(r.color), metadata: meta,
+  };
+}
+function masterFromRow(r: R): MasterValue {
+  let metadata: Record<string, unknown> | null = null;
+  try {
+    metadata = r.metadata ? (JSON.parse(String(r.metadata)) as Record<string, unknown>) : null;
+  } catch {
+    metadata = null;
+  }
+  return {
+    listKey: String(r.list_key), code: String(r.code), labels: JSON.parse(String(r.labels)), sort: Number(r.sort),
+    id: str(r.id), active: r.active === undefined || r.active === null ? true : Number(r.active) === 1,
+    parentId: str(r.parent_id), parentCode: str(r.resolved_parent ?? r.parent_code), color: str(r.color), metadata,
+  };
 }
 
 /** Server records are camelCase; map to our Visit/Attendance shapes. */

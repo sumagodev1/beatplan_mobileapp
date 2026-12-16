@@ -98,7 +98,8 @@
     "sync": "Sync",
     "profile": "Profile",
     "badge": "{{count}} waiting to sync",
-    "position": "tab {{n}} of {{total}}"
+    "position": "tab {{n}} of {{total}}",
+    "approvals": "Approvals"
   },
   "home": {
     "greeting": "Hello, {{name}}",
@@ -218,7 +219,8 @@
     "entity": {
       "customer": "{{customer}}",
       "visit": "{{visit}}",
-      "attendance": "Attendance"
+      "attendance": "Attendance",
+      "approval": "Approval"
     },
     "op": {
       "CREATE": "Created",
@@ -234,7 +236,10 @@
     "action": {
       "check_in": "Check-in",
       "complete": "Completed",
-      "mark_missed": "Marked missed"
+      "mark_missed": "Marked missed",
+      "APPROVE": "Approve",
+      "REJECT": "Reject",
+      "RETURN": "Return"
     },
     "tab": {
       "queue": "Queue",
@@ -319,7 +324,10 @@
     "devSubscription": "Subscription active (mock organization)",
     "devPermissions": "Permissions (mock Org Admin)",
     "devPermissionToggle": "Permission {{permission}}",
-    "devResetDisclosure": "Ask for location agreement again"
+    "devResetDisclosure": "Ask for location agreement again",
+    "approvalElsewhere": "Another approver decides a request",
+    "approvalsReset": "Reset demo approvals",
+    "publishConfig": "Publish a form / master change"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -364,7 +372,18 @@
     "STORAGE_LIMIT_EXCEEDED": "Your organization has used all of its storage.",
     "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again.",
     "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
-    "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access."
+    "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access.",
+    "UNSUPPORTED_OPERATOR": "This form has a rule the app cannot use. Ask your administrator.",
+    "approval": {
+      "ALREADY_DECIDED": "Someone already decided this request. You are now seeing its current state.",
+      "REQUEST_CHANGED": "This request moved to another step while you were looking at it. Check it again before deciding.",
+      "OPERATION_ID_REUSED": "This decision could not be matched to the request. Please try again.",
+      "NO_APPROVER": "Nobody can approve this right now. Ask your administrator to check the approval rule.",
+      "NOT_APPROVER": "This request is not waiting for your decision any more.",
+      "NOT_APPROVER_OUT_OF_SCOPE": "This record is no longer in the area you look after, so you cannot decide it.",
+      "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request.",
+      "NOT_REQUESTER": "Only the person who raised this request can do that."
+    }
   },
   "validation": {
     "required": "This field is required.",
@@ -511,7 +530,8 @@
     "notEnabledBody": "{{module}} is off for your organization right now. Work you saved stays on this phone. Ask your administrator if you need it.",
     "goHome": "Go to Home",
     "disabledNotice": "Your organization turned off: {{modules}}. Work you saved stays on this phone.",
-    "dismiss": "Dismiss notice"
+    "dismiss": "Dismiss notice",
+    "approvals": "Approvals"
   },
   "subscription": {
     "inactiveTitle": "Your organization's subscription is not active. Saved work stays on this phone.",
@@ -556,5 +576,215 @@
     "notPlaced": "Not placed yet",
     "notPlacedHint": "You have not been placed in the reporting line yet. Your own work is not affected.",
     "asOf": "As of last sync, {{time}}"
+  },
+  "forms": {
+    "required": "required",
+    "noValue": "Not filled",
+    "autoNumberAssigned": "Assigned automatically",
+    "dateFormat": "YYYY-MM-DD",
+    "timeFormat": "HH:MM",
+    "today": "Today",
+    "now": "Now",
+    "ratingOf": "{{value}} of {{max}}",
+    "chooseParentFirst": "Choose the field above first.",
+    "noOptionsOffline": "No values on this phone yet. Sync when online to download them.",
+    "noOptions": "No values to choose from.",
+    "choose": "Choose…",
+    "openList": "Opens the list of values",
+    "done": "Done",
+    "noMatches": "Nothing matches your search.",
+    "unsupported": "This field cannot be filled in this version of the app. Update the app, or fill it on the web.",
+    "unsupportedType": "Field type: {{type}}",
+    "type": {
+      "string": "text",
+      "number": "a number",
+      "integer": "a whole number",
+      "date": "a date (YYYY-MM-DD)",
+      "time": "a time (HH:MM)",
+      "boolean": "yes or no",
+      "array": "a list",
+      "value": "a valid value",
+      "strings": "a list of values",
+      "unique": "each value only once",
+      "step": "a value in the allowed steps",
+      "datetime": "a date and time",
+      "files": "files",
+      "signature": "a signature",
+      "geo": "a location",
+      "reference": "a record",
+      "references": "records",
+      "rows": "rows",
+      "row": "a row"
+    },
+    "error": {
+      "REQUIRED": "This field is required.",
+      "MIN": "Too small.",
+      "MAX": "Too large.",
+      "MIN_length": "Enter at least {{limit}} characters.",
+      "MAX_length": "Enter at most {{limit}} characters.",
+      "PATTERN": "The format is not valid.",
+      "TYPE": "Enter {{expected}}.",
+      "OPTION": "Choose a value from the list.",
+      "UNIQUE": "This value is already used.",
+      "RULE": "This value does not meet the form rules.",
+      "UNKNOWN": "Check this value.",
+      "MIN_value": "Must be at least {{limit}}.",
+      "MAX_value": "Must be at most {{limit}}.",
+      "MIN_count": "Choose at least {{limit}}.",
+      "MAX_count": "Choose at most {{limit}}.",
+      "MIN_rows": "Add at least {{limit}} rows.",
+      "MAX_rows": "Add at most {{limit}} rows.",
+      "MIN_files": "Add at least {{limit}} files.",
+      "MAX_files": "Add at most {{limit}} files.",
+      "MIN_date": "Must be on or after {{limit}}.",
+      "MAX_date": "Must be on or before {{limit}}.",
+      "MIN_time": "Must be at or after {{limit}}.",
+      "MAX_time": "Must be at or before {{limit}}.",
+      "MIN_datetime": "Must be on or after {{limit}}.",
+      "MAX_datetime": "Must be on or before {{limit}}.",
+      "READ_ONLY": "This value cannot be changed.",
+      "READ_ONLY_APPROVED": "This value was approved and cannot be changed now.",
+      "READ_ONLY_AUTO_NUMBER": "This number is assigned automatically and cannot be changed.",
+      "TOO_COMPLEX": "This form is too complex to check on this phone. Ask your administrator.",
+      "UNSAFE_PATTERN": "This field has a format rule the app cannot use. Ask your administrator.",
+      "INVALID_PATTERN": "This field has a format rule that is not valid. Ask your administrator.",
+      "INVALID_KEY": "This form has a field name that is not allowed. Ask your administrator."
+    },
+    "picker": {
+      "chooseDate": "Choose a date",
+      "chooseTime": "Choose a time",
+      "prevMonth": "Previous month",
+      "nextMonth": "Next month",
+      "clear": "Clear",
+      "typeInstead": "Type instead",
+      "usePicker": "Use the picker",
+      "openDate": "Opens the calendar",
+      "openTime": "Opens the time picker",
+      "todayMark": "{{date}}, today",
+      "hours": "Hour",
+      "minutes": "Minutes",
+      "hourN": "Hour {{value}}",
+      "minuteN": "{{value}} minutes",
+      "set": "Set"
+    }
+  },
+  "approvals": {
+    "title": "Approvals",
+    "detailTitle": "Approval request",
+    "subtitle": "{{count}} waiting for you",
+    "boxMine": "For me ({{count}})",
+    "boxDelegated": "Delegated to me ({{count}})",
+    "emptyMine": "Nothing is waiting for your approval.",
+    "emptyDelegated": "No requests are delegated to you.",
+    "offlineEmpty": "You are offline. Approvals appear here after the phone is online once.",
+    "offlineCached": "You are offline. Showing what was last downloaded.",
+    "notOnPhone": "This request is not on this phone. Open it again when you are online.",
+    "openHint": "Opens the request",
+    "requestedBy": "Requested by {{name}} · {{when}}",
+    "due": "Due {{when}}",
+    "delegatedFrom": "For {{name}}",
+    "step": "Step {{n}} of {{total}}",
+    "stepN": "Step {{n}}",
+    "record": "Details",
+    "recordOffline": "Details are downloaded when you open this request online.",
+    "steps": "Approval steps",
+    "history": "History",
+    "modeAll": "Everyone must approve",
+    "modeAny": "Any one approver",
+    "onBehalfOf": "(for {{name}})",
+    "comment": "Note: {{text}}",
+    "reason": "Reason",
+    "commentOptional": "Comment (optional)",
+    "reasonRequired": "Enter a reason.",
+    "reasonTooLong": "Keep the reason under {{max}} characters.",
+    "cannotAct": "Your role can see approvals but not decide them.",
+    "notYourTurn": "This request is not waiting for your decision right now.",
+    "alreadyDecided": "Decided: {{status}}.",
+    "conflictDecided": "Someone else already decided this request: {{status}}. Your decision was not applied.",
+    "conflictChanged": "This request changed before your decision reached the server. Your decision was not applied.",
+    "action": {
+      "APPROVE": "Approve",
+      "REJECT": "Reject",
+      "RETURN": "Return for changes"
+    },
+    "confirm": {
+      "APPROVE": "Confirm approval",
+      "REJECT": "Confirm rejection",
+      "RETURN": "Confirm return"
+    },
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "RETURNED": "Returned",
+      "CANCELLED": "Cancelled",
+      "ESCALATED": "Escalated",
+      "WAITING": "Waiting",
+      "APPROVE": "Approved",
+      "REJECT": "Rejected",
+      "RETURN": "Returned",
+      "REMOVED": "Removed",
+      "SKIPPED": "Not needed"
+    },
+    "historyAction": {
+      "SUBMIT": "Submitted",
+      "APPROVE": "Approved",
+      "REJECT": "Rejected",
+      "RETURN": "Returned",
+      "DELEGATE": "Delegated",
+      "COMMENT": "Comment",
+      "REMIND": "Reminder sent",
+      "ESCALATE": "Escalated",
+      "REROUTE": "Re-routed",
+      "CANCEL": "Cancelled"
+    },
+    "offlineDisabled": "You are offline. Approve, reject and return need a connection — connect to the internet to decide.",
+    "offlineReadOnly": "You are offline. Showing what was last downloaded; connect to decide.",
+    "overdue": "Overdue",
+    "system": "System",
+    "requesterComment": "Requester's note: {{text}}",
+    "decidedAt": "Decided {{when}}",
+    "conflictReloaded": "The request has been reloaded from the server.",
+    "retryHint": "No answer from the server. Tap confirm again — your decision will not be applied twice.",
+    "done": {
+      "APPROVE": "Approved. The request is now: {{status}}.",
+      "REJECT": "Rejected. The request is now: {{status}}.",
+      "RETURN": "Returned for changes. The request is now: {{status}}."
+    },
+    "legacy": {
+      "title": "Decisions not sent ({{count}})",
+      "body": "These decisions were saved offline by an earlier version of the app and were not sent. Approvals now need a connection: open each request and decide again.",
+      "item": "{{action}} · {{title}} · {{when}}",
+      "one": "Your earlier offline decision ({{action}}, {{when}}) was not sent. Check the request and decide again.",
+      "dismiss": "Got it"
+    },
+    "approverReason": {
+      "LEVELS_UP": "Reporting line, {{levels}} level(s) up — {{node}}",
+      "ROLE_AT_ANCESTOR": "{{role}} at {{node}}",
+      "USERS": "Named in the approval rule",
+      "FALLBACK_ORG_ADMIN": "Fallback approver (nobody else could approve)",
+      "DELEGATED": "Delegate",
+      "ESCALATED": "Escalated to {{to}}",
+      "REROUTED": "Re-routed ({{cause}}) — {{previous}}",
+      "OTHER": "Approver"
+    },
+    "rerouteCause": {
+      "DEACTIVATED": "approver deactivated",
+      "TRANSFERRED": "approver moved",
+      "NODE_REMOVED": "position removed"
+    },
+    "escalateTo": {
+      "NEXT_LEVEL": "the next level",
+      "ORG_ADMIN": "organisation admins",
+      "FALLBACK": "the fallback approvers"
+    },
+    "boxLabel": "Show requests",
+    "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
+    "moreOnWeb": "Details on the web",
+    "actionsLabel": "Your decision",
+    "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
+    "recordHidden": "You can follow this request, but the record details are not shown to you.",
+    "pendingLocked": "Your earlier decision got no answer yet. Send it again — the decision and reason cannot be changed until the server answers.",
+    "retrySame": "Send again"
   }
 }

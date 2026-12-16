@@ -121,7 +121,7 @@ describe('mock auth — same contract as beatplan_back (PHASE2_CONTRACT §3–4)
     expect(again.profileConfirmedAt).toBe(first.profileConfirmedAt);
     expect(await api.me()).toMatchObject({ user: { name: 'Rahul S. Patil', email: 'rahul@demo.local', profileConfirmedAt: first.profileConfirmedAt } });
     expect((await api.bootstrap()).user.name).toBe('Rahul S. Patil');
-    await expect(api.confirmProfile({ email: 'bad' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(api.confirmProfile({ email: 'bad' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED', status: 400, details: [{ path: 'email', code: 'INVALID' }] });
   });
 
   it('heartbeat returns configurationVersion from the (dev-bumped) config', async () => {

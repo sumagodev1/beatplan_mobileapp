@@ -410,6 +410,18 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Takes operations out of the outbox for good (e.g. a kind of op this build no longer sends: approval decisions of
+   * builds before 2026-12-16). Callers keep what the user must still see. Run inside exclusive() so no push is in
+   * flight. Returns the removed operations.
+   */
+  async dropOperations(match: (op: OutboxOperation) => boolean): Promise<OutboxOperation[]> {
+    const gone = (await this.deps.store.listAll()).filter(match);
+    for (const op of gone) await this.deps.store.remove(op.operationId);
+    if (gone.length) this.emit();
+    return gone;
+  }
+
   listOperations(): Promise<OutboxOperation[]> {
     return this.deps.store.listAll();
   }

@@ -1,4 +1,8 @@
 /** Offline-first sync contract (BUILD_GUIDE F.7). Mirrors beatplan_back /mobile/sync/push|pull. */
+/**
+ * Approval decisions are NOT sync entities (F.7: approvals require online, PHASE6_CONTRACT §11.6). Outbox rows with
+ * entity `approval` left by builds before 2026-12-16 are taken out at start (src/core/approvals.ts legacy notes).
+ */
 export type SyncEntity = 'customer' | 'visit' | 'attendance';
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
@@ -93,6 +97,7 @@ export interface OutboxStore {
   insert(op: OutboxOperation): Promise<void>;
   get(operationId: string): Promise<OutboxOperation | null>;
   update(operationId: string, patch: Partial<OutboxOperation>): Promise<void>;
+  remove(operationId: string): Promise<void>;
   /** All ops in QUEUED state, ordered by seq. */
   listQueued(): Promise<OutboxOperation[]>;
   listAll(): Promise<OutboxOperation[]>;

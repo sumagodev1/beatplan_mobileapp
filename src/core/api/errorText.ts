@@ -1,4 +1,5 @@
 import { ApiError, detailNumber, detailString } from './types';
+import { approvalErrorReason } from '../approvals';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
 
 export type ErrorText = { key: string; params?: Record<string, unknown> };
@@ -27,6 +28,12 @@ export function describeError(e: unknown): ErrorText {
     const max = detailNumber(e, 'maxDevices');
     if (max !== null) return { key: 'errors.DEVICE_LIMIT_REACHED_max', params: { count: max } };
   }
+  // PHASE6_CONTRACT §11.6: approvals errors are CONFLICT / FORBIDDEN + details.reason (no approval-specific codes).
+  const approval = approvalErrorReason(e);
+  if (approval) {
+    if (approval === 'NOT_APPROVER' && detailString(e, 'scope') === 'OUT_OF_SCOPE') return { key: 'errors.approval.NOT_APPROVER_OUT_OF_SCOPE' };
+    return { key: `errors.approval.${approval}` };
+  }
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
@@ -40,4 +47,23 @@ export function policyFailures(e: unknown): PasswordRule[] {
   if (!(e instanceof ApiError) || e.code !== 'PASSWORD_POLICY_FAILED') return [];
   const rules = (e.details as { rules?: unknown } | undefined)?.rules;
   return Array.isArray(rules) ? rules.filter(isPasswordRule) : [];
+}
+
+/** One field-level problem of a 400 VALIDATION_FAILED (PHASE6_CONTRACT §11.8.5: details are always this list). */
+export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
+
+/**
+ * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. Entries without a string path / code are skipped; any other
+ * error (or a details shape that is not a list) gives []. Clients translate `code`, never the server's English text.
+ */
+export function validationIssues(e: unknown): ValidationIssue[] {
+  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED' || !Array.isArray(e.details)) return [];
+  const out: ValidationIssue[] = [];
+  for (const raw of e.details as unknown[]) {
+    const i = raw as { path?: unknown; code?: unknown; params?: unknown } | null;
+    if (!i || typeof i.path !== 'string' || typeof i.code !== 'string' || !i.code) continue;
+    const params = i.params && typeof i.params === 'object' && !Array.isArray(i.params) ? (i.params as Record<string, unknown>) : undefined;
+    out.push(params ? { path: i.path, code: i.code, params } : { path: i.path, code: i.code });
+  }
+  return out;
 }

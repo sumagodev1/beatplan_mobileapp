@@ -57,6 +57,13 @@ const ICONS = {
   building: { ios: 'building.2.fill', android: 'business' },
   cloudUpload: { ios: 'icloud.and.arrow.up', android: 'cloud_upload' },
   storeAdd: { ios: 'plus.app', android: 'add_business' },
+  star: { ios: 'star', android: 'star_outline' },
+  starFill: { ios: 'star.fill', android: 'star' },
+  checkboxOn: { ios: 'checkmark.square.fill', android: 'check_box' },
+  checkboxOff: { ios: 'square', android: 'check_box_outline_blank' },
+  chevronDown: { ios: 'chevron.down', android: 'expand_more' },
+  approvals: { ios: 'checkmark.seal.fill', android: 'approval' },
+  history: { ios: 'clock.arrow.circlepath', android: 'history' },
 } as const satisfies Record<string, { ios: string; android: string }>;
 
 export type IconName = keyof typeof ICONS;

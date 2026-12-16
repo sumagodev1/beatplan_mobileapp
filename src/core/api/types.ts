@@ -8,6 +8,8 @@ export const ERROR_CODES = [
   'MAINTENANCE_BLOCKED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'INTERNAL_ERROR',
   // Phase 2 (auth, sessions, devices) — PHASE2_CONTRACT §1
   'INVALID_CREDENTIALS', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'DEVICE_LIMIT_REACHED', 'PASSWORD_POLICY_FAILED',
+  // Phase 6 (PHASE6_CONTRACT §0). Approvals use CONFLICT / FORBIDDEN + details.reason (§11.6), no codes of their own.
+  'UNSUPPORTED_OPERATOR',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;
