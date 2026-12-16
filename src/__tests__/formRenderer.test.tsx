@@ -6,7 +6,9 @@
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
 import { FormRenderer, formatNumber, parseNumberInput, unsupportedFields } from '../ui/forms/FormRenderer';
+import { formatDateValue, formatTimeValue, localDigits, monthWeeks, parseDateValue } from '../ui/forms/pickers';
 import { errorText, localize } from '../ui/forms/formText';
 import type { FormSchema, FormValues, MasterOption } from '../core/forms/types';
 
@@ -109,6 +111,9 @@ function Harness({ initial = {}, showErrors = false, readOnly = false, onValues 
   );
 }
 
+// MM6: load react-native's lazily required components before the first test, not inside its time budget.
+beforeAll(() => warmUpReactNative(), 30_000);
+
 beforeEach(async () => {
   setTenantTerminology({ customer: { en: 'Outlet', hi: 'आउटलेट', mr: 'आउटलेट' } });
   await act(async () => {
@@ -138,7 +143,8 @@ describe('FormRenderer — every Phase 6 type', () => {
     fireEvent.changeText(screen.getByTestId('form-price'), '12.5');
     expect(screen.getByTestId('form-total')).toHaveProp('accessibilityLabel', 'Total: 37.5');
     fireEvent.press(screen.getByTestId('form-on-now'));
-    fireEvent.changeText(screen.getByTestId('form-at'), '09:30');
+    fireEvent.press(screen.getByTestId('form-at-type')); // typed fallback
+    fireEvent.changeText(screen.getByTestId('form-at-input'), '09:30');
     fireEvent.press(screen.getByTestId('form-agree'));
     fireEvent.press(screen.getByTestId('form-stars-4'));
     fireEvent.press(screen.getByTestId('form-tags-a'));
@@ -207,6 +213,128 @@ describe.each([
     expect(screen.getAllByText(required).length).toBeGreaterThan(0);
     expect(screen.getByText(min)).toBeTruthy();
     expect(screen.getByText(new RegExp(unsupported === 'इस फ़ोन पर' ? 'वेब पर भरें' : unsupported))).toBeTruthy();
+  });
+});
+
+describe('date and time pickers (MM2)', () => {
+  const last = (seen: FormValues[]) => seen[seen.length - 1]!;
+
+  it('date: the calendar opens on the value month, a day picks and closes; months move; typed fallback kept', () => {
+    const seen: FormValues[] = [];
+    render(<Harness initial={{ on: '2026-11-03' }} onValues={(v) => seen.push(v)} />);
+    expect(screen.getByTestId('form-on').props.accessibilityLabel).toMatch(/^Date: Tue, 3 Nov,? 2026$/);
+    fireEvent.press(screen.getByTestId('form-on'));
+    expect(screen.getByTestId('form-on-picker-month')).toHaveTextContent('November 2026');
+    expect(screen.getByTestId('form-on-picker-day-2026-11-03')).toHaveProp('accessibilityState', { selected: true, disabled: false });
+    fireEvent.press(screen.getByTestId('form-on-picker-next'));
+    expect(screen.getByTestId('form-on-picker-month')).toHaveTextContent('December 2026');
+    // today (from the app's clock) is announced as today
+    expect(screen.getByTestId('form-on-picker-day-2026-12-15')).toHaveProp('accessibilityLabel', 'Tuesday, 15 December 2026, today');
+    fireEvent.press(screen.getByTestId('form-on-picker-next'));
+    expect(screen.getByTestId('form-on-picker-month')).toHaveTextContent('January 2027');
+    fireEvent.press(screen.getByTestId('form-on-picker-prev'));
+    fireEvent.press(screen.getByTestId('form-on-picker-day-2026-12-24'));
+    expect(last(seen)).toMatchObject({ on: '2026-12-24' });
+    expect(screen.queryByTestId('form-on-picker-month')).toBeNull();
+    // fallback: type the value
+    fireEvent.press(screen.getByTestId('form-on-type'));
+    fireEvent.changeText(screen.getByTestId('form-on-input'), '2026-12-01');
+    expect(last(seen)).toMatchObject({ on: '2026-12-01' });
+  });
+
+  it('date: Today and Clear in the picker; days outside min / max are disabled', () => {
+    const seen: FormValues[] = [];
+    const ranged: FormSchema = { schemaVersion: 1, fields: [{ key: 'd', type: 'date', labels: { en: 'Due' }, min: '2026-12-10', max: '2026-12-20' }] };
+    function H() {
+      const [v, setV] = useState<FormValues>({ d: '2026-12-12' });
+      return <FormRenderer schema={ranged} values={v} today="2026-12-15" onChange={(k, x) => setV((s) => { const n = { ...s, [k]: x }; seen.push(n); return n; })} />;
+    }
+    render(<H />);
+    fireEvent.press(screen.getByTestId('form-d'));
+    expect(screen.getByTestId('form-d-picker-day-2026-12-09')).toHaveProp('accessibilityState', { selected: false, disabled: true });
+    expect(screen.getByTestId('form-d-picker-day-2026-12-21')).toHaveProp('accessibilityState', { selected: false, disabled: true });
+    fireEvent.press(screen.getByTestId('form-d-picker-today'));
+    expect(last(seen)).toEqual({ d: '2026-12-15' });
+    fireEvent.press(screen.getByTestId('form-d'));
+    fireEvent.press(screen.getByTestId('form-d-picker-clear'));
+    expect(last(seen)).toEqual({ d: null });
+  });
+
+  it('time: hour and minute radios report checked; Set writes HH:MM; Cancel changes nothing', () => {
+    const seen: FormValues[] = [];
+    render(<Harness initial={{ at: '09:30' }} onValues={(v) => seen.push(v)} />);
+    fireEvent.press(screen.getByTestId('form-at'));
+    expect(screen.getByTestId('form-at-picker-hour-9')).toHaveProp('accessibilityState', { checked: true });
+    expect(screen.getByTestId('form-at-picker-minute-30')).toHaveProp('accessibilityState', { checked: true });
+    fireEvent.press(screen.getByTestId('form-at-picker-cancel'));
+    expect(seen).toEqual([]);
+    fireEvent.press(screen.getByTestId('form-at'));
+    fireEvent.press(screen.getByTestId('form-at-picker-hour-14'));
+    fireEvent.press(screen.getByTestId('form-at-picker-minute-5'));
+    expect(screen.getByTestId('form-at-picker-hour-9')).toHaveProp('accessibilityState', { checked: false });
+    fireEvent.press(screen.getByTestId('form-at-picker-set'));
+    expect(last(seen)).toMatchObject({ at: '14:05' });
+  });
+
+  it('a value that does not parse keeps the typed field open (to be fixed), with its error', () => {
+    render(<Harness initial={{ on: '15/12/2026' }} showErrors />);
+    expect(screen.getByTestId('form-on-input').props.value).toBe('15/12/2026');
+    expect(screen.queryByTestId('form-on-type')).toBeNull();
+  });
+
+  it.each([
+    ['hi', 'दिसंबर 2026', '१५'],
+    ['mr', 'डिसेंबर २०२६', '१५'],
+  ])('%s: month / day names and digits follow the app locale', async (lang, month, day) => {
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    render(<Harness initial={{ on: '2026-12-15' }} />);
+    fireEvent.press(screen.getByTestId('form-on'));
+    expect(screen.getByTestId('form-on-picker-month')).toHaveTextContent(month);
+    if (lang === 'mr') expect(screen.getByTestId('form-on-picker-day-2026-12-15')).toHaveTextContent(day);
+    expect(screen.getByTestId('form-on-picker-day-2026-12-15').props.accessibilityLabel).toMatch(/आज$/);
+  });
+
+  it('helpers: real dates only, Sunday-first weeks, locale digits', () => {
+    expect(parseDateValue('2026-02-30')).toBeNull();
+    expect(parseDateValue('2026-02-28')).toEqual({ y: 2026, m: 2, d: 28 });
+    const weeks = monthWeeks(2026, 12); // 1 Dec 2026 is a Tuesday
+    expect(weeks[0]).toEqual([null, null, 1, 2, 3, 4, 5]);
+    expect(weeks.flat().filter(Boolean)).toHaveLength(31);
+    expect(localDigits(7, 'mr', 2)).toBe('०७');
+    expect(formatTimeValue('09:05', 'mr')).toBe('०९:०५');
+    expect(formatTimeValue('9:5', 'en')).toBe('9:5');
+    expect(formatDateValue('2026-12-16', 'en')).toMatch(/^Wed, 16 Dec,? 2026$/);
+  });
+
+  it('open pickers are large-text safe (no clipping, no fixed heights)', () => {
+    render(<Harness initial={{ on: '2026-12-15' }} />);
+    fireEvent.press(screen.getByTestId('form-on'));
+    const bad: string[] = [];
+    const walk = (n: unknown) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      const node = n as { type: string; props: Record<string, unknown>; children: unknown[] | null };
+      const style = ([] as unknown[]).concat(node.props?.style ?? []).flat(5).filter(Boolean) as Record<string, unknown>[];
+      if (node.type === 'Text' && node.props.numberOfLines) bad.push('numberOfLines');
+      if (node.props?.allowFontScaling === false) bad.push('allowFontScaling=false');
+      for (const s of style) if (typeof s.height === 'number') bad.push(`height ${String(s.height)} on ${node.type}`);
+      walk(node.children);
+    };
+    walk(screen.toJSON());
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('radios report checked (MM4)', () => {
+  it('chips, rating and list options', () => {
+    render(<Harness initial={{ kind: 'NEW', stars: 3, category: 'A' }} />);
+    expect(screen.getByTestId('form-kind-NEW')).toHaveProp('accessibilityState', { checked: true });
+    expect(screen.getByTestId('form-kind-OLD')).toHaveProp('accessibilityState', { checked: false });
+    expect(screen.getByTestId('form-stars-3').props.accessibilityState).toMatchObject({ checked: true });
+    fireEvent.press(screen.getByTestId('form-category'));
+    expect(screen.getByTestId('form-category-sheet-A')).toHaveProp('accessibilityState', { checked: true });
   });
 });
 

@@ -14,6 +14,7 @@ import type { FormSchema, MasterOption } from '../../../core/forms/types';
 import { formatDateTime } from '../../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
+import { recordSummary } from '../../../ui/forms/recordSummary';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
@@ -56,6 +57,8 @@ function ApprovalDetailScreen() {
   const legacyNote = legacy.notes.find((n) => n.requestId === id) ?? null;
   const [state, setState] = useState<{ loading: boolean; data: Loaded | null }>({ loading: true, data: null });
   const [form, setForm] = useState<{ schema: FormSchema; masters: Record<string, MasterOption[]> } | null>(null);
+  /** The form definition as received, kept when it cannot be rendered: its labels still name the values (MM3). */
+  const [rawSchema, setRawSchema] = useState<unknown>(null);
   const [choice, setChoice] = useState<ApprovalAction | null>(null);
   const [reason, setReason] = useState('');
   const [reasonErr, setReasonErr] = useState<string | null>(null);
@@ -103,16 +106,21 @@ function ApprovalDetailScreen() {
     let alive = true;
     if (!detailForm?.schema && !formKey) return;
     void (async () => {
+      let raw: unknown = null;
       try {
-        const raw = detailForm?.schema ?? (formKey ? (await actions.publishedForm(formKey))?.schema : null);
+        raw = detailForm?.schema ?? (formKey ? (await actions.publishedForm(formKey))?.schema : null);
         if (!raw) return;
+        if (alive) setRawSchema(raw);
         const schema = migrate(raw);
         const masters: Record<string, MasterOption[]> = {};
         // Dependent lists: options carry their parent's code (pull `parentCode` / `parentValueId`).
         for (const key of masterKeysOf(schema)) masters[key] = masterOptions(await repos.masters.list(key, { includeInactive: true }));
         if (alive) setForm({ schema, masters });
       } catch {
-        if (alive) setForm(null); // no usable form: the raw values are shown instead
+        if (alive) {
+          setForm(null); // no usable form: a readable summary of the values is shown instead
+          setRawSchema(raw);
+        }
       }
     })();
     return () => {
@@ -168,9 +176,70 @@ function ApprovalDetailScreen() {
     }
   }
 
+  // Decision controls in the sticky footer (UI review MM1): reachable without scrolling past the record, steps and
+  // history, and kept above the keyboard while the reason is typed.
+  const footer = showActions ? (
+    <View testID="approval-actions" accessibilityLabel={t('approvals.actionsLabel')} style={{ gap: spacing.sm }}>
+      {!online ? (
+        <Body testID="approval-offline-disabled" style={{ fontWeight: '700' }}>
+          {t('approvals.offlineDisabled')}
+        </Body>
+      ) : null}
+      {choice ? (
+        <>
+          <TextField
+            testID="approval-reason"
+            label={REASON_REQUIRED.has(choice) ? `${t('approvals.reason')} *` : t('approvals.commentOptional')}
+            value={reason}
+            onChangeText={(v) => {
+              setReason(v);
+              setReasonErr(null);
+            }}
+            multiline
+            maxLength={REASON_MAX}
+            error={reasonErr}
+            style={{ minHeight: 72, maxHeight: 140 }}
+          />
+          <View style={ACTION_ROW}>
+            <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={ACTION_BUTTON} onPress={() => setChoice(null)} />
+            <Button
+              testID="approval-confirm"
+              title={t(`approvals.confirm.${choice}`)}
+              variant={choice === 'REJECT' ? 'danger' : 'primary'}
+              style={ACTION_BUTTON}
+              loading={busy}
+              disabled={!online}
+              onPress={() => void submit(choice)}
+            />
+          </View>
+        </>
+      ) : (
+        <View style={ACTION_ROW}>
+          {offered.map((a) => (
+            <Button
+              key={a}
+              testID={`approval-${a.toLowerCase()}`}
+              title={t(`approvals.action.${a}`)}
+              icon={a === 'APPROVE' ? 'check' : a === 'REJECT' ? 'error' : 'back'}
+              variant={a === 'APPROVE' ? 'primary' : a === 'REJECT' ? 'danger' : 'secondary'}
+              style={ACTION_BUTTON}
+              disabled={!online}
+              accessibilityHint={!online ? t('approvals.offlineDisabled') : undefined}
+              onPress={() => {
+                setChoice(a);
+                setReason('');
+                setReasonErr(null);
+                setOutcome(null);
+              }}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  ) : undefined;
   const header = <ScreenHeader title={approvalTitle(s)} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
-    <Screen testID="approval-screen" header={header}>
+    <Screen testID="approval-screen" header={header} footer={footer}>
       {legacyNote ? (
         <Card testID="approval-legacy-note">
           <Body>{t('approvals.legacy.one', { action: t(`approvals.action.${legacyNote.action}`, { defaultValue: legacyNote.action }), when: formatDateTime(legacyNote.decidedAt, i18n.language) })}</Body>
@@ -198,11 +267,7 @@ function ApprovalDetailScreen() {
           form ? (
             <FormRenderer schema={form.schema} values={d.record.data} masters={form.masters} readOnly today={todayStr()} testIDPrefix="record" />
           ) : (
-            Object.entries(d.record.data).map(([k, v]) => (
-              <Body key={k}>
-                {k}: {v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)}
-              </Body>
-            ))
+            <RecordSummary data={d.record.data} rawSchema={rawSchema} />
           )
         ) : (
           <Body muted>{online ? t('common.loading') : t('approvals.recordOffline')}</Body>
@@ -253,66 +318,33 @@ function ApprovalDetailScreen() {
         </>
       ) : null}
 
-      {showActions ? (
-        <Card testID="approval-actions">
-          {!online ? (
-            <Body testID="approval-offline-disabled" style={{ fontWeight: '700' }}>
-              {t('approvals.offlineDisabled')}
-            </Body>
-          ) : null}
-          {choice ? (
-            <>
-              <TextField
-                testID="approval-reason"
-                label={REASON_REQUIRED.has(choice) ? `${t('approvals.reason')} *` : t('approvals.commentOptional')}
-                value={reason}
-                onChangeText={(v) => {
-                  setReason(v);
-                  setReasonErr(null);
-                }}
-                multiline
-                maxLength={REASON_MAX}
-                error={reasonErr}
-              />
-              <Row>
-                <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={{ flex: 1 }} onPress={() => setChoice(null)} />
-                <Button
-                  testID="approval-confirm"
-                  title={t(`approvals.confirm.${choice}`)}
-                  variant={choice === 'REJECT' ? 'danger' : 'primary'}
-                  style={{ flex: 1 }}
-                  loading={busy}
-                  disabled={!online}
-                  onPress={() => void submit(choice)}
-                />
-              </Row>
-            </>
-          ) : (
-            offered.map((a) => (
-              <Button
-                key={a}
-                testID={`approval-${a.toLowerCase()}`}
-                title={t(`approvals.action.${a}`)}
-                icon={a === 'APPROVE' ? 'check' : a === 'REJECT' ? 'error' : 'back'}
-                variant={a === 'APPROVE' ? 'primary' : a === 'REJECT' ? 'danger' : 'secondary'}
-                disabled={!online}
-                accessibilityHint={!online ? t('approvals.offlineDisabled') : undefined}
-                onPress={() => {
-                  setChoice(a);
-                  setReason('');
-                  setReasonErr(null);
-                  setOutcome(null);
-                }}
-              />
-            ))
-          )}
-        </Card>
-      ) : outcome?.kind === 'done' ? null : (
+      {showActions || outcome?.kind === 'done' ? null : (
         <Body testID="approval-no-action" muted>
           {!mayAct ? t('approvals.cannotAct') : isPending(s) ? t('approvals.notYourTurn') : t('approvals.alreadyDecided', { status: approvalStatusLabel(t, s.status) })}
         </Body>
       )}
     </Screen>
+  );
+}
+
+/** Footer buttons share a row and wrap onto a second line with large text or long translations. */
+const ACTION_ROW = { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm } as const;
+const ACTION_BUTTON = { flexGrow: 1, flexBasis: 120 } as const;
+
+/** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
+function RecordSummary({ data, rawSchema }: { data: Record<string, unknown>; rawSchema: unknown }) {
+  const { t, i18n } = useTranslation();
+  const rows = recordSummary(data, rawSchema, i18n.language, t);
+  return (
+    <View testID="approval-record-summary" style={{ gap: spacing.md }}>
+      <Body muted>{t('approvals.recordWithoutForm')}</Body>
+      {rows.map((r) => (
+        <View key={r.key} testID={`approval-record-${r.key}`} accessible accessibilityLabel={`${r.label}: ${r.value}`} style={{ gap: 2 }}>
+          <Body style={{ fontWeight: '700' }}>{r.label}</Body>
+          <Body muted={r.empty}>{r.value}</Body>
+        </View>
+      ))}
+    </View>
   );
 }
 

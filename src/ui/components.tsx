@@ -514,14 +514,18 @@ export function ErrorView({ message, onRetry, action }: { message: string; onRet
   );
 }
 
-/** Single-choice chips for tenant masters (large targets, works one-handed). */
-export function Choice({ label, options, value, onChange, error, testIDPrefix }: {
+/**
+ * Single-choice chips for tenant masters (large targets, works one-handed). `label` is always the radiogroup's
+ * accessible name; `hideLabel` keeps it for screen readers only (e.g. a segmented switcher in a header).
+ */
+export function Choice({ label, options, value, onChange, error, testIDPrefix, hideLabel }: {
   label: string; options: { value: string; label: string }[]; value: string | null; onChange: (v: string) => void; error?: string | null; testIDPrefix?: string;
+  hideLabel?: boolean;
 }) {
   const t = useTheme();
   return (
-    <View style={{ gap: spacing.xs }} accessibilityRole="radiogroup" accessibilityLabel={label}>
-      {label ? <Text style={{ fontSize: font.sm, fontWeight: '700', color: t.text }}>{label}</Text> : null}
+    <View testID={testIDPrefix} style={{ gap: spacing.xs }} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      {label && !hideLabel ? <Text style={{ fontSize: font.sm, fontWeight: '700', color: t.text }}>{label}</Text> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
         {options.map((o) => {
           const selected = o.value === value;
@@ -530,7 +534,7 @@ export function Choice({ label, options, value, onChange, error, testIDPrefix }:
               key={o.value}
               testID={testIDPrefix ? `${testIDPrefix}-${o.value}` : undefined}
               accessibilityRole="radio"
-              accessibilityState={{ selected }}
+              accessibilityState={{ checked: selected }}
               accessibilityLabel={o.label}
               onPress={() => onChange(o.value)}
               style={{

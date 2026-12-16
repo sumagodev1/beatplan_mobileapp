@@ -15,6 +15,7 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { Icon } from '../icons';
 import { Button, TextField } from '../components';
 import { errorText, localize } from './formText';
+import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, parseTimeValue, TimePickerSheet } from './pickers';
 
 /** Types the phone renders in Phase 6. */
 export const RN_SUPPORTED_TYPES = [
@@ -255,38 +256,83 @@ function NumberValue(p: FieldProps) {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * Date / time (UI review MM2): a button showing the value in the user's language opens a JS calendar or time picker
+ * (ui/forms/pickers); "Today" / "Now" fill it in one tap; "Type instead" shows the typed YYYY-MM-DD / HH:MM field as
+ * a fallback. A value that does not parse (typed wrong, older data) keeps the typed field open so it can be fixed.
+ */
 function DateTimeValue(p: FieldProps) {
-  const { t } = useTranslation();
-  const label = useLabelText(p);
+  const t = useTheme();
+  const { t: tr } = useTranslation();
   const isDate = p.field.type === 'date';
-  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={p.value == null ? '' : String(p.value)} testID={p.testID} />;
+  const [open, setOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const display = isDate ? formatDateValue(p.value, p.lang) : formatTimeValue(p.value, p.lang);
+  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={display} testID={p.testID} />;
+  const today = p.today ?? new Date().toISOString().slice(0, 10);
   const now = () => {
-    if (isDate) return p.today ?? new Date().toISOString().slice(0, 10);
+    if (isDate) return today;
     const d = new Date();
     return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
+  const hasValue = !isEmpty(p.value);
+  const parsed = isDate ? parseDateValue(p.value) : parseTimeValue(p.value);
+  const showTyped = typing || (hasValue && !parsed);
+  const format = isDate ? tr('forms.dateFormat') : tr('forms.timeFormat');
+  const choose = isDate ? tr('forms.picker.chooseDate') : tr('forms.picker.chooseTime');
+  const pick = (v: string | null) => {
+    setOpen(false);
+    p.onChange(v);
+  };
   return (
     <View style={{ gap: spacing.xs }}>
-      <TextField
+      <FieldLabel text={p.label} help={p.help} required={p.required} />
+      <Pressable
         testID={p.testID}
-        label={`${label} (${isDate ? t('forms.dateFormat') : t('forms.timeFormat')})`}
-        placeholder={isDate ? t('forms.dateFormat') : t('forms.timeFormat')}
-        value={p.value == null ? '' : String(p.value)}
-        keyboardType="numbers-and-punctuation"
-        autoCorrect={false}
-        onChangeText={(v) => p.onChange(v.trim() === '' ? null : v.trim())}
-        error={p.error}
-      />
-      <View style={{ flexDirection: 'row' }}>
-        <Button
-          testID={`${p.testID}-now`}
-          variant="ghost"
-          icon={isDate ? 'calendar' : 'clock'}
-          title={isDate ? t('forms.today') : t('forms.now')}
-          onPress={() => p.onChange(now())}
-        />
+        accessibilityRole="button"
+        accessibilityLabel={`${p.required ? `${p.label}, ${tr('forms.required')}` : p.label}: ${display || choose}`}
+        accessibilityHint={isDate ? tr('forms.picker.openDate') : tr('forms.picker.openTime')}
+        onPress={() => setOpen(true)}
+        style={{
+          minHeight: TOUCH_MIN, borderWidth: 1.5, borderColor: p.error ? t.danger : t.border, borderRadius: radius.md, backgroundColor: t.surface,
+          paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+        }}
+      >
+        <Icon name={isDate ? 'calendar' : 'clock'} size={20} color={t.primaryText} />
+        <Text style={{ flex: 1, fontSize: font.md, color: display ? t.text : t.textMuted }}>{display || choose}</Text>
+        <Icon name="chevronDown" size={20} color={t.textMuted} />
+      </Pressable>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+        <Button testID={`${p.testID}-now`} variant="ghost" icon={isDate ? 'calendar' : 'clock'} title={isDate ? tr('forms.today') : tr('forms.now')} onPress={() => p.onChange(now())} />
+        {hasValue && !parsed ? null : (
+          <Button testID={`${p.testID}-type`} variant="ghost" title={typing ? tr('forms.picker.usePicker') : tr('forms.picker.typeInstead')} onPress={() => setTyping((v) => !v)} />
+        )}
       </View>
-      {p.help ? <HelpText text={p.help} /> : null}
+      {showTyped ? (
+        <TextField
+          testID={`${p.testID}-input`}
+          label={`${p.label} (${format})`}
+          placeholder={format}
+          value={p.value == null ? '' : String(p.value)}
+          keyboardType="numbers-and-punctuation"
+          autoCorrect={false}
+          onChangeText={(v) => p.onChange(v.trim() === '' ? null : v.trim())}
+          error={p.error}
+        />
+      ) : p.error ? (
+        <ErrorLine text={p.error} testID={`${p.testID}-error`} />
+      ) : null}
+      {isDate ? (
+        <DatePickerSheet
+          visible={open} title={p.label} value={p.value} today={today} lang={p.lang} min={p.field.min} max={p.field.max}
+          clearable={!p.required} onPick={pick} onClose={() => setOpen(false)} testID={`${p.testID}-picker`}
+        />
+      ) : (
+        <TimePickerSheet
+          visible={open} title={p.label} value={p.value} now={now} lang={p.lang} clearable={!p.required}
+          onPick={pick} onClose={() => setOpen(false)} testID={`${p.testID}-picker`}
+        />
+      )}
     </View>
   );
 }
@@ -334,7 +380,7 @@ function RatingValue(p: FieldProps) {
             testID={`${p.testID}-${n}`}
             disabled={p.readOnly}
             accessibilityRole="radio"
-            accessibilityState={{ selected: v === n, disabled: p.readOnly }}
+            accessibilityState={{ checked: v === n, disabled: p.readOnly }}
             accessibilityLabel={tr('forms.ratingOf', { value: n, max })}
             onPress={() => p.onChange(v === n && !p.required ? null : n)}
             style={{ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: 'center', justifyContent: 'center' }}
@@ -428,7 +474,7 @@ function ChipGroup({ testID, options, selected, multi, label, onToggle, optLabel
             key={o.value}
             testID={`${testID}-${o.value}`}
             accessibilityRole={multi ? 'checkbox' : 'radio'}
-            accessibilityState={multi ? { checked: on } : { selected: on }}
+            accessibilityState={{ checked: on }}
             accessibilityLabel={optLabel(o)}
             onPress={() => onToggle(o.value)}
             style={{
@@ -481,7 +527,7 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
               <Pressable
                 testID={`${testID}-${item.value}`}
                 accessibilityRole={multi ? 'checkbox' : 'radio'}
-                accessibilityState={multi ? { checked: on } : { selected: on }}
+                accessibilityState={{ checked: on }}
                 accessibilityLabel={optLabel(item)}
                 onPress={() => onToggle(item.value)}
                 style={{ minHeight: TOUCH_MIN, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: t.border }}

@@ -641,6 +641,23 @@
       "MAX_time": "{{limit}} किंवा त्यापूर्वीची वेळ असावी.",
       "MIN_datetime": "{{limit}} किंवा त्यानंतर असावे.",
       "MAX_datetime": "{{limit}} किंवा त्यापूर्वी असावे."
+    },
+    "picker": {
+      "chooseDate": "तारीख निवडा",
+      "chooseTime": "वेळ निवडा",
+      "prevMonth": "मागील महिना",
+      "nextMonth": "पुढील महिना",
+      "clear": "काढा",
+      "typeInstead": "टाइप करा",
+      "usePicker": "निवडून भरा",
+      "openDate": "कॅलेंडर उघडते",
+      "openTime": "वेळ निवडण्याचा पर्याय उघडते",
+      "todayMark": "{{date}}, आज",
+      "hours": "तास",
+      "minutes": "मिनिटे",
+      "hourN": "{{value}} वाजता",
+      "minuteN": "{{value}} मिनिटे",
+      "set": "सेट करा"
     }
   },
   "approvals": {
@@ -751,6 +768,10 @@
     "escalateTo": {
       "NEXT_LEVEL": "पुढील स्तर",
       "ORG_ADMIN": "संस्था प्रशासक"
-    }
+    },
+    "boxLabel": "विनंत्या दाखवा",
+    "recordWithoutForm": "या रेकॉर्डचा फॉर्म या फोनवर नाही, त्यामुळे मूल्ये फॉर्मशिवाय दाखवली आहेत.",
+    "moreOnWeb": "तपशील वेबवर",
+    "actionsLabel": "तुमचा निर्णय"
   }
 }

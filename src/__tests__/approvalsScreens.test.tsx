@@ -4,8 +4,10 @@
  * buttons disabled with a message, inbox still readable), conflict and refusal display, legacy offline decisions
  * note, en / hi / mr. Plus the app actions behind them (online-only send, same operationId on retry, server wins).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import * as formEngine from '../core/forms/engine';
 import i18n, { setTenantTerminology } from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import { parseApprovalDetail, summaryOf, type ApprovalDetail, type LegacyDecisionNote } from '../core/approvals';
@@ -89,6 +91,9 @@ async function setLang(lng: string) {
   });
 }
 
+// MM6: load react-native's lazily required components before the first test, not inside its time budget.
+beforeAll(() => warmUpReactNative(), 30_000);
+
 beforeEach(async () => {
   jest.clearAllMocks();
   jest.restoreAllMocks();
@@ -164,14 +169,69 @@ describe('approvals inbox', () => {
     useApp.setState({ bootstrap: perms(['visit.field.view']) });
     render(<ApprovalsInbox />);
     expect(screen.getByTestId('permission-denied')).toBeTruthy();
-    useApp.setState({ bootstrap: { ...demoBootstrap, modules: demoBootstrap.modules.filter((m) => m !== 'approvals') } as Bootstrap });
+    // Unmount first: changing the store while the screen is mounted re-renders ModuleGate outside act().
     screen.unmount();
+    useApp.setState({ bootstrap: { ...demoBootstrap, modules: demoBootstrap.modules.filter((m) => m !== 'approvals') } as Bootstrap });
     render(<ApprovalsInbox />);
     expect(screen.queryByTestId('approvals-screen')).toBeNull();
   });
 });
 
+describe('approvals inbox: box switcher (MM5)', () => {
+  it('the radiogroup has a name; options report checked', async () => {
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ ...summary, box: 'mine' }]);
+    render(<ApprovalsInbox />);
+    await screen.findByTestId('approval-apr-1');
+    expect(screen.getByTestId('approvals-box')).toHaveProp('accessibilityLabel', tr('approvals.boxLabel'));
+    expect(screen.queryByText(tr('approvals.boxLabel'))).toBeNull(); // screen-reader only
+    expect(screen.getByTestId('approvals-box-mine')).toHaveProp('accessibilityState', { checked: true });
+    expect(screen.getByTestId('approvals-box-delegated')).toHaveProp('accessibilityState', { checked: false });
+  });
+});
+
 describe('approval detail', () => {
+  it('decision buttons and the reason field sit in the sticky footer (MM1)', async () => {
+    render(<ApprovalDetailScreen />);
+    const footer = await screen.findByTestId('approval-screen-footer');
+    for (const a of ['approve', 'reject', 'return']) expect(within(footer).getByTestId(`approval-${a}`)).toBeTruthy();
+    fireEvent.press(within(footer).getByTestId('approval-reject'));
+    expect(within(screen.getByTestId('approval-screen-footer')).getByTestId('approval-reason')).toBeTruthy();
+    expect(within(screen.getByTestId('approval-screen-footer')).getByTestId('approval-confirm')).toBeTruthy();
+  });
+
+  it('view-only role: no footer, the note stays in the body', async () => {
+    useApp.setState({ bootstrap: perms(['approval.inbox.view']) });
+    render(<ApprovalDetailScreen />);
+    await screen.findByTestId('approval-no-action');
+    expect(screen.queryByTestId('approval-screen-footer')).toBeNull();
+  });
+
+  it('record without a usable form: readable labels and formatted values, no raw keys or JSON (MM3)', async () => {
+    const data = { item_name: 'Laptop', qty: 1200, needed_on: '2026-12-20', approved: true, specs: { ram: 16 }, tags: ['a', 'b'], note: null };
+    const raw = { schemaVersion: 1, fields: [{ key: 'item_name', type: 'text', labels: { en: 'Item', hi: 'सामान', mr: 'वस्तू' } }, { key: 'tags', type: 'multiselect', labels: { en: 'Tags' }, options: [{ value: 'a', labels: { en: 'Urgent' } }, { value: 'b', labels: { en: 'IT' } }] }] };
+    const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 9, schema: raw } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    jest.spyOn(formEngine, 'migrate').mockImplementation(() => {
+      throw new Error('unsupported schema');
+    });
+    render(<ApprovalDetailScreen />);
+    const box = await screen.findByTestId('approval-record-summary');
+    expect(box).toHaveTextContent(contains(tr('approvals.recordWithoutForm')));
+    expect(screen.getByTestId('approval-record-item_name')).toHaveProp('accessibilityLabel', 'Item: Laptop');
+    expect(screen.getByTestId('approval-record-tags')).toHaveProp('accessibilityLabel', 'Tags: Urgent, IT');
+    expect(screen.getByTestId('approval-record-qty')).toHaveProp('accessibilityLabel', 'Qty: 1,200');
+    expect(screen.getByTestId('approval-record-needed_on').props.accessibilityLabel).toMatch(/^Needed on: Sun, 20 Dec,? 2026$/);
+    expect(screen.getByTestId('approval-record-approved')).toHaveProp('accessibilityLabel', `Approved: ${tr('common.yes')}`);
+    expect(screen.getByTestId('approval-record-specs')).toHaveProp('accessibilityLabel', `Specs: ${tr('approvals.moreOnWeb')}`);
+    expect(screen.getByTestId('approval-record-note')).toHaveProp('accessibilityLabel', `Note: ${tr('forms.noValue')}`);
+    expect(box).not.toHaveTextContent(/[{}]|item_name/);
+    // known fields first, in form order
+    const order = within(box).getAllByTestId(/^approval-record-(?!summary)/).map((n) => n.props.testID);
+    expect(order.slice(0, 2)).toEqual(['approval-record-item_name', 'approval-record-tags']);
+  });
+
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);
     expect(await screen.findByTestId('approval-summary')).toHaveTextContent(/Rahul Patil/);

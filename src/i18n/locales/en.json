@@ -641,6 +641,23 @@
       "MAX_time": "Must be at or before {{limit}}.",
       "MIN_datetime": "Must be on or after {{limit}}.",
       "MAX_datetime": "Must be on or before {{limit}}."
+    },
+    "picker": {
+      "chooseDate": "Choose a date",
+      "chooseTime": "Choose a time",
+      "prevMonth": "Previous month",
+      "nextMonth": "Next month",
+      "clear": "Clear",
+      "typeInstead": "Type instead",
+      "usePicker": "Use the picker",
+      "openDate": "Opens the calendar",
+      "openTime": "Opens the time picker",
+      "todayMark": "{{date}}, today",
+      "hours": "Hour",
+      "minutes": "Minutes",
+      "hourN": "Hour {{value}}",
+      "minuteN": "{{value}} minutes",
+      "set": "Set"
     }
   },
   "approvals": {
@@ -751,6 +768,10 @@
     "escalateTo": {
       "NEXT_LEVEL": "the next level",
       "ORG_ADMIN": "organisation admins"
-    }
+    },
+    "boxLabel": "Show requests",
+    "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
+    "moreOnWeb": "Details on the web",
+    "actionsLabel": "Your decision"
   }
 }

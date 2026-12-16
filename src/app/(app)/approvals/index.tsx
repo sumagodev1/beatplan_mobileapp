@@ -67,7 +67,8 @@ function ApprovalsInbox() {
   const header = (
     <ScreenHeader title={t('approvals.title')} subtitle={t('approvals.subtitle', { count: counts.mine + counts.delegated })} onBack={goBack} backTestID="approvals-back">
       <Choice
-        label=""
+        label={t('approvals.boxLabel')}
+        hideLabel
         testIDPrefix="approvals-box"
         value={box}
         onChange={(v) => setBox(v as InboxBox)}

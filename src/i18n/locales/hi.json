@@ -641,6 +641,23 @@
       "MAX_time": "{{limit}} या उससे पहले का समय होना चाहिए।",
       "MIN_datetime": "{{limit}} या उसके बाद होना चाहिए।",
       "MAX_datetime": "{{limit}} या उससे पहले होना चाहिए।"
+    },
+    "picker": {
+      "chooseDate": "तारीख चुनें",
+      "chooseTime": "समय चुनें",
+      "prevMonth": "पिछला महीना",
+      "nextMonth": "अगला महीना",
+      "clear": "हटाएँ",
+      "typeInstead": "टाइप करें",
+      "usePicker": "चुनकर भरें",
+      "openDate": "कैलेंडर खोलता है",
+      "openTime": "समय चुनने का विकल्प खोलता है",
+      "todayMark": "{{date}}, आज",
+      "hours": "घंटा",
+      "minutes": "मिनट",
+      "hourN": "{{value}} बजे",
+      "minuteN": "{{value}} मिनट",
+      "set": "सेट करें"
     }
   },
   "approvals": {
@@ -751,6 +768,10 @@
     "escalateTo": {
       "NEXT_LEVEL": "अगले स्तर",
       "ORG_ADMIN": "संगठन व्यवस्थापकों"
-    }
+    },
+    "boxLabel": "अनुरोध दिखाएँ",
+    "recordWithoutForm": "इस रिकॉर्ड का फ़ॉर्म इस फ़ोन पर नहीं है, इसलिए मान बिना फ़ॉर्म के दिखाए गए हैं।",
+    "moreOnWeb": "विवरण वेब पर",
+    "actionsLabel": "आपका निर्णय"
   }
 }
