@@ -173,7 +173,9 @@
     "holiday": "Today is a holiday: {{name}}",
     "optionalHoliday": "Optional holiday today: {{name}}",
     "weeklyOff": "Today is your weekly off.",
-    "halfDayOff": "Today is a half-day weekly off."
+    "halfDayOff": "Today is a half-day weekly off.",
+    "showStops": "Show stops ({{count}})",
+    "hideStops": "Hide stops"
   },
   "visit": {
     "title": "{{visit}}",
@@ -201,7 +203,11 @@
     "startUnplanned": "Start unplanned {{visit}}",
     "comment": "Reason",
     "commentPlaceholder": "Why? This is sent with the request.",
-    "commentRequired": "Enter a reason."
+    "commentRequired": "Enter a reason.",
+    "confirmBody": "Are you sure? The {{visit}} will move to “{{state}}”.",
+    "confirmBodyPlain": "Are you sure?",
+    "confirmAction": "Yes, {{action}}",
+    "commentOptional": "Reason (optional)"
   },
   "customers": {
     "title": "{{customers}}",
@@ -225,7 +231,7 @@
     "detailTitle": "{{customer}} details",
     "notOnPhone": "This {{customer}} is not on this phone. Sync and try again.",
     "email": "E-mail",
-    "taxId": "GST / tax ID",
+    "taxId": "{{tax_id}}",
     "type": "Type",
     "class": "Class",
     "priority": "Priority",
@@ -287,10 +293,12 @@
       "away": "{{distance}} away",
       "match": {
         "phone": "Same phone",
-        "taxId": "Same tax ID",
+        "taxId": "Same {{tax_id}}",
         "code": "Same code",
         "name": "Similar name nearby"
-      }
+      },
+      "hidden": "A similar {{customer}} exists that you can't see — ask your manager, or create with a reason.",
+      "hiddenTitle": "Not visible to you"
     }
   },
   "sync": {
@@ -528,7 +536,8 @@
     "visit": "Visit",
     "visits": "Visits",
     "position": "Position",
-    "territory": "Territory"
+    "territory": "Territory",
+    "tax_id": "Tax ID"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -939,5 +948,11 @@
     "nextHolidays": "Next holidays",
     "noHolidays": "No holidays coming up.",
     "optional": "optional"
+  },
+  "units": {
+    "m": "{{value}} m",
+    "km": "{{value}} km",
+    "ft": "{{value}} ft",
+    "mi": "{{value}} mi"
   }
 }

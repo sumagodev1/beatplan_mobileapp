@@ -173,7 +173,9 @@
     "holiday": "आज छुट्टी है: {{name}}",
     "optionalHoliday": "आज वैकल्पिक छुट्टी: {{name}}",
     "weeklyOff": "आज आपकी साप्ताहिक छुट्टी है।",
-    "halfDayOff": "आज आधे दिन की साप्ताहिक छुट्टी है।"
+    "halfDayOff": "आज आधे दिन की साप्ताहिक छुट्टी है।",
+    "showStops": "स्टॉप दिखाएँ ({{count}})",
+    "hideStops": "स्टॉप छिपाएँ"
   },
   "visit": {
     "title": "{{visit}}",
@@ -201,7 +203,11 @@
     "startUnplanned": "अनियोजित {{visit}} शुरू करें",
     "comment": "कारण",
     "commentPlaceholder": "क्यों? यह अनुरोध के साथ भेजा जाएगा।",
-    "commentRequired": "कारण लिखें।"
+    "commentRequired": "कारण लिखें।",
+    "confirmBody": "क्या आप निश्चित हैं? {{visit}} “{{state}}” में चली जाएगी।",
+    "confirmBodyPlain": "क्या आप निश्चित हैं?",
+    "confirmAction": "हाँ, {{action}}",
+    "commentOptional": "कारण (वैकल्पिक)"
   },
   "customers": {
     "title": "{{customers}}",
@@ -225,7 +231,7 @@
     "detailTitle": "{{customer}} का विवरण",
     "notOnPhone": "यह {{customer}} इस फ़ोन पर नहीं है। सिंक करके फिर से कोशिश करें।",
     "email": "ई-मेल",
-    "taxId": "जीएसटी / टैक्स आईडी",
+    "taxId": "{{tax_id}}",
     "type": "प्रकार",
     "class": "वर्ग",
     "priority": "प्राथमिकता",
@@ -287,10 +293,12 @@
       "away": "{{distance}} दूर",
       "match": {
         "phone": "एक ही फ़ोन",
-        "taxId": "एक ही टैक्स आईडी",
+        "taxId": "एक ही {{tax_id}}",
         "code": "एक ही कोड",
         "name": "पास में मिलता-जुलता नाम"
-      }
+      },
+      "hidden": "एक मिलता-जुलता {{customer}} मौजूद है जिसे आप नहीं देख सकते — अपने मैनेजर से पूछें, या कारण बताकर नया बनाएँ।",
+      "hiddenTitle": "आपको दिखाई नहीं देता"
     }
   },
   "sync": {
@@ -528,7 +536,8 @@
     "visit": "विज़िट",
     "visits": "विज़िट",
     "position": "पद",
-    "territory": "क्षेत्र"
+    "territory": "क्षेत्र",
+    "tax_id": "टैक्स आईडी"
   },
   "passwordRule": {
     "minLength": "कम से कम {{count}} अक्षर",
@@ -939,5 +948,11 @@
     "nextHolidays": "आने वाली छुट्टियाँ",
     "noHolidays": "कोई आने वाली छुट्टी नहीं।",
     "optional": "वैकल्पिक"
+  },
+  "units": {
+    "m": "{{value}} मी",
+    "km": "{{value}} किमी",
+    "ft": "{{value}} फ़ुट",
+    "mi": "{{value}} मील"
   }
 }

@@ -12,7 +12,8 @@ import { masterKeysOf } from './forms/FormRenderer';
 import { label } from '../core/workflow/workflow';
 import type { Customer, MasterValue } from '../core/db/models';
 import { verificationTone } from '../core/customers/record';
-import type { DuplicateCandidate } from '../core/customers/duplicates';
+import { selectableCandidateIds, type DuplicateCandidate } from '../core/customers/duplicates';
+import { formatDistance } from '../i18n';
 import { Body, Button, Card, Choice, Pill, Row } from './components';
 import { useLocalQuery } from './hooks';
 import { Sheet } from './forms/pickers';
@@ -62,16 +63,6 @@ export function VerificationBadge({ customer, showVerified = false }: { customer
   return <Pill testID={`verification-${tone}`} label={text} tone={pillTone} icon={icon} />;
 }
 
-/** "12 m" / "1.2 km" (or miles when the organization uses them). */
-export function formatDistance(m: number | null, unit: 'KM' | 'MI' = 'KM'): string {
-  if (m === null) return '';
-  if (unit === 'MI') {
-    const mi = m / 1609.344;
-    return mi < 0.1 ? `${Math.round(m * 3.281)} ft` : `${mi.toFixed(1)} mi`;
-  }
-  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
-}
-
 export type DuplicateChoice = { kind: 'USE_EXISTING'; existingId: string } | { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds: string[] };
 
 /**
@@ -79,21 +70,23 @@ export type DuplicateChoice = { kind: 'USE_EXISTING'; existingId: string } | { k
  * with a reason from the tenant master `duplicate_override_reason`. Nothing is lost: cancelling keeps the form / the
  * queued item as it is.
  */
-export function DuplicateSheet({ visible, candidates, onChoose, onClose, source, distanceUnit }: {
+export function DuplicateSheet({ visible, candidates, onChoose, onClose, source }: {
   visible: boolean;
   candidates: DuplicateCandidate[];
   onChoose: (c: DuplicateChoice) => void;
   onClose: () => void;
   /** `phone` = found on this phone (pre-check); `server` = the server's answer. */
   source: 'phone' | 'server';
-  distanceUnit?: 'KM' | 'MI';
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const theme = useTheme();
   const masters = useMasters(useMemo(() => [MASTER_LIST.duplicateOverrideReason], []));
   const [reason, setReason] = useState<string | null>(null);
   const [showReason, setShowReason] = useState(false);
   const reasons = masters.options(MASTER_LIST.duplicateOverrideReason);
+  const hidden = candidates.filter((c) => c.outOfScope);
+  /** What the out-of-scope candidates matched on (null = none of them). */
+  const hiddenMatches = hidden.length ? [...new Set(hidden.flatMap((c) => c.matchedOn))] : null;
   const close = () => {
     setReason(null);
     setShowReason(false);
@@ -106,7 +99,7 @@ export function DuplicateSheet({ visible, candidates, onChoose, onClose, source,
       disabled={!reason}
       onPress={() => {
         if (!reason) return;
-        onChoose({ kind: 'CREATE_WITH_REASON', reason, candidateIds: candidates.map((c) => c.id) });
+        onChoose({ kind: 'CREATE_WITH_REASON', reason, candidateIds: selectableCandidateIds(candidates) });
         setReason(null);
         setShowReason(false);
       }}
@@ -118,19 +111,35 @@ export function DuplicateSheet({ visible, candidates, onChoose, onClose, source,
   return (
     <Sheet visible={visible} title={t('customers.dup.title')} onClose={close} testID="duplicate-sheet" footer={footer}>
       <Body>{t(source === 'server' ? 'customers.dup.server' : 'customers.dup.phone', { count: candidates.length })}</Body>
-      {candidates.map((c) => (
+      {candidates.filter((c) => !c.outOfScope).map((c) => (
         <Card key={c.id} testID={`duplicate-candidate-${c.id}`}>
-          <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{c.name || t('common.notAvailable')}</Text>
+          <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{c.name || c.code || t('common.notAvailable')}</Text>
           <Row style={{ flexWrap: 'wrap' }}>
-            {c.code ? <Pill label={c.code} /> : null}
+            {c.code && c.name ? <Pill label={c.code} /> : null}
             {c.matchedOn.map((m) => (
               <Pill key={m} tone="warning" label={t(`customers.dup.match.${m}`)} />
             ))}
-            {c.distanceM !== null ? <Pill tone="info" icon="location" label={t('customers.dup.away', { distance: formatDistance(c.distanceM, distanceUnit) })} /> : null}
+            {c.distanceM !== null ? <Pill tone="info" icon="location" label={t('customers.dup.away', { distance: formatDistance(c.distanceM, i18n.language) })} /> : null}
           </Row>
           <Button testID={`duplicate-use-${c.id}`} variant="secondary" icon="check" title={t('customers.dup.useExisting')} onPress={() => onChoose({ kind: 'USE_EXISTING', existingId: c.id })} />
         </Card>
       ))}
+      {hiddenMatches ? (
+        // Redacted by the server (outside my scope): said once, with only what matched; it cannot be picked.
+        <Card testID="duplicate-candidate-hidden">
+          <Row style={{ gap: spacing.sm }}>
+            <Pill tone="neutral" icon="shield" label={t('customers.dup.hiddenTitle')} />
+          </Row>
+          <Body>{t('customers.dup.hidden')}</Body>
+          {hiddenMatches.length ? (
+            <Row style={{ flexWrap: 'wrap' }}>
+              {hiddenMatches.map((m) => (
+                <Pill key={m} tone="warning" label={t(`customers.dup.match.${m}`)} />
+              ))}
+            </Row>
+          ) : null}
+        </Card>
+      ) : null}
       {showReason ? (
         <View style={{ gap: spacing.sm }}>
           {reasons.length ? (

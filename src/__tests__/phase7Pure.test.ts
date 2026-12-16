@@ -3,7 +3,7 @@
  * exit criterion 2 on the phone side), customer wire mapping, org calendar and assigned beats.
  */
 import {
-  candidatesFromDetails, DEFAULT_DUPLICATE_RULES, distanceM, duplicateRules, findDuplicates, nameSimilarity, normalizePhone, normalizeTaxId,
+  candidatesFromDetails, DEFAULT_DUPLICATE_RULES, HIDDEN_CANDIDATE_PREFIX, selectableCandidateIds, distanceM, duplicateRules, findDuplicates, nameSimilarity, normalizePhone, normalizeTaxId,
   type DuplicateRow,
 } from '../core/customers/duplicates';
 import { createPayload, customerFromServer, emptyCustomer, isActiveCustomer, updatePayload, verificationTone } from '../core/customers/record';
@@ -64,9 +64,27 @@ describe('duplicate pre-check', () => {
   });
   it('reads server candidates defensively', () => {
     expect(candidatesFromDetails({ candidates: [{ id: 'x', name: 'N', code: null, distanceM: 12, score: 0.9, matchedOn: ['name', 'bogus'] }, { name: 'no id' }] }))
-      .toEqual([{ id: 'x', name: 'N', code: null, distanceM: 12, score: 0.9, matchedOn: ['name'] }]);
+      .toEqual([{ id: 'x', name: 'N', code: null, distanceM: 12, score: 0.9, matchedOn: ['name'], outOfScope: false }]);
     expect(candidatesFromDetails(null)).toEqual([]);
     expect(candidatesFromDetails({ candidates: 'nope' })).toEqual([]);
+  });
+
+  it('UI review M15: a redacted (out-of-scope) candidate is kept, flagged, never "null", and never sent as an id', () => {
+    const got = candidatesFromDetails({
+      candidates: [
+        { id: 'c-1', name: 'Visible', code: 'OUT-1', distanceM: 5, score: 1, matchedOn: ['phone'], outOfScope: false },
+        { id: null, name: null, code: null, distanceM: null, score: null, matchedOn: ['taxId'], outOfScope: true },
+      ],
+      hiddenMatches: 1,
+    });
+    expect(got).toHaveLength(2);
+    expect(got[1]).toMatchObject({ name: '', code: null, distanceM: null, matchedOn: ['taxId'], outOfScope: true });
+    expect(got[1]!.id.startsWith(HIDDEN_CANDIDATE_PREFIX)).toBe(true);
+    expect(selectableCandidateIds(got)).toEqual(['c-1']);
+    // Unflagged but nothing identifying (older redaction) → treated as out of scope too.
+    expect(candidatesFromDetails({ candidates: [{ id: null, name: null, code: null, matchedOn: ['name'] }] })[0]).toMatchObject({ outOfScope: true });
+    // Only the count: one hidden entry is still shown.
+    expect(candidatesFromDetails({ candidates: [], hiddenMatches: 2 })).toEqual([expect.objectContaining({ outOfScope: true, matchedOn: [] })]);
   });
 });
 

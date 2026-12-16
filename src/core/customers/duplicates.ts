@@ -11,7 +11,19 @@ import type { MasterValue } from '../db/models';
 import { isActiveStatus } from './record';
 
 export type MatchKind = 'phone' | 'taxId' | 'code' | 'name';
-export type DuplicateCandidate = { id: string; name: string; code: string | null; distanceM: number | null; score: number; matchedOn: MatchKind[] };
+/**
+ * A possible duplicate. `outOfScope` (PHASE7 review H1 / UI review M15): a customer outside the caller's scope matched —
+ * the server withholds id / name / code / distance / score (null) and sends only `matchedOn`. Such a candidate cannot be
+ * chosen ("Use this one"); the phone gives it a local id (`hidden:<n>`) for display only, never sent to the server.
+ */
+export type DuplicateCandidate = { id: string; name: string; code: string | null; distanceM: number | null; score: number; matchedOn: MatchKind[]; outOfScope: boolean };
+
+/** Local id of an out-of-scope candidate the server sent without one. */
+export const HIDDEN_CANDIDATE_PREFIX = 'hidden:';
+/** Ids the server may be told about (create-with-reason): out-of-scope candidates have none. */
+export function selectableCandidateIds(list: readonly DuplicateCandidate[]): string[] {
+  return list.filter((c) => !c.outOfScope && !c.id.startsWith(HIDDEN_CANDIDATE_PREFIX)).map((c) => c.id);
+}
 
 export type DuplicateProbe = {
   id?: string | null;
@@ -128,7 +140,7 @@ export function findDuplicates(
       }
     }
     if (!matchedOn.length) continue;
-    out.push({ id: r.id, name: r.name, code: r.code ?? null, distanceM: dist === null ? null : Math.round(dist), score: Math.round(score * 100) / 100, matchedOn });
+    out.push({ id: r.id, name: r.name, code: r.code ?? null, distanceM: dist === null ? null : Math.round(dist), score: Math.round(score * 100) / 100, matchedOn, outOfScope: false });
   }
   const exact = (c: DuplicateCandidate) => (c.matchedOn.some((m) => m !== 'name') ? 1 : 0);
   return out.sort((a, b) => exact(b) - exact(a) || b.score - a.score || (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity));
@@ -140,18 +152,29 @@ export function candidatesFromDetails(details: unknown): DuplicateCandidate[] {
   if (!Array.isArray(list)) return [];
   const kinds: readonly string[] = ['phone', 'taxId', 'code', 'name'];
   const out: DuplicateCandidate[] = [];
-  for (const c of list) {
-    if (!c || typeof c !== 'object') continue;
+  list.forEach((c, i) => {
+    if (!c || typeof c !== 'object') return;
     const r = c as Record<string, unknown>;
-    if (typeof r.id !== 'string' || !r.id) continue;
+    const id = typeof r.id === 'string' && r.id ? r.id : null;
+    const name = typeof r.name === 'string' ? r.name.trim() : '';
+    const code = typeof r.code === 'string' && r.code ? r.code : null;
+    // Redacted (security H1): flagged, or nothing identifying at all. Never shown as "null".
+    const outOfScope = r.outOfScope === true || (!id && !name && !code);
+    if (!id && !outOfScope) return;
     out.push({
-      id: r.id,
-      name: typeof r.name === 'string' ? r.name : '',
-      code: typeof r.code === 'string' ? r.code : null,
-      distanceM: typeof r.distanceM === 'number' && Number.isFinite(r.distanceM) ? r.distanceM : null,
+      id: outOfScope ? `${HIDDEN_CANDIDATE_PREFIX}${i}` : id!,
+      name: outOfScope ? '' : name,
+      code: outOfScope ? null : code,
+      distanceM: !outOfScope && typeof r.distanceM === 'number' && Number.isFinite(r.distanceM) ? r.distanceM : null,
       score: typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : 0,
       matchedOn: Array.isArray(r.matchedOn) ? (r.matchedOn.filter((m) => typeof m === 'string' && kinds.includes(m)) as MatchKind[]) : [],
+      outOfScope,
     });
+  });
+  // `hiddenMatches` (count of redacted matches) without any redacted candidate in the list: still say one exists.
+  const hiddenCount = details && typeof details === 'object' ? (details as { hiddenMatches?: unknown }).hiddenMatches : undefined;
+  if (typeof hiddenCount === 'number' && hiddenCount > 0 && !out.some((c) => c.outOfScope)) {
+    out.push({ id: `${HIDDEN_CANDIDATE_PREFIX}n`, name: '', code: null, distanceM: null, score: 0, matchedOn: [], outOfScope: true });
   }
   return out;
 }

@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../core/app';
 import { getFix, type Fix } from '../../core/location';
 import { orgDayOf, orgTimeZone } from '../../core/orgTime';
-import { parseOrgSettings } from '../../core/calendar';
 import { validate as validateForm } from '../../core/forms/engine';
 import type { CustomerContact } from '../../core/db/models';
 import type { CustomerInput, DuplicateOverride } from '../../core/customers/record';
@@ -62,8 +61,6 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const online = useApp((s) => s.online);
   const syncing = useApp((s) => s.syncing);
   const timeZone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
-  const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
-  const distanceUnit = useMemo(() => parseOrgSettings(rawSettings)?.distanceUnit ?? 'KM', [rawSettings]);
   const masters = useMasters(CUSTOMER_LISTS);
   const existing = useLocalQuery(() => (id ? repos.customers.get(id) : Promise.resolve(null)), [id]);
   const custom = useCustomerCustomFields();
@@ -316,7 +313,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       ) : null}
 
       <InlineError testID="customer-save-error" message={err} />
-      <DuplicateSheet visible={!!dups} candidates={dups ?? []} source="phone" distanceUnit={distanceUnit} onChoose={onDuplicateChoice} onClose={() => { setDups(null); setPending(null); }} />
+      <DuplicateSheet visible={!!dups} candidates={dups ?? []} source="phone" onChoose={onDuplicateChoice} onClose={() => { setDups(null); setPending(null); }} />
     </Screen>
   );
 }

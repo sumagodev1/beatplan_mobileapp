@@ -7,7 +7,7 @@ import { canCreateUnplannedVisit } from '../../../core/authz';
 import { CUSTOMER_STATUS_LIST, isActiveCustomer } from '../../../core/customers/record';
 import { label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
 import { formatDateTime, formatDay } from '../../../i18n';
-import { Body, Button, Card, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
+import { Body, Card, CtaBar, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
@@ -117,9 +117,9 @@ function CustomerDetail() {
   const visitRow = (v: (typeof visits)[number]) => {
     const st = wf ? stateOf(wf, v.status) : undefined;
     return (
-      <Card key={v.id} testID={`customer-visit-${v.id}`} onPress={() => router.push(`/(app)/visit/${v.id}`)} accessibilityLabel={`${formatDay(`${v.plannedDate}T00:00:00`, i18n.language)}, ${label(st?.labels, i18n.language, v.status)}`}>
+      <Card key={v.id} testID={`customer-visit-${v.id}`} onPress={() => router.push(`/(app)/visit/${v.id}`)} accessibilityLabel={`${formatDay(v.plannedDate, i18n.language)}, ${label(st?.labels, i18n.language, v.status)}`}>
         <Row style={{ flexWrap: 'wrap' }}>
-          <Text style={{ flex: 1, color: theme.text, fontWeight: '700', fontSize: font.md }}>{formatDay(`${v.plannedDate}T00:00:00`, i18n.language)}</Text>
+          <Text style={{ flex: 1, color: theme.text, fontWeight: '700', fontSize: font.md }}>{formatDay(v.plannedDate, i18n.language)}</Text>
           <Pill label={label(st?.labels, i18n.language, v.status)} tone={st ? TONE[st.category] : 'neutral'} />
           <SyncBadge status={v.syncStatus} />
         </Row>
@@ -128,8 +128,14 @@ function CustomerDetail() {
     );
   };
 
+  // UI review M18: the primary action stays in reach — sticky in the footer, not mid-scroll.
+  const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) && (!c.assignedUserId || c.assignedUserId === meId);
+  const footer = showUnplanned ? (
+    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={startUnplanned} />
+  ) : undefined;
+
   return (
-    <Screen testID="customer-detail-screen" header={header}>
+    <Screen testID="customer-detail-screen" header={header} footer={footer}>
       <Row style={{ flexWrap: 'wrap' }}>
         <VerificationBadge customer={c} showVerified />
         {!isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) ? <Pill testID="customer-inactive" tone="neutral" label={t('customers.inactive')} /> : null}
@@ -193,12 +199,7 @@ function CustomerDetail() {
         </>
       ) : null}
 
-      {unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) && (!c.assignedUserId || c.assignedUserId === meId) ? (
-        <>
-          <Button testID="customer-unplanned-visit" icon="location" variant="secondary" title={t('visit.startUnplanned')} loading={unplannedBusy} onPress={startUnplanned} />
-          <InlineError testID="customer-unplanned-error" message={unplannedErr} />
-        </>
-      ) : null}
+      {showUnplanned ? <InlineError testID="customer-unplanned-error" message={unplannedErr} /> : null}
 
       <SectionLabel text={t('customers.upcoming')} />
       {upcoming.length ? upcoming.map(visitRow) : <Body muted testID="customer-no-upcoming">{t('customers.noUpcoming')}</Body>}

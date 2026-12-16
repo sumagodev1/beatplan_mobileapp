@@ -6,7 +6,7 @@ import { actions, useApp } from '../../core/app';
 import { ApiError } from '../../core/api/types';
 import { CORRECTABLE_FIELDS, parseEmployeeProfile, PROFILE_MASTER_LIST, type CorrectableField, type EmployeeProfile } from '../../core/employeeProfile';
 import { correctionSchema, profileConfirmSchema, validate, type FieldErrors } from '../../validation/schemas';
-import { formatDay } from '../../i18n';
+import { formatDate } from '../../i18n';
 import { Body, Button, Card, Divider, ListRow, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
 import { useErrorText, useFieldError } from '../../ui/hooks';
@@ -44,7 +44,7 @@ export default function ProfileConfirm() {
   const values: Partial<Record<CorrectableField, string | null>> = {
     mobile: me?.user.mobile ?? null,
     employeeCode: me?.user.employeeCode ?? null,
-    ...(profile ? profileValues(profile, (list, code) => masters.labelOf(list, code), (d) => formatDay(`${d}T00:00:00`, i18n.language)) : {}),
+    ...(profile ? profileValues(profile, (list, code) => masters.labelOf(list, code), (d) => formatDate(d, i18n.language)) : {}),
   };
   // Only fields this organization actually holds can be flagged (mobile / code always).
   const shownFields = CORRECTABLE_FIELDS.filter((f) => values[f] !== undefined && (values[f] !== null || f === 'mobile' || f === 'employeeCode'));

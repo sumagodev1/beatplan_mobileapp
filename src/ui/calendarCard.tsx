@@ -7,7 +7,7 @@ import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { todayStr, useApp } from '../core/app';
 import { localizedName, parseCalendar, parseOrgSettings, upcomingHolidays, type Weekday } from '../core/calendar';
-import { formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { formatClock, formatDay, isSupported, LOCALE_TAG } from '../i18n';
 import { Card, Divider, ListRow, SectionLabel } from './components';
 
 /** Weekday code → localized short name (13 Dec 2026 was a Sunday). */
@@ -44,7 +44,7 @@ export function CalendarCard() {
             testID={`calendar-shift-${i}`}
             icon="clock"
             title={localizedName(s, lang)}
-            value={[`${s.startTime}–${s.endTime}`, s.graceMinutes ? t('calendar.grace', { count: s.graceMinutes }) : null, s.breakMinutes ? t('calendar.break', { count: s.breakMinutes }) : null].filter(Boolean).join(' · ')}
+            value={[`${formatClock(s.startTime, lang)}–${formatClock(s.endTime, lang)}`, s.graceMinutes ? t('calendar.grace', { count: s.graceMinutes }) : null, s.breakMinutes ? t('calendar.break', { count: s.breakMinutes }) : null].filter(Boolean).join(' · ')}
           />
         </View>
       ))}
@@ -59,7 +59,7 @@ export function CalendarCard() {
         testID="calendar-holidays"
         icon="flag"
         title={t('calendar.nextHolidays')}
-        value={holidays.length ? holidays.map((h) => `${formatDay(`${h.date}T00:00:00`, lang)} — ${localizedName(h, lang)}${h.optional ? ` (${t('calendar.optional')})` : ''}`).join('\n') : t('calendar.noHolidays')}
+        value={holidays.length ? holidays.map((h) => `${formatDay(h.date, lang)} — ${localizedName(h, lang)}${h.optional ? ` (${t('calendar.optional')})` : ''}`).join('\n') : t('calendar.noHolidays')}
       />
     </Card>
   );

@@ -11,7 +11,7 @@
 import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { isSupported, LOCALE_TAG } from '../../i18n';
+import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
 import { Button } from '../components';
 import { Icon } from '../icons';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
@@ -63,17 +63,18 @@ function fmt(date: Date, lang: string, opts: Intl.DateTimeFormatOptions): string
   }
 }
 
-/** Field display: "Wed, 16 Dec 2026" in the user's language; an unparseable value is shown as typed. */
+/** Field display: "Wed, 16 Dec 2026" in the user's language, ordered by the organization's date format; an unparseable value is shown as typed. */
 export function formatDateValue(v: unknown, lang: string): string {
   const p = parseDateValue(v);
   if (!p) return v == null ? '' : String(v);
-  return fmt(utc(p.y, p.m, p.d), lang, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  return formatDayWithYear(dateValue(p.y, p.m, p.d), lang);
 }
 
-/** Field display: 24-hour "09:30" in the user's digits; an unparseable value is shown as typed. */
+/** Field display: "09:30" (or "09:30 am" when the organization uses a 12-hour clock) in the user's digits; an unparseable value is shown as typed. */
 export function formatTimeValue(v: unknown, lang: string): string {
   const p = parseTimeValue(v);
   if (!p) return v == null ? '' : String(v);
+  if (getOrgFormat().hour12) return formatClock(timeValue(p.h, p.min), lang);
   return `${localDigits(p.h, lang, 2)}:${localDigits(p.min, lang, 2)}`;
 }
 

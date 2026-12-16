@@ -6,7 +6,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
 import { env } from '../config/env';
 import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
@@ -161,6 +161,12 @@ export const useApp = create<AppStore>(() => ({
   disclosureQueued: false,
   disclosureTextUpdated: false,
 }));
+
+// PHASE7 UI review M12 / L12: every date, time and distance on the phone follows the organization's localisation
+// (bootstrap.orgSettings: date format, 12 / 24 h, km / mi). Signed out / older bootstrap → defaults.
+useApp.subscribe((s, prev) => {
+  if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings) setOrgFormat(s.bootstrap?.orgSettings ?? null);
+});
 const set = useApp.setState;
 const get = useApp.getState;
 

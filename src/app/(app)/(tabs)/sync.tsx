@@ -196,9 +196,10 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
       ) : duplicate ? (
         <>
           <Body testID="op-duplicate">{t('sync.duplicateHelp', { count: candidates.length })}</Body>
-          {candidates.slice(0, 3).map((c) => (
-            <Body key={c.id} muted>{`• ${c.name}${c.code ? ` (${c.code})` : ''}`}</Body>
+          {candidates.filter((c) => !c.outOfScope).slice(0, 3).map((c) => (
+            <Body key={c.id} muted>{`• ${c.name || c.code || t('common.notAvailable')}${c.code && c.name ? ` (${c.code})` : ''}`}</Body>
           ))}
+          {candidates.some((c) => c.outOfScope) ? <Body testID="op-duplicate-hidden" muted>{`• ${t('customers.dup.hidden')}`}</Body> : null}
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DUPLICATE_SUSPECTED })}</Body>
           <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
           <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />

@@ -11,6 +11,7 @@ import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButto
 import { spacing } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
+import { Sheet } from '../../../ui/forms/pickers';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { MASTER_LIST } from '../../../core/masterLists';
@@ -18,7 +19,8 @@ import { MASTER_LIST } from '../../../core/masterLists';
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
  * mark-missed have their own forms; any other transition of the workflow (seed v2: cancel, request reschedule) is a
- * button named by the transition's labels, asking for a comment when the transition needs one (PHASE7 §11.7.4).
+ * button named by the transition's labels (PHASE7 §11.7.4). Those never run on one tap (UI review M17): a confirmation
+ * sheet says where the visit goes, with the reason field in it — required when the transition needs a comment.
  */
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
 export default function VisitScreenRoute() {
@@ -48,8 +50,8 @@ function VisitScreen() {
     return { visit, customer, outcomes, reasons };
   }, [id]);
 
-  const [mode, setMode] = useState<'complete' | 'missed' | 'action' | null>(null);
-  /** The generic workflow action waiting for its comment (mode 'action'). */
+  const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
+  /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
@@ -93,13 +95,21 @@ function VisitScreen() {
     }
   }
 
+  /** Confirm sheet → runs the pending workflow action (reason required when the transition needs a comment). */
+  async function confirmAction() {
+    if (!pending) return;
+    const reason = notes.trim();
+    if (needsComment(transitionFor(wf!, visit!.status, pending)) && !reason) return setErrors({ notes: { key: 'visit.commentRequired' } });
+    setErrors({});
+    if (await run(() => actions.runVisitAction(visit!.id, pending, reason || null))) setPending(null);
+  }
+  const closeConfirm = () => {
+    setPending(null);
+    setNotes('');
+    setErrors({});
+  };
+
   async function submit() {
-    if (mode === 'action' && pending) {
-      if (!notes.trim()) return setErrors({ notes: { key: 'visit.commentRequired' } });
-      setErrors({});
-      if (await run(() => actions.runVisitAction(visit!.id, pending, notes))) setPending(null);
-      return;
-    }
     if (mode === 'complete') {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
@@ -119,15 +129,15 @@ function VisitScreen() {
   const nameOf = (a: string) => actionLabel(wf, a, i18n.language, visit.status) ?? t(`sync.action.${a}`, { defaultValue: label(stateOf(wf, transitionFor(wf, visit.status, a)?.to ?? '')?.labels, i18n.language, a) });
   const startAction = (a: string) =>
     fieldAction(() => {
-      if (needsComment(transitionFor(wf, visit.status, a))) {
-        setPending(a);
-        setNotes('');
-        setErrors({});
-        setMode('action');
-      } else {
-        void run(() => actions.runVisitAction(visit.id, a, null));
-      }
+      setPending(a);
+      setNotes('');
+      setErrors({});
+      setErr(null);
     });
+  const pendingTransition = pending ? transitionFor(wf, visit.status, pending) : null;
+  const pendingRequired = needsComment(pendingTransition);
+  const pendingTarget = pendingTransition ? stateOf(wf, pendingTransition.to) : undefined;
+  const pendingDestructive = pendingTarget?.category === 'CANCELLED';
 
   const customer = data?.customer;
   const statusLabel = label(state?.labels, i18n.language, visit.status);
@@ -140,7 +150,7 @@ function VisitScreen() {
     mode !== null ? (
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
-        <Button title={t('common.cancel')} variant="ghost" onPress={() => { setMode(null); setPending(null); }} />
+        <Button title={t('common.cancel')} variant="ghost" onPress={() => setMode(null)} />
       </>
     ) : primary === 'check_in' ? (
       <CtaBar
@@ -203,11 +213,6 @@ function VisitScreen() {
           {!canExecute && workflowActs.length ? <Body testID="visit-view-only" muted>{t('authz.viewOnly')}</Body> : null}
           {!primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
-      ) : mode === 'action' && pending ? (
-        <Card testID="visit-action-form">
-          <Body style={{ fontWeight: '700' }}>{nameOf(pending)}</Body>
-          <TextField testID="visit-comment" label={t('visit.comment')} placeholder={t('visit.commentPlaceholder')} value={notes} onChangeText={setNotes} multiline maxLength={2000} error={fieldError('notes')} />
-        </Card>
       ) : (
         <Card>
           <Choice
@@ -221,6 +226,37 @@ function VisitScreen() {
           <TextField testID="visit-notes" label={t('visit.notes')} placeholder={t('visit.notesPlaceholder')} value={notes} onChangeText={setNotes} multiline maxLength={500} error={fieldError('notes')} />
         </Card>
       )}
+      <Sheet
+        visible={!!pending}
+        title={pending ? nameOf(pending) : ''}
+        onClose={closeConfirm}
+        testID="visit-action-form"
+        footer={
+          <Button
+            testID="visit-action-submit"
+            variant={pendingDestructive ? 'danger' : 'primary'}
+            title={pending ? t('visit.confirmAction', { action: nameOf(pending) }) : ''}
+            loading={busy}
+            onPress={() => void confirmAction()}
+            style={{ flexGrow: 1 }}
+          />
+        }
+      >
+        <Body testID="visit-action-confirm-body">
+          {pendingTarget ? t('visit.confirmBody', { state: label(pendingTarget.labels, i18n.language, pendingTarget.code) }) : t('visit.confirmBodyPlain')}
+        </Body>
+        <TextField
+          testID="visit-comment"
+          label={pendingRequired ? t('visit.comment') : t('visit.commentOptional')}
+          placeholder={t('visit.commentPlaceholder')}
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+          maxLength={2000}
+          error={fieldError('notes')}
+        />
+        <InlineError testID="visit-action-error" message={err} />
+      </Sheet>
     </Screen>
   );
 }

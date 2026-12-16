@@ -161,7 +161,7 @@ describe('add customer', () => {
 
   it('offline pre-check finds a duplicate → create with a reason (sent as duplicateOverride)', async () => {
     useApp.setState({ online: false });
-    const find = jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 40, score: 1, matchedOn: ['phone'] }]);
+    const find = jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 40, score: 1, matchedOn: ['phone'], outOfScope: false }]);
     const create = jest.spyOn(actions, 'createCustomer').mockResolvedValue('new-1');
     render(<CustomerForm />);
     fireEvent.changeText(await screen.findByTestId('customer-name'), 'Ganesh Kirana 2');
@@ -185,7 +185,7 @@ describe('add customer', () => {
   });
 
   it('"use this one" opens the existing customer and saves nothing', async () => {
-    jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: null, distanceM: null, score: 1, matchedOn: ['taxId'] }]);
+    jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([{ id: 'c-1', name: 'Shree Ganesh Kirana', code: null, distanceM: null, score: 1, matchedOn: ['taxId'], outOfScope: false }]);
     const create = jest.spyOn(actions, 'createCustomer');
     render(<CustomerForm />);
     fireEvent.changeText(await screen.findByTestId('customer-name'), 'Ganesh');
@@ -223,7 +223,7 @@ describe('Sync centre: server duplicate', () => {
   const op: OutboxOperation = {
     operationId: 'op-dup', seq: 1, entity: 'customer', entityId: 'local-1', op: 'CREATE', payload: { name: 'Ganesh Kirana 2' }, baseVersion: null,
     status: 'FAILED', attempts: 1, lastErrorCode: 'DUPLICATE_SUSPECTED', lastErrorMessage: 'dup',
-    lastErrorDetails: { candidates: [{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 20, score: 1, matchedOn: ['phone'] }] },
+    lastErrorDetails: { candidates: [{ id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 20, score: 1, matchedOn: ['phone'], outOfScope: false }] },
     nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
   };
   it('shows the item under Issues with "Review and choose" (no plain retry) and resolves it', async () => {
@@ -237,6 +237,43 @@ describe('Sync centre: server duplicate', () => {
     await act(async () => fireEvent.press(await screen.findByTestId('duplicate-use-c-1')));
     expect(resolve).toHaveBeenCalledWith('op-dup', { kind: 'USE_EXISTING', existingId: 'c-1' });
   });
+
+  it('UI review M15: a redacted candidate (outOfScope) says so — never "null" — and create-with-reason sends only visible ids', async () => {
+    const redacted: OutboxOperation = {
+      ...op,
+      lastErrorDetails: {
+        candidates: [
+          { id: 'c-1', name: 'Shree Ganesh Kirana', code: 'OUT-0001', distanceM: 20, score: 1, matchedOn: ['phone'], outOfScope: false },
+          { id: null, name: null, code: null, distanceM: null, score: null, matchedOn: ['taxId'], outOfScope: true },
+        ],
+        hiddenMatches: 1,
+      },
+    };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([redacted]);
+    const resolve = jest.spyOn(actions, 'resolveCustomerDuplicate').mockResolvedValue(null);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findByTestId('op-duplicate-hidden')).toBeTruthy();
+    expect(screen.queryByText(/null/)).toBeNull();
+    fireEvent.press(screen.getByTestId('resolve-duplicate'));
+    expect(await screen.findByTestId('duplicate-candidate-hidden')).toBeTruthy();
+    expect(screen.getAllByText(/A similar Customer exists that you can't see/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId(/duplicate-use-hidden/)).toBeNull();
+    fireEvent.press(screen.getByTestId('duplicate-create-anyway'));
+    fireEvent.press(await screen.findByTestId('duplicate-reason-DIFFERENT_BRANCH'));
+    await act(async () => fireEvent.press(screen.getByTestId('duplicate-create-confirm')));
+    expect(resolve).toHaveBeenCalledWith('op-dup', { kind: 'CREATE_WITH_REASON', reason: 'DIFFERENT_BRANCH', candidateIds: ['c-1'] });
+  });
+
+  it('only redacted candidates, in Marathi: the hidden message, no "Use this one"', async () => {
+    await setLang('mr');
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([{ ...op, lastErrorDetails: { candidates: [{ id: null, name: null, code: null, distanceM: null, score: null, matchedOn: ['phone'], outOfScope: true }] } }]);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findByTestId('op-duplicate-hidden')).toBeTruthy();
+    expect(screen.getByText(/तुम्ही पाहू शकत नाही/)).toBeTruthy();
+    expect(screen.queryByText(/null/)).toBeNull();
+  });
 });
 
 describe('Beat tab: my beats', () => {
@@ -244,10 +281,34 @@ describe('Beat tab: my beats', () => {
     render(<BeatScreen />);
     fireEvent.press(await screen.findByTestId('beat-view-beats'));
     expect(await screen.findByTestId('beat-card-b-3')).toBeTruthy();
-    expect(screen.getByTestId('beat-stop-c-1')).toBeTruthy();
+    expect(screen.getByTestId('beat-stop-c-1')).toBeTruthy(); // a single beat opens expanded
     fireEvent.press(screen.getByTestId('beat-span-week'));
     expect(await screen.findByTestId('beat-card-b-1')).toBeTruthy();
     expect(screen.getByTestId('beat-card-b-2')).toBeTruthy();
+  });
+  it('UI review M18: several beats are collapsed summaries; "Show stops" expands one (stops are list rows)', async () => {
+    render(<BeatScreen />);
+    fireEvent.press(await screen.findByTestId('beat-view-beats'));
+    fireEvent.press(await screen.findByTestId('beat-span-week'));
+    expect(await screen.findByTestId('beat-card-b-1')).toBeTruthy();
+    const b1 = beats.find((b) => b.id === 'b-1')!;
+    const first = b1.customers[0]!.customerId;
+    expect(screen.queryByTestId(`beat-stop-${first}`)).toBeNull();
+    fireEvent.press(screen.getByTestId('beat-toggle-b-1'));
+    expect(await screen.findByTestId(`beat-stop-${first}`)).toBeTruthy();
+    expect(screen.getByText('Hide stops')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('beat-toggle-b-1'));
+    await waitFor(() => expect(screen.queryByTestId(`beat-stop-${first}`)).toBeNull());
+  });
+  it('UI review H4: the beat priority pill shows the `priority` master label, not the raw code', async () => {
+    render(<BeatScreen />);
+    fireEvent.press(await screen.findByTestId('beat-view-beats'));
+    fireEvent.press(await screen.findByTestId('beat-span-week'));
+    await screen.findByTestId('beat-card-b-1');
+    const codes = new Set(beats.map((b) => b.priority).filter(Boolean));
+    expect(codes.size).toBeGreaterThan(0);
+    for (const code of codes) expect(screen.queryByText(String(code))).toBeNull();
+    expect(screen.getAllByText(/^(High|Medium|Low)$/).length).toBeGreaterThan(0);
   });
   it('a holiday of the calendar shows a banner on the visits view', async () => {
     const cal = { ...demoCalendar(TODAY), holidays: [{ id: 'h-test', date: TODAY, name: 'Test Day', labels: { en: 'Test Day', hi: 'टेस्ट दिवस', mr: 'चाचणी दिवस' }, typeCode: 'NATIONAL', optional: false }] };
@@ -304,12 +365,19 @@ describe('Profile: work calendar from the bootstrap (offline)', () => {
   it('shows shift, weekly offs and next holidays; hidden without a calendar', async () => {
     const { unmount } = render(<Profile />);
     expect(await screen.findByTestId('calendar-card')).toBeTruthy();
-    expect(screen.getByText(/09:30–18:30/)).toBeTruthy();
+    // UI review M12: the demo organization uses a 12-hour clock ('hh:mm A').
+    expect(screen.getByText(/09:30 am–06:30 pm/i)).toBeTruthy();
     expect(screen.getByTestId('calendar-weekly-offs')).toBeTruthy();
     unmount();
     useApp.setState({ bootstrap: boot({ calendar: undefined, orgSettings: undefined }) });
     render(<Profile />);
     expect(screen.queryByTestId('calendar-card')).toBeNull();
+  });
+  it('UI review M12: a 24-hour organization shows 09:30–18:30', async () => {
+    useApp.setState({ bootstrap: boot({ orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays], timeFormat: 'HH:mm' } }) });
+    render(<Profile />);
+    expect(await screen.findByTestId('calendar-card')).toBeTruthy();
+    expect(screen.getByText(/09:30–18:30/)).toBeTruthy();
   });
 });
 
@@ -323,6 +391,11 @@ describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
     await act(async () => fireEvent.press(await screen.findByTestId('customer-unplanned-visit')));
     expect(create).toHaveBeenCalledWith('c-5');
     expect(router.push).toHaveBeenCalledWith('/(app)/visit/v-new');
+  });
+
+  it('UI review H4: the add form offers the `priority` master (chooser present)', async () => {
+    render(<CustomerForm />);
+    expect(await screen.findByTestId('priority-HIGH')).toBeTruthy();
   });
 
   it('customer detail: hidden without visit.unplanned.create', async () => {
@@ -346,12 +419,33 @@ describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
     render(<VisitScreen />);
     expect(await screen.findByText('Request reschedule')).toBeTruthy();
     fireEvent.press(screen.getByTestId('visit-action-cancel'));
-    await act(async () => fireEvent.press(await screen.findByTestId('visit-submit')));
+    // UI review M17: a confirmation sheet, with the reason in it.
+    expect(await screen.findByTestId('visit-action-form')).toBeTruthy();
+    expect(screen.getByTestId('visit-action-confirm-body')).toBeTruthy();
+    await act(async () => fireEvent.press(await screen.findByTestId('visit-action-submit')));
     expect(screen.getByText('Enter a reason.')).toBeTruthy();
     expect(run).not.toHaveBeenCalled();
     fireEvent.changeText(screen.getByTestId('visit-comment'), 'Shop closed');
-    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-action-submit')));
     expect(run).toHaveBeenCalledWith('v-1', 'cancel', 'Shop closed');
+  });
+
+  it('UI review M17: a transition without a required comment still asks for confirmation (never one tap)', async () => {
+    const wf = demoBootstrap.workflows.visit;
+    const relaxed = { ...wf, transitions: wf.transitions.map((tr) => (tr.action === 'cancel' ? { ...tr, reasonRequired: false, evidence: { ...(tr.evidence ?? {}), comment: false } } : tr)) };
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, visit: relaxed } as Bootstrap['workflows'] }) });
+    useLocalSearchParams.mockReturnValue({ id: 'v-1' });
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit);
+    const run = jest.spyOn(actions, 'runVisitAction').mockResolvedValue(undefined);
+    render(<VisitScreen />);
+    fireEvent.press(await screen.findByTestId('visit-action-cancel'));
+    expect(run).not.toHaveBeenCalled();
+    expect(await screen.findByText('Reason (optional)')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('visit-action-form-cancel'));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('visit-action-cancel'));
+    await act(async () => fireEvent.press(await screen.findByTestId('visit-action-submit')));
+    expect(run).toHaveBeenCalledWith('v-1', 'cancel', null);
   });
 
   it('visit in Hindi: action labels from the transition', async () => {

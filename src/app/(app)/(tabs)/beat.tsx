@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, todayStr, useApp } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { formatDay } from '../../../i18n';
-import { Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
+import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
@@ -224,7 +224,21 @@ function MyBeats() {
     const beats = data?.beats ?? [];
     return span === 'day' ? beatsForDay(beats, today).map((b) => ({ beat: b, days: [today] })) : beatsForWeek(beats, week);
   }, [data, span, today, week]);
-  const dayName = (d: string) => formatDay(`${d}T00:00:00`, i18n.language);
+  const dayName = (d: string) => formatDay(d, i18n.language);
+  // UI review M18: each beat is a summary card; its stops are separate rows of the same FlatList (virtualized, so a
+  // 60-stop beat never becomes one tall card). Collapsed by default, except when there is a single beat.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => toggled[id] ?? rows.length === 1;
+  const items: BeatItem[] = useMemo(() => {
+    const out: BeatItem[] = [];
+    for (const r of rows) {
+      out.push({ kind: 'beat', key: `b:${r.beat.id}`, ...r });
+      if (toggled[r.beat.id] ?? rows.length === 1) {
+        for (const bc of r.beat.customers) out.push({ kind: 'stop', key: `s:${r.beat.id}:${bc.customerId}`, beatId: r.beat.id, n: bc.sequence, customerId: bc.customerId });
+      }
+    }
+    return out;
+  }, [rows, toggled]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -247,39 +261,61 @@ function MyBeats() {
         <ErrorView message={t('common.loadFailed')} onRetry={reload} />
       ) : (
         <FlatList
-          data={rows}
-          keyExtractor={(r) => r.beat.id}
+          data={items}
+          keyExtractor={(r) => r.key}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+          initialNumToRender={12}
+          windowSize={7}
           refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
           ListEmptyComponent={<Empty icon="route" message={span === 'day' ? t('beat.noBeatsToday') : t('beat.noBeatsWeek')} />}
           ListFooterComponent={rows.length ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center', marginTop: spacing.md }}>{t('beat.readOnly')}</Text> : undefined}
-          renderItem={({ item: { beat, days } }) => (
-            <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[beat.name, t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
-              <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
-                <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="route" size={20} color={theme.primaryText} />
+          renderItem={({ item }) => {
+            if (item.kind === 'stop') {
+              return (
+                <View style={{ paddingLeft: spacing.lg }}>
+                  <BeatStop n={item.n} customer={data?.customers.get(item.customerId) ?? null} />
                 </View>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{beat.name}</Text>
-                  <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[beat.code, beat.territoryName, t('beat.customerCount', { count: beat.customers.length })].filter(Boolean).join(' · ')}</Text>
-                </View>
-              </Row>
-              <Row style={{ flexWrap: 'wrap' }}>
-                {span === 'week' ? days.map((d) => <Pill key={d} tone={d === today ? 'primary' : 'neutral'} label={dayName(d)} />) : null}
-                {beat.frequency ? <Pill label={masters.labelOf(MASTER_LIST.visitFrequency, beat.frequency) ?? beat.frequency} /> : null}
-                {beat.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf(MASTER_LIST.priority, beat.priority) ?? beat.priority} /> : null}
-              </Row>
-              {beat.customers.map((bc) => (
-                <BeatStop key={bc.customerId} n={bc.sequence} customer={data?.customers.get(bc.customerId) ?? null} />
-              ))}
-            </Card>
-          )}
+              );
+            }
+            const { beat, days } = item;
+            const open = isOpen(beat.id);
+            return (
+              <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[beat.name, t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
+                <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+                  <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="route" size={20} color={theme.primaryText} />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{beat.name}</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[beat.code, beat.territoryName, t('beat.customerCount', { count: beat.customers.length })].filter(Boolean).join(' · ')}</Text>
+                  </View>
+                </Row>
+                <Row style={{ flexWrap: 'wrap' }}>
+                  {span === 'week' ? days.map((d) => <Pill key={d} tone={d === today ? 'primary' : 'neutral'} label={dayName(d)} />) : null}
+                  {beat.frequency ? <Pill label={masters.labelOf(MASTER_LIST.visitFrequency, beat.frequency) ?? beat.frequency} /> : null}
+                  {beat.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf(MASTER_LIST.priority, beat.priority) ?? beat.priority} /> : null}
+                </Row>
+                {beat.customers.length ? (
+                  <Button
+                    testID={`beat-toggle-${beat.id}`}
+                    variant="ghost"
+                    icon={open ? 'chevronUp' : 'chevronDown'}
+                    title={open ? t('beat.hideStops') : t('beat.showStops', { count: beat.customers.length })}
+                    onPress={() => setToggled((m) => ({ ...m, [beat.id]: !open }))}
+                  />
+                ) : null}
+              </Card>
+            );
+          }}
         />
       )}
     </View>
   );
 }
 const BEAT_LISTS = [MASTER_LIST.visitFrequency, MASTER_LIST.priority];
+type BeatItem =
+  | { kind: 'beat'; key: string; beat: BeatRecord; days: string[] }
+  | { kind: 'stop'; key: string; beatId: string; n: number; customerId: string };
 
 function BeatStop({ n, customer }: { n: number; customer: Customer | null }) {
   const { t } = useTranslation();

@@ -173,7 +173,9 @@
     "holiday": "आज सुट्टी आहे: {{name}}",
     "optionalHoliday": "आज ऐच्छिक सुट्टी: {{name}}",
     "weeklyOff": "आज तुमची साप्ताहिक सुट्टी आहे.",
-    "halfDayOff": "आज अर्ध्या दिवसाची साप्ताहिक सुट्टी आहे."
+    "halfDayOff": "आज अर्ध्या दिवसाची साप्ताहिक सुट्टी आहे.",
+    "showStops": "थांबे दाखवा ({{count}})",
+    "hideStops": "थांबे लपवा"
   },
   "visit": {
     "title": "{{visit}}",
@@ -201,7 +203,11 @@
     "startUnplanned": "अनियोजित {{visit}} सुरू करा",
     "comment": "कारण",
     "commentPlaceholder": "का? हे विनंतीसोबत पाठवले जाईल.",
-    "commentRequired": "कारण लिहा."
+    "commentRequired": "कारण लिहा.",
+    "confirmBody": "तुम्हाला खात्री आहे का? {{visit}} “{{state}}” मध्ये जाईल.",
+    "confirmBodyPlain": "तुम्हाला खात्री आहे का?",
+    "confirmAction": "होय, {{action}}",
+    "commentOptional": "कारण (ऐच्छिक)"
   },
   "customers": {
     "title": "{{customers}}",
@@ -225,7 +231,7 @@
     "detailTitle": "{{customer}} तपशील",
     "notOnPhone": "हा {{customer}} या फोनवर नाही. सिंक करून पुन्हा प्रयत्न करा.",
     "email": "ई-मेल",
-    "taxId": "जीएसटी / कर क्रमांक",
+    "taxId": "{{tax_id}}",
     "type": "प्रकार",
     "class": "वर्ग",
     "priority": "प्राधान्य",
@@ -287,10 +293,12 @@
       "away": "{{distance}} अंतरावर",
       "match": {
         "phone": "तोच फोन",
-        "taxId": "तोच कर क्रमांक",
+        "taxId": "तोच {{tax_id}}",
         "code": "तोच कोड",
         "name": "जवळ मिळतेजुळते नाव"
-      }
+      },
+      "hidden": "असाच एक {{customer}} आहे जो तुम्ही पाहू शकत नाही — तुमच्या व्यवस्थापकाला विचारा, किंवा कारण देऊन नवीन तयार करा.",
+      "hiddenTitle": "तुम्हाला दिसत नाही"
     }
   },
   "sync": {
@@ -528,7 +536,8 @@
     "visit": "भेट",
     "visits": "भेटी",
     "position": "पद",
-    "territory": "क्षेत्र"
+    "territory": "क्षेत्र",
+    "tax_id": "कर क्रमांक"
   },
   "passwordRule": {
     "minLength": "किमान {{count}} अक्षरे",
@@ -939,5 +948,11 @@
     "nextHolidays": "पुढील सुट्ट्या",
     "noHolidays": "पुढे कोणतीही सुट्टी नाही.",
     "optional": "ऐच्छिक"
+  },
+  "units": {
+    "m": "{{value}} मी",
+    "km": "{{value}} किमी",
+    "ft": "{{value}} फूट",
+    "mi": "{{value}} मैल"
   }
 }

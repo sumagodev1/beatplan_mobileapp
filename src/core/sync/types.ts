@@ -197,4 +197,6 @@ export type PushErrorDetails = {
   missing?: string[];
   /** PHASE7 §11.7.4: FORBIDDEN by a transition's permissions — any one of them would allow it. */
   anyOf?: string[];
+  /** PHASE7 review H1 / UI review M15: DUPLICATE_SUSPECTED — how many matches are outside the caller's scope (redacted). */
+  hiddenMatches?: number;
 };
