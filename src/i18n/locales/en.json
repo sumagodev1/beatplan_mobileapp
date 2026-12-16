@@ -742,7 +742,7 @@
     "system": "System",
     "requesterComment": "Requester's note: {{text}}",
     "decidedAt": "Decided {{when}}",
-    "conflictReloaded": "The request has been reloaded from the server. Your decision was not applied.",
+    "conflictReloaded": "The request has been reloaded from the server.",
     "retryHint": "No answer from the server. Tap confirm again — your decision will not be applied twice.",
     "done": {
       "APPROVE": "Approved. The request is now: {{status}}.",

@@ -681,6 +681,10 @@ export const actions = {
       await getDb();
       await engine.recoverAfterRestart(); // ops left SYNCING by a run the previous session ended
       await migrateLegacyApprovals();
+      // The session end reset the terms to the defaults; the same user signing in again keeps the database and the
+      // pull cursors, so the first pull brings no change and would never re-apply them (mobile test P6: "Customers"
+      // instead of the tenant's "Outlets" until the next restart).
+      await loadTerminology();
       lastHeartbeatAt = null;
       set({
         me,

@@ -152,7 +152,8 @@ function AttendanceScreen() {
           {locationMsg}
         </Body>
       ) : null}
-      {savedMsg ? (
+      {/* "Will upload when online" no longer applies once the record is synced (mobile test P6). */}
+      {savedMsg && att?.syncStatus !== 'SYNCED' ? (
         <Body muted testID="attendance-saved-msg">
           {savedMsg}
         </Body>

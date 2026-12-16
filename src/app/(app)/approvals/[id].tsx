@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, todayStr, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
@@ -66,6 +66,9 @@ function ApprovalDetailScreen() {
   const [reasonErr, setReasonErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** Large accessibility text: one button per line, so labels never break inside a word (mobile test P6). */
+  const { fontScale } = useWindowDimensions();
+  const actionButton = fontScale >= STACK_FONT_SCALE ? ACTION_BUTTON_STACKED : ACTION_BUTTON;
 
   const fetching = useRef(false);
   /** Server copy (online): stored on the phone, then shown from there. */
@@ -213,12 +216,12 @@ function ApprovalDetailScreen() {
             style={{ minHeight: 72, maxHeight: 140 }}
           />
           <View style={ACTION_ROW}>
-            <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={ACTION_BUTTON} onPress={() => setChoice(null)} />
+            <Button testID="approval-cancel" title={t('common.cancel')} variant="secondary" style={actionButton} onPress={() => setChoice(null)} />
             <Button
               testID="approval-confirm"
               title={t(`approvals.confirm.${choice}`)}
               variant={choice === 'REJECT' ? 'danger' : 'primary'}
-              style={ACTION_BUTTON}
+              style={actionButton}
               loading={busy}
               disabled={!online}
               onPress={() => void submit(choice)}
@@ -234,7 +237,7 @@ function ApprovalDetailScreen() {
               title={t(`approvals.action.${a}`)}
               icon={a === 'APPROVE' ? 'check' : a === 'REJECT' ? 'error' : 'back'}
               variant={a === 'APPROVE' ? 'primary' : a === 'REJECT' ? 'danger' : 'secondary'}
-              style={ACTION_BUTTON}
+              style={actionButton}
               disabled={!online}
               accessibilityHint={!online ? t('approvals.offlineDisabled') : undefined}
               onPress={() => {
@@ -349,6 +352,9 @@ function ApprovalDetailScreen() {
 /** Footer buttons share a row and wrap onto a second line with large text or long translations. */
 const ACTION_ROW = { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm } as const;
 const ACTION_BUTTON = { flexGrow: 1, flexBasis: 120 } as const;
+const ACTION_BUTTON_STACKED = { flexGrow: 1, flexBasis: '100%' } as const;
+/** From this text scale two buttons no longer fit side by side on a phone. */
+const STACK_FONT_SCALE = 1.4;
 
 /** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
 function RecordSummary({ data, rawSchema }: { data: Record<string, unknown>; rawSchema: unknown }) {

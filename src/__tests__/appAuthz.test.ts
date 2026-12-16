@@ -13,6 +13,7 @@ import type { OutboxOperation } from '../core/sync/types';
 import { attendanceOfflineAllowed, can, needsLocationDisclosure } from '../core/authz';
 import { KEYS } from '../core/storage';
 import { resolveNavigation } from '../ui/navItems';
+import i18n from '../i18n';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -310,5 +311,20 @@ describe('location disclosure version (review M6)', () => {
     await actions.flushLocationDisclosure();
     expect(retry).toHaveBeenCalledWith('op-blocked');
     expect(sync).toHaveBeenCalled();
+  });
+});
+
+describe('tenant terminology after signing in again (mobile test P6)', () => {
+  it('same user after a session end: the stored terms are applied at sign-in, without waiting for a pull with changes', async () => {
+    await signIn();
+    mockDb.getAllAsync.mockImplementation((async (sql: string) =>
+      sql.includes('FROM terminology') ? [{ key: 'customers', labels: JSON.stringify({ en: 'Outlets' }) }] : []) as never);
+    await actions.lockFallbackToLogin(); // session end: terms reset to the defaults, database and cursors kept
+    expect(i18n.options.interpolation?.defaultVariables?.customers).toBe('Customers');
+    const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null); // first pull brings nothing new
+    await signIn();
+    expect(sync).toHaveBeenCalled();
+    expect(i18n.options.interpolation?.defaultVariables?.customers).toBe('Outlets');
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
   });
 });
