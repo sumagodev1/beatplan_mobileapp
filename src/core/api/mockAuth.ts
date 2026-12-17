@@ -41,6 +41,16 @@ export const MOCK_AUTHZ_VERSION_KEY = 'mock-authz-version-v1';
 /** JSON array of permission keys the mock "Org Admin" removed from every role (dev tools). */
 export const MOCK_REVOKED_PERMISSIONS_KEY = 'mock-revoked-permissions-v1';
 
+/**
+ * JSON array of customer ids the mock moved OUT of the caller's scope (dev tools; PHASE7 §11.8.7: reassigned away /
+ * transferred / moved territory). The delta pull sends their tombstones, pushes on them are SCOPE_VIOLATION (visit
+ * CREATE still allowed while the customer is on one of the caller's beats), duplicate candidates are redacted.
+ */
+export const MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY = 'mock-out-of-scope-customers-v1';
+export async function mockOutOfScopeCustomers(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY));
+}
+
 export async function mockAuthzVersion(kv: KeyValue): Promise<number> {
   return Number((await kv.getItem(MOCK_AUTHZ_VERSION_KEY)) ?? 1) || 1;
 }

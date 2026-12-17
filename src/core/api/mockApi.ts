@@ -1,13 +1,13 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
-import { duplicateRules, findDuplicates, type DuplicateRow } from '../customers/duplicates';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
+import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
-import { canTransition, initialState, needsComment, needsGps, transitionFor } from '../workflow/workflow';
+import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
 import { MASTER_LIST } from '../masterLists';
 
@@ -24,7 +24,8 @@ import { MASTER_LIST } from '../masterLists';
  */
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
-type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean };
+/** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean };
 type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
@@ -88,8 +89,30 @@ export function createMockApi(deps: {
     await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
   }
   const strip = (r: Rec) => {
-    const { _seq, _deleted, ...rest } = r;
+    const { _seq, _deleted, _outOfScope, ...rest } = r;
+    void _outOfScope;
     return rest;
+  };
+  /**
+   * Dev tools moved customers in / out of the caller's scope: flag them, bumping their change sequence so the next
+   * delta pull sends the tombstone (out) or the record again (back in). Returns true when something changed.
+   */
+  async function applyScope(s: ServerState): Promise<boolean> {
+    const out = new Set(await mockOutOfScopeCustomers(deps.kv));
+    let changed = false;
+    for (const r of Object.values(s.records.customer)) {
+      if (out.has(r.id) !== !!r._outOfScope) {
+        put('customer', { ...r, _outOfScope: out.has(r.id) });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
+  const visitAllowedFor = (s: ServerState, customerId: unknown) => {
+    const c = s.records.customer[String(customerId)];
+    if (c && !c._deleted && !c._outOfScope) return true;
+    return demoBeats().some((b) => b.customerIds.includes(String(customerId)));
   };
 
   async function applyOp(s: ServerState, op: PushRequestItem, permissions: readonly string[] = []): Promise<PushResult> {
@@ -104,6 +127,12 @@ export function createMockApi(deps: {
     const table = s.records[op.entity];
     const existing = table[op.entityId];
     const payload = { ...(op.payload as Record<string, unknown>) };
+    if (op.entity === 'customer' && existing?._outOfScope && !existing._deleted) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'SCOPE_VIOLATION', message: 'Record is outside your scope' } };
+    }
+    if (op.entity === 'visit' && op.op === 'CREATE' && !visitAllowedFor(s, payload.customerId)) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'SCOPE_VIOLATION', message: 'Customer is outside your scope' } };
+    }
 
     if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'notes: INVALID', details: { issues: [{ path: 'notes', code: 'INVALID' }] } } };
@@ -116,15 +145,19 @@ export function createMockApi(deps: {
         const rows: DuplicateRow[] = Object.values(table).filter((r) => !r._deleted).map((r) => ({
           id: r.id, name: String(r.name ?? ''), phone: (r.phone as string) ?? null, taxId: (r.taxId as string) ?? null, code: (r.code as string) ?? null,
           lat: (r.lat as number) ?? null, lng: (r.lng as number) ?? null, status: (r.status as string) ?? null,
+          locationAccuracyM: (r.locationAccuracyM as number) ?? null,
         }));
         const candidates = findDuplicates(
-          { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number },
+          { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number, locationAccuracyM: (probe.locationAccuracyM as number) ?? null },
           rows,
           duplicateRules(demoBootstrap.policy.customer),
           demoMasters.filter((m) => m.listKey === MASTER_LIST.customerStatus),
         );
         if (candidates.length) {
-          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates } as Record<string, unknown> } };
+          // §11.8.1: a match outside the caller's scope is redacted (only matchedOn), counted in hiddenMatches.
+          const redacted = candidates.map((c) => (table[c.id]?._outOfScope ? redactCandidate(c) : c));
+          const hiddenMatches = redacted.filter((c) => c.outOfScope).length;
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates: redacted, hiddenMatches } as Record<string, unknown> } };
         }
       }
     }
@@ -147,7 +180,7 @@ export function createMockApi(deps: {
         }
         const rec = {
           id: op.entityId, customerId: payload.customerId, plannedDate: payload.plannedDate, sequence: payload.sequence ?? 0, status: wanted ?? first?.code ?? 'PLANNED',
-          outcome: null, notes: payload.notes ?? null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, _seq: 0,
+          outcome: null, notes: payload.notes ?? null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, _seq: 0,
         } as Rec;
         put('visit', rec);
         return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
@@ -209,13 +242,24 @@ export function createMockApi(deps: {
       if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not run this action', details: { permission: tr.permissions[0], anyOf: tr.permissions } } };
       }
+      // §11.8.7: the position is `lat ?? checkInLat` / `lng ?? checkInLng`.
+      const lat = (payload.lat ?? payload.checkInLat) as number | null | undefined;
+      const lng = (payload.lng ?? payload.checkInLng) as number | null | undefined;
       const missing: string[] = [];
-      if (needsGps(tr) && (payload.checkInLat == null || payload.checkInLng == null)) missing.push('gps');
+      if (needsGps(tr) && (lat == null || lng == null)) missing.push('gps');
       if (needsComment(tr) && !(payload.comment ?? payload.notes)) missing.push('comment');
       if (missing.length) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED', message: 'Add the required evidence', details: { missing } } };
       // The comment becomes the visit notes when no notes were sent.
       if (typeof payload.comment === 'string' && payload.notes === undefined) payload.notes = payload.comment;
       delete payload.comment;
+      // Server time and category rules: entering IN_PROGRESS stores check-in GPS, any other transition with a
+      // position stores check-out GPS; DONE stamps completedAt.
+      for (const k of ['lat', 'lng', 'checkInLat', 'checkInLng', 'checkInAt', 'completedAt', 'checkOutAt', 'checkOutLat', 'checkOutLng']) delete payload[k];
+      const category = stateOf(demoBootstrap.workflows.visit, to)?.category;
+      const now = new Date().toISOString();
+      if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
+      else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
+      if (category === 'DONE') payload.completedAt = now;
     }
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
@@ -308,6 +352,7 @@ export function createMockApi(deps: {
       await wait();
       await guardMobileRoute();
       const s = await load();
+      await applyScope(s);
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
       const user = await currentUser();
@@ -388,6 +433,7 @@ export function createMockApi(deps: {
         }
       }
       const s = await load();
+      if (await applyScope(s)) await save();
       if (dataset === 'masters') {
         return cursor === 'm1'
           ? { changes: [], nextCursor: 'm1', hasMore: false, resetRequired: false }
@@ -408,11 +454,21 @@ export function createMockApi(deps: {
       if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
       const rows = Object.values(s.records[entity]).filter((r) => r._seq > since).sort((a, b) => a._seq - b._seq);
       const page = rows.slice(0, 200);
-      const changes: PullChange[] = page.map((r) => ({ entity, id: r.id, version: r.version, deleted: !!r._deleted, record: r._deleted ? undefined : strip(r) }));
+      // §11.8.7: a customer that left the caller's scope since the cursor comes as a tombstone (no record); on a full
+      // pull (no cursor) it is simply not sent.
+      const gone = (r: Rec) => !!r._deleted || !!r._outOfScope;
+      const changes: PullChange[] = page
+        .filter((r) => since > 0 || !r._outOfScope)
+        .map((r) => ({ entity, id: r.id, version: r.version, deleted: gone(r), record: gone(r) ? undefined : strip(r) }));
       const last = page.length ? page[page.length - 1]!._seq : since;
       return { changes, nextCursor: String(last), hasMore: rows.length > page.length, resetRequired: false };
     },
   };
+}
+
+/** §11.8.1 redacted duplicate candidate: nothing identifying, only what matched. */
+function redactCandidate(c: DuplicateCandidate): Record<string, unknown> & { outOfScope: true } {
+  return { id: null, name: null, code: null, distanceM: null, score: null, matchedOn: c.matchedOn, outOfScope: true };
 }
 
 /**

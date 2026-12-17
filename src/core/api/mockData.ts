@@ -295,7 +295,9 @@ export function demoBeats() {
     id, code, name, labels: { en: name }, territoryNodeId: t.id, territoryName: t.name, preferredDays,
     frequency, frequencyCode: frequency, priority, priorityCode: priority, active: true,
     customers: customerIds.map((customerId, i) => ({ customerId, sequence: i + 1 })), customerIds,
-    assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via }, effectiveFrom: '2026-01-01', effectiveTo: null, version: 1,
+    assignment: { effectiveFrom: '2026-01-01', effectiveTo: null, via }, effectiveFrom: '2026-01-01', effectiveTo: null,
+    // PHASE7 §11.8.6: every window (merged, team periods clipped to membership) the caller covers the beat in.
+    assignments: [{ effectiveFrom: '2026-01-01', effectiveTo: null, via }], version: 1,
   });
   return [
     beat('b-1', 'BT-NSK-01', 'Nashik Road – College Road', ['MON', 'THU'], 'WEEKLY', 'HIGH', ['c-1', 'c-2', 'c-3'], 'EMPLOYEE'),
@@ -384,6 +386,9 @@ export function demoVisits(today: string) {
     checkInLat: null,
     checkInLng: null,
     completedAt: null,
+    checkOutAt: null,
+    checkOutLat: null,
+    checkOutLng: null,
     version: 1,
   }));
 }
