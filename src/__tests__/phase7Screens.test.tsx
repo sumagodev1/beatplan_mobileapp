@@ -278,13 +278,22 @@ describe('Sync centre: server duplicate', () => {
 
 describe('Beat tab: my beats', () => {
   it('switches to assigned beats with the customer sequence (beat without preferred day is always today)', async () => {
-    render(<BeatScreen />);
-    fireEvent.press(await screen.findByTestId('beat-view-beats'));
-    expect(await screen.findByTestId('beat-card-b-3')).toBeTruthy();
-    expect(screen.getByTestId('beat-stop-c-1')).toBeTruthy(); // a single beat opens expanded
-    fireEvent.press(screen.getByTestId('beat-span-week'));
-    expect(await screen.findByTestId('beat-card-b-1')).toBeTruthy();
-    expect(screen.getByTestId('beat-card-b-2')).toBeTruthy();
+    // Only the clock is pinned (a Wednesday: b-1 MON/THU and b-2 TUE/FRI are not today, b-3 has no preferred day).
+    jest.useFakeTimers({
+      now: new Date('2026-12-16T10:00:00'),
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'hrtime', 'performance'],
+    });
+    try {
+      render(<BeatScreen />);
+      fireEvent.press(await screen.findByTestId('beat-view-beats'));
+      expect(await screen.findByTestId('beat-card-b-3')).toBeTruthy();
+      expect(screen.getByTestId('beat-stop-c-1')).toBeTruthy(); // a single beat opens expanded
+      fireEvent.press(screen.getByTestId('beat-span-week'));
+      expect(await screen.findByTestId('beat-card-b-1')).toBeTruthy();
+      expect(screen.getByTestId('beat-card-b-2')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
   });
   it('UI review M18: several beats are collapsed summaries; "Show stops" expands one (stops are list rows)', async () => {
     render(<BeatScreen />);
@@ -427,7 +436,7 @@ describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
     expect(run).not.toHaveBeenCalled();
     fireEvent.changeText(screen.getByTestId('visit-comment'), 'Shop closed');
     await act(async () => fireEvent.press(screen.getByTestId('visit-action-submit')));
-    expect(run).toHaveBeenCalledWith('v-1', 'cancel', 'Shop closed');
+    expect(run).toHaveBeenCalledWith('v-1', 'cancel', 'Shop closed', null); // last: the position (§11.8.7; none in tests)
   });
 
   it('UI review M17: a transition without a required comment still asks for confirmation (never one tap)', async () => {
@@ -445,7 +454,7 @@ describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
     expect(run).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId('visit-action-cancel'));
     await act(async () => fireEvent.press(await screen.findByTestId('visit-action-submit')));
-    expect(run).toHaveBeenCalledWith('v-1', 'cancel', null);
+    expect(run).toHaveBeenCalledWith('v-1', 'cancel', null, null);
   });
 
   it('visit in Hindi: action labels from the transition', async () => {

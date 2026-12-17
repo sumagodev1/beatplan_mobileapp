@@ -44,6 +44,7 @@ import { CORRECTABLE_FIELDS, type MeEmployeeProfile, type ProfileConfirmInput, t
 import { createPayload, emptyCustomer, type CustomerContactWire, type CustomerRecordWire, type DuplicateOverride } from '../core/customers/record';
 import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/customers/duplicates';
 import type { BeatRecordWire } from '../core/beats';
+import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
 
 // No @types/node in this app: minimal typings for the two fs calls used here.
@@ -242,8 +243,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     const err = propsOf('SyncPushResult', 'error');
     expect(Object.keys(err?.properties ?? {}).sort()).toEqual(['code', 'details', 'message']);
     const api = Object.keys(err?.properties?.details?.properties ?? {}).sort();
-    // hiddenMatches: added by the backend fix pass (UI review M15) — tolerated as pending until gen:api.
-    expect(api).toEqual(sorted(pushErrorDetails).filter((k) => api.includes(k) || k !== 'hiddenMatches'));
+    expect(api).toEqual(sorted(pushErrorDetails));
   });
 
   it('DeviceRegisterRequest: every mobile field exists on the server', () => {
@@ -564,20 +564,12 @@ const customerWire: Required<CustomerRecordWire> = {
   locationCapturedAt: null, contacts: [],
 };
 const candidateWire: Required<DuplicateCandidate> = { id: '', name: '', code: null, distanceM: null, score: 1, matchedOn: [], outOfScope: false };
-/**
- * Fields the phone already reads that the backend fix pass adds (redacted duplicates, UI review M15). Until docs/openapi.json
- * is regenerated they may be absent there; once present they must match. Empty this list after `npm run gen:api`.
- */
-const PENDING_BACKEND_FIELDS: Record<string, string[]> = { DuplicateCandidate: ['outOfScope'] };
-const keysOfPending = (name: string, wire: object) => {
-  const api = keysOf(name);
-  return sorted(wire).filter((k) => api.includes(k) || !(PENDING_BACKEND_FIELDS[name] ?? []).includes(k));
-};
 const overrideWire: Required<DuplicateOverride> = { reason: '', remark: null, candidateIds: [] };
 const beatWire: Required<BeatRecordWire> = {
   id: '', code: '', name: '', labels: L0, territoryNodeId: null, territoryName: null, preferredDays: [], frequency: null, frequencyCode: null,
   priority: null, priorityCode: null, active: true, customers: [{ customerId: '', sequence: 1 }], customerIds: [],
-  assignment: { effectiveFrom: '', effectiveTo: null, via: 'EMPLOYEE' }, effectiveFrom: '', effectiveTo: null, version: 1,
+  assignment: { effectiveFrom: '', effectiveTo: null, via: 'EMPLOYEE' }, assignments: [{ effectiveFrom: '', effectiveTo: null, via: 'TEAM' }],
+  effectiveFrom: '', effectiveTo: null, version: 1,
 };
 type PolicyField = { path: string; default: unknown };
 
@@ -635,9 +627,21 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(Object.keys(payload).filter((k) => ['code', 'status', 'verificationStatus', 'assignedUserId', 'territoryNodeId', 'version'].includes(k))).toEqual([]);
     expect(keysOf('DuplicateOverride')).toEqual(sorted(overrideWire));
     expect(requiredOf('DuplicateOverride')).toEqual(['reason']);
-    expect(keysOf('DuplicateCandidate')).toEqual(keysOfPending('DuplicateCandidate', candidateWire));
+    expect(keysOf('DuplicateCandidate')).toEqual(sorted(candidateWire));
+    // §11.8.1: the redacted shape — every field always present, identifying ones nullable, outOfScope required.
+    for (const k of ['id', 'name', 'code', 'distanceM', 'score']) expect([k, (propsOf('DuplicateCandidate', k) as { nullable?: boolean } | undefined)?.nullable]).toEqual([k, true]);
+    expect(requiredOf('DuplicateCandidate')).toEqual(sorted(candidateWire));
+    expect(keysOf('DuplicateCheckResult')).toEqual(['candidates', 'hiddenMatches', 'rules']);
     const kinds: Record<DuplicateCandidate['matchedOn'][number], true> = { phone: true, taxId: true, code: true, name: true };
     expect([...(propsOf('DuplicateCandidate', 'matchedOn')?.items?.enum ?? [])].sort()).toEqual(sorted(kinds));
+  });
+
+  it('§11.8.7 VisitRecord: the phone keeps every field (check-out GPS included)', () => {
+    const visit: Required<Visit> = {
+      id: '', customerId: '', plannedDate: '', sequence: 1, status: '', outcome: null, notes: null, missedReason: null, checkInAt: null,
+      checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
+    };
+    expect(keysOf('VisitRecord')).toEqual(sorted(visit));
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {
@@ -652,6 +656,9 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(keysOf('BeatRecord')).toEqual(sorted(beatWire));
     expect(requiredOf('BeatRecord')).toEqual(sorted(beatWire));
     expect(fieldsOf(propsOf('BeatRecord', 'assignment'))).toEqual(sorted(beatWire.assignment));
+    // §11.8.6: every window the caller covers the beat in.
+    expect(fieldsOf(at('BeatRecord', 'assignments.[]'))).toEqual(sorted(beatWire.assignments[0]!));
+    expect(at('BeatRecord', 'assignments.[].via')?.enum).toEqual(['EMPLOYEE', 'TEAM']);
     expect(fieldsOf(at('BeatRecord', 'customers.[]'))).toEqual(sorted(beatWire.customers[0]!));
     expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
