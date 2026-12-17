@@ -274,6 +274,12 @@ describe('L1 / L2 / L6', () => {
     expect(customerFormRules(undefined)).toEqual({ weakAccuracyM: 100, maxContacts: 5 });
     expect(customerFormRules({ weakAccuracyM: 50, maxContacts: 8 })).toEqual({ weakAccuracyM: 50, maxContacts: 8 });
     expect(customerFormRules({ weakAccuracyM: -1, maxContacts: 99 })).toEqual({ weakAccuracyM: 100, maxContacts: 5 });
+    // Same as the server: an integer 1..20, otherwise the default (0 and fractions are not accepted).
+    expect(customerFormRules({ maxContacts: 0 }).maxContacts).toBe(5);
+    expect(customerFormRules({ maxContacts: 2.5 }).maxContacts).toBe(5);
+    expect(customerFormRules({ maxContacts: 1 }).maxContacts).toBe(1);
+    expect(customerFormRules({ maxContacts: 20 }).maxContacts).toBe(20);
+    expect(customerFormRules({ maxContacts: 21 }).maxContacts).toBe(5);
   });
   it('L2: the stored / chosen main contact is kept; the first one only when none is marked', () => {
     const c = (k: string, isPrimary: boolean) => ({ k, isPrimary });

@@ -216,7 +216,7 @@ export function withOnePrimary<T extends { isPrimary: boolean }>(list: readonly 
 /**
  * Review L1 — customer form limits from the effective policy `customer` section, with the values this build used as
  * the fallback: `weakAccuracyM` (a GPS fix worse than this is shown as weak, never blocks saving; default 100 m) and
- * `maxContacts` (default 5, never above the contract's 20).
+ * `maxContacts` (an integer 1..20 as the server requires, default 5).
  */
 export const CONTACTS_CONTRACT_MAX = 20;
 export const DEFAULT_CUSTOMER_FORM_RULES = { weakAccuracyM: 100, maxContacts: 5 } as const;
@@ -225,7 +225,11 @@ export function customerFormRules(customerPolicy: Record<string, unknown> | null
   const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : d);
   return {
     weakAccuracyM: n(p.weakAccuracyM, 1, 5000, DEFAULT_CUSTOMER_FORM_RULES.weakAccuracyM),
-    maxContacts: Math.floor(n(p.maxContacts, 0, CONTACTS_CONTRACT_MAX, DEFAULT_CUSTOMER_FORM_RULES.maxContacts)),
+    // Same rule as the server (`maxContacts`, customers/duplicates.ts): an integer 1..20, anything else → default.
+    maxContacts:
+      typeof p.maxContacts === 'number' && Number.isInteger(p.maxContacts) && p.maxContacts >= 1 && p.maxContacts <= CONTACTS_CONTRACT_MAX
+        ? p.maxContacts
+        : DEFAULT_CUSTOMER_FORM_RULES.maxContacts,
   };
 }
 

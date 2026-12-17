@@ -75,16 +75,18 @@ export function normalizeName(v: string | null | undefined): string {
     .replace(/\s+/g, ' ');
 }
 
-/** Sørensen–Dice coefficient on character bigrams of the normalized names (0…1; identical = 1). */
+/**
+ * Sørensen–Dice coefficient on character bigrams of the normalized names (0…1; identical = 1). Counts Unicode code
+ * points (never UTF-16 units) like the server, so a single astral character is one letter (TE7-3: never NaN).
+ */
 export function nameSimilarity(a: string, b: string): number {
-  const x = normalizeName(a).replace(/ /g, '');
-  const y = normalizeName(b).replace(/ /g, '');
-  if (!x || !y) return 0;
-  if (x === y) return 1;
+  const x = Array.from(normalizeName(a).replace(/ /g, ''));
+  const y = Array.from(normalizeName(b).replace(/ /g, ''));
+  if (!x.length || !y.length) return 0;
+  if (x.join('') === y.join('')) return 1;
   if (x.length < 2 || y.length < 2) return 0;
-  const grams = (s: string) => {
+  const grams = (chars: readonly string[]) => {
     const m = new Map<string, number>();
-    const chars = Array.from(s);
     for (let i = 0; i < chars.length - 1; i++) {
       const g = chars[i]! + chars[i + 1]!;
       m.set(g, (m.get(g) ?? 0) + 1);
@@ -95,8 +97,10 @@ export function nameSimilarity(a: string, b: string): number {
   const gy = grams(y);
   let overlap = 0;
   for (const [g, c] of gx) overlap += Math.min(c, gy.get(g) ?? 0);
-  const total = Array.from(x).length - 1 + Array.from(y).length - 1;
-  return (2 * overlap) / total;
+  const total = x.length - 1 + (y.length - 1);
+  if (total <= 0) return 0;
+  const score = (2 * overlap) / total;
+  return Number.isFinite(score) ? score : 0;
 }
 
 /** Great-circle distance in metres (haversine). */

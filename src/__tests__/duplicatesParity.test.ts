@@ -82,11 +82,11 @@ describe('duplicate detection parity vectors (mobile side)', () => {
         .replace(/,([\]}])/g, '$1');
     expect(section(fs.readFileSync(back, 'utf8'))).toBe(section(fs.readFileSync(`${__dirname}/duplicatesParity.test.ts`, 'utf8')));
   });
-  // BUG TE7-3 (open, low): mobile nameSimilarity counts UTF-16 units (`x.length < 2`) where the server counts code
-  // points; two different single astral letters (e.g. CJK Extension B '𠀀' vs '𠀁') give 0 / 0 = NaN instead of 0
-  // (src/core/customers/duplicates.ts:83). No wrong match results (NaN ≥ threshold is false), but the score is NaN.
-  // Remove `.failing` once fixed.
-  test.failing('BUG TE7-3: two different single astral characters score 0 (never NaN)', () => {
+  // TE7-3 (fixed): code points, never UTF-16 units — two different single astral letters score 0, like the server.
+  test('TE7-3: two different single astral characters score 0 (never NaN)', () => {
     expect(nameSimilarity('𠀀', '𠀁')).toBe(0);
+    expect(nameSimilarity('𠀀', '𠀀')).toBe(1);
+    expect(nameSimilarity('𠀀𠀁', '𠀀𠀂')).toBe(0);
+    expect(nameSimilarity('𠀀𠀁x', '𠀀𠀁y')).toBe(0.5);
   });
 });
