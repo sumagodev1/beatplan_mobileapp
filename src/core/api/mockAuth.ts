@@ -51,6 +51,15 @@ export async function mockOutOfScopeCustomers(kv: KeyValue): Promise<string[]> {
   return readStringArray(await kv.getItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY));
 }
 
+/**
+ * JSON array of customer ids the mock "Org Admin" deactivated (dev tools; PHASE7 §11.9.5): beat records leave them out
+ * (the beats listing them come again in the delta pull), their future planned visits arrive cancelled.
+ */
+export const MOCK_DEACTIVATED_CUSTOMERS_KEY = 'mock-deactivated-customers-v1';
+export async function mockDeactivatedCustomers(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_DEACTIVATED_CUSTOMERS_KEY));
+}
+
 export async function mockAuthzVersion(kv: KeyValue): Promise<number> {
   return Number((await kv.getItem(MOCK_AUTHZ_VERSION_KEY)) ?? 1) || 1;
 }

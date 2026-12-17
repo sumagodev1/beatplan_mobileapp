@@ -449,7 +449,8 @@
     "approvalElsewhere": "दूसरा अनुमोदक किसी अनुरोध पर निर्णय ले",
     "approvalsReset": "डेमो अनुमोदन रीसेट करें",
     "publishConfig": "फ़ॉर्म / मास्टर बदलाव प्रकाशित करें",
-    "devCustomerInScope": "ग्राहक {{id}} मेरे दायरे में"
+    "devCustomerInScope": "ग्राहक {{id}} मेरे दायरे में",
+    "devCustomerActive": "ग्राहक {{id}} सक्रिय"
   },
   "errors": {
     "NETWORK_ERROR": "इंटरनेट कनेक्शन नहीं है।",

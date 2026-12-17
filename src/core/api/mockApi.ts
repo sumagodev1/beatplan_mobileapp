@@ -2,7 +2,7 @@ import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
@@ -10,6 +10,7 @@ import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
 import { MASTER_LIST } from '../masterLists';
+import { classDefaultFrequency } from '../customers/record';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -108,6 +109,43 @@ export function createMockApi(deps: {
     }
     return changed;
   }
+  /**
+   * §11.9.5 (dev tools): customers the mock "Org Admin" deactivated. Each newly deactivated customer gets an inactive
+   * status (record re-sent) and its OPEN-category visits planned for today or later are cancelled through the
+   * workflow `cancel` transition (version + 1, re-sent by the normal visit delta); in-progress / past visits are kept.
+   * Activating again does not reopen cancelled visits. Returns true when something changed.
+   */
+  async function applyDeactivations(s: ServerState): Promise<boolean> {
+    const off = new Set(await mockDeactivatedCustomers(deps.kv));
+    const today = deps.today();
+    let changed = false;
+    for (const r of Object.values(s.records.customer)) {
+      const inactive = r.status === 'INACTIVE';
+      if (off.has(r.id) === inactive) continue;
+      put('customer', { ...r, status: off.has(r.id) ? 'INACTIVE' : 'ACTIVE', active: !off.has(r.id), version: Number(r.version ?? 1) + 1 });
+      changed = true;
+      if (!off.has(r.id)) continue;
+      const wf = demoBootstrap.workflows.visit;
+      for (const v of Object.values(s.records.visit)) {
+        if (v.customerId !== r.id || v._deleted || String(v.plannedDate ?? '') < today) continue;
+        if (stateOf(wf, String(v.status))?.category !== 'OPEN') continue;
+        const tr = transitionFor(wf, String(v.status), 'cancel');
+        if (!tr) continue;
+        put('visit', { ...v, status: tr.to, version: Number(v.version ?? 1) + 1 });
+      }
+    }
+    return changed;
+  }
+  /** §11.9.5: beat records leave out inactive customers (the mock's deactivated list). */
+  const liveBeats = (off: ReadonlySet<string>) =>
+    demoBeats().map((b) => {
+      const touched = b.customerIds.some((id) => off.has(id));
+      const customerIds = b.customerIds.filter((id) => !off.has(id));
+      return touched
+        ? { ...b, customerIds, customers: customerIds.map((customerId, i) => ({ customerId, sequence: b.customers.find((c) => c.customerId === customerId)?.sequence ?? i + 1 })), version: b.version + 1 }
+        : b;
+    });
+
   /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
   const visitAllowedFor = (s: ServerState, customerId: unknown) => {
     const c = s.records.customer[String(customerId)];
@@ -205,6 +243,15 @@ export function createMockApi(deps: {
               territoryName: demoHierarchyFor('u-1').territory?.nodeName ?? null,
             }
           : {};
+      // §11.9.4: create without a visit frequency takes the class default (master metadata, live frequency code only).
+      if (op.entity === 'customer' && !data.visitFrequency) {
+        const def = classDefaultFrequency(
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.customerClass),
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.visitFrequency),
+          typeof data.customerClass === 'string' ? data.customerClass : null,
+        );
+        if (def) data.visitFrequency = def;
+      }
       const rec = { ...data, ...serverFields, id: op.entityId, version: 1, _seq: 0 } as Rec;
       put(op.entity, rec);
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
@@ -433,16 +480,24 @@ export function createMockApi(deps: {
         }
       }
       const s = await load();
-      if (await applyScope(s)) await save();
+      const scoped = await applyScope(s);
+      if ((await applyDeactivations(s)) || scoped) await save();
       if (dataset === 'masters') {
         return cursor === 'm1'
           ? { changes: [], nextCursor: 'm1', hasMore: false, resetRequired: false }
           : { changes: demoMasters.map((m) => ({ entity: 'master', id: `${m.listKey}:${m.code}`, version: 1, deleted: false, record: m })), nextCursor: 'm1', hasMore: false, resetRequired: false };
       }
       if (dataset === 'beats') {
-        return cursor === 'b1'
-          ? { changes: [], nextCursor: 'b1', hasMore: false, resetRequired: false }
-          : { changes: demoBeats().map((b) => ({ entity: 'beat', id: b.id, version: b.version, deleted: false, record: b })), nextCursor: 'b1', hasMore: false, resetRequired: false };
+        // §11.9.5: deactivating a customer moves the updated_at of the beats listing it → they come again in the delta.
+        const off = [...new Set(await mockDeactivatedCustomers(deps.kv))].sort();
+        const next = `b1:${off.join(',')}`;
+        if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
+        const prevOff = new Set(cursor?.startsWith('b1:') ? cursor.slice(3).split(',').filter(Boolean) : []);
+        const offSet = new Set(off);
+        const flipped = new Set([...off.filter((id) => !prevOff.has(id)), ...[...prevOff].filter((id) => !offSet.has(id))]);
+        const full = !cursor || (cursor !== 'b1' && !cursor.startsWith('b1:'));
+        const beats = liveBeats(offSet).filter((b) => full || demoBeats().find((d) => d.id === b.id)!.customerIds.some((id) => flipped.has(id)));
+        return { changes: beats.map((b) => ({ entity: 'beat', id: b.id, version: b.version, deleted: false, record: b })), nextCursor: next, hasMore: false, resetRequired: false };
       }
       if (dataset === 'terminology') {
         return cursor === 't1'

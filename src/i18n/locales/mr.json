@@ -449,7 +449,8 @@
     "approvalElsewhere": "दुसरा मंजूरकर्ता एखाद्या विनंतीवर निर्णय घेतो",
     "approvalsReset": "डेमो मंजुरी रीसेट करा",
     "publishConfig": "फॉर्म / मास्टर बदल प्रकाशित करा",
-    "devCustomerInScope": "ग्राहक {{id}} माझ्या कार्यक्षेत्रात"
+    "devCustomerInScope": "ग्राहक {{id}} माझ्या कार्यक्षेत्रात",
+    "devCustomerActive": "ग्राहक {{id}} सक्रिय"
   },
   "errors": {
     "NETWORK_ERROR": "इंटरनेट कनेक्शन नाही.",

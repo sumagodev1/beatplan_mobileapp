@@ -13,8 +13,8 @@ import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
 import {
   MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
-  MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
-  mockAuthzVersion, mockDisabledModules, mockOutOfScopeCustomers, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
+  MOCK_DEACTIVATED_CUSTOMERS_KEY, MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
+  mockAuthzVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
 import {
@@ -1435,6 +1435,17 @@ export const actions = {
     if (out) list.add(customerId);
     else list.delete(customerId);
     await kv.setItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, JSON.stringify([...list]));
+    if (get().session === 'signedIn' && get().online) await actions.syncNow(true);
+  },
+  /**
+   * Mock "Org Admin" deactivates / activates a customer (§11.9.5): the next sync drops it from the beats and brings its
+   * future planned visits back cancelled.
+   */
+  async setMockCustomerDeactivated(customerId: string, deactivated: boolean) {
+    const list = new Set(await mockDeactivatedCustomers(kv));
+    if (deactivated) list.add(customerId);
+    else list.delete(customerId);
+    await kv.setItem(MOCK_DEACTIVATED_CUSTOMERS_KEY, JSON.stringify([...list]));
     if (get().session === 'signedIn' && get().online) await actions.syncNow(true);
   },
   /** Mock "Org Admin" withdraws the location-disclosure acceptance (the next bootstrap asks again). */

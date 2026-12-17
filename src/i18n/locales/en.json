@@ -449,7 +449,8 @@
     "approvalElsewhere": "Another approver decides a request",
     "approvalsReset": "Reset demo approvals",
     "publishConfig": "Publish a form / master change",
-    "devCustomerInScope": "Customer {{id}} in my scope"
+    "devCustomerInScope": "Customer {{id}} in my scope",
+    "devCustomerActive": "Customer {{id}} active"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",

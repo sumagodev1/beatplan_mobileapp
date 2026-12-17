@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Switch, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
-import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, mockDisabledModules, mockOutOfScopeCustomers, mockRevokedPermissions, mockSubscriptionActive, type MockScenario } from '../core/api/mockAuth';
+import { MOCK_SCENARIO_KEY, MOCK_SCENARIOS, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockRevokedPermissions, mockSubscriptionActive, type MockScenario } from '../core/api/mockAuth';
 import { CAPABILITIES } from '../core/authz';
 import { ENTITY_MODULE } from '../core/modules';
 import { useModuleName } from './moduleGate';
@@ -12,6 +12,8 @@ import { Body, Button, Card, Row } from './components';
 
 /** Demo customer the dev tools move out of / back into the user's scope (§11.8.7 tombstones). */
 const DEV_SCOPE_CUSTOMER = 'c-3';
+/** On beats b-1 and b-3 with a visit planned today (§11.9.5 deactivation). */
+const DEV_ACTIVE_CUSTOMER = 'c-1';
 
 /**
  * Developer tools for the in-app mock server (EXPO_PUBLIC_API_MODE=mock ONLY — renders nothing live).
@@ -25,6 +27,7 @@ export function DevToolsPanel() {
   const [subscription, setSubscription] = useState(true);
   const [revoked, setRevoked] = useState<string[]>([]);
   const [outOfScope, setOutOfScope] = useState<string[]>([]);
+  const [deactivated, setDeactivated] = useState<string[]>([]);
   const moduleName = useModuleName();
 
   useEffect(() => {
@@ -32,6 +35,7 @@ export function DevToolsPanel() {
     void mockSubscriptionActive(kv).then(setSubscription);
     void mockRevokedPermissions(kv).then(setRevoked);
     void mockOutOfScopeCustomers(kv).then(setOutOfScope);
+    void mockDeactivatedCustomers(kv).then(setDeactivated);
     kv.getItem(MOCK_SCENARIO_KEY).then((v) => setScenario((MOCK_SCENARIOS as readonly string[]).includes(v ?? '') ? (v as MockScenario) : null));
   }, []);
 
@@ -55,6 +59,11 @@ export function DevToolsPanel() {
   async function toggleCustomerScope(id: string, inScope: boolean) {
     setOutOfScope((l) => (inScope ? l.filter((k) => k !== id) : [...l, id]));
     await actions.setMockCustomerOutOfScope(id, !inScope);
+  }
+
+  async function toggleCustomerActive(id: string, active: boolean) {
+    setDeactivated((l) => (active ? l.filter((k) => k !== id) : [...l, id]));
+    await actions.setMockCustomerDeactivated(id, !active);
   }
 
   async function pick(s: MockScenario | null) {
@@ -114,6 +123,15 @@ export function DevToolsPanel() {
           value={!outOfScope.includes(DEV_SCOPE_CUSTOMER)}
           onValueChange={(v) => toggleCustomerScope(DEV_SCOPE_CUSTOMER, v)}
           accessibilityLabel={t('profile.devCustomerInScope', { id: DEV_SCOPE_CUSTOMER })}
+        />
+      </Row>
+      <Row>
+        <Body style={{ flex: 1 }}>{t('profile.devCustomerActive', { id: DEV_ACTIVE_CUSTOMER })}</Body>
+        <Switch
+          testID="toggle-customer-active"
+          value={!deactivated.includes(DEV_ACTIVE_CUSTOMER)}
+          onValueChange={(v) => toggleCustomerActive(DEV_ACTIVE_CUSTOMER, v)}
+          accessibilityLabel={t('profile.devCustomerActive', { id: DEV_ACTIVE_CUSTOMER })}
         />
       </Row>
       <Button testID="sim-reset-disclosure" variant="secondary" title={t('profile.devResetDisclosure')} onPress={() => actions.resetMockLocationDisclosure()} />
