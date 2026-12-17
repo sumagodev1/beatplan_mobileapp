@@ -19,9 +19,10 @@ export type PushResultStatus =
 
 /**
  * How a closed op ended without being applied as sent: SERVER_WON / SUPERSEDED (Conflict Manager), USED_EXISTING (a
- * suspected duplicate the user replaced with an existing customer, PHASE7 §4).
+ * suspected duplicate the user replaced with an existing customer, PHASE7 §4), DISCARDED (the user removed an op that
+ * can never be sent from the phone — e.g. its customer left their scope; kept, with its payload, in the local log).
  */
-export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | null;
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | null;
 
 export type OutboxOperation = {
   operationId: string;

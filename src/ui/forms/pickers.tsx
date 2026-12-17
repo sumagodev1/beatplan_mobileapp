@@ -98,8 +98,10 @@ function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
   return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
 }
 
-export function Sheet({ visible, title, onClose, testID, children, footer }: {
+export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel }: {
   visible: boolean; title: string; onClose: () => void; testID: string; children: ReactNode; footer: ReactNode;
+  /** Text of the dismiss button (default "Cancel"); e.g. "Close" when the sheet itself is about cancelling something. */
+  closeLabel?: string;
 }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
@@ -108,7 +110,7 @@ export function Sheet({ visible, title, onClose, testID, children, footer }: {
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: spacing.xxl }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>
-          <Button testID={`${testID}-cancel`} variant="ghost" title={tr('common.cancel')} onPress={onClose} />
+          <Button testID={`${testID}-cancel`} variant="ghost" title={closeLabel ?? tr('common.cancel')} onPress={onClose} />
         </View>
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: t.border }}>{footer}</View>

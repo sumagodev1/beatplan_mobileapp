@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { formatDay } from '../../../i18n';
 import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
@@ -40,7 +40,9 @@ function Beat() {
   const theme = useTheme();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const syncing = useApp((s) => s.syncing);
-  const { data, loading, error, reload } = useLocalQuery(() => repos.visits.listForDate(todayStr()));
+  // H3: the organization's day (tenant time zone), never the device date.
+  const today = useOrgToday();
+  const { data, loading, error, reload } = useLocalQuery(() => repos.visits.listForDate(today), [today]);
   const [q, setQ] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
@@ -186,8 +188,9 @@ function DayBanner() {
   const rawCal = useApp((s) => s.bootstrap?.calendar);
   const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
   const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
+  const today = useOrgToday();
   if (!settings && !cal) return null;
-  const info = dayInfo(todayStr(), settings, cal);
+  const info = dayInfo(today, settings, cal);
   if (info.workingDay && !info.holiday && !info.weeklyOff) return null;
   const text = info.holiday
     ? t(info.holiday.optional ? 'beat.optionalHoliday' : 'beat.holiday', { name: localizedName(info.holiday, i18n.language) })
@@ -219,7 +222,7 @@ function MyBeats() {
     const customers = await repos.customers.byIds(ids);
     return { beats, customers: new Map(customers.map((c) => [c.id, c])) };
   });
-  const today = todayStr();
+  const today = useOrgToday();
   const week = useMemo(() => weekOf(today, weekStart), [today, weekStart]);
   const rows: { beat: BeatRecord; days: string[] }[] = useMemo(() => {
     const beats = data?.beats ?? [];
@@ -281,13 +284,13 @@ function MyBeats() {
             const { beat, days } = item;
             const open = isOpen(beat.id);
             return (
-              <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[beat.name, t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
+              <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[localizedName(beat, i18n.language), t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="route" size={20} color={theme.primaryText} />
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{beat.name}</Text>
+                    <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{localizedName(beat, i18n.language)}</Text>
                     <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[beat.code, beat.territoryName, t('beat.customerCount', { count: beat.customers.length })].filter(Boolean).join(' · ')}</Text>
                   </View>
                 </Row>

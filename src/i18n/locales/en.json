@@ -207,7 +207,8 @@
     "confirmBody": "Are you sure? The {{visit}} will move to “{{state}}”.",
     "confirmBodyPlain": "Are you sure?",
     "confirmAction": "Yes, {{action}}",
-    "commentOptional": "Reason (optional)"
+    "commentOptional": "Reason (optional)",
+    "sheetClose": "Close"
   },
   "customers": {
     "title": "{{customers}}",
@@ -235,11 +236,11 @@
     "type": "Type",
     "class": "Class",
     "priority": "Priority",
-    "frequency": "Visit frequency",
-    "everyDays": "Visit every how many days?",
+    "frequency": "{{visit}} frequency",
+    "everyDays": "How many days between {{visits}}?",
     "everyNDays": "Every {{count}} days",
     "city": "City",
-    "pincode": "PIN code",
+    "pincode": "{{pin_code}}",
     "territory": "{{territory}}",
     "location": "Location",
     "noLocation": "Location not captured",
@@ -278,7 +279,8 @@
     "verification": {
       "pending": "Pending verification",
       "verified": "Verified",
-      "rejected": "Not approved"
+      "rejected": "Not approved",
+      "awaiting": "Waiting for the server to verify"
     },
     "dup": {
       "title": "Possible duplicate",
@@ -298,8 +300,12 @@
         "name": "Similar name nearby"
       },
       "hidden": "A similar {{customer}} exists that you can't see — ask your manager, or create with a reason.",
-      "hiddenTitle": "Not visible to you"
-    }
+      "hiddenTitle": "Not visible to you",
+      "laterEditsWarning_one": "You made 1 later change to this {{customer}} on this phone. Using the existing one discards it — it will not be sent.",
+      "laterEditsWarning_other": "You made {{count}} later changes to this {{customer}} on this phone. Using the existing one discards them — they will not be sent.",
+      "useExistingDiscard": "Discard my changes and use it"
+    },
+    "contactMakePrimary": "Make main contact"
   },
   "sync": {
     "title": "Sync centre",
@@ -384,7 +390,13 @@
       "send": "Add and send again",
       "sendWithLocation": "Add my location and send again"
     },
-    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed."
+    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed.",
+    "customerBackInScope": "This {{customer}} is back in your list. You can send this change again.",
+    "discard": "Remove from phone",
+    "discardConfirmTitle": "Remove this change?",
+    "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardConfirm": "Remove",
+    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -529,7 +541,7 @@
     "passwordMismatch": "The passwords do not match.",
     "email": "Enter a valid e-mail address.",
     "taxId": "Enter a valid tax ID (5–20 letters or digits).",
-    "pincode": "Enter a valid PIN code.",
+    "pincode": "Enter a valid {{pin_code}}.",
     "everyDays": "Enter a number of days from 1 to 365.",
     "correctionPickField": "Choose at least one item that is wrong.",
     "correctionNoteShort": "Please write the correct details."
@@ -542,7 +554,8 @@
     "visits": "Visits",
     "position": "Position",
     "territory": "Territory",
-    "tax_id": "Tax ID"
+    "tax_id": "Tax ID",
+    "pin_code": "Postal code"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",

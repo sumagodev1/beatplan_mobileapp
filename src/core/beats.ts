@@ -68,6 +68,13 @@ const rawBeat = z.object({
   version: z.number().int().nullish().transform((v) => v ?? null),
 });
 
+/** Review L6: `customerIds` order with each member's sequence — one Map lookup per id (O(n), long beats too). */
+export function orderedMembers(ids: readonly string[], members: readonly { customerId: string; sequence: number }[]): { customerId: string; sequence: number }[] {
+  const seq = new Map<string, number>();
+  for (const m of members) if (!seq.has(m.customerId)) seq.set(m.customerId, m.sequence);
+  return ids.map((customerId, i) => ({ customerId, sequence: seq.get(customerId) ?? i + 1 }));
+}
+
 export const beatRecordSchema = rawBeat.transform((b) => ({
   id: b.id,
   code: b.code,
@@ -81,9 +88,7 @@ export const beatRecordSchema = rawBeat.transform((b) => ({
   priority: b.priorityCode ?? b.priority,
   active: b.active,
   /** Sequence order. `customerIds` (already ordered, deleted customers dropped) wins when sent. */
-  customers: b.customerIds.length
-    ? b.customerIds.map((customerId, i) => ({ customerId, sequence: b.customers.find((c) => c.customerId === customerId)?.sequence ?? i + 1 }))
-    : [...b.customers].sort((x, y) => x.sequence - y.sequence),
+  customers: b.customerIds.length ? orderedMembers(b.customerIds, b.customers) : [...b.customers].sort((x, y) => x.sequence - y.sequence),
   assignment:
     b.assignment || b.effectiveFrom || b.effectiveTo
       ? {

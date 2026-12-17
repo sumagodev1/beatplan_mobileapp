@@ -91,7 +91,7 @@ describe('customer duplicate: server is the authority, the user resolves in Sync
     expect(app.accepted[0]).not.toHaveProperty('duplicateOverride');
   });
 
-  it('use existing: the op and later ops of that local record close (USED_EXISTING); references are repointed', async () => {
+  it('use existing: the op and later ops of that local record close (USED_EXISTING); references are repointed and re-keyed', async () => {
     const { engine } = await setup();
     const first = await engine.enqueue({ entity: 'customer', entityId: 'local-1', op: 'CREATE', payload: createPayload(dupInput()), baseVersion: null });
     await engine.syncNow();
@@ -99,10 +99,13 @@ describe('customer duplicate: server is the authority, the user resolves in Sync
     const visit = await engine.enqueue({ entity: 'visit', entityId: 'v-new', op: 'CREATE', payload: { customerId: 'local-1', plannedDate: '2026-12-16' }, baseVersion: null, dependsOn: first.operationId });
     const done = await engine.resolveDuplicate(first.operationId, { kind: 'USE_EXISTING', existingId: 'c-1' });
     expect(done).toMatchObject({ status: 'SYNCED', resolution: 'USED_EXISTING' });
-    expect(await engine.repointCustomer('local-1', 'c-1')).toBe(1);
     const all = await engine.listOperations();
     expect(all.find((o) => o.operationId === upd.operationId)).toMatchObject({ status: 'SYNCED', resolution: 'USED_EXISTING' });
-    expect(all.find((o) => o.operationId === visit.operationId)!.payload.customerId).toBe('c-1');
+    // The visit is repointed in the same step, under a NEW operationId, and no longer waits for the closed CREATE.
+    expect(all.find((o) => o.operationId === visit.operationId)).toBeUndefined();
+    const moved = all.find((o) => o.entityId === 'v-new')!;
+    expect(moved).toMatchObject({ status: 'QUEUED', dependsOn: null, payload: { customerId: 'c-1' } });
+    expect(await engine.repointCustomer('local-1', 'c-1')).toBe(0);
     // A second answer does nothing (not a pending duplicate any more).
     expect(await engine.resolveDuplicate(first.operationId, { kind: 'USE_EXISTING', existingId: 'c-2' })).toBeNull();
   });
@@ -131,29 +134,23 @@ describe('customer duplicate: server is the authority, the user resolves in Sync
 });
 
 describe('Phase 7 datasets and mock contract', () => {
-  it('beats pull (mock) and an older server refusing the dataset does not fail the sync', async () => {
+  it('beats pull (mock); a refused `beats` pull is a real failure (review M7: no optional-dataset shim)', async () => {
     const { api } = await setup();
     const page = await api.syncPull('beats', null);
     expect(page.changes.map((c) => c.id)).toEqual(['b-1', 'b-2', 'b-3']);
     expect((await api.syncPull('beats', page.nextCursor)).changes).toEqual([]);
 
-    const store = new MemoryOutboxStore();
-    const old = (optional: boolean) =>
-      new SyncEngine({
-        store, applier: applier(), cursors: new MemoryCursorStore(), uuid, datasets: ['beats', 'masters'],
-        isOptionalDataset: optional ? (ds) => ds === 'beats' : undefined,
-        transport: {
-          push: async () => [],
-          pull: async (ds) => {
-            if (ds === 'beats') throw new TransportError('VALIDATION_FAILED', 'dataset: invalid', false);
-            return { changes: [], nextCursor: 'm', hasMore: false, resetRequired: false };
-          },
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), applier: applier(), cursors: new MemoryCursorStore(), uuid, datasets: ['beats', 'masters'],
+      transport: {
+        push: async () => [],
+        pull: async (ds) => {
+          if (ds === 'beats') throw new TransportError('VALIDATION_FAILED', 'cursor: invalid', false);
+          return { changes: [], nextCursor: 'm', hasMore: false, resetRequired: false };
         },
-      });
-    const r = await old(true).syncNow();
-    expect(r.error).toBeUndefined();
-    expect(r.skippedDatasets).toEqual(['beats']);
-    expect((await old(false).syncNow()).error).toBe('VALIDATION_FAILED');
+      },
+    });
+    expect((await engine.syncNow()).error).toBe('VALIDATION_FAILED');
   });
 
   it('bootstrap carries org settings + calendar; /auth/me the employee profile; custom fields of customers', async () => {

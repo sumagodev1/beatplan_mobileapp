@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Linking, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { canCreateUnplannedVisit } from '../../../core/authz';
 import { CUSTOMER_STATUS_LIST, isActiveCustomer } from '../../../core/customers/record';
 import { label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
@@ -41,6 +41,8 @@ function CustomerDetail() {
   const theme = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  // H3: upcoming / recent split by the organization's day, not the device date.
+  const today = useOrgToday();
   const canEdit = useCan('customers.edit');
   const fieldAction = useFieldAction();
   const masters = useMasters(LISTS);
@@ -87,7 +89,6 @@ function CustomerDetail() {
     );
   }
 
-  const today = todayStr();
   const unplannedEntry = wf ? unplannedEntryState(wf) : null;
   const startUnplanned = () =>
     fieldAction(async () => {

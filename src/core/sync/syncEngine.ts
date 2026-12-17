@@ -64,14 +64,24 @@ export type SyncEngineDeps = {
    */
   onResetRequired?: (dataset: PullDataset) => void;
   /**
-   * PHASE7: datasets newer than the server may be (e.g. `beats` before the backend ships it). A pull refused with
-   * VALIDATION_FAILED / NOT_FOUND for one of these is skipped for this run instead of failing the whole sync.
+   * Runs `fn` as ONE local database transaction (all or nothing). Used for multi-step outbox changes that must never be
+   * seen half-done (duplicate resolution: close, repoint, re-key, local rows). Missing → `fn` runs as is (tests).
+   * `fn` must not open a transaction of its own.
    */
-  isOptionalDataset?: (dataset: PullDataset) => boolean;
+  transaction?: <T>(fn: () => Promise<T>) => Promise<T>;
 };
 
 /** PHASE7_CONTRACT §4: the server suspects a duplicate customer (error details carry { candidates }). */
 export const DUPLICATE_SUSPECTED = 'DUPLICATE_SUSPECTED';
+
+/**
+ * Review M2: an op's `dependsOn` names an op that is not in the outbox (e.g. a re-key interrupted by an older build).
+ * It is never treated as satisfied: the op stops as an issue; "Retry" then sends it without the missing dependency.
+ */
+export const DEPENDENCY_MISSING = 'DEPENDENCY_MISSING';
+
+/** Refusals that a re-send cannot fix by itself (the user must act): never re-queued automatically. */
+const NEEDS_USER = new Set([DUPLICATE_SUSPECTED, 'EVIDENCE_REQUIRED']);
 
 /** Error codes of a push result / pull failure while a module / the subscription is off (see HELD_CODES). */
 export { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED };
@@ -283,7 +293,16 @@ export class SyncEngine {
         if (!force && op.nextAttemptAt > t) continue;
         if (op.dependsOn) {
           const dep = await this.deps.store.get(op.dependsOn);
-          if (dep && dep.status !== 'SYNCED') continue;
+          if (!dep) {
+            // Review M2: a missing dependency is NOT satisfied (the op could overtake its CREATE): visible issue.
+            await this.deps.store.update(op.operationId, {
+              status: 'FAILED', lastErrorCode: DEPENDENCY_MISSING, lastErrorMessage: 'The change this one waits for is not on this phone', lastErrorDetails: { dependsOn: op.dependsOn }, updatedAt: t,
+            });
+            report.failed++;
+            this.emit();
+            continue;
+          }
+          if (dep.status !== 'SYNCED') continue;
         }
         // Keep per-entity order: never push a later op for an entity while an earlier one is not done.
         if (ready.some((r) => r.entityId === op.entityId)) continue;
@@ -527,10 +546,6 @@ export class SyncEngine {
           // 403 FORBIDDEN for the dataset (PHASE4: the role may not read it any more): skip it, forget what was
           // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
           // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
-          if ((code === 'VALIDATION_FAILED' || code === 'NOT_FOUND') && this.deps.isOptionalDataset?.(ds)) {
-            (report.skippedDatasets ??= []).push(ds);
-            break;
-          }
           if (code === 'FORBIDDEN' && !this.deps.isSessionForbidden?.(err.details)) {
             (report.skippedDatasets ??= []).push(ds);
             await this.forgetDataset(ds);
@@ -573,7 +588,9 @@ export class SyncEngine {
     if (!op || !['FAILED', 'BLOCKED_BY_POLICY', 'QUEUED'].includes(op.status)) return;
     // A suspected duplicate needs the user's choice (resolveDuplicate); a plain retry would be refused again.
     if (op.lastErrorCode === DUPLICATE_SUSPECTED) return;
-    await this.deps.store.update(operationId, { status: 'QUEUED', nextAttemptAt: 0, updatedAt: this.now() });
+    // The user chose to send an op whose dependency is gone (DEPENDENCY_MISSING): it no longer waits for it.
+    const patch: Partial<OutboxOperation> = op.lastErrorCode === DEPENDENCY_MISSING ? { dependsOn: null } : {};
+    await this.deps.store.update(operationId, { ...patch, status: 'QUEUED', nextAttemptAt: 0, updatedAt: this.now() });
     this.emit();
   }
 
@@ -608,41 +625,61 @@ export class SyncEngine {
    * PHASE7 §4 — the user's answer to a server DUPLICATE_SUSPECTED (op FAILED with that code):
    *  - CREATE_WITH_REASON: the same op goes again with `duplicateOverride { reason, candidateIds }` under a NEW
    *    operationId (the server remembers the refusal under the old one), keeping its place in the queue.
-   *  - USE_EXISTING: the op is closed (USED_EXISTING); later queued ops of the same local record are closed too
-   *    (they edit a record the server never created). The caller removes the local copy and repoints references.
-   * Returns the op as it is now, or null when it is not a pending duplicate.
+   *  - USE_EXISTING: the op is closed (USED_EXISTING). Later ops of the same local record are closed too — the user
+   *    confirmed in the sheet that those later edits are discarded (review M1). Work that referenced the local record
+   *    (`payload.customerId`, `dependsOn` the closed op — e.g. an unplanned visit) is repointed to the existing id and
+   *    re-keyed (new operationIds: the server may remember a refusal under the old ones); refused ones are re-queued,
+   *    with refused followers of the same records (review H2). `local` updates the phone's rows (visits, the local
+   *    copy) in the SAME transaction.
+   * The whole answer runs under the sync lock (no push / pull in flight, none starts) and as ONE transaction (review
+   * M2). Returns the op as it is now, or null when it is not a pending duplicate.
    */
-  async resolveDuplicate(
+  resolveDuplicate(
     operationId: string,
     choice: { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds?: string[] } | { kind: 'USE_EXISTING'; existingId: string },
+    local?: (op: OutboxOperation, existingId: string) => Promise<void>,
   ): Promise<OutboxOperation | null> {
-    const op = await this.deps.store.get(operationId);
-    if (!op || op.status !== 'FAILED' || op.lastErrorCode !== DUPLICATE_SUSPECTED) return null;
-    const t = this.now();
-    if (choice.kind === 'CREATE_WITH_REASON') {
-      const newId = this.deps.uuid();
-      await this.deps.store.rekey(operationId, newId);
-      const override = { reason: choice.reason, ...(choice.candidateIds?.length ? { candidateIds: choice.candidateIds } : {}) };
-      await this.deps.store.update(newId, {
-        payload: { ...op.payload, duplicateOverride: override },
-        status: 'QUEUED',
-        nextAttemptAt: 0,
-        lastErrorCode: null,
-        lastErrorMessage: null,
-        lastErrorDetails: null,
-        updatedAt: t,
-      });
-      this.emit();
-      return this.deps.store.get(newId);
-    }
-    await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', serverRecord: { existingId: choice.existingId }, updatedAt: t });
-    for (const o of await this.deps.store.listAll()) {
-      if (o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED') {
-        await this.deps.store.update(o.operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', updatedAt: t });
+    return this.atomically(async () => {
+      const op = await this.deps.store.get(operationId);
+      if (!op || op.status !== 'FAILED' || op.lastErrorCode !== DUPLICATE_SUSPECTED) return null;
+      const t = this.now();
+      if (choice.kind === 'CREATE_WITH_REASON') {
+        const newId = this.deps.uuid();
+        await this.deps.store.rekey(operationId, newId);
+        const override = { reason: choice.reason, ...(choice.candidateIds?.length ? { candidateIds: choice.candidateIds } : {}) };
+        await this.deps.store.update(newId, {
+          payload: { ...op.payload, duplicateOverride: override },
+          status: 'QUEUED',
+          nextAttemptAt: 0,
+          lastErrorCode: null,
+          lastErrorMessage: null,
+          lastErrorDetails: null,
+          updatedAt: t,
+        });
+        return this.deps.store.get(newId);
       }
+      await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', serverRecord: { existingId: choice.existingId }, updatedAt: t });
+      const closed = new Set([operationId]);
+      for (const o of await this.deps.store.listAll()) {
+        if (o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED') {
+          await this.deps.store.update(o.operationId, { status: 'SYNCED', resolution: 'USED_EXISTING', updatedAt: t });
+          closed.add(o.operationId);
+        }
+      }
+      if (op.entity === 'customer') await this.repointLocked(op.entityId, choice.existingId, closed);
+      if (local) await local(op, choice.existingId);
+      return this.deps.store.get(operationId);
+    });
+  }
+
+  /** `fn` under the sync lock (exclusive) and as one transaction; listeners are told once it is done. */
+  private async atomically<T>(fn: () => Promise<T>): Promise<T> {
+    const tx = this.deps.transaction ?? (<R>(f: () => Promise<R>) => f());
+    try {
+      return await this.exclusive(() => tx(fn));
+    } finally {
+      this.emit();
     }
-    this.emit();
-    return this.deps.store.get(operationId);
   }
 
   /**
@@ -651,37 +688,74 @@ export class SyncEngine {
    * remembers the refusal under the old one), keeping its place in the queue. Returns the op as it is now, or null when
    * it is not a refused (FAILED) op.
    */
-  async resubmitWithPayload(operationId: string, patch: Record<string, unknown>): Promise<OutboxOperation | null> {
-    const op = await this.deps.store.get(operationId);
-    if (!op || op.status !== 'FAILED') return null;
-    const newId = this.deps.uuid();
-    await this.deps.store.rekey(operationId, newId);
-    await this.deps.store.update(newId, {
-      payload: { ...op.payload, ...patch },
-      status: 'QUEUED',
-      nextAttemptAt: 0,
-      lastErrorCode: null,
-      lastErrorMessage: null,
-      lastErrorDetails: null,
-      updatedAt: this.now(),
+  resubmitWithPayload(operationId: string, patch: Record<string, unknown>): Promise<OutboxOperation | null> {
+    return this.atomically(async () => {
+      const op = await this.deps.store.get(operationId);
+      if (!op || op.status !== 'FAILED') return null;
+      const newId = this.deps.uuid();
+      await this.deps.store.rekey(operationId, newId);
+      await this.deps.store.update(newId, {
+        payload: { ...op.payload, ...patch },
+        status: 'QUEUED',
+        nextAttemptAt: 0,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastErrorDetails: null,
+        updatedAt: this.now(),
+      });
+      return this.deps.store.get(newId);
     });
-    this.emit();
-    return this.deps.store.get(newId);
   }
 
   /**
-   * Repoint queued ops that reference a local customer the user replaced with an existing one (payload.customerId).
-   * Returns how many ops changed.
+   * Repoint unsynced ops that reference a local customer the user replaced with an existing one (payload.customerId),
+   * re-keyed and re-queued (see resolveDuplicate). Runs under the sync lock as one transaction. Returns how many
+   * ops changed.
    */
-  async repointCustomer(fromId: string, toId: string): Promise<number> {
-    let n = 0;
-    for (const o of await this.deps.store.listAll()) {
-      if (o.status === 'SYNCED' || o.payload?.customerId !== fromId) continue;
-      await this.deps.store.update(o.operationId, { payload: { ...o.payload, customerId: toId }, updatedAt: this.now() });
-      n++;
+  repointCustomer(fromId: string, toId: string): Promise<number> {
+    return this.atomically(() => this.repointLocked(fromId, toId, new Set()));
+  }
+
+  private async repointLocked(fromId: string, toId: string, closedIds: ReadonlySet<string>): Promise<number> {
+    const t = this.now();
+    const all = await this.deps.store.listAll();
+    const dependents = all.filter(
+      (o) => o.status !== 'SYNCED' && o.entityId !== fromId && (o.payload?.customerId === fromId || (!!o.dependsOn && closedIds.has(o.dependsOn))),
+    );
+    const touched = new Set(dependents.map((o) => o.entityId));
+    // Refused followers of those records (e.g. a check-in refused because the visit did not exist yet) go again too.
+    const followers = all.filter(
+      (o) => o.status === 'FAILED' && touched.has(o.entityId) && !dependents.includes(o) && !NEEDS_USER.has(o.lastErrorCode ?? '') &&
+        dependents.some((d) => d.entityId === o.entityId && d.seq < o.seq),
+    );
+    for (const o of [...dependents, ...followers]) {
+      const newId = this.deps.uuid();
+      await this.deps.store.rekey(o.operationId, newId);
+      const patch: Partial<OutboxOperation> = { updatedAt: t };
+      if (o.payload?.customerId === fromId) patch.payload = { ...o.payload, customerId: toId };
+      // The dependency was the closed local CREATE: the existing customer is on the server, nothing to wait for.
+      if (o.dependsOn && closedIds.has(o.dependsOn)) patch.dependsOn = null;
+      if (o.status === 'FAILED' && !NEEDS_USER.has(o.lastErrorCode ?? '')) {
+        Object.assign(patch, { status: 'QUEUED', nextAttemptAt: 0, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null });
+      }
+      await this.deps.store.update(newId, patch);
     }
-    if (n) this.emit();
-    return n;
+    return dependents.length + followers.length;
+  }
+
+  /**
+   * Review M3: the user removes an op that can never be sent (e.g. its customer left their scope) from the phone. It is
+   * closed (SYNCED, resolution DISCARDED) with its payload kept, so it stops counting as unsynced work; `log` records
+   * it in the local operation log in the same transaction. Only ops `allowed` says yes to. Returns the closed op.
+   */
+  discard(operationId: string, allowed: (op: OutboxOperation) => boolean, log?: (op: OutboxOperation) => Promise<void>): Promise<OutboxOperation | null> {
+    return this.atomically(async () => {
+      const op = await this.deps.store.get(operationId);
+      if (!op || op.status === 'SYNCED' || op.status === 'SYNCING' || !allowed(op)) return null;
+      await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'DISCARDED', updatedAt: this.now() });
+      if (log) await log(op);
+      return this.deps.store.get(operationId);
+    });
   }
 
   /**

@@ -53,7 +53,9 @@ import {
   type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
-import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
+import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
+import { orgDayOf, orgTimeZone } from './orgTime';
+import { CUSTOMER_LEFT_SCOPE } from './sync/types';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -170,6 +172,16 @@ useApp.subscribe((s, prev) => {
 });
 const set = useApp.setState;
 const get = useApp.getState;
+
+/**
+ * Phase 7 review H3: "today" of every Phase 7 rule (beat windows, holidays / weekly offs, an unplanned visit's planned
+ * date, upcoming / recent visits) is the ORGANIZATION's day (§11.8.6, tenant time zone), never the device date.
+ */
+export const orgToday = (now: Date = new Date()) => orgDayOf(orgTimeZone(get().bootstrap, get().me), now);
+/** The organization's day for screens (re-renders when the bootstrap / profile time zone changes). */
+export function useOrgToday(): string {
+  return useApp((s) => orgDayOf(orgTimeZone(s.bootstrap, s.me)));
+}
 
 let accessToken: string | null = null;
 let deviceId: string | null = null;
@@ -349,8 +361,15 @@ export const engine = new SyncEngine({
   // PHASE5: scope_version changed (position moved in the tree, role/scope changed): fetch the new bootstrap
   // (hierarchy summary, scopes) once per change; offline / errors keep the stored copy.
   onResetRequired: () => void refreshBootstrapOnce(),
-  // PHASE7: `beats` is newer than a Phase 6 server; its 400 / 404 skips the dataset instead of failing the sync.
-  isOptionalDataset: (ds) => ds === 'beats',
+  // Review M2: duplicate resolution / re-keys run as one SQLite transaction (under the engine's sync lock).
+  transaction: async <T>(fn: () => Promise<T>): Promise<T> => {
+    const db = await syncDb();
+    let out: T | undefined;
+    await db.withTransactionAsync(async () => {
+      out = await fn();
+    });
+    return out as T;
+  },
 });
 
 /** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */
@@ -1072,14 +1091,22 @@ export const actions = {
     if (!entry) throw new ApiError('INVALID_TRANSITION', 'The visit workflow has no unplanned entry state', false);
     const customer = await repos.customers.get(customerId);
     if (!customer) throw new ApiError('NOT_FOUND', 'Customer not found', false);
+    // H3: planned for the organization's day, not the device date.
     const visit = {
-      id: uuid(), customerId, plannedDate: todayStr(), sequence: null, status: entry.code, outcome: null, notes: null,
+      id: uuid(), customerId, plannedDate: orgToday(), sequence: null, status: entry.code, outcome: null, notes: null,
       missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: null,
     };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.visits.upsert(visit);
-      await engine.enqueue({ entity: 'visit', entityId: visit.id, op: 'CREATE', payload: { customerId, plannedDate: visit.plannedDate, status: entry.code }, baseVersion: null });
+      // H2: a customer created on this phone may not be on the server yet (queued, or refused as a duplicate): the
+      // visit waits for that CREATE (like updateCustomer); "use existing" repoints and re-keys it.
+      const ops = await engine.listOperations();
+      const customerCreate = ops.find((o) => o.entity === 'customer' && o.entityId === customerId && o.op === 'CREATE' && o.status !== 'SYNCED');
+      await engine.enqueue({
+        entity: 'visit', entityId: visit.id, op: 'CREATE', payload: { customerId, plannedDate: visit.plannedDate, status: entry.code }, baseVersion: null,
+        dependsOn: customerCreate?.operationId ?? null,
+      });
     });
     await afterLocalWrite();
     return visit.id;
@@ -1119,11 +1146,15 @@ export const actions = {
     assertFieldAction('customers.create');
     const id = uuid();
     const verificationRequired = customerVerificationRequired();
+    // M4: until the server answers, the published workflow's pending state as this phone has seen it (never a
+    // hard-coded code); none seen → "waiting for the server".
+    const verification = verificationRequired
+      ? initialVerificationState(await repos.customers.verificationStates().catch(() => []))
+      : { verificationStatus: null, verificationCategory: null, verificationLabels: null };
     const customer = {
       ...emptyCustomer(id),
       ...input,
-      // Until the server answers: "pending verification" when the organization's onboarding policy asks for it.
-      verificationStatus: verificationRequired ? 'PENDING_VERIFICATION' : null,
+      ...verification,
       territoryNodeId: get().bootstrap?.hierarchy?.territory?.nodeId ?? null,
       territoryName: get().bootstrap?.hierarchy?.territory?.nodeName ?? null,
       assignedUserId: get().bootstrap?.user.id ?? null,
@@ -1158,23 +1189,51 @@ export const actions = {
   async findCustomerDuplicates(probe: DuplicateProbe): Promise<DuplicateCandidate[]> {
     const policy = get().bootstrap?.policy?.customer as Record<string, unknown> | undefined;
     const statuses = await repos.masters.list(CUSTOMER_STATUS_LIST, { includeInactive: true }).catch(() => []);
-    return findDuplicates(probe, await repos.customers.duplicateRows(), duplicateRules(policy), statuses);
+    const rules = duplicateRules(policy);
+    // M8: SQL pre-filter (keys + radius bounding box); the matcher decides on that short list.
+    return findDuplicates(probe, await repos.customers.duplicateRows(probe, rules.radiusM), rules, statuses);
   },
   /**
    * The user's answer to a server DUPLICATE_SUSPECTED in the Sync centre. USE_EXISTING drops the local copy (it never
-   * reached the server) and repoints queued work that referenced it; CREATE_WITH_REASON re-sends it with the reason.
+   * reached the server), closes its later edits (the sheet asked first, review M1) and repoints work that referenced it
+   * — outbox payloads AND local visits — re-keyed and re-queued (H2). CREATE_WITH_REASON re-sends it with the reason.
+   * One transaction under the sync lock (M2).
    */
   async resolveCustomerDuplicate(
     operationId: string,
     choice: { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds?: string[] } | { kind: 'USE_EXISTING'; existingId: string },
   ) {
-    const op = await engine.resolveDuplicate(operationId, choice);
-    if (op && choice.kind === 'USE_EXISTING') {
-      await engine.repointCustomer(op.entityId, choice.existingId);
-      if (op.op === 'CREATE') await repos.customers.remove(op.entityId);
-    }
+    const op = await engine.resolveDuplicate(operationId, choice, async (closed, existingId) => {
+      if (closed.entity !== 'customer') return;
+      await syncRepos.visits.repointCustomer(closed.entityId, existingId);
+      if (closed.op === 'CREATE') await syncRepos.customers.remove(closed.entityId);
+    });
     await afterLocalWrite();
     return op;
+  },
+  /**
+   * M3: an edit of a customer that left the user's scope can never be sent: the user removes it from the phone. It
+   * stops counting as unsynced work; the op (payload kept) and a local log entry record it. Only for that issue.
+   */
+  async discardLeftScopeOp(operationId: string) {
+    const op = await engine.discard(
+      operationId,
+      (o) => o.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && (o.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason === CUSTOMER_LEFT_SCOPE.reason,
+      (o) => syncRepos.opLog.add('DISCARDED_LEFT_SCOPE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null }),
+    );
+    await afterLocalWrite();
+    return op;
+  },
+  /**
+   * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
+   * operationId (the server may remember a refusal under the old one). Refused while the customer is still away.
+   */
+  async retryLeftScopeOp(operationId: string) {
+    const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    if (!op || !(await repos.customers.get(op.entityId))) return null;
+    const again = await engine.resubmitWithPayload(operationId, {});
+    await afterLocalWrite();
+    return again;
   },
   /**
    * Published custom fields of customers (PHASE6 §11.3 GET /custom-fields/customer), stored offline with the tenant

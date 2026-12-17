@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
-import type { DuplicateRow } from '../customers/duplicates';
+import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
@@ -84,10 +84,60 @@ export function createRepositories(db: Db) {
       );
       return rows.map(customerFromRow);
     },
-    /** Every stored customer's duplicate-check fields (PHASE7 §4 offline pre-check). */
-    async duplicateRows(): Promise<DuplicateRow[]> {
+    /**
+     * Duplicate-check fields of the stored customers that CAN match `probe` (PHASE7 §4 offline pre-check; review M8):
+     * the same normalized phone / tax ID / code (indexed key columns), or a point inside the bounding box of the
+     * fuzzy-name radius (lat/lng index). Rows not keyed yet (written before the keys existed) are included and read
+     * the old way. The pure matcher (findDuplicates) still decides.
+     */
+    async duplicateRows(probe: DuplicateProbe, radiusM: number): Promise<DuplicateRow[]> {
       const d = await db();
-      const rows = await d.getAllAsync<R>('SELECT id, code, name, phone, tax_id, lat, lng, status, data FROM customers');
+      const cols = 'id, code, name, phone, tax_id, lat, lng, status, location_accuracy_m, active, dup_keyed';
+      const parts: string[] = [`SELECT ${cols}, data FROM customers WHERE dup_keyed IS NULL`];
+      const params: (string | number)[] = [];
+      const key = (col: string, v: string | null) => {
+        if (!v) return;
+        parts.push(`SELECT ${cols}, NULL AS data FROM customers WHERE ${col} = ?`);
+        params.push(v);
+      };
+      key('phone_key', normalizePhone(probe.phone));
+      key('tax_key', normalizeTaxId(probe.taxId));
+      key('code_key', normalizeCode(probe.code));
+      const box = boundingBox(probe, radiusM);
+      if (box) {
+        parts.push(`SELECT ${cols}, NULL AS data FROM customers WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`);
+        params.push(box.minLat, box.maxLat, box.minLng, box.maxLng);
+      }
+      // UNION (not OR): each part uses its own index; duplicates between parts collapse.
+      const rows = await d.getAllAsync<R>(parts.join(' UNION '), params);
+      return rows.map((r) => {
+        let extra: R = {};
+        if (r.dup_keyed == null) {
+          try {
+            extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+          } catch {
+            extra = {};
+          }
+        }
+        const accuracy = r.dup_keyed == null ? num(extra.locationAccuracyM) : num(r.location_accuracy_m);
+        const active = r.dup_keyed == null ? extra.active : r.active == null ? null : Number(r.active) === 1;
+        return {
+          id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
+          lat: num(r.lat), lng: num(r.lng), status: str(r.status), locationAccuracyM: accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
+          active: typeof active === 'boolean' ? active : null,
+        };
+      });
+    },
+    /**
+     * Review M4: the customer_verification states this phone has seen on pulled customers (code, workflow category,
+     * labels, how many customers are in it) — the published workflow states the phone caches.
+     */
+    async verificationStates(): Promise<{ code: string; category: string | null; labels: Record<string, string> | null; count: number }[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT verification_status AS code, COUNT(*) AS n, MAX(data) AS data FROM customers
+         WHERE verification_status IS NOT NULL GROUP BY verification_status`,
+      );
       return rows.map((r) => {
         let extra: R = {};
         try {
@@ -95,12 +145,8 @@ export function createRepositories(db: Db) {
         } catch {
           extra = {};
         }
-        const accuracy = num(extra.locationAccuracyM);
-        return {
-          id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
-          lat: num(r.lat), lng: num(r.lng), status: str(r.status), locationAccuracyM: accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
-          active: typeof extra.active === 'boolean' ? extra.active : null,
-        };
+        const labels = extra.verificationLabels && typeof extra.verificationLabels === 'object' ? (extra.verificationLabels as Record<string, string>) : null;
+        return { code: String(r.code), category: str(extra.verificationCategory), labels, count: Number(r.n) || 0 };
       });
     },
     async byIds(ids: readonly string[]): Promise<WithSync<Customer>[]> {
@@ -123,16 +169,19 @@ export function createRepositories(db: Db) {
     },
     async upsert(c: Customer) {
       const d = await db();
+      const accuracy = typeof c.locationAccuracyM === 'number' && Number.isFinite(c.locationAccuracyM) ? c.locationAccuracyM : null;
       await d.runAsync(
         `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, tax_id, email, type, class_code, status,
-           verification_status, territory_node_id, data, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
+           verification_status, territory_node_id, data, updated_at, phone_key, tax_key, code_key, location_accuracy_m, active, dup_keyed)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
          phone=excluded.phone, category=excluded.category, address=excluded.address, lat=excluded.lat, lng=excluded.lng,
          version=excluded.version, tax_id=excluded.tax_id, email=excluded.email, type=excluded.type, class_code=excluded.class_code,
          status=excluded.status, verification_status=excluded.verification_status, territory_node_id=excluded.territory_node_id,
-         data=excluded.data, updated_at=excluded.updated_at`,
+         data=excluded.data, updated_at=excluded.updated_at, phone_key=excluded.phone_key, tax_key=excluded.tax_key,
+         code_key=excluded.code_key, location_accuracy_m=excluded.location_accuracy_m, active=excluded.active, dup_keyed=1`,
         [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, c.taxId, c.email, c.type, c.customerClass,
-          c.status, c.verificationStatus, c.territoryNodeId, customerData(c), Date.now()],
+          c.status, c.verificationStatus, c.territoryNodeId, customerData(c), Date.now(),
+          normalizePhone(c.phone), normalizeTaxId(c.taxId), normalizeCode(c.code), accuracy, typeof c.active === 'boolean' ? (c.active ? 1 : 0) : null],
       );
     },
   };
@@ -182,6 +231,11 @@ export function createRepositories(db: Db) {
       const d = await db();
       const r = await d.getFirstAsync<R>(`SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.id = ?`, [id]);
       return r ? visitFromRow(r) : null;
+    },
+    /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
+    async repointCustomer(fromId: string, toId: string) {
+      const d = await db();
+      await d.runAsync('UPDATE visits SET customer_id = ?, updated_at = ? WHERE customer_id = ?', [toId, Date.now(), fromId]);
     },
     async upsert(v: Visit) {
       const d = await db();
@@ -319,6 +373,25 @@ export function createRepositories(db: Db) {
     },
   };
 
+  /** Review M3: local operation log — ops the user removed from the phone, with what they carried. */
+  const opLog = {
+    async add(kind: string, op: Pick<OutboxOperation, 'operationId' | 'entity' | 'entityId' | 'payload'>, details: R | null = null) {
+      const d = await db();
+      await d.runAsync(
+        'INSERT INTO op_log (at, kind, operation_id, entity, entity_id, payload, details) VALUES (?,?,?,?,?,?,?)',
+        [Date.now(), kind, op.operationId, op.entity, op.entityId, JSON.stringify(op.payload ?? {}), details ? JSON.stringify(details) : null],
+      );
+    },
+    async list(limit = 100): Promise<{ at: number; kind: string; operationId: string; entity: string; entityId: string; payload: R; details: R | null }[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM op_log ORDER BY id DESC LIMIT ?', [limit]);
+      return rows.map((r) => ({
+        at: Number(r.at), kind: String(r.kind), operationId: String(r.operation_id), entity: String(r.entity), entityId: String(r.entity_id),
+        payload: r.payload ? (JSON.parse(String(r.payload)) as R) : {}, details: r.details ? (JSON.parse(String(r.details)) as R) : null,
+      }));
+    },
+  };
+
   async function hasPendingOps(entityId: string) {
     const d = await db();
     const r = await d.getFirstAsync<{ n: number }>(
@@ -373,8 +446,9 @@ export function createRepositories(db: Db) {
           }
           if (dataset === 'customers' && ch.deleted) {
             // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
-            // it goes from the phone even with unsent edits. Those edits are not dropped: still-queued ops on it become
-            // issues under Sync (the server would refuse them now), kept with their payload for the user to see.
+            // it goes from the phone even with unsent edits. Those edits are not dropped: every unsynced op on it (queued,
+            // held, in conflict, refused — review M3) becomes an issue under Sync (the server would refuse them now), kept
+            // with its payload; the user removes it from the phone (logged) or retries once the customer is back.
             // The name is kept with the issue: the row is gone, and the Sync card must still say which customer it was.
             // The push runs before the pull, so an edit may already have been refused (SCOPE_VIOLATION / NOT_FOUND)
             // before this tombstone arrived: it gets the same clear explanation.
@@ -383,8 +457,7 @@ export function createRepositories(db: Db) {
             const details = gone?.name ? { reason: CUSTOMER_LEFT_SCOPE.reason, name: gone.name } : { reason: CUSTOMER_LEFT_SCOPE.reason };
             await d.runAsync(
               `UPDATE outbox SET status = 'FAILED', last_error_code = ?, last_error_message = ?, last_error_details = ?, updated_at = ?
-               WHERE entity = 'customer' AND entity_id = ?
-                 AND (status = 'QUEUED' OR (status = 'FAILED' AND last_error_code IN ('SCOPE_VIOLATION', 'NOT_FOUND')))`,
+               WHERE entity = 'customer' AND entity_id = ? AND status NOT IN ('SYNCED', 'SYNCING')`,
               [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify(details), Date.now(), ch.id],
             );
             continue;
@@ -430,7 +503,19 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
+  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+}
+
+/** Review M8: the lat/lng box around `p` that holds every point within `radiusM` (null without a point). */
+export function boundingBox(p: { lat?: number | null; lng?: number | null }, radiusM: number): { minLat: number; maxLat: number; minLng: number; maxLng: number } | null {
+  if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return null;
+  const dLat = radiusM / 111_320;
+  const cos = Math.cos((p.lat * Math.PI) / 180);
+  // Near the poles the box spans every longitude.
+  const dLng = cos > 1e-6 ? Math.min(180, radiusM / (111_320 * cos)) : 180;
+  // A little slack so rounding never drops a point right on the radius (the matcher measures exactly).
+  const k = 1.01;
+  return { minLat: p.lat - dLat * k, maxLat: p.lat + dLat * k, minLng: p.lng - dLng * k, maxLng: p.lng + dLng * k };
 }
 
 /**

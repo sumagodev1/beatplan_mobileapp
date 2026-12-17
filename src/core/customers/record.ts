@@ -174,8 +174,10 @@ export type VerificationTone = 'pending' | 'verified' | 'rejected' | null;
  */
 export function verificationTone(c: Pick<Customer, 'verificationStatus'> & { verificationCategory?: string | null }): VerificationTone {
   const code = c.verificationStatus;
-  if (!code) return null;
   const cat = c.verificationCategory;
+  // Review M4: a customer saved on the phone whose verification state the server has not named yet (no code known on
+  // this phone): pending, shown as "waiting for the server" (see VerificationBadge).
+  if (!code) return cat === 'OPEN' || cat === 'IN_PROGRESS' ? 'pending' : null;
   if (cat === 'DONE') return 'verified';
   if (cat === 'CANCELLED') return 'rejected';
   if (cat === 'OPEN' || cat === 'IN_PROGRESS') return 'pending';
@@ -183,6 +185,48 @@ export function verificationTone(c: Pick<Customer, 'verificationStatus'> & { ver
   if (u === 'VERIFIED' || u === 'APPROVED' || u === 'ACTIVE') return 'verified';
   if (u === 'REJECTED') return 'rejected';
   return 'pending';
+}
+
+/** A customer_verification state as the phone has seen it on pulled customers (repos.customers.verificationStates). */
+export type SeenVerificationState = { code: string; category: string | null; labels: Record<string, string> | null; count: number };
+
+/**
+ * Review M4 — the verification state a customer created on the phone starts in, until the server answers. Never a
+ * hard-coded code: the bootstrap sends no customer_verification workflow, so it is derived from the published states
+ * the phone has seen on pulled customers — the OPEN-category state most customers are in (else IN_PROGRESS). Nothing
+ * seen → no code, category OPEN: the badge says "waiting for the server" (DECISIONS_LOG 2026-12-17).
+ */
+export function initialVerificationState(seen: readonly SeenVerificationState[]): {
+  verificationStatus: string | null; verificationCategory: string; verificationLabels: Record<string, string> | null;
+} {
+  for (const cat of ['OPEN', 'IN_PROGRESS']) {
+    const best = seen.filter((s) => s.category === cat).sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))[0];
+    if (best) return { verificationStatus: best.code, verificationCategory: cat, verificationLabels: best.labels };
+  }
+  return { verificationStatus: null, verificationCategory: 'OPEN', verificationLabels: null };
+}
+
+/** L2: exactly one main contact when there are contacts: the stored / chosen one, else the first. */
+export function withOnePrimary<T extends { isPrimary: boolean }>(list: readonly T[]): T[] {
+  const at = list.findIndex((c) => c.isPrimary);
+  const primary = at >= 0 ? at : 0;
+  return list.map((c, i) => (c.isPrimary === (i === primary) ? c : { ...c, isPrimary: i === primary }));
+}
+
+/**
+ * Review L1 — customer form limits from the effective policy `customer` section, with the values this build used as
+ * the fallback: `weakAccuracyM` (a GPS fix worse than this is shown as weak, never blocks saving; default 100 m) and
+ * `maxContacts` (default 5, never above the contract's 20).
+ */
+export const CONTACTS_CONTRACT_MAX = 20;
+export const DEFAULT_CUSTOMER_FORM_RULES = { weakAccuracyM: 100, maxContacts: 5 } as const;
+export function customerFormRules(customerPolicy: Record<string, unknown> | null | undefined): { weakAccuracyM: number; maxContacts: number } {
+  const p = customerPolicy ?? {};
+  const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : d);
+  return {
+    weakAccuracyM: n(p.weakAccuracyM, 1, 5000, DEFAULT_CUSTOMER_FORM_RULES.weakAccuracyM),
+    maxContacts: Math.floor(n(p.maxContacts, 0, CONTACTS_CONTRACT_MAX, DEFAULT_CUSTOMER_FORM_RULES.maxContacts)),
+  };
 }
 
 /**

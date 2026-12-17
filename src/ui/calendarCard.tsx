@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { todayStr, useApp } from '../core/app';
+import { useApp, useOrgToday } from '../core/app';
 import { localizedName, parseCalendar, parseOrgSettings, upcomingHolidays, type Weekday } from '../core/calendar';
 import { formatClock, formatDay, isSupported, LOCALE_TAG } from '../i18n';
 import { Card, Divider, ListRow, SectionLabel } from './components';
@@ -26,13 +26,14 @@ export function CalendarCard() {
   const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
   const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
   const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
+  const today = useOrgToday();
   if (!cal && !settings) return null;
   const lang = i18n.language;
   const offs = (cal?.weeklyOffs ?? []).map((o) => {
     const day = o.weeks.length ? t('calendar.offSomeWeeks', { day: weekdayName(o.weekday, lang), weeks: o.weeks.join(', ') }) : weekdayName(o.weekday, lang);
     return o.halfDay ? t('calendar.halfDay', { day }) : day;
   });
-  const holidays = upcomingHolidays(cal, todayStr(), 3);
+  const holidays = upcomingHolidays(cal, today, 3);
   return (
     <Card testID="calendar-card">
       <SectionLabel text={t('calendar.title')} />

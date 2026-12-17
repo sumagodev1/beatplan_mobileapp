@@ -231,6 +231,8 @@ function VisitScreen() {
         title={pending ? nameOf(pending) : ''}
         onClose={closeConfirm}
         testID="visit-action-form"
+        // Mobile tester: the sheet may be "Cancel visit" — its dismiss button must not also say "Cancel".
+        closeLabel={t('visit.sheetClose')}
         footer={
           <Button
             testID="visit-action-submit"

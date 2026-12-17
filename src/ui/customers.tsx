@@ -57,7 +57,9 @@ export function VerificationBadge({ customer, showVerified = false }: { customer
   const { t, i18n } = useTranslation();
   const tone = verificationTone(customer);
   if (!tone || (tone === 'verified' && !showVerified)) return null;
-  const text = customer.verificationLabels ? label(customer.verificationLabels, i18n.language, t(`customers.verification.${tone}`)) : t(`customers.verification.${tone}`);
+  // Review M4: saved on the phone, state not named by the server yet → "waiting for the server" (never a made-up code).
+  const fallback = !customer.verificationStatus ? t('customers.verification.awaiting') : t(`customers.verification.${tone}`);
+  const text = customer.verificationLabels ? label(customer.verificationLabels, i18n.language, fallback) : fallback;
   const map = { pending: ['warning', 'pending'], verified: ['success', 'shield'], rejected: ['danger', 'error'] } as const;
   const [pillTone, icon] = map[tone];
   return <Pill testID={`verification-${tone}`} label={text} tone={pillTone} icon={icon} />;
@@ -70,19 +72,25 @@ export type DuplicateChoice = { kind: 'USE_EXISTING'; existingId: string } | { k
  * with a reason from the tenant master `duplicate_override_reason`. Nothing is lost: cancelling keeps the form / the
  * queued item as it is.
  */
-export function DuplicateSheet({ visible, candidates, onChoose, onClose, source }: {
+export function DuplicateSheet({ visible, candidates, onChoose, onClose, source, laterEdits = 0 }: {
   visible: boolean;
   candidates: DuplicateCandidate[];
   onChoose: (c: DuplicateChoice) => void;
   onClose: () => void;
   /** `phone` = found on this phone (pre-check); `server` = the server's answer. */
   source: 'phone' | 'server';
+  /**
+   * Review M1: unsent later changes of this local record (edits after the refused create). "Use this one" discards
+   * them, so the sheet says so and asks again before choosing.
+   */
+  laterEdits?: number;
 }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const masters = useMasters(useMemo(() => [MASTER_LIST.duplicateOverrideReason], []));
   const [reason, setReason] = useState<string | null>(null);
   const [showReason, setShowReason] = useState(false);
+  const [confirmUse, setConfirmUse] = useState<string | null>(null);
   const reasons = masters.options(MASTER_LIST.duplicateOverrideReason);
   const hidden = candidates.filter((c) => c.outOfScope);
   /** What the out-of-scope candidates matched on (null = none of them). */
@@ -90,7 +98,13 @@ export function DuplicateSheet({ visible, candidates, onChoose, onClose, source 
   const close = () => {
     setReason(null);
     setShowReason(false);
+    setConfirmUse(null);
     onClose();
+  };
+  const chooseExisting = (id: string) => {
+    if (laterEdits > 0 && confirmUse !== id) return setConfirmUse(id);
+    setConfirmUse(null);
+    onChoose({ kind: 'USE_EXISTING', existingId: id });
   };
   const footer = showReason ? (
     <Button
@@ -121,7 +135,17 @@ export function DuplicateSheet({ visible, candidates, onChoose, onClose, source 
             ))}
             {c.distanceM !== null ? <Pill tone="info" icon="location" label={t('customers.dup.away', { distance: formatDistance(c.distanceM, i18n.language) })} /> : null}
           </Row>
-          <Button testID={`duplicate-use-${c.id}`} variant="secondary" icon="check" title={t('customers.dup.useExisting')} onPress={() => onChoose({ kind: 'USE_EXISTING', existingId: c.id })} />
+          {confirmUse === c.id ? (
+            <View testID="duplicate-use-warning" style={{ gap: spacing.sm }}>
+              <Body>{t('customers.dup.laterEditsWarning', { count: laterEdits })}</Body>
+              <Row>
+                <Button testID="duplicate-use-back" variant="ghost" title={t('common.back')} onPress={() => setConfirmUse(null)} style={{ flex: 1 }} />
+                <Button testID="duplicate-use-confirm" variant="danger" title={t('customers.dup.useExistingDiscard')} onPress={() => chooseExisting(c.id)} style={{ flex: 1 }} />
+              </Row>
+            </View>
+          ) : (
+            <Button testID={`duplicate-use-${c.id}`} variant="secondary" icon="check" title={t('customers.dup.useExisting')} onPress={() => chooseExisting(c.id)} />
+          )}
         </Card>
       ))}
       {hiddenMatches ? (

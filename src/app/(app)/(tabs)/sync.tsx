@@ -14,7 +14,7 @@ import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
-import { DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
+import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
 import { candidatesFromDetails } from '../../../core/customers/duplicates';
 import { DuplicateSheet, type DuplicateChoice } from '../../../ui/customers';
@@ -116,13 +116,35 @@ export default function SyncCentre() {
       ) : null}
       {data !== null && shown.length === 0 ? <Empty icon={tab === 'failed' || tab === 'hold' ? 'info' : 'check'} message={t(EMPTY_KEY[tab])} /> : null}
       {shown.map((op) => (
-        <OpCard key={op.operationId} op={op} recordName={names.data?.get(op.entityId) ?? null} waiting={waitsForEarlierChange(op, ops)} errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))} />
+        <OpCard
+          key={op.operationId}
+          op={op}
+          recordName={names.data?.get(op.entityId) ?? null}
+          waiting={waitsForEarlierChange(op, ops)}
+          laterEdits={laterEditsOf(op, ops)}
+          errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
+        />
       ))}
     </Screen>
   );
 }
 
-function OpCard({ op, recordName, waiting, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; errorText: (code: string, details?: unknown) => string }) {
+/** Review M1: unsent later changes of the same local record (discarded if the user picks "use existing"). */
+function laterEditsOf(op: OutboxOperation, ops: readonly OutboxOperation[]): number {
+  if (op.lastErrorCode !== DUPLICATE_SUSPECTED) return 0;
+  return ops.filter((o) => o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED').length;
+}
+
+/** What a left-scope change carried, for the "remove from phone" confirmation (field: value, short). */
+function payloadSummary(payload: Record<string, unknown>): string {
+  return Object.entries(payload)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .slice(0, 8)
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v).slice(0, 60) : String(v).slice(0, 60)}`)
+    .join('\n');
+}
+
+function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -151,6 +173,14 @@ function OpCard({ op, recordName, waiting, errorText }: { op: OutboxOperation; r
       setDupBusy(false);
     }
   };
+  // M3: the customer left the user's scope — Retry only once it is back on the phone; otherwise remove it (confirmed).
+  const leftScope = op.status === 'FAILED' && customerLeftScope(op);
+  const customerBack = leftScope && recordName !== null;
+  const confirmDiscard = () =>
+    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardConfirmBody')}\n\n${payloadSummary(op.payload)}`, [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
+    ]);
   // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
   const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
@@ -209,14 +239,27 @@ function OpCard({ op, recordName, waiting, errorText }: { op: OutboxOperation; r
           {candidates.some((c) => c.outOfScope) ? <Body testID="op-duplicate-hidden" muted>{`• ${t('customers.dup.hidden')}`}</Body> : null}
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DUPLICATE_SUSPECTED })}</Body>
           <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
-          <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
+          <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" laterEdits={laterEdits} onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
         </>
       ) : missing ? (
         <EvidenceFix op={op} missing={missing} />
       ) : customerLeftScope(op) ? (
         <>
-          <Body testID="op-customer-left-scope">{t('sync.customerLeftScope')}</Body>
+          <Body testID="op-customer-left-scope">{t(customerBack ? 'sync.customerBackInScope' : 'sync.customerLeftScope')}</Body>
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+          {leftScope ? (
+            <Row>
+              {customerBack ? (
+                <Button testID="retry-left-scope" title={t('common.retry')} variant="secondary" style={{ flex: 1 }} onPress={() => void actions.retryLeftScopeOp(op.operationId)} />
+              ) : null}
+              <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" style={{ flex: 1 }} onPress={confirmDiscard} />
+            </Row>
+          ) : null}
+        </>
+      ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_MISSING ? (
+        <>
+          <Body testID="op-dependency-missing">{t('sync.dependencyMissing')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DEPENDENCY_MISSING })}</Body>
         </>
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
@@ -234,7 +277,7 @@ function OpCard({ op, recordName, waiting, errorText }: { op: OutboxOperation; r
           ) : null}
         </>
       ) : null}
-      {(op.status === 'FAILED' && !duplicate && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !leftScope && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (

@@ -7,7 +7,7 @@ import { getFix, type Fix } from '../../core/location';
 import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { validate as validateForm } from '../../core/forms/engine';
 import type { CustomerContact } from '../../core/db/models';
-import { classDefaultFrequency, frequencyAfterClassChange, type CustomerInput, type DuplicateOverride } from '../../core/customers/record';
+import { classDefaultFrequency, customerFormRules, frequencyAfterClassChange, withOnePrimary, type CustomerInput, type DuplicateOverride } from '../../core/customers/record';
 import type { DuplicateCandidate } from '../../core/customers/duplicates';
 import { contactSchema, customerSchema, everyDaysSchema, validate, type FieldErrors } from '../../validation/schemas';
 import { formatDateTime } from '../../i18n';
@@ -21,9 +21,6 @@ import { FormRenderer } from '../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, DuplicateSheet, useCustomerCustomFields, useMasters, type DuplicateChoice } from '../../ui/customers';
 import { font, radius, TOUCH_MIN, useTheme } from '../../ui/theme';
 import { MASTER_LIST } from '../../core/masterLists';
-
-/** A fix worse than this is shown as "weak": the user may retry (never blocks saving). */
-const WEAK_ACCURACY_M = 100;
 
 /**
  * MB-19 Add customer / edit customer (PHASE7 §8). `?id=` edits. Offline-first: saved on the phone and sent with the
@@ -53,7 +50,13 @@ type Form = {
   visitFrequency: string; visitEveryDays: string; address: string; city: string; pincode: string;
 };
 const EMPTY: Form = { name: '', phone: '', email: '', taxId: '', category: '', type: '', customerClass: '', priority: '', visitFrequency: '', visitEveryDays: '', address: '', city: '', pincode: '' };
-type ContactDraft = { id: string | null; name: string; phone: string; designation: string };
+/**
+ * L2: `key` is a stable draft key (never the list index, so removing a contact never moves another one's errors);
+ * `isPrimary` is kept from the stored record and changed only by "make main contact".
+ */
+type ContactDraft = { key: string; id: string | null; name: string; phone: string; designation: string; isPrimary: boolean };
+let draftSeq = 0;
+const draftKey = () => `draft-${++draftSeq}`;
 
 function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const { t, i18n } = useTranslation();
@@ -61,6 +64,9 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const online = useApp((s) => s.online);
   const syncing = useApp((s) => s.syncing);
   const timeZone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  // L1: weak-fix threshold and contact cap from the policy `customer` section (fallback: this build's values).
+  const rawCustomerPolicy = useApp((s) => s.bootstrap?.policy?.customer as Record<string, unknown> | undefined);
+  const formRules = useMemo(() => customerFormRules(rawCustomerPolicy), [rawCustomerPolicy]);
   const masters = useMasters(CUSTOMER_LISTS);
   const existing = useLocalQuery(() => (id ? repos.customers.get(id) : Promise.resolve(null)), [id]);
   const custom = useCustomerCustomFields();
@@ -71,7 +77,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const [locating, setLocating] = useState(false);
   const [locErr, setLocErr] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [contactErrors, setContactErrors] = useState<Record<number, FieldErrors>>({});
+  const [contactErrors, setContactErrors] = useState<Record<string, FieldErrors>>({});
   const [showCustomErrors, setShowCustomErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -94,7 +100,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       customerClass: c.customerClass ?? '', priority: c.priority ?? '', visitFrequency: c.visitFrequency ?? '',
       visitEveryDays: c.visitEveryDays ? String(c.visitEveryDays) : '', address: c.address ?? '', city: c.city ?? '', pincode: c.pincode ?? '',
     });
-    setContacts(c.contacts.map((x) => ({ id: x.id, name: x.name, phone: x.phone ?? '', designation: x.designation ?? '' })));
+    setContacts(withOnePrimary(c.contacts.map((x) => ({ key: x.id ?? draftKey(), id: x.id, name: x.name, phone: x.phone ?? '', designation: x.designation ?? '', isPrimary: x.isPrimary === true }))));
     setCustomData(c.customData);
     if (c.lat !== null && c.lng !== null) setFix({ lat: c.lat, lng: c.lng, accuracyM: c.locationAccuracyM, capturedAt: c.locationCapturedAt ?? '' });
   }
@@ -124,13 +130,13 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       if (d.success) everyDays = d.data;
       else errs.visitEveryDays = { key: 'validation.everyDays' };
     }
-    const cErrs: Record<number, FieldErrors> = {};
+    const cErrs: Record<string, FieldErrors> = {};
     const cleanContacts: CustomerContact[] = [];
-    contacts.forEach((x, i) => {
+    for (const x of withOnePrimary(contacts)) {
       const r = validate(contactSchema, x);
-      if (!r.ok) cErrs[i] = r.errors;
-      else cleanContacts.push({ id: x.id, name: r.data.name, phone: r.data.phone, designation: r.data.designation, email: null, isPrimary: cleanContacts.length === 0 });
-    });
+      if (!r.ok) cErrs[x.key] = r.errors;
+      else cleanContacts.push({ id: x.id, name: r.data.name, phone: r.data.phone, designation: r.data.designation, email: null, isPrimary: x.isPrimary });
+    }
     let customOk = true;
     if (custom.status === 'ready') {
       const problems = validateForm(custom.schema, customData, { today: orgDayOf(timeZone), masters: custom.masters });
@@ -227,7 +233,12 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const categories = masters.options(MASTER_LIST.customerCategory);
   const noCategories = categories.length === 0;
   const opt = (list: string) => masters.options(list);
-  const weak = fix?.accuracyM != null && fix.accuracyM > WEAK_ACCURACY_M;
+  const weak = fix?.accuracyM != null && fix.accuracyM > formRules.weakAccuracyM;
+  const contactError = (key: string, field: 'name' | 'phone') => {
+    const e = contactErrors[key]?.[field];
+    return e ? t(e.key, e.params) : null;
+  };
+  const editContact = (key: string, patch: Partial<ContactDraft>) => setContacts((l) => l.map((y) => (y.key === key ? { ...y, ...patch } : y)));
 
   return (
     <Screen testID="customer-new-screen" header={header} footer={<Button testID="customer-save" title={t('common.save')} loading={busy} onPress={save} />}>
@@ -292,26 +303,41 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
 
       <SectionLabel text={t('customers.section.contacts')} />
       {contacts.map((x, i) => (
-        <Card key={i} testID={`contact-${i}`}>
+        <Card key={x.key} testID={`contact-${i}`}>
           <Row>
-            <Text style={{ flex: 1, color: theme.text, fontWeight: '700', fontSize: font.md }}>{i === 0 ? t('customers.contactPrimary') : t('customers.contactN', { n: i + 1 })}</Text>
+            <Text style={{ flex: 1, color: theme.text, fontWeight: '700', fontSize: font.md }}>{x.isPrimary ? t('customers.contactPrimary') : t('customers.contactN', { n: i + 1 })}</Text>
             <Pressable
               testID={`contact-remove-${i}`}
               accessibilityRole="button"
               accessibilityLabel={t('customers.contactRemove')}
-              onPress={() => setContacts((l) => l.filter((_, j) => j !== i))}
+              onPress={() => setContacts((l) => withOnePrimary(l.filter((y) => y.key !== x.key)))}
               style={{ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md }}
             >
               <Icon name="close" size={18} color={theme.textMuted} />
             </Pressable>
           </Row>
-          <TextField testID={`contact-name-${i}`} label={t('customers.contactName')} value={x.name} maxLength={100} onChangeText={(v) => setContacts((l) => l.map((y, j) => (j === i ? { ...y, name: v } : y)))} error={contactErrors[i]?.name ? t(contactErrors[i]!.name!.key, contactErrors[i]!.name!.params) : null} />
-          <TextField testID={`contact-phone-${i}`} label={`${t('customers.phone')} (${t('common.optional')})`} keyboardType="phone-pad" value={x.phone} maxLength={14} onChangeText={(v) => setContacts((l) => l.map((y, j) => (j === i ? { ...y, phone: v } : y)))} error={contactErrors[i]?.phone ? t(contactErrors[i]!.phone!.key, contactErrors[i]!.phone!.params) : null} />
-          <TextField testID={`contact-designation-${i}`} label={`${t('customers.contactRole')} (${t('common.optional')})`} value={x.designation} maxLength={60} onChangeText={(v) => setContacts((l) => l.map((y, j) => (j === i ? { ...y, designation: v } : y)))} />
+          <TextField testID={`contact-name-${i}`} label={t('customers.contactName')} value={x.name} maxLength={100} onChangeText={(v) => editContact(x.key, { name: v })} error={contactError(x.key, 'name')} />
+          <TextField testID={`contact-phone-${i}`} label={`${t('customers.phone')} (${t('common.optional')})`} keyboardType="phone-pad" value={x.phone} maxLength={14} onChangeText={(v) => editContact(x.key, { phone: v })} error={contactError(x.key, 'phone')} />
+          <TextField testID={`contact-designation-${i}`} label={`${t('customers.contactRole')} (${t('common.optional')})`} value={x.designation} maxLength={60} onChangeText={(v) => editContact(x.key, { designation: v })} />
+          {!x.isPrimary ? (
+            <Button
+              testID={`contact-make-primary-${i}`}
+              variant="ghost"
+              icon="check"
+              title={t('customers.contactMakePrimary')}
+              onPress={() => setContacts((l) => l.map((y) => ({ ...y, isPrimary: y.key === x.key })))}
+            />
+          ) : null}
         </Card>
       ))}
-      {contacts.length < 5 ? (
-        <Button testID="contact-add" variant="secondary" icon="add" title={t('customers.contactAdd')} onPress={() => setContacts((l) => [...l, { id: null, name: '', phone: '', designation: '' }])} />
+      {contacts.length < formRules.maxContacts ? (
+        <Button
+          testID="contact-add"
+          variant="secondary"
+          icon="add"
+          title={t('customers.contactAdd')}
+          onPress={() => setContacts((l) => withOnePrimary([...l, { key: draftKey(), id: null, name: '', phone: '', designation: '', isPrimary: false }]))}
+        />
       ) : null}
 
       {custom.status === 'ready' ? (

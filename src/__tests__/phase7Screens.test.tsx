@@ -12,6 +12,7 @@ import { demoBeats, demoBootstrap, demoCalendar, demoCustomers, demoEmployeeProf
 import type { Bootstrap, Me } from '../core/api/contracts';
 import { customerFromServer } from '../core/customers/record';
 import { parseBeat, type Beat } from '../core/beats';
+import { orgDayOf, orgTimeZone } from '../core/orgTime';
 import type { MasterValue } from '../core/db/models';
 import type { OutboxOperation } from '../core/sync/types';
 import CustomersScreen from '../app/(app)/(tabs)/customers';
@@ -68,7 +69,7 @@ jest.mock('../core/location', () => ({
 
 const { useLocalSearchParams, router } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock; router: { push: jest.Mock; replace: jest.Mock } };
 const { getFix } = jest.requireMock('../core/location') as { getFix: jest.Mock };
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = orgDayOf(orgTimeZone(demoBootstrap));
 const customers = demoCustomers().map((c) => ({ ...customerFromServer(c), syncStatus: 'SYNCED' as const }));
 const beats = demoBeats().map((b) => parseBeat(b)!) as Beat[];
 const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }));
