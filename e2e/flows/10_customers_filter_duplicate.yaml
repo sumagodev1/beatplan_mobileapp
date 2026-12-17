@@ -1,0 +1,47 @@
+appId: ${APP_ID}
+name: Phase 7 — customer filter, class → visit frequency prefill, GPS capture, duplicate on the phone → use existing
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-customers"
+- tapOn:
+    id: "customer-filter"
+- tapOn:
+    id: "customer-verification-filter-pending"
+- tapOn:
+    id: "customer-verification-filter-all"
+- tapOn:
+    id: "add-customer"
+- tapOn:
+    id: "customer-name"
+- inputText: "Maestro Twin Store"
+- tapOn:
+    id: "customer-phone"
+- inputText: "9822010000"
+- tapOn:
+    id: "category-B"
+# Class B carries metadata.visitFrequency = FORTNIGHTLY (PHASE7 §11.9.4): the frequency is prefilled.
+- tapOn:
+    id: "class-B"
+- assertVisible:
+    id: "frequency-FORTNIGHTLY"
+    selected: true
+- scrollUntilVisible:
+    element:
+      id: "customer-location"
+- tapOn:
+    id: "customer-location"
+- extendedWaitUntil:
+    visible:
+      id: "customer-location-accuracy"
+    timeout: 20000
+- tapOn:
+    id: "customer-save"
+- assertVisible: "Possible duplicate"
+- assertVisible: "Same phone"
+- tapOn:
+    id: "duplicate-use-c-1"
+- assertVisible:
+    id: "customer-detail-screen"

@@ -282,8 +282,8 @@
     },
     "dup": {
       "title": "Possible duplicate",
-      "phone": "This looks like {{customer}} already on this phone (matches: {{count}}). Use the existing one, or create a new one with a reason.",
-      "server": "The server found {{customer}} that may be the same (matches: {{count}}). Your entry is kept until you choose.",
+      "phone": "This may be the same {{customer}} as one already on this phone (matches: {{count}}). Use the existing one, or create a new one with a reason.",
+      "server": "The server found a possible match for this {{customer}} (matches: {{count}}). Your entry is kept until you choose.",
       "useExisting": "Use this one",
       "createAnyway": "Create a new one",
       "createConfirm": "Create with this reason",
@@ -384,7 +384,7 @@
       "send": "Add and send again",
       "sendWithLocation": "Add my location and send again"
     },
-    "customerLeftScope": "This customer is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed."
+    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

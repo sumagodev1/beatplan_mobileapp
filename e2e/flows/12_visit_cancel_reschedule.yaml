@@ -1,0 +1,34 @@
+appId: ${APP_ID}
+name: Phase 7 — visit cancel / reschedule with the confirmation sheet and a required reason
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-1"
+- tapOn:
+    id: "visit-action-cancel"
+- assertVisible: ".*will move to.*"
+- tapOn:
+    id: "visit-action-submit"
+- assertVisible: "Enter a reason."
+- tapOn:
+    id: "visit-comment"
+- inputText: "Shop closed today"
+- tapOn:
+    id: "visit-action-submit"
+- assertVisible: "Cancelled"
+- tapOn:
+    id: "visit-header-back"
+- tapOn:
+    id: "visit-card-2"
+- tapOn:
+    id: "visit-action-request_reschedule"
+- tapOn:
+    id: "visit-comment"
+- inputText: "Owner asked for Monday"
+- tapOn:
+    id: "visit-action-submit"
+- assertVisible: "Reschedule requested"

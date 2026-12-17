@@ -177,7 +177,7 @@ describe('§11.8.7 local applier: a customer tombstone', () => {
     const repos = createRepositories(async () => fake as never);
     await repos.applier.applyChanges('customers', [{ entity: 'customer', id: 'c-3', version: 4, deleted: true }]);
     expect(calls[0]).toEqual({ sql: 'DELETE FROM customers WHERE id = ?', params: ['c-3'] });
-    expect(calls[1]!.sql).toMatch(/UPDATE outbox SET status = 'FAILED'.*WHERE entity = 'customer' AND entity_id = \? AND status = 'QUEUED'/s);
+    expect(calls[1]!.sql).toMatch(/UPDATE outbox SET status = 'FAILED'.*WHERE entity = 'customer' AND entity_id = \?\s+AND \(status = 'QUEUED' OR \(status = 'FAILED' AND last_error_code IN \('SCOPE_VIOLATION', 'NOT_FOUND'\)\)\)/s);
     expect(calls[1]!.params[0]).toBe(CUSTOMER_LEFT_SCOPE.code);
     expect(JSON.parse(String(calls[1]!.params[2]))).toEqual({ reason: CUSTOMER_LEFT_SCOPE.reason });
     expect(calls[1]!.params.at(-1)).toBe('c-3');

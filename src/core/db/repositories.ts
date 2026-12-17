@@ -15,6 +15,11 @@ const SYNC_STATUS_SQL = (alias: string) =>
   `COALESCE((SELECT o.status FROM outbox o WHERE o.entity_id = ${alias}.id ORDER BY o.seq DESC LIMIT 1), 'SYNCED') AS sync_status`;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
+/** A visit's stop number starts at 1; the server sends 0 for an unplanned visit (no stop) — treat it as none. */
+const stopNo = (v: unknown) => {
+  const n = num(v);
+  return n !== null && Number.isFinite(n) && n >= 1 ? n : null;
+};
 const str = (v: unknown) => (v == null ? null : String(v));
 
 /**
@@ -49,7 +54,7 @@ function customerData(c: Customer): string {
 }
 export function visitFromRow(r: R): WithSync<Visit> {
   return {
-    id: String(r.id), customerId: String(r.customer_id), plannedDate: String(r.planned_date), sequence: num(r.sequence),
+    id: String(r.id), customerId: String(r.customer_id), plannedDate: String(r.planned_date), sequence: stopNo(r.sequence),
     status: String(r.status), outcome: str(r.outcome), notes: str(r.notes), missedReason: str(r.missed_reason),
     checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
     completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
@@ -370,15 +375,27 @@ export function createRepositories(db: Db) {
             // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
             // it goes from the phone even with unsent edits. Those edits are not dropped: still-queued ops on it become
             // issues under Sync (the server would refuse them now), kept with their payload for the user to see.
+            // The name is kept with the issue: the row is gone, and the Sync card must still say which customer it was.
+            // The push runs before the pull, so an edit may already have been refused (SCOPE_VIOLATION / NOT_FOUND)
+            // before this tombstone arrived: it gets the same clear explanation.
+            const gone = await d.getFirstAsync<{ name: string | null }>('SELECT name FROM customers WHERE id = ?', [ch.id]);
             await d.runAsync('DELETE FROM customers WHERE id = ?', [ch.id]);
+            const details = gone?.name ? { reason: CUSTOMER_LEFT_SCOPE.reason, name: gone.name } : { reason: CUSTOMER_LEFT_SCOPE.reason };
             await d.runAsync(
               `UPDATE outbox SET status = 'FAILED', last_error_code = ?, last_error_message = ?, last_error_details = ?, updated_at = ?
-               WHERE entity = 'customer' AND entity_id = ? AND status = 'QUEUED'`,
-              [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify({ reason: CUSTOMER_LEFT_SCOPE.reason }), Date.now(), ch.id],
+               WHERE entity = 'customer' AND entity_id = ?
+                 AND (status = 'QUEUED' OR (status = 'FAILED' AND last_error_code IN ('SCOPE_VIOLATION', 'NOT_FOUND')))`,
+              [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify(details), Date.now(), ch.id],
             );
             continue;
           }
-          if (await hasPendingOps(ch.id)) continue; // keep local edit; push decides (may CONFLICT)
+          if (await hasPendingOps(ch.id)) {
+            // Keep the local edit; the push decides (may CONFLICT). Except a customer that is not on the phone any
+            // more: it left the caller's scope with unsent edits (§11.8.7, issues kept under Sync) and is now back
+            // (reassigned back) — there is no local copy to protect, and skipping it would lose it past the cursor.
+            const gone = dataset === 'customers' && !ch.deleted && !!ch.record && !(await d.getFirstAsync('SELECT 1 AS x FROM customers WHERE id = ?', [ch.id]));
+            if (!gone) continue;
+          }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
           else if (ch.record) await writeRecord(ch.entity, ch.record);
@@ -446,7 +463,7 @@ function masterFromRow(r: R): MasterValue {
 function fromCamelVisit(r: R): Visit {
   return {
     id: String(r.id), customerId: String(r.customerId ?? r.customer_id), plannedDate: String(r.plannedDate ?? r.planned_date),
-    sequence: num(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
+    sequence: stopNo(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
     missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     completedAt: str(r.completedAt), version: num(r.version),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng),

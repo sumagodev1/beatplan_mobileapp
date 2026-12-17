@@ -140,17 +140,18 @@ function Beat() {
           ListEmptyComponent={<Empty icon="route" message={all.length ? t('beat.noMatch') : t('beat.empty')} />}
           renderItem={({ item: { v: item, index } }) => {
             const st = wf ? stateOf(wf, item.status) : undefined;
-            const seqN = item.sequence ?? index + 1;
-            const seq = t('beat.sequence', { n: seqN });
+            // An unplanned visit has no stop (sequence null): no made-up number.
+            const seqN = item.sequence;
+            const seq = seqN !== null ? t('beat.sequence', { n: seqN }) : null;
             const status = label(st?.labels, i18n.language, item.status);
             // Screen readers hear the whole card at once: stop, customer, workflow status and sync state.
-            const a11y = [seq, item.customerName ?? '—', status, t(`status.${item.syncStatus}`)].join(', ');
+            const a11y = [seq, item.customerName ?? '—', status, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             const done = isDone(item.status);
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: done ? theme.successBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
-                    {done ? <Icon name="check" size={20} color={theme.success} /> : <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text>}
+                    {done ? <Icon name="check" size={20} color={theme.success} /> : seqN !== null ? <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text> : <Icon name="visit" size={20} color={theme.primaryText} />}
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text numberOfLines={2} style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{item.customerName ?? '—'}</Text>
@@ -164,7 +165,7 @@ function Beat() {
                   <Icon name="chevronRight" size={16} color={theme.textMuted} />
                 </Row>
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
-                  <Pill label={seq} />
+                  {seq ? <Pill label={seq} /> : null}
                   <Pill label={status} tone={st ? TONE[st.category] : 'neutral'} />
                   <SyncBadge status={item.syncStatus} />
                 </Row>

@@ -39,12 +39,21 @@ export interface OpTitleDeps {
   entityLabel: string;
   date: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
+  /** Name of the record on the phone (customers), when the payload has none. */
+  recordName?: string | null;
 }
 
 /** Human title for an outbox item: a name, a workflow state, check-in/out with the day, never a raw id. */
-export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'payload'>, d: OpTitleDeps): string {
+export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'payload' | 'lastErrorDetails'>, d: OpTitleDeps): string {
   const p = (op.payload ?? {}) as Record<string, unknown>;
   if (p.name) return String(p.name);
+  // A customer edit sends only the changed fields: the name stored on the phone, or (customer gone from the phone,
+  // §11.8.7) the name kept with the issue.
+  if (op.entity === 'customer') {
+    const kept = op.lastErrorDetails?.name;
+    if (d.recordName) return d.recordName;
+    if (typeof kept === 'string' && kept) return kept;
+  }
   if (op.entity === 'attendance') {
     return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });
   }
@@ -117,4 +126,21 @@ export function evidenceResolvable(missing: readonly string[] | null): boolean {
 export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
   const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
   return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
+}
+
+/**
+ * What the Conflict Manager shows for each copy. A customer edit compares the fields the edit changed (its payload),
+ * never the customer's status code; visits keep notes / workflow state.
+ */
+export function conflictValue(
+  entity: string,
+  payload: Record<string, unknown>,
+  record: Record<string, unknown>,
+  statusLabel: (code: unknown) => string,
+): string {
+  if (entity === 'customer') {
+    const keys = Object.keys(payload).filter((k) => k !== 'duplicateOverride' && k !== 'version' && (payload[k] === null || typeof payload[k] !== 'object'));
+    if (keys.length) return keys.map((k) => (record[k] === null || record[k] === undefined || record[k] === '' ? '—' : String(record[k]))).join(' · ');
+  }
+  return record.notes ? String(record.notes) : statusLabel(record.status);
 }

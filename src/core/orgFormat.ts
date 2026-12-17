@@ -46,12 +46,35 @@ function toDate(v: DateIn): { date: Date; utc: boolean } | null {
 }
 
 type Parts = { year: string; month: string; day: string; weekday: string; hour: string; minute: string; dayPeriod: string };
-function parts(date: Date, tag: string, opts: Intl.DateTimeFormatOptions, utc: boolean): Parts {
+
+/**
+ * formatToParts → named parts. Hermes on iOS (simulator run 2026-12-17) labels the hi-IN year as a second `month`
+ * ("month:दिस | literal:॰ | literal:' ' | month:2026"), which made every Hindi day read "गुरु, 17 2026". So: the first
+ * part of a type wins, a later all-digit "month" is the year, and an abbreviation mark right after the month ("." /
+ * "॰") stays with it.
+ */
+export function collectParts(list: readonly { type: string; value: string }[]): Parts {
   const out: Parts = { year: '', month: '', day: '', weekday: '', hour: '', minute: '', dayPeriod: '' };
-  try {
-    for (const p of new Intl.DateTimeFormat(tag, { ...opts, ...(utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date)) {
-      if (p.type in out) out[p.type as keyof Parts] = p.value;
+  list.forEach((p, i) => {
+    if (!(p.type in out)) return;
+    const key = p.type as keyof Parts;
+    if (key === 'month' && out.month && /^[\d\u0966-\u096F]{4}$/.test(p.value.trim())) {
+      if (!out.year) out.year = p.value.trim();
+      return;
     }
+    if (out[key] || !p.value) return;
+    let value = p.value;
+    const next = list[i + 1];
+    if (key === 'month' && next?.type === 'literal' && /^[.\u0970]$/.test(next.value)) value += next.value;
+    out[key] = value;
+  });
+  return out;
+}
+
+function parts(date: Date, tag: string, opts: Intl.DateTimeFormatOptions, utc: boolean): Parts {
+  let out: Parts = { year: '', month: '', day: '', weekday: '', hour: '', minute: '', dayPeriod: '' };
+  try {
+    out = collectParts(new Intl.DateTimeFormat(tag, { ...opts, ...(utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date));
   } catch {
     const pad = (n: number) => String(n).padStart(2, '0');
     const g = utc

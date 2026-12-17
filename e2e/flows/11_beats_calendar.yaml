@@ -1,0 +1,28 @@
+appId: ${APP_ID}
+name: Phase 7 — My beats (today / this week, expand stops) and the work calendar card
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-beats"
+- tapOn:
+    id: "beat-span-week"
+- assertVisible: ".*BT-NSK-01.*"
+- assertVisible: ".*BT-NSK-02.*"
+- tapOn:
+    id: "beat-toggle-b-1"
+- assertVisible:
+    id: "beat-stop-c-1"
+- assertVisible: "The sequence is set by your manager."
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- scrollUntilVisible:
+    element: "Work calendar"
+- assertVisible: "Next holidays"
+# Organization time format hh:mm A (mock org settings): shift times read in 12-hour form.
+- assertVisible: ".*AM.*PM.*"

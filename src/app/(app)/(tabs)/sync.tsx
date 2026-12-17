@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, engine, useApp } from '../../../core/app';
+import { actions, engine, repos, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, conflictValue, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -36,6 +36,12 @@ export default function SyncCentre() {
   const [tab, setTab] = useState<SyncTab>('queue');
   const { data, error: loadError, reload } = useLocalQuery(() => engine.listOperations());
   const ops = data ?? [];
+  // A customer edit carries only the changed fields: its card is titled with the name stored on the phone.
+  const customerIds = [...new Set(ops.filter((o) => o.entity === 'customer').map((o) => o.entityId))].sort().join('|');
+  const names = useLocalQuery(async () => {
+    const ids = customerIds ? customerIds.split('|') : [];
+    return new Map((await repos.customers.byIds(ids)).map((c) => [c.id, c.name] as const));
+  }, [customerIds]);
   const lists = groupOperations(ops);
   const shown = lists[tab];
   // Derived from the same list shown below so the summary and the list can never disagree.
@@ -110,13 +116,13 @@ export default function SyncCentre() {
       ) : null}
       {data !== null && shown.length === 0 ? <Empty icon={tab === 'failed' || tab === 'hold' ? 'info' : 'check'} message={t(EMPTY_KEY[tab])} /> : null}
       {shown.map((op) => (
-        <OpCard key={op.operationId} op={op} waiting={waitsForEarlierChange(op, ops)} errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))} />
+        <OpCard key={op.operationId} op={op} recordName={names.data?.get(op.entityId) ?? null} waiting={waitsForEarlierChange(op, ops)} errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))} />
       ))}
     </Screen>
   );
 }
 
-function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: boolean; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -164,13 +170,14 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
   };
   const opLabel = op.action ? actionLabel(op.action) : t(`sync.op.${op.op}`);
   const title = opTitle(op, {
+    recordName,
     statusLabel,
     opLabel,
     entityLabel: t(`sync.entity.${op.entity}`),
     date: formatDay(new Date(op.createdAt), i18n.language),
     t: (k, o) => t(k, o),
   });
-  const valueOf = (r: Record<string, unknown>) => (r.notes ? String(r.notes) : statusLabel(r.status));
+  const valueOf = (r: Record<string, unknown>) => conflictValue(op.entity, p, r, statusLabel);
   // KEEP_SERVER throws my change away: never on a single tap.
   const confirmKeepServer = () =>
     Alert.alert(t('sync.keepServerConfirmTitle'), t('sync.keepServerConfirmBody'), [
