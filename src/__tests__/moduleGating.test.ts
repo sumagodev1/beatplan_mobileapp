@@ -49,7 +49,7 @@ describe('drawer', () => {
 
 describe('Home quick actions and tiles', () => {
   it('quick actions follow attendance / customers; Sync and Language always', () => {
-    expect(visibleQuickActions(ALL)).toEqual(['attendance', 'new-customer', 'sync', 'language']);
+    expect(visibleQuickActions(ALL)).toEqual(['attendance', 'new-customer', 'issues', 'sync', 'language']);
     expect(visibleQuickActions(['visits'])).toEqual(['sync', 'language']);
     expect(visibleQuickActions(['customers'])).toEqual(['new-customer', 'sync', 'language']);
   });

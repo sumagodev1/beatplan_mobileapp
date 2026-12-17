@@ -28,6 +28,23 @@ export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE'
 export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
 export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 
+/**
+ * Phase 8 interim (DECISIONS_LOG 2026-12-17): the platform seed this build was generated from has no planning keys
+ * yet (PHASE8_CONTRACT §7 adds them). Until `npm run gen:api` brings them, the mock users also hold the contract's
+ * default grants (field: plan view / change request, targets view, issues; manager: + plan approve). As soon as any
+ * system role of the seed carries a `plan.` key, the seed alone decides (this adds nothing).
+ */
+const SEED_HAS_PLANNING = AUTHZ_SEED.systemRoles.some((r) => r.permissionKeys.some((k) => k.startsWith('plan.')));
+const PHASE8_INTERIM: Record<string, string[]> = {
+  FIELD_EMPLOYEE: ['plan.record.view', 'plan.change.request', 'target.record.view', 'issue.record.view', 'issue.record.create'],
+  MANAGER: ['plan.record.view', 'plan.record.approve', 'plan.change.request', 'plan.change.approve', 'target.record.view', 'issue.record.view', 'issue.record.create', 'issue.record.respond'],
+  ORG_ADMIN: [],
+};
+export function withPhase8Interim(role: string, keys: readonly string[]): string[] {
+  if (SEED_HAS_PLANNING) return [...keys];
+  return [...new Set([...keys, ...(PHASE8_INTERIM[role] ?? [])])];
+}
+
 /** Seed users — same as the backend DEMO seed (prisma/seed-demo.ts: field, manager, admin; reporting field → manager → admin). */
 export type DemoUser = {
   id: string; name: string; mobile: string; email: string | null; employeeCode: string;
@@ -43,8 +60,8 @@ export function mockScopesByPermission(permissions: readonly string[], dataScope
 }
 
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
-  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: withPhase8Interim('FIELD_EMPLOYEE', FIELD_EMPLOYEE_PERMISSIONS), dataScope: 'OWN' },
+  { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: withPhase8Interim('MANAGER', MANAGER_PERMISSIONS), dataScope: 'REPORTING_SUBTREE' },
   { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
 
@@ -80,7 +97,7 @@ export const demoTenantPolicy = {
 export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
 export const DEMO_COUNTRY = 'IN';
 /** Module keys the demo organization's plan enables (backend STARTER plan modules). */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals'] as const;
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals', 'targets'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
@@ -144,7 +161,7 @@ export const demoBootstrap: Bootstrap = {
     subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
-  permissions: [...FIELD_EMPLOYEE_PERMISSIONS],
+  permissions: withPhase8Interim('FIELD_EMPLOYEE', FIELD_EMPLOYEE_PERMISSIONS),
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   channels: ['MOBILE'],
   dataScope: 'OWN',
@@ -225,7 +242,15 @@ export const demoMasters: { listKey: string; code: string; sort: number; labels:
   { listKey: 'missed_reason', code: 'SHOP_CLOSED', sort: 1, labels: { en: 'Shop closed', hi: 'दुकान बंद', mr: 'दुकान बंद' } },
   { listKey: 'missed_reason', code: 'OWNER_ABSENT', sort: 2, labels: { en: 'Owner not available', hi: 'मालिक उपलब्ध नहीं', mr: 'मालक उपलब्ध नाहीत' } },
   { listKey: 'missed_reason', code: 'TIME_SHORTAGE', sort: 3, labels: { en: 'Not enough time', hi: 'समय कम', mr: 'वेळ अपुरी' } },
-  { listKey: 'missed_reason', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' } },
+  // Seed (prisma/seed-masters.ts): the remark is required by metadata, not by the code.
+  { listKey: 'missed_reason', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' }, metadata: { remarkRequired: true } },
+  { listKey: 'visit_purpose', code: 'ORDER', sort: 1, labels: L('Order', 'ऑर्डर', 'ऑर्डर') },
+  { listKey: 'visit_purpose', code: 'COLLECTION', sort: 2, labels: L('Collection', 'वसूली', 'वसुली') },
+  // PHASE8 §4 target types (seed `target_type`; metadata unit / aggregation).
+  { listKey: 'target_type', code: 'SALES', sort: 1, labels: L('Sales', 'बिक्री', 'विक्री'), metadata: { unit: 'CURRENCY', aggregation: 'SUM' } },
+  { listKey: 'target_type', code: 'VISIT', sort: 2, labels: L('Visit', 'विज़िट', 'भेट'), metadata: { unit: 'COUNT', aggregation: 'SUM' } },
+  { listKey: 'target_type', code: 'COLLECTION', sort: 3, labels: L('Collection', 'वसूली', 'वसुली'), metadata: { unit: 'CURRENCY', aggregation: 'SUM' } },
+  { listKey: 'target_type', code: 'COVERAGE', sort: 5, labels: L('Coverage', 'कवरेज', 'व्याप्ती'), metadata: { unit: 'PERCENT', aggregation: 'AVG' } },
 ];
 
 /** Tenant terminology overrides (FMCG says "Outlet" instead of "Customer"). */
@@ -391,4 +416,58 @@ export function demoVisits(today: string) {
     checkOutLng: null,
     version: 1,
   }));
+}
+
+/**
+ * Demo plans of the field employee (pull dataset `plans`, PHASE8 §3): this week's approved weekly plan (items on each
+ * working day) and today's PUBLISHED daily plan whose items created today's demo visits. Items 2–4 have an earlier life
+ * (carried forward after "Shop closed", pending from yesterday, reassigned from a teammate) so the phone shows badges and
+ * history. Seed data — screens never read it directly.
+ */
+export function demoPlans(today: string, week: readonly string[]) {
+  const addDays = (d: string, n: number) => {
+    const x = new Date(`${d}T00:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + n);
+    return x.toISOString().slice(0, 10);
+  };
+  const dayId = `pl-day-${today}`;
+  const weekId = `pl-week-${week[0]}`;
+  const origins: Record<number, { source: string; origin: Record<string, unknown> | null }> = {
+    1: { source: 'GENERATED', origin: null },
+    2: { source: 'CARRY_FORWARD', origin: { date: addDays(today, -5), userId: 'u-1', userName: 'Rahul Patil', reasonCode: 'SHOP_CLOSED', reasonLabels: null, remark: null, carryCount: 1 } },
+    3: { source: 'PENDING', origin: { date: addDays(today, -1), userId: 'u-1', userName: 'Rahul Patil', reasonCode: null, reasonLabels: null, remark: null, carryCount: 1 } },
+    4: { source: 'REASSIGNED', origin: { date: today, userId: 'u-4', userName: 'Amit Deshmukh', reasonCode: null, reasonLabels: null, remark: 'Absent today', carryCount: 1 } },
+    5: { source: 'MANUAL', origin: null },
+  };
+  const dayItems = [1, 2, 3, 4, 5].map((n) => ({
+    id: `pi-${today}-${n}`, planId: dayId, customerId: `c-${n}`, customerName: names[n - 1]![0], beatId: 'b-3', date: today, sequence: n,
+    timeFrom: null, timeTo: null, purposeCode: n === 1 ? 'ORDER' : n === 4 ? 'COLLECTION' : null, priorityCode: n <= 2 ? 'HIGH' : null,
+    expectedOutcome: null, source: origins[n]!.source, originItemId: origins[n]!.origin ? `pi-orig-${n}` : null, origin: origins[n]!.origin,
+    visitId: `v-${today}-${n}`, version: 1,
+  }));
+  const weekItems = week
+    .filter((d) => d !== today)
+    .flatMap((d, k) => [0, 1, 2].map((j) => {
+      const c = ((k + j) % 6) + 1;
+      return {
+        id: `pi-${d}-${j + 1}`, planId: weekId, customerId: `c-${c}`, customerName: names[c - 1]![0], beatId: null, date: d, sequence: j + 1,
+        timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null, expectedOutcome: null,
+        source: j === 2 && d > today ? 'CARRY_FORWARD' : 'GENERATED', originItemId: null,
+        origin: j === 2 && d > today ? { date: today, userId: 'u-1', userName: 'Rahul Patil', reasonCode: 'TIME_SHORTAGE', reasonLabels: null, remark: null, carryCount: 2 } : null,
+        visitId: null, version: 1,
+      };
+    }));
+  const status = (code: string, en: string, hi: string, mr: string, category: string) => ({ status: code, statusLabels: { en, hi, mr }, statusCategory: category });
+  return [
+    {
+      id: weekId, kind: 'WEEK', periodId: `per-week-${week[0]}`, periodStart: week[0]!, periodEnd: week[week.length - 1]!, ownerUserId: 'u-1',
+      ...status('APPROVED', 'Approved', 'स्वीकृत', 'मंजूर', 'IN_PROGRESS'), published: true, publishedAt: `${week[0]}T03:30:00.000Z`, locked: true, version: 2,
+      items: [...weekItems, ...dayItems.map((i) => ({ ...i, planId: weekId, visitId: null, id: `${i.id}-w` }))],
+    },
+    {
+      id: dayId, kind: 'DAY', periodId: `per-day-${today}`, periodStart: today, periodEnd: today, ownerUserId: 'u-1',
+      ...status('IN_PROGRESS', 'In progress', 'जारी', 'सुरू आहे', 'IN_PROGRESS'), published: true, publishedAt: `${today}T03:30:00.000Z`, locked: true, version: 1,
+      items: dayItems,
+    },
+  ];
 }

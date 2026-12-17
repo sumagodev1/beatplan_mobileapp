@@ -208,7 +208,10 @@
     "confirmBodyPlain": "Are you sure?",
     "confirmAction": "Yes, {{action}}",
     "commentOptional": "Reason (optional)",
-    "sheetClose": "Close"
+    "sheetClose": "Close",
+    "remarkRequired": "Remark (required for this reason)",
+    "remarkOptional": "Remark (optional)",
+    "missedOfflineNote": "Saved on this phone and sent when you are online; your manager is told."
   },
   "customers": {
     "title": "{{customers}}",
@@ -544,7 +547,9 @@
     "pincode": "Enter a valid {{pin_code}}.",
     "everyDays": "Enter a number of days from 1 to 365.",
     "correctionPickField": "Choose at least one item that is wrong.",
-    "correctionNoteShort": "Please write the correct details."
+    "correctionNoteShort": "Please write the correct details.",
+    "remarkRequired": "Please add a remark for this reason.",
+    "tooLong": "Must be at most {{max}} characters."
   },
   "term": {
     "customer": "Customer",
@@ -696,7 +701,8 @@
     "goHome": "Go to Home",
     "disabledNotice": "Your organization turned off: {{modules}}. Work you saved stays on this phone.",
     "dismiss": "Dismiss notice",
-    "approvals": "Approvals"
+    "approvals": "Approvals",
+    "targets": "Targets"
   },
   "subscription": {
     "inactiveTitle": "Your organization's subscription is not active. Saved work stays on this phone.",
@@ -972,5 +978,101 @@
     "km": "{{value}} km",
     "ft": "{{value}} ft",
     "mi": "{{value}} mi"
+  },
+  "plan": {
+    "viewWeek": "My plan",
+    "weekTitle": "My plan — this week",
+    "emptyWeek": "No plan for this week on this phone yet. Pull down to sync.",
+    "readOnly": "Your plan is set by your manager. Ask for a change if something must move.",
+    "today": "Today",
+    "published": "Published",
+    "notPublished": "Not published yet",
+    "stops_one": "1 stop",
+    "stops_other": "{{count}} stops",
+    "noPlanDay": "Nothing planned",
+    "weeklyOff": "Weekly off",
+    "waitingVisits_one": "1 stop of today's plan is not on this phone yet — sync to get it.",
+    "waitingVisits_other": "{{count}} stops of today's plan are not on this phone yet — sync to get them.",
+    "source": {
+      "CARRY_FORWARD": "Carried forward",
+      "PENDING": "Pending",
+      "REASSIGNED": "Reassigned"
+    },
+    "history": {
+      "carried": "Carried from {{day}}",
+      "pending": "Pending since {{day}}",
+      "reassignedFrom": "Reassigned from {{person}} ({{day}})",
+      "reassigned": "Reassigned to you ({{day}})",
+      "times": "carried {{count}} times"
+    },
+    "change": {
+      "open": "Request a plan change",
+      "needsOnline": "Plan changes need a connection.",
+      "title": "Plan change request",
+      "which": "Which plan",
+      "todayPlan": "Today's plan",
+      "weekPlan": "This week's plan",
+      "stops": "Stops",
+      "what": "What should happen",
+      "keep": "Keep",
+      "remove": "Remove",
+      "move": "Move to another day",
+      "moveTo": "Move to",
+      "addTitle": "Add a {{customer}}",
+      "addOn": "On",
+      "addSearch": "Search your {{customers}}",
+      "pickDayFirst": "Choose the day first.",
+      "undoAdd": "Remove",
+      "reason": "Reason",
+      "reasonPlaceholder": "Why is this change needed?",
+      "summary_one": "1 change",
+      "summary_other": "{{count}} changes",
+      "submit": "Send for approval",
+      "sentTitle": "Request sent",
+      "sentBody": "Your manager will review it. Once approved, your plan updates on the next sync.",
+      "done": "Done",
+      "noChanges": "Choose at least one change.",
+      "pastDate": "A day in the past cannot be chosen.",
+      "outsidePlan": "That day is outside this plan."
+    }
+  },
+  "targets": {
+    "title": "My targets",
+    "short": "Targets",
+    "target": "Target",
+    "planned": "Planned",
+    "actual": "Actual",
+    "gap": "Gap",
+    "achievement": "Achievement",
+    "offlineEmpty": "Your targets are not on this phone yet. Connect to the internet to see them.",
+    "empty": "No targets set for this period.",
+    "period": "{{from}} – {{to}}",
+    "asOf": "Shown as of {{time}} (not updated while offline).",
+    "readOnly": "Targets are set by your manager.",
+    "periodKind": "Period",
+    "month": "This month",
+    "week": "This week",
+    "homeAchieved": "{{pct}} achieved this month",
+    "homeOpen": "See your targets and achievement"
+  },
+  "issues": {
+    "title": "Issues",
+    "short": "Issues",
+    "raise": "Raise an issue",
+    "offline": "Issues need a connection. Connect to the internet to see or raise them.",
+    "empty": "You have not raised any issue.",
+    "replies_one": "1 reply",
+    "replies_other": "{{count}} replies",
+    "to": "To {{name}}",
+    "raiseTitle": "Raise an issue",
+    "send": "Send",
+    "routedToManager": "It goes to your manager.",
+    "titleField": "What is the issue?",
+    "description": "Details (optional)",
+    "detailTitle": "Issue",
+    "reply": "Your reply",
+    "thread": "Replies",
+    "noReplies": "No reply yet.",
+    "you": "You"
   }
 }

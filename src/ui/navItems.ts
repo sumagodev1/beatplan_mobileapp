@@ -10,7 +10,7 @@
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
 import type { Href } from 'expo-router';
-import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, type AuthzLike, type Capability } from '../core/authz';
+import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
@@ -39,6 +39,9 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   attendance: { key: 'attendance', href: '/(app)/attendance', icon: 'attendance', labelKey: 'home.attendance', testID: 'tab-attendance', module: 'attendance', capability: 'attendance.view' },
   // PHASE6 §6/§8: shown only when the server navigation lists it (navigation seed item), like every other screen.
   approvals: { key: 'approvals', href: '/(app)/approvals', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
+  // PHASE8 §3: shown when the server navigation lists them (and always reachable from Home quick access).
+  targets: { key: 'targets', href: '/(app)/targets', icon: 'target', labelKey: 'targets.title', testID: 'tab-targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
+  issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_VIEW_PERMISSIONS },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
@@ -73,7 +76,7 @@ function screenKeyOfRoute(route: string | null | undefined): string | null {
  * Server navigation keys / routes (beatplan_back navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER) → app screen.
  * "Today" is the visit list of the day (Beat tab), "Outlets" the customer list (tenant terminology names them).
  */
-const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers' };
+const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers', 'my-targets': 'targets', 'my-issues': 'issues' };
 const registryKey = (k: string | null | undefined): AppScreen | null => (k ? (APP_SCREENS[SCREEN_ALIASES[k] ?? k] ?? null) : null);
 
 function screenOf(item: NavItem): AppScreen | null {
@@ -137,27 +140,30 @@ export function navLabel(e: NavEntry, t: (key: string) => string): string {
 // Home quick actions and sections (no server surface for these: modules + permissions decide)
 // ---------------------------------------------------------------------------------------------------------------
 
-type Gated<K extends string> = { key: K; module?: ModuleKey; capability?: Capability };
+type Gated<K extends string> = { key: K; module?: ModuleKey; capability?: Capability; anyOf?: readonly string[] };
 
 /** Home "Quick access" tiles. */
-export const QUICK_ACTIONS: Gated<'attendance' | 'new-customer' | 'sync' | 'language'>[] = [
+export const QUICK_ACTIONS: Gated<'attendance' | 'new-customer' | 'targets' | 'issues' | 'sync' | 'language'>[] = [
   { key: 'attendance', module: 'attendance', capability: 'attendance.view' },
   { key: 'new-customer', module: 'customers', capability: 'customers.create' },
+  { key: 'targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
+  { key: 'issues', module: 'beat_planning', anyOf: ISSUE_VIEW_PERMISSIONS },
   { key: 'sync' },
   { key: 'language' },
 ];
 
 /** Home "Today's overview" stat tiles and cards. */
-export const HOME_SECTIONS: Gated<'hero' | 'attendance-card' | 'stat-planned' | 'stat-done' | 'stat-to-sync'>[] = [
+export const HOME_SECTIONS: Gated<'hero' | 'attendance-card' | 'targets-card' | 'stat-planned' | 'stat-done' | 'stat-to-sync'>[] = [
   { key: 'hero', module: 'visits', capability: 'visits.view' },
   { key: 'attendance-card', module: 'attendance', capability: 'attendance.view' },
+  { key: 'targets-card', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
   { key: 'stat-planned', module: 'visits', capability: 'visits.view' },
   { key: 'stat-done', module: 'visits', capability: 'visits.view' },
   { key: 'stat-to-sync' },
 ];
 
 function gate<K extends string>(items: Gated<K>[], modules: ModuleSet, authz: AuthzLike): K[] {
-  return items.filter((i) => isModuleEnabled(modules, i.module) && (!i.capability || can(authz, i.capability))).map((i) => i.key);
+  return items.filter((i) => isModuleEnabled(modules, i.module) && (!i.capability || can(authz, i.capability)) && (!i.anyOf || gateAllows(authz, i.anyOf))).map((i) => i.key);
 }
 
 /** Static tab layout filtered by modules (+ permissions when known). Kept for the Phase 3 callers / tests. */

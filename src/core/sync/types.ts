@@ -78,8 +78,11 @@ export type PushResult = {
   error?: { code: string; message: string; details?: PushErrorDetails };
 };
 
-/** `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. */
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats';
+/**
+ * `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. `plans` (PHASE8 §3): my weekly / daily
+ * plans with their items, read-only (delta + tombstones).
+ */
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans';
 
 export type PullChange = {
   entity: string;

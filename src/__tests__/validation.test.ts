@@ -31,5 +31,6 @@ describe('validation', () => {
     expect(validate(visitCompleteSchema, { outcome: 'OTHER', notes: '' })).toMatchObject({ ok: false, errors: { notes: { key: 'validation.notesRequiredForOther' } } });
     expect(validate(visitCompleteSchema, { outcome: '', notes: '' })).toMatchObject({ ok: false, errors: { outcome: { key: 'validation.required' } } });
     expect(validate(visitMissedSchema, { reason: 'OTHER', notes: 'Road blocked' }).ok).toBe(true);
+    expect(validate(visitMissedSchema, { reason: 'OTHER', notes: '' })).toMatchObject({ ok: false, errors: { notes: { key: 'validation.remarkRequired' } } });
   });
 });

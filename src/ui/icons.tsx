@@ -65,6 +65,10 @@ const ICONS = {
   chevronUp: { ios: 'chevron.up', android: 'expand_less' },
   approvals: { ios: 'checkmark.seal.fill', android: 'approval' },
   history: { ios: 'clock.arrow.circlepath', android: 'history' },
+  target: { ios: 'target', android: 'track_changes' },
+  issue: { ios: 'exclamationmark.bubble.fill', android: 'report' },
+  chat: { ios: 'bubble.left.and.bubble.right.fill', android: 'forum' },
+  edit: { ios: 'pencil', android: 'edit' },
 } as const satisfies Record<string, { ios: string; android: string }>;
 
 export type IconName = keyof typeof ICONS;

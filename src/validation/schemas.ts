@@ -150,12 +150,21 @@ export const visitCompleteSchema = z
   })
   .refine((v) => v.outcome !== OTHER_CODE || !!v.notes, { path: ['notes'], message: 'validation.notesRequiredForOther' });
 
-export const visitMissedSchema = z
-  .object({
-    reason: z.string().min(1, 'validation.required'),
-    notes: optionalText(500),
-  })
-  .refine((v) => v.reason !== OTHER_CODE || !!v.notes, { path: ['notes'], message: 'validation.notesRequiredForOther' });
+/**
+ * Missed visit (PHASE8 §3): reason from master `missed_reason`; a remark is required when the chosen reason's metadata
+ * says so (`requiresRemark` / `remarkRequired`, tenant data — seed: Other). `remarkRequired(code)` answers from the
+ * offline master list.
+ */
+export function visitMissedSchemaFor(remarkRequired: (code: string) => boolean) {
+  return z
+    .object({
+      reason: z.string().min(1, 'validation.required'),
+      notes: optionalText(500),
+    })
+    .refine((v) => !v.reason || !remarkRequired(v.reason) || !!v.notes, { path: ['notes'], message: 'validation.remarkRequired' });
+}
+/** Older callers: without master metadata the seed rule (Other needs a remark) applies. */
+export const visitMissedSchema = visitMissedSchemaFor((code) => code === OTHER_CODE);
 
 export type FieldErrors = Record<string, { key: string; params?: Record<string, unknown> }>;
 

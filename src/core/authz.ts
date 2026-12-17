@@ -139,9 +139,33 @@ export function canActOnApprovals(a: AuthzLike): boolean {
   return gateAllows(a, APPROVAL_ACT_PERMISSIONS);
 }
 
+/**
+ * Phase 8 (PHASE8_CONTRACT §3/§7): plans, plan change requests, my targets and issues. A seeded mobile gate wins when
+ * the platform seed defines one (like approvals); else the catalogue keys the contract names.
+ */
+export const PLAN_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.plans') ?? ['plan.record.view'];
+export const PLAN_CHANGE_PERMISSIONS: readonly string[] = seedGate('mobile.plan.change') ?? ['plan.change.request'];
+export const TARGET_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.targets') ?? ['target.record.view'];
+export const ISSUE_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.issues') ?? ['issue.record.view', 'issue.record.create'];
+export const ISSUE_CREATE_PERMISSIONS: readonly string[] = seedGate('mobile.issue.create') ?? ['issue.record.create'];
+export const canViewPlans = (a: AuthzLike) => gateAllows(a, PLAN_VIEW_PERMISSIONS);
+export const canViewTargets = (a: AuthzLike) => gateAllows(a, TARGET_VIEW_PERMISSIONS);
+export const canViewIssues = (a: AuthzLike) => gateAllows(a, ISSUE_VIEW_PERMISSIONS);
+export const canCreateIssue = (a: AuthzLike) => gateAllows(a, ISSUE_CREATE_PERMISSIONS);
+/**
+ * May the user propose a plan change (PHASE8 §3: "only if policy allows")? Needs the permission AND the effective
+ * policy `planning.fieldChangeRequestAllowed` not false (not sent = allowed; the server enforces the policy).
+ */
+export function canRequestPlanChange(a: AuthzLike & PolicyHolder): boolean {
+  return gateAllows(a, PLAN_CHANGE_PERMISSIONS) && policyValue(a, 'planning.fieldChangeRequestAllowed') !== false;
+}
+
+/** Pull gate of `plans` until the platform seed names one (PHASE8 §7: plan.record.view). */
+const PHASE8_PULL_FALLBACK: Readonly<Record<string, readonly string[]>> = { plans: PLAN_VIEW_PERMISSIONS };
+
 /** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
 export function canPullDataset(a: AuthzLike, dataset: string): boolean {
-  const set = SYNC_PULL_PERMISSIONS[dataset];
+  const set = SYNC_PULL_PERMISSIONS[dataset] ?? PHASE8_PULL_FALLBACK[dataset];
   return set ? gateAllows(a, set) : true; // masters / terminology have no gate (mobile access only)
 }
 

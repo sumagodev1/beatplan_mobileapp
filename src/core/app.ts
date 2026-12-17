@@ -18,7 +18,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateIssue, canCreateUnplannedVisit, canRequestPlanChange, canViewIssues, canViewTargets, ISSUE_CREATE_PERMISSIONS, ISSUE_VIEW_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -59,6 +59,10 @@ import { CUSTOMER_LEFT_SCOPE } from './sync/types';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
+import { MASTER_LIST, remarkRequired } from './masterLists';
+import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
+import type { PlanChangeRequestInput } from './plans';
+import type { IssueCommentInput, NewIssueInput } from './issues';
 
 export const uuid = () => Crypto.randomUUID();
 export const todayStr = () => {
@@ -1065,9 +1069,19 @@ export const actions = {
     assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
   },
+  /**
+   * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
+   * says so (checked here from the offline master list before anything is queued; the server checks again and opens
+   * the exception event for the manager when the queued transition arrives).
+   */
   async markVisitMissed(visitId: string, reason: string, notes: string | null, loc: Coords | null = null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes }, loc);
+    const reasons = await repos.masters.list(MASTER_LIST.missedReason, { includeInactive: true });
+    const value = reasons.find((m) => m.code === reason);
+    // Masters not on the phone yet (first sync): the server decides.
+    if (reasons.length && (!value || value.active === false)) throw new ApiError('VALIDATION_FAILED', 'Unknown missed reason', false, [{ path: 'missedReason', code: 'INVALID' }]);
+    if (remarkRequired(value) && !notes?.trim()) throw new ApiError('VALIDATION_FAILED', 'A remark is required', false, [{ path: 'notes', code: 'REQUIRED' }]);
+    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes: notes?.trim() || null }, loc);
   },
   /**
    * PHASE7 §11.7.4: any other workflow action of a visit (seed v2: `cancel`, `request_reschedule`). A transition with
@@ -1424,6 +1438,67 @@ export const actions = {
   async dismissLegacyApprovalNotes() {
     await sessionVault.remove(LEGACY_APPROVAL_NOTES_KEY);
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
+  },
+
+  // ---------- Phase 8: targets, plan change requests, issues (ONLINE; PHASE8_CONTRACT §3) ----------
+
+  /** My targets for the month / week: fetched online and kept (encrypted) for offline reading; else the kept copy. */
+  async myTargets(kind: TargetPeriodKind): Promise<{ cached: CachedTargets | null; error?: unknown }> {
+    const all = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
+    const kept = all[kind] ? { data: parseMyTargets(all[kind]!.data), fetchedAt: all[kind]!.fetchedAt } : null;
+    const keptOk = kept?.data ? (kept as CachedTargets) : null;
+    if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0] }) };
+    if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+    try {
+      const data = await api.myTargets(kind);
+      const fresh: CachedTargets = { data, fetchedAt: Date.now() };
+      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...all, [kind]: fresh }).catch(() => undefined);
+      return { cached: fresh };
+    } catch (e) {
+      return { cached: keptOk, error: e };
+    }
+  },
+  /** Kept targets only (no network): Home card. */
+  async cachedTargets(kind: TargetPeriodKind): Promise<CachedTargets | null> {
+    const all = await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null);
+    const c = all?.[kind];
+    const data = c ? parseMyTargets(c.data) : null;
+    return c && data ? { data, fetchedAt: c.fetchedAt } : null;
+  },
+
+  /**
+   * Propose a change to one of my plans (PHASE8 §3) — ONLINE only, needs `plan.change.request` and the policy. The
+   * screen keeps one operationId per draft, so a retry after a lost answer is replayed by the server, never doubled.
+   */
+  async requestPlanChange(planId: string, input: PlanChangeRequestInput) {
+    if (!canRequestPlanChange(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow plan changes', false, { permission: PLAN_CHANGE_PERMISSIONS[0] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Plan changes need a connection', true);
+    const res = await api.planChangeRequest(planId, { ...input, reason: input.reason.trim() });
+    void actions.syncNow();
+    return res;
+  },
+
+  /** Issues I raised (online; the list is not kept on the phone). */
+  async myIssues() {
+    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    return api.myIssues();
+  },
+  async issueDetail(id: string) {
+    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    return api.issue(id);
+  },
+  /** Raise an issue to my manager (the server routes it). One operationId per draft (retry = replay). */
+  async createIssue(input: NewIssueInput) {
+    if (!canCreateIssue(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_CREATE_PERMISSIONS[0] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    return api.createIssue({ ...input, title: input.title.trim(), description: input.description?.trim() || null });
+  },
+  async commentIssue(id: string, input: IssueCommentInput) {
+    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    return api.commentIssue(id, { ...input, body: input.body.trim() });
   },
 
   // ---------- dev tools (mock mode only) ----------

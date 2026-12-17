@@ -13,6 +13,8 @@ export const MASTER_LIST = {
   visitFrequency: 'visit_frequency',
   visitOutcome: 'visit_outcome',
   missedReason: 'missed_reason',
+  visitPurpose: 'visit_purpose',
+  targetType: 'target_type',
   duplicateOverrideReason: 'duplicate_override_reason',
   department: 'department',
   designation: 'designation',
@@ -21,3 +23,12 @@ export const MASTER_LIST = {
 } as const;
 
 export type MasterListKey = (typeof MASTER_LIST)[keyof typeof MASTER_LIST];
+
+/**
+ * Does this master value need a remark (PHASE8 §3: missed_reason metadata `requiresRemark`; the backend seed writes
+ * `remarkRequired`)? Both spellings are read; anything else = no.
+ */
+export function remarkRequired(value: { metadata?: Record<string, unknown> | null } | null | undefined): boolean {
+  const m = value?.metadata;
+  return !!m && (m.requiresRemark === true || m.remarkRequired === true);
+}

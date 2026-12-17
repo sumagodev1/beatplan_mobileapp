@@ -6,7 +6,7 @@ import { actions, repos, useApp } from '../../../core/app';
 import { getLocation } from '../../../core/location';
 import { formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, stateOf, transitionFor } from '../../../core/workflow/workflow';
-import { validate, visitCompleteSchema, visitMissedSchema, type FieldErrors } from '../../../validation/schemas';
+import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { spacing } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
@@ -14,7 +14,11 @@ import { InlineError } from '../../../ui/authComponents';
 import { Sheet } from '../../../ui/forms/pickers';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
-import { MASTER_LIST } from '../../../core/masterLists';
+import { MASTER_LIST, remarkRequired } from '../../../core/masterLists';
+import { canViewPlans } from '../../../core/authz';
+import { isModuleEnabled } from '../../../core/modules';
+import { useMasters } from '../../../ui/customers';
+import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -41,14 +45,19 @@ function VisitScreen() {
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
   // (location disclosure first).
   const canExecute = useCan('visit.execute');
+  const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data, loading, error: loadError, reload } = useLocalQuery(async () => {
     const visit = await repos.visits.get(id);
     const customer = visit ? await repos.customers.get(visit.customerId) : null;
     const [outcomes, reasons] = await Promise.all([repos.masters.list(MASTER_LIST.visitOutcome), repos.masters.list(MASTER_LIST.missedReason)]);
-    return { visit, customer, outcomes, reasons };
-  }, [id]);
+    // PHASE8 §3: the plan item behind this visit (source badge + history), when plans are on.
+    const planItem = visit && plansOn ? ((await repos.plans.itemsForVisits([visit.id])).get(visit.id) ?? null) : null;
+    return { visit, customer, outcomes, reasons, planItem };
+  }, [id, plansOn]);
+  const planMasters = useMasters(PLAN_LISTS);
+  const historyText = usePlanHistoryText(planMasters.labelOf);
 
   const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
   /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
@@ -116,7 +125,9 @@ function VisitScreen() {
       setErrors({});
       if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await getLocation(false)))) goBack();
     } else if (mode === 'missed') {
-      const v = validate(visitMissedSchema, { reason: choice ?? '', notes });
+      // PHASE8 §3: the remark is required when the chosen reason's master metadata says so (tenant data).
+      const needsRemark = (code: string) => remarkRequired(data?.reasons.find((r) => r.code === code));
+      const v = validate(visitMissedSchemaFor(needsRemark), { reason: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
       if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await getLocation(false)))) goBack();
@@ -196,6 +207,12 @@ function VisitScreen() {
         {visit.checkInAt ? <Body muted>{t('visit.checkedInAt', { time: formatTime(visit.checkInAt, i18n.language) })}</Body> : null}
         {visit.completedAt ? <Body muted>{t('visit.completedAt', { time: formatTime(visit.completedAt, i18n.language) })}</Body> : null}
         <Body muted={!visit.notes}>{visit.notes ?? t('visit.noNotes')}</Body>
+        {data?.planItem ? (
+          <Row style={{ flexWrap: 'wrap' }}>
+            <PlanSourceBadge item={data.planItem} testID="visit-plan-source" />
+          </Row>
+        ) : null}
+        <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
       <InlineError testID="visit-error" message={err} />
@@ -223,7 +240,17 @@ function VisitScreen() {
             onChange={setChoice}
             error={fieldError(mode === 'complete' ? 'outcome' : 'reason')}
           />
-          <TextField testID="visit-notes" label={t('visit.notes')} placeholder={t('visit.notesPlaceholder')} value={notes} onChangeText={setNotes} multiline maxLength={500} error={fieldError('notes')} />
+          <TextField
+            testID="visit-notes"
+            label={mode === 'missed' ? (choice && remarkRequired(data?.reasons.find((r) => r.code === choice)) ? t('visit.remarkRequired') : t('visit.remarkOptional')) : t('visit.notes')}
+            placeholder={t('visit.notesPlaceholder')}
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            maxLength={500}
+            error={fieldError('notes')}
+          />
+          {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
         </Card>
       )}
       <Sheet

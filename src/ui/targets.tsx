@@ -1,0 +1,80 @@
+/**
+ * My targets pieces (PHASE8 §3/§4): one row per target type with Target / Planned / Actual / Gap / Achievement and a
+ * progress bar, plus the hook that loads them (online, else the copy kept on the phone with its "as of" time).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp } from '../core/app';
+import { parseOrgSettings } from '../core/calendar';
+import { achievementTone, formatTargetValue, progressOf, type CachedTargets, type MyTargetRow, type TargetPeriodKind } from '../core/targets';
+import { MASTER_LIST } from '../core/masterLists';
+import { label } from '../core/workflow/workflow';
+import { LOCALE_TAG, isSupported } from '../i18n';
+import { Card, Pill, Row } from './components';
+import { useMasters } from './customers';
+import { font, radius, spacing, useTheme } from './theme';
+
+export function useMyTargets(kind: TargetPeriodKind) {
+  const online = useApp((s) => s.online);
+  const key = `${kind}:${online}`;
+  const [state, setState] = useState<{ key: string; kind: TargetPeriodKind; cached: CachedTargets | null; error: unknown } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // setState only once the answer is there (never synchronously inside the effect).
+  const fetchNow = useCallback(() => actions.myTargets(kind).then((r) => setState({ key, kind, cached: r.cached, error: r.error ?? null })), [kind, key]);
+  useEffect(() => {
+    void fetchNow();
+  }, [fetchNow]);
+  const reload = useCallback(async () => {
+    setRefreshing(true);
+    await fetchNow();
+    setRefreshing(false);
+  }, [fetchNow]);
+  const same = state?.kind === kind;
+  return { cached: same ? state!.cached : null, error: same ? state!.error : null, loading: refreshing || state?.key !== key, reload };
+}
+
+export function useTargetFormat() {
+  const { i18n } = useTranslation();
+  const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
+  const currency = useMemo(() => parseOrgSettings(rawSettings)?.currency ?? null, [rawSettings]);
+  const tag = LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'];
+  return (v: number | null, unit: MyTargetRow['unit']) => formatTargetValue(v, unit, tag, currency);
+}
+
+export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: string }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const fmt = useTargetFormat();
+  const masters = useMasters([MASTER_LIST.targetType]);
+  const name = row.typeLabels && Object.keys(row.typeLabels).length ? label(row.typeLabels, i18n.language, row.typeCode) : (masters.labelOf(MASTER_LIST.targetType, row.typeCode) ?? row.typeCode);
+  const tone = achievementTone(row.achievementPct);
+  const fill = progressOf(row.achievementPct);
+  const barColor = tone === 'success' ? theme.success : tone === 'warning' ? theme.warning : tone === 'danger' ? theme.danger : theme.textMuted;
+  const cells: [string, string][] = [
+    [t('targets.target'), fmt(row.target, row.unit)],
+    [t('targets.planned'), fmt(row.planned, row.unit)],
+    [t('targets.actual'), fmt(row.actual, row.unit)],
+    [t('targets.gap'), fmt(row.gap, row.unit)],
+  ];
+  const pct = row.achievementPct !== null ? fmt(row.achievementPct, 'PERCENT') : '—';
+  return (
+    <Card testID={testID} accessibilityLabel={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`].join(', ')}>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '800' }}>{name}</Text>
+        <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={pct} testID={testID ? `${testID}-pct` : undefined} />
+      </Row>
+      <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: theme.neutralBg, overflow: 'hidden' }}>
+        <View style={{ width: `${Math.round(fill * 100)}%`, height: 8, backgroundColor: barColor }} />
+      </View>
+      <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>
+        {cells.map(([k, v]) => (
+          <View key={k} style={{ minWidth: 70, gap: 2 }}>
+            <Text style={{ color: theme.textMuted, fontSize: font.xs }}>{k}</Text>
+            <Text style={{ color: theme.text, fontSize: font.sm, fontWeight: '700' }}>{v}</Text>
+          </View>
+        ))}
+      </Row>
+    </Card>
+  );
+}

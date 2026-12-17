@@ -3,6 +3,8 @@ import type { BeatplanApi } from './contracts';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
+import { parseMyTargets } from '../targets';
+import { issueSummarySchema, parseIssueDetail, parseIssueList } from '../issues';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -56,6 +58,27 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
         idempotencyKey: body.operationId,
       });
       return approvalActionResultSchema.parse(res);
+    },
+    async myTargets(periodKind) {
+      const t = parseMyTargets(await http.request<unknown>('/mobile/targets/me', { query: { periodKind } }));
+      if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
+      return t;
+    },
+    async planChangeRequest(planId, input) {
+      const res = await http.request<{ id?: unknown; status?: unknown; replayed?: unknown }>(`/plans/${encodeURIComponent(planId)}/change-requests`, {
+        method: 'POST',
+        body: input,
+        idempotencyKey: input.operationId,
+      });
+      return { id: String(res.id ?? ''), status: String(res.status ?? ''), replayed: res.replayed === true };
+    },
+    myIssues: async () => parseIssueList(await http.request<unknown>('/issues', { query: { mine: 'true' } })),
+    issue: async (id) => parseIssueDetail(await http.request<unknown>(`/issues/${encodeURIComponent(id)}`)),
+    createIssue: async (input) => issueSummarySchema.parse(await http.request<unknown>('/issues', { method: 'POST', body: input, idempotencyKey: input.operationId })),
+    async commentIssue(id, input) {
+      const res = await http.request<Record<string, unknown>>(`/issues/${encodeURIComponent(id)}/comments`, { method: 'POST', body: input, idempotencyKey: input.operationId });
+      const author = res.author && typeof res.author === 'object' ? (res.author as { id?: unknown; name?: unknown }) : null;
+      return { id: String(res.id ?? ''), body: String(res.body ?? input.body), createdAt: String(res.createdAt ?? ''), author: author ? { id: String(author.id ?? ''), name: String(author.name ?? '') } : null };
     },
   };
 }

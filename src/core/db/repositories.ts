@@ -3,6 +3,7 @@ import type { Attendance, Customer, MasterValue, Visit, WithSync } from './model
 import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
+import { parsePlan, type Plan, type PlanItem } from '../plans';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
@@ -205,6 +206,67 @@ export function createRepositories(db: Db) {
     /** Beats whose customer list contains this customer. */
     async forCustomer(customerId: string): Promise<Beat[]> {
       return (await beats.list()).filter((b) => b.customers.some((c) => c.customerId === customerId));
+    },
+  };
+
+  /**
+   * My plans (PHASE8 §3), read-only: written by the pull only. Plans whose period overlaps a range come back whole
+   * (items included, in day + sequence order); the pure helpers in core/plans.ts pick the day's plan.
+   */
+  const plans = {
+    async overlapping(from: string, to: string): Promise<Plan[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT id, data FROM plans WHERE period_start <= ? AND period_end >= ? ORDER BY period_start, kind', [to, from]);
+      if (!rows.length) return [];
+      const ids = rows.map((r) => String(r.id));
+      const itemRows = await d.getAllAsync<R>(
+        `SELECT plan_id, data FROM plan_items WHERE plan_id IN (${ids.map(() => '?').join(',')}) ORDER BY date, sequence`,
+        ids,
+      );
+      const byPlan = new Map<string, unknown[]>();
+      for (const r of itemRows) {
+        try {
+          const list = byPlan.get(String(r.plan_id)) ?? [];
+          list.push(JSON.parse(String(r.data)));
+          byPlan.set(String(r.plan_id), list);
+        } catch {
+          // an item this build cannot read is skipped (replaced on the next pull)
+        }
+      }
+      const out: Plan[] = [];
+      for (const r of rows) {
+        try {
+          const p = parsePlan({ ...(JSON.parse(String(r.data)) as R), items: byPlan.get(String(r.id)) ?? [] });
+          if (p) out.push(p);
+        } catch {
+          // skipped, as above
+        }
+      }
+      return out;
+    },
+    /** The plan items that created these visits (one look-up by the visit index). */
+    async itemsForVisits(visitIds: readonly string[]): Promise<Map<string, PlanItem>> {
+      const out = new Map<string, PlanItem>();
+      if (!visitIds.length) return out;
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT i.visit_id, i.data, p.kind FROM plan_items i JOIN plans p ON p.id = i.plan_id
+         WHERE i.visit_id IN (${visitIds.map(() => '?').join(',')}) ORDER BY CASE p.kind WHEN 'DAY' THEN 0 ELSE 1 END`,
+        [...visitIds],
+      );
+      for (const r of rows) {
+        const id = String(r.visit_id);
+        if (out.has(id)) continue;
+        try {
+          const raw = JSON.parse(String(r.data)) as R;
+          const p = parsePlan({ id: 'x', kind: 'DAY', periodStart: raw.date, periodEnd: raw.date, status: '', items: [raw] });
+          const item = p?.items[0];
+          if (item) out.set(id, item);
+        } catch {
+          // skipped
+        }
+      }
+      return out;
     },
   };
 
@@ -444,6 +506,24 @@ export function createRepositories(db: Db) {
             else await d.runAsync('INSERT OR REPLACE INTO beats (id, name, data, version, updated_at) VALUES (?,?,?,?,?)', [b.id, b.name, JSON.stringify(ch.record), b.version, Date.now()]);
             continue;
           }
+          if (dataset === 'plans') {
+            // Read-only dataset: the server copy always wins (tombstone or a record this build cannot read → removed).
+            const p = !ch.deleted && ch.record ? parsePlan(ch.record) : null;
+            await d.runAsync('DELETE FROM plan_items WHERE plan_id = ?', [ch.id]);
+            await d.runAsync('DELETE FROM plans WHERE id = ?', [ch.id]);
+            if (!p) continue;
+            const { items: rawItems, ...head } = ch.record as R & { items?: unknown };
+            void rawItems;
+            await d.runAsync('INSERT INTO plans (id, kind, period_start, period_end, data, version, updated_at) VALUES (?,?,?,?,?,?,?)', [
+              p.id, p.kind, p.periodStart, p.periodEnd, JSON.stringify(head), p.version, Date.now(),
+            ]);
+            for (const i of p.items) {
+              await d.runAsync('INSERT OR REPLACE INTO plan_items (id, plan_id, date, sequence, visit_id, customer_id, data) VALUES (?,?,?,?,?,?,?)', [
+                i.id, p.id, i.date, i.sequence, i.visitId, i.customerId, JSON.stringify(planItemWire(i)),
+              ]);
+            }
+            continue;
+          }
           if (dataset === 'customers' && ch.deleted) {
             // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
             // it goes from the phone even with unsent edits. Those edits are not dropped: every unsynced op on it (queued,
@@ -477,6 +557,11 @@ export function createRepositories(db: Db) {
     },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
+      if (dataset === 'plans') {
+        await d.runAsync('DELETE FROM plan_items');
+        await d.runAsync('DELETE FROM plans');
+        return;
+      }
       const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
       if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
       else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
@@ -503,7 +588,16 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+  return { customers, beats, plans, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+}
+
+/** A parsed plan item back in wire field names (stored per row; read again through parsePlan). */
+function planItemWire(i: PlanItem): R {
+  return {
+    id: i.id, planId: i.planId, customerId: i.customerId, customerName: i.customerName, beatId: i.beatId, date: i.date, sequence: i.sequence,
+    timeFrom: i.timeFrom, timeTo: i.timeTo, purposeCode: i.purpose, priorityCode: i.priority, expectedOutcome: i.expectedOutcome, source: i.source,
+    originItemId: i.originItemId, origin: i.origin, visitId: i.visitId, version: i.version,
+  };
 }
 
 /** Review M8: the lat/lng box around `p` that holds every point within `radiusM` (null without a point). */

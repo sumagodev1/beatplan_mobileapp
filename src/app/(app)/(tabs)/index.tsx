@@ -16,6 +16,15 @@ import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
+import { achievementTone, overallAchievement } from '../../../core/targets';
+import { useTargetFormat } from '../../../ui/targets';
+
+/** Split a list into rows of `n`. */
+function chunk<T>(list: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
 
 function greetingKey(now = new Date()) {
   const h = now.getHours();
@@ -176,6 +185,8 @@ export default function Home() {
           </Card>
           ) : null}
 
+          {sections.has('targets-card') ? <HomeTargetsCard /> : null}
+
           <SectionTitle
             title={t('home.overview')}
             action={sections.has('hero') ? { label: t('common.seeAll'), onPress: () => router.navigate('/(app)/(tabs)/beat'), testID: 'home-see-beat' } : undefined}
@@ -191,12 +202,24 @@ export default function Home() {
       ) : null}
 
       <SectionTitle title={t('home.quickAccess')} />
-      <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
-        {quick.includes('attendance') ? <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
-        {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => fieldAction(() => router.push('/(app)/customer-new'))} /> : null}
-        <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
-        <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
-      </Row>
+      {/* PHASE8: up to 6 tiles → rows of at most 4 so every tile keeps its size on a narrow phone. */}
+      {chunk(
+        [
+          quick.includes('attendance') ? <QuickAction key="att" testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null,
+          quick.includes('new-customer') ? <QuickAction key="new" testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => fieldAction(() => router.push('/(app)/customer-new'))} /> : null,
+          quick.includes('targets') ? <QuickAction key="targets" testID="quick-targets" icon="target" label={t('targets.short')} onPress={() => router.push('/(app)/targets')} /> : null,
+          quick.includes('issues') ? <QuickAction key="issues" testID="quick-issues" icon="issue" label={t('issues.short')} onPress={() => router.push('/(app)/issues')} /> : null,
+          <QuickAction key="sync" testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />,
+          <QuickAction key="lang" testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />,
+        ].filter(Boolean),
+        4,
+      ).map((row, i) => (
+        <Row key={i} style={{ alignItems: 'flex-start', gap: spacing.sm }}>
+          {row}
+          {/* keep tile width equal on a short last row */}
+          {Array.from({ length: 4 - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1 }} />)}
+        </Row>
+      ))}
 
       {attention > 0 ? (
         <Card testID="home-pending-sync" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={`${t('home.pendingSync')}, ${attention}`}>
@@ -217,5 +240,31 @@ export default function Home() {
         </Card>
       ) : null}
     </Screen>
+  );
+}
+
+/**
+ * PHASE8 §3: "My targets" on Home — this month's overall achievement from the copy kept on the phone (offline too);
+ * refreshed when the targets screen is opened online. Tap → My targets.
+ */
+function HomeTargetsCard() {
+  const { t } = useTranslation();
+  const fmt = useTargetFormat();
+  const theme = useTheme();
+  const { data } = useLocalQuery(() => actions.cachedTargets('MONTH'), []);
+  const overall = data ? overallAchievement(data.data.rows) : null;
+  const tone = achievementTone(overall);
+  const caption = overall !== null ? t('targets.homeAchieved', { pct: fmt(overall, 'PERCENT') }) : t('targets.homeOpen');
+  return (
+    <Card testID="home-targets" onPress={() => router.push('/(app)/targets')} accessibilityLabel={`${t('targets.title')}, ${caption}`}>
+      <Row style={{ gap: spacing.md }}>
+        <IconChip name="target" tone={tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : tone === 'warning' ? 'warning' : 'primary'} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Body style={{ fontWeight: '700' }}>{t('targets.title')}</Body>
+          <Body muted style={{ fontSize: font.sm }}>{caption}</Body>
+        </View>
+        <Icon name="chevronRight" size={16} color={theme.textMuted} />
+      </Row>
+    </Card>
   );
 }

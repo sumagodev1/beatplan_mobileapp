@@ -17,10 +17,14 @@ import { dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from 
 import { useMasters } from '../../../ui/customers';
 import type { Customer } from '../../../core/db/models';
 import { MASTER_LIST } from '../../../core/masterLists';
+import { canViewPlans } from '../../../core/authz';
+import { dayPlan, itemsWithoutVisit, sourceBadge, type PlanItem } from '../../../core/plans';
+import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
+import { WeekPlan } from '../../../ui/weekPlan';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 type Filter = 'all' | 'pending' | 'done';
-type View_ = 'visits' | 'beats';
+type View_ = 'visits' | 'plan' | 'beats';
 type Span = 'day' | 'week';
 
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
@@ -42,7 +46,20 @@ function Beat() {
   const syncing = useApp((s) => s.syncing);
   // H3: the organization's day (tenant time zone), never the device date.
   const today = useOrgToday();
-  const { data, loading, error, reload } = useLocalQuery(() => repos.visits.listForDate(today), [today]);
+  // PHASE8 §3: today's visits with the plan item that created each one (source badge + history), and the items of the
+  // published daily plan whose visit is not on the phone yet.
+  const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
+  const { data: pq, loading, error, reload } = useLocalQuery(async () => {
+    const visits = await repos.visits.listForDate(today);
+    if (!plansOn) return { visits, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
+    const [byVisit, plans] = await Promise.all([repos.plans.itemsForVisits(visits.map((v) => v.id)), repos.plans.overlapping(today, today)]);
+    const day = dayPlan(plans, today);
+    const waiting = day?.published ? itemsWithoutVisit(day.items, new Set(visits.map((v) => v.id))) : [];
+    return { visits, byVisit, waiting };
+  }, [today, plansOn]);
+  const data = pq?.visits ?? null;
+  const planMasters = useMasters(PLAN_LISTS);
+  const historyText = usePlanHistoryText(planMasters.labelOf);
   const [q, setQ] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
@@ -50,6 +67,7 @@ function Beat() {
   const beatsOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning'));
   const [view, setView] = useState<View_>('visits');
   const showBeats = beatsOn && view === 'beats';
+  const showPlan = plansOn && view === 'plan';
 
   const all = useMemo(() => data ?? [], [data]);
   // "Done" = workflow states in the DONE/CANCELLED category (tenant workflow data, not hard-coded codes).
@@ -94,11 +112,21 @@ function Beat() {
         onChange={(v) => setView(v as View_)}
         options={[
           { value: 'visits', label: t('beat.viewVisits') },
+          ...(plansOn ? [{ value: 'plan', label: t('plan.viewWeek') }] : []),
           { value: 'beats', label: t('beat.viewBeats') },
         ]}
       />
     </View>
   ) : null;
+
+  if (showPlan) {
+    return (
+      <Screen testID="beat-screen" header={<ScreenHeader menu title={t('plan.weekTitle')} subtitle={formatDay(new Date(), i18n.language)} />} scroll={false} padded={false}>
+        {segment}
+        <WeekPlan />
+      </Screen>
+    );
+  }
 
   if (showBeats) {
     return (
@@ -140,6 +168,19 @@ function Beat() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
           ListEmptyComponent={<Empty icon="route" message={all.length ? t('beat.noMatch') : t('beat.empty')} />}
+          ListFooterComponent={
+            pq?.waiting.length ? (
+              <Card testID="plan-waiting">
+                <Row style={{ gap: spacing.sm }}>
+                  <Icon name="cloudUpload" size={18} color={theme.info} />
+                  <Text style={{ flex: 1, color: theme.text, fontSize: font.sm, fontWeight: '600' }}>{t('plan.waitingVisits', { count: pq.waiting.length })}</Text>
+                </Row>
+                {pq.waiting.map((w) => (
+                  <Text key={w.id} numberOfLines={1} style={{ color: theme.textMuted, fontSize: font.sm }}>{[w.sequence !== null ? t('beat.sequence', { n: w.sequence }) : null, w.customerName ?? '—'].filter(Boolean).join(' · ')}</Text>
+                ))}
+              </Card>
+            ) : undefined
+          }
           renderItem={({ item: { v: item, index } }) => {
             const st = wf ? stateOf(wf, item.status) : undefined;
             // An unplanned visit has no stop (sequence null): no made-up number.
@@ -147,7 +188,10 @@ function Beat() {
             const seq = seqN !== null ? t('beat.sequence', { n: seqN }) : null;
             const status = label(st?.labels, i18n.language, item.status);
             // Screen readers hear the whole card at once: stop, customer, workflow status and sync state.
-            const a11y = [seq, item.customerName ?? '—', status, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
+            const planItem = pq?.byVisit.get(item.id) ?? null;
+            const history = planItem ? historyText(planItem) : null;
+            const badge = planItem ? sourceBadge(planItem) : null;
+            const a11y = [seq, item.customerName ?? '—', status, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             const done = isDone(item.status);
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
@@ -169,8 +213,10 @@ function Beat() {
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
                   {seq ? <Pill label={seq} /> : null}
                   <Pill label={status} tone={st ? TONE[st.category] : 'neutral'} />
+                  {planItem ? <PlanSourceBadge item={planItem} testID={`visit-source-${index}`} /> : null}
                   <SyncBadge status={item.syncStatus} />
                 </Row>
+                {history ? <View style={{ marginLeft: 56 }}><PlanHistoryLine text={history} testID={`visit-history-${index}`} /></View> : null}
               </Card>
             );
           }}

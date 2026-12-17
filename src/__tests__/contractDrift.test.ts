@@ -663,8 +663,11 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
     const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
-    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true };
-    expect([...datasets].sort()).toEqual(sorted(phone));
+    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true };
+    // PHASE8 §3 `plans`: built from the contract ahead of the backend; allowed missing from the spec only until it ships.
+    const ahead = sorted(phone).filter((x) => !datasets.includes(x));
+    expect(ahead).toEqual(datasets.includes('plans') ? [] : ['plans']);
+    expect([...datasets].sort()).toEqual(sorted(phone).filter((x) => !ahead.includes(x)));
     expect(DATASET_MODULE.beats).toBe('beat_planning');
     expect(AUTHZ_SEED.syncPullGates).toMatchObject({ beats: 'mobile.beats' });
   });
