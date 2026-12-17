@@ -48,7 +48,6 @@ export default function Home() {
   const doneStates = new Set(boot?.workflows.visit.states.filter((s) => s.category === 'DONE' || s.category === 'CANCELLED').map((s) => s.code));
   const done = visits.filter((v) => doneStates.has(v.status)).length;
   const next = visits.find((v) => !doneStates.has(v.status));
-  const nextIndex = next ? visits.indexOf(next) : -1;
   const att = data?.att;
   const attStatus = att?.checkOutAt
     ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })
@@ -136,7 +135,7 @@ export default function Home() {
                 <Icon name="visit" size={14} color={theme.onHero} />
                 <Text style={{ color: theme.onHero, fontSize: font.xs, fontWeight: '700' }}>{heroCaption}</Text>
               </View>
-              {next ? <Text style={{ color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>{t('beat.sequence', { n: next.sequence ?? nextIndex + 1 })}</Text> : null}
+              {next && next.sequence !== null ? <Text style={{ color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>{t('beat.sequence', { n: next.sequence })}</Text> : null}
             </Row>
             <View style={{ gap: 4 }}>
               <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>

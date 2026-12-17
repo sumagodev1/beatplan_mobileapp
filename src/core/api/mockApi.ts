@@ -1,13 +1,16 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBootstrap, demoCustomers, demoHierarchyFor, demoMasters, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
-import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDisabledModules, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
+import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
+import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
-import { canTransition } from '../workflow/workflow';
+import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
+import { MASTER_LIST } from '../masterLists';
+import { classDefaultFrequency } from '../customers/record';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -16,11 +19,14 @@ import { createMockApprovals } from './mockApprovals';
  * without a backend. State is persisted so "kill app → reopen → sync" behaves like a real server.
  *
  * Dev triggers (mock only): visit notes containing "#conflict" simulate another user's edit;
- * "#reject" simulates a server validation rejection. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
+ * "#reject" simulates a server validation rejection.
+ * Customers (PHASE7 §4): a CREATE / UPDATE that looks like an existing active customer (exact phone / tax ID / code, or
+ * a similar name within 200 m) is refused with DUPLICATE_SUSPECTED { candidates } unless it carries `duplicateOverride`. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
  */
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
-type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean };
+/** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean };
 type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
@@ -30,7 +36,8 @@ type ServerState = {
 
 export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
 
-const STATE_KEY = 'mock-server-state-v1';
+/** v2 (Phase 7): demo customers carry the PHASE7 §4 fields. */
+const STATE_KEY = 'mock-server-state-v2';
 
 /** Pull datasets → permissions (any of): the generated server gates (PHASE4_CONTRACT §11); masters / terminology none. */
 const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
@@ -83,11 +90,70 @@ export function createMockApi(deps: {
     await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
   }
   const strip = (r: Rec) => {
-    const { _seq, _deleted, ...rest } = r;
+    const { _seq, _deleted, _outOfScope, ...rest } = r;
+    void _outOfScope;
     return rest;
   };
+  /**
+   * Dev tools moved customers in / out of the caller's scope: flag them, bumping their change sequence so the next
+   * delta pull sends the tombstone (out) or the record again (back in). Returns true when something changed.
+   */
+  async function applyScope(s: ServerState): Promise<boolean> {
+    const out = new Set(await mockOutOfScopeCustomers(deps.kv));
+    let changed = false;
+    for (const r of Object.values(s.records.customer)) {
+      if (out.has(r.id) !== !!r._outOfScope) {
+        put('customer', { ...r, _outOfScope: out.has(r.id) });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  /**
+   * §11.9.5 (dev tools): customers the mock "Org Admin" deactivated. Each newly deactivated customer gets an inactive
+   * status (record re-sent) and its OPEN-category visits planned for today or later are cancelled through the
+   * workflow `cancel` transition (version + 1, re-sent by the normal visit delta); in-progress / past visits are kept.
+   * Activating again does not reopen cancelled visits. Returns true when something changed.
+   */
+  async function applyDeactivations(s: ServerState): Promise<boolean> {
+    const off = new Set(await mockDeactivatedCustomers(deps.kv));
+    const today = deps.today();
+    let changed = false;
+    for (const r of Object.values(s.records.customer)) {
+      const inactive = r.status === 'INACTIVE';
+      if (off.has(r.id) === inactive) continue;
+      put('customer', { ...r, status: off.has(r.id) ? 'INACTIVE' : 'ACTIVE', active: !off.has(r.id), version: Number(r.version ?? 1) + 1 });
+      changed = true;
+      if (!off.has(r.id)) continue;
+      const wf = demoBootstrap.workflows.visit;
+      for (const v of Object.values(s.records.visit)) {
+        if (v.customerId !== r.id || v._deleted || String(v.plannedDate ?? '') < today) continue;
+        if (stateOf(wf, String(v.status))?.category !== 'OPEN') continue;
+        const tr = transitionFor(wf, String(v.status), 'cancel');
+        if (!tr) continue;
+        put('visit', { ...v, status: tr.to, version: Number(v.version ?? 1) + 1 });
+      }
+    }
+    return changed;
+  }
+  /** §11.9.5: beat records leave out inactive customers (the mock's deactivated list). */
+  const liveBeats = (off: ReadonlySet<string>) =>
+    demoBeats().map((b) => {
+      const touched = b.customerIds.some((id) => off.has(id));
+      const customerIds = b.customerIds.filter((id) => !off.has(id));
+      return touched
+        ? { ...b, customerIds, customers: customerIds.map((customerId, i) => ({ customerId, sequence: b.customers.find((c) => c.customerId === customerId)?.sequence ?? i + 1 })), version: b.version + 1 }
+        : b;
+    });
 
-  async function applyOp(s: ServerState, op: PushRequestItem): Promise<PushResult> {
+  /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
+  const visitAllowedFor = (s: ServerState, customerId: unknown) => {
+    const c = s.records.customer[String(customerId)];
+    if (c && !c._deleted && !c._outOfScope) return true;
+    return demoBeats().some((b) => b.customerIds.includes(String(customerId)));
+  };
+
+  async function applyOp(s: ServerState, op: PushRequestItem, permissions: readonly string[] = []): Promise<PushResult> {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
@@ -98,14 +164,95 @@ export function createMockApi(deps: {
     }
     const table = s.records[op.entity];
     const existing = table[op.entityId];
-    const payload = op.payload as Record<string, unknown>;
+    const payload = { ...(op.payload as Record<string, unknown>) };
+    if (op.entity === 'customer' && existing?._outOfScope && !existing._deleted) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'SCOPE_VIOLATION', message: 'Record is outside your scope' } };
+    }
+    if (op.entity === 'visit' && op.op === 'CREATE' && !visitAllowedFor(s, payload.customerId)) {
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'SCOPE_VIOLATION', message: 'Customer is outside your scope' } };
+    }
 
     if (typeof payload.notes === 'string' && payload.notes.includes('#reject')) {
-      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Rejected by server validation' } };
+      return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'notes: INVALID', details: { issues: [{ path: 'notes', code: 'INVALID' }] } } };
+    }
+    if (op.entity === 'customer' && (op.op === 'CREATE' || op.op === 'UPDATE') && !payload.duplicateOverride) {
+      const base = op.op === 'UPDATE' && existing ? existing : {};
+      const probe = { ...base, ...payload, id: op.entityId } as Record<string, unknown>;
+      const touches = op.op === 'CREATE' || ['name', 'phone', 'taxId', 'lat', 'lng'].some((k) => k in payload);
+      if (touches) {
+        const rows: DuplicateRow[] = Object.values(table).filter((r) => !r._deleted).map((r) => ({
+          id: r.id, name: String(r.name ?? ''), phone: (r.phone as string) ?? null, taxId: (r.taxId as string) ?? null, code: (r.code as string) ?? null,
+          lat: (r.lat as number) ?? null, lng: (r.lng as number) ?? null, status: (r.status as string) ?? null,
+          locationAccuracyM: (r.locationAccuracyM as number) ?? null,
+        }));
+        const candidates = findDuplicates(
+          { id: op.entityId, name: String(probe.name ?? ''), phone: probe.phone as string, taxId: probe.taxId as string, code: (probe.code as string) ?? null, lat: probe.lat as number, lng: probe.lng as number, locationAccuracyM: (probe.locationAccuracyM as number) ?? null },
+          rows,
+          duplicateRules(demoBootstrap.policy.customer),
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.customerStatus),
+        );
+        if (candidates.length) {
+          // §11.8.1: a match outside the caller's scope is redacted (only matchedOn), counted in hiddenMatches.
+          const redacted = candidates.map((c) => (table[c.id]?._outOfScope ? redactCandidate(c) : c));
+          const hiddenMatches = redacted.filter((c) => c.outOfScope).length;
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE_SUSPECTED', message: 'Possible duplicate customer', details: { candidates: redacted, hiddenMatches } as Record<string, unknown> } };
+        }
+      }
     }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
-      const rec = { ...payload, id: op.entityId, version: 1, _seq: 0 } as Rec;
+      // PHASE7 §11.7.4 (mirrors sync-push.service applyVisit): the start state is the first OPEN state, or another OPEN
+      // state no transition leads to (UNPLANNED) — that one needs visit.unplanned.create.
+      if (op.entity === 'visit') {
+        const wf = demoBootstrap.workflows.visit;
+        const first = initialState(wf);
+        const wanted = typeof payload.status === 'string' && payload.status ? payload.status : null;
+        if (wanted && wanted !== first?.code) {
+          const st = wf.states.find((x) => x.code === wanted);
+          if (!st || st.category !== 'OPEN' || wf.transitions.some((t) => t.to === wanted)) {
+            return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `A visit cannot start in ${wanted}` } };
+          }
+          if (!permissions.includes(VISIT_UNPLANNED_PERMISSION)) {
+            return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not add unplanned visits', details: { permission: VISIT_UNPLANNED_PERMISSION } } };
+          }
+        }
+        const rec = {
+          id: op.entityId, customerId: payload.customerId, plannedDate: payload.plannedDate, sequence: payload.sequence ?? 0, status: wanted ?? first?.code ?? 'PLANNED',
+          outcome: null, notes: payload.notes ?? null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, _seq: 0,
+        } as Rec;
+        put('visit', rec);
+        return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
+      }
+      const { duplicateOverride: _override, ...raw } = payload;
+      void _override;
+      const data = op.entity === 'customer' ? customerWrite(raw, op.operationId) : raw;
+      // Server-owned customer fields (PHASE7 §4): code, status, verification (policy), assignment, territory.
+      const serverFields =
+        op.entity === 'customer'
+          ? {
+              code: `OUT-${String(Object.keys(table).length + 1).padStart(4, '0')}`,
+              status: 'ACTIVE',
+              verificationStatus: demoBootstrap.policy.customer?.onboardingNeedsVerification ? 'PENDING_VERIFICATION' : 'VERIFIED',
+              verificationLabels: demoBootstrap.policy.customer?.onboardingNeedsVerification
+                ? { en: 'Pending verification', hi: 'सत्यापन बाकी', mr: 'पडताळणी बाकी' }
+                : { en: 'Verified', hi: 'सत्यापित', mr: 'पडताळलेले' },
+              verificationCategory: demoBootstrap.policy.customer?.onboardingNeedsVerification ? 'OPEN' : 'DONE',
+              source: 'MOBILE',
+              assignedUserId: 'u-1',
+              territoryNodeId: demoHierarchyFor('u-1').territory?.nodeId ?? null,
+              territoryName: demoHierarchyFor('u-1').territory?.nodeName ?? null,
+            }
+          : {};
+      // §11.9.4: create without a visit frequency takes the class default (master metadata, live frequency code only).
+      if (op.entity === 'customer' && !data.visitFrequency) {
+        const def = classDefaultFrequency(
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.customerClass),
+          demoMasters.filter((m) => m.listKey === MASTER_LIST.visitFrequency),
+          typeof data.customerClass === 'string' ? data.customerClass : null,
+        );
+        if (def) data.visitFrequency = def;
+      }
+      const rec = { ...data, ...serverFields, id: op.entityId, version: 1, _seq: 0 } as Rec;
       put(op.entity, rec);
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
     }
@@ -137,11 +284,41 @@ export function createMockApi(deps: {
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
       }
+      // PHASE7 §11.7.4 engine rules: transition permissions (any of), gps / comment evidence (reasonRequired).
+      const tr = transitionFor(demoBootstrap.workflows.visit, String(current.status), op.action ?? '');
+      if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not run this action', details: { permission: tr.permissions[0], anyOf: tr.permissions } } };
+      }
+      // §11.8.7: the position is `lat ?? checkInLat` / `lng ?? checkInLng`.
+      const lat = (payload.lat ?? payload.checkInLat) as number | null | undefined;
+      const lng = (payload.lng ?? payload.checkInLng) as number | null | undefined;
+      const missing: string[] = [];
+      if (needsGps(tr) && (lat == null || lng == null)) missing.push('gps');
+      if (needsComment(tr) && !(payload.comment ?? payload.notes)) missing.push('comment');
+      if (missing.length) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED', message: 'Add the required evidence', details: { missing } } };
+      // The comment becomes the visit notes when no notes were sent.
+      if (typeof payload.comment === 'string' && payload.notes === undefined) payload.notes = payload.comment;
+      delete payload.comment;
+      // Server time and category rules: entering IN_PROGRESS stores check-in GPS, any other transition with a
+      // position stores check-out GPS; DONE stamps completedAt.
+      for (const k of ['lat', 'lng', 'checkInLat', 'checkInLng', 'checkInAt', 'completedAt', 'checkOutAt', 'checkOutLat', 'checkOutLng']) delete payload[k];
+      const category = stateOf(demoBootstrap.workflows.visit, to)?.category;
+      const now = new Date().toISOString();
+      if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
+      else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
+      if (category === 'DONE') payload.completedAt = now;
     }
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
     } else {
-      put(op.entity, { ...current, ...payload, id: current.id, version: current.version + 1, _seq: 0 });
+      const { duplicateOverride: _o, customData, ...raw } = payload;
+      void _o;
+      const rest = op.entity === 'customer' ? customerWrite(raw, op.operationId) : raw;
+      // customData merges per key (PHASE6 §2); null clears a key.
+      const merged = customData && typeof customData === 'object'
+        ? { customData: Object.fromEntries(Object.entries({ ...((current.customData as object) ?? {}), ...(customData as object) }).filter(([, v]) => v !== null)) }
+        : {};
+      put(op.entity, { ...current, ...rest, ...merged, id: current.id, version: current.version + 1, _seq: 0 });
     }
     const after = table[op.entityId]!;
     return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: after.version, serverRecord: strip(after) };
@@ -207,13 +384,22 @@ export function createMockApi(deps: {
         locationDisclosure: { currentVersion: await mockDisclosureVersion(deps.kv) },
         navigation: { tabs: visible(demoBootstrap.navigation!.tabs), drawer: visible(demoBootstrap.navigation!.drawer) },
         hierarchy: demoHierarchyFor(u.id),
+        orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] },
+        calendar: demoCalendar(deps.today()),
       };
+    },
+    async customFields(target) {
+      online();
+      await wait();
+      if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
+      return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
     async syncPush(operations) {
       online();
       await wait();
       await guardMobileRoute();
       const s = await load();
+      await applyScope(s);
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
       const user = await currentUser();
@@ -247,7 +433,7 @@ export function createMockApi(deps: {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
-        const r = await applyOp(s, op);
+        const r = await applyOp(s, op, user.permissions);
         if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
         results.push(r);
       }
@@ -294,10 +480,24 @@ export function createMockApi(deps: {
         }
       }
       const s = await load();
+      const scoped = await applyScope(s);
+      if ((await applyDeactivations(s)) || scoped) await save();
       if (dataset === 'masters') {
         return cursor === 'm1'
           ? { changes: [], nextCursor: 'm1', hasMore: false, resetRequired: false }
           : { changes: demoMasters.map((m) => ({ entity: 'master', id: `${m.listKey}:${m.code}`, version: 1, deleted: false, record: m })), nextCursor: 'm1', hasMore: false, resetRequired: false };
+      }
+      if (dataset === 'beats') {
+        // §11.9.5: deactivating a customer moves the updated_at of the beats listing it → they come again in the delta.
+        const off = [...new Set(await mockDeactivatedCustomers(deps.kv))].sort();
+        const next = `b1:${off.join(',')}`;
+        if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
+        const prevOff = new Set(cursor?.startsWith('b1:') ? cursor.slice(3).split(',').filter(Boolean) : []);
+        const offSet = new Set(off);
+        const flipped = new Set([...off.filter((id) => !prevOff.has(id)), ...[...prevOff].filter((id) => !offSet.has(id))]);
+        const full = !cursor || (cursor !== 'b1' && !cursor.startsWith('b1:'));
+        const beats = liveBeats(offSet).filter((b) => full || demoBeats().find((d) => d.id === b.id)!.customerIds.some((id) => flipped.has(id)));
+        return { changes: beats.map((b) => ({ entity: 'beat', id: b.id, version: b.version, deleted: false, record: b })), nextCursor: next, hasMore: false, resetRequired: false };
       }
       if (dataset === 'terminology') {
         return cursor === 't1'
@@ -309,9 +509,41 @@ export function createMockApi(deps: {
       if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
       const rows = Object.values(s.records[entity]).filter((r) => r._seq > since).sort((a, b) => a._seq - b._seq);
       const page = rows.slice(0, 200);
-      const changes: PullChange[] = page.map((r) => ({ entity, id: r.id, version: r.version, deleted: !!r._deleted, record: r._deleted ? undefined : strip(r) }));
+      // §11.8.7: a customer that left the caller's scope since the cursor comes as a tombstone (no record); on a full
+      // pull (no cursor) it is simply not sent.
+      const gone = (r: Rec) => !!r._deleted || !!r._outOfScope;
+      const changes: PullChange[] = page
+        .filter((r) => since > 0 || !r._outOfScope)
+        .map((r) => ({ entity, id: r.id, version: r.version, deleted: gone(r), record: gone(r) ? undefined : strip(r) }));
       const last = page.length ? page[page.length - 1]!._seq : since;
       return { changes, nextCursor: String(last), hasMore: rows.length > page.length, resetRequired: false };
     },
   };
+}
+
+/** §11.8.1 redacted duplicate candidate: nothing identifying, only what matched. */
+function redactCandidate(c: DuplicateCandidate): Record<string, unknown> & { outOfScope: true } {
+  return { id: null, name: null, code: null, distanceM: null, score: null, matchedOn: c.matchedOn, outOfScope: true };
+}
+
+/**
+ * Customer push payload → stored fields, like the server (PHASE7 §11.5): `pinCode` is the field (`pincode` its alias,
+ * both sent back), new contacts get an id.
+ */
+function customerWrite(p: Record<string, unknown>, operationId: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...p };
+  if ('pinCode' in p || 'pincode' in p) {
+    const pin = (p.pinCode ?? p.pincode ?? null) as string | null;
+    out.pinCode = pin;
+    out.pincode = pin;
+  }
+  if (Array.isArray(p.contacts)) {
+    out.contacts = (p.contacts as Record<string, unknown>[]).map((c, i) => ({
+      id: c.id ?? `ct-${operationId}-${i}`, name: c.name, designation: c.designation ?? null, phone: c.phone ?? null, email: c.email ?? null,
+      isPrimary: c.isPrimary === true,
+    }));
+    const list = out.contacts as { isPrimary: boolean }[];
+    if (list.length && !list.some((c) => c.isPrimary)) list[0]!.isPrimary = true;
+  }
+  return out;
 }

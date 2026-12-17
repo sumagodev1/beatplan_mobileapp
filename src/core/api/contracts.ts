@@ -1,11 +1,27 @@
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../sync/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
+import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
+import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
 export type WorkflowState = { code: string; category: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'; labels: Labels };
-export type WorkflowDef = { states: WorkflowState[]; transitions: { from: string; to: string; action: string }[] };
+/**
+ * A workflow transition (tenant data). PHASE7 §11.7.4: the visit workflow may carry `labels` (the action's name),
+ * `reasonRequired` / `evidence.comment` (a comment is needed: sent as `payload.comment`), `evidence.gps` (check-in
+ * coordinates needed) and `permissions` (any-of). The server enforces all of them on the sync push.
+ */
+export type WorkflowTransition = {
+  from: string;
+  to: string;
+  action: string;
+  labels?: Labels;
+  reasonRequired?: boolean;
+  evidence?: { gps?: boolean; comment?: boolean; photo?: boolean; signature?: boolean; form?: string };
+  permissions?: string[];
+};
+export type WorkflowDef = { states: WorkflowState[]; transitions: WorkflowTransition[] };
 
 /** PHASE3_CONTRACT §5: tenant branding (discover + bootstrap). Colours are #RRGGBB; logoUrl is https. */
 export type Branding = { primaryColor: string; secondaryColor: string | null; logoUrl: string | null; appName: string | null };
@@ -113,6 +129,14 @@ export type Bootstrap = {
   hierarchy?: HierarchySummary;
   /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
   hierarchyFetchedAt?: number;
+  /**
+   * PHASE7_CONTRACT §11.1 (BootstrapOrgSettings): organization settings the phone needs offline (week start, working
+   * days, distance unit, currency, date / time format). The server always sends it; optional here because bootstraps
+   * cached by older builds lack it. Read through core/calendar.ts `parseOrgSettings` (runtime-validated).
+   */
+  orgSettings?: BootstrapOrgSettings | null;
+  /** PHASE7 §11.1 (BootstrapCalendar, null = no calendar): shifts, weekly offs, holidays ±1 year. Read via `parseCalendar`. */
+  calendar?: BootstrapCalendar | null;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -153,6 +177,8 @@ export type Me = {
   hierarchy?: HierarchySummary;
   /** Phone-local (never sent by the server): when this copy of `hierarchy` was fetched (epoch ms). */
   hierarchyFetchedAt?: number;
+  /** PHASE7_CONTRACT §2: profile fields shown for the first-login confirmation (optional: older servers). */
+  employeeProfile?: MeEmployeeProfile | null;
 };
 
 export type DeviceRegistration = {
@@ -200,7 +226,8 @@ export interface BeatplanApi {
   registerDevice(input: DeviceRegistration, idempotencyKey?: string): Promise<{ deviceId: string }>;
   heartbeat(input: HeartbeatInput): Promise<HeartbeatResponse>;
   /** idempotencyKey: one per logical confirmation (kept with the offline queue entry). */
-  confirmProfile(input: { name?: string; email?: string }, idempotencyKey?: string): Promise<{ profileConfirmedAt: string }>;
+  /** PHASE7 §2: may carry `correction` (fields + note) — the admin gets a correction request. */
+  confirmProfile(input: ProfileConfirmInput, idempotencyKey?: string): Promise<ProfileConfirmResult>;
   bootstrap(): Promise<Bootstrap>;
   /** idempotencyKey: one per logical acceptance (kept with the offline queue entry). */
   acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
@@ -220,4 +247,10 @@ export interface BeatplanApi {
    * ONLY (F.7). Same operationId again → `replayed: true` (also sent as Idempotency-Key).
    */
   approvalAction(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult>;
+  // ---- PHASE7_CONTRACT §4 ----
+  /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
+  customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
 }
+
+/** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
+export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };

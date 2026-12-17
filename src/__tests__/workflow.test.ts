@@ -6,7 +6,7 @@ describe('workflow helpers (statuses are tenant data, not code)', () => {
   it('resolves transitions by action', () => {
     expect(nextStateFor(wf, 'PLANNED', 'check_in')).toBe('IN_PROGRESS');
     expect(nextStateFor(wf, 'PLANNED', 'complete')).toBeNull();
-    expect(availableActions(wf, 'PLANNED').sort()).toEqual(['check_in', 'mark_missed']);
+    expect(availableActions(wf, 'PLANNED').sort()).toEqual(['cancel', 'check_in', 'mark_missed', 'request_reschedule']);
     expect(availableActions(wf, 'COMPLETED')).toEqual([]);
   });
   it('validates transitions', () => {

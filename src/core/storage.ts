@@ -56,6 +56,8 @@ export const KEYS = {
   tenantConfigVersion: 'tenant.configVersion',
   /** PHASE4: authorization version the stored bootstrap belongs to (heartbeat authzVersion change → refresh). */
   authzVersion: 'auth.authzVersion',
+  /** PHASE7 §11.7.8: when the stored bootstrap was fetched (ms) — refreshed at least daily. */
+  bootstrapFetchedAt: 'auth.bootstrapFetchedAt',
   /** Location disclosure accepted offline, waiting to be sent (PHASE4_CONTRACT §7). */
   pendingLocationDisclosure: 'auth.pendingLocationDisclosure',
   biometricEnabled: 'security.biometric.enabled',

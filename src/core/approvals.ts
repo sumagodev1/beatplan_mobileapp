@@ -58,6 +58,12 @@ const stepSummarySchema = z
 
 const mineSchema = z.object({ via: str, delegatedFrom: nullablePerson }).nullable().catch(null);
 
+/**
+ * PHASE7 §11.7.3: display labels `{en, hi?, mr?}` the server resolves (entity, action, states, rule); `{}` = none, the
+ * client falls back to the key. A malformed value reads as `{}`.
+ */
+const labelsSchema = z.record(z.string(), z.string()).catch({});
+
 /** `ApprovalInboxItem` (§11.6). */
 export const approvalSummarySchema = z.object({
   id: z.string(),
@@ -72,6 +78,11 @@ export const approvalSummarySchema = z.object({
   status: z.string().catch('PENDING'),
   requester: person.catch({ id: '', name: '' }),
   ruleKey: str,
+  entityLabels: labelsSchema,
+  actionLabels: labelsSchema,
+  fromStateLabels: labelsSchema,
+  toStateLabels: labelsSchema,
+  ruleLabels: labelsSchema,
   step: stepSummarySchema,
   /** My pending part in the current step (null = nothing waits for me). */
   mine: mineSchema,
@@ -289,9 +300,30 @@ export function conflictStatus(e: unknown): string | null {
 }
 
 /** Title of a request: the record title at submit, else entity key + short id. */
-export function approvalTitle(a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'recordId' | 'id'>): string {
+export function approvalTitle(a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'recordId' | 'id'> & Partial<Pick<ApprovalSummary, 'entityLabels'>>, lang = 'en'): string {
   if (a.title) return a.title;
-  return `${a.entityKey} ${(a.recordId || a.id).slice(0, 8)}`;
+  return `${pickLabel(a.entityLabels, lang, a.entityKey)} ${(a.recordId || a.id).slice(0, 8)}`;
+}
+
+/** A server label in the user's language, else English, else the key (PHASE7 §11.7.3: prefer server labels). */
+export function pickLabel(labels: Record<string, string> | null | undefined, lang: string, fallback: string): string {
+  return labels?.[lang] || labels?.en || fallback;
+}
+
+export type ApprovalDisplay = { entity: string; action: string; from: string | null; to: string | null; rule: string | null };
+/** Entity / action / states / rule of a request, in the user's language (server labels first, keys as fallback). */
+export function approvalDisplay(
+  a: Pick<ApprovalSummary, 'entityKey' | 'action' | 'fromState' | 'toState' | 'ruleKey'> &
+    Partial<Pick<ApprovalSummary, 'entityLabels' | 'actionLabels' | 'fromStateLabels' | 'toStateLabels' | 'ruleLabels'>>,
+  lang: string,
+): ApprovalDisplay {
+  return {
+    entity: pickLabel(a.entityLabels, lang, a.entityKey),
+    action: pickLabel(a.actionLabels, lang, a.action),
+    from: a.fromState ? pickLabel(a.fromStateLabels, lang, a.fromState) : null,
+    to: a.toState ? pickLabel(a.toStateLabels, lang, a.toState) : null,
+    rule: a.ruleKey ? pickLabel(a.ruleLabels, lang, a.ruleKey) : null,
+  };
 }
 
 /**

@@ -9,7 +9,7 @@
 import type { PullDataset, SyncEntity } from './sync/types';
 
 /** Module keys the mobile app knows about (feature catalogue keys, beatplan_back/prisma/seed-catalogue.ts). */
-export type ModuleKey = 'visits' | 'attendance' | 'customers' | 'approvals';
+export type ModuleKey = 'visits' | 'attendance' | 'customers' | 'approvals' | 'beat_planning';
 
 /** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
 export type ModuleSet = readonly string[] | null | undefined;
@@ -20,6 +20,7 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   visit: 'visits',
   customers: 'customers',
   'customer-new': 'customers',
+  customer: 'customers',
   attendance: 'attendance',
   approvals: 'approvals',
   approval: 'approvals',
@@ -28,7 +29,9 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
 export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance' };
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
-export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = { customers: 'customers', visits: 'visits', attendance: 'attendance' };
+export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = {
+  customers: 'customers', visits: 'visits', attendance: 'attendance', beats: 'beat_planning',
+};
 
 /**
  * Unknown module set (older cached bootstrap without `modules`) → treated as enabled: the server still enforces,
@@ -71,10 +74,13 @@ export function isSubscriptionActive(boot: { tenant?: { subscriptionActive?: boo
 }
 
 /**
- * Home shows the "subscription not active" state when the server says so, or when it enables no module at all
- * (`modules: []` is what the contract sends while the subscription is not active). Unknown modules → not shown.
+ * Home shows the "subscription not active" state when the server says so. `modules: []` alone counts only when the
+ * flag is missing (older server): with `subscriptionActive: true` an empty set means the organization switched its
+ * modules off itself (PHASE7 §11.9.2 module settings), which is explained as "off for your organization", never as a
+ * subscription problem. Unknown modules → not shown.
  */
 export function showsSubscriptionInactive(boot: { modules?: ModuleSet; tenant?: { subscriptionActive?: boolean | null } | null } | null | undefined): boolean {
   if (!boot) return false;
-  return !isSubscriptionActive(boot) || (Array.isArray(boot.modules) && boot.modules.length === 0);
+  if (!isSubscriptionActive(boot)) return true;
+  return typeof boot.tenant?.subscriptionActive !== 'boolean' && Array.isArray(boot.modules) && boot.modules.length === 0;
 }

@@ -33,18 +33,19 @@ app and its mock server use the server's own keys. Since Phase 6 it also copies 
 (`../beatplan_back/packages/form-engine/src/**` and `fixtures/*.json`, version 1.2.1) verbatim into
 `src/generated/form-engine/` and records a SHA-256 of every file in `src/generated/form-engine.manifest.json`; the
 drift test fails when the backend engine changed and `gen:api` was not re-run. Never edit the copy by hand (see
-`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–6.
+`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–7.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 6 (2026-12-16, branch `phase-06-forms`, merge pending): typecheck and lint clean, 723
-Jest tests pass (including `src/__tests__/formConformance.test.ts` over all 17 shared engine fixture files,
-`contractDrift.test.ts` against the final backend spec and the approvals screens). The mobile tester ran the Phase 6
-cases on the iOS simulator against the real backend (approvals inbox and decisions, terminology after a new sign-in,
-large text sizes). (End of Phase 5: 460 Jest tests. End of Phase 4: 416.)
+Status at the end of Phase 7 (2026-12-17, branch `phase-07-org`, merge pending; latest recorded run): typecheck and
+lint clean, 927 Jest tests pass (run twice) (including `contractDrift.test.ts` against backend `d7a8cff` with no pending fields,
+the duplicate-detection parity vectors shared with the backend, the Phase 7 outbox paths and screens), `expo-doctor`
+20/20. The mobile tester ran the Phase 7 cases on the iOS simulator against the real backend (customers, duplicate
+resolution, My beats, profile correction, work calendar, Hindi / Marathi). (End of Phase 6: 723 Jest tests. End of
+Phase 5: 460. End of Phase 4: 416.)
 Nine Maestro flows are written (`e2e/flows/01…09`, including password login, forgot password, device revoked + wipe and
 biometric unlock) but have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be
 written when it is (see `../docs/GAPS.md`).
@@ -120,6 +121,21 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
   in the encrypted database.
 - The built-in mock server's tree mirrors the backend's DEMO seed, and the position summary is validated when it
   arrives.
+
+### Added in Phase 7 (customers, beats, calendar, profile)
+- **Customers**: list with verification badges, detail (profile, contacts, beats, visits on the phone), add / edit with
+  GPS and its accuracy (weak-GPS hint and contact limit from the organization's policy), class A / B / C with its
+  default visit frequency, custom fields — all offline.
+- **Duplicate check offline** (same phone / tax ID / code, or a similar name within 200 m; the same rules as the
+  server). A server "possible duplicate" is never lost: Sync › Issues offers "use existing" (queued work is moved to the
+  existing customer) or "create with a reason". A similar customer the person may not see is shown without details.
+- **My beats**: the beats the person (or their team) covers on a day, with the stops in order, worked out offline from
+  the dated assignment windows; holiday and weekly-off banner from the work calendar.
+- **Work calendar** and organization formats (date, 12 / 24-hour clock, km / mi) from bootstrap; **profile
+  confirmation** can flag a correction request.
+- Customers that leave the person's list are removed from the phone; unsent changes to them stay visible in Sync ›
+  Issues. Unplanned visits start from customer detail; visit actions send the position.
+- A module switched off by the organization shows "off for your organization", never "subscription not active".
 
 ### Added in Phase 6 (forms, masters, terminology, approvals)
 - **Form renderer** driven by the organization's published forms and the same form engine as the server and the web

@@ -5,6 +5,7 @@
  * navigation / screen gates through the heartbeat (authzVersion) without a new sign-in.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { emptyCustomer } from '../core/customers/record';
 import { actions, useApp } from '../core/app';
 import {
   MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
@@ -70,7 +71,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
 });
 
-const customer = { name: 'New Outlet', phone: null, category: 'A', address: null, lat: null, lng: null };
+const customer = { ...emptyCustomer('x'), name: 'New Outlet', category: 'A' };
 /** Lets the background sync / heartbeat started by sign-in finish, then counts local transactions. */
 async function settledTx() {
   await actions.syncNow(true);

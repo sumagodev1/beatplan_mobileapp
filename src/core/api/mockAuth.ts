@@ -1,8 +1,9 @@
 import type { BeatplanApi, HeartbeatResponse, Me, OtpChallenge, Tokens } from './contracts';
 import { ApiError } from './types';
-import { demoBranding, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
+import { demoBranding, demoEmployeeProfileFor, demoHierarchyFor, demoTenantPolicy, demoUsers, DEMO_COUNTRY, DEMO_ORG, DEMO_OTP, DEMO_PASSWORD, mockScopesByPermission, type DemoUser } from './mockData';
 import { failedRules, resolvePasswordPolicy } from '../../validation/password';
 import { MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION } from '../authz';
+import type { MeEmployeeProfile, ProfileCorrection } from '../employeeProfile';
 
 /**
  * Mock of the Phase 2 auth / device endpoints (PHASE2_CONTRACT §3–4), used by mockApi.
@@ -39,6 +40,25 @@ export const MOCK_SUBSCRIPTION_INACTIVE_KEY = 'mock-subscription-inactive-v1';
 export const MOCK_AUTHZ_VERSION_KEY = 'mock-authz-version-v1';
 /** JSON array of permission keys the mock "Org Admin" removed from every role (dev tools). */
 export const MOCK_REVOKED_PERMISSIONS_KEY = 'mock-revoked-permissions-v1';
+
+/**
+ * JSON array of customer ids the mock moved OUT of the caller's scope (dev tools; PHASE7 §11.8.7: reassigned away /
+ * transferred / moved territory). The delta pull sends their tombstones, pushes on them are SCOPE_VIOLATION (visit
+ * CREATE still allowed while the customer is on one of the caller's beats), duplicate candidates are redacted.
+ */
+export const MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY = 'mock-out-of-scope-customers-v1';
+export async function mockOutOfScopeCustomers(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY));
+}
+
+/**
+ * JSON array of customer ids the mock "Org Admin" deactivated (dev tools; PHASE7 §11.9.5): beat records leave them out
+ * (the beats listing them come again in the delta pull), their future planned visits arrive cancelled.
+ */
+export const MOCK_DEACTIVATED_CUSTOMERS_KEY = 'mock-deactivated-customers-v1';
+export async function mockDeactivatedCustomers(kv: KeyValue): Promise<string[]> {
+  return readStringArray(await kv.getItem(MOCK_DEACTIVATED_CUSTOMERS_KEY));
+}
 
 export async function mockAuthzVersion(kv: KeyValue): Promise<number> {
   return Number((await kv.getItem(MOCK_AUTHZ_VERSION_KEY)) ?? 1) || 1;
@@ -95,7 +115,7 @@ type AuthState = {
   otpExpiresAt: Record<string, number>;
   passwords: Record<string, string>;
   devices: Record<string, string[]>;
-  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string }>;
+  profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string; correction?: ProfileCorrection }>;
   /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
   disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
   currentUserId: string | null;
@@ -345,6 +365,7 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
         scopesByPermission: mockScopesByPermission(u.permissions, u.dataScope),
         authzVersion: await mockAuthzVersion(deps.kv),
         hierarchy: demoHierarchyFor(u.id),
+        employeeProfile: withCorrection(demoEmployeeProfileFor(u.id), s.profiles[u.id]?.correction),
       };
     },
     async registerDevice(input) {
@@ -416,9 +437,28 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const prev = s.profiles[u.id] ?? {};
       // Idempotent: confirming twice keeps the first timestamp.
       const profileConfirmedAt = prev.profileConfirmedAt ?? new Date(deps.now()).toISOString();
-      s.profiles[u.id] = { ...prev, ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), profileConfirmedAt };
+      // Server rules (ProfileConfirmRequest): fields 1–20 non-empty names (≤ 64), note optional ≤ 1000.
+      const c = input.correction;
+      if (c && (!Array.isArray(c.fields) || c.fields.length < 1 || c.fields.length > 20 || c.fields.some((f) => typeof f !== 'string' || !f.trim() || f.length > 64))) {
+        throw new ApiError('VALIDATION_FAILED', 'correction.fields: invalid', false, [{ path: 'correction.fields', code: 'INVALID' }], 400);
+      }
+      if (c?.note && c.note.length > 1000) {
+        throw new ApiError('VALIDATION_FAILED', 'correction.note: too long', false, [{ path: 'correction.note', code: 'TOO_LONG' }], 400);
+      }
+      // PHASE7 §11.2: an OPEN correction request goes to the admin (a replay does not overwrite the open one).
+      const open = prev.correction?.status === 'OPEN' ? prev.correction : undefined;
+      const correction: ProfileCorrection | undefined = c
+        ? (open ?? { fields: c.fields.map((f) => f.trim()), note: c.note?.trim() || null, requestedAt: new Date(deps.now()).toISOString(), status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null })
+        : prev.correction;
+      s.profiles[u.id] = { ...prev, ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), profileConfirmedAt, ...(correction ? { correction } : {}) };
       await save(s);
-      return { profileConfirmedAt };
+      return { profileConfirmedAt, correctionRequest: correction ?? null };
     },
   };
+}
+
+/** /auth/me employeeProfile with the user's stored correction request (as the server reads it from employee_profiles). */
+function withCorrection(p: MeEmployeeProfile | null, c: ProfileCorrection | undefined): MeEmployeeProfile | null {
+  // A request stored by an older mock build (no status) is not a ProfileCorrection: ignored.
+  return p ? { ...p, correctionRequest: c?.status ? c : p.correctionRequest } : null;
 }

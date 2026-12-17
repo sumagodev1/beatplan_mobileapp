@@ -62,6 +62,44 @@ const MIGRATIONS: string[] = [
   // Phase 6 code review L1: the only writer of `forms` was the approval screen's fallback, which keyed rows by the
   // ENTITY key (wrong namespace). The fallback is gone; drop those rows so config refreshes do not refetch them.
   `DELETE FROM forms;`,
+  // Phase 7 (PHASE7_CONTRACT §4/§5): customer fields used by search, filters and the duplicate pre-check get columns;
+  // the rest of the record (contacts, custom data, address parts, location accuracy …) is kept as JSON in `data`.
+  // Assigned beats (read-only) are their own table. Customers are pulled again so the new fields arrive.
+  `ALTER TABLE customers ADD COLUMN tax_id TEXT;
+   ALTER TABLE customers ADD COLUMN email TEXT;
+   ALTER TABLE customers ADD COLUMN type TEXT;
+   ALTER TABLE customers ADD COLUMN class_code TEXT;
+   ALTER TABLE customers ADD COLUMN status TEXT;
+   ALTER TABLE customers ADD COLUMN verification_status TEXT;
+   ALTER TABLE customers ADD COLUMN territory_node_id TEXT;
+   ALTER TABLE customers ADD COLUMN data TEXT;
+   CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
+   CREATE INDEX IF NOT EXISTS idx_visits_customer ON visits(customer_id, planned_date);
+   CREATE TABLE IF NOT EXISTS beats (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, version INTEGER,
+     updated_at INTEGER NOT NULL);
+   DELETE FROM sync_cursors WHERE dataset = 'customers';`,
+  // PHASE7 §11.8.7: a visit's check-out GPS (the position at a transition out of IN_PROGRESS, stored by the server).
+  `ALTER TABLE visits ADD COLUMN check_out_at TEXT;
+   ALTER TABLE visits ADD COLUMN check_out_lat REAL;
+   ALTER TABLE visits ADD COLUMN check_out_lng REAL;`,
+  // Phase 7 code review M8: the offline duplicate pre-check filters in SQL (exact normalized phone / tax ID / code, a
+  // lat/lng bounding box for the radius) instead of reading and parsing every row. Rows written before this migration
+  // have dup_keyed NULL and are still checked the old way until rewritten (customers are pulled again here).
+  // Review M3: local operation log (ops the user removed from the phone, with their payload).
+  `ALTER TABLE customers ADD COLUMN phone_key TEXT;
+   ALTER TABLE customers ADD COLUMN tax_key TEXT;
+   ALTER TABLE customers ADD COLUMN code_key TEXT;
+   ALTER TABLE customers ADD COLUMN location_accuracy_m REAL;
+   ALTER TABLE customers ADD COLUMN active INTEGER;
+   ALTER TABLE customers ADD COLUMN dup_keyed INTEGER;
+   CREATE INDEX IF NOT EXISTS idx_customers_phone_key ON customers(phone_key);
+   CREATE INDEX IF NOT EXISTS idx_customers_tax_key ON customers(tax_key);
+   CREATE INDEX IF NOT EXISTS idx_customers_code_key ON customers(code_key);
+   CREATE INDEX IF NOT EXISTS idx_customers_lat_lng ON customers(lat, lng);
+   CREATE INDEX IF NOT EXISTS idx_customers_dup_keyed ON customers(dup_keyed);
+   CREATE TABLE IF NOT EXISTS op_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL,
+     operation_id TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL, payload TEXT, details TEXT);
+   DELETE FROM sync_cursors WHERE dataset = 'customers';`,
 ];
 
 async function getKey(): Promise<string> {
@@ -120,7 +158,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM session_vault;',
+    'DELETE FROM customers; DELETE FROM beats; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault;',
   );
 }
 

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
-  APPROVAL_ACTIONS, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
+  APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
   type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type PendingDecision,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
@@ -21,7 +21,7 @@ import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing } from '../../../ui/theme';
-import { approvalStatusLabel, approverReasonText, historyActionLabel, roleLabelFrom, useLegacyApprovalNotes } from '../../../ui/approvals';
+import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
   const { t } = useTranslation();
@@ -281,7 +281,7 @@ function ApprovalDetailScreen() {
       )}
     </View>
   ) : undefined;
-  const header = <ScreenHeader title={approvalTitle(s)} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
+  const header = <ScreenHeader title={approvalTitle(s, i18n.language)} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
     <Screen testID="approval-screen" header={header} footer={footer}>
       {legacyNote ? (
@@ -298,6 +298,8 @@ function ApprovalDetailScreen() {
           {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
           {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
         </Row>
+        <Body testID="approval-what">{approvalTransitionText(t, approvalDisplay(s, i18n.language))}</Body>
+        {approvalDisplay(s, i18n.language).rule ? <Body muted testID="approval-rule">{t('approvals.rule', { rule: approvalDisplay(s, i18n.language).rule })}</Body> : null}
         <Body muted>{t('approvals.requestedBy', { name: s.requester.name || t('common.notAvailable'), when: formatDateTime(s.createdAt, i18n.language) })}</Body>
         {isPending(s) && s.step.count ? <Body muted>{t('approvals.step', { n: s.step.index + 1, total: s.step.count })}</Body> : null}
         {isPending(s) && s.step.dueAt ? <Body muted>{t('approvals.due', { when: formatDateTime(s.step.dueAt, i18n.language) })}</Body> : null}

@@ -67,10 +67,11 @@ describe('subscription state (decision (a), M-M3)', () => {
     expect(isSubscriptionActive(null)).toBe(true);
     expect(isSubscriptionActive(boot(ALL, false))).toBe(false);
   });
-  it('Home shows the inactive state for subscriptionActive false OR modules []', () => {
+  it('Home shows the inactive state for subscriptionActive false, or modules [] when the flag is missing', () => {
     expect(showsSubscriptionInactive(boot(ALL, false))).toBe(true);
     expect(showsSubscriptionInactive(boot([]))).toBe(true);
-    expect(showsSubscriptionInactive(boot([], true))).toBe(true);
+    // §11.9.2: subscription active but every module switched off by the organization → not a subscription problem
+    expect(showsSubscriptionInactive(boot([], true))).toBe(false);
     expect(showsSubscriptionInactive(boot(ALL, true))).toBe(false);
     expect(showsSubscriptionInactive(boot(undefined))).toBe(false); // unknown module set (older cached bootstrap)
     expect(showsSubscriptionInactive(null)).toBe(false);

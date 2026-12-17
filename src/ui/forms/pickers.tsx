@@ -11,7 +11,7 @@
 import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { isSupported, LOCALE_TAG } from '../../i18n';
+import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
 import { Button } from '../components';
 import { Icon } from '../icons';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
@@ -63,17 +63,18 @@ function fmt(date: Date, lang: string, opts: Intl.DateTimeFormatOptions): string
   }
 }
 
-/** Field display: "Wed, 16 Dec 2026" in the user's language; an unparseable value is shown as typed. */
+/** Field display: "Wed, 16 Dec 2026" in the user's language, ordered by the organization's date format; an unparseable value is shown as typed. */
 export function formatDateValue(v: unknown, lang: string): string {
   const p = parseDateValue(v);
   if (!p) return v == null ? '' : String(v);
-  return fmt(utc(p.y, p.m, p.d), lang, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  return formatDayWithYear(dateValue(p.y, p.m, p.d), lang);
 }
 
-/** Field display: 24-hour "09:30" in the user's digits; an unparseable value is shown as typed. */
+/** Field display: "09:30" (or "09:30 am" when the organization uses a 12-hour clock) in the user's digits; an unparseable value is shown as typed. */
 export function formatTimeValue(v: unknown, lang: string): string {
   const p = parseTimeValue(v);
   if (!p) return v == null ? '' : String(v);
+  if (getOrgFormat().hour12) return formatClock(timeValue(p.h, p.min), lang);
   return `${localDigits(p.h, lang, 2)}:${localDigits(p.min, lang, 2)}`;
 }
 
@@ -97,8 +98,10 @@ function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
   return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
 }
 
-function Sheet({ visible, title, onClose, testID, children, footer }: {
+export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel }: {
   visible: boolean; title: string; onClose: () => void; testID: string; children: ReactNode; footer: ReactNode;
+  /** Text of the dismiss button (default "Cancel"); e.g. "Close" when the sheet itself is about cancelling something. */
+  closeLabel?: string;
 }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
@@ -107,7 +110,7 @@ function Sheet({ visible, title, onClose, testID, children, footer }: {
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: spacing.xxl }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>
-          <Button testID={`${testID}-cancel`} variant="ghost" title={tr('common.cancel')} onPress={onClose} />
+          <Button testID={`${testID}-cancel`} variant="ghost" title={closeLabel ?? tr('common.cancel')} onPress={onClose} />
         </View>
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: t.border }}>{footer}</View>

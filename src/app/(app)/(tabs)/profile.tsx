@@ -12,6 +12,7 @@ import { InlineError } from '../../../ui/authComponents';
 import { useErrorText } from '../../../ui/hooks';
 import { LOCK_POLICY } from '../../../core/security/lockPolicy';
 import { PositionCard } from '../../../ui/positionCard';
+import { CalendarCard } from '../../../ui/calendarCard';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
@@ -56,6 +57,7 @@ export default function Profile() {
         </Card>
       ) : null}
       <PositionCard hierarchy={positionSource?.hierarchy} asOf={positionSource?.hierarchyFetchedAt ?? null} />
+      <CalendarCard />
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />

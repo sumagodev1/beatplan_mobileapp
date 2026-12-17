@@ -17,7 +17,8 @@
     "notAvailable": "Not available",
     "loadFailed": "Could not load the data on this phone.",
     "clearSearch": "Clear search",
-    "seeAll": "See all"
+    "seeAll": "See all",
+    "edit": "Edit"
   },
   "language": {
     "title": "Choose your language",
@@ -156,7 +157,25 @@
     "filterAll": "All",
     "filterPending": "Pending",
     "filterDone": "Done",
-    "noMatch": "No {{visits}} match your search."
+    "noMatch": "No {{visits}} match your search.",
+    "view": "View",
+    "viewVisits": "Today's {{visits}}",
+    "viewBeats": "My {{beat}}",
+    "myBeats": "My {{beat}}",
+    "span": "Show",
+    "spanToday": "Today",
+    "spanWeek": "This week",
+    "noBeatsToday": "No {{beat}} assigned for today.",
+    "noBeatsWeek": "No {{beat}} assigned this week.",
+    "readOnly": "The sequence is set by your manager.",
+    "customerCount": "{{customers}}: {{count}}",
+    "customerNotOnPhone": "Not on this phone yet — sync to see it",
+    "holiday": "Today is a holiday: {{name}}",
+    "optionalHoliday": "Optional holiday today: {{name}}",
+    "weeklyOff": "Today is your weekly off.",
+    "halfDayOff": "Today is a half-day weekly off.",
+    "showStops": "Show stops ({{count}})",
+    "hideStops": "Hide stops"
   },
   "visit": {
     "title": "{{visit}}",
@@ -180,11 +199,20 @@
     "nextStep": "Next step",
     "noActions": "No further actions for this {{visit}}.",
     "noNotes": "No notes yet.",
-    "syncDetails": "Sync details"
+    "syncDetails": "Sync details",
+    "startUnplanned": "Start unplanned {{visit}}",
+    "comment": "Reason",
+    "commentPlaceholder": "Why? This is sent with the request.",
+    "commentRequired": "Enter a reason.",
+    "confirmBody": "Are you sure? The {{visit}} will move to “{{state}}”.",
+    "confirmBodyPlain": "Are you sure?",
+    "confirmAction": "Yes, {{action}}",
+    "commentOptional": "Reason (optional)",
+    "sheetClose": "Close"
   },
   "customers": {
     "title": "{{customers}}",
-    "searchPlaceholder": "Search by name, code or area",
+    "searchPlaceholder": "Search by name, code, area or phone",
     "empty": "No {{customers}} found.",
     "add": "Add {{customer}}",
     "newTitle": "New {{customer}}",
@@ -196,10 +224,88 @@
     "locationCaptured": "Location captured",
     "saved": "{{customer}} saved. It will sync automatically.",
     "noCategories": "Categories have not been downloaded to this phone yet. Sync now to get them.",
-    "locationFailed": "Could not get your location. Check that location is on and try again, or save without it.",
+    "locationFailed": "Could not get your location. Check that location is on and tap \"Capture again\", or save without it.",
     "filter": "Filter by category",
     "filterAll": "All",
-    "count": "{{count}} on this phone"
+    "count": "{{count}} on this phone",
+    "editTitle": "Edit {{customer}}",
+    "detailTitle": "{{customer}} details",
+    "notOnPhone": "This {{customer}} is not on this phone. Sync and try again.",
+    "email": "E-mail",
+    "taxId": "{{tax_id}}",
+    "type": "Type",
+    "class": "Class",
+    "priority": "Priority",
+    "frequency": "{{visit}} frequency",
+    "everyDays": "How many days between {{visits}}?",
+    "everyNDays": "Every {{count}} days",
+    "city": "City",
+    "pincode": "{{pin_code}}",
+    "territory": "{{territory}}",
+    "location": "Location",
+    "noLocation": "Location not captured",
+    "locationHelp": "Stand at the shop and capture its location. GPS works without internet.",
+    "locating": "Getting location…",
+    "recapture": "Capture again",
+    "locationOffline": "You are offline. Location still works; the {{customer}} is saved on this phone and sent later.",
+    "accuracy": "Accuracy ±{{meters}} m",
+    "accuracyWeak": "The GPS signal is weak. Move to an open spot and capture again for a better location.",
+    "call": "Tap to call",
+    "primary": "Main contact",
+    "noContacts": "No contact person added.",
+    "onBeats": "On {{beat}}",
+    "upcoming": "Upcoming {{visits}}",
+    "recent": "Recent {{visits}}",
+    "noUpcoming": "No upcoming {{visits}} on this phone.",
+    "noRecent": "No earlier {{visits}} on this phone.",
+    "visitsOnPhone": "Only {{visits}} stored on this phone are shown.",
+    "inactive": "Inactive",
+    "filterVerification": "Verification",
+    "contactPrimary": "Main contact",
+    "contactN": "Contact {{n}}",
+    "contactRemove": "Remove contact",
+    "contactName": "Contact name",
+    "contactRole": "Role (e.g. owner)",
+    "contactAdd": "Add contact person",
+    "customOffline": "More fields are set by your organization. Connect once to download them; you can fill them in later.",
+    "section": {
+      "basic": "Basic details",
+      "classification": "Classification",
+      "address": "Address",
+      "location": "Location",
+      "contacts": "Contact persons",
+      "more": "More details"
+    },
+    "verification": {
+      "pending": "Pending verification",
+      "verified": "Verified",
+      "rejected": "Not approved",
+      "awaiting": "Waiting for the server to verify"
+    },
+    "dup": {
+      "title": "Possible duplicate",
+      "phone": "This may be the same {{customer}} as one already on this phone (matches: {{count}}). Use the existing one, or create a new one with a reason.",
+      "server": "The server found a possible match for this {{customer}} (matches: {{count}}). Your entry is kept until you choose.",
+      "useExisting": "Use this one",
+      "createAnyway": "Create a new one",
+      "createConfirm": "Create with this reason",
+      "reason": "Why is it a different {{customer}}?",
+      "reasonHelp": "Your manager can review this choice.",
+      "noReasons": "Reasons have not been downloaded yet. Sync now and try again.",
+      "away": "{{distance}} away",
+      "match": {
+        "phone": "Same phone",
+        "taxId": "Same {{tax_id}}",
+        "code": "Same code",
+        "name": "Similar name nearby"
+      },
+      "hidden": "A similar {{customer}} exists that you can't see — ask your manager, or create with a reason.",
+      "hiddenTitle": "Not visible to you",
+      "laterEditsWarning_one": "You made 1 later change to this {{customer}} on this phone. Using the existing one discards it — it will not be sent.",
+      "laterEditsWarning_other": "You made {{count}} later changes to this {{customer}} on this phone. Using the existing one discards them — they will not be sent.",
+      "useExistingDiscard": "Discard my changes and use it"
+    },
+    "contactMakePrimary": "Make main contact"
   },
   "sync": {
     "title": "Sync centre",
@@ -239,7 +345,9 @@
       "mark_missed": "Marked missed",
       "APPROVE": "Approve",
       "REJECT": "Reject",
-      "RETURN": "Return"
+      "RETURN": "Return",
+      "cancel": "Cancelled",
+      "request_reschedule": "Reschedule requested"
     },
     "tab": {
       "queue": "Queue",
@@ -263,7 +371,32 @@
     "forbiddenPermission": "Your role does not allow this any more, so the server did not save it. It is kept on this phone. Ask your administrator for access; it will be sent automatically once access is given.",
     "forbiddenDisclosure": "Waiting for your agreement to the use of your location. Review it to send this item.",
     "waitingEarlier": "Waiting for an earlier change to this record. It is sent automatically once that one is resolved.",
-    "askAdmin": "Some items are not allowed for your role any more. They stay safely on this phone. Ask your administrator to give the access back; the items are then sent automatically."
+    "askAdmin": "Some items are not allowed for your role any more. They stay safely on this phone. Ask your administrator to give the access back; the items are then sent automatically.",
+    "duplicateHelp": "The server thinks this may already exist (matches: {{count}}). Choose what to do — nothing is lost.",
+    "resolveDuplicate": "Review and choose",
+    "evidence": {
+      "help": "This change needs more details before it can be saved:",
+      "kind": {
+        "gps": "GPS location needed",
+        "comment": "Comment needed",
+        "photo": "Photo needed",
+        "signature": "Signature needed",
+        "form": "Form needed",
+        "other": "More details needed ({{code}})"
+      },
+      "commentLabel": "Comment",
+      "commentRequired": "Enter a comment.",
+      "gpsFailed": "Could not get your location. Turn on location and try again.",
+      "send": "Add and send again",
+      "sendWithLocation": "Add my location and send again"
+    },
+    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed.",
+    "customerBackInScope": "This {{customer}} is back in your list. You can send this change again.",
+    "discard": "Remove from phone",
+    "discardConfirmTitle": "Remove this change?",
+    "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardConfirm": "Remove",
+    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -327,7 +460,9 @@
     "devResetDisclosure": "Ask for location agreement again",
     "approvalElsewhere": "Another approver decides a request",
     "approvalsReset": "Reset demo approvals",
-    "publishConfig": "Publish a form / master change"
+    "publishConfig": "Publish a form / master change",
+    "devCustomerInScope": "Customer {{id}} in my scope",
+    "devCustomerActive": "Customer {{id}} active"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -370,7 +505,7 @@
     "HIERARCHY_LIMIT_EXCEEDED": "Your organization has reached its hierarchy level limit.",
     "QUOTA_EXCEEDED": "A limit of your organization's plan has been reached.",
     "STORAGE_LIMIT_EXCEEDED": "Your organization has used all of its storage.",
-    "EVIDENCE_REQUIRED": "Please add the required proof (photo or document) and try again.",
+    "EVIDENCE_REQUIRED": "Add the required details and try again.",
     "FORBIDDEN_LOCATION_DISCLOSURE": "Please agree to the use of your location first.",
     "FORBIDDEN_permission": "Your role does not allow this. Ask your administrator for access.",
     "UNSUPPORTED_OPERATOR": "This form has a rule the app cannot use. Ask your administrator.",
@@ -383,7 +518,13 @@
       "NOT_APPROVER_OUT_OF_SCOPE": "This record is no longer in the area you look after, so you cannot decide it.",
       "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request.",
       "NOT_REQUESTER": "Only the person who raised this request can do that."
-    }
+    },
+    "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
+    "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web.",
+    "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
+    "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again.",
+    "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
+    "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator."
   },
   "validation": {
     "required": "This field is required.",
@@ -398,7 +539,12 @@
     "passwordRequired": "Enter your password.",
     "passwordPolicy": "The password does not meet all the rules below.",
     "passwordMismatch": "The passwords do not match.",
-    "email": "Enter a valid e-mail address."
+    "email": "Enter a valid e-mail address.",
+    "taxId": "Enter a valid tax ID (5–20 letters or digits).",
+    "pincode": "Enter a valid {{pin_code}}.",
+    "everyDays": "Enter a number of days from 1 to 365.",
+    "correctionPickField": "Choose at least one item that is wrong.",
+    "correctionNoteShort": "Please write the correct details."
   },
   "term": {
     "customer": "Customer",
@@ -407,7 +553,9 @@
     "visit": "Visit",
     "visits": "Visits",
     "position": "Position",
-    "territory": "Territory"
+    "territory": "Territory",
+    "tax_id": "Tax ID",
+    "pin_code": "Postal code"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -475,7 +623,7 @@
   },
   "profileConfirm": {
     "title": "Confirm your details",
-    "subtitle": "Please check that your name and e-mail are correct. You only need to do this once.",
+    "subtitle": "Please check the details your organization has for you. You only need to do this once.",
     "name": "Full name",
     "email": "E-mail",
     "mobile": "Mobile number",
@@ -483,7 +631,24 @@
     "offlineNote": "You are offline. Your confirmation will be saved on this phone and sent automatically when you are online.",
     "queued": "Profile confirmation saved on this phone. It will be sent when you are online.",
     "emailTaken": "This e-mail is already used by another person. Enter a different e-mail.",
-    "emailLocked": "Your profile is already confirmed, so the e-mail cannot be changed here. Ask your administrator to change it."
+    "emailLocked": "Your profile is already confirmed, so the e-mail cannot be changed here. Ask your administrator to change it.",
+    "confirmWithCorrection": "Confirm and send correction",
+    "basicOnly": "Other details (department, team …) will appear here once your organization adds them.",
+    "somethingWrong": "Something here is wrong",
+    "correctionHelp": "Choose what is wrong and tell your administrator the correct details. You can keep working meanwhile.",
+    "correctionNote": "What should it be?",
+    "field": {
+      "mobile": "Mobile number",
+      "employeeCode": "Employee code",
+      "departmentCode": "Department",
+      "designationCode": "Designation",
+      "gradeCode": "Grade",
+      "employmentTypeCode": "Employment type",
+      "joiningDate": "Joining date",
+      "team": "Team",
+      "territory": "Main {{territory}}",
+      "manager": "Manager"
+    }
   },
   "biometric": {
     "offerTitle": "Unlock faster with {{method}}",
@@ -785,6 +950,27 @@
     "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
     "recordHidden": "You can follow this request, but the record details are not shown to you.",
     "pendingLocked": "Your earlier decision got no answer yet. Send it again — the decision and reason cannot be changed until the server answers.",
-    "retrySame": "Send again"
+    "retrySame": "Send again",
+    "what": "{{entity}} · {{action}} ({{from}} → {{to}})",
+    "whatShort": "{{entity}} · {{action}}",
+    "rule": "Rule: {{rule}}"
+  },
+  "calendar": {
+    "title": "Work calendar",
+    "weekStarts": "Week starts on {{day}}",
+    "grace": "Grace {{count}} min",
+    "break": "Break {{count}} min",
+    "weeklyOffs": "Weekly off",
+    "offSomeWeeks": "{{day}} (weeks {{weeks}} of the month)",
+    "halfDay": "{{day}} (half day)",
+    "nextHolidays": "Next holidays",
+    "noHolidays": "No holidays coming up.",
+    "optional": "optional"
+  },
+  "units": {
+    "m": "{{value}} m",
+    "km": "{{value}} km",
+    "ft": "{{value}} ft",
+    "mi": "{{value}} mi"
   }
 }

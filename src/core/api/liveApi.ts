@@ -47,6 +47,7 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const next = res.pagination?.hasMore === false ? null : (res.pagination?.nextCursor ?? null);
       return { items: page.items, nextCursor: next };
     },
+    customFields: (target) => http.request(`/custom-fields/${encodeURIComponent(target)}`),
     approvalRequest: async (id) => parseApprovalDetail(await http.request(`/approvals/requests/${encodeURIComponent(id)}`)),
     async approvalAction(id, body) {
       const res = await http.request<unknown>(`/approvals/requests/${encodeURIComponent(id)}/actions`, {

@@ -4,6 +4,7 @@ import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
 import hi from './locales/hi.json';
 import mr from './locales/mr.json';
+import * as fmt from '../core/orgFormat';
 
 export const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
@@ -26,7 +27,8 @@ export function pickInitialLanguage(stored: string | null, deviceLanguageCodes: 
 /** Tenant terminology overrides: { customer: { en: 'Outlet', hi: 'आउटलेट' } }. */
 type TermMap = Record<string, Partial<Record<Language, string>>>;
 let tenantTerms: TermMap = {};
-const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory'] as const;
+/** `tax_id` (review L12): the tax-ID label is terminology, neutral "Tax ID" unless the organization renames it (e.g. GSTIN). `pin_code` (P7 review L3): the postal-code label, neutral "Postal code" in English. */
+const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code'] as const;
 
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};
@@ -63,28 +65,60 @@ export function initI18n(lang: Language) {
   return i18n;
 }
 
-export function formatTime(iso: string | null | undefined, lang: string): string {
-  if (!iso) return '';
-  return new Date(iso).toLocaleTimeString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], { hour: '2-digit', minute: '2-digit' });
-}
-
-export function formatDateTime(iso: string | number | null | undefined, lang: string): string {
-  if (iso === null || iso === undefined || iso === '') return '';
-  return new Date(iso).toLocaleString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export default i18n;
 
 // Initialise synchronously at import so no component ever renders before translations exist.
 initI18n('en');
 
-/** "Mon, 14 Dec" in the user's language (hero cards). */
+// ── One formatter for dates, times and distances (PHASE7 UI review M12 / L12): the organization's date format,
+// 12 / 24-hour clock and km / mi from bootstrap.orgSettings (core/app.ts calls setOrgFormat when it changes).
+let orgFormat: fmt.OrgFormat = fmt.DEFAULT_ORG_FORMAT;
+const tagOf = (lang: string) => LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language];
+
+/** Set from `bootstrap.orgSettings` (null / missing → defaults); re-renders every useTranslation() subscriber. */
+export function setOrgFormat(settings: Parameters<typeof fmt.orgFormatOf>[0]) {
+  const next = fmt.orgFormatOf(settings);
+  if (next.dateFormat === orgFormat.dateFormat && next.hour12 === orgFormat.hour12 && next.distanceUnit === orgFormat.distanceUnit) return;
+  orgFormat = next;
+  if (i18n.isInitialized) i18n.emit('languageChanged', i18n.language);
+}
+export function getOrgFormat(): fmt.OrgFormat {
+  return orgFormat;
+}
+
+/** The organization's date pattern: "16/12/2026". */
+export function formatDate(date: Date | string | number | null | undefined, lang: string): string {
+  return fmt.formatDate(date, tagOf(lang), orgFormat);
+}
+/** "Mon, 14 Dec" (order from the organization's date format) in the user's language (hero cards, list days). */
 export function formatDay(date: Date | string | number, lang: string): string {
-  return new Date(date).toLocaleDateString(LOCALE_TAG[(isSupported(lang) ? lang : 'en') as Language], { weekday: 'short', day: 'numeric', month: 'short' });
+  return fmt.formatDay(date, tagOf(lang), orgFormat);
+}
+/** "Mon, 14 Dec 2026" (form date fields). */
+export function formatDayWithYear(date: Date | string | number, lang: string): string {
+  return fmt.formatDay(date, tagOf(lang), orgFormat, true);
+}
+/** Clock time of an instant, 12 / 24 h per the organization. */
+export function formatTime(iso: string | number | Date | null | undefined, lang: string): string {
+  return fmt.formatTime(iso, tagOf(lang), orgFormat);
+}
+/** Date + time of an instant. */
+export function formatDateTime(iso: string | number | null | undefined, lang: string): string {
+  return fmt.formatDateTime(iso, tagOf(lang), orgFormat);
+}
+/** Wall-clock 'HH:MM' (shift times, form time values), 12 / 24 h per the organization. */
+export function formatClock(hhmm: string | null | undefined, lang: string): string {
+  return fmt.formatClock(hhmm, tagOf(lang), orgFormat);
+}
+/** "120 m" / "1.2 km" or "300 ft" / "1.4 mi" (organization unit unless given), unit words translated (units.*). */
+export function formatDistance(m: number | null | undefined, lang: string, unit?: 'KM' | 'MI'): string {
+  if (m === null || m === undefined || !Number.isFinite(m)) return '';
+  const d = fmt.distanceParts(m, { distanceUnit: unit ?? orgFormat.distanceUnit });
+  let value: string;
+  try {
+    value = d.value.toLocaleString(tagOf(lang), { minimumFractionDigits: d.decimals, maximumFractionDigits: d.decimals });
+  } catch {
+    value = d.value.toFixed(d.decimals);
+  }
+  return i18n.t(`units.${d.unit}`, { lng: lang, value });
 }

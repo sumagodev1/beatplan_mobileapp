@@ -6,34 +6,35 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
 import { env } from '../config/env';
 import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
 import {
   MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
-  MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
-  mockAuthzVersion, mockDisabledModules, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
+  MOCK_DEACTIVATED_CUSTOMERS_KEY, MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
+  mockAuthzVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
-  releasableForbiddenOps, SYNC_PULL_PERMISSIONS, type Capability,
+  releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
-import { heartbeatDue, processHeartbeat } from './device/heartbeat';
+import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { locationPermission } from './location';
+import { locationPermission, type Coords } from './location';
+import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
@@ -43,7 +44,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { nextStateFor } from './workflow/workflow';
+import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
@@ -52,6 +53,11 @@ import {
   type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
+import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
+import { orgDayOf, orgTimeZone } from './orgTime';
+import { CUSTOMER_LEFT_SCOPE } from './sync/types';
+import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
+import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 
 export const uuid = () => Crypto.randomUUID();
@@ -158,8 +164,24 @@ export const useApp = create<AppStore>(() => ({
   disclosureQueued: false,
   disclosureTextUpdated: false,
 }));
+
+// PHASE7 UI review M12 / L12: every date, time and distance on the phone follows the organization's localisation
+// (bootstrap.orgSettings: date format, 12 / 24 h, km / mi). Signed out / older bootstrap → defaults.
+useApp.subscribe((s, prev) => {
+  if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings) setOrgFormat(s.bootstrap?.orgSettings ?? null);
+});
 const set = useApp.setState;
 const get = useApp.getState;
+
+/**
+ * Phase 7 review H3: "today" of every Phase 7 rule (beat windows, holidays / weekly offs, an unplanned visit's planned
+ * date, upcoming / recent visits) is the ORGANIZATION's day (§11.8.6, tenant time zone), never the device date.
+ */
+export const orgToday = (now: Date = new Date()) => orgDayOf(orgTimeZone(get().bootstrap, get().me), now);
+/** The organization's day for screens (re-renders when the bootstrap / profile time zone changes). */
+export function useOrgToday(): string {
+  return useApp((s) => orgDayOf(orgTimeZone(s.bootstrap, s.me)));
+}
 
 let accessToken: string | null = null;
 let deviceId: string | null = null;
@@ -339,6 +361,15 @@ export const engine = new SyncEngine({
   // PHASE5: scope_version changed (position moved in the tree, role/scope changed): fetch the new bootstrap
   // (hierarchy summary, scopes) once per change; offline / errors keep the stored copy.
   onResetRequired: () => void refreshBootstrapOnce(),
+  // Review M2: duplicate resolution / re-keys run as one SQLite transaction (under the engine's sync lock).
+  transaction: async <T>(fn: () => Promise<T>): Promise<T> => {
+    const db = await syncDb();
+    let out: T | undefined;
+    await db.withTransactionAsync(async () => {
+      out = await fn();
+    });
+    return out as T;
+  },
 });
 
 /** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */
@@ -415,6 +446,25 @@ async function refreshCounts() {
   } catch {
     // keep the previous counts; the next local write or sync refreshes them
   }
+}
+
+/** Forms-table key of the customer custom-field schema (stored with the published forms, refreshed with them). */
+export const CUSTOMER_FIELDS_FORM_KEY = 'custom-fields:customer';
+
+/** Published form by key, or a custom-field schema (`custom-fields:<target>`) in the same stored shape. */
+async function fetchFormOrCustomFields(key: string): Promise<PublishedForm> {
+  if (key.startsWith('custom-fields:')) {
+    const target = key.slice('custom-fields:'.length) as 'customer' | 'user';
+    const v = await api.customFields(target);
+    return { key, version: v.version, schema: v.schema, purpose: 'custom_fields' };
+  }
+  return api.publishedForm(key);
+}
+
+/** Effective policy (PHASE4 §6) `customer` section: does a new customer wait for a manager's verification? */
+export function customerVerificationRequired(boot: Pick<Bootstrap, 'policy'> | null | undefined = get().bootstrap): boolean {
+  const c = boot?.policy?.customer as Record<string, unknown> | undefined;
+  return c?.verificationRequired === true || c?.onboardingNeedsVerification === true;
 }
 
 async function afterLocalWrite() {
@@ -698,6 +748,7 @@ export const actions = {
         kv.setItem(KEYS.lastUserId, me.user.id),
         sessionVault.setJSON(KEYS.me, me),
         sessionVault.setJSON(KEYS.bootstrap, boot),
+        kv.setItem(KEYS.bootstrapFetchedAt, String(Date.now())),
         typeof boot.tenant.configVersion === 'number' ? kv.setItem(KEYS.tenantConfigVersion, String(boot.tenant.configVersion)) : Promise.resolve(),
         typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
@@ -821,14 +872,14 @@ export const actions = {
    * MB-05. Online → PATCH now. Offline → saved on the phone and sent automatically on reconnect /
    * resume (idempotent PATCH), so a field user is never blocked from working. See DECISIONS_LOG.
    */
-  async confirmProfile(input: { name?: string; email?: string }): Promise<'CONFIRMED' | 'QUEUED'> {
-    const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
+  async confirmProfile(input: ProfileConfirmInput): Promise<'CONFIRMED' | 'QUEUED'> {
+    const body: ProfileConfirmInput = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), ...(input.correction ? { correction: input.correction } : {}) };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
     const idempotencyKey = uuid();
     if (get().online) {
       try {
-        await api.confirmProfile(body, idempotencyKey);
-        await applyProfileConfirmed(body);
+        const result = await api.confirmProfile(body, idempotencyKey);
+        await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
         if (!(e instanceof ApiError) || !e.retryable) throw e;
@@ -850,9 +901,9 @@ export const actions = {
       return actions.flushProfileConfirm();
     }
     try {
-      await api.confirmProfile(body, idempotencyKey);
+      const result = await api.confirmProfile(body, idempotencyKey);
       await kv.removeItem(KEYS.pendingProfileConfirm);
-      await applyProfileConfirmed(body);
+      await applyProfileConfirmed(body, result);
     } catch (e) {
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
@@ -892,10 +943,14 @@ export const actions = {
     }
     // Tenant settings (branding, policies, …) or authorization (roles, permissions, PHASE4 authzVersion) changed on the
     // server: reload bootstrap without a new sign-in.
-    const [knownTenant, knownAuthz] = await Promise.all([kv.getItem(KEYS.tenantConfigVersion), kv.getItem(KEYS.authzVersion)]);
+    const [knownTenant, knownAuthz, fetchedAt] = await Promise.all([kv.getItem(KEYS.tenantConfigVersion), kv.getItem(KEYS.authzVersion), kv.getItem(KEYS.bootstrapFetchedAt)]);
     const tenantChanged = typeof res.tenantConfigVersion === 'number' && knownTenant !== String(res.tenantConfigVersion);
     const authzChanged = typeof res.authzVersion === 'number' && knownAuthz !== String(res.authzVersion);
-    if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
+    // PHASE7 §11.7.8: the holiday window (today ± 1 year) does not move by itself → also refresh at least daily.
+    const stale = bootstrapStale(fetchedAt === null ? null : Number(fetchedAt), now);
+    if (stale && !tenantChanged && !authzChanged) {
+      await refreshBootstrap();
+    } else if ((tenantChanged || authzChanged) && (await refreshBootstrap())) {
       if (typeof res.tenantConfigVersion === 'number') await kv.setItem(KEYS.tenantConfigVersion, String(res.tenantConfigVersion));
       // PHASE6: a published form / master / terminology change bumps config_version → refetch them.
       // (Not on the first heartbeat after sign-in: the first sync pulls everything anyway.)
@@ -1001,33 +1056,202 @@ export const actions = {
   },
 
   // ---------- field actions (offline-first: local write + outbox in ONE transaction) ----------
-  async checkInVisit(visitId: string, loc: { lat: number; lng: number } | null) {
+  async checkInVisit(visitId: string, loc: Coords | null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'check_in', {
-      checkInAt: new Date().toISOString(),
-      checkInLat: loc?.lat ?? null,
-      checkInLng: loc?.lng ?? null,
+    return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString() }, loc);
+  },
+  /** `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS. */
+  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null) {
+    assertFieldAction('visit.execute');
+    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
+  },
+  async markVisitMissed(visitId: string, reason: string, notes: string | null, loc: Coords | null = null) {
+    assertFieldAction('visit.execute');
+    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes }, loc);
+  },
+  /**
+   * PHASE7 §11.7.4: any other workflow action of a visit (seed v2: `cancel`, `request_reschedule`). A transition with
+   * `reasonRequired` / `evidence.comment` needs the comment (refused here with EVIDENCE_REQUIRED { missing: ['comment'] }
+   * before anything is queued); it is sent as `payload.comment` and becomes the visit notes on the server.
+   */
+  async runVisitAction(visitId: string, action: string, comment: string | null, loc: Coords | null = null) {
+    assertFieldAction('visit.execute');
+    const text = comment?.trim() || null;
+    return transitionVisit(visitId, action, text ? { comment: text } : {}, loc);
+  },
+  /**
+   * PHASE7 §11.7.4: a visit added on the spot (no plan): local row + CREATE op with `payload.status` = the workflow's
+   * unplanned entry state (seed UNPLANNED), in ONE transaction. Needs visit.unplanned.create. Returns the new visit id.
+   */
+  async createUnplannedVisit(customerId: string): Promise<string> {
+    assertFieldAction('visit.execute');
+    const boot = get().bootstrap;
+    if (!canCreateUnplannedVisit(boot)) throw new ApiError('FORBIDDEN', 'Your role does not allow unplanned visits', false, { permission: VISIT_UNPLANNED_PERMISSION });
+    const entry = boot ? unplannedEntryState(boot.workflows.visit) : null;
+    if (!entry) throw new ApiError('INVALID_TRANSITION', 'The visit workflow has no unplanned entry state', false);
+    const customer = await repos.customers.get(customerId);
+    if (!customer) throw new ApiError('NOT_FOUND', 'Customer not found', false);
+    // H3: planned for the organization's day, not the device date.
+    const visit = {
+      id: uuid(), customerId, plannedDate: orgToday(), sequence: null, status: entry.code, outcome: null, notes: null,
+      missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: null,
+    };
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await repos.visits.upsert(visit);
+      // H2: a customer created on this phone may not be on the server yet (queued, or refused as a duplicate): the
+      // visit waits for that CREATE (like updateCustomer); "use existing" repoints and re-keys it.
+      const ops = await engine.listOperations();
+      const customerCreate = ops.find((o) => o.entity === 'customer' && o.entityId === customerId && o.op === 'CREATE' && o.status !== 'SYNCED');
+      await engine.enqueue({
+        entity: 'visit', entityId: visit.id, op: 'CREATE', payload: { customerId, plannedDate: visit.plannedDate, status: entry.code }, baseVersion: null,
+        dependsOn: customerCreate?.operationId ?? null,
+      });
     });
+    await afterLocalWrite();
+    return visit.id;
   },
-  async completeVisit(visitId: string, outcome: string, notes: string | null) {
-    assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() });
+  /**
+   * PHASE7 §11.7.4: the server refused a visit action with EVIDENCE_REQUIRED (`details.missing`): the user adds what
+   * was missing (a comment, the GPS position) under Sync › Issues. The same op goes again with the evidence under a NEW
+   * operationId (the server remembers the refusal under the old one); the local visit shows it too.
+   */
+  async supplyVisitEvidence(operationId: string, evidence: { comment?: string | null; location?: { lat: number; lng: number } | null }) {
+    const patch: Record<string, unknown> = {};
+    const comment = evidence.comment?.trim();
+    if (comment) patch.comment = comment;
+    // §11.8.7: the position goes as `lat` / `lng` (the server reads `lat ?? checkInLat`).
+    if (evidence.location) Object.assign(patch, { lat: evidence.location.lat, lng: evidence.location.lng });
+    const op = await engine.resubmitWithPayload(operationId, patch);
+    if (op && op.entity === 'visit') {
+      const v = await repos.visits.get(op.entityId);
+      if (v) {
+        const target = typeof (op.payload as { status?: unknown }).status === 'string' ? String((op.payload as { status: string }).status) : v.status;
+        await repos.visits.upsert({
+          ...v,
+          ...(comment && !v.notes ? { notes: comment } : {}),
+          ...(evidence.location ? visitGpsPatch(target, evidence.location) : {}),
+        });
+      }
+    }
+    await afterLocalWrite();
+    return op;
   },
-  async markVisitMissed(visitId: string, reason: string, notes: string | null) {
-    assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes });
-  },
-  async createCustomer(input: { name: string; phone: string | null; category: string; address: string | null; lat: number | null; lng: number | null }) {
+  /**
+   * PHASE7 §4/§8: add a customer from the field — local row + CREATE op in ONE transaction (offline-first). The server
+   * may still answer DUPLICATE_SUSPECTED (it is the authority): the op then waits under Sync › Issues for the user.
+   * `duplicateOverride` = the user already chose "create with reason" on the phone's own pre-check.
+   */
+  async createCustomer(input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
     assertFieldAction('customers.create');
     const id = uuid();
-    const customer = { id, code: null, version: null, ...input };
+    const verificationRequired = customerVerificationRequired();
+    // M4: until the server answers, the published workflow's pending state as this phone has seen it (never a
+    // hard-coded code); none seen → "waiting for the server".
+    const verification = verificationRequired
+      ? initialVerificationState(await repos.customers.verificationStates().catch(() => []))
+      : { verificationStatus: null, verificationCategory: null, verificationLabels: null };
+    const customer = {
+      ...emptyCustomer(id),
+      ...input,
+      ...verification,
+      territoryNodeId: get().bootstrap?.hierarchy?.territory?.nodeId ?? null,
+      territoryName: get().bootstrap?.hierarchy?.territory?.nodeName ?? null,
+      assignedUserId: get().bootstrap?.user.id ?? null,
+    };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.customers.upsert(customer);
-      await engine.enqueue({ entity: 'customer', entityId: id, op: 'CREATE', payload: customer, baseVersion: null });
+      await engine.enqueue({ entity: 'customer', entityId: id, op: 'CREATE', payload: createPayload(input, opts.duplicateOverride), baseVersion: null });
     });
     await afterLocalWrite();
     return id;
+  },
+  /** PHASE7 §8: edit a customer (only changed fields are sent; waits for its own unsynced CREATE). */
+  async updateCustomer(id: string, input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
+    assertFieldAction('customers.edit');
+    const before = await repos.customers.get(id);
+    if (!before) throw new ApiError('NOT_FOUND', 'Customer not found', false);
+    const payload = updatePayload(before, input);
+    if (opts.duplicateOverride) payload.duplicateOverride = opts.duplicateOverride;
+    if (Object.keys(payload).length === 0) return false;
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await repos.customers.upsert({ ...before, ...input });
+      const ops = await engine.listOperations();
+      const createOp = ops.find((o) => o.entityId === id && o.op === 'CREATE' && o.status !== 'SYNCED');
+      await engine.enqueue({ entity: 'customer', entityId: id, op: 'UPDATE', payload, baseVersion: before.version, dependsOn: createOp?.operationId ?? null });
+    });
+    await afterLocalWrite();
+    return true;
+  },
+  /** PHASE7 §4: offline duplicate PRE-check on the customers stored on this phone (the server stays the authority). */
+  async findCustomerDuplicates(probe: DuplicateProbe): Promise<DuplicateCandidate[]> {
+    const policy = get().bootstrap?.policy?.customer as Record<string, unknown> | undefined;
+    const statuses = await repos.masters.list(CUSTOMER_STATUS_LIST, { includeInactive: true }).catch(() => []);
+    const rules = duplicateRules(policy);
+    // M8: SQL pre-filter (keys + radius bounding box); the matcher decides on that short list.
+    return findDuplicates(probe, await repos.customers.duplicateRows(probe, rules.radiusM), rules, statuses);
+  },
+  /**
+   * The user's answer to a server DUPLICATE_SUSPECTED in the Sync centre. USE_EXISTING drops the local copy (it never
+   * reached the server), closes its later edits (the sheet asked first, review M1) and repoints work that referenced it
+   * — outbox payloads AND local visits — re-keyed and re-queued (H2). CREATE_WITH_REASON re-sends it with the reason.
+   * One transaction under the sync lock (M2).
+   */
+  async resolveCustomerDuplicate(
+    operationId: string,
+    choice: { kind: 'CREATE_WITH_REASON'; reason: string; candidateIds?: string[] } | { kind: 'USE_EXISTING'; existingId: string },
+  ) {
+    const op = await engine.resolveDuplicate(operationId, choice, async (closed, existingId) => {
+      if (closed.entity !== 'customer') return;
+      await syncRepos.visits.repointCustomer(closed.entityId, existingId);
+      if (closed.op === 'CREATE') await syncRepos.customers.remove(closed.entityId);
+    });
+    await afterLocalWrite();
+    return op;
+  },
+  /**
+   * M3: an edit of a customer that left the user's scope can never be sent: the user removes it from the phone. It
+   * stops counting as unsynced work; the op (payload kept) and a local log entry record it. Only for that issue.
+   */
+  async discardLeftScopeOp(operationId: string) {
+    const op = await engine.discard(
+      operationId,
+      (o) => o.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && (o.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason === CUSTOMER_LEFT_SCOPE.reason,
+      (o) => syncRepos.opLog.add('DISCARDED_LEFT_SCOPE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null }),
+    );
+    await afterLocalWrite();
+    return op;
+  },
+  /**
+   * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
+   * operationId (the server may remember a refusal under the old one). Refused while the customer is still away.
+   */
+  async retryLeftScopeOp(operationId: string) {
+    const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    if (!op || !(await repos.customers.get(op.entityId))) return null;
+    const again = await engine.resubmitWithPayload(operationId, {});
+    await afterLocalWrite();
+    return again;
+  },
+  /**
+   * Published custom fields of customers (PHASE6 §11.3 GET /custom-fields/customer), stored offline with the tenant
+   * configuration version: refetched online when the version moved; offline → the stored copy (or none).
+   */
+  async customerCustomFields(): Promise<{ schema: unknown; version: number } | null> {
+    const key = CUSTOMER_FIELDS_FORM_KEY;
+    const cv = get().bootstrap?.tenant.configVersion ?? null;
+    const stored = await repos.forms.get(key).catch(() => null);
+    if (stored && (stored.configVersion === cv || !get().online)) return { schema: stored.schema, version: stored.version };
+    if (!get().online) return null;
+    try {
+      const form = await fetchFormOrCustomFields(key);
+      await repos.forms.put(form, cv);
+      return { schema: form.schema, version: form.version };
+    } catch {
+      return stored ? { schema: stored.schema, version: stored.version } : null;
+    }
   },
   async attendanceCheckIn(loc: { lat: number; lng: number } | null) {
     assertFieldAction('attendance.mark');
@@ -1080,7 +1304,7 @@ export const actions = {
           exclusive: (fn) => engine.exclusive(fn),
           cursors: new SqliteCursorStore(getDb),
           forms: repos.forms,
-          fetchForm: (key) => api.publishedForm(key),
+          fetchForm: fetchFormOrCustomFields,
           sync: () => (get().online ? actions.syncNow() : Promise.resolve(null)),
         },
         configVersion,
@@ -1261,6 +1485,28 @@ export const actions = {
     await kv.setItem(MOCK_AUTHZ_VERSION_KEY, String((await mockAuthzVersion(kv)) + 1));
     if (get().session === 'signedIn') await actions.heartbeat(true);
   },
+  /**
+   * Mock "manager" moves a customer out of / back into the user's scope (§11.8.7): the next delta pull tombstones it
+   * (or sends it again); queued edits on it become Sync issues.
+   */
+  async setMockCustomerOutOfScope(customerId: string, out: boolean) {
+    const list = new Set(await mockOutOfScopeCustomers(kv));
+    if (out) list.add(customerId);
+    else list.delete(customerId);
+    await kv.setItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, JSON.stringify([...list]));
+    if (get().session === 'signedIn' && get().online) await actions.syncNow(true);
+  },
+  /**
+   * Mock "Org Admin" deactivates / activates a customer (§11.9.5): the next sync drops it from the beats and brings its
+   * future planned visits back cancelled.
+   */
+  async setMockCustomerDeactivated(customerId: string, deactivated: boolean) {
+    const list = new Set(await mockDeactivatedCustomers(kv));
+    if (deactivated) list.add(customerId);
+    else list.delete(customerId);
+    await kv.setItem(MOCK_DEACTIVATED_CUSTOMERS_KEY, JSON.stringify([...list]));
+    if (get().session === 'signedIn' && get().online) await actions.syncNow(true);
+  },
   /** Mock "Org Admin" withdraws the location-disclosure acceptance (the next bootstrap asks again). */
   async resetMockLocationDisclosure() {
     await mockResetLocationDisclosures(kv);
@@ -1279,16 +1525,40 @@ export const actions = {
   },
 };
 
-async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>) {
+/**
+ * §11.8.7: where a transition's position is kept, like the server — check-in GPS when the target state's category is
+ * IN_PROGRESS, check-out GPS (with the time) for any other transition.
+ */
+function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
+  const wf = get().bootstrap?.workflows.visit;
+  const category = wf ? stateOf(wf, targetState)?.category : undefined;
+  return category === 'IN_PROGRESS'
+    ? { checkInLat: loc.lat, checkInLng: loc.lng }
+    : { checkOutAt: new Date().toISOString(), checkOutLat: loc.lat, checkOutLng: loc.lng };
+}
+
+async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null) {
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
-  const payload = { ...patch, status: to };
+  // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
+  const tr = transitionFor(boot.workflows.visit, v.status, action);
+  const missing: string[] = [];
+  if (needsGps(tr) && !loc) missing.push('gps');
+  if (needsComment(tr) && !(patch.comment ?? patch.notes)) missing.push('comment');
+  if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
+  // §11.8.7 VisitActionPayload: the device position at the transition is `lat` / `lng` (any transition).
+  const payload = { ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng } : {}) };
+  // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
+  const local = {
+    ...patch, status: to, ...(loc ? visitGpsPatch(to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
+  };
+  delete (local as Record<string, unknown>).comment;
   const db = await getDb();
   await db.withTransactionAsync(async () => {
-    await repos.visits.upsert({ ...v, ...(payload as object) } as typeof v);
+    await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
     await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
   });
   await afterLocalWrite();
@@ -1302,7 +1572,7 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -1340,7 +1610,7 @@ function resetSessionState(forgetOrg: boolean) {
   });
 }
 
-type QueuedProfileConfirm = { name?: string; email?: string; idempotencyKey?: string };
+type QueuedProfileConfirm = ProfileConfirmInput & { idempotencyKey?: string };
 
 async function ensureDeviceId(): Promise<string> {
   if (deviceId) return deviceId;
@@ -1435,6 +1705,7 @@ async function refreshBootstrapNow(): Promise<boolean> {
     }
     const before = prev?.modules;
     await sessionVault.setJSON(KEYS.bootstrap, boot);
+    await kv.setItem(KEYS.bootstrapFetchedAt, String(Date.now()));
     if (typeof boot.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(boot.authzVersion));
     const lost = lostModules(before, boot.modules);
     const gained = gainedModules(before, boot.modules);
@@ -1493,11 +1764,17 @@ async function markSubscriptionInactive(epoch: number) {
   await kv.removeItem(KEYS.tenantConfigVersion);
 }
 
-async function applyProfileConfirmed(body: { name?: string; email?: string }) {
+async function applyProfileConfirmed(input: ProfileConfirmInput, result: ProfileConfirmResult) {
+  // Name / e-mail change the stored profile; a correction request is for the admin (§11.2: the server answers with the
+  // OPEN request, kept on the cached /auth/me profile until the next /auth/me refresh).
+  const body = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}) };
   await kv.setItem(KEYS.needsProfileConfirm, '0');
   const me = get().me;
   const boot = get().bootstrap;
-  const nextMe = me ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString() } } : null;
+  const profile = me?.employeeProfile ? { ...me.employeeProfile, correctionRequest: result.correctionRequest ?? me.employeeProfile.correctionRequest } : me?.employeeProfile;
+  const nextMe = me
+    ? { ...me, user: { ...me.user, ...body, profileConfirmedAt: me.user.profileConfirmedAt ?? result.profileConfirmedAt }, ...(profile !== undefined ? { employeeProfile: profile } : {}) }
+    : null;
   const nextBoot = boot && body.name ? { ...boot, user: { ...boot.user, name: body.name } } : boot;
   if (nextMe) await sessionVault.setJSON(KEYS.me, nextMe);
   if (nextBoot) await sessionVault.setJSON(KEYS.bootstrap, nextBoot);

@@ -2,18 +2,26 @@ import { useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { formatDay } from '../../../i18n';
-import { Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
+import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate } from '../../../ui/permissionGate';
+import { isModuleEnabled } from '../../../core/modules';
+import { beatsForDay, beatsForWeek, type Beat as BeatRecord } from '../../../core/beats';
+import { dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../../../core/calendar';
+import { useMasters } from '../../../ui/customers';
+import type { Customer } from '../../../core/db/models';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 type Filter = 'all' | 'pending' | 'done';
+type View_ = 'visits' | 'beats';
+type Span = 'day' | 'week';
 
 /** Needs the `visits` module (PHASE3_CONTRACT §4). */
 export default function BeatRoute() {
@@ -32,10 +40,16 @@ function Beat() {
   const theme = useTheme();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const syncing = useApp((s) => s.syncing);
-  const { data, loading, error, reload } = useLocalQuery(() => repos.visits.listForDate(todayStr()));
+  // H3: the organization's day (tenant time zone), never the device date.
+  const today = useOrgToday();
+  const { data, loading, error, reload } = useLocalQuery(() => repos.visits.listForDate(today), [today]);
   const [q, setQ] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  // PHASE7 §5/§8: "My beats" (assigned beats with their customer sequence, read-only) beside the day's visits.
+  const beatsOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning'));
+  const [view, setView] = useState<View_>('visits');
+  const showBeats = beatsOn && view === 'beats';
 
   const all = useMemo(() => data ?? [], [data]);
   // "Done" = workflow states in the DONE/CANCELLED category (tenant workflow data, not hard-coded codes).
@@ -70,8 +84,35 @@ function Beat() {
     </ScreenHeader>
   );
 
+  const segment = beatsOn ? (
+    <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
+      <Choice
+        hideLabel
+        label={t('beat.view')}
+        testIDPrefix="beat-view"
+        value={view}
+        onChange={(v) => setView(v as View_)}
+        options={[
+          { value: 'visits', label: t('beat.viewVisits') },
+          { value: 'beats', label: t('beat.viewBeats') },
+        ]}
+      />
+    </View>
+  ) : null;
+
+  if (showBeats) {
+    return (
+      <Screen testID="beat-screen" header={<ScreenHeader menu title={t('beat.myBeats')} subtitle={formatDay(new Date(), i18n.language)} />} scroll={false} padded={false}>
+        {segment}
+        <MyBeats />
+      </Screen>
+    );
+  }
+
   return (
     <Screen testID="beat-screen" header={header} scroll={false} padded={false}>
+      {segment}
+      <DayBanner />
       {showFilter ? (
         <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
           <Choice
@@ -101,17 +142,18 @@ function Beat() {
           ListEmptyComponent={<Empty icon="route" message={all.length ? t('beat.noMatch') : t('beat.empty')} />}
           renderItem={({ item: { v: item, index } }) => {
             const st = wf ? stateOf(wf, item.status) : undefined;
-            const seqN = item.sequence ?? index + 1;
-            const seq = t('beat.sequence', { n: seqN });
+            // An unplanned visit has no stop (sequence null): no made-up number.
+            const seqN = item.sequence;
+            const seq = seqN !== null ? t('beat.sequence', { n: seqN }) : null;
             const status = label(st?.labels, i18n.language, item.status);
             // Screen readers hear the whole card at once: stop, customer, workflow status and sync state.
-            const a11y = [seq, item.customerName ?? '—', status, t(`status.${item.syncStatus}`)].join(', ');
+            const a11y = [seq, item.customerName ?? '—', status, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             const done = isDone(item.status);
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: done ? theme.successBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
-                    {done ? <Icon name="check" size={20} color={theme.success} /> : <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text>}
+                    {done ? <Icon name="check" size={20} color={theme.success} /> : seqN !== null ? <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text> : <Icon name="visit" size={20} color={theme.primaryText} />}
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text numberOfLines={2} style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{item.customerName ?? '—'}</Text>
@@ -125,7 +167,7 @@ function Beat() {
                   <Icon name="chevronRight" size={16} color={theme.textMuted} />
                 </Row>
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
-                  <Pill label={seq} />
+                  {seq ? <Pill label={seq} /> : null}
                   <Pill label={status} tone={st ? TONE[st.category] : 'neutral'} />
                   <SyncBadge status={item.syncStatus} />
                 </Row>
@@ -135,5 +177,169 @@ function Beat() {
         />
       )}
     </Screen>
+  );
+}
+
+/** Today is a holiday / weekly off of the employee's calendar (stored offline with the bootstrap, PHASE7 §1). */
+function DayBanner() {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
+  const rawCal = useApp((s) => s.bootstrap?.calendar);
+  const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
+  const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
+  const today = useOrgToday();
+  if (!settings && !cal) return null;
+  const info = dayInfo(today, settings, cal);
+  if (info.workingDay && !info.holiday && !info.weeklyOff) return null;
+  const text = info.holiday
+    ? t(info.holiday.optional ? 'beat.optionalHoliday' : 'beat.holiday', { name: localizedName(info.holiday, i18n.language) })
+    : t(info.weeklyOff === 'HALF' ? 'beat.halfDayOff' : 'beat.weeklyOff');
+  return (
+    <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md }}>
+      <Card testID="beat-day-banner">
+        <Row style={{ gap: spacing.sm }}>
+          <Icon name="calendar" size={18} color={theme.info} />
+          <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '600' }}>{text}</Text>
+        </Row>
+      </Card>
+    </View>
+  );
+}
+
+/** Assigned beats for today or this week, each with its customers in sequence (read-only, offline). */
+function MyBeats() {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const syncing = useApp((s) => s.syncing);
+  const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
+  const weekStart = useMemo(() => parseOrgSettings(rawSettings)?.weekStart ?? 'MON', [rawSettings]);
+  const [span, setSpan] = useState<Span>('day');
+  const masters = useMasters(BEAT_LISTS);
+  const { data, loading, error, reload } = useLocalQuery(async () => {
+    const beats = await repos.beats.list();
+    const ids = [...new Set(beats.flatMap((b) => b.customers.map((c) => c.customerId)))];
+    const customers = await repos.customers.byIds(ids);
+    return { beats, customers: new Map(customers.map((c) => [c.id, c])) };
+  });
+  const today = useOrgToday();
+  const week = useMemo(() => weekOf(today, weekStart), [today, weekStart]);
+  const rows: { beat: BeatRecord; days: string[] }[] = useMemo(() => {
+    const beats = data?.beats ?? [];
+    return span === 'day' ? beatsForDay(beats, today).map((b) => ({ beat: b, days: [today] })) : beatsForWeek(beats, week);
+  }, [data, span, today, week]);
+  const dayName = (d: string) => formatDay(d, i18n.language);
+  // UI review M18: each beat is a summary card; its stops are separate rows of the same FlatList (virtualized, so a
+  // 60-stop beat never becomes one tall card). Collapsed by default, except when there is a single beat.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => toggled[id] ?? rows.length === 1;
+  const items: BeatItem[] = useMemo(() => {
+    const out: BeatItem[] = [];
+    for (const r of rows) {
+      out.push({ kind: 'beat', key: `b:${r.beat.id}`, ...r });
+      if (toggled[r.beat.id] ?? rows.length === 1) {
+        for (const bc of r.beat.customers) out.push({ kind: 'stop', key: `s:${r.beat.id}:${bc.customerId}`, beatId: r.beat.id, n: bc.sequence, customerId: bc.customerId });
+      }
+    }
+    return out;
+  }, [rows, toggled]);
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md }}>
+        <Choice
+          label={t('beat.span')}
+          testIDPrefix="beat-span"
+          value={span}
+          onChange={(v) => setSpan(v as Span)}
+          options={[
+            { value: 'day', label: t('beat.spanToday') },
+            { value: 'week', label: t('beat.spanWeek') },
+          ]}
+        />
+      </View>
+      <DayBanner />
+      {loading ? (
+        <View style={{ padding: spacing.lg }}><Loading variant="list" /></View>
+      ) : error ? (
+        <ErrorView message={t('common.loadFailed')} onRetry={reload} />
+      ) : (
+        <FlatList
+          data={items}
+          keyExtractor={(r) => r.key}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+          initialNumToRender={12}
+          windowSize={7}
+          refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
+          ListEmptyComponent={<Empty icon="route" message={span === 'day' ? t('beat.noBeatsToday') : t('beat.noBeatsWeek')} />}
+          ListFooterComponent={rows.length ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center', marginTop: spacing.md }}>{t('beat.readOnly')}</Text> : undefined}
+          renderItem={({ item }) => {
+            if (item.kind === 'stop') {
+              return (
+                <View style={{ paddingLeft: spacing.lg }}>
+                  <BeatStop n={item.n} customer={data?.customers.get(item.customerId) ?? null} />
+                </View>
+              );
+            }
+            const { beat, days } = item;
+            const open = isOpen(beat.id);
+            return (
+              <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[localizedName(beat, i18n.language), t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
+                <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+                  <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="route" size={20} color={theme.primaryText} />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{localizedName(beat, i18n.language)}</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[beat.code, beat.territoryName, t('beat.customerCount', { count: beat.customers.length })].filter(Boolean).join(' · ')}</Text>
+                  </View>
+                </Row>
+                <Row style={{ flexWrap: 'wrap' }}>
+                  {span === 'week' ? days.map((d) => <Pill key={d} tone={d === today ? 'primary' : 'neutral'} label={dayName(d)} />) : null}
+                  {beat.frequency ? <Pill label={masters.labelOf(MASTER_LIST.visitFrequency, beat.frequency) ?? beat.frequency} /> : null}
+                  {beat.priority ? <Pill tone="warning" icon="flag" label={masters.labelOf(MASTER_LIST.priority, beat.priority) ?? beat.priority} /> : null}
+                </Row>
+                {beat.customers.length ? (
+                  <Button
+                    testID={`beat-toggle-${beat.id}`}
+                    variant="ghost"
+                    icon={open ? 'chevronUp' : 'chevronDown'}
+                    title={open ? t('beat.hideStops') : t('beat.showStops', { count: beat.customers.length })}
+                    onPress={() => setToggled((m) => ({ ...m, [beat.id]: !open }))}
+                  />
+                ) : null}
+              </Card>
+            );
+          }}
+        />
+      )}
+    </View>
+  );
+}
+const BEAT_LISTS = [MASTER_LIST.visitFrequency, MASTER_LIST.priority];
+type BeatItem =
+  | { kind: 'beat'; key: string; beat: BeatRecord; days: string[] }
+  | { kind: 'stop'; key: string; beatId: string; n: number; customerId: string };
+
+function BeatStop({ n, customer }: { n: number; customer: Customer | null }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const content = (
+    <Row style={{ gap: spacing.md }}>
+      <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.neutralBg, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: theme.text, fontWeight: '800', fontSize: font.sm }}>{n}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={2} style={{ color: customer ? theme.text : theme.textMuted, fontSize: font.md, fontWeight: '600' }}>{customer?.name ?? t('beat.customerNotOnPhone')}</Text>
+        {customer?.address ? <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: font.sm }}>{customer.address}</Text> : null}
+      </View>
+      {customer ? <Icon name="chevronRight" size={16} color={theme.textMuted} /> : null}
+    </Row>
+  );
+  if (!customer) return <View testID={`beat-stop-missing-${n}`} style={{ minHeight: 44, justifyContent: 'center' }}>{content}</View>;
+  return (
+    <Card testID={`beat-stop-${customer.id}`} onPress={() => router.push({ pathname: '/(app)/customer/[id]', params: { id: customer.id } })} accessibilityLabel={`${t('beat.sequence', { n })}, ${customer.name}`}>
+      {content}
+    </Card>
   );
 }

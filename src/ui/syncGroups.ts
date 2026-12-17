@@ -4,7 +4,7 @@
  * never an issue (red) and never in alert badges.
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
-import { isHeldOp, type OutboxOperation } from '../core/sync/types';
+import { CUSTOMER_LEFT_SCOPE, isHeldOp, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
@@ -39,12 +39,21 @@ export interface OpTitleDeps {
   entityLabel: string;
   date: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
+  /** Name of the record on the phone (customers), when the payload has none. */
+  recordName?: string | null;
 }
 
 /** Human title for an outbox item: a name, a workflow state, check-in/out with the day, never a raw id. */
-export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'payload'>, d: OpTitleDeps): string {
+export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'payload' | 'lastErrorDetails'>, d: OpTitleDeps): string {
   const p = (op.payload ?? {}) as Record<string, unknown>;
   if (p.name) return String(p.name);
+  // A customer edit sends only the changed fields: the name stored on the phone, or (customer gone from the phone,
+  // §11.8.7) the name kept with the issue.
+  if (op.entity === 'customer') {
+    const kept = op.lastErrorDetails?.name;
+    if (d.recordName) return d.recordName;
+    if (typeof kept === 'string' && kept) return kept;
+  }
   if (op.entity === 'attendance') {
     return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });
   }
@@ -83,9 +92,55 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   const info = forbiddenInfo(op);
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  // PHASE7 §11.7.4: a transition with several permissions names them all (any one of them is enough).
+  const keys = info.anyOf.length > 1 ? info.anyOf.join(' / ') : info.permission;
   return {
     key: info.permission ? 'sync.forbiddenPermission' : 'errors.FORBIDDEN',
-    code: info.permission ? `FORBIDDEN · ${info.permission}` : 'FORBIDDEN',
+    code: keys ? `FORBIDDEN · ${keys}` : 'FORBIDDEN',
     disclosure: false,
   };
+}
+
+/** PHASE7 §11.7.4: the server refused an op until evidence is added (`details.missing`: gps / comment / …). */
+export const EVIDENCE_REQUIRED = 'EVIDENCE_REQUIRED';
+/** Evidence kinds the phone can add from Sync › Issues (others — photo, signature, form — arrive in Phase 9). */
+export const RESOLVABLE_EVIDENCE: ReadonlySet<string> = new Set(['gps', 'comment']);
+
+/**
+ * What an op refused with EVIDENCE_REQUIRED lacks (`details.missing`, else `details.anyOf`), or null for any other op.
+ * An empty list = the server named nothing (the generic text applies).
+ */
+export function evidenceMissing(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): string[] | null {
+  if (op.status !== 'FAILED' || op.lastErrorCode !== EVIDENCE_REQUIRED) return null;
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const list = Array.isArray(d.missing) && d.missing.length ? d.missing : Array.isArray(d.anyOf) ? d.anyOf : [];
+  return [...new Set(list.filter((k): k is string => typeof k === 'string' && k.length > 0))];
+}
+
+/** The user can add everything that is missing on the phone (comment typed, GPS captured) and send again. */
+export function evidenceResolvable(missing: readonly string[] | null): boolean {
+  return !!missing && missing.length > 0 && missing.every((k) => RESOLVABLE_EVIDENCE.has(k));
+}
+
+/** §11.8.7: the op's customer left the user's list (the pull tombstoned it); the change was kept, not sent. */
+export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
+}
+
+/**
+ * What the Conflict Manager shows for each copy. A customer edit compares the fields the edit changed (its payload),
+ * never the customer's status code; visits keep notes / workflow state.
+ */
+export function conflictValue(
+  entity: string,
+  payload: Record<string, unknown>,
+  record: Record<string, unknown>,
+  statusLabel: (code: unknown) => string,
+): string {
+  if (entity === 'customer') {
+    const keys = Object.keys(payload).filter((k) => k !== 'duplicateOverride' && k !== 'version' && (payload[k] === null || typeof payload[k] !== 'object'));
+    if (keys.length) return keys.map((k) => (record[k] === null || record[k] === undefined || record[k] === '' ? '—' : String(record[k]))).join(' · ');
+  }
+  return record.notes ? String(record.notes) : statusLabel(record.status);
 }

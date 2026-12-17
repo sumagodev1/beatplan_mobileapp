@@ -207,7 +207,7 @@ describe('sync op refused with FORBIDDEN', () => {
     const op = await engine.enqueue({ entity: 'attendance', entityId: 'a1', op: 'CREATE', payload: {}, baseVersion: null });
     await engine.syncNow();
     const stored = (await store.get(op.operationId))!;
-    expect(forbiddenInfo(stored)).toEqual({ permission: null, reason: 'LOCATION_DISCLOSURE' });
+    expect(forbiddenInfo(stored)).toEqual({ permission: null, reason: 'LOCATION_DISCLOSURE', anyOf: [] });
     expect(forbiddenText(stored)).toMatchObject({ key: 'sync.forbiddenDisclosure', disclosure: true });
     expect(releasableForbiddenOps([stored], authz(FIELD, { mustAcceptLocationDisclosure: true }))).toHaveLength(0);
     expect(releasableForbiddenOps([stored], authz(FIELD, { mustAcceptLocationDisclosure: false }))).toHaveLength(1);

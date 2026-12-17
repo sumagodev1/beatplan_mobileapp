@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, engine, useApp } from '../../../core/app';
+import { actions, engine, repos, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
-import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
+import { ALERT_TABS, conflictValue, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
+import { getLocation } from '../../../core/location';
+import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
-import { MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
+import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
+import { candidatesFromDetails } from '../../../core/customers/duplicates';
+import { DuplicateSheet, type DuplicateChoice } from '../../../ui/customers';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -32,6 +36,12 @@ export default function SyncCentre() {
   const [tab, setTab] = useState<SyncTab>('queue');
   const { data, error: loadError, reload } = useLocalQuery(() => engine.listOperations());
   const ops = data ?? [];
+  // A customer edit carries only the changed fields: its card is titled with the name stored on the phone.
+  const customerIds = [...new Set(ops.filter((o) => o.entity === 'customer').map((o) => o.entityId))].sort().join('|');
+  const names = useLocalQuery(async () => {
+    const ids = customerIds ? customerIds.split('|') : [];
+    return new Map((await repos.customers.byIds(ids)).map((c) => [c.id, c.name] as const));
+  }, [customerIds]);
   const lists = groupOperations(ops);
   const shown = lists[tab];
   // Derived from the same list shown below so the summary and the list can never disagree.
@@ -106,13 +116,35 @@ export default function SyncCentre() {
       ) : null}
       {data !== null && shown.length === 0 ? <Empty icon={tab === 'failed' || tab === 'hold' ? 'info' : 'check'} message={t(EMPTY_KEY[tab])} /> : null}
       {shown.map((op) => (
-        <OpCard key={op.operationId} op={op} waiting={waitsForEarlierChange(op, ops)} errorText={(c) => errorText(new ApiError(toErrorCode(c), '', false))} />
+        <OpCard
+          key={op.operationId}
+          op={op}
+          recordName={names.data?.get(op.entityId) ?? null}
+          waiting={waitsForEarlierChange(op, ops)}
+          laterEdits={laterEditsOf(op, ops)}
+          errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
+        />
       ))}
     </Screen>
   );
 }
 
-function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: boolean; errorText: (code: string) => string }) {
+/** Review M1: unsent later changes of the same local record (discarded if the user picks "use existing"). */
+function laterEditsOf(op: OutboxOperation, ops: readonly OutboxOperation[]): number {
+  if (op.lastErrorCode !== DUPLICATE_SUSPECTED) return 0;
+  return ops.filter((o) => o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED').length;
+}
+
+/** What a left-scope change carried, for the "remove from phone" confirmation (field: value, short). */
+function payloadSummary(payload: Record<string, unknown>): string {
+  return Object.entries(payload)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .slice(0, 8)
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v).slice(0, 60) : String(v).slice(0, 60)}`)
+    .join('\n');
+}
+
+function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -127,6 +159,30 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
   const stillOff = held && (!subscriptionActive || !isModuleEnabled(modules, moduleKey));
   // PHASE4: refused for authorization — readable reason, the permission / reason for support, stays under Issues.
   const forbidden = forbiddenText(op);
+  // PHASE7 §4: the server suspects a duplicate customer — the user decides (use existing / create with a reason).
+  const duplicate = op.status === 'FAILED' && op.lastErrorCode === DUPLICATE_SUSPECTED;
+  const candidates = duplicate ? candidatesFromDetails(op.lastErrorDetails) : [];
+  const [dupOpen, setDupOpen] = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
+  const chooseDuplicate = async (choice: DuplicateChoice) => {
+    setDupOpen(false);
+    setDupBusy(true);
+    try {
+      await actions.resolveCustomerDuplicate(op.operationId, choice);
+    } finally {
+      setDupBusy(false);
+    }
+  };
+  // M3: the customer left the user's scope — Retry only once it is back on the phone; otherwise remove it (confirmed).
+  const leftScope = op.status === 'FAILED' && customerLeftScope(op);
+  const customerBack = leftScope && recordName !== null;
+  const confirmDiscard = () =>
+    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardConfirmBody')}\n\n${payloadSummary(op.payload)}`, [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
+    ]);
+  // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
+  const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
@@ -144,13 +200,14 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
   };
   const opLabel = op.action ? actionLabel(op.action) : t(`sync.op.${op.op}`);
   const title = opTitle(op, {
+    recordName,
     statusLabel,
     opLabel,
     entityLabel: t(`sync.entity.${op.entity}`),
     date: formatDay(new Date(op.createdAt), i18n.language),
     t: (k, o) => t(k, o),
   });
-  const valueOf = (r: Record<string, unknown>) => (r.notes ? String(r.notes) : statusLabel(r.status));
+  const valueOf = (r: Record<string, unknown>) => conflictValue(op.entity, p, r, statusLabel);
   // KEEP_SERVER throws my change away: never on a single tap.
   const confirmKeepServer = () =>
     Alert.alert(t('sync.keepServerConfirmTitle'), t('sync.keepServerConfirmBody'), [
@@ -173,6 +230,37 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
+      ) : duplicate ? (
+        <>
+          <Body testID="op-duplicate">{t('sync.duplicateHelp', { count: candidates.length })}</Body>
+          {candidates.filter((c) => !c.outOfScope).slice(0, 3).map((c) => (
+            <Body key={c.id} muted>{`• ${c.name || c.code || t('common.notAvailable')}${c.code && c.name ? ` (${c.code})` : ''}`}</Body>
+          ))}
+          {candidates.some((c) => c.outOfScope) ? <Body testID="op-duplicate-hidden" muted>{`• ${t('customers.dup.hidden')}`}</Body> : null}
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DUPLICATE_SUSPECTED })}</Body>
+          <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
+          <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" laterEdits={laterEdits} onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
+        </>
+      ) : missing ? (
+        <EvidenceFix op={op} missing={missing} />
+      ) : customerLeftScope(op) ? (
+        <>
+          <Body testID="op-customer-left-scope">{t(customerBack ? 'sync.customerBackInScope' : 'sync.customerLeftScope')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+          {leftScope ? (
+            <Row>
+              {customerBack ? (
+                <Button testID="retry-left-scope" title={t('common.retry')} variant="secondary" style={{ flex: 1 }} onPress={() => void actions.retryLeftScopeOp(op.operationId)} />
+              ) : null}
+              <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" style={{ flex: 1 }} onPress={confirmDiscard} />
+            </Row>
+          ) : null}
+        </>
+      ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_MISSING ? (
+        <>
+          <Body testID="op-dependency-missing">{t('sync.dependencyMissing')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DEPENDENCY_MISSING })}</Body>
+        </>
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
           <Body testID="op-forbidden">{t(forbidden.key)}</Body>
@@ -183,13 +271,13 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         </>
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
         <>
-          <Body muted>{errorText(op.lastErrorCode)}</Body>
+          <Body muted>{errorText(op.lastErrorCode, op.lastErrorDetails)}</Body>
           {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
             <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           ) : null}
         </>
       ) : null}
-      {op.status === 'FAILED' || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !leftScope && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (
@@ -204,6 +292,61 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         </>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * PHASE7 §11.7.4 — an op refused with EVIDENCE_REQUIRED: what is missing in words ("GPS location needed", "Comment
+ * needed"), and the means to add it here (type the comment, capture the position); it is then sent again.
+ */
+function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }) {
+  const { t } = useTranslation();
+  const fieldAction = useFieldAction();
+  const errorText = useErrorText();
+  const [comment, setComment] = useState('');
+  const [commentErr, setCommentErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const needsComment = missing.includes('comment');
+  const needsGps = missing.includes('gps');
+  const resolvable = evidenceResolvable(missing);
+  const send = async () => {
+    if (needsComment && !comment.trim()) return setCommentErr(t('sync.evidence.commentRequired'));
+    setCommentErr(null);
+    setErr(null);
+    setBusy(true);
+    try {
+      const location = needsGps ? await getLocation(true) : null;
+      if (needsGps && !location) return setErr(t('sync.evidence.gpsFailed'));
+      await actions.supplyVisitEvidence(op.operationId, { comment: needsComment ? comment : null, location });
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Body testID="op-evidence">{t('sync.evidence.help')}</Body>
+      {missing.map((k) => (
+        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
+      ))}
+      {missing.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
+      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: missing.length ? `${EVIDENCE_REQUIRED} · ${missing.join(', ')}` : EVIDENCE_REQUIRED })}</Body>
+      {resolvable && needsComment ? (
+        <TextField testID="op-evidence-comment" label={t('sync.evidence.commentLabel')} value={comment} onChangeText={setComment} multiline maxLength={2000} error={commentErr} />
+      ) : null}
+      {err ? <Body testID="op-evidence-error" muted>{err}</Body> : null}
+      {resolvable ? (
+        <Button
+          testID="op-evidence-send"
+          icon={needsGps ? 'location' : 'sync'}
+          title={needsGps ? t('sync.evidence.sendWithLocation') : t('sync.evidence.send')}
+          loading={busy}
+          onPress={() => (needsGps ? fieldAction(() => void send()) : void send())}
+        />
+      ) : null}
+    </>
   );
 }
 

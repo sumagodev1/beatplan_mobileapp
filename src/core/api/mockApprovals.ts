@@ -53,6 +53,15 @@ type State = {
 const NAMES: Record<string, string> = { 'u-1': 'Rahul Patil', 'u-2': 'Sneha Kulkarni', 'u-3': 'Org Admin', 'u-4': 'Amit Deshmukh' };
 const person = (id: string | null | undefined) => (id ? { id, name: NAMES[id] ?? id } : null);
 const ASSET = { en: 'Asset', hi: 'संपत्ति', mr: 'मालमत्ता' };
+/** Labels of the demo asset workflow / rule (what the server resolves into the inbox item, PHASE7 §11.7.3). */
+const MOCK_LABELS: { actions: Record<string, Record<string, string>>; states: Record<string, Record<string, string>>; rules: Record<string, Record<string, string>> } = {
+  actions: { submit: { en: 'Submit for approval', hi: 'मंज़ूरी के लिए भेजें', mr: 'मंजुरीसाठी पाठवा' } },
+  states: {
+    DRAFT: { en: 'Draft', hi: 'मसौदा', mr: 'मसुदा' },
+    APPROVED: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' },
+  },
+  rules: { asset_purchase: { en: 'Asset purchase', hi: 'संपत्ति ख़रीद', mr: 'मालमत्ता खरेदी' } },
+};
 
 /** Published "asset" form (exit criterion entity): the approval detail sends its schema with the record. */
 export const DEMO_FORMS: Record<string, PublishedForm> = {
@@ -140,6 +149,12 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
   return {
     id: r.id, title: r.title, entityKey: r.entityKey, recordId: r.recordId, action: r.action, fromState: r.fromState, toState: r.toState, status: r.status,
     requester: person(r.requesterId)!, ruleKey: r.ruleKey,
+    // PHASE7 §11.7.3: display labels resolved by the server ({} = none → the key is shown).
+    entityLabels: r.entityKey === 'asset' ? ASSET : {},
+    actionLabels: MOCK_LABELS.actions[r.action] ?? {},
+    fromStateLabels: (r.fromState && MOCK_LABELS.states[r.fromState]) || {},
+    toStateLabels: (r.toState && MOCK_LABELS.states[r.toState]) || {},
+    ruleLabels: MOCK_LABELS.rules[r.ruleKey] ?? {},
     step: { index: st.index, count: r.steps.length, mode: st.mode, dueAt: st.dueAt, overdue: !!st.dueAt && st.status === 'PENDING' && Date.parse(st.dueAt) < Date.now() },
     mine: mineRow ? { via: mineRow.via, delegatedFrom: person(mineRow.delegatedFrom) } : null,
     version: r.version, createdAt: r.createdAt, updatedAt: r.updatedAt,

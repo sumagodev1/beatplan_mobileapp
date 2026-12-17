@@ -90,6 +90,20 @@ export class SqliteOutboxStore implements OutboxStore {
     const r = await db.runAsync("UPDATE outbox SET status = 'QUEUED' WHERE status = 'SYNCING'");
     return r.changes;
   }
+  /**
+   * Review M2: ONE statement (atomic on its own): the op and the ops that depend on it change together, so a crash can
+   * never leave `depends_on` pointing at an id that no longer exists.
+   */
+  async rekey(oldId: string, newId: string) {
+    const db = await this.db();
+    await db.runAsync(
+      `UPDATE outbox SET
+         operation_id = CASE WHEN operation_id = ? THEN ? ELSE operation_id END,
+         depends_on = CASE WHEN depends_on = ? THEN ? ELSE depends_on END
+       WHERE operation_id = ? OR depends_on = ?`,
+      [oldId, newId, oldId, newId, oldId, oldId],
+    );
+  }
 }
 
 export class SqliteCursorStore implements CursorStore {

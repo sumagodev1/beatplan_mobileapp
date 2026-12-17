@@ -25,6 +25,7 @@ import type {
   PasswordPolicy,
   ScopesByPermission,
   Tokens,
+  WorkflowTransition,
 } from '../core/api/contracts';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
@@ -36,14 +37,24 @@ import {
   CAPABILITIES, CAPABILITY_GATE, MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS,
 } from '../core/authz';
 import { MAX_TABS } from '../ui/navItems';
-import type { PullChange, PullResponse, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
+import type { PullChange, PullDataset, PullResponse, PushErrorDetails, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
 import { activeRules, resolvePasswordPolicy } from '../validation/password';
+import type { BootstrapCalendar, BootstrapHoliday, BootstrapOrgSettings, BootstrapShift, BootstrapWeeklyOff } from '../core/calendar';
+import { CORRECTABLE_FIELDS, type MeEmployeeProfile, type ProfileConfirmInput, type ProfileConfirmResult, type ProfileCorrection } from '../core/employeeProfile';
+import { createPayload, emptyCustomer, type CustomerContactWire, type CustomerRecordWire, type DuplicateOverride } from '../core/customers/record';
+import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/customers/duplicates';
+import type { BeatRecordWire } from '../core/beats';
+import type { Visit } from '../core/db/models';
+import { DATASET_MODULE } from '../core/modules';
 
 // No @types/node in this app: minimal typings for the two fs calls used here.
 declare const __dirname: string;
+declare const process: { env: Record<string, string | undefined> };
+/** Backend checkout (BEATPLAN_BACK_DIR overrides it, same as scripts/gen-api.js). */
+const BACK = process.env.BEATPLAN_BACK_DIR ?? `${__dirname}/../../../beatplan_back`;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require('fs') as { existsSync(p: string): boolean; readFileSync(p: string, enc: 'utf8'): string };
-const OPENAPI = `${__dirname}/../../../beatplan_back/docs/openapi.json`;
+const OPENAPI = `${BACK}/docs/openapi.json`;
 const available = fs.existsSync(OPENAPI);
 const d = available ? describe : describe.skip;
 if (!available) console.warn(`[contract] SKIPPED: ${OPENAPI} not found (backend checkout missing)`);
@@ -82,20 +93,26 @@ const bootstrap: Required<Bootstrap> = {
   navigation: { tabs: [], drawer: [] },
   hierarchy: { reporting: null, territory: null },
   hierarchyFetchedAt: 0,
+  orgSettings: null,
+  calendar: null,
 };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
 const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: {}, breadcrumb: [] };
 const crumb: Required<HierarchyPosition['breadcrumb'][number]> = { id: '', name: '', levelLabel: {} };
 /**
- * PHASE5 fields the phone already reads but the backend's openapi.json may not publish yet: tolerated (left out of the
- * exact key comparison) only while the spec lacks them; once the spec has them the comparison is exact again.
+ * Fields the server always sends (required in the spec) but the phone keeps optional: bootstraps and /auth/me copies
+ * cached in the vault by older builds lack them (PHASE5 §7 hierarchy, PHASE7 §11.1 orgSettings / calendar, §11.2
+ * employeeProfile). Only the REQUIRED comparison skips them — and only while the spec requires them; field names and
+ * shapes are compared exactly.
  */
-const PHASE5_OPTIONAL = ['hierarchy'];
-const pending = (name: string) => PHASE5_OPTIONAL.filter((k) => !(k in (schemas()[name]?.properties ?? {})));
+const CACHED_OPTIONAL: Record<string, string[]> = {
+  BootstrapResponse: ['hierarchy', 'orgSettings', 'calendar'],
+  MeResponse: ['hierarchy', 'employeeProfile'],
+};
 /** Phone-local fields stored with a server payload (never on the wire, review L13): left out of the comparison. */
 const LOCAL_ONLY = ['hierarchyFetchedAt'];
-const mobileKeys = (name: string, o: object) => sorted(o).filter((k) => !pending(name).includes(k) && !LOCAL_ONLY.includes(k));
+const mobileKeys = (o: object) => sorted(o).filter((k) => !LOCAL_ONLY.includes(k));
 /**
  * Keys a type declares as required (not `?`). Listing them in a `Record<RequiredKeys<T>, true>` makes tsc refuse a
  * missing or extra key, so the runtime comparison with the spec's `required` below is exact: a field the server always
@@ -136,11 +153,13 @@ const me: Required<Me> = {
   authzVersion: 1,
   hierarchy: { reporting: null, territory: null },
   hierarchyFetchedAt: 0,
+  employeeProfile: null,
 };
 const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
+const pushErrorDetails: Required<PushErrorDetails> = { permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0 };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
 const pullResponse: Required<PullResponse> = { changes: [], nextCursor: '', hasMore: false, resetRequired: false };
@@ -160,7 +179,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('MeResponse / DeviceHeartbeatResponse have the same fields (PHASE4 included, nothing tolerated)', () => {
-    expect(mobileKeys('MeResponse', me)).toEqual(keysOf('MeResponse'));
+    expect(mobileKeys(me)).toEqual(keysOf('MeResponse'));
     expect(sorted(hbOut)).toEqual(keysOf('DeviceHeartbeatResponse'));
   });
 
@@ -173,8 +192,10 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     ['LocationDisclosureRequest', disclosureInRequired],
     ['LocationDisclosureResponse', disclosureOutRequired],
   ] as const)('%s: required on the phone exactly where the spec requires it', (name, req) => {
-    // `hierarchy` stays optional on the phone even if the server always sends it: a bootstrap cached before Phase 5 lacks it.
-    expect(sorted(req)).toEqual(requiredOf(name).filter((k) => !PHASE5_OPTIONAL.includes(k)));
+    const cached = CACHED_OPTIONAL[name] ?? [];
+    // The cached-copy exception is only for fields the server really always sends.
+    expect(requiredOf(name)).toEqual(expect.arrayContaining(cached));
+    expect(sorted(req)).toEqual(requiredOf(name).filter((k) => !cached.includes(k)));
   });
 
   it('bootstrap tenant: required fields match (subscriptionActive is required now)', () => {
@@ -218,10 +239,11 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(meRole)).toEqual([...(meRoles.required ?? [])].sort());
   });
 
-  it('push result error carries details { permission, reason } (PHASE4 BLOCKED_BY_POLICY refusals)', () => {
+  it('push result error details: PHASE4 { permission, reason } + PHASE7 §11.5 { candidates, issues, field }', () => {
     const err = propsOf('SyncPushResult', 'error');
     expect(Object.keys(err?.properties ?? {}).sort()).toEqual(['code', 'details', 'message']);
-    expect(Object.keys(err?.properties?.details?.properties ?? {}).sort()).toEqual(['permission', 'reason']);
+    const api = Object.keys(err?.properties?.details?.properties ?? {}).sort();
+    expect(api).toEqual(sorted(pushErrorDetails));
   });
 
   it('DeviceRegisterRequest: every mobile field exists on the server', () => {
@@ -232,7 +254,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
-    expect(mobileKeys('BootstrapResponse', bootstrap)).toEqual(keysOf('BootstrapResponse'));
+    expect(mobileKeys(bootstrap)).toEqual(keysOf('BootstrapResponse'));
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
     expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
@@ -240,13 +262,10 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
   });
 
-  it('PHASE5 hierarchy summary (bootstrap + /auth/me): exact shape once the spec has it, optional on the phone', () => {
+  it('PHASE5 hierarchy summary (bootstrap + /auth/me): exact shape', () => {
     for (const name of ['BootstrapResponse', 'MeResponse']) {
       const h = propsOf(name, 'hierarchy');
-      if (!h) {
-        console.warn(`[contract] ${name}.hierarchy not in docs/openapi.json yet (PHASE5_CONTRACT §7): tolerated`);
-        continue;
-      }
+      expect(h).toBeTruthy();
       const resolve = (x: Schema | undefined): Schema | undefined => {
         if (!x) return x;
         if (x.$ref) return schemas()[x.$ref.split('/').pop()!];
@@ -329,7 +348,7 @@ d('generated API code is current (npm run gen:api)', () => {
  * system roles, disclosure version) published by the backend as JSON. The app and the mock read ONLY the generated
  * src/core/api/authzSeed.generated.ts; this compares it with the JSON (no parsing of backend TypeScript).
  */
-const AUTHZ_JSON = `${__dirname}/../../../beatplan_back/docs/authz-seed.json`;
+const AUTHZ_JSON = `${BACK}/docs/authz-seed.json`;
 const seedAvailable = fs.existsSync(AUTHZ_JSON);
 if (!seedAvailable) console.warn(`[contract] SKIPPED: ${AUTHZ_JSON} not found (backend checkout missing)`);
 (seedAvailable ? describe : describe.skip)('mobile ↔ backend authorization seed (docs/authz-seed.json)', () => {
@@ -411,7 +430,7 @@ if (!seedAvailable) console.warn(`[contract] SKIPPED: ${AUTHZ_JSON} not found (b
  * beatplan_back/packages/form-engine — the manifest records each file's sha256; a backend change without
  * `npm run gen:api` fails here. The copied files must match the manifest too (nobody edits the vendored code).
  */
-const ENGINE_PKG = `${__dirname}/../../../beatplan_back/packages/form-engine`;
+const ENGINE_PKG = `${BACK}/packages/form-engine`;
 const ENGINE_MANIFEST = `${__dirname}/../generated/form-engine.manifest.json`;
 describe('vendored form engine (npm run gen:api)', () => {
   const manifest = (): Record<string, string> => JSON.parse(fs.readFileSync(ENGINE_MANIFEST, 'utf8')) as Record<string, string>;
@@ -436,6 +455,7 @@ describe('vendored form engine (npm run gen:api)', () => {
 const PERSON = { id: '', name: '' };
 const inboxItem: Required<ApprovalSummary> = {
   id: '', title: '', entityKey: '', recordId: '', action: '', fromState: null, toState: null, status: 'PENDING', requester: PERSON, ruleKey: '',
+  entityLabels: {}, actionLabels: {}, fromStateLabels: {}, toStateLabels: {}, ruleLabels: {},
   step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
 };
 const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
@@ -511,5 +531,157 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(keysOf('MasterValueRecord')).toEqual(MASTER_PULL_FIELDS);
     const rec = masterRecord({ id: 'v1', listKey: 'city', code: 'PUNE', sort: 10, active: false, labels: { en: 'Pune' }, color: '#112233', metadata: { a: 1 }, parentValueId: 'p1', parentCode: 'MH' }, 'x');
     expect(rec).toEqual({ id: 'v1', listKey: 'city', code: 'PUNE', sort: 10, active: false, labels: { en: 'Pune' }, color: '#112233', metadata: { a: 1 }, parentId: 'p1', parentCode: 'MH' });
+  });
+});
+
+/**
+ * PHASE7_CONTRACT §11.0–§11.6 (modules 1–6): every field of the phone's wire types (Required<> forces optional ones
+ * to be listed) against docs/openapi.json, both directions — a rename / addition / removal on either side fails.
+ */
+const L0 = { en: '' };
+const orgSettingsWire: Required<BootstrapOrgSettings> = {
+  timezone: '', languages: ['en'], defaultLanguage: 'en', currency: '', dateFormat: '', timeFormat: '', distanceUnit: 'KM', weekStart: 1, workingDays: [1], privacyText: L0,
+};
+const shiftWire: Required<BootstrapShift> = {
+  id: '', calendarId: '', code: '', name: '', labels: L0, startTime: '', endTime: '', graceMinutes: 0, breakMinutes: 0, isDefault: true, active: true, version: 1,
+};
+const weeklyOffWire: Required<BootstrapWeeklyOff> = { weekday: 7, weeks: [], halfDay: false };
+const holidayWire: Required<BootstrapHoliday> = { id: '', date: '', name: '', labels: L0, typeCode: '', optional: false };
+const calendarWire: Required<BootstrapCalendar> = { id: '', code: '', name: '', labels: L0, shifts: [], weeklyOffs: [], holidays: [] };
+const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, requestedAt: '', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null };
+const employeeProfileWire: Required<MeEmployeeProfile> = {
+  departmentCode: null, designationCode: null, gradeCode: null, employmentTypeCode: null, joiningDate: null,
+  team: { id: '', name: '' }, territory: { nodeId: '', code: '', name: '' }, manager: { id: '', name: '' }, correctionRequest: null,
+};
+const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null } };
+const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null };
+const contactWire: Required<CustomerContactWire> = { id: '', name: '', designation: null, phone: null, email: null, isPrimary: true };
+const customerWire: Required<CustomerRecordWire> = {
+  id: '', code: null, name: '', phone: null, category: null, address: null, lat: null, lng: null, customData: {}, version: 1,
+  type: null, customerClass: null, priority: null, visitFrequency: null, visitEveryDays: null, parentCustomerId: null, territoryNodeId: null,
+  territoryName: null, assignedUserId: null, status: '', verificationStatus: null, verificationLabels: null, verificationCategory: null, taxId: null,
+  email: null, addressLine2: null, city: null, district: null, state: null, pinCode: null, pincode: null, locationAccuracyM: null,
+  locationCapturedAt: null, contacts: [],
+};
+const candidateWire: Required<DuplicateCandidate> = { id: '', name: '', code: null, distanceM: null, score: 1, matchedOn: [], outOfScope: false };
+const overrideWire: Required<DuplicateOverride> = { reason: '', remark: null, candidateIds: [] };
+const beatWire: Required<BeatRecordWire> = {
+  id: '', code: '', name: '', labels: L0, territoryNodeId: null, territoryName: null, preferredDays: [], frequency: null, frequencyCode: null,
+  priority: null, priorityCode: null, active: true, customers: [{ customerId: '', sequence: 1 }], customerIds: [],
+  assignment: { effectiveFrom: '', effectiveTo: null, via: 'EMPLOYEE' }, assignments: [{ effectiveFrom: '', effectiveTo: null, via: 'TEAM' }],
+  effectiveFrom: '', effectiveTo: null, version: 1,
+};
+type PolicyField = { path: string; default: unknown };
+
+d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
+  const resolve = (x: Schema | undefined): Schema | undefined => {
+    if (!x) return x;
+    if (x.$ref) return schemas()[x.$ref.split('/').pop()!];
+    const alt = x as { anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] };
+    const inner = [...(alt.anyOf ?? []), ...(alt.oneOf ?? []), ...(alt.allOf ?? [])].find((y) => y.$ref || y.properties);
+    return inner ? resolve(inner) : x;
+  };
+  const fieldsOf = (x: Schema | undefined) => Object.keys(resolve(x)?.properties ?? {}).sort();
+  const at = (name: string, path: string) => {
+    let cur: Schema | undefined = schemas()[name];
+    for (const p of path.split('.').filter(Boolean)) cur = p === '[]' ? resolve(cur)?.items : resolve(cur)?.properties?.[p];
+    return cur;
+  };
+
+  it('§11.1 bootstrap orgSettings / calendar (+ shift, weekly off, holiday): same fields, ISO weekdays', () => {
+    expect(fieldsOf(propsOf('BootstrapResponse', 'orgSettings'))).toEqual(sorted(orgSettingsWire));
+    expect(requiredOf('BootstrapOrgSettings')).toEqual(sorted(orgSettingsWire));
+    expect(propsOf('BootstrapOrgSettings', 'weekStart')).toMatchObject({ type: 'integer', minimum: 1, maximum: 7 });
+    expect(fieldsOf(propsOf('BootstrapResponse', 'calendar'))).toEqual(sorted(calendarWire));
+    expect(fieldsOf(at('BootstrapCalendar', 'shifts.[]'))).toEqual(sorted(shiftWire));
+    expect(fieldsOf(at('BootstrapCalendar', 'weeklyOffs.[]'))).toEqual(sorted(weeklyOffWire));
+    expect(fieldsOf(at('BootstrapCalendar', 'holidays.[]'))).toEqual(sorted(holidayWire));
+  });
+
+  it('§11.2 /auth/me employeeProfile, ProfileCorrection, PATCH /mobile/profile/confirm request / response', () => {
+    expect(fieldsOf(propsOf('MeResponse', 'employeeProfile'))).toEqual(sorted(employeeProfileWire));
+    expect(requiredOf('MeEmployeeProfile')).toEqual(sorted(employeeProfileWire));
+    for (const k of ['team', 'territory', 'manager'] as const) {
+      expect([k, fieldsOf(propsOf('MeEmployeeProfile', k))]).toEqual([k, sorted(employeeProfileWire[k]!)]);
+    }
+    expect(keysOf('ProfileCorrection')).toEqual(sorted(correctionWire));
+    expect(keysOf('ProfileConfirmRequest')).toEqual(sorted(confirmIn));
+    expect(fieldsOf(propsOf('ProfileConfirmRequest', 'correction'))).toEqual(sorted(confirmIn.correction));
+    expect(propsOf('ProfileConfirmRequest', 'correction')?.required).toEqual(['fields']);
+    // Correctable field names fit the server's limits (1–64 characters, at most 20).
+    expect(CORRECTABLE_FIELDS.length).toBeLessThanOrEqual(20);
+    expect(CORRECTABLE_FIELDS.every((f) => f.length >= 1 && f.length <= 64)).toBe(true);
+    expect(keysOf('ProfileConfirmResponse')).toEqual(sorted(confirmOut));
+  });
+
+  it('§11.5 customers pull record and contacts: same fields', () => {
+    expect(keysOf('CustomerRecord')).toEqual(sorted(customerWire));
+    expect(fieldsOf(at('CustomerRecord', 'contacts.[]'))).toEqual(sorted(contactWire));
+    expect(keysOf('CustomerContact')).toEqual(sorted(contactWire));
+  });
+
+  it('§11.5 push payload: every field the phone sends is a writeable server field; duplicate override / candidates match', () => {
+    const payload = createPayload(emptyCustomer('x'), { reason: 'OTHER' });
+    const writeable = keysOf('CustomerCreateRequest');
+    expect(Object.keys(payload).filter((k) => !writeable.includes(k))).toEqual([]);
+    expect(Object.keys(payload).filter((k) => ['code', 'status', 'verificationStatus', 'assignedUserId', 'territoryNodeId', 'version'].includes(k))).toEqual([]);
+    expect(keysOf('DuplicateOverride')).toEqual(sorted(overrideWire));
+    expect(requiredOf('DuplicateOverride')).toEqual(['reason']);
+    expect(keysOf('DuplicateCandidate')).toEqual(sorted(candidateWire));
+    // §11.8.1: the redacted shape — every field always present, identifying ones nullable, outOfScope required.
+    for (const k of ['id', 'name', 'code', 'distanceM', 'score']) expect([k, (propsOf('DuplicateCandidate', k) as { nullable?: boolean } | undefined)?.nullable]).toEqual([k, true]);
+    expect(requiredOf('DuplicateCandidate')).toEqual(sorted(candidateWire));
+    expect(keysOf('DuplicateCheckResult')).toEqual(['candidates', 'hiddenMatches', 'rules']);
+    const kinds: Record<DuplicateCandidate['matchedOn'][number], true> = { phone: true, taxId: true, code: true, name: true };
+    expect([...(propsOf('DuplicateCandidate', 'matchedOn')?.items?.enum ?? [])].sort()).toEqual(sorted(kinds));
+  });
+
+  it('§11.8.7 VisitRecord: the phone keeps every field (check-out GPS included)', () => {
+    const visit: Required<Visit> = {
+      id: '', customerId: '', plannedDate: '', sequence: 1, status: '', outcome: null, notes: null, missedReason: null, checkInAt: null,
+      checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
+    };
+    expect(keysOf('VisitRecord')).toEqual(sorted(visit));
+  });
+
+  it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {
+    const seed = JSON.parse(fs.readFileSync(AUTHZ_JSON, 'utf8')) as { policyFields: PolicyField[] };
+    const byPath = Object.fromEntries(seed.policyFields.map((f) => [f.path, f.default]));
+    expect(byPath['customer.duplicateRadiusM']).toBe(DEFAULT_DUPLICATE_RULES.radiusM);
+    expect(byPath['customer.duplicateNameThreshold']).toBe(DEFAULT_DUPLICATE_RULES.nameThreshold);
+    expect(byPath['customer.fuzzyNameMatch']).toBe(DEFAULT_DUPLICATE_RULES.fuzzyName);
+  });
+
+  it('§11.6 beats pull record: same fields (assignment, customers); weekday codes; dataset + module', () => {
+    expect(keysOf('BeatRecord')).toEqual(sorted(beatWire));
+    expect(requiredOf('BeatRecord')).toEqual(sorted(beatWire));
+    expect(fieldsOf(propsOf('BeatRecord', 'assignment'))).toEqual(sorted(beatWire.assignment));
+    // §11.8.6: every window the caller covers the beat in.
+    expect(fieldsOf(at('BeatRecord', 'assignments.[]'))).toEqual(sorted(beatWire.assignments[0]!));
+    expect(at('BeatRecord', 'assignments.[].via')?.enum).toEqual(['EMPLOYEE', 'TEAM']);
+    expect(fieldsOf(at('BeatRecord', 'customers.[]'))).toEqual(sorted(beatWire.customers[0]!));
+    expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
+    const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
+    const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
+    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true };
+    expect([...datasets].sort()).toEqual(sorted(phone));
+    expect(DATASET_MODULE.beats).toBe('beat_planning');
+    expect(AUTHZ_SEED.syncPullGates).toMatchObject({ beats: 'mobile.beats' });
+  });
+});
+
+/**
+ * PHASE7 §11.7.4: the visit workflow fields the phone reads from the bootstrap (transition labels, reasonRequired,
+ * evidence gps / comment, permissions) and the WorkflowState fields, against the shipped openapi.json.
+ */
+d('visit workflow v2 (§11.7.4) ↔ docs/openapi.json', () => {
+  it('WorkflowTransition carries every field the phone reads', () => {
+    const transition: Required<WorkflowTransition> = { from: '', to: '', action: '', labels: {}, reasonRequired: true, evidence: {}, permissions: [] };
+    for (const k of Object.keys(transition)) expect(keysOf('WorkflowTransition')).toContain(k);
+    const evidence: Required<WorkflowTransition['evidence'] & object> = { gps: true, comment: true, photo: true, signature: true, form: '' };
+    expect(sorted(evidence)).toEqual(keysOf('WorkflowEvidence'));
+  });
+  it('WorkflowState: code / category / labels', () => {
+    for (const k of ['code', 'category', 'labels']) expect(keysOf('WorkflowState')).toContain(k);
   });
 });

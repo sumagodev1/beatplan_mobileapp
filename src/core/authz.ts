@@ -55,6 +55,8 @@ export const CAPABILITY_GATE = {
   'customers.view': 'mobile.customers',
   /** Add outlet from the field. */
   'customers.create': 'mobile.customer.create',
+  /** Edit an outlet from the field (PHASE7 §8; push UPDATE gate). */
+  'customers.edit': 'mobile.customer.edit',
   /** Check in / outcome / complete a visit. */
   'visit.execute': 'mobile.visit.edit',
   'attendance.view': 'mobile.attendance',
@@ -86,6 +88,7 @@ export const SCREEN_CAPABILITY: Record<string, Capability> = {
   visit: 'visits.view',
   customers: 'customers.view',
   'customer-new': 'customers.create',
+  customer: 'customers.view',
   attendance: 'attendance.view',
 };
 
@@ -216,7 +219,8 @@ export function attendanceOfflineAllowed(boot: PolicyHolder): boolean {
 
 export const LOCATION_DISCLOSURE_REASON = 'LOCATION_DISCLOSURE';
 
-type ForbiddenInfo = { permission: string | null; reason: string | null };
+/** `anyOf` (PHASE7 §11.7.4): a workflow transition's permissions — any one of them would have allowed the op. */
+type ForbiddenInfo = { permission: string | null; reason: string | null; anyOf: string[] };
 
 /** FORBIDDEN details of an op (permission / reason), or null when the op was not refused for authorization. */
 export function forbiddenInfo(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): ForbiddenInfo | null {
@@ -225,6 +229,7 @@ export function forbiddenInfo(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   return {
     permission: typeof d.permission === 'string' ? d.permission : null,
     reason: typeof d.reason === 'string' ? d.reason : null,
+    anyOf: Array.isArray(d.anyOf) ? d.anyOf.filter((k): k is string => typeof k === 'string') : [],
   };
 }
 
@@ -249,4 +254,14 @@ export function releasableForbiddenOps<
     if (info.permission) return permissionsKnown(a) && hasAnyPermission(a, [info.permission, ...pushPermissionsFor(op)]);
     return false;
   });
+}
+
+/**
+ * PHASE7 §11.7.4: an unplanned visit (sync push visit CREATE with `payload.status` = an entry state such as UNPLANNED)
+ * needs `visit.unplanned.create` itself — the `mobile.visit.create` gate alone (record.create OR unplanned.create) is
+ * not enough. Without it the phone hides the action (the server answers FORBIDDEN { permission }).
+ */
+export const VISIT_UNPLANNED_PERMISSION = 'visit.unplanned.create';
+export function canCreateUnplannedVisit(a: AuthzLike): boolean {
+  return gateAllows(a, PERMISSION_GATES['mobile.visit.create']) && gateAllows(a, [VISIT_UNPLANNED_PERMISSION]);
 }

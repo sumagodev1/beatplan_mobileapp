@@ -1,8 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
+import { customerFromServer } from '../customers/record';
+import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
+import { parseBeat, type Beat } from '../beats';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
-import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
+import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
 type R = Record<string, unknown>;
@@ -12,20 +15,50 @@ const SYNC_STATUS_SQL = (alias: string) =>
   `COALESCE((SELECT o.status FROM outbox o WHERE o.entity_id = ${alias}.id ORDER BY o.seq DESC LIMIT 1), 'SYNCED') AS sync_status`;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
+/** A visit's stop number starts at 1; the server sends 0 for an unplanned visit (no stop) — treat it as none. */
+const stopNo = (v: unknown) => {
+  const n = num(v);
+  return n !== null && Number.isFinite(n) && n >= 1 ? n : null;
+};
 const str = (v: unknown) => (v == null ? null : String(v));
 
+/**
+ * Local row → Customer. Column values win; the Phase 7 extras live as JSON in `data` (rows written before Phase 7
+ * have none → empty Phase 7 fields).
+ */
 export function customerFromRow(r: R): WithSync<Customer> {
-  return {
-    id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), category: str(r.category),
-    address: str(r.address), lat: num(r.lat), lng: num(r.lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
-  };
+  let extra: R = {};
+  try {
+    extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+  } catch {
+    extra = {};
+  }
+  const c = customerFromServer({
+    ...extra,
+    id: r.id, code: r.code, name: r.name, phone: r.phone, category: r.category, address: r.address, lat: r.lat, lng: r.lng,
+    version: r.version, taxId: r.tax_id ?? extra.taxId, email: r.email ?? extra.email, type: r.type ?? extra.type,
+    customerClass: r.class_code ?? extra.customerClass, status: r.status ?? extra.status,
+    verificationStatus: r.verification_status ?? extra.verificationStatus, territoryNodeId: r.territory_node_id ?? extra.territoryNodeId,
+  });
+  return { ...c, syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED' };
+}
+/** Everything not in a column goes to `data` (JSON). */
+function customerData(c: Customer): string {
+  return JSON.stringify({
+    priority: c.priority, visitFrequency: c.visitFrequency, visitEveryDays: c.visitEveryDays, addressLine2: c.addressLine2, city: c.city,
+    district: c.district, state: c.state, pinCode: c.pincode,
+    territoryName: c.territoryName, assignedUserId: c.assignedUserId, verificationLabels: c.verificationLabels, verificationCategory: c.verificationCategory,
+    locationAccuracyM: c.locationAccuracyM, locationCapturedAt: c.locationCapturedAt, parentCustomerId: c.parentCustomerId,
+    contacts: c.contacts, customData: c.customData, active: c.active ?? null,
+  });
 }
 export function visitFromRow(r: R): WithSync<Visit> {
   return {
-    id: String(r.id), customerId: String(r.customer_id), plannedDate: String(r.planned_date), sequence: num(r.sequence),
+    id: String(r.id), customerId: String(r.customer_id), plannedDate: String(r.planned_date), sequence: stopNo(r.sequence),
     status: String(r.status), outcome: str(r.outcome), notes: str(r.notes), missedReason: str(r.missed_reason),
     checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
     completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+    checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat), checkOutLng: num(r.check_out_lng),
   };
 }
 export function attendanceFromRow(r: R): WithSync<Attendance> {
@@ -38,16 +71,96 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
 
 export function createRepositories(db: Db) {
   const customers = {
+    /** Search by name, code, address or phone (offline). */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
       const q = `%${search.trim().toLowerCase()}%`;
       const rows = await d.getAllAsync<R>(
         `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c
          WHERE lower(c.name) LIKE ? OR lower(coalesce(c.code,'')) LIKE ? OR lower(coalesce(c.address,'')) LIKE ?
+           OR coalesce(c.phone,'') LIKE ?
          ORDER BY c.name LIMIT 500`,
-        [q, q, q],
+        [q, q, q, q],
       );
       return rows.map(customerFromRow);
+    },
+    /**
+     * Duplicate-check fields of the stored customers that CAN match `probe` (PHASE7 §4 offline pre-check; review M8):
+     * the same normalized phone / tax ID / code (indexed key columns), or a point inside the bounding box of the
+     * fuzzy-name radius (lat/lng index). Rows not keyed yet (written before the keys existed) are included and read
+     * the old way. The pure matcher (findDuplicates) still decides.
+     */
+    async duplicateRows(probe: DuplicateProbe, radiusM: number): Promise<DuplicateRow[]> {
+      const d = await db();
+      const cols = 'id, code, name, phone, tax_id, lat, lng, status, location_accuracy_m, active, dup_keyed';
+      const parts: string[] = [`SELECT ${cols}, data FROM customers WHERE dup_keyed IS NULL`];
+      const params: (string | number)[] = [];
+      const key = (col: string, v: string | null) => {
+        if (!v) return;
+        parts.push(`SELECT ${cols}, NULL AS data FROM customers WHERE ${col} = ?`);
+        params.push(v);
+      };
+      key('phone_key', normalizePhone(probe.phone));
+      key('tax_key', normalizeTaxId(probe.taxId));
+      key('code_key', normalizeCode(probe.code));
+      const box = boundingBox(probe, radiusM);
+      if (box) {
+        parts.push(`SELECT ${cols}, NULL AS data FROM customers WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`);
+        params.push(box.minLat, box.maxLat, box.minLng, box.maxLng);
+      }
+      // UNION (not OR): each part uses its own index; duplicates between parts collapse.
+      const rows = await d.getAllAsync<R>(parts.join(' UNION '), params);
+      return rows.map((r) => {
+        let extra: R = {};
+        if (r.dup_keyed == null) {
+          try {
+            extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+          } catch {
+            extra = {};
+          }
+        }
+        const accuracy = r.dup_keyed == null ? num(extra.locationAccuracyM) : num(r.location_accuracy_m);
+        const active = r.dup_keyed == null ? extra.active : r.active == null ? null : Number(r.active) === 1;
+        return {
+          id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
+          lat: num(r.lat), lng: num(r.lng), status: str(r.status), locationAccuracyM: accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
+          active: typeof active === 'boolean' ? active : null,
+        };
+      });
+    },
+    /**
+     * Review M4: the customer_verification states this phone has seen on pulled customers (code, workflow category,
+     * labels, how many customers are in it) — the published workflow states the phone caches.
+     */
+    async verificationStates(): Promise<{ code: string; category: string | null; labels: Record<string, string> | null; count: number }[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT verification_status AS code, COUNT(*) AS n, MAX(data) AS data FROM customers
+         WHERE verification_status IS NOT NULL GROUP BY verification_status`,
+      );
+      return rows.map((r) => {
+        let extra: R = {};
+        try {
+          extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+        } catch {
+          extra = {};
+        }
+        const labels = extra.verificationLabels && typeof extra.verificationLabels === 'object' ? (extra.verificationLabels as Record<string, string>) : null;
+        return { code: String(r.code), category: str(extra.verificationCategory), labels, count: Number(r.n) || 0 };
+      });
+    },
+    async byIds(ids: readonly string[]): Promise<WithSync<Customer>[]> {
+      if (!ids.length) return [];
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c WHERE c.id IN (${ids.map(() => '?').join(',')})`,
+        [...ids],
+      );
+      return rows.map(customerFromRow);
+    },
+    async remove(id: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM customers WHERE id = ?', [id]);
     },
     async get(id: string) {
       const d = await db();
@@ -56,17 +169,55 @@ export function createRepositories(db: Db) {
     },
     async upsert(c: Customer) {
       const d = await db();
+      const accuracy = typeof c.locationAccuracyM === 'number' && Number.isFinite(c.locationAccuracyM) ? c.locationAccuracyM : null;
       await d.runAsync(
-        `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
+        `INSERT INTO customers (id, code, name, phone, category, address, lat, lng, version, tax_id, email, type, class_code, status,
+           verification_status, territory_node_id, data, updated_at, phone_key, tax_key, code_key, location_accuracy_m, active, dup_keyed)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET code=excluded.code, name=excluded.name,
          phone=excluded.phone, category=excluded.category, address=excluded.address, lat=excluded.lat, lng=excluded.lng,
-         version=excluded.version, updated_at=excluded.updated_at`,
-        [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, Date.now()],
+         version=excluded.version, tax_id=excluded.tax_id, email=excluded.email, type=excluded.type, class_code=excluded.class_code,
+         status=excluded.status, verification_status=excluded.verification_status, territory_node_id=excluded.territory_node_id,
+         data=excluded.data, updated_at=excluded.updated_at, phone_key=excluded.phone_key, tax_key=excluded.tax_key,
+         code_key=excluded.code_key, location_accuracy_m=excluded.location_accuracy_m, active=excluded.active, dup_keyed=1`,
+        [c.id, c.code, c.name, c.phone, c.category, c.address, c.lat, c.lng, c.version, c.taxId, c.email, c.type, c.customerClass,
+          c.status, c.verificationStatus, c.territoryNodeId, customerData(c), Date.now(),
+          normalizePhone(c.phone), normalizeTaxId(c.taxId), normalizeCode(c.code), accuracy, typeof c.active === 'boolean' ? (c.active ? 1 : 0) : null],
       );
     },
   };
 
+  /** Assigned beats (PHASE7 §5), read-only: written by the pull only. */
+  const beats = {
+    async list(): Promise<Beat[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT data FROM beats ORDER BY name');
+      const out: Beat[] = [];
+      for (const r of rows) {
+        try {
+          const b = parseBeat(JSON.parse(String(r.data)));
+          if (b) out.push(b);
+        } catch {
+          // a row this build cannot read is skipped (it is replaced on the next pull)
+        }
+      }
+      return out;
+    },
+    /** Beats whose customer list contains this customer. */
+    async forCustomer(customerId: string): Promise<Beat[]> {
+      return (await beats.list()).filter((b) => b.customers.some((c) => c.customerId === customerId));
+    },
+  };
+
   const visits = {
+    /** Customer 360 lite (PHASE7 §8): this customer's visits stored on the phone, newest planned date first. */
+    async forCustomer(customerId: string): Promise<WithSync<Visit>[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.customer_id = ? ORDER BY v.planned_date DESC, v.sequence LIMIT 100`,
+        [customerId],
+      );
+      return rows.map(visitFromRow);
+    },
     async listForDate(date: string): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
       const d = await db();
       const rows = await d.getAllAsync<R>(
@@ -81,17 +232,24 @@ export function createRepositories(db: Db) {
       const r = await d.getFirstAsync<R>(`SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.id = ?`, [id]);
       return r ? visitFromRow(r) : null;
     },
+    /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
+    async repointCustomer(fromId: string, toId: string) {
+      const d = await db();
+      await d.runAsync('UPDATE visits SET customer_id = ?, updated_at = ? WHERE customer_id = ?', [toId, Date.now(), fromId]);
+    },
     async upsert(v: Visit) {
       const d = await db();
       await d.runAsync(
         `INSERT INTO visits (id, customer_id, planned_date, sequence, status, outcome, notes, missed_reason, check_in_at,
-           check_in_lat, check_in_lng, completed_at, version, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, planned_date=excluded.planned_date,
            sequence=excluded.sequence, status=excluded.status, outcome=excluded.outcome, notes=excluded.notes,
            missed_reason=excluded.missed_reason, check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
-           check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at`,
+           check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at,
+           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng`,
         [v.id, v.customerId, v.plannedDate, v.sequence, v.status, v.outcome, v.notes, v.missedReason, v.checkInAt,
-          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now()],
+          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null],
       );
     },
   };
@@ -215,6 +373,25 @@ export function createRepositories(db: Db) {
     },
   };
 
+  /** Review M3: local operation log — ops the user removed from the phone, with what they carried. */
+  const opLog = {
+    async add(kind: string, op: Pick<OutboxOperation, 'operationId' | 'entity' | 'entityId' | 'payload'>, details: R | null = null) {
+      const d = await db();
+      await d.runAsync(
+        'INSERT INTO op_log (at, kind, operation_id, entity, entity_id, payload, details) VALUES (?,?,?,?,?,?,?)',
+        [Date.now(), kind, op.operationId, op.entity, op.entityId, JSON.stringify(op.payload ?? {}), details ? JSON.stringify(details) : null],
+      );
+    },
+    async list(limit = 100): Promise<{ at: number; kind: string; operationId: string; entity: string; entityId: string; payload: R; details: R | null }[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM op_log ORDER BY id DESC LIMIT ?', [limit]);
+      return rows.map((r) => ({
+        at: Number(r.at), kind: String(r.kind), operationId: String(r.operation_id), entity: String(r.entity), entityId: String(r.entity_id),
+        payload: r.payload ? (JSON.parse(String(r.payload)) as R) : {}, details: r.details ? (JSON.parse(String(r.details)) as R) : null,
+      }));
+    },
+  };
+
   async function hasPendingOps(entityId: string) {
     const d = await db();
     const r = await d.getFirstAsync<{ n: number }>(
@@ -225,7 +402,7 @@ export function createRepositories(db: Db) {
   }
 
   async function writeRecord(entity: SyncEntity | string, rec: R) {
-    if (entity === 'customer') return customers.upsert(customerFromRow(rec as R) as Customer);
+    if (entity === 'customer') return customers.upsert(customerFromServer(rec));
     if (entity === 'visit') return visits.upsert(fromCamelVisit(rec));
     if (entity === 'attendance') return attendance.upsert(fromCamelAttendance(rec));
   }
@@ -260,7 +437,38 @@ export function createRepositories(db: Db) {
             else await d.runAsync('INSERT OR REPLACE INTO terminology (key, labels) VALUES (?,?)', [t.key, JSON.stringify(t.labels)]);
             continue;
           }
-          if (await hasPendingOps(ch.id)) continue; // keep local edit; push decides (may CONFLICT)
+          if (dataset === 'beats') {
+            // Read-only dataset: the server copy always wins; a record this build cannot read is dropped.
+            const b = !ch.deleted && ch.record ? parseBeat(ch.record) : null;
+            if (!b) await d.runAsync('DELETE FROM beats WHERE id = ?', [ch.id]);
+            else await d.runAsync('INSERT OR REPLACE INTO beats (id, name, data, version, updated_at) VALUES (?,?,?,?,?)', [b.id, b.name, JSON.stringify(ch.record), b.version, Date.now()]);
+            continue;
+          }
+          if (dataset === 'customers' && ch.deleted) {
+            // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
+            // it goes from the phone even with unsent edits. Those edits are not dropped: every unsynced op on it (queued,
+            // held, in conflict, refused — review M3) becomes an issue under Sync (the server would refuse them now), kept
+            // with its payload; the user removes it from the phone (logged) or retries once the customer is back.
+            // The name is kept with the issue: the row is gone, and the Sync card must still say which customer it was.
+            // The push runs before the pull, so an edit may already have been refused (SCOPE_VIOLATION / NOT_FOUND)
+            // before this tombstone arrived: it gets the same clear explanation.
+            const gone = await d.getFirstAsync<{ name: string | null }>('SELECT name FROM customers WHERE id = ?', [ch.id]);
+            await d.runAsync('DELETE FROM customers WHERE id = ?', [ch.id]);
+            const details = gone?.name ? { reason: CUSTOMER_LEFT_SCOPE.reason, name: gone.name } : { reason: CUSTOMER_LEFT_SCOPE.reason };
+            await d.runAsync(
+              `UPDATE outbox SET status = 'FAILED', last_error_code = ?, last_error_message = ?, last_error_details = ?, updated_at = ?
+               WHERE entity = 'customer' AND entity_id = ? AND status NOT IN ('SYNCED', 'SYNCING')`,
+              [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify(details), Date.now(), ch.id],
+            );
+            continue;
+          }
+          if (await hasPendingOps(ch.id)) {
+            // Keep the local edit; the push decides (may CONFLICT). Except a customer that is not on the phone any
+            // more: it left the caller's scope with unsent edits (§11.8.7, issues kept under Sync) and is now back
+            // (reassigned back) — there is no local copy to protect, and skipping it would lose it past the cursor.
+            const gone = dataset === 'customers' && !ch.deleted && !!ch.record && !(await d.getFirstAsync('SELECT 1 AS x FROM customers WHERE id = ?', [ch.id]));
+            if (!gone) continue;
+          }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
           else if (ch.record) await writeRecord(ch.entity, ch.record);
@@ -269,8 +477,8 @@ export function createRepositories(db: Db) {
     },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
-      const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology' }[dataset];
-      if (table === 'masters' || table === 'terminology') await d.runAsync(`DELETE FROM ${table}`);
+      const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
+      if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
       else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
     },
     async applyServerRecord(entity: SyncEntity, record: R) {
@@ -295,7 +503,19 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts };
+  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+}
+
+/** Review M8: the lat/lng box around `p` that holds every point within `radiusM` (null without a point). */
+export function boundingBox(p: { lat?: number | null; lng?: number | null }, radiusM: number): { minLat: number; maxLat: number; minLng: number; maxLng: number } | null {
+  if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return null;
+  const dLat = radiusM / 111_320;
+  const cos = Math.cos((p.lat * Math.PI) / 180);
+  // Near the poles the box spans every longitude.
+  const dLng = cos > 1e-6 ? Math.min(180, radiusM / (111_320 * cos)) : 180;
+  // A little slack so rounding never drops a point right on the radius (the matcher measures exactly).
+  const k = 1.01;
+  return { minLat: p.lat - dLat * k, maxLat: p.lat + dLat * k, minLng: p.lng - dLng * k, maxLng: p.lng + dLng * k };
 }
 
 /**
@@ -328,9 +548,10 @@ function masterFromRow(r: R): MasterValue {
 function fromCamelVisit(r: R): Visit {
   return {
     id: String(r.id), customerId: String(r.customerId ?? r.customer_id), plannedDate: String(r.plannedDate ?? r.planned_date),
-    sequence: num(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
+    sequence: stopNo(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
     missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     completedAt: str(r.completedAt), version: num(r.version),
+    checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng),
   };
 }
 function fromCamelAttendance(r: R): Attendance {

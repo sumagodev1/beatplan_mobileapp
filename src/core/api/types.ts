@@ -10,6 +10,10 @@ export const ERROR_CODES = [
   'INVALID_CREDENTIALS', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'DEVICE_LIMIT_REACHED', 'PASSWORD_POLICY_FAILED',
   // Phase 6 (PHASE6_CONTRACT §0). Approvals use CONFLICT / FORBIDDEN + details.reason (§11.6), no codes of their own.
   'UNSUPPORTED_OPERATOR',
+  // Phase 7 (PHASE7_CONTRACT §4): 409 with details { candidates } — create / update of a suspected duplicate customer.
+  'DUPLICATE_SUSPECTED',
+  // Phase 7 §11.6: 409 with details { impact } — a beat change with future work needs confirmImpact (web only today).
+  'IMPACT_CONFIRMATION_REQUIRED',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;

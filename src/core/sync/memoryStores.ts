@@ -33,6 +33,13 @@ export class MemoryOutboxStore implements OutboxStore {
     for (const r of this.rows.values()) if (r.status === 'SYNCING') { r.status = 'QUEUED'; n++; }
     return n;
   }
+  async rekey(oldId: string, newId: string) {
+    const r = this.rows.get(oldId);
+    if (!r) return;
+    this.rows.delete(oldId);
+    this.rows.set(newId, { ...r, operationId: newId });
+    for (const o of this.rows.values()) if (o.dependsOn === oldId) o.dependsOn = newId;
+  }
   /** Simulates persisting across an app restart. */
   snapshot() {
     const copy = new MemoryOutboxStore();

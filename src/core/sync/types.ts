@@ -17,7 +17,12 @@ export type PushResultStatus =
   | 'BLOCKED_BY_POLICY'
   | 'DUPLICATE_ALREADY_PROCESSED';
 
-export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | null;
+/**
+ * How a closed op ended without being applied as sent: SERVER_WON / SUPERSEDED (Conflict Manager), USED_EXISTING (a
+ * suspected duplicate the user replaced with an existing customer, PHASE7 §4), DISCARDED (the user removed an op that
+ * can never be sent from the phone — e.g. its customer left their scope; kept, with its payload, in the local log).
+ */
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | null;
 
 export type OutboxOperation = {
   operationId: string;
@@ -66,11 +71,15 @@ export type PushResult = {
   status: PushResultStatus;
   serverVersion?: number;
   serverRecord?: Record<string, unknown>;
-  /** details: PHASE4 FORBIDDEN carries { permission } or { reason: 'LOCATION_DISCLOSURE' } (optional). */
-  error?: { code: string; message: string; details?: Record<string, unknown> };
+  /**
+   * details (optional): PHASE4 FORBIDDEN carries { permission } or { reason: 'LOCATION_DISCLOSURE' }; PHASE7 §11.5
+   * customer ops: DUPLICATE_SUSPECTED { candidates }, VALIDATION_FAILED { issues[{path, code}] }, DUPLICATE { field }.
+   */
+  error?: { code: string; message: string; details?: PushErrorDetails };
 };
 
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology';
+/** `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. */
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats';
 
 export type PullChange = {
   entity: string;
@@ -104,6 +113,11 @@ export interface OutboxStore {
   nextSeq(): Promise<number>;
   /** Crash recovery: anything left SYNCING by a killed app goes back to QUEUED. */
   resetInFlight(): Promise<number>;
+  /**
+   * Give an op a new operationId, keeping its place (seq) and everything else; ops that depend on it follow. Used when
+   * the user re-sends a refused op with a changed payload (the server remembers the refusal under the old id).
+   */
+  rekey(oldId: string, newId: string): Promise<void>;
 }
 
 /** Applies server data to local tables. */
@@ -172,3 +186,24 @@ export const HELD_CODES: readonly string[] = [MODULE_NOT_ENABLED, SUBSCRIPTION_E
 export function isHeldOp(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'>): boolean {
   return op.status === 'BLOCKED_BY_POLICY' && HELD_CODES.includes(op.lastErrorCode ?? '');
 }
+
+/** SyncPushResult.error.details (every field the server may send; contractDrift.test.ts compares them). */
+export type PushErrorDetails = {
+  permission?: string;
+  reason?: string;
+  candidates?: Record<string, unknown>[];
+  issues?: Record<string, unknown>[];
+  field?: string;
+  /** PHASE7 §11.7.4: EVIDENCE_REQUIRED — what the transition lacks (gps / comment). */
+  missing?: string[];
+  /** PHASE7 §11.7.4: FORBIDDEN by a transition's permissions — any one of them would allow it. */
+  anyOf?: string[];
+  /** PHASE7 review H1 / UI review M15: DUPLICATE_SUSPECTED — how many matches are outside the caller's scope (redacted). */
+  hiddenMatches?: number;
+};
+
+/**
+ * A queued customer op whose customer the pull tombstoned (§11.8.7: left the caller's scope, or deleted). The phone
+ * removes the customer and turns the op into an issue (FAILED, this code + `details.reason`) instead of dropping it.
+ */
+export const CUSTOMER_LEFT_SCOPE = { code: 'SCOPE_VIOLATION', reason: 'CUSTOMER_LEFT_SCOPE' } as const;

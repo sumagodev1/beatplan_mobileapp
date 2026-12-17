@@ -39,6 +39,17 @@ export function describeError(e: unknown): ErrorText {
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
     if (detailString(e, 'permission') || detailString(e, 'capability')) return { key: 'errors.FORBIDDEN_permission' };
   }
+  // PHASE7 §11.8.4: 409 CONFLICT { reason: CONFIG_MISSING, list } — the organization's setup lacks a value (no literal fallback).
+  if (e.code === 'CONFLICT' && detailString(e, 'reason') === 'CONFIG_MISSING') return { key: 'errors.CONFIG_MISSING' };
+  // §11.8.3: a field refused because its module is off (VALIDATION_FAILED issue code MODULE_DISABLED).
+  if (e.code === 'VALIDATION_FAILED' && validationIssues(e).some((i) => i.code === 'MODULE_DISABLED')) return { key: 'errors.MODULE_DISABLED' };
+  if (e.code === 'EVIDENCE_REQUIRED') {
+    // PHASE7 §11.7.4: details.missing names what the workflow transition needs (gps / comment).
+    const missing = (e.details as { missing?: unknown } | undefined)?.missing;
+    const list = Array.isArray(missing) ? missing : [];
+    if (list.includes('gps')) return { key: 'errors.EVIDENCE_REQUIRED_gps' };
+    if (list.includes('comment')) return { key: 'errors.EVIDENCE_REQUIRED_comment' };
+  }
   return { key: `errors.${e.code}` };
 }
 
