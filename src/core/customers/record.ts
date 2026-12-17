@@ -184,3 +184,29 @@ export function verificationTone(c: Pick<Customer, 'verificationStatus'> & { ver
   if (u === 'REJECTED') return 'rejected';
   return 'pending';
 }
+
+/**
+ * §11.9.4 default visit frequency of a customer class: the class value's master `metadata.visitFrequency` (data,
+ * editable in masters), only when it names a live `visit_frequency` value. Reads the cached masters, so it works offline.
+ */
+export function classDefaultFrequency(
+  classValues: readonly Pick<MasterValue, 'code' | 'active' | 'metadata'>[],
+  frequencyValues: readonly Pick<MasterValue, 'code' | 'active'>[],
+  classCode: string | null | undefined,
+): string | null {
+  if (!classCode) return null;
+  const cls = classValues.find((v) => v.code === classCode && v.active !== false);
+  const freq = cls?.metadata?.visitFrequency;
+  if (typeof freq !== 'string' || !freq) return null;
+  return frequencyValues.some((v) => v.code === freq && v.active !== false) ? freq : null;
+}
+
+/**
+ * Form rule (§11.9.4): picking a class prefills the visit frequency from the class default while the user has not
+ * chosen a frequency themselves; a frequency the user picked is kept. A prefilled value that the new class has no
+ * default for is cleared (it was never the user's choice).
+ */
+export function frequencyAfterClassChange(current: string, userChose: boolean, classDefault: string | null): string {
+  if (userChose) return current;
+  return classDefault ?? '';
+}

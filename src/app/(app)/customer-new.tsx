@@ -7,7 +7,7 @@ import { getFix, type Fix } from '../../core/location';
 import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { validate as validateForm } from '../../core/forms/engine';
 import type { CustomerContact } from '../../core/db/models';
-import type { CustomerInput, DuplicateOverride } from '../../core/customers/record';
+import { classDefaultFrequency, frequencyAfterClassChange, type CustomerInput, type DuplicateOverride } from '../../core/customers/record';
 import type { DuplicateCandidate } from '../../core/customers/duplicates';
 import { contactSchema, customerSchema, everyDaysSchema, validate, type FieldErrors } from '../../validation/schemas';
 import { formatDateTime } from '../../i18n';
@@ -78,6 +78,8 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const [dups, setDups] = useState<DuplicateCandidate[] | null>(null);
   const [pending, setPending] = useState<CustomerInput | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
+  /** §11.9.4: the user picked a frequency (or the stored customer has one) — a class change no longer prefills it. */
+  const [frequencyChosen, setFrequencyChosen] = useState(false);
   const fieldError = useFieldError(errors);
   const errorText = useErrorText();
   const setField = (k: keyof Form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -86,6 +88,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const c = existing.data;
   if (c && loadedId !== c.id) {
     setLoadedId(c.id);
+    setFrequencyChosen(!!c.visitFrequency);
     setForm({
       name: c.name, phone: c.phone ?? '', email: c.email ?? '', taxId: c.taxId ?? '', category: c.category ?? '', type: c.type ?? '',
       customerClass: c.customerClass ?? '', priority: c.priority ?? '', visitFrequency: c.visitFrequency ?? '',
@@ -94,6 +97,16 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     setContacts(c.contacts.map((x) => ({ id: x.id, name: x.name, phone: x.phone ?? '', designation: x.designation ?? '' })));
     setCustomData(c.customData);
     if (c.lat !== null && c.lng !== null) setFix({ lat: c.lat, lng: c.lng, accuracyM: c.locationAccuracyM, capturedAt: c.locationCapturedAt ?? '' });
+  }
+
+  /** Class picked: prefill the visit frequency from the class default (cached masters, offline too) unless chosen. */
+  function pickClass(code: string) {
+    const def = classDefaultFrequency(masters.values(MASTER_LIST.customerClass), masters.values(MASTER_LIST.visitFrequency), code);
+    setForm((f) => ({ ...f, customerClass: code, visitFrequency: frequencyAfterClassChange(f.visitFrequency, frequencyChosen, def) }));
+  }
+  function pickFrequency(code: string) {
+    setFrequencyChosen(true);
+    setField('visitFrequency')(code);
   }
 
   const customFrequency = useMemo(
@@ -233,9 +246,9 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       ) : null}
       <Choice testIDPrefix="category" label={t('customers.category')} options={categories} value={form.category || null} onChange={setField('category')} error={fieldError('category')} />
       {opt(MASTER_LIST.customerType).length ? <Choice testIDPrefix="type" label={`${t('customers.type')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerType)} value={form.type || null} onChange={setField('type')} /> : null}
-      {opt(MASTER_LIST.customerClass).length ? <Choice testIDPrefix="class" label={`${t('customers.class')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerClass)} value={form.customerClass || null} onChange={setField('customerClass')} /> : null}
+      {opt(MASTER_LIST.customerClass).length ? <Choice testIDPrefix="class" label={`${t('customers.class')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerClass)} value={form.customerClass || null} onChange={pickClass} /> : null}
       {opt(MASTER_LIST.priority).length ? <Choice testIDPrefix="priority" label={`${t('customers.priority')} (${t('common.optional')})`} options={opt(MASTER_LIST.priority)} value={form.priority || null} onChange={setField('priority')} /> : null}
-      {opt(MASTER_LIST.visitFrequency).length ? <Choice testIDPrefix="frequency" label={`${t('customers.frequency')} (${t('common.optional')})`} options={opt(MASTER_LIST.visitFrequency)} value={form.visitFrequency || null} onChange={setField('visitFrequency')} /> : null}
+      {opt(MASTER_LIST.visitFrequency).length ? <Choice testIDPrefix="frequency" label={`${t('customers.frequency')} (${t('common.optional')})`} options={opt(MASTER_LIST.visitFrequency)} value={form.visitFrequency || null} onChange={pickFrequency} /> : null}
       {customFrequency ? (
         <TextField testID="customer-every-days" label={t('customers.everyDays')} keyboardType="number-pad" value={form.visitEveryDays} onChangeText={setField('visitEveryDays')} maxLength={3} error={fieldError('visitEveryDays')} />
       ) : null}
