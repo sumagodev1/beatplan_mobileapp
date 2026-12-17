@@ -161,7 +161,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     // Offline pre-check (create, or an edit that changes what identifies the customer).
     const identityChanged = !c || c.name !== input.name || c.phone !== input.phone || c.taxId !== input.taxId || c.lat !== input.lat || c.lng !== input.lng;
     if (identityChanged) {
-      const found = await actions.findCustomerDuplicates({ id, name: input.name, phone: input.phone, taxId: input.taxId, lat: input.lat, lng: input.lng });
+      const found = await actions.findCustomerDuplicates({ id, name: input.name, phone: input.phone, taxId: input.taxId, lat: input.lat, lng: input.lng, locationAccuracyM: input.locationAccuracyM });
       if (found.length) {
         setPending(input);
         setDups(found);

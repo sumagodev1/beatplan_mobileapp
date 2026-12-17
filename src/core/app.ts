@@ -13,8 +13,8 @@ import { createLiveApi } from './api/liveApi';
 import { createMockApi, MOCK_POLICY_KEY, type MockPolicyOverride } from './api/mockApi';
 import {
   MOCK_AUTH_STATE_KEY, MOCK_AUTHZ_VERSION_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_REVOKED_PERMISSIONS_KEY, MOCK_SCENARIO_KEY,
-  MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
-  mockAuthzVersion, mockDisabledModules, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
+  MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY, MOCK_TENANT_CONFIG_KEY,
+  mockAuthzVersion, mockDisabledModules, mockOutOfScopeCustomers, mockResetLocationDisclosures, mockRevokedPermissions, mockTenantConfigVersion,
   type MockScenario,
 } from './api/mockAuth';
 import {
@@ -33,7 +33,8 @@ import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbe
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { locationPermission } from './location';
+import { locationPermission, type Coords } from './location';
+import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
@@ -43,7 +44,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { needsComment, needsGps, nextStateFor, transitionFor, unplannedEntryState } from './workflow/workflow';
+import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
@@ -1036,31 +1037,28 @@ export const actions = {
   },
 
   // ---------- field actions (offline-first: local write + outbox in ONE transaction) ----------
-  async checkInVisit(visitId: string, loc: { lat: number; lng: number } | null) {
+  async checkInVisit(visitId: string, loc: Coords | null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'check_in', {
-      checkInAt: new Date().toISOString(),
-      checkInLat: loc?.lat ?? null,
-      checkInLng: loc?.lng ?? null,
-    });
+    return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString() }, loc);
   },
-  async completeVisit(visitId: string, outcome: string, notes: string | null) {
+  /** `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS. */
+  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() });
+    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
   },
-  async markVisitMissed(visitId: string, reason: string, notes: string | null) {
+  async markVisitMissed(visitId: string, reason: string, notes: string | null, loc: Coords | null = null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes });
+    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes }, loc);
   },
   /**
    * PHASE7 §11.7.4: any other workflow action of a visit (seed v2: `cancel`, `request_reschedule`). A transition with
    * `reasonRequired` / `evidence.comment` needs the comment (refused here with EVIDENCE_REQUIRED { missing: ['comment'] }
    * before anything is queued); it is sent as `payload.comment` and becomes the visit notes on the server.
    */
-  async runVisitAction(visitId: string, action: string, comment: string | null) {
+  async runVisitAction(visitId: string, action: string, comment: string | null, loc: Coords | null = null) {
     assertFieldAction('visit.execute');
     const text = comment?.trim() || null;
-    return transitionVisit(visitId, action, text ? { comment: text } : {});
+    return transitionVisit(visitId, action, text ? { comment: text } : {}, loc);
   },
   /**
    * PHASE7 §11.7.4: a visit added on the spot (no plan): local row + CREATE op with `payload.status` = the workflow's
@@ -1095,15 +1093,17 @@ export const actions = {
     const patch: Record<string, unknown> = {};
     const comment = evidence.comment?.trim();
     if (comment) patch.comment = comment;
-    if (evidence.location) Object.assign(patch, { checkInLat: evidence.location.lat, checkInLng: evidence.location.lng });
+    // §11.8.7: the position goes as `lat` / `lng` (the server reads `lat ?? checkInLat`).
+    if (evidence.location) Object.assign(patch, { lat: evidence.location.lat, lng: evidence.location.lng });
     const op = await engine.resubmitWithPayload(operationId, patch);
     if (op && op.entity === 'visit') {
       const v = await repos.visits.get(op.entityId);
       if (v) {
+        const target = typeof (op.payload as { status?: unknown }).status === 'string' ? String((op.payload as { status: string }).status) : v.status;
         await repos.visits.upsert({
           ...v,
           ...(comment && !v.notes ? { notes: comment } : {}),
-          ...(evidence.location ? { checkInLat: evidence.location.lat, checkInLng: evidence.location.lng } : {}),
+          ...(evidence.location ? visitGpsPatch(target, evidence.location) : {}),
         });
       }
     }
@@ -1426,6 +1426,17 @@ export const actions = {
     await kv.setItem(MOCK_AUTHZ_VERSION_KEY, String((await mockAuthzVersion(kv)) + 1));
     if (get().session === 'signedIn') await actions.heartbeat(true);
   },
+  /**
+   * Mock "manager" moves a customer out of / back into the user's scope (§11.8.7): the next delta pull tombstones it
+   * (or sends it again); queued edits on it become Sync issues.
+   */
+  async setMockCustomerOutOfScope(customerId: string, out: boolean) {
+    const list = new Set(await mockOutOfScopeCustomers(kv));
+    if (out) list.add(customerId);
+    else list.delete(customerId);
+    await kv.setItem(MOCK_OUT_OF_SCOPE_CUSTOMERS_KEY, JSON.stringify([...list]));
+    if (get().session === 'signedIn' && get().online) await actions.syncNow(true);
+  },
   /** Mock "Org Admin" withdraws the location-disclosure acceptance (the next bootstrap asks again). */
   async resetMockLocationDisclosure() {
     await mockResetLocationDisclosures(kv);
@@ -1444,7 +1455,19 @@ export const actions = {
   },
 };
 
-async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>) {
+/**
+ * §11.8.7: where a transition's position is kept, like the server — check-in GPS when the target state's category is
+ * IN_PROGRESS, check-out GPS (with the time) for any other transition.
+ */
+function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
+  const wf = get().bootstrap?.workflows.visit;
+  const category = wf ? stateOf(wf, targetState)?.category : undefined;
+  return category === 'IN_PROGRESS'
+    ? { checkInLat: loc.lat, checkInLng: loc.lng }
+    : { checkOutAt: new Date().toISOString(), checkOutLat: loc.lat, checkOutLng: loc.lng };
+}
+
+async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null) {
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
@@ -1453,12 +1476,15 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
   const tr = transitionFor(boot.workflows.visit, v.status, action);
   const missing: string[] = [];
-  if (needsGps(tr) && (patch.checkInLat == null || patch.checkInLng == null)) missing.push('gps');
+  if (needsGps(tr) && !loc) missing.push('gps');
   if (needsComment(tr) && !(patch.comment ?? patch.notes)) missing.push('comment');
   if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
-  const payload = { ...patch, status: to };
+  // §11.8.7 VisitActionPayload: the device position at the transition is `lat` / `lng` (any transition).
+  const payload = { ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng } : {}) };
   // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
-  const local = { ...patch, status: to, ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}) };
+  const local = {
+    ...patch, status: to, ...(loc ? visitGpsPatch(to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
+  };
   delete (local as Record<string, unknown>).comment;
   const db = await getDb();
   await db.withTransactionAsync(async () => {

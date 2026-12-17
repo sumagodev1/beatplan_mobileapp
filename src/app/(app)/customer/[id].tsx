@@ -48,7 +48,6 @@ function CustomerDetail() {
   // unplanned entry state (tenant data); the server checks it again.
   const canExecuteVisit = useCan('visit.execute');
   const canUnplanned = useApp((s) => canCreateUnplannedVisit(s.bootstrap)) && canExecuteVisit;
-  const meId = useApp((s) => s.bootstrap?.user.id ?? s.me?.user.id ?? null);
   const visitsOn = useModuleEnabled('visits');
   const errorText = useErrorText();
   const [unplannedBusy, setUnplannedBusy] = useState(false);
@@ -129,7 +128,9 @@ function CustomerDetail() {
   };
 
   // UI review M18: the primary action stays in reach — sticky in the footer, not mid-scroll.
-  const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]) && (!c.assignedUserId || c.assignedUserId === meId);
+  // §11.8.7: any customer the phone holds is in the caller's scope (own, territory / team, or on one of the caller's
+  // beats) — the server accepts the visit CREATE for all of them, so no "assigned to me" check here.
+  const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]);
   const footer = showUnplanned ? (
     <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={startUnplanned} />
   ) : undefined;

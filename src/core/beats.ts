@@ -1,8 +1,10 @@
 /**
- * Assigned beats on the phone (PHASE7_CONTRACT §11.6): pulled dataset `beats` (entity `beat`, module beat_planning),
- * read-only in Phase 7. The server sends a record while the user has an assignment running today or later (directly
- * or through a team) and a tombstone once it ended; the phone filters by day (preferred days) and by the assignment's
- * effective dates. Pure (unit-tested).
+ * Assigned beats on the phone (PHASE7_CONTRACT §11.6, §11.8.6): pulled dataset `beats` (entity `beat`, module
+ * beat_planning), read-only in Phase 7. The server sends a record while the user has an assignment window running today
+ * or later (directly or through a team) and a tombstone once none remains; `assignments` lists every such window (team
+ * periods already clipped to the membership dates, overlapping / touching periods merged). Nothing bumps the record when
+ * a window starts or ends, so the phone decides "mine on day D" locally (offline included) from those dates, and by
+ * preferred days. Pure (unit-tested).
  */
 import { z } from 'zod';
 import { WEEKDAYS, weekdayOf, type Weekday } from './calendar';
@@ -18,14 +20,21 @@ export type BeatRecordWire = {
   active: boolean;
   customers: { customerId: string; sequence: number }[];
   /** sequence order; deleted customers dropped */ customerIds: string[];
-  assignment: { effectiveFrom: string; effectiveTo: string | null; via: 'EMPLOYEE' | 'TEAM' };
+  assignment: BeatAssignmentWire;
+  /** §11.8.6: every window (sorted by effectiveFrom, inclusive org-local days, null = open) in which the caller covers it. */
+  assignments: BeatAssignmentWire[];
   effectiveFrom: string; effectiveTo: string | null; version: number;
 };
+export type BeatAssignmentWire = { effectiveFrom: string; effectiveTo: string | null; via: 'EMPLOYEE' | 'TEAM' };
 
 const weekday = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 3).toUpperCase() : v), z.enum(WEEKDAYS));
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
 const optStr = z.string().nullish().transform((v) => v ?? null);
 const labels = z.object({ en: z.string().optional(), hi: z.string().optional(), mr: z.string().optional() }).partial();
+
+const period = z.object({ effectiveFrom: isoDate.nullish(), effectiveTo: isoDate.nullish(), via: z.enum(['EMPLOYEE', 'TEAM']).nullish().catch(null) });
+type Period = { effectiveFrom: string | null; effectiveTo: string | null; via: 'EMPLOYEE' | 'TEAM' | null };
+const toPeriod = (p: z.infer<typeof period>): Period => ({ effectiveFrom: p.effectiveFrom ?? null, effectiveTo: p.effectiveTo ?? null, via: p.via ?? null });
 
 const rawBeat = z.object({
   id: z.string(),
@@ -47,10 +56,13 @@ const rawBeat = z.object({
   customers: z.array(z.object({ customerId: z.string(), sequence: z.number().int() })).catch([]),
   customerIds: z.array(z.string()).catch([]),
   /** The user's assignment period (direct or via a team), effective-dated; missing = open. */
-  assignment: z
-    .object({ effectiveFrom: isoDate.nullish(), effectiveTo: isoDate.nullish(), via: z.enum(['EMPLOYEE', 'TEAM']).nullish() })
+  assignment: period.nullish().catch(null),
+  /** §11.8.6 windows; missing (older server) = `assignment` alone. Unreadable entries are dropped. */
+  assignments: z
+    .array(z.unknown())
     .nullish()
-    .catch(null),
+    .catch(null)
+    .transform((a) => (a ? a.map((x) => period.safeParse(x)).filter((r) => r.success).map((r) => r.data) : null)),
   effectiveFrom: isoDate.nullish().catch(null),
   effectiveTo: isoDate.nullish().catch(null),
   version: z.number().int().nullish().transform((v) => v ?? null),
@@ -80,6 +92,15 @@ export const beatRecordSchema = rawBeat.transform((b) => ({
           via: b.assignment?.via ?? null,
         }
       : null,
+  /**
+   * The windows the phone decides by (§11.8.6): the server's `assignments` when sent (an empty list = none left), else
+   * the single `assignment` / top-level dates of an older server, else open (no dates known).
+   */
+  windows: b.assignments
+    ? [...b.assignments.map(toPeriod)].sort((x, y) => (x.effectiveFrom ?? '').localeCompare(y.effectiveFrom ?? ''))
+    : b.assignment || b.effectiveFrom || b.effectiveTo
+      ? [{ effectiveFrom: b.assignment?.effectiveFrom ?? b.effectiveFrom ?? null, effectiveTo: b.assignment?.effectiveTo ?? b.effectiveTo ?? null, via: b.assignment?.via ?? null }]
+      : [{ effectiveFrom: null, effectiveTo: null, via: null }],
   version: b.version,
 }));
 export type Beat = z.infer<typeof beatRecordSchema>;
@@ -89,13 +110,14 @@ export function parseBeat(v: unknown): Beat | null {
   return r.success ? r.data : null;
 }
 
-/** Active, assigned on `date` (effective dates inclusive). */
+/** The window covering `date` (effective dates inclusive), or null. */
+export function windowOn(b: Pick<Beat, 'windows'>, date: string): Period | null {
+  return b.windows.find((w) => (!w.effectiveFrom || date >= w.effectiveFrom) && (!w.effectiveTo || date <= w.effectiveTo)) ?? null;
+}
+
+/** Active, and some assignment window covers `date` (§11.8.6 phone rule: effectiveFrom ≤ D ≤ effectiveTo ?? ∞). */
 export function isBeatAssignedOn(b: Beat, date: string): boolean {
-  if (!b.active) return false;
-  const a = b.assignment;
-  if (a?.effectiveFrom && date < a.effectiveFrom) return false;
-  if (a?.effectiveTo && date > a.effectiveTo) return false;
-  return true;
+  return b.active && windowOn(b, date) !== null;
 }
 
 /** Beats for one day: assigned that day and the day is a preferred day (no preferred days = any day). */

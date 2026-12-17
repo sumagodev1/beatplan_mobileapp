@@ -79,6 +79,7 @@ export function customerFromServer(r: R): Customer {
     territoryName: str(r.territoryName),
     assignedUserId: str(r.assignedUserId),
     status: str(r.status),
+    active: typeof r.active === 'boolean' ? r.active : null,
     verificationStatus: str(r.verificationStatus),
     verificationLabels: labelsOf(r.verificationLabels),
     verificationCategory: str(r.verificationCategory),
@@ -155,8 +156,12 @@ export function isActiveStatus(code: string | null | undefined, statuses?: reado
   return code.toUpperCase() !== 'INACTIVE';
 }
 
-/** Inactive customers stay for history but are not offered (lists, duplicate checks, beats). */
-export function isActiveCustomer(c: Pick<Customer, 'status'>, statuses?: readonly Pick<MasterValue, 'code' | 'metadata'>[] | null): boolean {
+/**
+ * Inactive customers stay for history but are not offered (lists, duplicate checks, beats). The server's `active`
+ * (§11.8.4, computed from the same metadata) wins when the record carries it; else the offline master list decides.
+ */
+export function isActiveCustomer(c: { status?: string | null; active?: boolean | null }, statuses?: readonly Pick<MasterValue, 'code' | 'metadata'>[] | null): boolean {
+  if (typeof c.active === 'boolean') return c.active;
   return isActiveStatus(c.status, statuses);
 }
 

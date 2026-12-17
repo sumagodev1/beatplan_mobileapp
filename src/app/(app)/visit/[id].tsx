@@ -101,7 +101,7 @@ function VisitScreen() {
     const reason = notes.trim();
     if (needsComment(transitionFor(wf!, visit!.status, pending)) && !reason) return setErrors({ notes: { key: 'visit.commentRequired' } });
     setErrors({});
-    if (await run(() => actions.runVisitAction(visit!.id, pending, reason || null))) setPending(null);
+    if (await run(async () => actions.runVisitAction(visit!.id, pending, reason || null, await getLocation(false)))) setPending(null);
   }
   const closeConfirm = () => {
     setPending(null);
@@ -114,12 +114,12 @@ function VisitScreen() {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
-      if (await run(() => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes))) goBack();
+      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await getLocation(false)))) goBack();
     } else if (mode === 'missed') {
       const v = validate(visitMissedSchema, { reason: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
-      if (await run(() => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes))) goBack();
+      if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await getLocation(false)))) goBack();
     }
   }
 

@@ -5,7 +5,7 @@ import type { DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
-import type { LocalApplier, OutboxOperation, PullChange, PullDataset, PushResult, SyncEntity, SyncStatus } from '../sync/types';
+import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
 type R = Record<string, unknown>;
@@ -44,7 +44,7 @@ function customerData(c: Customer): string {
     district: c.district, state: c.state, pinCode: c.pincode,
     territoryName: c.territoryName, assignedUserId: c.assignedUserId, verificationLabels: c.verificationLabels, verificationCategory: c.verificationCategory,
     locationAccuracyM: c.locationAccuracyM, locationCapturedAt: c.locationCapturedAt, parentCustomerId: c.parentCustomerId,
-    contacts: c.contacts, customData: c.customData,
+    contacts: c.contacts, customData: c.customData, active: c.active ?? null,
   });
 }
 export function visitFromRow(r: R): WithSync<Visit> {
@@ -53,6 +53,7 @@ export function visitFromRow(r: R): WithSync<Visit> {
     status: String(r.status), outcome: str(r.outcome), notes: str(r.notes), missedReason: str(r.missed_reason),
     checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
     completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+    checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat), checkOutLng: num(r.check_out_lng),
   };
 }
 export function attendanceFromRow(r: R): WithSync<Attendance> {
@@ -81,11 +82,21 @@ export function createRepositories(db: Db) {
     /** Every stored customer's duplicate-check fields (PHASE7 §4 offline pre-check). */
     async duplicateRows(): Promise<DuplicateRow[]> {
       const d = await db();
-      const rows = await d.getAllAsync<R>('SELECT id, code, name, phone, tax_id, lat, lng, status FROM customers');
-      return rows.map((r) => ({
-        id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
-        lat: num(r.lat), lng: num(r.lng), status: str(r.status),
-      }));
+      const rows = await d.getAllAsync<R>('SELECT id, code, name, phone, tax_id, lat, lng, status, data FROM customers');
+      return rows.map((r) => {
+        let extra: R = {};
+        try {
+          extra = r.data ? (JSON.parse(String(r.data)) as R) : {};
+        } catch {
+          extra = {};
+        }
+        const accuracy = num(extra.locationAccuracyM);
+        return {
+          id: String(r.id), code: str(r.code), name: String(r.name), phone: str(r.phone), taxId: str(r.tax_id),
+          lat: num(r.lat), lng: num(r.lng), status: str(r.status), locationAccuracyM: accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
+          active: typeof extra.active === 'boolean' ? extra.active : null,
+        };
+      });
     },
     async byIds(ids: readonly string[]): Promise<WithSync<Customer>[]> {
       if (!ids.length) return [];
@@ -171,13 +182,15 @@ export function createRepositories(db: Db) {
       const d = await db();
       await d.runAsync(
         `INSERT INTO visits (id, customer_id, planned_date, sequence, status, outcome, notes, missed_reason, check_in_at,
-           check_in_lat, check_in_lng, completed_at, version, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, planned_date=excluded.planned_date,
            sequence=excluded.sequence, status=excluded.status, outcome=excluded.outcome, notes=excluded.notes,
            missed_reason=excluded.missed_reason, check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
-           check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at`,
+           check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at,
+           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng`,
         [v.id, v.customerId, v.plannedDate, v.sequence, v.status, v.outcome, v.notes, v.missedReason, v.checkInAt,
-          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now()],
+          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null],
       );
     },
   };
@@ -353,6 +366,18 @@ export function createRepositories(db: Db) {
             else await d.runAsync('INSERT OR REPLACE INTO beats (id, name, data, version, updated_at) VALUES (?,?,?,?,?)', [b.id, b.name, JSON.stringify(ch.record), b.version, Date.now()]);
             continue;
           }
+          if (dataset === 'customers' && ch.deleted) {
+            // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
+            // it goes from the phone even with unsent edits. Those edits are not dropped: still-queued ops on it become
+            // issues under Sync (the server would refuse them now), kept with their payload for the user to see.
+            await d.runAsync('DELETE FROM customers WHERE id = ?', [ch.id]);
+            await d.runAsync(
+              `UPDATE outbox SET status = 'FAILED', last_error_code = ?, last_error_message = ?, last_error_details = ?, updated_at = ?
+               WHERE entity = 'customer' AND entity_id = ? AND status = 'QUEUED'`,
+              [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify({ reason: CUSTOMER_LEFT_SCOPE.reason }), Date.now(), ch.id],
+            );
+            continue;
+          }
           if (await hasPendingOps(ch.id)) continue; // keep local edit; push decides (may CONFLICT)
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
@@ -424,6 +449,7 @@ function fromCamelVisit(r: R): Visit {
     sequence: num(r.sequence), status: String(r.status), outcome: str(r.outcome), notes: str(r.notes),
     missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     completedAt: str(r.completedAt), version: num(r.version),
+    checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng),
   };
 }
 function fromCamelAttendance(r: R): Attendance {

@@ -78,6 +78,10 @@ const MIGRATIONS: string[] = [
    CREATE TABLE IF NOT EXISTS beats (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, version INTEGER,
      updated_at INTEGER NOT NULL);
    DELETE FROM sync_cursors WHERE dataset = 'customers';`,
+  // PHASE7 §11.8.7: a visit's check-out GPS (the position at a transition out of IN_PROGRESS, stored by the server).
+  `ALTER TABLE visits ADD COLUMN check_out_at TEXT;
+   ALTER TABLE visits ADD COLUMN check_out_lat REAL;
+   ALTER TABLE visits ADD COLUMN check_out_lng REAL;`,
 ];
 
 async function getKey(): Promise<string> {

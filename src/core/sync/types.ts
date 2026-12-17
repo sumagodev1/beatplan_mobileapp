@@ -200,3 +200,9 @@ export type PushErrorDetails = {
   /** PHASE7 review H1 / UI review M15: DUPLICATE_SUSPECTED — how many matches are outside the caller's scope (redacted). */
   hiddenMatches?: number;
 };
+
+/**
+ * A queued customer op whose customer the pull tombstoned (§11.8.7: left the caller's scope, or deleted). The phone
+ * removes the customer and turns the op into an issue (FAILED, this code + `details.reason`) instead of dropping it.
+ */
+export const CUSTOMER_LEFT_SCOPE = { code: 'SCOPE_VIOLATION', reason: 'CUSTOMER_LEFT_SCOPE' } as const;

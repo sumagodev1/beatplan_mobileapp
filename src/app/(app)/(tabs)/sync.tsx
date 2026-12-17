@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, engine, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -110,13 +110,13 @@ export default function SyncCentre() {
       ) : null}
       {data !== null && shown.length === 0 ? <Empty icon={tab === 'failed' || tab === 'hold' ? 'info' : 'check'} message={t(EMPTY_KEY[tab])} /> : null}
       {shown.map((op) => (
-        <OpCard key={op.operationId} op={op} waiting={waitsForEarlierChange(op, ops)} errorText={(c) => errorText(new ApiError(toErrorCode(c), '', false))} />
+        <OpCard key={op.operationId} op={op} waiting={waitsForEarlierChange(op, ops)} errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))} />
       ))}
     </Screen>
   );
 }
 
-function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: boolean; errorText: (code: string) => string }) {
+function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: boolean; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -206,6 +206,11 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         </>
       ) : missing ? (
         <EvidenceFix op={op} missing={missing} />
+      ) : customerLeftScope(op) ? (
+        <>
+          <Body testID="op-customer-left-scope">{t('sync.customerLeftScope')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+        </>
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
           <Body testID="op-forbidden">{t(forbidden.key)}</Body>
@@ -216,7 +221,7 @@ function OpCard({ op, waiting, errorText }: { op: OutboxOperation; waiting: bool
         </>
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
         <>
-          <Body muted>{errorText(op.lastErrorCode)}</Body>
+          <Body muted>{errorText(op.lastErrorCode, op.lastErrorDetails)}</Body>
           {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
             <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           ) : null}

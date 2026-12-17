@@ -4,7 +4,7 @@
  * never an issue (red) and never in alert badges.
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
-import { isHeldOp, type OutboxOperation } from '../core/sync/types';
+import { CUSTOMER_LEFT_SCOPE, isHeldOp, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
@@ -111,4 +111,10 @@ export function evidenceMissing(op: Pick<OutboxOperation, 'status' | 'lastErrorC
 /** The user can add everything that is missing on the phone (comment typed, GPS captured) and send again. */
 export function evidenceResolvable(missing: readonly string[] | null): boolean {
   return !!missing && missing.length > 0 && missing.every((k) => RESOLVABLE_EVIDENCE.has(k));
+}
+
+/** §11.8.7: the op's customer left the user's list (the pull tombstoned it); the change was kept, not sent. */
+export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
 }

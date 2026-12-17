@@ -4,11 +4,13 @@
  * ({ id, name, code, distanceM, score, matchedOn[] }) so the phone shows one dialog for both.
  *
  *  - exact: phone (digits, last 10), tax ID (letters + digits, upper case), code (trimmed, upper case);
- *  - fuzzy: name similarity ≥ threshold AND both points known AND distance ≤ radius (default 200 m).
+ *  - fuzzy: name similarity ≥ threshold AND both points known AND distance ≤ radius (default 200 m); skipped when
+ *    either point's `locationAccuracyM` is larger than the radius (geocoded / low-accuracy point, §11.8.1 R-M3 — as the
+ *    server does).
  * Thresholds come from the effective policy (`customer` section) with the contract defaults. Pure (unit-tested).
  */
 import type { MasterValue } from '../db/models';
-import { isActiveStatus } from './record';
+import { isActiveCustomer } from './record';
 
 export type MatchKind = 'phone' | 'taxId' | 'code' | 'name';
 /**
@@ -33,8 +35,10 @@ export type DuplicateProbe = {
   code?: string | null;
   lat?: number | null;
   lng?: number | null;
+  /** GPS accuracy of the point in metres (null = unknown, treated as precise, like the server). */
+  locationAccuracyM?: number | null;
 };
-export type DuplicateRow = DuplicateProbe & { id: string; status?: string | null };
+export type DuplicateRow = DuplicateProbe & { id: string; status?: string | null; /** server `active` when known (§11.8.4) */ active?: boolean | null };
 
 export type DuplicateRules = { radiusM: number; nameThreshold: number; fuzzyName: boolean };
 export const DEFAULT_DUPLICATE_RULES: DuplicateRules = { radiusM: 200, nameThreshold: 0.8, fuzzyName: true };
@@ -105,6 +109,10 @@ export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** §11.8.1 (R-M3): a point whose accuracy is worse than the radius cannot tell "nearby" apart. */
+export const tooCoarse = (p: { locationAccuracyM?: number | null }, radiusM: number): boolean =>
+  typeof p.locationAccuracyM === 'number' && Number.isFinite(p.locationAccuracyM) && p.locationAccuracyM > radiusM;
+
 const hasPoint = (p: { lat?: number | null; lng?: number | null }): p is { lat: number; lng: number } =>
   typeof p.lat === 'number' && typeof p.lng === 'number' && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 
@@ -125,14 +133,14 @@ export function findDuplicates(
   const out: DuplicateCandidate[] = [];
   for (const r of rows) {
     if (probe.id && r.id === probe.id) continue;
-    if (!isActiveStatus(r.status, statuses)) continue;
+    if (!isActiveCustomer(r, statuses)) continue;
     const matchedOn: MatchKind[] = [];
     if (phone && normalizePhone(r.phone) === phone) matchedOn.push('phone');
     if (tax && normalizeTaxId(r.taxId) === tax) matchedOn.push('taxId');
     if (code && normalizeCode(r.code) === code) matchedOn.push('code');
     const dist = hasPoint(probe) && hasPoint(r) ? distanceM(probe, r) : null;
     let score = matchedOn.length ? 1 : 0;
-    if (rules.fuzzyName && dist !== null && dist <= rules.radiusM) {
+    if (rules.fuzzyName && dist !== null && dist <= rules.radiusM && !tooCoarse(probe, rules.radiusM) && !tooCoarse(r, rules.radiusM)) {
       const sim = nameSimilarity(probe.name, r.name);
       if (sim >= rules.nameThreshold) {
         matchedOn.push('name');

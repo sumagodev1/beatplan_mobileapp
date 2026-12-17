@@ -22,6 +22,11 @@ export type Customer = {
   territoryNodeId: string | null; territoryName: string | null; assignedUserId: string | null;
   /** Customer status master code (ACTIVE / INACTIVE by seed); null = active (older server). */
   status: string | null;
+  /**
+   * §11.8.4 `CustomerRow.active`: the server's own "the status counts as active" (customer_status metadata.active), when
+   * a record carries it; null = not sent (the offline master list decides, isActiveCustomer).
+   */
+  active?: boolean | null;
   /** `customer_verification` workflow state code; null = no verification (policy off / older server). */
   verificationStatus: string | null;
   /** Workflow state labels when the server sends them (display only). */
@@ -37,6 +42,8 @@ export type Visit = {
   id: string; customerId: string; plannedDate: string; sequence: number | null; status: string;
   outcome: string | null; notes: string | null; missedReason: string | null; checkInAt: string | null;
   checkInLat: number | null; checkInLng: number | null; completedAt: string | null; version: number | null;
+  /** §11.8.7 VisitRecord: position at the transition out of IN_PROGRESS (server time); absent = none known. */
+  checkOutAt?: string | null; checkOutLat?: number | null; checkOutLng?: number | null;
 };
 export type Attendance = {
   id: string; date: string; checkInAt: string | null; checkInLat: number | null; checkInLng: number | null;

@@ -383,7 +383,8 @@
       "gpsFailed": "Could not get your location. Turn on location and try again.",
       "send": "Add and send again",
       "sendWithLocation": "Add my location and send again"
-    }
+    },
+    "customerLeftScope": "This customer is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -447,7 +448,8 @@
     "devResetDisclosure": "Ask for location agreement again",
     "approvalElsewhere": "Another approver decides a request",
     "approvalsReset": "Reset demo approvals",
-    "publishConfig": "Publish a form / master change"
+    "publishConfig": "Publish a form / master change",
+    "devCustomerInScope": "Customer {{id}} in my scope"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -507,7 +509,9 @@
     "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
     "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web.",
     "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
-    "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again."
+    "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again.",
+    "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
+    "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator."
   },
   "validation": {
     "required": "This field is required.",
