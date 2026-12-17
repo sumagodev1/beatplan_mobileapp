@@ -3,6 +3,7 @@
  * the mock approvals server mirrors the shipped contract (boxes, visibility, action check order, replay, ALL / ANY,
  * delegates, version rules); decisions queued by builds before 2026-12-16 are taken out of the outbox with a note.
  */
+import { planApprovalRows } from '../core/plans';
 import {
   actionBody, approvalErrorReason, canTake, conflictStatus, decisionFailure, historyShowsDecision, inboxBoxOf, legacyNoteOf, migrateLegacyDecisions,
   parseApprovalDetail, parseInboxPage, reasonError, type LegacyDecisionNote,
@@ -152,15 +153,16 @@ describe('mock approvals server mirrors §11.6', () => {
   it('box=mine (approver or delegate, newest first) ⊇ box=delegated; status filter; keyset pages', async () => {
     const { s } = server();
     const mine = await s.inbox({ box: 'mine', status: 'PENDING' });
-    expect(mine.items.map((i) => i.id)).toEqual(['apr-1004', 'apr-1003', 'apr-1001', 'apr-1002']);
+    expect(mine.items.map((i) => i.id)).toEqual(['apr-1007', 'apr-1004', 'apr-1006', 'apr-1003', 'apr-1001', 'apr-1002']); // apr-1006 / 1007: PHASE8 plan + plan_change core objects
     const delegated = await s.inbox({ box: 'delegated' });
     expect(delegated.items.map((i) => i.id)).toEqual(['apr-1003']);
     expect(delegated.items[0]!.mine).toEqual({ via: 'DELEGATED', delegatedFrom: { id: 'u-4', name: 'Amit Deshmukh' } });
-    expect(mine.items[0]).toMatchObject({ step: { index: 0, count: 1, mode: 'ALL' }, mine: { via: 'ROUTE', delegatedFrom: null } });
+    expect(mine.items.find((i) => i.id === 'apr-1004')).toMatchObject({ step: { index: 0, count: 1, mode: 'ALL' }, mine: { via: 'ROUTE', delegatedFrom: null } });
     const p1 = await s.inbox({ box: 'mine', limit: 3 });
-    expect(p1.nextCursor).toBe('apr-1001');
+    expect(p1.nextCursor).toBe('apr-1006');
     const p2 = await s.inbox({ box: 'mine', limit: 3, cursor: p1.nextCursor });
-    expect(p2).toEqual({ items: [expect.objectContaining({ id: 'apr-1002' })], nextCursor: null });
+    expect(p2.items.map((i) => i.id)).toEqual(['apr-1003', 'apr-1001', 'apr-1002']);
+    expect(p2.nextCursor).toBeNull();
     expect((await s.inbox({ box: 'mine', status: 'APPROVED' })).items).toEqual([]);
   });
 
@@ -200,11 +202,21 @@ describe('mock approvals server mirrors §11.6', () => {
     expect(hidden.form?.schema ?? null).toBeNull();
     expect(hidden.can).toMatchObject({ approve: false, comment: false });
     // A REMOVED approver row (re-routed away) does not make u-4 a participant.
-    const state = JSON.parse(t.kv.m.get('mock-approvals-state-v2')!) as { requests: Record<string, { steps: { approvers: { userId: string; status: string }[] }[] }> };
+    const state = JSON.parse(t.kv.m.get('mock-approvals-state-v3')!) as { requests: Record<string, { steps: { approvers: { userId: string; status: string }[] }[] }> };
     for (const a of state.requests['apr-1003']!.steps[0]!.approvers) if (a.userId === 'u-4') a.status = 'REMOVED';
-    t.kv.m.set('mock-approvals-state-v2', JSON.stringify(state));
+    t.kv.m.set('mock-approvals-state-v3', JSON.stringify(state));
     t.as({ id: 'u-4', permissions: ACT });
     await expect(t.s.request('apr-1003')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+  });
+
+  it('PHASE8 core objects (plan, plan_change): always SNAPSHOT, no entity form, rows read by planApprovalRows', async () => {
+    const t = server();
+    const plan = await t.s.request('apr-1006');
+    expect(plan).toMatchObject({ entityKey: 'plan', record: { dataSource: 'SNAPSHOT', data: { kind: 'WEEK', ownerUserId: 'u-1' } }, form: { schema: null } });
+    expect(planApprovalRows(plan.entityKey, plan.record!.data)!.map((r) => r.key)).toEqual(['kind', 'period']);
+    const change = await t.s.request('apr-1007');
+    expect(change).toMatchObject({ entityKey: 'plan_change', record: { dataSource: 'SNAPSHOT', data: { planKind: 'DAY', added: 1, removed: 1, updated: 0 } } });
+    expect(planApprovalRows(change.entityKey, change.record!.data)!.find((r) => r.key === 'reason')).toMatchObject({ type: 'text' });
   });
 
   it('ANY step: approve moves to the next step (version + 1); replay = 201 replayed with the CURRENT status', async () => {

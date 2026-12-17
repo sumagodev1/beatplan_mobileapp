@@ -1,5 +1,5 @@
 /**
- * PHASE8_CONTRACT §3 mobile screens: Beat tab visits with plan source badges + original history, the week plan view
+ * PHASE8_CONTRACT §3 / §11 mobile screens: Beat tab visits with plan source badges + original history, the week plan view
  * (and the change-request entry gated by permission + policy, off while offline), missed visit remark by reason
  * metadata, My targets (cached copy with "as of" offline), issues (online-only list / raise) and the change request
  * form. en / hi / mr.
@@ -21,6 +21,8 @@ import VisitScreen from '../app/(app)/visit/[id]';
 import TargetsScreen from '../app/(app)/targets';
 import IssuesScreen from '../app/(app)/issues';
 import PlanChangeScreen from '../app/(app)/plan-change';
+import IssueScreen from '../app/(app)/issues/[id]';
+import { parseIssueDetail, type IssueDetail } from '../core/issues';
 
 jest.mock('expo-router', () => {
   const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -67,16 +69,24 @@ const plans = demoPlans(TODAY, WEEK).map((p) => parsePlan(p)!) as Plan[];
 const dayItems = plans.find((p) => p.kind === 'DAY')!.items;
 const customers = demoCustomers().map((c) => ({ ...customerFromServer(c), syncStatus: 'SYNCED' as const }));
 const visits = dayItems.map((it, i) => ({
-  id: it.visitId!, customerId: it.customerId, plannedDate: TODAY, sequence: i + 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+  id: it.visitId!, customerId: it.customerId!, plannedDate: TODAY, sequence: i + 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
   checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, syncStatus: 'SYNCED' as const,
   customerName: customers.find((c) => c.id === it.customerId)?.name ?? null, customerAddress: null,
 }));
 const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }));
 const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({ ...demoBootstrap, orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] }, calendar: demoCalendar(TODAY), ...over });
 const targets = {
-  periodKind: 'MONTH' as const, periodStart: '2026-12-01', periodEnd: '2026-12-31', computedAt: null,
-  rows: [{ typeCode: 'VISIT', typeLabels: null, unit: 'COUNT' as const, target: 400, planned: 380, actual: 300, gap: 100, achievementPct: 75 }],
+  periodKind: 'MONTH' as const, periodId: 'per-month', periodStart: '2026-12-01', periodEnd: '2026-12-31', periodLabel: '2026-12', asOf: null,
+  items: [{ typeCode: 'VISIT', typeLabels: null, unit: 'COUNT' as const, target: 400, planned: 380, actual: 300, gap: 100, achievementPct: 75 }],
 };
+
+function issueDetail(over: Record<string, unknown> = {}): IssueDetail {
+  return parseIssueDetail({
+    id: 'iss-1', typeCode: null, title: 'Stock', description: null, status: 'OPEN', statusLabels: null, statusCategory: 'OPEN', raisedBy: { id: 'u-1', name: 'Rahul' },
+    owner: { id: 'u-2', name: 'Suresh' }, customerId: null, visitId: null, exceptionId: null, escalationLevel: 0, slaDueAt: null, overdue: false, resolvedAt: null,
+    commentCount: 0, version: 1, createdAt: '2026-12-16T05:00:00Z', updatedAt: '2026-12-16T05:00:00Z', actions: [], comments: [], ...over,
+  });
+}
 
 async function setLang(lng: string) {
   await act(async () => {
@@ -127,8 +137,8 @@ describe('Beat tab: today in plan sequence with badges and history', () => {
     act(() => useApp.setState({ online: false }));
     await waitFor(() => expect(screen.getByText('Plan changes need a connection.')).toBeTruthy());
   });
-  it('policy planning.fieldChangeRequestAllowed=false hides the change request', async () => {
-    useApp.setState({ bootstrap: boot({ policy: { ...(demoBootstrap.policy ?? {}), planning: { fieldChangeRequestAllowed: false } } as Bootstrap['policy'] }) });
+  it('policy planning.fieldCanProposeChanges=false hides the change request', async () => {
+    useApp.setState({ bootstrap: boot({ policy: { ...(demoBootstrap.policy ?? {}), planning: { fieldCanProposeChanges: false } } as Bootstrap['policy'] }) });
     render(<BeatScreen />);
     fireEvent.press(await screen.findByTestId('beat-view-plan'));
     await screen.findByTestId('week-plan');
@@ -203,8 +213,7 @@ describe('Issues (online only)', () => {
   });
   it('lists my issues and raises one to my manager', async () => {
     jest.spyOn(actions, 'myIssues').mockResolvedValue([]);
-    const created = { id: 'iss-1', title: 'Stock', status: 'OPEN', statusLabels: null, statusCategory: 'OPEN', owner: { id: 'u-2', name: 'Suresh' }, raisedBy: null, commentCount: 0, createdAt: '2026-12-16T05:00:00Z', updatedAt: '2026-12-16T05:00:00Z' };
-    const create = jest.spyOn(actions, 'createIssue').mockResolvedValue(created as never);
+    const create = jest.spyOn(actions, 'createIssue').mockResolvedValue(issueDetail());
     render(<IssuesScreen />);
     expect(await screen.findByText('You have not raised any issue.')).toBeTruthy();
     fireEvent.press(screen.getByTestId('issue-new'));
@@ -212,12 +221,49 @@ describe('Issues (online only)', () => {
     expect(screen.getByText('This field is required.')).toBeTruthy();
     fireEvent.changeText(screen.getByTestId('issue-title'), 'Stock');
     await act(async () => fireEvent.press(screen.getByTestId('issue-submit')));
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Stock', operationId: expect.any(String) }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Stock', operationId: expect.any(String), typeCode: null }));
     expect(await screen.findByTestId('issue-iss-1')).toBeTruthy();
   });
 });
 
+describe('Issue detail (§11.5)', () => {
+  it('thread events are not bubbles; the raiser closes / reopens a resolved issue (reason from the reply box)', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'iss-1' });
+    const resolved = issueDetail({
+      status: 'RESOLVED', statusCategory: 'DONE', version: 4, typeCode: 'STOCK_ISSUE',
+      actions: [{ action: 'reopen', to: 'OPEN', labels: { en: 'Reopen' }, reasonRequired: true }, { action: 'close', to: 'CLOSED', labels: { en: 'Close' }, reasonRequired: false }],
+      comments: [
+        { id: 'c1', kind: 'TRANSITION', author: { id: 'u-2', name: 'Sneha' }, body: '', createdAt: '2026-12-16T05:01:00Z' },
+        { id: 'c2', kind: 'COMMENT', author: { id: 'u-2', name: 'Sneha' }, body: 'Sorted', createdAt: '2026-12-16T05:02:00Z' },
+      ],
+    });
+    jest.spyOn(actions, 'issueDetail').mockResolvedValue(resolved);
+    const move = jest.spyOn(actions, 'issueTransition').mockResolvedValue(issueDetail({ status: 'CLOSED', version: 5 }));
+    render(<IssueScreen />);
+    expect(await screen.findByTestId('issue-event-c1')).toBeTruthy();
+    expect(screen.getByTestId('issue-comment-c2')).toBeTruthy();
+    expect(screen.getByTestId('issue-type')).toBeTruthy();
+    expect(screen.getByText('Stock issue')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('issue-action-reopen')));
+    expect(screen.getByText('Write a reason in the reply box first.')).toBeTruthy();
+    expect(move).not.toHaveBeenCalled();
+    await act(async () => fireEvent.press(screen.getByTestId('issue-action-close')));
+    expect(move).toHaveBeenCalledWith('iss-1', { action: 'close', version: 4, comment: null });
+  });
+});
+
 describe('plan change request', () => {
+  it('sends the diff with the plan version; APPROVED at once reads as applied', async () => {
+    const send = jest.spyOn(actions, 'requestPlanChange').mockResolvedValue({ id: 'pcr-1', planId: 'p', status: 'APPROVED', reason: 'x', approvalRequestId: null, appliedVersion: 3, createdAt: '' });
+    render(<PlanChangeScreen />);
+    const first = dayItems[0]!;
+    fireEvent.press(await screen.findByTestId(`plan-change-choice-${first.id}-REMOVE`));
+    fireEvent.changeText(screen.getByTestId('plan-change-reason'), 'Shop closed');
+    await act(async () => fireEvent.press(screen.getByTestId('plan-change-submit')));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: `pl-day-${TODAY}`, version: 2 }), expect.objectContaining({ reason: 'Shop closed', changes: [{ action: 'REMOVE', itemId: first.id }] }));
+    expect(await screen.findByText('Change applied')).toBeTruthy();
+  });
+
   it('without the permission → permission-denied state', async () => {
     useApp.setState({ bootstrap: boot({ permissions: [] }) });
     render(<PlanChangeScreen />);

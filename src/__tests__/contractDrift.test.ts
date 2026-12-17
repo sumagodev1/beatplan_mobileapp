@@ -34,7 +34,8 @@ import { masterRecord } from '../core/db/repositories';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
 import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
 import {
-  CAPABILITIES, CAPABILITY_GATE, MOBILE_ACCESS_PERMISSION, SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS,
+  CAPABILITIES, CAPABILITY_GATE, FIELD_CHANGE_POLICY, ISSUE_PERMISSIONS, MOBILE_ACCESS_PERMISSION, PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS,
+  SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS, TARGET_VIEW_PERMISSIONS,
 } from '../core/authz';
 import { MAX_TABS } from '../ui/navItems';
 import type { PullChange, PullDataset, PullResponse, PushErrorDetails, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
@@ -46,6 +47,16 @@ import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/custom
 import type { BeatRecordWire } from '../core/beats';
 import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
+import {
+  CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
+  type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
+  type PlanItemWire, type PlanVersionEntryWire, type WorkPlanDetailWire,
+} from '../core/plans';
+import { TARGET_PERIOD_KINDS, type MobileTargetsWire, type TargetAchievementWire, type TargetTypeInfoWire } from '../core/targets';
+import {
+  issueCreateBody, type IssueActionWire, type IssueCommentRequest, type IssueCommentWire, type IssueCreateRequest, type IssueDetailWire, type IssueSummaryWire,
+  type IssueTransitionRequest,
+} from '../core/issues';
 
 // No @types/node in this app: minimal typings for the two fs calls used here.
 declare const __dirname: string;
@@ -664,12 +675,162 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
     const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
     const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true };
-    // PHASE8 §3 `plans`: built from the contract ahead of the backend; allowed missing from the spec only until it ships.
-    const ahead = sorted(phone).filter((x) => !datasets.includes(x));
-    expect(ahead).toEqual(datasets.includes('plans') ? [] : ['plans']);
-    expect([...datasets].sort()).toEqual(sorted(phone).filter((x) => !ahead.includes(x)));
+    expect([...datasets].sort()).toEqual(sorted(phone));
     expect(DATASET_MODULE.beats).toBe('beat_planning');
     expect(AUTHZ_SEED.syncPullGates).toMatchObject({ beats: 'mobile.beats' });
+  });
+});
+
+/**
+ * PHASE8 §11.0–§11.7 (backend modules 1–7): every wire type of the phone's planning code is compared field by field with
+ * the shipped spec — the `plans` pull record (WorkPlanDetail + PlanItem + PlanItemOrigin + moves), change requests
+ * (PlanChangeRequestCreate / PlanItemInput / PlanItemPatch / PlanChangeRequestRow), my targets (MobileTargets /
+ * TargetAchievement / TargetTypeInfo), issues (IssueSummary / IssueDetail / create / comment / transition) and the
+ * mobile paths, gates, policy name and master remark key. No tolerance: the phone was aligned to the shipped backend.
+ */
+d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
+  const resolve = (x: Schema | undefined): Schema | undefined => {
+    if (!x) return x;
+    if (x.$ref) return schemas()[x.$ref.split('/').pop()!];
+    const alt = x as { anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] };
+    const inner = [...(alt.anyOf ?? []), ...(alt.oneOf ?? []), ...(alt.allOf ?? [])].find((y) => y.$ref || y.properties);
+    return inner ? resolve(inner) : x;
+  };
+  const fieldsOf = (x: Schema | undefined) => Object.keys(resolve(x)?.properties ?? {}).sort();
+  const at = (name: string, path: string) => {
+    let cur: Schema | undefined = schemas()[name];
+    for (const p of path.split('.').filter(Boolean)) cur = p === '[]' ? resolve(cur)?.items : resolve(cur)?.properties?.[p];
+    return cur;
+  };
+  const enumOf = (name: string, field: string) => [...(resolve(propsOf(name, field))?.enum ?? [])].sort();
+
+  const move: Required<PlanItemMoveWire> = { action: '', fromDate: null, toDate: null, fromUserId: null, toUserId: null, reasonCode: null, remark: null, at: '' };
+  const origin: Required<PlanItemOriginWire> = { itemId: '', date: null, userId: null, userName: null, planId: '', reasonCode: null, carryForwardCount: 0, moves: [move] };
+  const item: Required<PlanItemWire> = {
+    id: '', planId: '', itemType: 'VISIT', userId: null, userName: null, customerId: null, customerCode: null, customerName: null, customerLat: null, customerLng: null,
+    beatId: null, beatCode: null, date: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null, expectedOutcome: null,
+    taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED', originItemId: null, sourceItemId: null, state: 'PLANNED',
+    visitId: null, visitStatus: null, origin, version: 1,
+  };
+  const action: Required<PlanActionWire> = { action: '', to: '', labels: {}, reasonRequired: false };
+  const version: Required<PlanVersionEntryWire> = { version: 1, action: '', status: '', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 0 };
+  const changeRow: Required<PlanChangeRequestRowWire> = {
+    id: '', planId: '', planKind: 'DAY', planTitle: '', ownerUserId: null, ownerName: null, status: 'PENDING', reason: '', diff: { add: [], remove: [], update: [] },
+    requestedBy: '', requestedByName: null, approvalRequestId: null, decidedBy: null, decidedAt: null, decisionComment: null, planVersion: 1, appliedVersion: null,
+    version: 1, createdAt: '',
+  };
+  const plan: Required<WorkPlanDetailWire> = {
+    id: '', kind: 'WEEK', periodId: '', periodStart: '', periodEnd: '', nodeId: null, nodeName: null, ownerUserId: null, ownerName: null, parentPlanId: null, title: '',
+    status: '', statusLabels: {}, statusCategory: '', workflowVersion: 1, locked: true, lockedReason: null, itemCount: 0, visitCount: 0, submittedAt: null, approvedAt: null,
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
+    actions: [action], editable: false, changeRequests: [changeRow], versions: [version],
+  };
+  const input: Required<PlanItemInputWire> = {
+    itemType: 'VISIT', customerId: null, beatId: null, date: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null,
+    expectedOutcome: null, taskRef: null, targetRef: null, metricCode: null, value: null, title: null,
+  };
+  const { itemType: _it, ...patch } = input;
+  void _it;
+  const changeIn: Required<PlanChangeRequestCreate> = { version: 1, reason: '', add: [input], remove: [''], update: [{ id: '', patch }] };
+  const typeInfo: Required<TargetTypeInfoWire> = { code: '', labels: {}, unit: '', aggregation: '', kpiKey: null };
+  const achievement: Required<TargetAchievementWire> = { typeCode: '', type: typeInfo, target: null, planned: null, actual: null, gap: null, achievementPct: null };
+  const targetsWire: Required<MobileTargetsWire> = { periodKind: '', periodId: null, periodStart: '', periodEnd: '', periodLabel: '', items: [achievement], asOf: '' };
+  const person = { id: '', name: '' };
+  const issue: Required<IssueSummaryWire> = {
+    id: '', typeCode: null, title: '', description: null, status: '', statusLabels: null, statusCategory: null, raisedBy: person, owner: person, customerId: null,
+    visitId: null, exceptionId: null, escalationLevel: 0, slaDueAt: null, overdue: false, resolvedAt: null, commentCount: 0, version: 1, createdAt: '', updatedAt: '',
+  };
+  const issueAction: Required<IssueActionWire> = { action: '', to: '', labels: null, reasonRequired: false };
+  const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '' };
+  const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment] };
+  const issueIn: Required<IssueCreateRequest> = { title: '', description: null, typeCode: '', toUserId: '', customerId: null, visitId: null, operationId: '' };
+  const commentIn: Required<IssueCommentRequest> = { body: '', operationId: '' };
+  const transitionIn: Required<IssueTransitionRequest> = { action: '', version: 1, comment: '' };
+
+  it('§11.7 plans pull record = WorkPlanDetail (items, origin, moves, actions, versions, change requests)', () => {
+    expect(keysOf('WorkPlanDetail')).toEqual(sorted(plan));
+    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan));
+    expect(keysOf('PlanItem')).toEqual(sorted(item));
+    expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
+    expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));
+    expect(fieldsOf(at('WorkPlanDetail', 'items.[]'))).toEqual(sorted(item));
+    expect(fieldsOf(propsOf('PlanItem', 'origin'))).toEqual(sorted(origin));
+    expect(keysOf('PlanAction')).toEqual(sorted(action));
+    expect(keysOf('PlanVersionEntry')).toEqual(sorted(version));
+    expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
+    expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
+  });
+
+  it('§11.1 / §11.4 enums: kinds, item types, sources, states, change-request statuses', () => {
+    expect(enumOf('WorkPlanDetail', 'kind')).toEqual([...PLAN_KINDS].sort());
+    expect(enumOf('PlanItem', 'itemType')).toEqual([...PLAN_ITEM_TYPES].sort());
+    expect(enumOf('PlanItem', 'source')).toEqual([...PLAN_ITEM_SOURCES].sort());
+    expect(enumOf('PlanItem', 'state')).toEqual([...PLAN_ITEM_STATES].sort());
+    expect(enumOf('PlanChangeRequestRow', 'status')).toEqual([...CHANGE_REQUEST_STATUSES].sort());
+  });
+
+  it('§11.1 change request: body PlanChangeRequestCreate (+ PlanItemInput / PlanItemPatch) and the phone diff fits it', () => {
+    expect(keysOf('PlanChangeRequestCreate')).toEqual(sorted(changeIn));
+    expect(requiredOf('PlanChangeRequestCreate')).toEqual(['reason', 'version']);
+    expect(keysOf('PlanItemInput')).toEqual(sorted(input));
+    expect(keysOf('PlanItemPatch')).toEqual(sorted(patch));
+    expect(fieldsOf(at('PlanChangeRequestCreate', 'update.[]'))).toEqual(['id', 'patch']);
+    const body = changeRequestBody({ version: 2 }, 'r', [{ action: 'REMOVE', itemId: 'a' }, { action: 'RESCHEDULE', itemId: 'b', date: '2026-12-18' }, { action: 'ADD', customerId: 'c', date: '2026-12-19' }]);
+    expect(Object.keys(body).filter((k) => !keysOf('PlanChangeRequestCreate').includes(k))).toEqual([]);
+    expect(Object.keys(body.add![0]!).filter((k) => !keysOf('PlanItemInput').includes(k))).toEqual([]);
+    expect(Object.keys(body.update![0]!.patch).filter((k) => !keysOf('PlanItemPatch').includes(k))).toEqual([]);
+  });
+
+  it('§11.3 my targets: MobileTargets / TargetAchievement / TargetTypeInfo', () => {
+    expect(keysOf('MobileTargets')).toEqual(sorted(targetsWire));
+    expect(keysOf('TargetAchievement')).toEqual(sorted(achievement));
+    expect(keysOf('TargetTypeInfo')).toEqual(sorted(typeInfo));
+  });
+
+  it('§11.5 issues: IssueSummary / IssueDetail / create / comment / transition', () => {
+    expect(keysOf('IssueSummary')).toEqual(sorted(issue));
+    expect(keysOf('IssueDetail')).toEqual(sorted(issueDetail));
+    expect(fieldsOf(at('IssueDetail', 'actions.[]'))).toEqual(sorted(issueAction));
+    expect(fieldsOf(at('IssueDetail', 'comments.[]'))).toEqual(sorted(issueComment));
+    expect(fieldsOf(propsOf('IssueSummary', 'raisedBy'))).toEqual(sorted(person));
+    expect(keysOf('IssueCreateRequest')).toEqual(sorted(issueIn));
+    expect(requiredOf('IssueCreateRequest')).toEqual(['title']);
+    expect(keysOf('IssueCommentRequest')).toEqual(sorted(commentIn));
+    expect(keysOf('IssueTransitionRequest')).toEqual(sorted(transitionIn));
+    const body = issueCreateBody({ operationId: 'o', title: 't', description: 'd', typeCode: 'STOCK_ISSUE', customerId: 'c', visitId: 'v' });
+    expect(Object.keys(body).filter((k) => !keysOf('IssueCreateRequest').includes(k))).toEqual([]);
+  });
+
+  it('§11.0 mobile paths and methods the phone calls exist', () => {
+    const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, Record<string, { parameters?: { name: string; schema?: { enum?: string[] } }[] }>> };
+    const routes: [string, string][] = [
+      ['/api/v1/mobile/targets/me', 'get'], ['/api/v1/mobile/plans/{id}/change-requests', 'post'], ['/api/v1/mobile/issues', 'get'], ['/api/v1/mobile/issues', 'post'],
+      ['/api/v1/mobile/issues/{id}', 'get'], ['/api/v1/mobile/issues/{id}/comments', 'post'], ['/api/v1/mobile/issues/{id}/transitions', 'post'],
+    ];
+    for (const [path, method] of routes) expect([path, method, !!spec.paths[path]?.[method]]).toEqual([path, method, true]);
+    expect(spec.paths['/api/v1/mobile/targets/me']!.get!.parameters!.find((p) => p.name === 'periodKind')!.schema!.enum).toEqual([...TARGET_PERIOD_KINDS]);
+    expect(spec.paths['/api/v1/mobile/issues']!.get!.parameters!.find((p) => p.name === 'mine')!.schema!.enum).toContain('raised');
+    // The pre-backend guesses are gone from the spec and from the phone.
+    for (const old of ['/api/v1/plans/{id}/change-requests', '/api/v1/issues']) expect(spec.paths[old]).toBeUndefined();
+  });
+
+  it('§11.0 gates, pull gate, navigation, policy name and the missed-reason remark key come from the seeds', () => {
+    const seed = JSON.parse(fs.readFileSync(AUTHZ_JSON, 'utf8')) as { gates: Record<string, string[]>; syncPullGates: Record<string, string>; policyFields: PolicyField[] };
+    expect(PLAN_VIEW_PERMISSIONS).toEqual(seed.gates['mobile.plans']);
+    expect(TARGET_VIEW_PERMISSIONS).toEqual(seed.gates['mobile.targets']);
+    expect(ISSUE_PERMISSIONS).toEqual(seed.gates['mobile.issues']);
+    expect(PLAN_CHANGE_PERMISSIONS).toEqual(seed.gates['mobile.plan.change']);
+    expect(seed.syncPullGates.plans).toBe('mobile.plans');
+    expect(SYNC_PULL_PERMISSIONS.plans).toEqual(seed.gates['mobile.plans']);
+    expect(seed.policyFields.find((f) => f.path === FIELD_CHANGE_POLICY)?.default).toBe(true);
+    expect(DATASET_MODULE.plans).toBe('beat_planning');
+    const drawer = AUTHZ_SEED.navigation.filter((n) => ['plans', 'targets', 'issues'].includes(n.key)).map((n) => [n.key, n.gateKey, n.moduleKey]);
+    expect(drawer).toEqual([['plans', 'mobile.plans', 'beat_planning'], ['targets', 'mobile.targets', 'targets'], ['issues', 'mobile.issues', 'beat_planning']]);
+    // The mock's field user holds no planning keys: it reaches plans / targets / issues by the gates (no stand-in grants).
+    expect(FIELD_EMPLOYEE_PERMISSIONS.filter((k) => /^(plan|target|issue)\./.test(k))).toEqual([]);
+    const masters = fs.readFileSync(`${BACK}/prisma/seed-masters.ts`, 'utf8');
+    expect(masters).toMatch(/v\('OTHER', \d+, L\('Other'[^)]*\), \{ metadata: \{ remarkRequired: true \} \}\)/);
+    expect(masters).not.toMatch(/requiresRemark/);
   });
 });
 

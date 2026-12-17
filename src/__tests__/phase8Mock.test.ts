@@ -1,16 +1,17 @@
 /**
- * PHASE8_CONTRACT §3–§5 against the mock server (it mirrors the backend rules) and the local applier:
- * `plans` pull (full, empty delta, new day → tombstones), missed visit → exception event, my targets (Actual follows
- * completed visits; module / permission gates), plan change requests (validation, 404, idempotent replay), issues
- * (routed to the manager, idempotent create / reply, manager reply), and the read-only `plans` applier (server wins,
- * tombstones remove plan + items, reset clears both tables).
+ * PHASE8_CONTRACT §11 against the mock server (it mirrors the backend as shipped) and the local applier: `plans` pull
+ * (WorkPlanDetail records; full, empty delta, new day → tombstones; gate `mobile.plans`), missed visit → remark rule
+ * (REMARK_REQUIRED) and exception event, my targets (MobileTargets: published shares only, Actual follows completed
+ * visits; module / gate), plan change requests (PlanChangeRequestCreate → PlanChangeRequestRow; policy, version,
+ * pending, empty, past day, 404, idempotent replay), issues (IssueDetail; routed to the manager, idempotent create /
+ * reply, simulated manager side, reopen / close), and the read-only `plans` applier.
  */
 import { createMockApi } from '../core/api/mockApi';
 import { MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
 import { demoPlans } from '../core/api/mockData';
-import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
+import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS, SEED_LOCATION_DISCLOSURE_VERSION, TARGET_VIEW_PERMISSIONS } from '../core/authz';
 import { createRepositories } from '../core/db/repositories';
-import { parsePlan } from '../core/plans';
+import { changeRequestBody, parsePlan, type PlanChange } from '../core/plans';
 import { weekOf } from '../core/calendar';
 import type { PushRequestItem } from '../core/sync/types';
 
@@ -42,13 +43,16 @@ describe('plans pull (mock = server contract)', () => {
     expect(p1.changes.filter((c) => c.deleted).map((c) => c.id).sort()).toEqual(['pl-day-2026-12-16', 'pl-week-2026-12-14']);
     expect(p1.changes.filter((c) => !c.deleted).map((c) => c.id)).toEqual(['pl-week-2026-12-21', 'pl-day-2026-12-21']);
   });
-  it('module beat_planning off → 403 MODULE_NOT_ENABLED; without plan.record.view → 403 FORBIDDEN', async () => {
+  it('module beat_planning off → 403 MODULE_NOT_ENABLED; without the mobile.plans gate → 403 FORBIDDEN', async () => {
     const a = await mock();
     await a.kv.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['beat_planning']));
     await expect(a.api.syncPull('plans', null)).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
+    // The field user opens the gate with visit.record.create (no BOTH manager keys, §11.0): only revoking every key closes it.
     const b = await mock();
     await b.kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify(['plan.record.view']));
-    await expect(b.api.syncPull('plans', null)).rejects.toMatchObject({ code: 'FORBIDDEN', details: { permission: 'plan.record.view' } });
+    expect((await b.api.syncPull('plans', null)).changes).toHaveLength(2);
+    await b.kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...PLAN_VIEW_PERMISSIONS]));
+    await expect(b.api.syncPull('plans', null)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
   it('daily plan items point at the visits the visits dataset sends', async () => {
     const { api } = await mock();
@@ -66,73 +70,108 @@ describe('missed visit → exception (server side)', () => {
     expect(r.status).toBe('ACCEPTED');
     expect(r.serverRecord).toMatchObject({ status: 'MISSED', missedReason: 'OTHER', notes: 'Road blocked' });
   });
+  it('a reason whose metadata says remarkRequired without notes → REJECTED REMARK_REQUIRED (§11.4); others need none', async () => {
+    const { push } = await mock();
+    const r = await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'mark_missed', payload: { status: 'MISSED', missedReason: 'OTHER', notes: ' ' }, baseVersion: 1 });
+    expect(r).toMatchObject({ status: 'REJECTED', error: { code: 'VALIDATION_FAILED', details: { issues: [{ path: 'payload.notes', code: 'REMARK_REQUIRED', params: { reason: 'OTHER' } }] } } });
+    const ok = await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'mark_missed', payload: { status: 'MISSED', missedReason: 'SHOP_CLOSED' }, baseVersion: 1 });
+    expect(ok.status).toBe('ACCEPTED');
+  });
 });
 
-describe('my targets', () => {
-  it('Target / Planned / Actual / Gap / Achievement; Actual of VISIT counts completed visits', async () => {
+describe('my targets (MobileTargets, §11.3)', () => {
+  it('my published month shares (DEMO: VISIT 350, SALES 800 000); Actual of VISIT counts completed visits; no week targets', async () => {
     const { api, push } = await mock();
     const before = await api.myTargets('MONTH');
-    expect(before).toMatchObject({ periodKind: 'MONTH', periodStart: '2026-12-01', periodEnd: '2026-12-31' });
-    const visit = () => before.rows.find((r) => r.typeCode === 'VISIT')!;
-    expect(visit()).toMatchObject({ target: 400, actual: 168, gap: 232 });
+    expect(before).toMatchObject({ periodKind: 'MONTH', periodStart: '2026-12-01', periodEnd: '2026-12-31', periodLabel: '2026-12' });
+    expect(before.items.map((r) => r.typeCode)).toEqual(['VISIT', 'SALES']);
+    const visit = before.items.find((r) => r.typeCode === 'VISIT')!;
+    expect(visit).toMatchObject({ target: 350, unit: 'COUNT', typeLabels: { en: 'Visit' } });
+    expect(visit.gap).toBe(350 - visit.actual!);
+    expect(before.items[1]).toMatchObject({ target: 800000, unit: 'CURRENCY', planned: null, actual: 0, gap: 800000, achievementPct: 0 });
     await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS', lat: 19.99, lng: 73.78 }, baseVersion: 1 });
     await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED', outcome: 'ORDER' }, baseVersion: 2 });
     const after = await api.myTargets('MONTH');
-    expect(after.rows.find((r) => r.typeCode === 'VISIT')).toMatchObject({ actual: 169, gap: 231 });
-    expect((await api.myTargets('WEEK')).periodStart).toBe('2026-12-14');
+    expect(after.items.find((r) => r.typeCode === 'VISIT')).toMatchObject({ actual: visit.actual! + 1, gap: visit.gap! - 1 });
+    const week = await api.myTargets('WEEK');
+    expect(week).toMatchObject({ periodStart: '2026-12-14', periodLabel: '2026-W51', items: [] });
   });
-  it('module targets off / no permission → refused', async () => {
+  it('module targets off / gate closed → refused', async () => {
     const a = await mock();
     await a.kv.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['targets']));
     await expect(a.api.myTargets('MONTH')).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
     const b = await mock();
-    await b.kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify(['target.record.view']));
-    await expect(b.api.myTargets('MONTH')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await b.kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...TARGET_VIEW_PERMISSIONS]));
+    await expect(b.api.myTargets('MONTH')).rejects.toMatchObject({ code: 'FORBIDDEN', details: { anyOf: [...TARGET_VIEW_PERMISSIONS] } });
   });
 });
 
-describe('plan change request', () => {
-  it('validates, refuses a plan that is not mine, and replays the same operationId', async () => {
+describe('plan change request (§11.1)', () => {
+  const plan = 'pl-day-2026-12-16';
+  const body = (changes: PlanChange[], reason = 'Closed', version = 2) => changeRequestBody({ version }, reason, changes);
+  it('validates, refuses a plan that is not mine, a stale version, a past day, and replays the same Idempotency-Key', async () => {
     const { api } = await mock();
-    const plan = 'pl-day-2026-12-16';
-    await expect(api.planChangeRequest(plan, { operationId: 'o1', reason: ' ', changes: [{ action: 'REMOVE', itemId: 'x' }] })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
-    await expect(api.planChangeRequest(plan, { operationId: 'o2', reason: 'Closed', changes: [] })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
-    await expect(api.planChangeRequest('pl-other', { operationId: 'o3', reason: 'Closed', changes: [{ action: 'REMOVE', itemId: 'x' }] })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    const a = await api.planChangeRequest(plan, { operationId: 'o4', reason: 'Closed', changes: [{ action: 'REMOVE', itemId: 'pi-2026-12-16-1' }] });
-    expect(a).toEqual({ id: 'pcr-1', status: 'PENDING', replayed: false });
-    expect(await api.planChangeRequest(plan, { operationId: 'o4', reason: 'Closed', changes: [{ action: 'REMOVE', itemId: 'pi-2026-12-16-1' }] })).toEqual({ id: 'pcr-1', status: 'PENDING', replayed: true });
+    await expect(api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'x' }], ' '), 'o1')).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: [{ path: 'reason', code: 'REQUIRED' }] });
+    await expect(api.planChangeRequest(plan, body([]), 'o2')).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: [{ path: 'add', code: 'EMPTY_CHANGE' }] });
+    await expect(api.planChangeRequest('pl-other', body([{ action: 'REMOVE', itemId: 'x' }]), 'o3')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'pi-2026-12-16-1' }], 'Closed', 1), 'o4')).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'VERSION_CONFLICT', currentVersion: 2 } });
+    await expect(api.planChangeRequest(plan, body([{ action: 'ADD', customerId: 'c-6', date: '2026-12-15' }]), 'o5')).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: [{ path: 'add.0.date', code: 'PAST_DAY' }] });
+    const a = await api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'pi-2026-12-16-1' }]), 'o6');
+    expect(a).toMatchObject({ id: 'pcr-1', planId: plan, status: 'PENDING', reason: 'Closed', appliedVersion: null });
+    expect(await api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'pi-2026-12-16-1' }]), 'o6')).toEqual(a);
+    // One pending request per plan.
+    await expect(api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'pi-2026-12-16-2' }]), 'o7')).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'CHANGE_PENDING', changeRequestId: 'pcr-1' } });
   });
-  it('without plan.change.request → FORBIDDEN', async () => {
+  it('the diff is sent as add / remove / update', () => {
+    expect(changeRequestBody({ version: 3 }, ' Road closed ', [
+      { action: 'REMOVE', itemId: 'a' }, { action: 'RESCHEDULE', itemId: 'b', date: '2026-12-18' }, { action: 'ADD', customerId: 'c-1', date: '2026-12-19' },
+    ])).toEqual({ version: 3, reason: 'Road closed', remove: ['a'], update: [{ id: 'b', patch: { date: '2026-12-18' } }], add: [{ itemType: 'VISIT', customerId: 'c-1', date: '2026-12-19' }] });
+  });
+  it('gate closed → FORBIDDEN', async () => {
     const { api, kv } = await mock();
-    await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify(['plan.change.request']));
-    await expect(api.planChangeRequest('pl-day-2026-12-16', { operationId: 'o', reason: 'x', changes: [{ action: 'REMOVE', itemId: 'i' }] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...PLAN_CHANGE_PERMISSIONS]));
+    await expect(api.planChangeRequest(plan, body([{ action: 'REMOVE', itemId: 'i' }]), 'o')).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });
 
-describe('issues', () => {
-  it('raise → routed to my manager; same operationId never makes a second issue; replies are read and sent', async () => {
+describe('issues (§11.5)', () => {
+  it('raise → routed to my manager; same Idempotency-Key never makes a second issue; replies, manager side, reopen / close', async () => {
     const { api, advance } = await mock();
-    const a = await api.createIssue({ operationId: 'i1', title: ' Stock not delivered ', description: 'Since Monday' });
-    expect(a).toMatchObject({ id: 'iss-1', title: 'Stock not delivered', status: 'OPEN', owner: { id: 'u-2' }, raisedBy: { id: 'u-1' } });
+    const a = await api.createIssue({ operationId: 'i1', title: ' Stock not delivered ', description: 'Since Monday', typeCode: 'STOCK_ISSUE' });
+    expect(a).toMatchObject({ id: 'iss-1', typeCode: 'STOCK_ISSUE', title: 'Stock not delivered', status: 'OPEN', statusCategory: 'OPEN', owner: { id: 'u-2' }, raisedBy: { id: 'u-1' }, version: 1, actions: [] });
+    expect(a.slaDueAt).toBe('2026-12-17T06:00:00.000Z');
     expect(await api.createIssue({ operationId: 'i1', title: 'Stock not delivered', description: null })).toMatchObject({ id: 'iss-1' });
     expect(await api.myIssues()).toHaveLength(1);
     expect((await api.issue('iss-1')).comments).toEqual([]);
-    advance(61_000); // the manager answers
+    advance(61_000); // the manager starts work and answers
     const d = await api.issue('iss-1');
-    expect(d.comments.map((c) => c.author?.id)).toEqual(['u-2']);
+    expect(d.comments.map((c) => [c.kind, c.author?.id])).toEqual([['TRANSITION', 'u-2'], ['COMMENT', 'u-2']]);
     expect(d.status).toBe('IN_PROGRESS');
     const c = await api.commentIssue('iss-1', { operationId: 'c1', body: 'Thanks' });
     expect(await api.commentIssue('iss-1', { operationId: 'c1', body: 'Thanks' })).toEqual(c);
-    expect((await api.issue('iss-1')).comments.map((x) => x.body)).toEqual(['Noted — I will look into it today.', 'Thanks']);
+    expect(c.comments.filter((x) => x.kind === 'COMMENT').map((x) => x.body)).toEqual(['Noted — I will look into it today.', 'Thanks']);
+    advance(60_000); // resolved by the manager → the raiser may reopen (reason) or close
+    const r = await api.issue('iss-1');
+    expect(r.status).toBe('RESOLVED');
+    expect(r.actions.map((x) => [x.action, x.reasonRequired])).toEqual([['reopen', true], ['close', false]]);
+    await expect(api.issueTransition('iss-1', { action: 'reopen', version: r.version })).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: [{ path: 'comment', code: 'REQUIRED' }] });
+    await expect(api.issueTransition('iss-1', { action: 'close', version: r.version - 1 })).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'VERSION_CONFLICT' } });
+    await expect(api.issueTransition('iss-1', { action: 'start', version: r.version })).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    const closed = await api.issueTransition('iss-1', { action: 'close', version: r.version });
+    expect(closed).toMatchObject({ status: 'CLOSED', version: r.version + 1, actions: [] });
     await expect(api.issue('iss-404')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(api.createIssue({ operationId: 'i2', title: '', description: null })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(api.createIssue({ operationId: 'i3', title: 'x', description: null, typeCode: 'NOPE' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: [{ path: 'typeCode', code: 'NOT_IN_LIST' }] });
   });
-  it('another user does not see my issue', async () => {
+  it('another user does not see my issue; the gate closes every route', async () => {
     const { api, kv } = await mock();
     await api.createIssue({ operationId: 'i1', title: 'Mine', description: null });
+    await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...ISSUE_PERMISSIONS]));
+    await expect(api.myIssues()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([]));
     const raw = JSON.parse((await kv.getItem(MOCK_AUTH_STATE_KEY)) ?? '{}') as Record<string, unknown>;
     await kv.setItem(MOCK_AUTH_STATE_KEY, JSON.stringify({ ...raw, currentUserId: 'u-3' }));
-    // A fresh mock instance reads the stored state (u-3 has no manager in the demo tree and is not the owner).
+    // A fresh mock instance reads the stored state (u-3 is not the raiser nor the owner).
     const other = createMockApi({ kv, platform: 'android', buildNumber: 5, isOnline: () => true, today: () => '2026-12-16', latencyMs: 0 });
     await expect(other.issue('iss-1')).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
   });
@@ -161,7 +200,9 @@ describe('local applier: plans dataset (read-only, server wins)', () => {
     expect(JSON.parse(String(plan.params[4]))).not.toHaveProperty('items');
     const items = calls.filter((c) => c.sql.startsWith('INSERT OR REPLACE INTO plan_items'));
     expect(items.map((c) => c.params[4])).toEqual(['v-2026-12-16-1', 'v-2026-12-16-2', 'v-2026-12-16-3', 'v-2026-12-16-4', 'v-2026-12-16-5']);
-    expect(parsePlan({ ...JSON.parse(String(plan.params[4])), items: items.map((c) => JSON.parse(String(c.params[6]))) })!.items[1]).toMatchObject({ source: 'CARRY_FORWARD', origin: { reasonCode: 'SHOP_CLOSED' } });
+    // Item rows keep the server's item as sent (wire names), read back through parsePlan.
+    expect(JSON.parse(String(items[1]!.params[6]))).toEqual(day!.items[1]);
+    expect(parsePlan({ ...JSON.parse(String(plan.params[4])), items: items.map((c) => JSON.parse(String(c.params[6]))) })!.items[1]).toMatchObject({ source: 'CARRY_FORWARD', origin: { reasonCode: 'SHOP_CLOSED', carryCount: 1 } });
   });
   it('a tombstone (or an unreadable record) removes the plan and its items only', async () => {
     const { calls, repos } = fakeDb();
