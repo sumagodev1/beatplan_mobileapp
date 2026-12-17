@@ -4,12 +4,12 @@ import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFi
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, PLAN_VIEW_PERMISSIONS, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
-import { MASTER_LIST } from '../masterLists';
+import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
@@ -72,6 +72,7 @@ export function createMockApi(deps: {
   const planning = createMockPlanning({
     kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
     visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
+    policy: async () => demoBootstrap.policy as Record<string, unknown>,
   });
 
   async function load(): Promise<ServerState> {
@@ -293,6 +294,17 @@ export function createMockApi(deps: {
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
       }
+      // PHASE8 §11.4: a missed reason whose master metadata says remarkRequired (seed: OTHER) needs notes / comment.
+      if (typeof payload.missedReason === 'string' && payload.missedReason) {
+        const reason = demoMasters.find((m) => m.listKey === MASTER_LIST.missedReason && m.code === payload.missedReason);
+        const remark = typeof payload.notes === 'string' ? payload.notes : typeof payload.comment === 'string' ? payload.comment : '';
+        if (remarkRequired(reason) && !remark.trim()) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'VALIDATION_FAILED', message: 'Add a remark for this reason', details: { issues: [{ path: 'payload.notes', code: 'REMARK_REQUIRED', params: { reason: payload.missedReason } }] } },
+          };
+        }
+      }
       // PHASE7 §11.7.4 engine rules: transition permissions (any of), gps / comment evidence (reasonRequired).
       const tr = transitionFor(demoBootstrap.workflows.visit, String(current.status), op.action ?? '');
       if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
@@ -480,31 +492,41 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.myTargets(periodKind);
     },
-    planChangeRequest: async (planId, input) => {
+    planChangeRequest: async (planId, body, operationId) => {
       online();
       await wait();
       await guardMobileRoute();
-      return planning.changeRequest(planId, input, demoPlansNow().map((p) => p.id));
+      return planning.changeRequest(planId, body, operationId, demoPlansNow());
     },
     myIssues: async () => {
       online();
       await wait();
+      await guardMobileRoute();
       return planning.myIssues();
     },
     issue: async (id) => {
       online();
       await wait();
+      await guardMobileRoute();
       return planning.issue(id);
     },
     createIssue: async (input) => {
       online();
       await wait();
+      await guardMobileRoute();
       return planning.createIssue(input);
     },
     commentIssue: async (id, input) => {
       online();
       await wait();
+      await guardMobileRoute();
       return planning.commentIssue(id, input);
+    },
+    issueTransition: async (id, input) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.issueTransition(id, input);
     },
     async syncPull(dataset, cursor) {
       online();
@@ -518,7 +540,7 @@ export function createMockApi(deps: {
         throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: moduleKey, upgradeHint: true }, 403);
       }
       // PHASE4: reading a dataset needs its view permission (any of) → 403 FORBIDDEN { permission }.
-      const viewPerms = PULL_PERMISSIONS[dataset] ?? (dataset === 'plans' ? PLAN_VIEW_PERMISSIONS : undefined);
+      const viewPerms = PULL_PERMISSIONS[dataset];
       if (viewPerms) {
         const { permissions } = await currentUser();
         if (!viewPerms.some((k) => permissions.includes(k))) {

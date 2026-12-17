@@ -3,7 +3,7 @@ import type { Attendance, Customer, MasterValue, Visit, WithSync } from './model
 import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
-import { parsePlan, type Plan, type PlanItem } from '../plans';
+import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
@@ -258,9 +258,7 @@ export function createRepositories(db: Db) {
         const id = String(r.visit_id);
         if (out.has(id)) continue;
         try {
-          const raw = JSON.parse(String(r.data)) as R;
-          const p = parsePlan({ id: 'x', kind: 'DAY', periodStart: raw.date, periodEnd: raw.date, status: '', items: [raw] });
-          const item = p?.items[0];
+          const item = parsePlanItem(JSON.parse(String(r.data)));
           if (item) out.set(id, item);
         } catch {
           // skipped
@@ -512,14 +510,16 @@ export function createRepositories(db: Db) {
             await d.runAsync('DELETE FROM plan_items WHERE plan_id = ?', [ch.id]);
             await d.runAsync('DELETE FROM plans WHERE id = ?', [ch.id]);
             if (!p) continue;
+            // The plan row keeps the record without items; each item row keeps the server's item as sent (wire names).
             const { items: rawItems, ...head } = ch.record as R & { items?: unknown };
-            void rawItems;
+            const rawById = new Map((Array.isArray(rawItems) ? (rawItems as R[]) : []).map((x) => [String(x.id), x]));
             await d.runAsync('INSERT INTO plans (id, kind, period_start, period_end, data, version, updated_at) VALUES (?,?,?,?,?,?,?)', [
               p.id, p.kind, p.periodStart, p.periodEnd, JSON.stringify(head), p.version, Date.now(),
             ]);
             for (const i of p.items) {
+              // customer_id: '' for an ACTIVITY item without a customer (column NOT NULL since the Phase 8 migration).
               await d.runAsync('INSERT OR REPLACE INTO plan_items (id, plan_id, date, sequence, visit_id, customer_id, data) VALUES (?,?,?,?,?,?,?)', [
-                i.id, p.id, i.date, i.sequence, i.visitId, i.customerId, JSON.stringify(planItemWire(i)),
+                i.id, p.id, i.date, i.sequence, i.visitId, i.customerId ?? '', JSON.stringify({ ...rawById.get(i.id), planId: p.id }),
               ]);
             }
             continue;
@@ -591,14 +591,6 @@ export function createRepositories(db: Db) {
   return { customers, beats, plans, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
 }
 
-/** A parsed plan item back in wire field names (stored per row; read again through parsePlan). */
-function planItemWire(i: PlanItem): R {
-  return {
-    id: i.id, planId: i.planId, customerId: i.customerId, customerName: i.customerName, beatId: i.beatId, date: i.date, sequence: i.sequence,
-    timeFrom: i.timeFrom, timeTo: i.timeTo, purposeCode: i.purpose, priorityCode: i.priority, expectedOutcome: i.expectedOutcome, source: i.source,
-    originItemId: i.originItemId, origin: i.origin, visitId: i.visitId, version: i.version,
-  };
-}
 
 /** Review M8: the lat/lng box around `p` that holds every point within `radiusM` (null without a point). */
 export function boundingBox(p: { lat?: number | null; lng?: number | null }, radiusM: number): { minLat: number; maxLat: number; minLng: number; maxLng: number } | null {

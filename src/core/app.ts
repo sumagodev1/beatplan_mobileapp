@@ -18,7 +18,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateIssue, canCreateUnplannedVisit, canRequestPlanChange, canViewIssues, canViewTargets, ISSUE_CREATE_PERMISSIONS, ISSUE_VIEW_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canUseIssues, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -61,10 +61,16 @@ import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfil
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
-import type { PlanChangeRequestInput } from './plans';
-import type { IssueCommentInput, NewIssueInput } from './issues';
+import { changeRequestBody, type Plan, type PlanChange } from './plans';
+import type { IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 
 export const uuid = () => Crypto.randomUUID();
+
+/** Issues are online-only and gated by `mobile.issues` (PHASE8 §11.0). */
+function assertIssues() {
+  if (!canUseIssues(useApp.getState().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_PERMISSIONS[0], anyOf: [...ISSUE_PERMISSIONS] });
+  if (!useApp.getState().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+}
 export const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1447,7 +1453,7 @@ export const actions = {
     const all = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
     const kept = all[kind] ? { data: parseMyTargets(all[kind]!.data), fetchedAt: all[kind]!.fetchedAt } : null;
     const keptOk = kept?.data ? (kept as CachedTargets) : null;
-    if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0] }) };
+    if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0], anyOf: [...TARGET_VIEW_PERMISSIONS] }) };
     if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
     try {
       const data = await api.myTargets(kind);
@@ -1467,38 +1473,41 @@ export const actions = {
   },
 
   /**
-   * Propose a change to one of my plans (PHASE8 §3) — ONLINE only, needs `plan.change.request` and the policy. The
-   * screen keeps one operationId per draft, so a retry after a lost answer is replayed by the server, never doubled.
+   * Propose a change to one of my plans (PHASE8 §11.1) — ONLINE only, gate `mobile.plan.change` + policy
+   * `planning.fieldCanProposeChanges`. The screen keeps one operationId per draft (the Idempotency-Key), so a retry after
+   * a lost answer gets the same request back, never a second one. The plan version sent is the copy on the phone (a
+   * newer server copy → 409 VERSION_CONFLICT: the next pull brings it).
    */
-  async requestPlanChange(planId: string, input: PlanChangeRequestInput) {
-    if (!canRequestPlanChange(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow plan changes', false, { permission: PLAN_CHANGE_PERMISSIONS[0] });
+  async requestPlanChange(plan: Pick<Plan, 'id' | 'version'>, input: { operationId: string; reason: string; changes: readonly PlanChange[] }) {
+    if (!canRequestPlanChange(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow plan changes', false, { permission: PLAN_CHANGE_PERMISSIONS[0], anyOf: [...PLAN_CHANGE_PERMISSIONS] });
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Plan changes need a connection', true);
-    const res = await api.planChangeRequest(planId, { ...input, reason: input.reason.trim() });
+    const res = await api.planChangeRequest(plan.id, changeRequestBody(plan, input.reason, input.changes), input.operationId);
     void actions.syncNow();
     return res;
   },
 
-  /** Issues I raised (online; the list is not kept on the phone). */
+  /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
   async myIssues() {
-    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
-    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    assertIssues();
     return api.myIssues();
   },
   async issueDetail(id: string) {
-    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
-    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    assertIssues();
     return api.issue(id);
   },
   /** Raise an issue to my manager (the server routes it). One operationId per draft (retry = replay). */
   async createIssue(input: NewIssueInput) {
-    if (!canCreateIssue(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_CREATE_PERMISSIONS[0] });
-    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    assertIssues();
     return api.createIssue({ ...input, title: input.title.trim(), description: input.description?.trim() || null });
   },
   async commentIssue(id: string, input: IssueCommentInput) {
-    if (!canViewIssues(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_VIEW_PERMISSIONS[0] });
-    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+    assertIssues();
     return api.commentIssue(id, { ...input, body: input.body.trim() });
+  },
+  /** Reopen / close my resolved issue (the actions the server lists in the detail). */
+  async issueTransition(id: string, input: IssueTransitionInput) {
+    assertIssues();
+    return api.issueTransition(id, input);
   },
 
   // ---------- dev tools (mock mode only) ----------

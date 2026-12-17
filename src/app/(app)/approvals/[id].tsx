@@ -12,7 +12,8 @@ import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
 import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
-import { formatDateTime } from '../../../i18n';
+import { formatDate, formatDateTime } from '../../../i18n';
+import { planApprovalRows } from '../../../core/plans';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
 import { recordSummary } from '../../../ui/forms/recordSummary';
@@ -325,6 +326,8 @@ function ApprovalDetailScreen() {
               record={{ entityKey: s.entityKey, recordId: s.recordId, state: d.record.stateKey }}
               testIDPrefix="record"
             />
+          ) : planApprovalRows(s.entityKey, d.record.data) ? (
+            <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
           ) : (
             <RecordSummary data={d.record.data} rawSchema={rawSchema} />
             )}
@@ -407,6 +410,31 @@ function RecordSummary({ data, rawSchema }: { data: Record<string, unknown>; raw
           <Body muted={r.empty}>{r.value}</Body>
         </View>
       ))}
+    </View>
+  );
+}
+
+/**
+ * PHASE8 §11.0 core-object approvals: a weekly / monthly plan (`plan`) or a plan change (`plan_change`) has no form; its
+ * SNAPSHOT data is shown as plan kind, period, added / removed / changed stops and the reason.
+ */
+function PlanApprovalSummary({ entityKey, data }: { entityKey: string; data: Record<string, unknown> }) {
+  const { t, i18n } = useTranslation();
+  const rows = planApprovalRows(entityKey, data) ?? [];
+  return (
+    <View testID="approval-plan-summary" style={{ gap: spacing.md }}>
+      {rows.map((r) => {
+        const value =
+          r.type === 'kind' ? t(`plan.kind.${r.value}`)
+          : r.type === 'period' ? t('plan.approval.periodValue', { from: formatDate(r.from, i18n.language), to: formatDate(r.to, i18n.language) })
+          : String(r.value);
+        return (
+          <View key={r.key} testID={`approval-plan-${r.key}`} accessible accessibilityLabel={`${t(r.labelKey)}: ${value}`} style={{ gap: 2 }}>
+            <Body style={{ fontWeight: '700' }}>{t(r.labelKey)}</Body>
+            <Body muted>{value}</Body>
+          </View>
+        );
+      })}
     </View>
   );
 }

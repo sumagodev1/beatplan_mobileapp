@@ -26,7 +26,9 @@ import type { KeyValue } from './mockApi';
 import type { PublishedForm } from './contracts';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
 
-const STATE_KEY = 'mock-approvals-state-v2';
+const STATE_KEY = 'mock-approvals-state-v3';
+/** PHASE8 §11.0 core objects: no entity record / form on the server — the detail shows the SNAPSHOT, form schema null. */
+const CORE_ENTITIES = ['plan', 'plan_change', 'target', 'carry_forward'];
 
 type ApproverRow = { userId: string; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'REMOVED' | 'SKIPPED'; via: 'ROUTE' | 'DELEGATED'; delegatedFrom: string | null; decidedAt: string | null };
 type Step = {
@@ -55,12 +57,18 @@ const person = (id: string | null | undefined) => (id ? { id, name: NAMES[id] ??
 const ASSET = { en: 'Asset', hi: 'संपत्ति', mr: 'मालमत्ता' };
 /** Labels of the demo asset workflow / rule (what the server resolves into the inbox item, PHASE7 §11.7.3). */
 const MOCK_LABELS: { actions: Record<string, Record<string, string>>; states: Record<string, Record<string, string>>; rules: Record<string, Record<string, string>> } = {
-  actions: { submit: { en: 'Submit for approval', hi: 'मंज़ूरी के लिए भेजें', mr: 'मंजुरीसाठी पाठवा' } },
+  actions: { submit: { en: 'Submit for approval', hi: 'मंज़ूरी के लिए भेजें', mr: 'मंजुरीसाठी पाठवा' }, request: { en: 'Request change', hi: 'बदलाव का अनुरोध', mr: 'बदलाची विनंती' } },
   states: {
     DRAFT: { en: 'Draft', hi: 'मसौदा', mr: 'मसुदा' },
     APPROVED: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' },
+    SUBMITTED: { en: 'Submitted', hi: 'जमा किया', mr: 'सादर केले' },
+    IN_PROGRESS: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' },
   },
-  rules: { asset_purchase: { en: 'Asset purchase', hi: 'संपत्ति ख़रीद', mr: 'मालमत्ता खरेदी' } },
+  rules: {
+    asset_purchase: { en: 'Asset purchase', hi: 'संपत्ति ख़रीद', mr: 'मालमत्ता खरेदी' },
+    plan_weekly_manager: { en: 'Weekly plan — manager', hi: 'साप्ताहिक प्लान — मैनेजर', mr: 'साप्ताहिक प्लॅन — व्यवस्थापक' },
+    plan_change_manager: { en: 'Plan change — manager', hi: 'प्लान बदलाव — मैनेजर', mr: 'प्लॅन बदल — व्यवस्थापक' },
+  },
 };
 
 /** Published "asset" form (exit criterion entity): the approval detail sends its schema with the record. */
@@ -105,12 +113,21 @@ function seed(now: number): State {
     steps,
     history: [{ id: `${id}-h1`, action: 'SUBMIT', stepIndex: null, actorId: requesterId, onBehalfOfId: null, comment: null, createdAt: iso(minsAgo) }],
   });
+  const core = (id: string, entityKey: string, title: string, ruleKey: string, action: string, fromState: string, toState: string, data: Record<string, unknown>, minsAgo: number): MockRequest => ({
+    ...req(id, title, 0, [step(0, ['u-2'])], 'u-1', minsAgo), entityKey, action, fromState, toState, ruleKey,
+    record: { data, stateKey: null, version: 0 }, snapshot: { data, title },
+  });
   const requests = [
     req('apr-1001', 'Laptop LP-0042', 7500, [step(0, ['u-2']), step(1, ['u-3'])]),
     req('apr-1002', 'Display fridge FR-0107', 18000, [step(0, ['u-2'])], 'u-1', 300),
     req('apr-1003', 'Laptop LP-0051', 6200, [step(0, ['u-4'])], 'u-1', 45), // u-4 delegated to u-2
     req('apr-1004', 'Display fridge FR-0200', 25000, [step(0, ['u-3', 'u-2'], 'ALL')], 'u-1', 20),
     req('apr-1005', 'Laptop LP-0060', 5400, [step(0, ['u-3'])], 'u-2', 10), // my own request
+    // PHASE8 §11.0 core-object requests (rules plan_weekly_manager / plan_change_manager, 1 level up).
+    core('apr-1006', 'plan', 'WEEK ' + iso(0).slice(0, 10), 'plan_weekly_manager', 'submit', 'DRAFT', 'SUBMITTED',
+      { kind: 'WEEK', periodStart: iso(0).slice(0, 10), periodEnd: iso(-6 * 24 * 60).slice(0, 10), ownerUserId: 'u-1', nodeId: null }, 30),
+    core('apr-1007', 'plan_change', 'DAY ' + iso(0).slice(0, 10), 'plan_change_manager', 'request', 'IN_PROGRESS', 'IN_PROGRESS',
+      { planId: 'pl-day', planKind: 'DAY', added: 1, removed: 1, updated: 0, reason: 'Shop shifted to Thursday market' }, 15),
   ];
   const delegations = [{ fromId: 'u-4', toId: 'u-2' }];
   // Delegate rows next to their principals on started steps (§11.6 "Delegations … add the delegate next to each approver").
@@ -166,7 +183,7 @@ function detail(r: MockRequest, userId: string, permissions: string[]): Approval
   const form = DEMO_FORMS[r.entityKey];
   const dataSource: 'LIVE' | 'SNAPSHOT' | 'HIDDEN' = !participant(r, userId)
     ? 'HIDDEN'
-    : r.status === 'PENDING' && (r.requesterId === userId || myPending(r, userId).length > 0)
+    : !CORE_ENTITIES.includes(r.entityKey) && r.status === 'PENDING' && (r.requesterId === userId || myPending(r, userId).length > 0)
       ? 'LIVE'
       : 'SNAPSHOT';
   const snap = r.snapshot ?? { data: r.record.data, title: r.title };
@@ -178,8 +195,10 @@ function detail(r: MockRequest, userId: string, permissions: string[]): Approval
       id: r.recordId, entityKey: r.entityKey, title: dataSource === 'LIVE' ? r.title : snap.title, dataSource, data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
       stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1,
     },
-    form: form ? { key: form.key, version: form.version, schema: dataSource === 'HIDDEN' ? null : JSON.parse(JSON.stringify(form.schema)) } : null,
-    workflow: { key: `${r.entityKey}_workflow`, version: 1 },
+    form: CORE_ENTITIES.includes(r.entityKey)
+      ? { key: r.entityKey, version: 0, schema: null }
+      : form ? { key: form.key, version: form.version, schema: dataSource === 'HIDDEN' ? null : JSON.parse(JSON.stringify(form.schema)) } : null,
+    workflow: CORE_ENTITIES.includes(r.entityKey) ? { key: 'plan', version: 1 } : { key: `${r.entityKey}_workflow`, version: 1 },
     steps: r.steps.map((st) => ({
       index: st.index, mode: st.mode, status: st.status, startedAt: st.startedAt, dueAt: st.dueAt, escalationLevel: 0,
       approvers: st.approvers.map((a) => ({

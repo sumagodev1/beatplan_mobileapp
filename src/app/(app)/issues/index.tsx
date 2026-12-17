@@ -3,25 +3,28 @@ import { router } from 'expo-router';
 import { FlatList, RefreshControl } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, uuid } from '../../../core/app';
-import { canCreateIssue, canViewIssues } from '../../../core/authz';
-import { issueTone, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, newIssueErrors, type IssueSummary } from '../../../core/issues';
+import { canUseIssues } from '../../../core/authz';
+import { issueTone, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, newIssueErrors, summaryOfIssue, type IssueSummary } from '../../../core/issues';
+import { MASTER_LIST } from '../../../core/masterLists';
 import { label } from '../../../core/workflow/workflow';
 import { formatDateTime } from '../../../i18n';
-import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, TextField } from '../../../ui/components';
+import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, TextField } from '../../../ui/components';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText } from '../../../ui/hooks';
+import { useMasters } from '../../../ui/customers';
 import { Sheet } from '../../../ui/forms/pickers';
 import { goHome, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing, useTheme } from '../../../ui/theme';
 
 /**
- * Issues (PHASE8 §3/§5.5): issues I raised and their replies. Raising one sends it to my manager (the server routes it
- * up the reporting tree). ONLINE only; offline shows a clear state and nothing is queued.
+ * Issues (PHASE8 §11.5): issues I raised (`GET /mobile/issues?mine=raised`) and their replies. Raising one sends it to
+ * my reporting manager (the server routes it); an optional type from master `issue_type`. ONLINE only; offline shows a
+ * clear state and nothing is queued. Gate `mobile.issues`.
  */
 export default function IssuesRoute() {
   const { t } = useTranslation();
-  const allowed = useApp((s) => canViewIssues(s.bootstrap));
+  const allowed = useApp((s) => canUseIssues(s.bootstrap));
   return (
     <ModuleGate module="beat_planning">
       <AllowedGate allowed={allowed} title={t('issues.title')}>
@@ -36,7 +39,7 @@ function Issues() {
   const theme = useTheme();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
-  const mayCreate = useApp((s) => canCreateIssue(s.bootstrap));
+  const mayCreate = useApp((s) => canUseIssues(s.bootstrap));
   const [items, setItems] = useState<IssueSummary[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
@@ -88,6 +91,7 @@ function Issues() {
               <Body style={{ fontWeight: '700' }}>{item.title}</Body>
               <Row style={{ flexWrap: 'wrap' }}>
                 <Pill tone={issueTone(item.statusCategory)} label={status} />
+                {item.overdue ? <Pill tone="danger" label={t('issues.overdue')} /> : null}
                 <Pill icon="chat" label={t('issues.replies', { count: item.commentCount })} />
               </Row>
               <Body muted>{[item.owner ? t('issues.to', { name: item.owner.name }) : null, formatDateTime(item.updatedAt || item.createdAt, i18n.language)].filter(Boolean).join(' · ')}</Body>
@@ -106,19 +110,23 @@ function Issues() {
         onClose={() => setComposing(false)}
         onCreated={(issue) => {
           setComposing(false);
-          setItems((list) => [issue, ...(list ?? []).filter((i) => i.id !== issue.id)]);
+          setItems((list) => [summaryOfIssue(issue), ...(list ?? []).filter((i) => i.id !== issue.id)]);
         }}
       />
     </Screen>
   );
 }
 
-function NewIssueSheet({ visible, onClose, onCreated }: { visible: boolean; onClose: () => void; onCreated: (i: IssueSummary) => void }) {
+function NewIssueSheet({ visible, onClose, onCreated }: { visible: boolean; onClose: () => void; onCreated: (i: Parameters<typeof summaryOfIssue>[0]) => void }) {
   const { t } = useTranslation();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  // Optional type from master `issue_type` (tenant data, offline list).
+  const [typeCode, setTypeCode] = useState<string | null>(null);
+  const masters = useMasters([MASTER_LIST.issueType]);
+  const typeOptions = masters.options(MASTER_LIST.issueType);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -132,9 +140,10 @@ function NewIssueSheet({ visible, onClose, onCreated }: { visible: boolean; onCl
     setBusy(true);
     setErr(null);
     try {
-      const issue = await actions.createIssue({ operationId, title, description: description || null });
+      const issue = await actions.createIssue({ operationId, title, description: description || null, typeCode });
       setTitle('');
       setDescription('');
+      setTypeCode(null);
       setOperationId(uuid());
       onCreated(issue);
     } catch (x) {
@@ -157,6 +166,18 @@ function NewIssueSheet({ visible, onClose, onCreated }: { visible: boolean; onCl
       footer={<Button testID="issue-submit" title={t('issues.send')} loading={busy} disabled={!online} onPress={() => void submit()} style={{ flexGrow: 1 }} />}
     >
       <Body muted>{t('issues.routedToManager')}</Body>
+      {typeOptions.length ? (
+        <Choice
+          label={t('issues.type')}
+          testIDPrefix="issue-type"
+          value={typeCode}
+          onChange={(v) => {
+            setTypeCode(v);
+            setOperationId(uuid());
+          }}
+          options={typeOptions}
+        />
+      ) : null}
       <TextField testID="issue-title" label={t('issues.titleField')} value={title} onChangeText={change(setTitle)} maxLength={ISSUE_TITLE_MAX} error={errors.title ? t(errors.title, { max: ISSUE_TITLE_MAX }) : null} />
       <TextField
         testID="issue-description"

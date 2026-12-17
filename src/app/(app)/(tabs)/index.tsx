@@ -252,7 +252,7 @@ function HomeTargetsCard() {
   const fmt = useTargetFormat();
   const theme = useTheme();
   const { data } = useLocalQuery(() => actions.cachedTargets('MONTH'), []);
-  const overall = data ? overallAchievement(data.data.rows) : null;
+  const overall = data ? overallAchievement(data.data.items) : null;
   const tone = achievementTone(overall);
   const caption = overall !== null ? t('targets.homeAchieved', { pct: fmt(overall, 'PERCENT') }) : t('targets.homeOpen');
   return (

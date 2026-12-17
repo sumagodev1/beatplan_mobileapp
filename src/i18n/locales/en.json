@@ -527,7 +527,24 @@
     "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
     "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again.",
     "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
-    "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator."
+    "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator.",
+    "EXCEEDS_PARENT": "This is more than the share above allows.",
+    "planning": {
+      "PLAN_EDITABLE": "This plan is still a draft. Ask your manager to change it directly.",
+      "PLAN_CLOSED": "This plan can no longer change.",
+      "SAME_DAY_CHANGE_BLOCKED": "Your organization does not allow changes to today's plan.",
+      "CHANGE_PENDING": "A change request for this plan is already waiting for approval.",
+      "PLAN_CHANGED": "The plan changed since you made this request. Check it again.",
+      "VERSION_CONFLICT": "Someone changed this in the meantime. Sync and try again.",
+      "POLICY_FIELD_CHANGES_OFF": "Your organization does not allow plan change requests from the field.",
+      "NO_MANAGER": "You have no reporting manager to send this to. Ask your administrator.",
+      "EMPTY_CHANGE": "Choose at least one change.",
+      "PAST_DAY": "A day in the past cannot be changed.",
+      "ITEM_EXECUTED": "A visit that is already done cannot be removed.",
+      "REMARK_REQUIRED": "Please add a remark for this reason.",
+      "CAPACITY_EXCEEDED": "That day already has the most visits allowed.",
+      "DUPLICATE_VISIT": "This {{customer}} is already planned on that day."
+    }
   },
   "validation": {
     "required": "This field is required.",
@@ -959,7 +976,13 @@
     "retrySame": "Send again",
     "what": "{{entity}} · {{action}} ({{from}} → {{to}})",
     "whatShort": "{{entity}} · {{action}}",
-    "rule": "Rule: {{rule}}"
+    "rule": "Rule: {{rule}}",
+    "coreEntity": {
+      "plan": "Plan",
+      "plan_change": "Plan change",
+      "target": "Target",
+      "carry_forward": "Carry-forward"
+    }
   },
   "calendar": {
     "title": "Work calendar",
@@ -996,14 +1019,16 @@
     "source": {
       "CARRY_FORWARD": "Carried forward",
       "PENDING": "Pending",
-      "REASSIGNED": "Reassigned"
+      "REASSIGNED": "Reassigned",
+      "RESCHEDULED": "Rescheduled"
     },
     "history": {
       "carried": "Carried from {{day}}",
       "pending": "Pending since {{day}}",
       "reassignedFrom": "Reassigned from {{person}} ({{day}})",
       "reassigned": "Reassigned to you ({{day}})",
-      "times": "carried {{count}} times"
+      "times": "carried {{count}} times",
+      "rescheduled": "Moved from {{day}}"
     },
     "change": {
       "open": "Request a plan change",
@@ -1033,7 +1058,29 @@
       "done": "Done",
       "noChanges": "Choose at least one change.",
       "pastDate": "A day in the past cannot be chosen.",
-      "outsidePlan": "That day is outside this plan."
+      "outsidePlan": "That day is outside this plan.",
+      "appliedTitle": "Change applied",
+      "appliedBody": "Your plan was updated. It will refresh on the next sync."
+    },
+    "state": {
+      "EXECUTED": "Done",
+      "MISSED": "Missed",
+      "PENDING": "Pending"
+    },
+    "activity": "Activity",
+    "kind": {
+      "MONTH": "Monthly plan",
+      "WEEK": "Weekly plan",
+      "DAY": "Daily plan"
+    },
+    "approval": {
+      "kind": "Plan",
+      "period": "Period",
+      "periodValue": "{{from}} – {{to}}",
+      "added": "Stops added",
+      "removed": "Stops removed",
+      "updated": "Stops changed",
+      "reason": "Reason"
     }
   },
   "targets": {
@@ -1073,6 +1120,15 @@
     "reply": "Your reply",
     "thread": "Replies",
     "noReplies": "No reply yet.",
-    "you": "You"
+    "you": "You",
+    "type": "Type",
+    "overdue": "Overdue",
+    "reasonNeeded": "Write a reason in the reply box first.",
+    "system": "System",
+    "event": {
+      "TRANSITION": "Status changed by {{name}}",
+      "ESCALATION": "Escalated",
+      "REMINDER": "Reminder sent"
+    }
   }
 }

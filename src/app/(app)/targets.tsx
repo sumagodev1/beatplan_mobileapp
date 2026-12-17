@@ -44,12 +44,12 @@ function Targets() {
   if (loading && !data) body = <Loading variant="list" />;
   else if (!data && !online) body = <Empty icon="offline" message={t('targets.offlineEmpty')} />;
   else if (!data && error) body = <ErrorView message={errorText(error)} onRetry={() => void reload()} />;
-  else if (!data || !data.rows.length) body = <Empty icon="target" message={t('targets.empty')} />;
+  else if (!data || !data.items.length) body = <Empty icon="target" message={t('targets.empty')} />;
   else {
     body = (
       <>
         <Body muted testID="targets-period">{t('targets.period', { from: formatDate(data.periodStart, i18n.language), to: formatDate(data.periodEnd, i18n.language) })}</Body>
-        {data.rows.map((r) => <TargetRowCard key={r.typeCode} row={r} testID={`target-row-${r.typeCode}`} />)}
+        {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} testID={`target-row-${r.typeCode}`} />)}
         {(!online || error) && cached ? (
           <InfoNotice testID="targets-as-of" title={t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) })} />
         ) : null}

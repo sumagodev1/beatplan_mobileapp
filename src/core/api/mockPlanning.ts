@@ -1,43 +1,74 @@
 /**
- * Mock of the Phase 8 online routes the phone uses (PHASE8_CONTRACT §3–§5), mirroring the server's rules so the mock
- * does not hide bugs:
- *  - my targets: module `targets` (403 MODULE_NOT_ENABLED) + `target.record.view` (403 FORBIDDEN { permission });
- *    Target / Planned / Actual / Gap / Achievement per target type, Actual of VISIT = visits completed (live from the
- *    mock visit records) on top of a month / week baseline;
- *  - plan change request: module `beat_planning`, `plan.change.request`, the plan must be one of mine (404), a reason
- *    (400 VALIDATION_FAILED [{ path: reason, code: REQUIRED }]) and at least one change; same operationId → replayed;
- *  - issues: module `beat_planning`; create needs `issue.record.create`, list / read `issue.record.view` or create;
- *    the owner is the manager (back traversal: u-1 → u-2); a manager reply is simulated a little later so the
- *    thread shows a reply; same operationId → the same issue / comment (replayed);
+ * Mock of the Phase 8 online routes the phone uses, mirroring beatplan_back as shipped (PHASE8_CONTRACT §11.0–§11.7;
+ * a permissive mock hides bugs):
+ *  - `GET /mobile/targets/me` (§11.3): module `targets` (403 MODULE_NOT_ENABLED) + gate `mobile.targets` (403 FORBIDDEN
+ *    { permission, anyOf }); `MobileTargets` with my shares of PUBLISHED targets only — DEMO seed: this month VISIT 350
+ *    and SALES 800 000 for the field user, nothing for the week. Actual of VISIT = completed visits of the period
+ *    (live from the mock visit records), Planned = planned visits, Gap = target − actual, % = actual ÷ target × 100;
+ *  - `POST /mobile/plans/:id/change-requests` (§11.1): module `beat_planning`, gate `mobile.plan.change`, own plan only
+ *    (404), policy `planning.fieldCanProposeChanges` (403 POLICY_FIELD_CHANGES_OFF), version (409 VERSION_CONFLICT),
+ *    editable plan (409 PLAN_EDITABLE), empty diff (400 add EMPTY_CHANGE), one pending per plan (409 CHANGE_PENDING),
+ *    past days (400 PAST_DAY), executed items (400 ITEM_EXECUTED); `PlanChangeRequestRow` PENDING (reapproveOnEdit);
+ *    same Idempotency-Key → the same answer;
+ *  - issues (§11.5): module `beat_planning` + gate `mobile.issues`; create → owner = my reporting manager (409
+ *    CONFLICT { reason: NO_MANAGER }), `typeCode` from master `issue_type` (400 NOT_IN_LIST), SLA 24 h; list
+ *    `mine=raised`; `IssueDetail` with the workflow actions I may run (seed workflow `issue`: start / resolve need
+ *    `issue.record.respond`, resolve / reopen need a comment); comments and transitions bump the version; the manager's
+ *    side is simulated (start + reply after 1 min, resolve after 2 min) so the thread and reopen / close can be tried;
  *  - a missed visit opens an exception event (kept in the mock state; the manager acts on it on the web).
  * State persists in the key-value store (kill → reopen behaves like a real server).
  */
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
-import type { PlanChangeRequestResult } from './contracts';
-import { demoBootstrap } from './mockData';
+import { demoBootstrap, demoMasters } from './mockData';
 import { stateOf } from '../workflow/workflow';
-import type { MyTargets, TargetPeriodKind } from '../targets';
-import type { IssueComment, IssueCommentInput, IssueDetail, IssueSummary, NewIssueInput } from '../issues';
-import type { PlanChangeRequestInput } from '../plans';
-import { ISSUE_CREATE_PERMISSIONS, ISSUE_VIEW_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
+import type { MobileTargetsWire, MyTargets, TargetAchievementWire, TargetPeriodKind } from '../targets';
+import { parseMyTargets } from '../targets';
+import {
+  issueCreateBody, parseIssueDetail, parseIssueList, type IssueActionWire, type IssueCommentInput, type IssueCommentWire, type IssueCreateRequest, type IssueDetail,
+  type IssueDetailWire, type IssueSummary, type IssueTransitionInput, type NewIssueInput,
+} from '../issues';
+import { parseChangeRequestRow, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type WorkPlanDetailWire } from '../plans';
+import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
 import { weekOf } from '../calendar';
+import type { Labels } from './contracts';
 
-const STATE_KEY = 'mock-planning-state-v1';
+const STATE_KEY = 'mock-planning-state-v2';
+/** Reporting line of the DEMO seed (field → manager → admin). */
 const MANAGER: Record<string, { id: string; name: string }> = { 'u-1': { id: 'u-2', name: 'Sneha Kulkarni' }, 'u-2': { id: 'u-3', name: 'Org Admin' } };
-const STATUS = {
-  OPEN: { status: 'OPEN', statusLabels: { en: 'Open', hi: 'खुला', mr: 'खुले' }, statusCategory: 'OPEN' },
-  IN_PROGRESS: { status: 'IN_PROGRESS', statusLabels: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' }, statusCategory: 'IN_PROGRESS' },
-};
-/** A simulated manager reply arrives this long after the issue was raised. */
-const REPLY_AFTER_MS = 60_000;
 
-type StoredIssue = IssueDetail & { ownerId: string; raisedById: string; operationId: string };
+/** Published workflow `issue` (seed prisma/seed-workflows.ts). */
+const ISSUE_STATES: Record<string, { category: string; labels: Labels }> = {
+  OPEN: { category: 'OPEN', labels: { en: 'Open', hi: 'खुला', mr: 'उघडे' } },
+  IN_PROGRESS: { category: 'IN_PROGRESS', labels: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' } },
+  RESOLVED: { category: 'DONE', labels: { en: 'Resolved', hi: 'हल हुआ', mr: 'सुटले' } },
+  CLOSED: { category: 'DONE', labels: { en: 'Closed', hi: 'बंद', mr: 'बंद' } },
+};
+const ISSUE_TRANSITIONS: { from: string; action: string; to: string; labels: Labels; permissions?: string[]; reasonRequired?: boolean }[] = [
+  { from: 'OPEN', action: 'start', to: 'IN_PROGRESS', labels: { en: 'Start work', hi: 'काम शुरू करें', mr: 'काम सुरू करा' }, permissions: ['issue.record.respond'] },
+  { from: 'OPEN', action: 'resolve', to: 'RESOLVED', labels: { en: 'Resolve', hi: 'हल करें', mr: 'सोडवा' }, permissions: ['issue.record.respond'], reasonRequired: true },
+  { from: 'IN_PROGRESS', action: 'resolve', to: 'RESOLVED', labels: { en: 'Resolve', hi: 'हल करें', mr: 'सोडवा' }, permissions: ['issue.record.respond'], reasonRequired: true },
+  { from: 'RESOLVED', action: 'reopen', to: 'OPEN', labels: { en: 'Reopen', hi: 'फिर खोलें', mr: 'पुन्हा उघडा' }, reasonRequired: true },
+  { from: 'RESOLVED', action: 'close', to: 'CLOSED', labels: { en: 'Close', hi: 'बंद करें', mr: 'बंद करा' } },
+];
+const ISSUE_SLA_HOURS = 24;
+/** Simulated manager side: start + reply after this long, resolve after twice as long. */
+export const MOCK_ISSUE_REPLY_MS = 60_000;
+
+/** DEMO seed shares of the field user (prisma/seed-demo-planning.ts): published MONTH targets. */
+const MONTH_SHARES: Record<string, { typeCode: string; value: number }[]> = {
+  'u-1': [
+    { typeCode: 'VISIT', value: 350 },
+    { typeCode: 'SALES', value: 800_000 },
+  ],
+};
+
+type StoredIssue = Omit<IssueDetailWire, 'actions'> & { ownerId: string; raisedById: string; simulated: number };
 type State = {
   issues: Record<string, StoredIssue>;
-  /** operationId → issue id / comment id. */
+  /** Idempotency-Key → the answer's record id. */
   operations: Record<string, { kind: 'issue' | 'comment' | 'change'; id: string; issueId?: string }>;
-  changeRequests: Record<string, { id: string; planId: string; userId: string; reason: string; changes: unknown[]; status: string; createdAt: string }>;
+  changeRequests: Record<string, PlanChangeRequestRowWire>;
   exceptions: { kind: 'MISSED'; visitId: string; customerId: string; date: string; reason: string; remark: string | null; ownerId: string | null; at: string }[];
 };
 const empty = (): State => ({ issues: {}, operations: {}, changeRequests: {}, exceptions: [] });
@@ -49,6 +80,8 @@ export function createMockPlanning(deps: {
   user: () => Promise<{ id: string; name: string; permissions: string[] }>;
   modules: () => Promise<readonly string[]>;
   visits: () => Promise<Record<string, unknown>[]>;
+  /** Effective policy of the caller (`planning.fieldCanProposeChanges`). */
+  policy?: () => Promise<Record<string, unknown> | undefined>;
 }) {
   let state: State | null = null;
   const load = async (): Promise<State> => {
@@ -59,34 +92,73 @@ export function createMockPlanning(deps: {
     return state;
   };
   const save = () => deps.kv.setItem(STATE_KEY, JSON.stringify(state));
-  const iso = () => new Date(deps.now()).toISOString();
+  const iso = (ms = deps.now()) => new Date(ms).toISOString();
 
   async function guard(moduleKey: string, anyOf: readonly string[]) {
     if (!(await deps.modules()).includes(moduleKey)) throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key: moduleKey, upgradeHint: true }, 403);
     const u = await deps.user();
-    if (!anyOf.some((k) => u.permissions.includes(k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: anyOf[0] }, 403);
+    if (!anyOf.some((k) => u.permissions.includes(k))) throw new ApiError('FORBIDDEN', 'You do not have access to this function', false, { permission: anyOf[0], anyOf: [...anyOf] }, 403);
     return u;
   }
-  const validation = (path: string, code = 'REQUIRED') => new ApiError('VALIDATION_FAILED', `${path}: ${code}`, false, [{ path, code }], 400);
+  const invalid = (issues: { path: string; code: string; params?: Record<string, unknown> }[]) =>
+    new ApiError('VALIDATION_FAILED', issues.map((i) => `${i.path}: ${i.code}`).join(', '), false, issues, 400);
+  const conflict = (message: string, details: Record<string, unknown>) => new ApiError('CONFLICT', message, false, details, 409);
+  const notFound = (what: string) => new ApiError('NOT_FOUND', `${what} not found`, false, undefined, 404);
 
-  /** Simulated manager reply (once) after REPLY_AFTER_MS. */
-  function withReply(i: StoredIssue): StoredIssue {
-    if (i.comments.some((c) => c.author?.id === i.ownerId)) return i;
-    if (deps.now() - Date.parse(i.createdAt) < REPLY_AFTER_MS) return i;
-    const owner = MANAGER[i.raisedById] ?? { id: i.ownerId, name: i.ownerId };
-    const at = new Date(Date.parse(i.createdAt) + REPLY_AFTER_MS).toISOString();
-    return { ...i, ...STATUS.IN_PROGRESS, comments: [...i.comments, { id: `${i.id}-r1`, author: owner, body: 'Noted — I will look into it today.', createdAt: at }], commentCount: i.comments.length + 1, updatedAt: at };
+  // ── issues ──
+  const statusOf = (code: string) => ({ status: code, statusLabels: ISSUE_STATES[code]?.labels ?? null, statusCategory: ISSUE_STATES[code]?.category ?? null });
+  const comment = (i: StoredIssue, kind: IssueCommentWire['kind'], author: { id: string; name: string } | null, body: string, at: string, metadata: Record<string, unknown> = {}): IssueCommentWire =>
+    ({ id: `${i.id}-c${i.comments.length + 1}`, kind, author, body, metadata, createdAt: at });
+  function move(i: StoredIssue, action: string, actor: { id: string; name: string } | null, body: string, at: string): StoredIssue {
+    const t = ISSUE_TRANSITIONS.find((x) => x.from === i.status && x.action === action)!;
+    const done = ISSUE_STATES[t.to]?.category === 'DONE';
+    const next: StoredIssue = {
+      ...i, ...statusOf(t.to), resolvedAt: done ? (i.resolvedAt ?? at) : null,
+      slaDueAt: done ? i.slaDueAt : iso(Date.parse(at) + ISSUE_SLA_HOURS * 3_600_000), version: i.version + 1, updatedAt: at,
+    };
+    next.comments = [...i.comments, comment(i, 'TRANSITION', actor, body, at, { from: i.status, to: t.to, action })];
+    next.commentCount = next.comments.length;
+    return next;
   }
-  const summary = (i: StoredIssue): IssueSummary => {
-    const { description: _d, comments: _c, ownerId: _o, raisedById: _r, operationId: _op, ...rest } = i;
-    void _d; void _c; void _o; void _r; void _op;
-    return rest;
+  /** The simulated manager's side, applied once each when its time has come. */
+  function simulate(i: StoredIssue): StoredIssue {
+    let x = i;
+    const owner = { id: x.ownerId, name: x.owner?.name ?? '' };
+    const created = Date.parse(x.createdAt);
+    if (x.simulated < 1 && deps.now() - created >= MOCK_ISSUE_REPLY_MS) {
+      const at = iso(created + MOCK_ISSUE_REPLY_MS);
+      if (x.status === 'OPEN') x = move(x, 'start', owner, '', at);
+      x = { ...x, comments: [...x.comments, comment(x, 'COMMENT', owner, 'Noted — I will look into it today.', at)], simulated: 1 };
+      x = { ...x, commentCount: x.comments.length, version: x.version + 1, updatedAt: at };
+    }
+    if (x.simulated < 2 && deps.now() - created >= 2 * MOCK_ISSUE_REPLY_MS) {
+      const at = iso(created + 2 * MOCK_ISSUE_REPLY_MS);
+      if (x.status === 'OPEN' || x.status === 'IN_PROGRESS') x = move(x, 'resolve', owner, 'Sorted with the distributor.', at);
+      x = { ...x, simulated: 2 };
+    }
+    return x;
+  }
+  const actionsFor = (i: StoredIssue, permissions: readonly string[]): IssueActionWire[] =>
+    ISSUE_TRANSITIONS.filter((t) => t.from === i.status && (!t.permissions?.length || t.permissions.some((k) => permissions.includes(k)))).map((t) => ({
+      action: t.action, to: t.to, labels: t.labels, reasonRequired: !!t.reasonRequired,
+    }));
+  const wire = (i: StoredIssue, permissions: readonly string[]): IssueDetailWire => {
+    const { ownerId: _o, raisedById: _r, simulated: _s, ...rest } = i;
+    void _o; void _r; void _s;
+    return { ...rest, actions: actionsFor(i, permissions) };
   };
-  const detail = (i: StoredIssue): IssueDetail => {
-    const { ownerId: _o, raisedById: _r, operationId: _op, ...rest } = i;
-    void _o; void _r; void _op;
-    return rest;
-  };
+  const visible = (i: StoredIssue, userId: string) => i.raisedById === userId || i.ownerId === userId;
+  async function issueOf(id: string, userId: string): Promise<StoredIssue> {
+    const s = await load();
+    const raw = s.issues[id];
+    if (!raw || !visible(raw, userId)) throw notFound('Issue');
+    const i = simulate(raw);
+    if (i !== raw) {
+      s.issues[id] = i;
+      await save();
+    }
+    return i;
+  }
 
   return {
     async recordMissed(e: { visitId: string; customerId: string; date: string; reason: string; remark: string | null }) {
@@ -101,99 +173,174 @@ export function createMockPlanning(deps: {
       return [...(await load()).exceptions];
     },
 
-    async myTargets(periodKind: TargetPeriodKind): Promise<MyTargets> {
-      await guard('targets', TARGET_VIEW_PERMISSIONS);
+    /** The wire answer of `GET /mobile/targets/me` (tests compare it with the spec). */
+    async myTargetsWire(periodKind: TargetPeriodKind): Promise<MobileTargetsWire> {
+      const u = await guard('targets', TARGET_VIEW_PERMISSIONS);
       const today = deps.today();
       const week = weekOf(today, 'MON');
-      const start = periodKind === 'MONTH' ? `${today.slice(0, 8)}01` : week[0]!;
-      const endDate = periodKind === 'MONTH' ? lastOfMonth(today) : week[6]!;
+      const month = periodKind === 'MONTH';
+      const start = month ? `${today.slice(0, 8)}01` : week[0]!;
+      const end = month ? lastOfMonth(today) : week[6]!;
       const wf = demoBootstrap.workflows.visit;
-      const visits = (await deps.visits()).filter((v) => String(v.plannedDate) >= start && String(v.plannedDate) <= endDate);
-      const done = visits.filter((v) => stateOf(wf, String(v.status))?.category === 'DONE');
-      const m = periodKind === 'MONTH';
-      const base = { visits: m ? 168 : 22, sales: m ? 312_000 : 41_000, collection: m ? 146_000 : 18_500 };
-      const visited = new Set(done.map((v) => String(v.customerId))).size;
-      const rows = [
-        { typeCode: 'SALES', typeLabels: { en: 'Sales', hi: 'बिक्री', mr: 'विक्री' }, unit: 'CURRENCY', target: m ? 500_000 : 120_000, planned: m ? 520_000 : 125_000, actual: base.sales },
-        { typeCode: 'VISIT', typeLabels: { en: 'Visit', hi: 'विज़िट', mr: 'भेट' }, unit: 'COUNT', target: m ? 400 : 100, planned: m ? 410 : 102, actual: base.visits + done.length },
-        { typeCode: 'COLLECTION', typeLabels: { en: 'Collection', hi: 'वसूली', mr: 'वसुली' }, unit: 'CURRENCY', target: m ? 300_000 : 70_000, planned: m ? 300_000 : 70_000, actual: base.collection },
-        { typeCode: 'COVERAGE', typeLabels: { en: 'Coverage', hi: 'कवरेज', mr: 'व्याप्ती' }, unit: 'PERCENT', target: 90, planned: 100, actual: Math.round(((4 + visited) / 12) * 1000) / 10 },
-      ].map((r) => ({ ...r, gap: Math.max(0, r.target - r.actual), achievementPct: Math.round((r.actual / r.target) * 1000) / 10 }));
-      return { periodKind, periodStart: start, periodEnd: endDate, rows: rows as MyTargets['rows'], computedAt: iso() };
+      const visits = (await deps.visits()).filter((v) => String(v.plannedDate) >= start && String(v.plannedDate) <= end);
+      const done = visits.filter((v) => stateOf(wf, String(v.status))?.category === 'DONE').length;
+      const typeOf = (code: string) => {
+        const m = demoMasters.find((x) => x.listKey === 'target_type' && x.code === code);
+        const meta = (m?.metadata ?? {}) as { unit?: string; aggregation?: string; kpiKey?: string };
+        return { code, labels: m?.labels ?? {}, unit: meta.unit ?? 'COUNT', aggregation: meta.aggregation ?? 'SUM', kpiKey: meta.kpiKey ?? null };
+      };
+      const items: TargetAchievementWire[] = (month ? (MONTH_SHARES[u.id] ?? []) : []).map((sh) => {
+        const planned = sh.typeCode === 'VISIT' ? visits.length : null;
+        const actual = sh.typeCode === 'VISIT' ? done : 0;
+        return {
+          typeCode: sh.typeCode, type: typeOf(sh.typeCode), target: sh.value, planned, actual,
+          gap: sh.value - actual, achievementPct: Math.round((actual / sh.value) * 10000) / 100,
+        };
+      });
+      return {
+        periodKind, periodId: `per-${periodKind.toLowerCase()}-${start}`, periodStart: start, periodEnd: end,
+        periodLabel: month ? today.slice(0, 7) : isoWeekLabel(start), items, asOf: iso(),
+      };
+    },
+    async myTargets(periodKind: TargetPeriodKind): Promise<MyTargets> {
+      return parseMyTargets(await this.myTargetsWire(periodKind))!;
     },
 
-    async changeRequest(planId: string, input: PlanChangeRequestInput, myPlanIds: readonly string[]): Promise<PlanChangeRequestResult> {
+    async changeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string, myPlans: readonly WorkPlanDetailWire[]): Promise<PlanChangeRequestResult> {
       const u = await guard('beat_planning', PLAN_CHANGE_PERMISSIONS);
       const s = await load();
-      const prior = s.operations[input.operationId];
+      const prior = s.operations[operationId];
       if (prior) {
-        if (prior.kind !== 'change') throw new ApiError('CONFLICT', 'Operation id reused', false, { reason: 'OPERATION_ID_REUSED' }, 409);
-        return { id: prior.id, status: s.changeRequests[prior.id]!.status, replayed: true };
+        if (prior.kind !== 'change') throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
+        return parseChangeRequestRow(s.changeRequests[prior.id]!);
       }
-      if (!myPlanIds.includes(planId)) throw new ApiError('NOT_FOUND', 'Plan not found', false, undefined, 404);
-      if (!input.reason?.trim()) throw validation('reason');
-      if (!Array.isArray(input.changes) || !input.changes.length) throw validation('changes');
+      const plan = myPlans.find((p) => p.id === planId && p.ownerUserId === u.id);
+      if (!plan) throw notFound('Plan');
+      const planning = ((await deps.policy?.())?.planning ?? {}) as { fieldCanProposeChanges?: unknown };
+      if (planning.fieldCanProposeChanges === false) {
+        throw new ApiError('FORBIDDEN', 'Your organization does not allow plan change proposals', false, { reason: 'POLICY_FIELD_CHANGES_OFF', policy: 'planning.fieldCanProposeChanges' }, 403);
+      }
+      if (!body.reason?.trim()) throw invalid([{ path: 'reason', code: 'REQUIRED' }]);
+      if (plan.version !== body.version) throw conflict('The plan was changed by someone else. Reload and try again.', { reason: 'VERSION_CONFLICT', currentVersion: plan.version });
+      if (plan.editable) throw conflict('This plan is still a draft: edit it directly', { reason: 'PLAN_EDITABLE' });
+      const add = body.add ?? [];
+      const remove = body.remove ?? [];
+      const update = body.update ?? [];
+      if (!add.length && !remove.length && !update.length) throw invalid([{ path: 'add', code: 'EMPTY_CHANGE' }]);
+      const pending = Object.values(s.changeRequests).find((c) => c.planId === planId && c.status === 'PENDING');
+      if (pending) throw conflict('A change request of this plan is waiting', { reason: 'CHANGE_PENDING', changeRequestId: pending.id });
+      const today = deps.today();
+      const items = new Map(plan.items.map((i) => [i.id, i]));
+      const issues: { path: string; code: string }[] = [];
+      remove.forEach((id, k) => {
+        const r = items.get(id);
+        if (!r) issues.push({ path: `remove.${k}`, code: 'NOT_FOUND' });
+        else if (r.date && r.date < today) issues.push({ path: `remove.${k}`, code: 'PAST_DAY' });
+        else if (r.visitId && r.state === 'EXECUTED') issues.push({ path: `remove.${k}`, code: 'ITEM_EXECUTED' });
+      });
+      update.forEach((x, k) => {
+        const r = items.get(x.id);
+        if (!r) issues.push({ path: `update.${k}.id`, code: 'NOT_FOUND' });
+        else if (r.date && r.date < today) issues.push({ path: `update.${k}.id`, code: 'PAST_DAY' });
+        if (x.patch.date && x.patch.date < today) issues.push({ path: `update.${k}.patch.date`, code: 'PAST_DAY' });
+      });
+      add.forEach((a, k) => {
+        if (a.date && a.date < today) issues.push({ path: `add.${k}.date`, code: 'PAST_DAY' });
+      });
+      if (issues.length) throw invalid(issues);
       const id = `pcr-${Object.keys(s.changeRequests).length + 1}`;
-      s.changeRequests[id] = { id, planId, userId: u.id, reason: input.reason.trim(), changes: input.changes, status: 'PENDING', createdAt: iso() };
-      s.operations[input.operationId] = { kind: 'change', id };
+      s.changeRequests[id] = {
+        id, planId, planKind: plan.kind, planTitle: plan.title, ownerUserId: plan.ownerUserId, ownerName: plan.ownerName, status: 'PENDING', reason: body.reason.trim(),
+        diff: { add: add as Record<string, unknown>[], remove, update: update as { id: string; patch: Record<string, unknown> }[] },
+        requestedBy: u.id, requestedByName: u.name, approvalRequestId: `apr-${id}`, decidedBy: null, decidedAt: null, decisionComment: null,
+        planVersion: plan.version, appliedVersion: null, version: 1, createdAt: iso(),
+      };
+      s.operations[operationId] = { kind: 'change', id };
       await save();
-      return { id, status: 'PENDING', replayed: false };
+      return parseChangeRequestRow(s.changeRequests[id]!);
+    },
+    /** Test hook: the change requests the mock holds (wire rows). */
+    async changeRequests() {
+      return Object.values((await load()).changeRequests);
     },
 
-    async myIssues(): Promise<IssueSummary[]> {
-      const u = await guard('beat_planning', ISSUE_VIEW_PERMISSIONS);
+    async myIssuesWire(): Promise<IssueDetailWire[]> {
+      const u = await guard('beat_planning', ISSUE_PERMISSIONS);
       const s = await load();
-      return Object.values(s.issues)
-        .filter((i) => i.raisedById === u.id || i.ownerId === u.id)
-        .map(withReply)
-        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-        .map(summary);
+      const mine = Object.keys(s.issues).filter((id) => s.issues[id]!.raisedById === u.id);
+      const out: IssueDetailWire[] = [];
+      for (const id of mine) out.push(wire(await issueOf(id, u.id), u.permissions));
+      return out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    },
+    async myIssues(): Promise<IssueSummary[]> {
+      // The list sends IssueSummary rows (no actions / comments).
+      return parseIssueList((await this.myIssuesWire()).map(({ actions: _a, comments: _c, ...row }) => (void _a, void _c, row)));
     },
     async issue(id: string): Promise<IssueDetail> {
-      const u = await guard('beat_planning', ISSUE_VIEW_PERMISSIONS);
-      const i = (await load()).issues[id];
-      if (!i || (i.raisedById !== u.id && i.ownerId !== u.id)) throw new ApiError('NOT_FOUND', 'Issue not found', false, undefined, 404);
-      return detail(withReply(i));
+      const u = await guard('beat_planning', ISSUE_PERMISSIONS);
+      return parseIssueDetail(wire(await issueOf(id, u.id), u.permissions));
     },
-    async createIssue(input: NewIssueInput): Promise<IssueSummary> {
-      const u = await guard('beat_planning', ISSUE_CREATE_PERMISSIONS);
+    async createIssue(input: NewIssueInput): Promise<IssueDetail> {
+      const u = await guard('beat_planning', ISSUE_PERMISSIONS);
       const s = await load();
       const prior = s.operations[input.operationId];
       if (prior) {
-        if (prior.kind !== 'issue') throw new ApiError('CONFLICT', 'Operation id reused', false, { reason: 'OPERATION_ID_REUSED' }, 409);
-        return summary(s.issues[prior.id]!);
+        if (prior.kind !== 'issue') throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
+        return parseIssueDetail(wire(await issueOf(prior.id, u.id), u.permissions));
       }
-      if (!input.title?.trim()) throw validation('title');
+      const body: IssueCreateRequest = issueCreateBody(input);
+      if (!body.title) throw invalid([{ path: 'title', code: 'REQUIRED' }]);
+      if (body.typeCode && !demoMasters.some((m) => m.listKey === 'issue_type' && m.code === body.typeCode)) throw invalid([{ path: 'typeCode', code: 'NOT_IN_LIST' }]);
       const owner = MANAGER[u.id];
-      if (!owner) throw new ApiError('CONFLICT', 'Nobody above you in the reporting tree', false, { reason: 'NO_MANAGER' }, 409);
+      if (!owner) throw conflict('You have no reporting manager to raise this to', { reason: 'NO_MANAGER' });
       const id = `iss-${Object.keys(s.issues).length + 1}`;
       const at = iso();
       s.issues[id] = {
-        id, title: input.title.trim(), description: input.description?.trim() || null, ...STATUS.OPEN, raisedBy: { id: u.id, name: u.name }, owner,
-        customerId: input.customerId ?? null, visitId: input.visitId ?? null, commentCount: 0, createdAt: at, updatedAt: at, comments: [],
-        ownerId: owner.id, raisedById: u.id, operationId: input.operationId,
+        id, typeCode: body.typeCode ?? null, title: body.title, description: body.description ?? null, ...statusOf('OPEN'), raisedBy: { id: u.id, name: u.name }, owner,
+        customerId: body.customerId ?? null, visitId: body.visitId ?? null, exceptionId: null, escalationLevel: 0,
+        slaDueAt: iso(deps.now() + ISSUE_SLA_HOURS * 3_600_000), overdue: false, resolvedAt: null, commentCount: 0, version: 1,
+        createdAt: at, updatedAt: at, comments: [], ownerId: owner.id, raisedById: u.id, simulated: 0,
       };
       s.operations[input.operationId] = { kind: 'issue', id };
       await save();
-      return summary(s.issues[id]!);
+      return parseIssueDetail(wire(s.issues[id]!, u.permissions));
     },
-    async commentIssue(id: string, input: IssueCommentInput): Promise<IssueComment> {
-      const u = await guard('beat_planning', ISSUE_VIEW_PERMISSIONS);
+    async commentIssue(id: string, input: IssueCommentInput): Promise<IssueDetail> {
+      const u = await guard('beat_planning', ISSUE_PERMISSIONS);
       const s = await load();
       const prior = s.operations[input.operationId];
       if (prior) {
-        if (prior.kind !== 'comment' || prior.issueId !== id) throw new ApiError('CONFLICT', 'Operation id reused', false, { reason: 'OPERATION_ID_REUSED' }, 409);
-        return s.issues[id]!.comments.find((c) => c.id === prior.id)!;
+        if (prior.kind !== 'comment' || prior.issueId !== id) throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
+        return parseIssueDetail(wire(await issueOf(id, u.id), u.permissions));
       }
-      const i = s.issues[id];
-      if (!i || (i.raisedById !== u.id && i.ownerId !== u.id)) throw new ApiError('NOT_FOUND', 'Issue not found', false, undefined, 404);
-      if (!input.body?.trim()) throw validation('body');
-      const base = withReply(i);
-      const c: IssueComment = { id: `${id}-c${base.comments.length + 1}`, author: { id: u.id, name: u.name }, body: input.body.trim(), createdAt: iso() };
-      s.issues[id] = { ...base, comments: [...base.comments, c], commentCount: base.comments.length + 1, updatedAt: c.createdAt };
-      s.operations[input.operationId] = { kind: 'comment', id: c.id, issueId: id };
+      const i = await issueOf(id, u.id);
+      if (!input.body?.trim()) throw invalid([{ path: 'body', code: 'REQUIRED' }]);
+      const at = iso();
+      const comments = [...i.comments, comment(i, 'COMMENT', { id: u.id, name: u.name }, input.body.trim(), at)];
+      s.issues[id] = { ...i, comments, commentCount: comments.length, version: i.version + 1, updatedAt: at };
+      s.operations[input.operationId] = { kind: 'comment', id: comments[comments.length - 1]!.id, issueId: id };
       await save();
-      return c;
+      return parseIssueDetail(wire(s.issues[id]!, u.permissions));
+    },
+    async issueTransition(id: string, input: IssueTransitionInput): Promise<IssueDetail> {
+      const u = await guard('beat_planning', ISSUE_PERMISSIONS);
+      const s = await load();
+      const i = await issueOf(id, u.id);
+      if (i.version !== input.version) throw conflict('The issue was changed by someone else. Reload and try again.', { reason: 'VERSION_CONFLICT', currentVersion: i.version });
+      const t = ISSUE_TRANSITIONS.find((x) => x.from === i.status && x.action === input.action);
+      if (!t) {
+        throw new ApiError('INVALID_TRANSITION', `${i.status} → ${input.action} is not allowed`, false, {
+          from: i.status, action: input.action, allowed: ISSUE_TRANSITIONS.filter((x) => x.from === i.status).map((x) => x.action),
+        }, 409);
+      }
+      if (t.permissions?.length && !t.permissions.some((k) => u.permissions.includes(k))) {
+        throw new ApiError('FORBIDDEN', 'You may not run this action', false, { permission: t.permissions[0], anyOf: t.permissions }, 403);
+      }
+      const text = input.comment?.trim() ?? '';
+      if (t.reasonRequired && !text) throw invalid([{ path: 'comment', code: 'REQUIRED' }]);
+      s.issues[id] = move(i, t.action, { id: u.id, name: u.name }, text, iso());
+      await save();
+      return parseIssueDetail(wire(s.issues[id]!, u.permissions));
     },
   };
 }
@@ -203,4 +350,14 @@ function lastOfMonth(date: string): string {
   d.setUTCMonth(d.getUTCMonth() + 1);
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
+}
+
+/** ISO week label of a week's first day ('2026-W51'). */
+function isoWeekLabel(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  const wd = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - wd + 3);
+  const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const week = 1 + Math.round(((d.getTime() - firstThursday.getTime()) / 86_400_000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }

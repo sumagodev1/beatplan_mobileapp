@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday, uuid } from '../../core/app';
 import { canRequestPlanChange } from '../../core/authz';
 import { parseOrgSettings, weekOf } from '../../core/calendar';
-import { changeRequestErrors, CHANGE_REASON_MAX, covers, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
+import { changeable, changeRequestErrors, CHANGE_REASON_MAX, covers, MOVED_AWAY_STATES, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
 import { formatDay } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SectionTitle, TextField } from '../../ui/components';
 import { InlineError } from '../../ui/authComponents';
@@ -16,10 +16,11 @@ import { PlanSourceBadge } from '../../ui/plans';
 import { font, spacing, useTheme } from '../../ui/theme';
 
 /**
- * Plan change request (PHASE8 §2/§3): a field user proposes changes to a locked plan — drop a stop, move it to another
- * day of the plan, or add a {{customer}} on a day — with a reason. ONLINE only; the request goes to approval (it shows
- * in the approver's inbox) and, once approved, comes back as a new plan version through the `plans` pull. Needs module
- * beat_planning, `plan.change.request` and the policy (core/authz `canRequestPlanChange`).
+ * Plan change request (PHASE8 §11.1): a field user proposes changes to a locked plan — drop a stop (`remove`), move it
+ * to another day of the plan (`update` date), or add a {{customer}} on a day (`add`) — with a reason. ONLINE only
+ * (`POST /mobile/plans/:id/change-requests`); the request goes to approval (`plan_change` in the approver's inbox) or is
+ * applied at once by policy, and comes back as a new plan version through the `plans` pull. Needs module beat_planning,
+ * gate `mobile.plan.change` and policy `planning.fieldCanProposeChanges` (core/authz `canRequestPlanChange`).
  */
 export default function PlanChangeRoute() {
   const { t } = useTranslation();
@@ -44,7 +45,8 @@ function PlanChangeForm() {
   const today = useOrgToday();
   const week = useMemo(() => weekOf(today, parseOrgSettings(rawSettings)?.weekStart ?? 'MON'), [today, rawSettings]);
   const { data, loading, error, reload } = useLocalQuery(async () => {
-    const plans = (await repos.plans.overlapping(today, week[6]!)).filter((p) => p.kind === 'WEEK' || (p.kind === 'DAY' && covers(p, today)));
+    // Only plans that take a change request: locked (a draft is edited by the manager) and not closed (§11.1).
+    const plans = (await repos.plans.overlapping(today, week[6]!)).filter((p) => (p.kind === 'WEEK' || (p.kind === 'DAY' && covers(p, today))) && changeable(p));
     const customers = await repos.customers.list('');
     return { plans, customers };
   }, [today, week.join(',')]);
@@ -70,7 +72,8 @@ function PlanChangeForm() {
   if (!plans.length) return <Screen testID="plan-change-screen" header={header}><Empty icon="calendar" message={t('plan.emptyWeek')} /></Screen>;
 
   const plan: Plan = plans.find((p) => p.id === planId) ?? plans.find((p) => p.kind === 'DAY') ?? plans[0]!;
-  const items = plan.items.filter((i) => i.date >= today);
+  // Stops still on their day (work already moved / cancelled is not offered again).
+  const items = plan.items.filter((i) => i.date >= today && i.itemType === 'VISIT' && !MOVED_AWAY_STATES.has(i.state));
   const days = week.filter((d) => d >= today && covers(plan, d));
   const dayOpts = days.map((d) => ({ value: d, label: formatDay(d, i18n.language) }));
   const changes: PlanChange[] = [
@@ -92,7 +95,7 @@ function PlanChangeForm() {
     setBusy(true);
     setErr(null);
     try {
-      const res = await actions.requestPlanChange(plan.id, { operationId, reason, changes });
+      const res = await actions.requestPlanChange(plan, { operationId, reason, changes });
       setSent({ id: res.id, status: res.status });
     } catch (x) {
       setErr(errorText(x));
@@ -106,8 +109,9 @@ function PlanChangeForm() {
     return (
       <Screen testID="plan-change-screen" header={header}>
         <Card testID="plan-change-sent">
-          <Body style={{ fontWeight: '700' }}>{t('plan.change.sentTitle')}</Body>
-          <Body muted>{t('plan.change.sentBody')}</Body>
+          {/* APPROVED at once = applied without approval (reapproveOnEdit off / same-day ALLOWED); else waiting. */}
+          <Body style={{ fontWeight: '700' }}>{sent.status === 'APPROVED' ? t('plan.change.appliedTitle') : t('plan.change.sentTitle')}</Body>
+          <Body muted>{sent.status === 'APPROVED' ? t('plan.change.appliedBody') : t('plan.change.sentBody')}</Body>
         </Card>
         <Button testID="plan-change-done" title={t('plan.change.done')} onPress={goBack} />
       </Screen>

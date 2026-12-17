@@ -10,7 +10,7 @@
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
 import type { Href } from 'expo-router';
-import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
+import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
@@ -41,7 +41,7 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   approvals: { key: 'approvals', href: '/(app)/approvals', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
   // PHASE8 §3: shown when the server navigation lists them (and always reachable from Home quick access).
   targets: { key: 'targets', href: '/(app)/targets', icon: 'target', labelKey: 'targets.title', testID: 'tab-targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
-  issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_VIEW_PERMISSIONS },
+  issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_PERMISSIONS },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
@@ -147,7 +147,7 @@ export const QUICK_ACTIONS: Gated<'attendance' | 'new-customer' | 'targets' | 'i
   { key: 'attendance', module: 'attendance', capability: 'attendance.view' },
   { key: 'new-customer', module: 'customers', capability: 'customers.create' },
   { key: 'targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
-  { key: 'issues', module: 'beat_planning', anyOf: ISSUE_VIEW_PERMISSIONS },
+  { key: 'issues', module: 'beat_planning', anyOf: ISSUE_PERMISSIONS },
   { key: 'sync' },
   { key: 'language' },
 ];

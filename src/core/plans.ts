@@ -1,85 +1,99 @@
 /**
- * My plans on the phone (PHASE8_CONTRACT §2/§3): pulled dataset `plans` (entity `plan`, module beat_planning),
- * read-only. The server sends my weekly and daily plans with their items (delta + tombstones); planned visits keep
- * flowing through the `visits` dataset and an item links to its visit by `visitId` once the daily plan is published.
+ * My plans on the phone (PHASE8_CONTRACT §11.1 / §11.4 / §11.7): pulled dataset `plans` (entity `plan`, module
+ * beat_planning, gate `mobile.plans`), read-only. The server sends my own WEEK and DAY plans (period ending no earlier
+ * than 35 days ago) as `WorkPlanDetail` records with their items (delta + tombstones); planned visits keep flowing
+ * through the `visits` dataset and an item links to its visit by `visitId` once the daily plan is published.
  *
- * Every item says where it came from (`source`): generated from beats / frequency, added by hand, carried forward from
- * an earlier day, still pending from an earlier day, or reassigned from a teammate — with the original day, person and
- * reason (`origin`), so the phone can show "carried from Tue 12 Dec · Shop closed". Reason labels come from the
- * `missed_reason` master (offline) when the record only carries the code.
+ * Every item says where it came from (`source`: GENERATED, MANUAL, CARRY_FORWARD, PENDING, REASSIGNED, RESCHEDULED,
+ * RECURRENCE, TEMPLATE, COPY, DUE) and what happened to it (`state`); a follow-up item carries `origin` (first item of
+ * the chain: original day, person, reason, carry-forward count and every move), so the phone can show "carried from
+ * Tue 12 Dec · Shop closed". Reason labels come from the offline `missed_reason` master.
  *
- * Wire shapes are parsed defensively (zod `.catch` defaults): a newer server never breaks the list. Pure (unit-tested).
+ * Wire shapes mirror docs/openapi.json exactly (src/__tests__/contractDrift.test.ts compares every field); parsing is
+ * defensive (zod `.catch` defaults): a newer server never breaks the list. Pure (unit-tested).
  */
 import { z } from 'zod';
 import type { Labels } from './api/contracts';
 
-/** Where a plan item came from (PHASE8 §2 `plan_items.source`). */
-export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED'] as const;
+/** Where a plan item came from (`PlanItem.source`, §11.1). */
+export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE'] as const;
 export type PlanItemSource = (typeof PLAN_ITEM_SOURCES)[number];
-/** Sources that get a badge and a history line (the item has an earlier life). */
-export const BADGED_SOURCES: ReadonlySet<string> = new Set<PlanItemSource>(['CARRY_FORWARD', 'PENDING', 'REASSIGNED']);
+/** What happened to the item (`PlanItem.state`, §11.4). */
+export const PLAN_ITEM_STATES = ['PLANNED', 'EXECUTED', 'MISSED', 'PENDING', 'CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED'] as const;
+export type PlanItemState = (typeof PLAN_ITEM_STATES)[number];
+/** States of an item whose work moved elsewhere (a follow-up item holds it) or was dropped: not on the day any more. */
+export const MOVED_AWAY_STATES: ReadonlySet<string> = new Set<PlanItemState>(['CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED']);
+/** Sources that get a badge and a history line (the work has an earlier life). */
+export const BADGED_SOURCES: ReadonlySet<string> = new Set<PlanItemSource>(['CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED']);
+export const PLAN_ITEM_TYPES = ['VISIT', 'COMMITMENT', 'ACTIVITY'] as const;
+export type PlanItemType = (typeof PLAN_ITEM_TYPES)[number];
 
 export const PLAN_KINDS = ['MONTH', 'WEEK', 'DAY'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
 
-// ── Wire shapes (src/__tests__/contractDrift.test.ts compares them with docs/openapi.json once the backend ships them) ──
-/** The original life of an item that was carried forward / left pending / reassigned. */
+// ── Wire shapes = docs/openapi.json components (contractDrift.test.ts) ──
+/** `PlanItemOrigin.moves[]`: one move of the chain (RESCHEDULE / REASSIGN / CARRY_FORWARD …). */
+export type PlanItemMoveWire = {
+  action: string; fromDate: string | null; toDate: string | null; fromUserId: string | null; toUserId: string | null;
+  reasonCode: string | null; remark: string | null; at: string;
+};
+/** `PlanItemOrigin`: the first item of the chain. */
 export type PlanItemOriginWire = {
-  /** Original planned day (YYYY-MM-DD). */
-  date: string;
-  /** Original employee (reassigned items). */
-  userId: string | null;
-  userName: string | null;
-  /** master `missed_reason` (or the exception reason) code; labels when the server resolves them. */
-  reasonCode: string | null;
-  reasonLabels: Labels | null;
-  remark: string | null;
-  /** How many times this work was carried forward so far (1 = first time). */
-  carryCount: number;
+  itemId: string; date: string | null; userId: string | null; userName: string | null; planId: string; reasonCode: string | null;
+  carryForwardCount: number; moves: PlanItemMoveWire[];
 };
+/** `PlanItem`. */
 export type PlanItemWire = {
-  id: string;
-  planId: string;
-  customerId: string;
-  customerName: string | null;
-  beatId: string | null;
-  date: string;
-  sequence: number;
-  timeFrom: string | null;
-  timeTo: string | null;
-  /** master visit_purpose */ purposeCode: string | null;
-  /** master priority */ priorityCode: string | null;
-  expectedOutcome: string | null;
-  source: PlanItemSource;
-  originItemId: string | null;
-  origin: PlanItemOriginWire | null;
-  visitId: string | null;
-  version: number;
+  id: string; planId: string; itemType: PlanItemType; userId: string | null; userName: string | null;
+  customerId: string | null; customerCode: string | null; customerName: string | null; customerLat: number | null; customerLng: number | null;
+  beatId: string | null; beatCode: string | null; date: string | null; endDate: string | null; sequence: number | null;
+  timeFrom: string | null; timeTo: string | null; purposeCode: string | null; priorityCode: string | null; expectedOutcome: string | null;
+  taskRef: string | null; targetRef: string | null; metricCode: string | null; value: number | null; title: string | null;
+  source: PlanItemSource; originItemId: string | null; sourceItemId: string | null; state: PlanItemState;
+  visitId: string | null; visitStatus: string | null; origin: PlanItemOriginWire | null; version: number;
 };
-export type PlanRecordWire = {
-  id: string;
-  kind: PlanKind;
-  periodId: string | null;
-  periodStart: string;
-  periodEnd: string;
-  ownerUserId: string | null;
-  /** Plan workflow state code (tenant workflow `plan`). */
-  status: string;
-  statusLabels: Labels | null;
-  /** Workflow category of the state (OPEN | IN_PROGRESS | DONE | CANCELLED). */
-  statusCategory: string | null;
-  /** A daily plan the team lead / manager published (visits exist); weekly plans: approved. */
-  published: boolean;
-  publishedAt: string | null;
-  /** Locked (approved or past the lock time): changes go through a change request. */
-  locked: boolean;
-  version: number;
-  items: PlanItemWire[];
+/** `PlanAction` (always [] on the phone's own plans). */
+export type PlanActionWire = { action: string; to: string; labels: Labels; reasonRequired: boolean };
+/** `PlanVersionEntry`. */
+export type PlanVersionEntryWire = {
+  version: number; action: string; status: string; reason: string | null; actorUserId: string | null; actorName: string | null; at: string; itemCount: number;
+};
+/** `PlanItemInput` (change request `add[]`). */
+export type PlanItemInputWire = {
+  itemType?: PlanItemType; customerId?: string | null; beatId?: string | null; date?: string | null; endDate?: string | null; sequence?: number | null;
+  timeFrom?: string | null; timeTo?: string | null; purposeCode?: string | null; priorityCode?: string | null; expectedOutcome?: string | null;
+  taskRef?: string | null; targetRef?: string | null; metricCode?: string | null; value?: number | null; title?: string | null;
+};
+/** `PlanItemPatch` (change request `update[].patch`). */
+export type PlanItemPatchWire = Omit<PlanItemInputWire, 'itemType'>;
+/** `PlanChangeRequestCreate` — body of `POST /mobile/plans/:id/change-requests` (Idempotency-Key = operationId). */
+export type PlanChangeRequestCreate = {
+  version: number; reason: string; add?: PlanItemInputWire[]; remove?: string[]; update?: { id: string; patch: PlanItemPatchWire }[];
+};
+export const CHANGE_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
+export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUSES)[number];
+/** `PlanChangeRequestRow` — the answer. */
+export type PlanChangeRequestRowWire = {
+  id: string; planId: string; planKind: PlanKind; planTitle: string; ownerUserId: string | null; ownerName: string | null;
+  status: ChangeRequestStatus; reason: string; diff: { add: Record<string, unknown>[]; remove: string[]; update: { id: string; patch: Record<string, unknown> }[] };
+  requestedBy: string; requestedByName: string | null; approvalRequestId: string | null; decidedBy: string | null; decidedAt: string | null;
+  decisionComment: string | null; planVersion: number; appliedVersion: number | null; version: number; createdAt: string;
+};
+/** `WorkPlanDetail` — the `plans` pull record (and `/mobile/plans` week / day). */
+export type WorkPlanDetailWire = {
+  id: string; kind: PlanKind; periodId: string; periodStart: string; periodEnd: string; nodeId: string | null; nodeName: string | null;
+  ownerUserId: string | null; ownerName: string | null; parentPlanId: string | null; title: string; status: string; statusLabels: Labels;
+  statusCategory: string; workflowVersion: number; locked: boolean; lockedReason: string | null; itemCount: number; visitCount: number;
+  submittedAt: string | null; approvedAt: string | null; publishedAt: string | null; approvalRequestId: string | null; pendingApproval: boolean;
+  version: number; createdAt: string; updatedAt: string; notes: string | null; customData: Record<string, unknown>;
+  items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
+const optDate = isoDate.nullish().catch(null).transform((v) => v ?? null);
 const optStr = z.string().nullish().catch(null).transform((v) => v ?? null);
 const optInt = z.number().int().nullish().catch(null).transform((v) => v ?? null);
+const optNum = z.number().finite().nullish().catch(null).transform((v) => v ?? null);
 const labels = z
   .record(z.string(), z.unknown())
   .nullish()
@@ -91,70 +105,121 @@ const clock = z
   .catch(null)
   .transform((v) => (v && /^\d{1,2}:\d{2}/.test(v) ? v.slice(0, 5) : null));
 
+const moveSchema = z.object({
+  // A move without an action is unreadable → dropped (never an invented history).
+  action: z.string().min(1),
+  fromDate: optDate,
+  toDate: optDate,
+  fromUserId: optStr,
+  toUserId: optStr,
+  reasonCode: optStr,
+  remark: optStr,
+  at: z.string().catch(''),
+});
+export type PlanItemMove = z.output<typeof moveSchema>;
+
 const originSchema = z
   .object({
-    date: isoDate,
+    itemId: optStr,
+    date: optDate,
     userId: optStr,
     userName: optStr,
+    planId: optStr,
     reasonCode: optStr,
-    reason: optStr,
-    reasonLabels: labels,
-    remark: optStr,
-    carryCount: optInt,
+    carryForwardCount: optInt,
+    moves: z
+      .array(z.unknown())
+      .catch([])
+      .transform((a) => a.map((x) => moveSchema.safeParse(x)).filter((r) => r.success).map((r) => r.data)),
   })
-  .transform((o) => ({
-    date: o.date,
-    userId: o.userId,
-    userName: o.userName,
-    reasonCode: o.reasonCode ?? o.reason,
-    reasonLabels: o.reasonLabels,
-    remark: o.remark,
-    carryCount: o.carryCount ?? 1,
-  }));
+  .transform((o) => {
+    const last = o.moves[o.moves.length - 1] ?? null;
+    return {
+      itemId: o.itemId,
+      /** Original planned day (first item of the chain). */
+      date: o.date,
+      /** Original employee (reassigned work). */
+      userId: o.userId,
+      userName: o.userName,
+      /** master `missed_reason` code: the origin's, else the last move's. */
+      reasonCode: o.reasonCode ?? last?.reasonCode ?? null,
+      /** Remark of the last move (why it moved to this item). */
+      remark: last?.remark ?? null,
+      /** CARRY_FORWARD moves of the chain so far. */
+      carryCount: o.carryForwardCount ?? 0,
+      moves: o.moves,
+    };
+  });
+export type PlanItemOrigin = z.output<typeof originSchema>;
 
 const itemSchema = z
   .object({
     id: z.string(),
     planId: optStr,
-    customerId: z.string(),
+    /** Unknown newer item types read as VISIT. */
+    itemType: z.enum(PLAN_ITEM_TYPES).catch('VISIT'),
+    userId: optStr,
+    userName: optStr,
+    customerId: optStr,
+    customerCode: optStr,
     customerName: optStr,
+    customerLat: optNum,
+    customerLng: optNum,
     beatId: optStr,
+    beatCode: optStr,
+    /** Day items need a day (WEEK / DAY plans): an item without one is dropped. */
     date: isoDate,
     sequence: optInt,
     timeFrom: clock,
     timeTo: clock,
     purposeCode: optStr,
-    purpose: optStr,
     priorityCode: optStr,
-    priority: optStr,
     expectedOutcome: optStr,
+    title: optStr,
     /** Unknown newer sources read as GENERATED (no badge) instead of dropping the item. */
     source: z.enum(PLAN_ITEM_SOURCES).catch('GENERATED'),
+    /** Unknown newer states read as PLANNED (the item stays on its day). */
+    state: z.enum(PLAN_ITEM_STATES).catch('PLANNED'),
     originItemId: optStr,
+    sourceItemId: optStr,
     origin: originSchema.nullish().catch(null),
     visitId: optStr,
+    visitStatus: optStr,
     version: optInt,
   })
+  .refine((i) => i.itemType !== 'COMMITMENT')
   .transform((i) => ({
     id: i.id,
     planId: i.planId,
+    itemType: i.itemType as PlanItemType,
     customerId: i.customerId,
+    customerCode: i.customerCode,
     customerName: i.customerName,
     beatId: i.beatId,
+    beatCode: i.beatCode,
     date: i.date,
     sequence: i.sequence !== null && i.sequence >= 1 ? i.sequence : null,
     timeFrom: i.timeFrom,
     timeTo: i.timeTo,
-    purpose: i.purposeCode ?? i.purpose,
-    priority: i.priorityCode ?? i.priority,
+    purpose: i.purposeCode,
+    priority: i.priorityCode,
     expectedOutcome: i.expectedOutcome,
+    title: i.title,
     source: i.source as PlanItemSource,
+    state: i.state as PlanItemState,
     originItemId: i.originItemId,
     origin: i.origin ?? null,
     visitId: i.visitId,
+    visitStatus: i.visitStatus,
     version: i.version,
   }));
 export type PlanItem = z.output<typeof itemSchema>;
+
+/** One item of a plan (stored per row on the phone, read back with its plan id). null = unreadable / not a day item. */
+export function parsePlanItem(v: unknown, planId?: string): PlanItem | null {
+  const r = itemSchema.safeParse(v);
+  return r.success ? { ...r.data, planId: r.data.planId ?? planId ?? null } : null;
+}
 
 const planSchema = z
   .object({
@@ -164,13 +229,14 @@ const planSchema = z
     periodStart: isoDate,
     periodEnd: isoDate,
     ownerUserId: optStr,
+    title: optStr,
     status: z.string().catch(''),
     statusLabels: labels,
     statusCategory: optStr,
-    published: z.boolean().nullish().catch(null),
     publishedAt: optStr,
     locked: z.boolean().nullish().catch(null),
-    lockedAt: optStr,
+    lockedReason: optStr,
+    pendingApproval: z.boolean().nullish().catch(null),
     version: optInt,
     /** Unreadable items are dropped one by one (the rest of the plan stays). */
     items: z
@@ -185,12 +251,17 @@ const planSchema = z
     periodStart: p.periodStart,
     periodEnd: p.periodEnd,
     ownerUserId: p.ownerUserId,
+    title: p.title,
     status: p.status,
     statusLabels: p.statusLabels,
     statusCategory: p.statusCategory,
-    published: p.published ?? !!p.publishedAt,
+    /** A daily plan the manager published (its visits exist). */
+    published: !!p.publishedAt,
     publishedAt: p.publishedAt,
-    locked: p.locked ?? !!p.lockedAt,
+    /** Locked (submitted / approved / published / past the lock time): changes go through a change request. */
+    locked: p.locked ?? false,
+    lockedReason: p.lockedReason,
+    pendingApproval: p.pendingApproval ?? false,
     version: p.version,
     items: p.items.map((i) => ({ ...i, planId: i.planId ?? p.id })).sort(byDayAndSequence),
   }));
@@ -213,6 +284,11 @@ export function covers(p: Pick<Plan, 'periodStart' | 'periodEnd'>, date: string)
   return p.periodStart <= date && date <= p.periodEnd;
 }
 
+/** Items still on their day (work moved to a follow-up item or cancelled is shown at its new place only). */
+export function onDay(items: readonly PlanItem[], date: string): PlanItem[] {
+  return items.filter((i) => i.date === date && !MOVED_AWAY_STATES.has(i.state));
+}
+
 /**
  * The plan for one day (PHASE8 §3: "Today shows the published daily plan in sequence"):
  *  - the PUBLISHED daily plan of that day when there is one (`kind: 'DAY'`, the visits exist);
@@ -224,11 +300,11 @@ export function dayPlan(plans: readonly Plan[], date: string): DayPlan {
   const day = plans.filter((p) => p.kind === 'DAY' && covers(p, date) && p.published);
   if (day.length) {
     const plan = day[0]!;
-    return { plan, kind: 'DAY', published: true, items: day.flatMap((p) => p.items.filter((i) => i.date === date)).sort(byDayAndSequence) };
+    return { plan, kind: 'DAY', published: true, items: day.flatMap((p) => onDay(p.items, date)).sort(byDayAndSequence) };
   }
   const week = plans.find((p) => p.kind === 'WEEK' && covers(p, date));
   if (week) {
-    const items = week.items.filter((i) => i.date === date);
+    const items = onDay(week.items, date);
     return items.length ? { plan: week, kind: 'WEEK', published: false, items } : null;
   }
   return null;
@@ -247,44 +323,78 @@ export function itemsByVisit(plans: readonly Plan[]): Map<string, PlanItem> {
   return out;
 }
 
-/** Item of today's plan whose visit is not on the phone yet (published moments ago, visits not pulled). */
+/** VISIT items of today's plan whose visit is not on the phone yet (published moments ago, visits not pulled). */
 export function itemsWithoutVisit(items: readonly PlanItem[], visitIds: ReadonlySet<string>): PlanItem[] {
-  return items.filter((i) => !i.visitId || !visitIds.has(i.visitId));
+  return items.filter((i) => i.itemType === 'VISIT' && (!i.visitId || !visitIds.has(i.visitId)));
 }
 
-/** Badge of an item with an earlier life (carried forward / pending / reassigned); null for generated / manual items. */
+/** Badge of an item with an earlier life (carried forward / pending / reassigned / rescheduled); null otherwise. */
 export function sourceBadge(i: Pick<PlanItem, 'source'>): { key: string; tone: 'warning' | 'info' | 'primary' } | null {
   if (i.source === 'CARRY_FORWARD') return { key: 'plan.source.CARRY_FORWARD', tone: 'warning' };
   if (i.source === 'PENDING') return { key: 'plan.source.PENDING', tone: 'info' };
   if (i.source === 'REASSIGNED') return { key: 'plan.source.REASSIGNED', tone: 'primary' };
+  if (i.source === 'RESCHEDULED') return { key: 'plan.source.RESCHEDULED', tone: 'info' };
   return null;
 }
 
 /**
  * The history line of an item, as i18n key + params (the screen formats the day and the reason label):
  * CARRY_FORWARD → "Carried from {{day}} · {{reason}}" (+ "· carried {{count}} times" from the 2nd time),
- * PENDING → "Pending since {{day}}", REASSIGNED → "Reassigned from {{person}} ({{day}})". null without an origin.
+ * PENDING → "Pending since {{day}}", REASSIGNED → "Reassigned from {{person}} ({{day}})", RESCHEDULED → "Moved from
+ * {{day}}". null without an origin (or without its day).
  */
-export function historyOf(i: Pick<PlanItem, 'source' | 'origin'>): { key: string; date: string; reasonCode: string | null; reasonLabels: Labels | null; person: string | null; remark: string | null; count: number } | null {
+export function historyOf(i: Pick<PlanItem, 'source' | 'origin'>): { key: string; date: string; reasonCode: string | null; person: string | null; remark: string | null; count: number } | null {
   const o = i.origin;
-  if (!o || !BADGED_SOURCES.has(i.source)) return null;
-  const base = { date: o.date, reasonCode: o.reasonCode, reasonLabels: o.reasonLabels, person: o.userName, remark: o.remark, count: o.carryCount };
+  if (!o || !o.date || !BADGED_SOURCES.has(i.source)) return null;
+  const base = { date: o.date, reasonCode: o.reasonCode, person: o.userName, remark: o.remark, count: o.carryCount };
   if (i.source === 'CARRY_FORWARD') return { ...base, key: 'plan.history.carried' };
   if (i.source === 'PENDING') return { ...base, key: 'plan.history.pending' };
+  if (i.source === 'RESCHEDULED') return { ...base, key: 'plan.history.rescheduled' };
   return { ...base, key: o.userName ? 'plan.history.reassignedFrom' : 'plan.history.reassigned' };
 }
 
-/** Effective policy `planning.*` of a field user: may they propose plan changes (PHASE8 §3)? */
-export const CHANGE_REQUEST_POLICY = 'planning.fieldChangeRequestAllowed' as const;
+/** Lock reasons of a plan that can no longer change (§11.1: 409 PLAN_CLOSED). */
+export const CLOSED_LOCK_REASONS: ReadonlySet<string> = new Set(['COMPLETED', 'CANCELLED', 'PERIOD_ENDED']);
+/** Does the plan take a change request (locked, not closed)? A draft (not locked) answers 409 PLAN_EDITABLE. */
+export function changeable(p: Pick<Plan, 'locked' | 'lockedReason'>): boolean {
+  return p.locked && !CLOSED_LOCK_REASONS.has(p.lockedReason ?? '');
+}
+
 /** Change-request reason length limit (same as the approval reason). */
 export const CHANGE_REASON_MAX = 500;
 
-/** One requested change of a plan item / day (PHASE8 §2 plan_change_requests diff). */
+/** One requested change of a plan item / day (the screen's draft; sent as the server's add / remove / update diff). */
 export type PlanChange =
   | { action: 'REMOVE'; itemId: string }
   | { action: 'RESCHEDULE'; itemId: string; date: string }
   | { action: 'ADD'; customerId: string; date: string };
-export type PlanChangeRequestInput = { operationId: string; reason: string; changes: PlanChange[] };
+
+/** The draft → `PlanChangeRequestCreate` (plan version = the copy on the phone; a stale one → 409 VERSION_CONFLICT). */
+export function changeRequestBody(plan: Pick<Plan, 'version'>, reason: string, changes: readonly PlanChange[]): PlanChangeRequestCreate {
+  const add: PlanItemInputWire[] = [];
+  const remove: string[] = [];
+  const update: { id: string; patch: PlanItemPatchWire }[] = [];
+  for (const c of changes) {
+    if (c.action === 'REMOVE') remove.push(c.itemId);
+    else if (c.action === 'RESCHEDULE') update.push({ id: c.itemId, patch: { date: c.date } });
+    else add.push({ itemType: 'VISIT', customerId: c.customerId, date: c.date });
+  }
+  return { version: plan.version ?? 0, reason: reason.trim(), add, remove, update };
+}
+
+const changeRowSchema = z.object({
+  id: z.string(),
+  planId: z.string().catch(''),
+  status: z.enum(CHANGE_REQUEST_STATUSES).catch('PENDING'),
+  reason: z.string().catch(''),
+  approvalRequestId: optStr,
+  appliedVersion: optInt,
+  createdAt: z.string().catch(''),
+});
+export type PlanChangeRequestResult = z.output<typeof changeRowSchema>;
+export function parseChangeRequestRow(v: unknown): PlanChangeRequestResult {
+  return changeRowSchema.parse(v);
+}
 
 /** Validation of a change request before it is sent (the server checks again). Returns i18n keys per field. */
 export function changeRequestErrors(input: { reason: string; changes: readonly PlanChange[] }, plan: Pick<Plan, 'periodStart' | 'periodEnd'> | null, today: string): Record<string, string> {
@@ -298,4 +408,42 @@ export function changeRequestErrors(input: { reason: string; changes: readonly P
     else if (plan && !covers(plan, c.date)) errors.changes = 'plan.change.outsidePlan';
   }
   return errors;
+}
+
+/**
+ * Core-object approvals (PHASE8 §11.0): the engine routes `plan` (submit) and `plan_change` (request) requests; their
+ * detail carries no form, only `record.data` as a SNAPSHOT — `{ kind, periodStart, periodEnd, ownerUserId, nodeId }`
+ * for plans, `{ planId, planKind, added, removed, updated, reason }` for changes. Rows the approval screen shows instead
+ * of the generic key / value list (i18n key + value; `kind` values are plan kinds, `days` a period). null = another entity.
+ */
+export const PLAN_APPROVAL_ENTITIES = ['plan', 'plan_change'] as const;
+export type PlanApprovalRow = { key: string; labelKey: string } & ({ type: 'kind'; value: PlanKind } | { type: 'period'; from: string; to: string } | { type: 'count'; value: number } | { type: 'text'; value: string });
+export function planApprovalRows(entityKey: string, data: Record<string, unknown>): PlanApprovalRow[] | null {
+  const str = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : null);
+  const num = (k: string) => (typeof data[k] === 'number' && Number.isFinite(data[k]) ? (data[k] as number) : null);
+  const kind = (k: string) => {
+    const v = str(k);
+    return v && (PLAN_KINDS as readonly string[]).includes(v) ? (v as PlanKind) : null;
+  };
+  const rows: PlanApprovalRow[] = [];
+  if (entityKey === 'plan') {
+    const k = kind('kind');
+    if (k) rows.push({ key: 'kind', labelKey: 'plan.approval.kind', type: 'kind', value: k });
+    const from = str('periodStart');
+    const to = str('periodEnd');
+    if (from && to) rows.push({ key: 'period', labelKey: 'plan.approval.period', type: 'period', from: from.slice(0, 10), to: to.slice(0, 10) });
+    return rows;
+  }
+  if (entityKey === 'plan_change') {
+    const k = kind('planKind');
+    if (k) rows.push({ key: 'planKind', labelKey: 'plan.approval.kind', type: 'kind', value: k });
+    for (const c of ['added', 'removed', 'updated'] as const) {
+      const n = num(c);
+      if (n !== null) rows.push({ key: c, labelKey: `plan.approval.${c}`, type: 'count', value: n });
+    }
+    const reason = str('reason');
+    if (reason) rows.push({ key: 'reason', labelKey: 'plan.approval.reason', type: 'text', value: reason });
+    return rows;
+  }
+  return null;
 }

@@ -1,12 +1,11 @@
 /**
  * Plan item pieces shared by Today, the week plan and the visit screen (PHASE8 §3): the source badge (carried
- * forward / pending / reassigned) and the history line ("Carried from Tue, 12 Dec · Shop closed"). Reason labels come
- * from the record when the server resolved them, else from the offline `missed_reason` master.
+ * forward / pending / reassigned / rescheduled) and the history line ("Carried from Tue, 12 Dec · Shop closed"). Reason
+ * labels come from the offline `missed_reason` master (the record carries the code).
  */
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { historyOf, sourceBadge, type PlanItem } from '../core/plans';
-import { label } from '../core/workflow/workflow';
 import { MASTER_LIST } from '../core/masterLists';
 import { formatDay } from '../i18n';
 import { Pill } from './components';
@@ -29,7 +28,7 @@ export function usePlanHistoryText(labelOf: LabelOf) {
   return (item: Pick<PlanItem, 'source' | 'origin'>): string | null => {
     const h = historyOf(item);
     if (!h) return null;
-    const reason = h.reasonLabels && Object.keys(h.reasonLabels).length ? label(h.reasonLabels, i18n.language, h.reasonCode ?? '') : h.reasonCode ? labelOf(MASTER_LIST.missedReason, h.reasonCode) : null;
+    const reason = h.reasonCode ? (labelOf(MASTER_LIST.missedReason, h.reasonCode) ?? h.reasonCode) : null;
     const parts = [t(h.key, { day: formatDay(h.date, i18n.language), person: h.person ?? '' })];
     if (reason) parts.push(reason);
     if (h.remark) parts.push(h.remark);

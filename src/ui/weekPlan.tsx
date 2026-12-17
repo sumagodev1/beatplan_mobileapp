@@ -22,6 +22,9 @@ import { Icon } from './icons';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from './plans';
 import { font, radius, spacing, useTheme } from './theme';
 
+/** Item states worth a pill on the week (PLANNED = the default, moved-away states are not on the day). */
+const STATE_TONE: Partial<Record<PlanItem['state'], 'success' | 'danger' | 'warning'>> = { EXECUTED: 'success', MISSED: 'danger', PENDING: 'warning' };
+
 type Row_ = { kind: 'day'; key: string; date: string; plan: DayPlan } | { kind: 'item'; key: string; item: PlanItem; onPhone: boolean };
 
 export function WeekPlan() {
@@ -110,8 +113,10 @@ export function WeekPlan() {
         const purpose = it.purpose ? masters.labelOf(MASTER_LIST.visitPurpose, it.purpose) : null;
         const priority = it.priority ? masters.labelOf(MASTER_LIST.priority, it.priority) : null;
         const window = it.timeFrom ? [formatClock(it.timeFrom, i18n.language), it.timeTo ? formatClock(it.timeTo, i18n.language) : null].filter(Boolean).join('–') : null;
-        const a11y = [it.sequence !== null ? t('beat.sequence', { n: it.sequence }) : null, it.customerName ?? '—', badge ? t(badge.key) : null, history].filter(Boolean).join(', ');
-        const open = r.onPhone ? () => router.push(`/(app)/visit/${it.visitId}`) : () => router.push({ pathname: '/(app)/customer/[id]', params: { id: it.customerId } });
+        const a11y = [it.sequence !== null ? t('beat.sequence', { n: it.sequence }) : null, it.customerName ?? it.title ?? '—', badge ? t(badge.key) : null, history].filter(Boolean).join(', ');
+        const customerId = it.customerId;
+        const open = r.onPhone ? () => router.push(`/(app)/visit/${it.visitId}`) : customerId ? () => router.push({ pathname: '/(app)/customer/[id]', params: { id: customerId } }) : undefined;
+        const name = it.customerName ?? it.title ?? (it.itemType === 'ACTIVITY' ? t('plan.activity') : t('beat.customerNotOnPhone'));
         return (
           <Card testID={`plan-item-${it.id}`} onPress={open} accessibilityLabel={a11y}>
             <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
@@ -119,13 +124,14 @@ export function WeekPlan() {
                 {it.sequence !== null ? <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.sm }}>{it.sequence}</Text> : <Icon name="visit" size={16} color={theme.primaryText} />}
               </View>
               <View style={{ flex: 1, gap: 4 }}>
-                <Text numberOfLines={2} style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{it.customerName ?? t('beat.customerNotOnPhone')}</Text>
+                <Text numberOfLines={2} style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{name}</Text>
                 {window ? <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{window}</Text> : null}
               </View>
-              <Icon name="chevronRight" size={16} color={theme.textMuted} />
+              {open ? <Icon name="chevronRight" size={16} color={theme.textMuted} /> : null}
             </Row>
             <Row style={{ flexWrap: 'wrap', marginLeft: 48 }}>
               <PlanSourceBadge item={it} testID={`plan-source-${it.id}`} />
+              {STATE_TONE[it.state] ? <Pill testID={`plan-state-${it.id}`} tone={STATE_TONE[it.state]} label={t(`plan.state.${it.state}`)} /> : null}
               {purpose ? <Pill label={purpose} /> : null}
               {priority ? <Pill tone="warning" icon="flag" label={priority} /> : null}
             </Row>

@@ -4,7 +4,8 @@ import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
 import { parseMyTargets } from '../targets';
-import { issueSummarySchema, parseIssueDetail, parseIssueList } from '../issues';
+import { issueCreateBody, parseIssueDetail, parseIssueList } from '../issues';
+import { parseChangeRequestRow } from '../plans';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -64,21 +65,27 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
       return t;
     },
-    async planChangeRequest(planId, input) {
-      const res = await http.request<{ id?: unknown; status?: unknown; replayed?: unknown }>(`/plans/${encodeURIComponent(planId)}/change-requests`, {
-        method: 'POST',
-        body: input,
-        idempotencyKey: input.operationId,
-      });
-      return { id: String(res.id ?? ''), status: String(res.status ?? ''), replayed: res.replayed === true };
+    async planChangeRequest(planId, body, operationId) {
+      return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
     },
-    myIssues: async () => parseIssueList(await http.request<unknown>('/issues', { query: { mine: 'true' } })),
-    issue: async (id) => parseIssueDetail(await http.request<unknown>(`/issues/${encodeURIComponent(id)}`)),
-    createIssue: async (input) => issueSummarySchema.parse(await http.request<unknown>('/issues', { method: 'POST', body: input, idempotencyKey: input.operationId })),
-    async commentIssue(id, input) {
-      const res = await http.request<Record<string, unknown>>(`/issues/${encodeURIComponent(id)}/comments`, { method: 'POST', body: input, idempotencyKey: input.operationId });
-      const author = res.author && typeof res.author === 'object' ? (res.author as { id?: unknown; name?: unknown }) : null;
-      return { id: String(res.id ?? ''), body: String(res.body ?? input.body), createdAt: String(res.createdAt ?? ''), author: author ? { id: String(author.id ?? ''), name: String(author.name ?? '') } : null };
-    },
+    myIssues: async () => parseIssueList(await http.request<unknown>('/mobile/issues', { query: { mine: 'raised' } })),
+    issue: async (id) => parseIssueDetail(await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}`)),
+    createIssue: async (input) =>
+      parseIssueDetail(await http.request<unknown>('/mobile/issues', { method: 'POST', body: issueCreateBody(input), idempotencyKey: input.operationId })),
+    commentIssue: async (id, input) =>
+      parseIssueDetail(
+        await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}/comments`, {
+          method: 'POST',
+          body: { body: input.body.trim(), operationId: input.operationId },
+          idempotencyKey: input.operationId,
+        }),
+      ),
+    issueTransition: async (id, input) =>
+      parseIssueDetail(
+        await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}/transitions`, {
+          method: 'POST',
+          body: { action: input.action, version: input.version, ...(input.comment?.trim() ? { comment: input.comment.trim() } : {}) },
+        }),
+      ),
   };
 }

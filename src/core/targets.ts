@@ -1,5 +1,5 @@
 /**
- * My targets and achievement (PHASE8_CONTRACT §3/§4), read-only on the phone: for the current month and week, per
+ * My targets and achievement (PHASE8_CONTRACT §3/§4, shapes §11.3), read-only on the phone: for the current month and week, per
  * target type (master `target_type`, metadata `unit` CURRENCY / COUNT / PERCENT): Target, Planned, Actual, Gap and
  * Achievement %. Fetched online (`GET /mobile/targets/me?periodKind=MONTH|WEEK`) and kept on the phone with the time it
  * was fetched, so the card stays readable offline ("as of …").
@@ -15,23 +15,26 @@ export type TargetPeriodKind = (typeof TARGET_PERIOD_KINDS)[number];
 export const TARGET_UNITS = ['CURRENCY', 'COUNT', 'PERCENT'] as const;
 export type TargetUnit = (typeof TARGET_UNITS)[number];
 
-// ── Wire shape (contractDrift.test.ts compares it with docs/openapi.json once the backend ships it) ──
-export type MyTargetRowWire = {
+// ── Wire shapes = docs/openapi.json `MobileTargets` / `TargetAchievement` / `TargetTypeInfo` (contractDrift.test.ts) ──
+export type TargetTypeInfoWire = { code: string; labels: Labels; unit: string; aggregation: string; kpiKey: string | null };
+export type TargetAchievementWire = {
   /** master target_type code */ typeCode: string;
-  typeLabels: Labels | null;
-  unit: TargetUnit;
-  target: number;
+  type: TargetTypeInfoWire;
+  target: number | null;
   planned: number | null;
   actual: number | null;
   gap: number | null;
   achievementPct: number | null;
 };
-export type MyTargetsWire = {
-  periodKind: TargetPeriodKind;
+/** `GET /mobile/targets/me?periodKind=MONTH|WEEK` (gate `mobile.targets`): my shares of PUBLISHED targets only. */
+export type MobileTargetsWire = {
+  periodKind: string;
+  periodId: string | null;
   periodStart: string;
   periodEnd: string;
-  rows: MyTargetRowWire[];
-  computedAt: string | null;
+  periodLabel: string;
+  items: TargetAchievementWire[];
+  asOf: string;
 };
 
 const num = z.number().finite().nullish().catch(null).transform((v) => v ?? null);
@@ -41,45 +44,50 @@ const labels = z
   .catch(null)
   .transform((v) => (v ? (Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Labels) : null));
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
+const typeSchema = z
+  .object({
+    code: z.string().nullish().catch(null),
+    labels,
+    /** Unknown unit → COUNT (a plain number). */
+    unit: z.preprocess((v) => (typeof v === 'string' ? v.toUpperCase() : v), z.enum(TARGET_UNITS)).catch('COUNT'),
+  })
+  .nullish()
+  .catch(null);
 
 const rowSchema = z
   .object({
-    typeCode: z.string().nullish(),
-    type: z.string().nullish(),
-    typeLabels: labels,
-    /** Unknown unit → COUNT (a plain number). */
-    unit: z.preprocess((v) => (typeof v === 'string' ? v.toUpperCase() : v), z.enum(TARGET_UNITS)).catch('COUNT'),
-    target: z.number().finite(),
+    typeCode: z.string().min(1),
+    type: typeSchema,
+    target: num,
     planned: num,
     actual: num,
     gap: num,
     achievementPct: num,
   })
-  .refine((r) => !!(r.typeCode ?? r.type))
-  .transform((r) => {
-    const actual = r.actual;
-    return {
-      typeCode: (r.typeCode ?? r.type)!,
-      typeLabels: r.typeLabels,
-      unit: r.unit as TargetUnit,
-      target: r.target,
-      planned: r.planned,
-      actual,
-      gap: r.gap ?? (actual !== null ? Math.max(0, r.target - actual) : null),
-      achievementPct: r.achievementPct ?? (actual !== null && r.target > 0 ? Math.round((actual / r.target) * 1000) / 10 : null),
-    };
-  });
+  .transform((r) => ({
+    typeCode: r.typeCode,
+    typeLabels: r.type?.labels ?? null,
+    unit: (r.type?.unit ?? 'COUNT') as TargetUnit,
+    target: r.target,
+    planned: r.planned,
+    actual: r.actual,
+    // The server computes both (gap = target − actual, % = actual ÷ target × 100); filled only when an answer lacks them.
+    gap: r.gap ?? (r.target !== null && r.actual !== null ? r.target - r.actual : null),
+    achievementPct: r.achievementPct ?? (r.target !== null && r.actual !== null && r.target > 0 ? Math.round((r.actual / r.target) * 10000) / 100 : null),
+  }));
 export type MyTargetRow = z.output<typeof rowSchema>;
 
 export const myTargetsSchema = z.object({
   periodKind: z.enum(TARGET_PERIOD_KINDS),
+  periodId: z.string().nullish().catch(null).transform((v) => v ?? null),
   periodStart: isoDate,
   periodEnd: isoDate,
-  rows: z
+  periodLabel: z.string().catch(''),
+  items: z
     .array(z.unknown())
     .catch([])
     .transform((a) => a.map((x) => rowSchema.safeParse(x)).filter((r) => r.success).map((r) => r.data)),
-  computedAt: z.string().nullish().catch(null).transform((v) => v ?? null),
+  asOf: z.string().nullish().catch(null).transform((v) => v ?? null),
 });
 export type MyTargets = z.output<typeof myTargetsSchema>;
 
@@ -90,7 +98,8 @@ export function parseMyTargets(v: unknown): MyTargets | null {
 
 /** The cached answer per period kind, with the time the phone fetched it. */
 export type CachedTargets = { data: MyTargets; fetchedAt: number };
-export const TARGETS_CACHE_KEY = 'targets.mine.v1';
+/** v2: the §11.3 shape (`items`, `asOf`); copies kept by the pre-backend build (v1) are not read. */
+export const TARGETS_CACHE_KEY = 'targets.mine.v2';
 
 /** Tone of an achievement: ≥ 100 % success, ≥ 70 % warning, else danger (display only). */
 export function achievementTone(pct: number | null): 'success' | 'warning' | 'danger' | 'neutral' {

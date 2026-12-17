@@ -51,6 +51,10 @@ export function useLegacyApprovalNotes(): { notes: LegacyDecisionNote[]; dismiss
 }
 
 /** "Asset · Submit for approval (Draft → Approved)" from the server labels (PHASE7 §11.7.3; keys as fallback). */
-export function approvalTransitionText(t: TFunction, d: ApprovalDisplay): string {
+/** Core approval entities of the planning engine (PHASE8 §11.0): no dynamic-entity labels on the server. */
+const CORE_ENTITY_KEYS = ['plan', 'plan_change', 'target', 'carry_forward'];
+
+export function approvalTransitionText(t: TFunction, d0: ApprovalDisplay): string {
+  const d = CORE_ENTITY_KEYS.includes(d0.entity) ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`) } : d0;
   return d.from && d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
 }

@@ -140,32 +140,33 @@ export function canActOnApprovals(a: AuthzLike): boolean {
 }
 
 /**
- * Phase 8 (PHASE8_CONTRACT §3/§7): plans, plan change requests, my targets and issues. A seeded mobile gate wins when
- * the platform seed defines one (like approvals); else the catalogue keys the contract names.
+ * Phase 8 (PHASE8_CONTRACT §11.0): field users do not hold the BOTH manager keys; the mobile routes use the platform's
+ * permission gates (seed data, `docs/authz-seed.json`): `mobile.plans` (plans + pull dataset `plans`), `mobile.targets`,
+ * `mobile.issues` (list, read, raise, reply) and `mobile.plan.change` (change requests). Typed gate keys: a gate the
+ * seed drops fails tsc after `npm run gen:api`.
  */
-export const PLAN_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.plans') ?? ['plan.record.view'];
-export const PLAN_CHANGE_PERMISSIONS: readonly string[] = seedGate('mobile.plan.change') ?? ['plan.change.request'];
-export const TARGET_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.targets') ?? ['target.record.view'];
-export const ISSUE_VIEW_PERMISSIONS: readonly string[] = seedGate('mobile.issues') ?? ['issue.record.view', 'issue.record.create'];
-export const ISSUE_CREATE_PERMISSIONS: readonly string[] = seedGate('mobile.issue.create') ?? ['issue.record.create'];
+export const PLAN_VIEW_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.plans'];
+export const PLAN_CHANGE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.plan.change'];
+export const TARGET_VIEW_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.targets'];
+export const ISSUE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.issues'];
 export const canViewPlans = (a: AuthzLike) => gateAllows(a, PLAN_VIEW_PERMISSIONS);
 export const canViewTargets = (a: AuthzLike) => gateAllows(a, TARGET_VIEW_PERMISSIONS);
-export const canViewIssues = (a: AuthzLike) => gateAllows(a, ISSUE_VIEW_PERMISSIONS);
-export const canCreateIssue = (a: AuthzLike) => gateAllows(a, ISSUE_CREATE_PERMISSIONS);
+/** Issues: one gate for list / read / raise / reply (the server checks every route against `mobile.issues`). */
+export const canUseIssues = (a: AuthzLike) => gateAllows(a, ISSUE_PERMISSIONS);
+/** Effective policy that lets field users propose plan changes (seed default true; PHASE8 §11.0). */
+export const FIELD_CHANGE_POLICY = 'planning.fieldCanProposeChanges' as const;
 /**
- * May the user propose a plan change (PHASE8 §3: "only if policy allows")? Needs the permission AND the effective
- * policy `planning.fieldChangeRequestAllowed` not false (not sent = allowed; the server enforces the policy).
+ * May the user propose a plan change (PHASE8 §3: "only if policy allows")? Needs the gate AND the effective policy
+ * `planning.fieldCanProposeChanges` not false (not sent = the seed default true; the server enforces the policy:
+ * 403 FORBIDDEN { reason: POLICY_FIELD_CHANGES_OFF }).
  */
 export function canRequestPlanChange(a: AuthzLike & PolicyHolder): boolean {
-  return gateAllows(a, PLAN_CHANGE_PERMISSIONS) && policyValue(a, 'planning.fieldChangeRequestAllowed') !== false;
+  return gateAllows(a, PLAN_CHANGE_PERMISSIONS) && policyValue(a, FIELD_CHANGE_POLICY) !== false;
 }
-
-/** Pull gate of `plans` until the platform seed names one (PHASE8 §7: plan.record.view). */
-const PHASE8_PULL_FALLBACK: Readonly<Record<string, readonly string[]>> = { plans: PLAN_VIEW_PERMISSIONS };
 
 /** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
 export function canPullDataset(a: AuthzLike, dataset: string): boolean {
-  const set = SYNC_PULL_PERMISSIONS[dataset] ?? PHASE8_PULL_FALLBACK[dataset];
+  const set = SYNC_PULL_PERMISSIONS[dataset];
   return set ? gateAllows(a, set) : true; // masters / terminology have no gate (mobile access only)
 }
 

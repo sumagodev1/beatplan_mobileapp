@@ -4,8 +4,8 @@ import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
-import type { IssueComment, IssueCommentInput, IssueDetail, IssueSummary, NewIssueInput } from '../issues';
-import type { PlanChangeRequestInput } from '../plans';
+import type { IssueCommentInput, IssueDetail, IssueSummary, IssueTransitionInput, NewIssueInput } from '../issues';
+import type { PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -253,23 +253,22 @@ export interface BeatplanApi {
   // ---- PHASE7_CONTRACT §4 ----
   /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
   customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
-  // ---- PHASE8_CONTRACT §3 (online only; shapes aligned with §11 / openapi.json as the backend ships them) ----
-  /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my targets and achievement for the current month / week. */
+  // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
+  /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
-  /** POST /plans/:id/change-requests `{ operationId, reason, changes[] }` (Idempotency-Key = operationId). */
-  planChangeRequest(planId: string, input: PlanChangeRequestInput): Promise<PlanChangeRequestResult>;
-  /** GET /issues?mine=true — issues I raised (newest first). */
+  /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
+  planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
+  /** GET /mobile/issues?mine=raised — issues I raised (latest change first). */
   myIssues(): Promise<IssueSummary[]>;
-  /** GET /issues/:id — the issue with its replies. */
+  /** GET /mobile/issues/:id — IssueDetail (thread + my actions). */
   issue(id: string): Promise<IssueDetail>;
-  /** POST /issues — raise an issue to my manager (the server routes it up the reporting tree). */
-  createIssue(input: NewIssueInput): Promise<IssueSummary>;
-  /** POST /issues/:id/comments — reply on my issue. */
-  commentIssue(id: string, input: IssueCommentInput): Promise<IssueComment>;
+  /** POST /mobile/issues IssueCreateRequest (Idempotency-Key = operationId) → IssueDetail; owner = my reporting manager. */
+  createIssue(input: NewIssueInput): Promise<IssueDetail>;
+  /** POST /mobile/issues/:id/comments IssueCommentRequest (Idempotency-Key = operationId) → IssueDetail. */
+  commentIssue(id: string, input: IssueCommentInput): Promise<IssueDetail>;
+  /** POST /mobile/issues/:id/transitions IssueTransitionRequest → IssueDetail (reopen / close of my resolved issue). */
+  issueTransition(id: string, input: IssueTransitionInput): Promise<IssueDetail>;
 }
-
-/** POST /plans/:id/change-requests answer: the request (status = approval / workflow state code). */
-export type PlanChangeRequestResult = { id: string; status: string; replayed: boolean };
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
 export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };

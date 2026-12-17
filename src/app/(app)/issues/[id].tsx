@@ -3,21 +3,27 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, uuid } from '../../../core/app';
-import { canViewIssues } from '../../../core/authz';
+import { canUseIssues } from '../../../core/authz';
 import { issueTone, ISSUE_BODY_MAX, type IssueDetail } from '../../../core/issues';
 import { label } from '../../../core/workflow/workflow';
 import { formatDateTime } from '../../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, TextField } from '../../../ui/components';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText } from '../../../ui/hooks';
+import { useMasters } from '../../../ui/customers';
+import { MASTER_LIST } from '../../../core/masterLists';
 import { goHome, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
 
-/** One issue with its replies (PHASE8 §3); reply on it. ONLINE only. */
+/**
+ * One issue with its thread (PHASE8 §11.5): replies, status changes, escalations and reminders, oldest first; reply on
+ * it, and run the workflow actions the server lists for me (seed: reopen / close a resolved issue I raised; a reason is
+ * asked when the action needs one — the reply box text is sent as its comment). ONLINE only.
+ */
 export default function IssueRoute() {
   const { t } = useTranslation();
-  const allowed = useApp((s) => canViewIssues(s.bootstrap));
+  const allowed = useApp((s) => canUseIssues(s.bootstrap));
   return (
     <ModuleGate module="beat_planning">
       <AllowedGate allowed={allowed} title={t('issues.detailTitle')}>
@@ -34,6 +40,7 @@ function Issue() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const online = useApp((s) => s.online);
   const me = useApp((s) => s.bootstrap?.user.id);
+  const masters = useMasters([MASTER_LIST.issueType]);
   const [issue, setIssue] = useState<IssueDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
@@ -70,15 +77,31 @@ function Issue() {
   if (!issue) return <Screen testID="issue-screen" header={header}><Loading /></Screen>;
   void loading;
 
+  async function runAction(action: string, reasonRequired: boolean) {
+    if (reasonRequired && !reply.trim()) return setErr(t('issues.reasonNeeded'));
+    setBusy(true);
+    setErr(null);
+    try {
+      const next = await actions.issueTransition(issue!.id, { action, version: issue!.version, comment: reply.trim() || null });
+      setIssue(next);
+      setReply('');
+      setOperationId(uuid());
+    } catch (x) {
+      setErr(errorText(x));
+      void load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function send() {
     if (!reply.trim()) return setErr(t('validation.required'));
     setBusy(true);
     setErr(null);
     try {
-      await actions.commentIssue(issue!.id, { operationId, body: reply });
+      setIssue(await actions.commentIssue(issue!.id, { operationId, body: reply }));
       setReply('');
       setOperationId(uuid());
-      await load();
     } catch (x) {
       setErr(errorText(x));
     } finally {
@@ -105,19 +128,46 @@ function Issue() {
             maxLength={ISSUE_BODY_MAX}
           />
           <Button testID="issue-reply-send" title={t('issues.send')} loading={busy} onPress={() => void send()} />
+          {issue.actions.length ? (
+            <Row style={{ flexWrap: 'wrap', gap: spacing.sm }}>
+              {issue.actions.map((a) => (
+                <Button
+                  key={a.action}
+                  testID={`issue-action-${a.action}`}
+                  variant="secondary"
+                  title={label(a.labels ?? undefined, i18n.language, a.action)}
+                  disabled={busy}
+                  onPress={() => void runAction(a.action, a.reasonRequired)}
+                />
+              ))}
+            </Row>
+          ) : null}
         </View>
       }
     >
       <Card>
         <Row style={{ flexWrap: 'wrap' }}>
           <Pill tone={issueTone(issue.statusCategory)} label={status} testID="issue-status" />
+          {issue.typeCode ? <Pill label={masters.labelOf(MASTER_LIST.issueType, issue.typeCode) ?? issue.typeCode} testID="issue-type" /> : null}
+          {issue.overdue ? <Pill tone="danger" label={t('issues.overdue')} testID="issue-overdue" /> : null}
         </Row>
         {issue.description ? <Body>{issue.description}</Body> : null}
         <Body muted>{[issue.owner ? t('issues.to', { name: issue.owner.name }) : null, formatDateTime(issue.createdAt, i18n.language)].filter(Boolean).join(' · ')}</Body>
       </Card>
       <SectionTitle title={t('issues.thread')} />
-      {issue.comments.length ? null : <Body muted testID="issue-no-replies">{t('issues.noReplies')}</Body>}
+      {issue.comments.some((c) => c.kind === 'COMMENT') ? null : <Body muted testID="issue-no-replies">{t('issues.noReplies')}</Body>}
       {issue.comments.map((c) => {
+        // Status changes, escalations and reminders are thread events (author null = the system), not chat bubbles.
+        if (c.kind !== 'COMMENT') {
+          const who = c.author?.name || t('issues.system');
+          const what = c.kind === 'TRANSITION' ? t('issues.event.TRANSITION', { name: who }) : t(`issues.event.${c.kind}`, { name: who });
+          return (
+            <View key={c.id} testID={`issue-event-${c.id}`} accessible accessibilityLabel={[what, c.body].filter(Boolean).join(': ')} style={{ alignSelf: 'center', maxWidth: '92%', gap: 2, paddingVertical: spacing.xs }}>
+              <Text style={{ color: theme.textMuted, fontSize: font.xs, textAlign: 'center' }}>{`${what} · ${formatDateTime(c.createdAt, i18n.language)}`}</Text>
+              {c.body ? <Text style={{ color: theme.text, fontSize: font.sm, textAlign: 'center' }}>{c.body}</Text> : null}
+            </View>
+          );
+        }
         const mine = !!me && c.author?.id === me;
         return (
           <View
@@ -127,7 +177,7 @@ function Issue() {
             accessibilityLabel={`${c.author?.name ?? ''}: ${c.body}`}
             style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '88%', backgroundColor: mine ? theme.primaryBg : theme.surface, borderRadius: radius.md, padding: spacing.md, gap: 4 }}
           >
-            <Text style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{mine ? t('issues.you') : (c.author?.name ?? '—')}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{mine ? t('issues.you') : (c.author?.name ?? t('issues.system'))}</Text>
             <Text style={{ color: theme.text, fontSize: font.md }}>{c.body}</Text>
             <Text style={{ color: theme.textMuted, fontSize: font.xs }}>{formatDateTime(c.createdAt, i18n.language)}</Text>
           </View>
