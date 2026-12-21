@@ -20,21 +20,18 @@ const strOrNull = z.string().nullable().catch(null);
 // ---------------------------------------------------------------------------------------------------------------
 
 export const PHASE9_PENDING = {
-  /** Pull datasets the phone knows that docs/openapi.json does not list yet (sync pull `dataset` enum). Modules 7, 8. */
-  datasets: ['tasks', 'expenses'] as readonly string[],
-  /** Sync push entities the phone knows that the spec's SyncOperation.entity enum does not list yet. Modules 7, 8. */
-  entities: ['task', 'expense_claim'] as readonly string[],
+  /** Pull datasets the phone knows that docs/openapi.json does not list yet (sync pull `dataset` enum). */
+  datasets: [] as readonly string[],
+  /** Sync push entities the phone knows that the spec's SyncOperation.entity enum does not list yet. */
+  entities: [] as readonly string[],
   /** Mobile routes the phone calls that the spec does not have yet. */
   paths: [] as readonly string[],
   /** Error codes the phone handles that the spec does not list yet. */
   errorCodes: [] as readonly string[],
-  /** BootstrapResponse fields the phone reads that the spec does not have yet (§10.1 team block, module 10). */
-  bootstrapFields: ['team'] as readonly string[],
-  /**
-   * SyncPushRequest fields the phone sends that docs/openapi.json does not show yet. `deviceTime` IS read by the server
-   * (src/contracts/sync.ts, §11.3) — only the hand-written OpenAPI override (src/openapi/document.ts) lacks it.
-   */
-  pushRequestFields: ['deviceTime'] as readonly string[],
+  /** BootstrapResponse fields the phone reads that the spec does not have yet. */
+  bootstrapFields: [] as readonly string[],
+  /** SyncPushRequest fields the phone sends that the spec does not show yet. */
+  pushRequestFields: [] as readonly string[],
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -189,6 +186,7 @@ export type FileMetaLite = z.infer<typeof fileMetaSchema>;
 // reads are typed; the full record is kept as sent.
 // ---------------------------------------------------------------------------------------------------------------
 
+/** §11.7 `TaskRecord` (pull `tasks`, push results). Status labels come from the task workflow (no labels on the record). */
 export const taskRecordSchema = z.object({
   id: z.string().min(1),
   title: z.string().catch(''),
@@ -197,9 +195,12 @@ export const taskRecordSchema = z.object({
   dueAt: isoOrNull,
   overdue: z.boolean().catch(false),
   status: z.string().catch(''),
-  statusLabels: labels.nullable().catch(null),
-  statusCategory: strOrNull,
-  customer: z.object({ id: z.string(), name: z.string().catch('') }).nullable().catch(null),
+  customerId: strOrNull,
+  visitId: strOrNull,
+  evidenceRule: z.object({ photo: z.boolean().catch(false), gps: z.boolean().catch(false), comment: z.boolean().catch(false), minPhotos: z.number().catch(0) }).nullable().catch(null),
+  attachmentFileIds: z.array(z.string()).catch([]),
+  progressNote: strOrNull,
+  lastComment: strOrNull,
   version: z.number().catch(0),
 });
 export type TaskRecord = z.infer<typeof taskRecordSchema>;

@@ -4,7 +4,7 @@
  * queued offline with its operation id and sent on the next sync.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, engine, useApp } from '../core/app';
+import { actions, engine, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
@@ -43,7 +43,10 @@ jest.mock('../config/env', () => ({
   env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
 }));
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
-jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted') }));
+jest.mock('../core/location', () => ({
+  ...jest.requireActual('../core/location'),
+  locationPermission: jest.fn(async () => 'granted'),
+}));
 
 jest.setTimeout(20_000);
 
@@ -156,5 +159,47 @@ describe('PHASE9 §3.2 / §3.4 offline field work', () => {
     // The local copy and the op are written in one transaction.
     expect(mockDb.withTransactionAsync).toHaveBeenCalled();
     expect((mockDb.runAsync.mock.calls as unknown as [string, unknown[]][]).some(([sql, args]) => sql.includes('field_records') && args?.includes(id))).toBe(true);
+  });
+});
+
+describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
+  it('outcomes, form, evidence file ids, follow-up and position evidence travel in the one complete op; phone-only times stay local', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    const visit = {
+      id: 'v-9', customerId: 'c-1', customerName: 'Shree', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null,
+      missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me,
+    };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit as never);
+    const upsert = jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ purposeCode: 'ORDER_TAKING' });
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const followUp = { kind: 'VISIT' as const, date: '2026-12-28', note: 'Bring samples' };
+    await actions.completeVisit('v-9', 'ORDER', 'ok', { lat: 18.5, lng: 73.8, accuracyM: 12, isMock: false }, {
+      outcomes: [{ code: 'ORDER', value: 1200 }], form: { formKey: 'visit_report', formVersion: 2, values: { shelf: 'OK' } },
+      photoFileIds: ['f-1'], signatureFileId: 'f-2', followUp,
+    });
+    const op = enqueue.mock.calls.at(-1)![0];
+    expect(op).toMatchObject({ entity: 'visit', entityId: 'v-9', op: 'ACTION', action: 'complete', baseVersion: 3 });
+    expect(op.payload).toMatchObject({
+      status: 'COMPLETED', outcome: 'ORDER', notes: 'ok', lat: 18.5, lng: 73.8, accuracyM: 12, isMock: false, outcomes: [{ code: 'ORDER', value: 1200 }],
+      form: { formKey: 'visit_report', formVersion: 2 }, photoFileIds: ['f-1'], signatureFileId: 'f-2', followUp,
+    });
+    expect(op.payload).not.toHaveProperty('completedAt');
+    // The local row keeps the visit columns; the extended record keeps the evidence (shown offline) next to what the server sent.
+    expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ status: 'COMPLETED', outcome: 'ORDER' });
+    expect(upsert.mock.calls.at(-1)![0]).not.toHaveProperty('form');
+    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2' });
+  });
+
+  it('limits are checked before anything is queued', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await expect(actions.completeVisit('v-9', 'ORDER', null, null, { photoFileIds: Array(11).fill('f') })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });

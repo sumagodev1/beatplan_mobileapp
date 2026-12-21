@@ -1,7 +1,7 @@
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
 import type {
-  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TrackingConfig, TrackingConsent,
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
   TrackingConsentRequest,
 } from '../fieldwork/contract';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
@@ -150,6 +150,8 @@ export type Bootstrap = {
    * is off or the user lacks gate `mobile.tracking`. Read through `trackingOf` (runtime-validated).
    */
   tracking?: TrackingConfig | null;
+  /** PHASE9 §11.10 `BootstrapTeam` (reports-to chain, active people). Read through `teamOf` (runtime-validated). */
+  team?: TeamBlock | null;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };

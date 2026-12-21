@@ -323,9 +323,36 @@ describe('mock server (Phase 9 shapes)', () => {
     const merch = changes.find((c) => (c.record as { categoryCode?: string })?.categoryCode === 'MERCHANDISING')!;
     const conflict = await m.applyOp({ operationId: 'o1', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 9 } as never);
     expect(conflict.status).toBe('CONFLICT');
-    await m.applyOp({ operationId: 'o2', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 1 } as never);
-    const noEvidence = await m.applyOp({ operationId: 'o3', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'submit', payload: {}, baseVersion: 2 } as never);
-    expect(noEvidence).toMatchObject({ status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED' } });
+    // Workflow task v2: start only from ACCEPTED.
+    const early = await m.applyOp({ operationId: 'o2', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 1 } as never);
+    expect(early).toMatchObject({ status: 'REJECTED', error: { code: 'INVALID_TRANSITION' } });
+    await m.applyOp({ operationId: 'o3', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'accept', payload: {}, baseVersion: 1 } as never);
+    await m.applyOp({ operationId: 'o4', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 2 } as never);
+    const noEvidence = await m.applyOp({ operationId: 'o5', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'submit', payload: {}, baseVersion: 3 } as never);
+    // §11.7: the category's evidence rule (photo + gps here) names every missing kind.
+    expect(noEvidence).toMatchObject({ status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED', details: { missing: ['photo', 'gps'] } } });
+    const ok = await m.applyOp({ operationId: 'o6', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'submit', payload: { evidenceFileIds: ['f-1'], lat: 18.5, lng: 73.8, comment: 'Done' }, baseVersion: 3 } as never);
+    expect(ok.status).toBe('ACCEPTED');
+    expect(ok.serverRecord).toMatchObject({ status: 'SUBMITTED', attachmentFileIds: ['f-1'], lastComment: 'Done' });
+  });
+  it('§11.8 expense claim: UPDATE of a non-draft is a visible CONFLICT (NOT_DRAFT); submit needs items; withdraw DRAFT → CANCELLED', async () => {
+    const { m } = mock();
+    const { changes } = await m.pull('expenses', null);
+    const claim = changes[0]!;
+    expect((claim.record as { number: string }).number).toMatch(/^CLM-\d{4}-\d{5}$/);
+    const id = '00000000-0000-4000-9100-00000000aaaa';
+    await m.applyOp({ operationId: 'e1', entity: 'expense_claim', entityId: id, op: 'CREATE', payload: { periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] }, baseVersion: null } as never);
+    const empty = await m.applyOp({ operationId: 'e2', entity: 'expense_claim', entityId: id, op: 'ACTION', action: 'submit', payload: {}, baseVersion: 1 } as never);
+    expect(empty).toMatchObject({ status: 'REJECTED', error: { code: 'VALIDATION_FAILED', details: { issues: [{ path: 'items', code: 'EMPTY' }] } } });
+    await m.applyOp({ operationId: 'e3', entity: 'expense_claim', entityId: id, op: 'UPDATE', payload: { periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [{ id: 'i1', typeCode: 'TA', date: '2026-12-01', amount: 50 }] }, baseVersion: 1 } as never);
+    const sub = await m.applyOp({ operationId: 'e4', entity: 'expense_claim', entityId: id, op: 'ACTION', action: 'submit', payload: {}, baseVersion: 2 } as never);
+    expect(sub.serverRecord).toMatchObject({ status: 'SUBMITTED', totalAmount: 50, itemCount: 1 });
+    const edit = await m.applyOp({ operationId: 'e5', entity: 'expense_claim', entityId: id, op: 'UPDATE', payload: { periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] }, baseVersion: 3 } as never);
+    expect(edit).toMatchObject({ status: 'CONFLICT', error: { code: 'CONFLICT', details: { reason: 'NOT_DRAFT' } } });
+    const back = await m.applyOp({ operationId: 'e6', entity: 'expense_claim', entityId: id, op: 'ACTION', action: 'withdraw', payload: {}, baseVersion: 3 } as never);
+    expect(back.serverRecord).toMatchObject({ status: 'DRAFT' });
+    const gone = await m.applyOp({ operationId: 'e7', entity: 'expense_claim', entityId: id, op: 'ACTION', action: 'withdraw', payload: {}, baseVersion: 4 } as never);
+    expect(gone.serverRecord).toMatchObject({ status: 'CANCELLED' });
   });
   it('files: presign is idempotent by the phone id; the hash must match on complete', async () => {
     const { m } = mock();
@@ -338,6 +365,19 @@ describe('mock server (Phase 9 shapes)', () => {
 });
 
 describe('§11.1–§11.4 refusal texts', () => {
+  it('§11.6–§11.8: visit / task / expense refusals, MIN_DURATION / OPTION / EMPTY issues and every evidence kind have their text', () => {
+    expect(describeError(new ApiError('BLOCKED_BY_POLICY' as never, 'x', false, { reason: 'OUT_OF_RADIUS', distanceM: 350.6, radiusM: 100 }))).toEqual({ key: 'errors.field.OUT_OF_RADIUS_m', params: { distance: 351, radius: 100 } });
+    for (const reason of ['UNPLANNED_NOT_ALLOWED', 'ATTENDANCE_REQUIRED', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT']) {
+      expect(describeError(new ApiError('FORBIDDEN', 'x', false, { reason })).key).toBe(`errors.field.${reason}`);
+    }
+    expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: 3.7, required: 10 } }]))).toEqual({ key: 'errors.field.MIN_DURATION_n', params: { minutes: 3, required: 10 } });
+    expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload.purposeCode', code: 'OPTION' }])).key).toBe('errors.field.OPTION');
+    expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'items', code: 'EMPTY' }])).key).toBe('errors.field.EMPTY');
+    for (const kind of ['photo', 'signature', 'form', 'outcome', 'gps', 'comment']) {
+      expect(describeError(new ApiError('EVIDENCE_REQUIRED', 'x', false, { missing: [kind] })).key).toBe(`errors.EVIDENCE_REQUIRED_${kind}`);
+    }
+    expect(describeError(new ApiError('EVIDENCE_REQUIRED', 'x', false, { missing: ['unknown'] })).key).toBe('errors.EVIDENCE_REQUIRED');
+  });
   it('details.reason picks its own text (with the numbers the server sent)', () => {
     expect(describeError(new ApiError('BLOCKED_BY_POLICY' as never, 'x', false, { reason: 'OUTSIDE_GEOFENCE', distanceM: 412.4, radiusM: 200 }))).toEqual({ key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: 412, radius: 200 } });
     expect(describeError(new ApiError('CONFLICT', 'x', false, { reason: 'OPEN_DAY_EXISTS', dayId: 'd', date: '2026-12-20' }))).toEqual({ key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: '2026-12-20' } });

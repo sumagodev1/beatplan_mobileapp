@@ -89,6 +89,10 @@ export const approvalSummarySchema = z.object({
   version: int,
   createdAt: str,
   updatedAt: str,
+  /** PHASE9 §11.9: period / amount / subject of the record (leave, claim, correction, plan, unplanned visit …); null = none. */
+  period: z.object({ start: z.string(), end: z.string(), label: z.string().catch('') }).nullable().catch(null),
+  amount: z.object({ value: z.number(), currency: z.string().catch('') }).nullable().catch(null),
+  subject: z.object({ id: z.string(), name: z.string().catch('') }).nullable().catch(null),
 });
 export type ApprovalSummary = z.infer<typeof approvalSummarySchema>;
 

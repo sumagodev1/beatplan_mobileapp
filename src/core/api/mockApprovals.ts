@@ -187,6 +187,21 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
     step: { index: st.index, count: r.steps.length, mode: st.mode, dueAt: st.dueAt, overdue: !!st.dueAt && st.status === 'PENDING' && Date.parse(st.dueAt) < Date.now() },
     mine: mineRow ? { via: mineRow.via, delegatedFrom: person(mineRow.delegatedFrom) } : null,
     version: r.version, createdAt: r.createdAt, updatedAt: r.updatedAt,
+    ...inboxExtras(r),
+  };
+}
+
+/** PHASE9 §11.9: period / amount / subject from the request's snapshot data (same rules as the server). */
+function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject'> {
+  const d = (r.snapshot?.data ?? r.record.data) as Record<string, unknown>;
+  const str = (k: string) => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : null);
+  const start = str('periodStart') ?? str('periodFrom') ?? str('fromDate') ?? str('date');
+  const end = str('periodEnd') ?? str('periodTo') ?? str('toDate') ?? start;
+  const total = typeof d.totalAmount === 'number' ? d.totalAmount : null;
+  return {
+    period: start && end ? { start, end, label: str('periodLabel') ?? (start === end ? start : `${start} – ${end}`) } : null,
+    amount: total !== null ? { value: total, currency: str('currency') ?? 'INR' } : null,
+    subject: person(r.requesterId) ?? null,
   };
 }
 

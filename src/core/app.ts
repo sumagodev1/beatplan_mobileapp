@@ -56,6 +56,7 @@ import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone } from './orgTime';
 import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
+import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -1157,10 +1158,16 @@ export const actions = {
     assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString() }, loc);
   },
-  /** `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS. */
-  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null) {
+  /**
+   * `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS.
+   * PHASE9 §11.6: `extras` (outcomes, form values, evidence file ids, follow-up, custom data) travel inside the same
+   * `complete` op, so an offline completion is atomic; file ids may name files not uploaded yet (§1).
+   */
+  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
+    const issues = completionExtrasIssues(extras);
+    if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
+    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc);
   },
   /**
    * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
@@ -1214,7 +1221,7 @@ export const actions = {
       const customerCreate = ops.find((o) => o.entity === 'customer' && o.entityId === customerId && o.op === 'CREATE' && o.status !== 'SYNCED');
       await engine.enqueue({
         entity: 'visit', entityId: visit.id, op: 'CREATE',
-        payload: { customerId, plannedDate: visit.plannedDate, status: entry.code, ...(purposeCode ? { purposeCode } : {}) }, baseVersion: null,
+        payload: visitCreateWire({ customerId, plannedDate: visit.plannedDate, status: entry.code, ...(purposeCode ? { purposeCode } : {}) }), baseVersion: null,
         dependsOn: customerCreate?.operationId ?? null,
       });
     });
@@ -1538,9 +1545,9 @@ export const actions = {
     await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null));
     return claimId;
   },
-  async expenseAction(id: string, action: 'submit' | 'withdraw') {
+  async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {
     const row = await repos.fieldRecords.get('expense_claim', id);
-    await queueFieldOp(expenseActionOp(id, action, row?.version ?? null));
+    await queueFieldOp(expenseActionOp(id, action, row?.version ?? null, comment));
   },
   /** PHASE9 §1: refer to a local file (evidence) — the record may name its id at once; the upload follows the data. */
   async addEvidenceFile(input: NewFileRef) {
@@ -1958,15 +1965,21 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
   // §11.8.7 VisitActionPayload: the device position at the transition is `lat` / `lng` (any transition).
   // PHASE9 §6.3: accuracy / mock flag of that position (optional evidence).
-  const payload = { ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}) };
+  // PHASE9 §11.6: only the server's VisitActionPayload fields go on the wire (phone-only times stay local).
+  const payload = visitActionWire({ ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}) });
   // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
   const local = {
     ...patch, status: to, ...(loc ? visitGpsPatch(to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
   };
-  delete (local as Record<string, unknown>).comment;
+  // §11.6 completion extras live in the visit's extended record (`data`), like the server's VisitRecord, so the phone
+  // shows them offline; the server's record replaces them on the next pull.
+  const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
+  const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
+    if (Object.keys(extras).length) await repos.visits.setExtras(v.id, { ...(await repos.visits.extras(v.id)), ...extras });
     await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
   });
   await afterLocalWrite();

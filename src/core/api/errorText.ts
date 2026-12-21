@@ -44,7 +44,17 @@ export function describeError(e: unknown): ErrorText {
     const radiusM = detailNumber(e, 'radiusM');
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
+    if (field === 'OUT_OF_RADIUS' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUT_OF_RADIUS_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     return { key: `errors.field.${field}` };
+  }
+  if (e.code === 'VALIDATION_FAILED') {
+    const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
+    if (hit?.code === 'MIN_DURATION') {
+      const minutes = hit.params?.minutes;
+      const required = hit.params?.required;
+      if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
+    }
+    if (hit) return { key: `errors.field.${hit.code}` };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
     const available = detailNumber(e, 'available');
@@ -63,8 +73,9 @@ export function describeError(e: unknown): ErrorText {
     // PHASE7 §11.7.4: details.missing names what the workflow transition needs (gps / comment).
     const missing = (e.details as { missing?: unknown } | undefined)?.missing;
     const list = Array.isArray(missing) ? missing : [];
-    if (list.includes('gps')) return { key: 'errors.EVIDENCE_REQUIRED_gps' };
-    if (list.includes('comment')) return { key: 'errors.EVIDENCE_REQUIRED_comment' };
+    // First known kind in the server's order (gps / comment / photo / signature / form / outcome).
+    const kind = list.find((k): k is (typeof EVIDENCE_KINDS)[number] => (EVIDENCE_KINDS as readonly unknown[]).includes(k));
+    if (kind) return { key: `errors.EVIDENCE_REQUIRED_${kind}` };
   }
   return { key: `errors.${e.code}` };
 }
@@ -73,7 +84,13 @@ export function describeError(e: unknown): ErrorText {
 export const FIELD_REASONS = [
   'OFFLINE_NOT_ALLOWED', 'MOCK_LOCATION', 'OUTSIDE_GEOFENCE', 'OPEN_DAY_EXISTS', 'LEAVE_STARTED', 'OVERLAPPING_LEAVE', 'CORRECTION_PENDING',
   'FILE_NOT_OWNED', 'FILE_EXISTS', 'HASH_MISMATCH',
+  // §11.6 visits, §11.7 tasks, §11.8 expenses (SELF_APPROVAL_FORBIDDEN keeps its approvals text, errors.approval.*)
+  'UNPLANNED_NOT_ALLOWED', 'ATTENDANCE_REQUIRED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
 ] as const;
+/** §11.6–§11.8 VALIDATION_FAILED issue codes of field work with their own text. */
+export const FIELD_ISSUE_CODES = ['MIN_DURATION', 'OPTION', 'EMPTY'] as const;
+/** EVIDENCE_REQUIRED details.missing entries with their own text (§11.6 visit completion, §11.7 task submit). */
+export const EVIDENCE_KINDS = ['gps', 'comment', 'photo', 'signature', 'form', 'outcome'] as const;
 
 /** Planning reasons the phone can meet (change requests, issues): CONFLICT / FORBIDDEN details.reason. */
 export const PLANNING_REASONS = [

@@ -579,9 +579,24 @@
       "CORRECTION_PENDING": "A correction for this day is already waiting for a decision.",
       "FILE_NOT_OWNED": "This file belongs to someone else and cannot be used.",
       "FILE_EXISTS": "A different file with this id is already stored.",
-      "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again."
+      "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again.",
+      "UNPLANNED_NOT_ALLOWED": "Your organization does not allow an unplanned {{visit}}.",
+      "ATTENDANCE_REQUIRED": "Mark your attendance (check in) before starting a {{visit}}.",
+      "OUT_OF_RADIUS": "You are too far from the {{customer}} to check in.",
+      "OUT_OF_RADIUS_m": "You are {{distance}} m from the {{customer}}; check-in is allowed within {{radius}} m.",
+      "NOT_JOINABLE": "This {{visit}} cannot be joined now. Only an open {{visit}} of today or one in progress can be joined.",
+      "NOT_ASSIGNEE": "Only the person this task is assigned to can do this.",
+      "NOT_DRAFT": "This claim is no longer a draft and cannot be changed.",
+      "MIN_DURATION": "The {{visit}} is too short to complete.",
+      "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; it can be completed after {{required}} min.",
+      "OPTION": "One of the chosen options is not available. Sync and choose again.",
+      "EMPTY": "Add at least one item before submitting."
     },
-    "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available."
+    "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
+    "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
+    "EVIDENCE_REQUIRED_signature": "A signature is needed. Ask the {{customer}} to sign and try again.",
+    "EVIDENCE_REQUIRED_form": "Fill in the {{visit}} form and try again.",
+    "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again."
   },
   "validation": {
     "required": "This field is required.",

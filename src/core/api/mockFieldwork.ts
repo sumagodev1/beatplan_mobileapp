@@ -47,9 +47,15 @@ const STATUS: Record<string, { labels: Record<string, string>; category: string 
   CANCELLED: { labels: L('Cancelled', 'रद्द', 'रद्द'), category: 'CANCELLED' },
   DRAFT: { labels: L('Draft', 'ड्राफ़्ट', 'मसुदा'), category: 'OPEN' },
 };
+/** §11.7 `TaskEvidenceRule` per category (seed data on the server: task_category master metadata). */
+const NO_EVIDENCE = { photo: false, gps: false, comment: false, minPhotos: 0 };
+const task = (t: Record<string, unknown> & { id: string }) => ({
+  batchId: null, description: null, assignedByUserId: 'u-2', assignedByName: 'Priya Manager', customerId: null, visitId: null,
+  evidenceRule: NO_EVIDENCE, attachmentFileIds: [], progressNote: null, lastComment: null, customData: {}, closedAt: null, ...t,
+});
 const TASK_ACTIONS: Record<string, { from: string[]; to: string }> = {
   accept: { from: ['OPEN'], to: 'ACCEPTED' },
-  start: { from: ['OPEN', 'ACCEPTED'], to: 'IN_PROGRESS' },
+  start: { from: ['ACCEPTED'], to: 'IN_PROGRESS' },
   submit: { from: ['IN_PROGRESS'], to: 'SUBMITTED' },
 };
 
@@ -112,19 +118,19 @@ export function createMockFieldwork(deps: {
       x.setUTCDate(x.getUTCDate() + d);
       return x.toISOString();
     };
-    put(s, 'task', {
-      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, batchId: null,
+    // §11.7 TaskRecord (no status labels on the record: the task workflow names the states).
+    put(s, 'task', task({
+      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1,
       title: 'Check shelf display at Shree Kirana', categoryCode: 'MERCHANDISING', priorityCode: 'HIGH', dueAt: due(1), overdue: false,
-      ...withStatus('OPEN'), customer: { id: 'c-1', name: 'Shree Kirana Store' }, visitId: null, attachmentCount: 0, commentCount: 0,
-      createdAt: iso(), updatedAt: iso(),
-    });
-    put(s, 'task', {
-      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000002' : '000000000102'}`, _user: userId, version: 1, batchId: null,
+      status: 'OPEN', customerId: 'c-1', evidenceRule: { photo: true, gps: true, comment: false, minPhotos: 1 },
+    }));
+    put(s, 'task', task({
+      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000002' : '000000000102'}`, _user: userId, version: 1,
       title: 'Collect pending payment', categoryCode: 'COLLECTION', priorityCode: 'MEDIUM', dueAt: due(-1), overdue: true,
-      ...withStatus('ACCEPTED'), customer: null, visitId: null, attachmentCount: 0, commentCount: 1, createdAt: iso(), updatedAt: iso(),
-    });
+      status: 'ACCEPTED', lastComment: 'Customer asked to come after 4 pm',
+    }));
     put(s, 'expense_claim', {
-      id: `00000000-0000-4000-9100-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, number: 'CLM-0001',
+      id: `00000000-0000-4000-9100-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, number: `CLM-${today.slice(0, 4)}-00001`,
       title: 'December travel', periodFrom: `${today.slice(0, 8)}01`, periodTo: today, ...withStatus('DRAFT'), currency: 'INR',
       totalAmount: 640, approvedAmount: null, itemCount: 2, violationCount: 0, items: [], actions: [], submittedAt: null,
     });
@@ -338,7 +344,7 @@ export function createMockFieldwork(deps: {
         if (entity === 'expense_claim') {
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           const total = items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0);
-          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, number: `CLM-${String(s.seq + 1).padStart(4, '0')}`, ...withStatus('DRAFT'), currency: 'INR', totalAmount: total, itemCount: items.length, violationCount: 0, approvedAmount: null });
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, number: `CLM-${deps.today().slice(0, 4)}-${String(s.seq + 1).padStart(5, '0')}`, ...withStatus('DRAFT'), currency: 'INR', totalAmount: total, itemCount: items.length, violationCount: 0, approvedAmount: null });
           return done(table[op.entityId]!);
         }
         return reject('VALIDATION_FAILED', `${entity}: CREATE not allowed from the phone`);
@@ -359,15 +365,36 @@ export function createMockFieldwork(deps: {
         if (op.op === 'UPDATE') return next({ progressNote: p.progressNote ?? null });
         const tr = op.op === 'ACTION' ? TASK_ACTIONS[op.action ?? ''] : undefined;
         if (!tr || !tr.from.includes(String(existing.status))) return reject('INVALID_TRANSITION', `${String(existing.status)} → ${op.action ?? ''} not allowed`);
-        if (op.action === 'submit' && existing.categoryCode === 'MERCHANDISING' && !(Array.isArray(p.evidenceFileIds) && p.evidenceFileIds.length)) {
-          return reject('EVIDENCE_REQUIRED', 'Add the required evidence', { missing: ['photo'] });
+        if (op.action === 'submit') {
+          // §11.7: evidence per category (TaskEvidenceRule) → EVIDENCE_REQUIRED { missing: ('photo'|'gps'|'comment')[] }
+          const rule = (existing.evidenceRule ?? NO_EVIDENCE) as typeof NO_EVIDENCE;
+          const photos = Array.isArray(p.evidenceFileIds) ? p.evidenceFileIds.length : 0;
+          const missing = [
+            ...(rule.photo && photos < Math.max(1, rule.minPhotos) ? ['photo'] : []),
+            ...(rule.gps && (typeof p.lat !== 'number' || typeof p.lng !== 'number') ? ['gps'] : []),
+            ...(rule.comment && !p.comment ? ['comment'] : []),
+          ];
+          if (missing.length) return reject('EVIDENCE_REQUIRED', 'Add the required evidence', { missing });
         }
-        return next(withStatus(tr.to));
+        return next({
+          status: tr.to, ...(p.comment ? { lastComment: p.comment } : {}),
+          ...(Array.isArray(p.evidenceFileIds) ? { attachmentFileIds: [...((existing.attachmentFileIds as string[]) ?? []), ...(p.evidenceFileIds as string[])] } : {}),
+        });
       }
       if (entity === 'expense_claim') {
-        if (existing.status !== 'DRAFT' && op.op === 'UPDATE') return reject('INVALID_TRANSITION', 'Only a draft can be edited');
-        if (op.op === 'UPDATE') return next({ ...p });
-        if (op.action === 'submit' && existing.status === 'DRAFT') return next({ ...withStatus('SUBMITTED'), submittedAt: iso() });
+        // §11.8: only a DRAFT is edited (CONFLICT reason NOT_DRAFT); submit needs items; withdraw DRAFT→CANCELLED, SUBMITTED→DRAFT.
+        if (existing.status !== 'DRAFT' && op.op === 'UPDATE') {
+          return { operationId: op.operationId, status: 'CONFLICT', serverVersion: existing.version, serverRecord: strip(existing), error: { code: 'CONFLICT', message: 'Only a draft can be edited', details: { reason: 'NOT_DRAFT' } } };
+        }
+        if (op.op === 'UPDATE') {
+          const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+          return next({ ...p, itemCount: items.length, totalAmount: items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0) });
+        }
+        if (op.action === 'submit' && existing.status === 'DRAFT') {
+          if (!Number(existing.itemCount)) return reject('VALIDATION_FAILED', 'Add at least one item', { issues: [{ path: 'items', code: 'EMPTY' }] });
+          return next({ ...withStatus('SUBMITTED'), submittedAt: iso() });
+        }
+        if (op.action === 'withdraw' && existing.status === 'DRAFT') return next(withStatus('CANCELLED'));
         if (op.action === 'withdraw' && existing.status === 'SUBMITTED') return next(withStatus('DRAFT'));
         return reject('INVALID_TRANSITION', `${String(existing.status)} → ${op.action ?? op.op} not allowed`);
       }

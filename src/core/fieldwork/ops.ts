@@ -88,31 +88,42 @@ export function taskProgressOp(id: string, version: number | null, progressNote:
 }
 
 // §8 Expense claim (CREATE / UPDATE whole draft, ACTION submit | withdraw) ----------------------------------------
-export type ExpenseItemInput = { id: string; typeCode: string; date: string; amount: number; description?: string | null; distanceKm?: number | null; customerId?: string | null; visitId?: string | null; receiptFileIds?: string[] };
-export type ExpenseDraftInput = { title?: string | null; periodFrom: string; periodTo: string; items: ExpenseItemInput[] };
+/** §11.8 `ExpenseItemInput` (the phone always sends its own item id, kept across saves). */
+export type ExpenseItemInput = {
+  id: string; typeCode: string; date: string; amount: number; description?: string | null; distanceKm?: number | null; customerId?: string | null;
+  visitId?: string | null; receiptFileIds?: string[]; customData?: Record<string, unknown>;
+};
+/** §11.8 `ExpenseClaimDraft` without `id` (the claim id is the op's entityId). */
+export type ExpenseDraftInput = { title?: string | null; periodFrom: string; periodTo: string; items: ExpenseItemInput[]; customData?: Record<string, unknown> };
+/** §11.8 limits (the server checks again). */
+export const EXPENSE_LIMITS = { items: 100, receiptsPerItem: 5, maxAmount: 10_000_000, maxDistanceKm: 5000 } as const;
 /** `existing` null = a new claim (CREATE); else UPDATE on top of `existing.version` (null while the CREATE is queued). */
 export function expenseDraftOp(id: string, draft: ExpenseDraftInput, existing: { version: number | null } | null): FieldOp {
   need(isDate(draft.periodFrom), 'periodFrom', 'INVALID');
   need(isDate(draft.periodTo), 'periodTo', 'INVALID');
   need(draft.periodFrom <= draft.periodTo, 'periodTo', 'ORDER');
-  need(draft.items.length <= 100, 'items', 'TOO_MANY');
+  need(draft.items.length <= EXPENSE_LIMITS.items, 'items', 'TOO_MANY');
   const items = draft.items.map((i, n) => {
     need(text(i.typeCode), `items.${n}.typeCode`);
     need(isDate(i.date), `items.${n}.date`, 'INVALID');
-    need(typeof i.amount === 'number' && Number.isFinite(i.amount) && i.amount >= 0, `items.${n}.amount`, 'INVALID');
-    need((i.receiptFileIds ?? []).length <= 10, `items.${n}.receiptFileIds`, 'TOO_MANY');
+    need(typeof i.amount === 'number' && Number.isFinite(i.amount) && i.amount >= 0 && i.amount <= EXPENSE_LIMITS.maxAmount, `items.${n}.amount`, 'INVALID');
+    need(i.distanceKm == null || (i.distanceKm >= 0 && i.distanceKm <= EXPENSE_LIMITS.maxDistanceKm), `items.${n}.distanceKm`, 'INVALID');
+    need((i.receiptFileIds ?? []).length <= EXPENSE_LIMITS.receiptsPerItem, `items.${n}.receiptFileIds`, 'TOO_MANY');
     const o: R = { id: i.id, typeCode: i.typeCode, date: i.date, amount: i.amount };
     if (text(i.description)) o.description = text(i.description);
     for (const k of ['distanceKm', 'customerId', 'visitId'] as const) if (i[k] != null) o[k] = i[k];
     if (i.receiptFileIds?.length) o.receiptFileIds = [...i.receiptFileIds];
+    if (i.customData && Object.keys(i.customData).length) o.customData = { ...i.customData };
     return o;
   });
   const payload: R = { periodFrom: draft.periodFrom, periodTo: draft.periodTo, items, ...(text(draft.title) ? { title: text(draft.title) } : {}) };
+  if (draft.customData && Object.keys(draft.customData).length) payload.customData = { ...draft.customData };
   return {
     op: { entity: 'expense_claim', entityId: id, op: existing ? 'UPDATE' : 'CREATE', payload, baseVersion: existing?.version ?? null },
     local: { entity: 'expense_claim', id, dataset: 'expenses', record: { id, ...payload, itemCount: items.length, totalAmount: items.reduce((n, i) => n + (i.amount as number), 0) } },
   };
 }
-export function expenseActionOp(id: string, action: 'submit' | 'withdraw', version: number | null): FieldOp {
-  return { op: { entity: 'expense_claim', entityId: id, op: 'ACTION', action, payload: {}, baseVersion: version }, local: null };
+/** §11.8 ACTION submit / withdraw `{ comment? }` (withdraw of a DRAFT cancels it). */
+export function expenseActionOp(id: string, action: 'submit' | 'withdraw', version: number | null, comment?: string | null): FieldOp {
+  return { op: { entity: 'expense_claim', entityId: id, op: 'ACTION', action, payload: text(comment) ? { comment: text(comment) } : {}, baseVersion: version }, local: null };
 }
