@@ -127,17 +127,18 @@ function seed(now: number): State {
     core('apr-1006', 'plan', 'WEEK ' + iso(0).slice(0, 10), 'plan_weekly_manager', 'submit', 'DRAFT', 'SUBMITTED',
       {
         kind: 'WEEK', periodStart: iso(0).slice(0, 10), periodEnd: iso(-6 * 24 * 60).slice(0, 10), ownerUserId: 'u-1', nodeId: null,
-        // Review M11 (backend §11.9 snapshot additions): person, stops and stops per day.
+        // §11.9 snapshot (review M11): person, stops and visits per day.
         ownerName: 'Rahul Patil', itemCount: 24, visitCount: 22,
-        days: [0, 1, 2, 3, 4].map((d) => ({ date: iso(-d * 24 * 60).slice(0, 10), count: d === 2 ? 4 : 5 })).filter((x) => x.count > 0),
+        days: [0, 1, 2, 3, 4].map((d) => ({ date: iso(-d * 24 * 60).slice(0, 10), count: d < 2 ? 5 : 4 })).filter((x) => x.count > 0),
       }, 30),
     core('apr-1007', 'plan_change', 'DAY ' + iso(0).slice(0, 10), 'plan_change_manager', 'request', 'IN_PROGRESS', 'IN_PROGRESS',
       {
         planId: 'pl-day', planKind: 'DAY', ownerName: 'Rahul Patil', added: 1, removed: 1, updated: 0, reason: 'Shop shifted to Thursday market',
         lines: [
-          { action: 'REMOVE', customerName: 'Shree Ganesh Traders', fromDate: iso(0).slice(0, 10), toDate: null },
-          { action: 'ADD', customerName: 'Patil General Store', fromDate: null, toDate: iso(0).slice(0, 10) },
+          { action: 'REMOVE', customerName: 'Shree Ganesh Traders', customerCode: 'OUT-PUN-0012', fromDate: iso(0).slice(0, 10), toDate: null },
+          { action: 'ADD', customerName: 'Patil General Store', customerCode: 'OUT-PUN-0054', fromDate: null, toDate: iso(0).slice(0, 10) },
         ],
+        lineCount: 2,
       }, 15),
   ];
   const delegations = [{ fromId: 'u-4', toId: 'u-2' }];

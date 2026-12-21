@@ -486,7 +486,9 @@ export function demoPlans(today: string, week: readonly string[]): WorkPlanDetai
     statusLabels: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' }, statusCategory: 'IN_PROGRESS', workflowVersion: 1, locked: true, lockedReason: 'APPROVED',
     itemCount: p.items.length, visitCount: p.items.filter((i) => i.visitId).length, submittedAt: `${week[0]}T03:00:00.000Z`, approvedAt: `${week[0]}T03:30:00.000Z`,
     publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
-    notes: null, customData: {}, actions: [], editable: false, changeRequests: [], versions: [], ...p,
+    notes: null, customData: {}, actions: [], editable: false, changeRequests: [], versions: [],
+    // §11.9: the owner's effective planning policy (seed defaults).
+    policy: { maxVisitsPerDay: 12, allowDuplicateVisits: false, carryForwardEscalateAfter: 3, reapproveOnEdit: true }, ...p,
   });
   return [
     base({ id: weekId, kind: 'WEEK', periodId: `per-week-${week[0]}`, periodStart: week[0]!, periodEnd: week[week.length - 1]!, version: 3, items: [...otherDays, ...weekDayItems] }),

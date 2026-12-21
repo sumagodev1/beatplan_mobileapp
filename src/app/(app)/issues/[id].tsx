@@ -125,7 +125,8 @@ function Issue() {
     <Screen
       testID="issue-screen"
       header={header}
-      footer={
+      // §11.9 canComment: only the raiser, the owner or a responder may reply; others read the thread.
+      footer={!issue.canComment ? undefined :
         <View style={{ gap: spacing.xs }}>
           <InlineError testID="issue-reply-error" message={err} />
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm }}>

@@ -8,6 +8,21 @@ import { z } from 'zod';
 const num = z.number().finite().nullish().catch(null).transform((v) => v ?? null);
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
 
+// ── Wire shapes = docs/openapi.json `WeekSummary` (contractDrift.test.ts) ──
+/** `WeekSummary.totals` (WeekFigures). */
+export type WeekFiguresWire = {
+  employees: number; planned: number; completed: number; missed: number; pending: number; carriedForward: number; rescheduled: number; reassigned: number;
+  unplanned: number; sales: number | null; collection: number | null; coveragePct: number | null; productivePct: number | null; adherencePct: number | null;
+  target: number | null; achievementPct: number | null; gap: number | null;
+};
+/** `WeekSummary.employees[]`. */
+export type WeekEmployeeWire = WeekFiguresWire & { userId: string; userName: string; nodeId: string | null; nodeName: string | null };
+/** `WeekSummary` (the phone's answer holds my row only). */
+export type WeekSummaryWire = {
+  periodId: string; periodStart: string; periodEnd: string; periodLabel: string; frozen: boolean; closure: Record<string, unknown> | null;
+  totals: WeekFiguresWire; nodes: (WeekFiguresWire & { nodeId: string; nodeName: string })[]; employees: WeekEmployeeWire[]; total: number; page: number; pageSize: number;
+};
+
 /** `WeekFigures` fields the phone shows. */
 export const WEEK_FIGURE_KEYS = ['planned', 'completed', 'missed', 'pending', 'carriedForward', 'adherencePct', 'coveragePct', 'achievementPct'] as const;
 export type WeekFigureKey = (typeof WEEK_FIGURE_KEYS)[number];

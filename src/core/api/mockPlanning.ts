@@ -64,7 +64,7 @@ const MONTH_SHARES: Record<string, { typeCode: string; value: number }[]> = {
   ],
 };
 
-type StoredIssue = Omit<IssueDetailWire, 'actions'> & { ownerId: string; raisedById: string; simulated: number };
+type StoredIssue = Omit<IssueDetailWire, 'actions' | 'canComment'> & { ownerId: string; raisedById: string; simulated: number };
 type State = {
   issues: Record<string, StoredIssue>;
   /** Idempotency-Key → the answer's record id. */
@@ -146,7 +146,8 @@ export function createMockPlanning(deps: {
   const wire = (i: StoredIssue, permissions: readonly string[]): IssueDetailWire => {
     const { ownerId: _o, raisedById: _r, simulated: _s, ...rest } = i;
     void _o; void _r; void _s;
-    return { ...rest, actions: actionsFor(i, permissions) };
+    // §11.9 canComment: raiser, owner or issue.record.respond — the mock shows an issue only to its raiser / owner.
+    return { ...rest, actions: actionsFor(i, permissions), canComment: true };
   };
   const visible = (i: StoredIssue, userId: string) => i.raisedById === userId || i.ownerId === userId;
   async function issueOf(id: string, userId: string): Promise<StoredIssue> {
@@ -280,10 +281,11 @@ export function createMockPlanning(deps: {
       return out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     },
     /** One page (`pagination` like the server's paged lists). The list sends IssueSummary rows (no actions / comments). */
-    async myIssuesEnvelope(box: IssueBox, page: number, pageSize = ISSUE_PAGE_SIZE): Promise<{ data: unknown[]; pagination: { hasMore: boolean; page: number; pageSize: number; total: number } }> {
+    async myIssuesEnvelope(box: IssueBox, page: number, pageSize = ISSUE_PAGE_SIZE): Promise<{ data: unknown[]; pagination: { nextCursor: string | null; hasMore: boolean; page: number; pageSize: number; total: number } }> {
       const all = (await this.myIssuesWire(box)).map(({ actions: _a, comments: _c, ...row }) => (void _a, void _c, row));
       const from = (Math.max(1, page) - 1) * pageSize;
-      return { data: all.slice(from, from + pageSize), pagination: { hasMore: from + pageSize < all.length, page, pageSize, total: all.length } };
+      const hasMore = from + pageSize < all.length;
+      return { data: all.slice(from, from + pageSize), pagination: { nextCursor: hasMore ? String(page + 1) : null, hasMore, page, pageSize, total: all.length } };
     },
     async myIssues(box: IssueBox = 'all', page = 1): Promise<IssuePage> {
       const env = await this.myIssuesEnvelope(box, page);

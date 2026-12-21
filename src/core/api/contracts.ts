@@ -162,12 +162,19 @@ export type DiscoverResponse = {
   country?: string;
 };
 
+/** `MeResponse.tenant.formats` (PHASE8 §11.9). */
+export type TenantFormats = { timezone: string; dateFormat: string; timeFormat: string; currency: string; locale: string; language: string; distanceUnit: string; weekStart: number };
+
 /** /auth/otp/request, /auth/otp/resend, /auth/password/forgot. */
 export type OtpChallenge = { resendAfterSeconds: number; expiresInSeconds: number };
 
 export type Me = {
   user: { id: string; name: string; mobile: string; email: string | null; employeeCode: string; profileConfirmedAt: string | null };
-  tenant: { id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (§11.10, required; read via core/orgTime, see Bootstrap). */ timezone: string };
+  tenant: {
+    id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (§11.10, required; read via core/orgTime, see Bootstrap). */ timezone: string;
+    /** PHASE8 §11.9: the organization's display formats (same values as the bootstrap org settings); older servers omit it. */
+    formats?: TenantFormats;
+  };
   channels: ('WEB' | 'MOBILE')[];
   /** PHASE4 close-out: each role's own scope and depth (CR-002). */
   roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];

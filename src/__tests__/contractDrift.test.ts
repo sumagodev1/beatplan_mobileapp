@@ -54,9 +54,10 @@ import {
 } from '../core/plans';
 import { TARGET_PERIOD_KINDS, type MobileTargetsWire, type TargetAchievementWire, type TargetTypeInfoWire } from '../core/targets';
 import {
-  issueCreateBody, type IssueActionWire, type IssueCommentRequest, type IssueCommentWire, type IssueCreateRequest, type IssueDetailWire, type IssueSummaryWire,
+  issueCreateBody, ISSUE_BOXES, ISSUE_PAGE_SIZE, type IssueActionWire, type IssueCommentRequest, type IssueCommentWire, type IssueCreateRequest, type IssueDetailWire, type IssueSummaryWire,
   type IssueTransitionRequest,
 } from '../core/issues';
+import { WEEK_FIGURE_KEYS, type WeekEmployeeWire, type WeekFiguresWire, type WeekSummaryWire } from '../core/weekSummary';
 
 // No @types/node in this app: minimal typings for the two fs calls used here.
 declare const __dirname: string;
@@ -155,7 +156,10 @@ const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
   user: { id: '', name: '', mobile: '', email: null, employeeCode: '', profileConfirmedAt: null },
-  tenant: { id: '', name: '', orgCode: '', status: '', timezone: 'Asia/Kolkata' },
+  tenant: {
+    id: '', name: '', orgCode: '', status: '', timezone: 'Asia/Kolkata',
+    formats: { timezone: '', dateFormat: '', timeFormat: '', currency: '', locale: '', language: '', distanceUnit: '', weekStart: 1 },
+  },
   channels: [],
   roles: [],
   permissions: [],
@@ -304,6 +308,10 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     const me$ = schemas().MeResponse!.properties!;
     expect(sorted(me.user)).toEqual(Object.keys(me$.user!.properties!).sort());
     expect(sorted(me.tenant)).toEqual(Object.keys(me$.tenant!.properties!).sort());
+    // §11.9 tenant.formats: every field, all required.
+    const formats$ = me$.tenant!.properties!.formats as { properties: Record<string, unknown>; required: string[] };
+    expect(sorted(me.tenant.formats!)).toEqual(Object.keys(formats$.properties).sort());
+    expect([...formats$.required].sort()).toEqual(sorted(me.tenant.formats!));
   });
 
   /**
@@ -724,6 +732,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     status: '', statusLabels: {}, statusCategory: '', workflowVersion: 1, locked: true, lockedReason: null, itemCount: 0, visitCount: 0, submittedAt: null, approvedAt: null,
     publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
     actions: [action], editable: false, changeRequests: [changeRow], versions: [version],
+    policy: { maxVisitsPerDay: 0, allowDuplicateVisits: false, carryForwardEscalateAfter: 0, reapproveOnEdit: false },
   };
   const input: Required<PlanItemInputWire> = {
     itemType: 'VISIT', customerId: null, beatId: null, date: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null,
@@ -742,7 +751,15 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   };
   const issueAction: Required<IssueActionWire> = { action: '', to: '', labels: null, reasonRequired: false };
   const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '' };
-  const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment] };
+  const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment], canComment: true };
+  const figures: Required<WeekFiguresWire> = {
+    employees: 0, planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
+    coveragePct: null, productivePct: null, adherencePct: null, target: null, achievementPct: null, gap: null,
+  };
+  const weekEmployee: Required<WeekEmployeeWire> = { ...figures, userId: '', userName: '', nodeId: null, nodeName: null };
+  const weekSummary: Required<WeekSummaryWire> = {
+    periodId: '', periodStart: '', periodEnd: '', periodLabel: '', frozen: false, closure: null, totals: figures, nodes: [], employees: [weekEmployee], total: 1, page: 1, pageSize: 1,
+  };
   const issueIn: Required<IssueCreateRequest> = { title: '', description: null, typeCode: '', toUserId: '', customerId: null, visitId: null, operationId: '' };
   const commentIn: Required<IssueCommentRequest> = { body: '', operationId: '' };
   const transitionIn: Required<IssueTransitionRequest> = { action: '', version: 1, comment: '' };
@@ -759,6 +776,15 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(keysOf('PlanVersionEntry')).toEqual(sorted(version));
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
+    expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));
+  });
+
+  it('§11.6 / §11.9 my week summary: WeekSummary, totals and employee rows; the figures the phone shows exist', () => {
+    expect(keysOf('WeekSummary')).toEqual(sorted(weekSummary));
+    expect(requiredOf('WeekSummary')).toEqual(sorted(weekSummary));
+    expect(fieldsOf(propsOf('WeekSummary', 'totals'))).toEqual(sorted(figures));
+    expect(fieldsOf(at('WeekSummary', 'employees.[]'))).toEqual(sorted(weekEmployee));
+    for (const k of WEEK_FIGURE_KEYS) expect(sorted(figures)).toContain(k);
   });
 
   it('§11.1 / §11.4 enums: kinds, item types, sources, states, change-request statuses', () => {
@@ -809,7 +835,12 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     ];
     for (const [path, method] of routes) expect([path, method, !!spec.paths[path]?.[method]]).toEqual([path, method, true]);
     expect(spec.paths['/api/v1/mobile/targets/me']!.get!.parameters!.find((p) => p.name === 'periodKind')!.schema!.enum).toEqual([...TARGET_PERIOD_KINDS]);
-    expect(spec.paths['/api/v1/mobile/issues']!.get!.parameters!.find((p) => p.name === 'mine')!.schema!.enum).toContain('raised');
+    // §11.9: the phone lists issues by box (all / raised / assigned), page by page.
+    const issueParams = spec.paths['/api/v1/mobile/issues']!.get!.parameters!;
+    expect(issueParams.find((p) => p.name === 'box')!.schema!.enum).toEqual([...ISSUE_BOXES]);
+    expect((issueParams.find((p) => p.name === 'pageSize')!.schema as { maximum?: number }).maximum).toBeGreaterThanOrEqual(ISSUE_PAGE_SIZE);
+    expect(issueParams.some((p) => p.name === 'page')).toBe(true);
+    expect(!!spec.paths['/api/v1/mobile/plans/week-summary']?.get?.parameters?.some((p) => p.name === 'date')).toBe(true);
     // The pre-backend guesses are gone from the spec and from the phone.
     for (const old of ['/api/v1/plans/{id}/change-requests', '/api/v1/issues']) expect(spec.paths[old]).toBeUndefined();
   });

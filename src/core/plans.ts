@@ -88,6 +88,8 @@ export type PlanChangeRequestRowWire = {
   requestedBy: string; requestedByName: string | null; approvalRequestId: string | null; decidedBy: string | null; decidedAt: string | null;
   decisionComment: string | null; planVersion: number; appliedVersion: number | null; version: number; createdAt: string;
 };
+/** `PlanPolicyView` (§11.9): the owner's effective planning policy. */
+export type PlanPolicyViewWire = { maxVisitsPerDay: number; allowDuplicateVisits: boolean; carryForwardEscalateAfter: number; reapproveOnEdit: boolean };
 /** `WorkPlanDetail` — the `plans` pull record (and `/mobile/plans` week / day). */
 export type WorkPlanDetailWire = {
   id: string; kind: PlanKind; periodId: string; periodStart: string; periodEnd: string; nodeId: string | null; nodeName: string | null;
@@ -96,6 +98,7 @@ export type WorkPlanDetailWire = {
   submittedAt: string | null; approvedAt: string | null; publishedAt: string | null; approvalRequestId: string | null; pendingApproval: boolean;
   version: number; createdAt: string; updatedAt: string; notes: string | null; customData: Record<string, unknown>;
   items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
+  /** §11.9 */ policy: PlanPolicyViewWire;
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
@@ -443,10 +446,10 @@ export function changeRequestErrors(input: { reason: string; changes: readonly P
 /**
  * Core-object approvals (PHASE8 §11.0): the engine routes `plan` (submit) and `plan_change` (request) requests; their
  * detail carries no form, only `record.data` as a SNAPSHOT. Review M11: the approver needs the person, the stops and the
- * day changes to decide on the phone. Read (all optional, unknown keys ignored; backend §11.9 snapshot additions):
+ * day changes to decide on the phone. Read (§11.9 final shapes; all optional — older snapshots lack the new keys):
  *  - plan: `{ kind, periodStart, periodEnd, ownerUserId, ownerName?, itemCount?, visitCount?, days?: [{ date, count }] }`
- *  - plan_change: `{ planId, planKind, ownerName?, added, removed, updated, reason, lines?: [{ action, customerName?,
- *    customerCode?, fromDate?, toDate? }] }` (the first lines of the diff).
+ *  - plan_change: `{ planId, planKind, ownerName?, added, removed, updated, reason, lines?: [{ action: ADD|REMOVE|UPDATE,
+ *    customerName, customerCode, fromDate, toDate }] (first 50), lineCount? }`.
  * Rows: i18n label key + a typed value the screen formats (counts with the locale, days as dates). null = another entity.
  */
 export const PLAN_APPROVAL_ENTITIES = ['plan', 'plan_change'] as const;

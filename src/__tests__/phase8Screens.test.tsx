@@ -392,6 +392,14 @@ describe('Phase 8 review fixes on screens', () => {
     expect(within(footer).getByTestId('issue-reply-error')).toBeTruthy();
     expect(within(footer).queryByTestId('issue-actions-open')).toBeNull();
   });
+  it('issue detail: without canComment (§11.9) there is no reply footer; the thread stays readable', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'iss-1' });
+    jest.spyOn(actions, 'issueDetail').mockResolvedValue(issueDetail({ canComment: false }));
+    render(<IssueScreen />);
+    expect(await screen.findByTestId('issue-status')).toBeTruthy();
+    expect(screen.queryByTestId('issue-reply')).toBeNull();
+    expect(screen.queryByTestId('issue-screen-footer')).toBeNull();
+  });
   it('plan change without a plan version is refused and a sync starts (client review L8)', async () => {
     const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(undefined as never);
     await expect(actions.requestPlanChange({ id: 'p', version: null }, { operationId: 'o', reason: 'r', changes: [{ action: 'REMOVE', itemId: 'a' }] })).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'PLAN_VERSION_UNKNOWN' } });

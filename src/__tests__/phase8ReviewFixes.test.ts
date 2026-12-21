@@ -35,6 +35,12 @@ describe('plan approval summary rows (UI review M11)', () => {
     expect(rows.find((r) => r.key === 'stops')).toMatchObject({ type: 'count', value: 28 }); // visits first, else items
     expect(rows.find((r) => r.key === 'days')).toEqual({ key: 'days', labelKey: 'plan.approval.days', type: 'days', days: [{ date: '2026-12-14', count: 6 }, { date: '2026-12-16', count: 0 }], more: 0 });
   });
+  it('§11.9 final shape: UPDATE lines (date moved → MOVE, else CHANGE), at most 50 sent + lineCount → "+N more"', () => {
+    const sent = Array.from({ length: 50 }, (_, i) => ({ action: 'UPDATE', customerName: `C${i}`, customerCode: null, fromDate: '2026-12-16', toDate: i ? '2026-12-18' : '2026-12-16' }));
+    const l = planApprovalRows('plan_change', { planKind: 'WEEK', added: 0, removed: 0, updated: 120, reason: 'r', ownerName: 'R', lines: sent, lineCount: 120 })!.find((r) => r.key === 'lines')!;
+    expect(l.type === 'lines' && l.lines.slice(0, 2).map((x) => x.action)).toEqual(['CHANGE', 'MOVE']);
+    expect(l.type === 'lines' && l.more).toBe(120 - PLAN_APPROVAL_MAX_LINES);
+  });
   it('plan_change: counts, the first diff lines (customer · from → to) and "+N more"; older snapshots still read', () => {
     const lines = Array.from({ length: PLAN_APPROVAL_MAX_LINES + 3 }, (_, i) => ({ action: 'RESCHEDULE', customerName: `C${i}`, fromDate: '2026-12-16', toDate: '2026-12-18' }));
     const rows = planApprovalRows('plan_change', { planKind: 'WEEK', ownerName: 'Rahul', added: 1, removed: 0, updated: 11, reason: 'Market day', lines: [{ action: 'ADD', customerCode: 'OUT-1', toDate: '2026-12-17' }, { action: 'REMOVE', fromDate: '2026-12-16' }, 'junk', ...lines] })!;
@@ -82,6 +88,7 @@ describe('issues paging and boxes (client review M13)', () => {
     for (let i = 1; i <= 27; i++) await api.createIssue({ operationId: `i${i}`, title: `Issue ${i}`, description: null });
     const first = await api.myIssues('all', 1);
     expect([first.items.length, first.hasMore, first.total]).toEqual([25, true, 27]);
+    expect((await api.issue('iss-1')).canComment).toBe(true);
     expect((await api.myIssues('all', 2)).items).toHaveLength(2);
     expect((await api.myIssues('assigned', 1)).items).toHaveLength(0);
     // The manager (owner) sees them under "With me" and "All", not under "Raised by me".

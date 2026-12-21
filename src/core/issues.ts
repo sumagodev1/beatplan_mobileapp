@@ -34,7 +34,8 @@ export type IssueSummaryWire = {
 export type IssueActionWire = { action: string; to: string; labels: Labels | null; reasonRequired: boolean };
 /** `IssueDetail.comments[]` (oldest first): COMMENT | TRANSITION | ESCALATION | REMINDER; author null = system. */
 export type IssueCommentWire = { id: string; kind: string; author: PersonRef | null; body: string; metadata: Record<string, unknown>; createdAt: string };
-export type IssueDetailWire = IssueSummaryWire & { actions: IssueActionWire[]; comments: IssueCommentWire[] };
+/** `IssueDetail`; `canComment` (§11.9) = the raiser, the owner or `issue.record.respond`. */
+export type IssueDetailWire = IssueSummaryWire & { actions: IssueActionWire[]; comments: IssueCommentWire[]; canComment: boolean };
 /** `IssueCreateRequest` (the phone never sends `toUserId`: default owner = my reporting manager). */
 export type IssueCreateRequest = { title: string; description?: string | null; typeCode?: string; toUserId?: string; customerId?: string | null; visitId?: string | null; operationId?: string };
 /** `IssueCommentRequest`. */
@@ -88,6 +89,8 @@ const listOf = <T>(schema: z.ZodType<T>) =>
 export const issueDetailSchema = issueSummarySchema.extend({
   actions: listOf(actionSchema),
   comments: listOf(commentSchema),
+  /** Not sent by an older server → replying is allowed (the server still decides). */
+  canComment: z.boolean().catch(true),
 });
 export type IssueDetail = z.output<typeof issueDetailSchema>;
 
@@ -109,7 +112,8 @@ export type IssueBox = (typeof ISSUE_BOXES)[number];
 export const ISSUE_PAGE_SIZE = 25;
 export type IssuePage = { items: IssueSummary[]; page: number; hasMore: boolean; total: number | null };
 /**
- * `GET /mobile/issues?box&page&pageSize` envelope (`data` = rows, `pagination` = { hasMore, page, pageSize, total }) →
+ * `GET /mobile/issues?box&page&pageSize` envelope (`data` = rows, `pagination` = { nextCursor, hasMore, page, pageSize,
+ * total }, §11.9) →
  * one page. Without pagination (older server) the page is the last one.
  */
 export function parseIssuePage(data: unknown, pagination: unknown, page: number): IssuePage {
