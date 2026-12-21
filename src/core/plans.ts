@@ -223,6 +223,8 @@ const itemSchema = z
     source: i.source as PlanItemSource,
     state: i.state as ItemState,
     originItemId: i.originItemId,
+    /** The weekly plan item a daily plan item was copied from (links a day item to the week's follow-ups). */
+    sourceItemId: i.sourceItemId,
     origin: i.origin ?? null,
     visitId: i.visitId,
     visitStatus: i.visitStatus,
@@ -371,6 +373,47 @@ export function historyOf(i: Pick<PlanItem, 'source' | 'origin'>): { key: string
   if (i.source === 'PENDING') return { ...base, key: 'plan.history.pending' };
   if (i.source === 'RESCHEDULED') return { ...base, key: 'plan.history.rescheduled' };
   return { ...base, key: o.userName ? 'plan.history.reassignedFrom' : 'plan.history.reassigned' };
+}
+
+/**
+ * Where the work of a moved-away item went (Phase 8 simulator run): a missed visit whose item was carried forward,
+ * rescheduled or reassigned says "Carried forward to Tue 22 Dec" / "Moved to …". The follow-up is the item (in the
+ * plans on the phone) whose `originItemId` or chain origin (`origin.itemId`) is this item or the weekly item it was
+ * copied from; the live one (not moved again) on the latest day wins, so a chain shows where the work is now. null when
+ * the item did not move or the follow-up is not on the phone (another person's plan, older than the pull window).
+ */
+export function followUpOf(item: Pick<PlanItem, 'id' | 'sourceItemId' | 'state'>, items: readonly PlanItem[]): { key: string; date: string; item: PlanItem } | null {
+  const key =
+    item.state === 'CARRIED_FORWARD' ? 'plan.history.carriedTo'
+    : item.state === 'RESCHEDULED' ? 'plan.history.movedTo'
+    : item.state === 'REASSIGNED' ? 'plan.history.reassignedTo'
+    : null;
+  if (!key) return null;
+  const roots = new Set([item.id, item.sourceItemId].filter((x): x is string => !!x));
+  const candidates = items.filter(
+    (i) => i.id !== item.id && !roots.has(i.id) && BADGED_SOURCES.has(i.source) && ((i.originItemId && roots.has(i.originItemId)) || (i.origin?.itemId && roots.has(i.origin.itemId))),
+  );
+  if (!candidates.length) return null;
+  const live = candidates.filter((i) => !MOVED_AWAY_STATES.has(i.state));
+  const pool = live.length ? live : candidates;
+  const best = pool.reduce((a, b) => (b.date > a.date ? b : a));
+  return { key, date: best.date, item: best };
+}
+
+/**
+ * Days a stop of `plan` may be moved to / added on in a change request (Phase 8 simulator run): from today, inside the
+ * plan, a working day of the user's calendar (no weekly off / mandatory holiday), and — for a weekly plan — not a day
+ * whose daily plan is already published (that day is changed through its own daily plan). The server checks again; a
+ * refusal is shown on the form.
+ */
+export function changeableDays(plan: Pick<Plan, 'kind' | 'periodStart' | 'periodEnd'>, days: readonly string[], today: string, plans: readonly Pick<Plan, 'kind' | 'periodStart' | 'periodEnd' | 'published'>[], workingDay: (date: string) => boolean): string[] {
+  return days.filter(
+    (d) =>
+      d >= today &&
+      covers(plan, d) &&
+      workingDay(d) &&
+      (plan.kind !== 'WEEK' || !plans.some((p) => p.kind === 'DAY' && p.published && covers(p, d))),
+  );
 }
 
 /** Lock reasons of a plan that can no longer change (§11.1: 409 PLAN_CLOSED). */

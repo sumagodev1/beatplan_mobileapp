@@ -17,6 +17,7 @@ import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/ty
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
+import { dayProgress, visitPhase } from '../../../core/visitProgress';
 import { useTargetName, useTargetFormat } from '../../../ui/targets';
 
 /** Split a list into rows of `n`. */
@@ -49,15 +50,17 @@ export default function Home() {
   // Review L12: the organization's day (tenant time zone), never the device date.
   const today = useOrgToday();
   const theme = useTheme();
+  const meId = boot?.user.id ?? null;
   const { data, error, reload } = useLocalQuery(async () => {
-    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today)]);
+    // Review B4: only my own visits (a manager's phone also holds the team's).
+    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
     return { att, visits };
-  }, [today]);
+  }, [today, meId]);
 
   const visits = data?.visits ?? [];
-  const doneStates = new Set(boot?.workflows.visit.states.filter((s) => s.category === 'DONE' || s.category === 'CANCELLED').map((s) => s.code));
-  const done = visits.filter((v) => doneStates.has(v.status)).length;
-  const next = visits.find((v) => !doneStates.has(v.status));
+  // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
+  const { done } = dayProgress(boot?.workflows.visit, visits);
+  const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
     ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })

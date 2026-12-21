@@ -110,6 +110,11 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS idx_plan_items_plan ON plan_items(plan_id);
    CREATE INDEX IF NOT EXISTS idx_plan_items_date ON plan_items(date, sequence);
    CREATE INDEX IF NOT EXISTS idx_plan_items_visit ON plan_items(visit_id);`,
+  // Phase 8 simulator run (B4): whose visit — a manager's pull also brings the team's visits. Visits are pulled again
+  // so existing rows get their owner (rows created on this phone keep NULL = the user's own).
+  `ALTER TABLE visits ADD COLUMN user_id TEXT;
+   CREATE INDEX IF NOT EXISTS idx_visits_user_date ON visits(user_id, planned_date);
+   DELETE FROM sync_cursors WHERE dataset = 'visits';`,
 ];
 
 async function getKey(): Promise<string> {

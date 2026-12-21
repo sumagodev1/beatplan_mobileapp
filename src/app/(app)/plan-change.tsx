@@ -4,8 +4,8 @@ import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday, uuid } from '../../core/app';
 import { canRequestPlanChange } from '../../core/authz';
-import { parseOrgSettings, weekOf } from '../../core/calendar';
-import { changeable, changeRequestErrors, CHANGE_REASON_MAX, covers, isLiveItem, MOVED_AWAY_STATES, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
+import { dayInfo, parseCalendar, parseOrgSettings, weekOf } from '../../core/calendar';
+import { changeable, changeableDays, changeRequestErrors, CHANGE_REASON_MAX, covers, isLiveItem, MOVED_AWAY_STATES, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
 import { formatDay } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SectionTitle, TextField } from '../../ui/components';
 import { InlineError } from '../../ui/authComponents';
@@ -45,14 +45,17 @@ function PlanChangeForm() {
   const online = useApp((s) => s.online);
   const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
   const today = useOrgToday();
-  const week = useMemo(() => weekOf(today, parseOrgSettings(rawSettings)?.weekStart ?? 'MON'), [today, rawSettings]);
+  const rawCal = useApp((s) => s.bootstrap?.calendar);
+  const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
+  const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
+  const week = useMemo(() => weekOf(today, settings?.weekStart ?? 'MON'), [today, settings]);
   const { data, loading, error, reload } = useLocalQuery(async () => {
     const mine = (await repos.plans.overlapping(today, week[6]!)).filter((p) => p.kind === 'WEEK' || (p.kind === 'DAY' && covers(p, today)));
     // Only plans that take a change request: locked (a draft is edited by the manager) and not closed (§11.1).
     const plans = mine.filter(changeable);
     // Review L12: why there is nothing to change — the week's plan is still a draft, or it is closed, or there is none.
     const why: 'draft' | 'closed' | 'none' = mine.some((p) => !p.locked) ? 'draft' : mine.length ? 'closed' : 'none';
-    return { plans, why };
+    return { plans, why, all: mine };
   }, [today, week.join(',')]);
 
   const [planId, setPlanId] = useState<string | null>(null);
@@ -100,7 +103,8 @@ function PlanChangeForm() {
   // Stops still on their day (work already moved / cancelled is not offered again).
   // Unknown newer states are not offered either (review L7).
   const items = plan.items.filter((i) => i.date >= today && i.itemType === 'VISIT' && !MOVED_AWAY_STATES.has(i.state) && isLiveItem(i));
-  const days = week.filter((d) => d >= today && covers(plan, d));
+  // Only days the server takes: working days of my calendar, not a published day for a weekly plan (simulator run).
+  const days = changeableDays(plan, week, today, data?.all ?? [], (d) => dayInfo(d, settings, cal).workingDay);
   const dayOpts = days.map((d) => ({ value: d, label: formatDay(d, i18n.language) }));
   const changes: PlanChange[] = [
     ...items.flatMap((i): PlanChange[] => {

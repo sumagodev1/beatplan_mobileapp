@@ -60,6 +60,7 @@ export function visitFromRow(r: R): WithSync<Visit> {
     checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
     completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
     checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat), checkOutLng: num(r.check_out_lng),
+    userId: str(r.user_id),
   };
 }
 export function attendanceFromRow(r: R): WithSync<Attendance> {
@@ -327,12 +328,18 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       );
       return rows.map(visitFromRow);
     },
-    async listForDate(date: string): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
+    /**
+     * The day's visits. `owner` (review B4): `{ mine: userId }` = the user's own (owner NULL counts as own: created here
+     * or stored before owners were kept), `{ team: userId }` = other people's visits pulled through the data scope (a
+     * later team view; never worked on from this phone). Without `owner`: every visit on the phone.
+     */
+    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
       const d = await db();
+      const ownerSql = !owner ? '' : 'mine' in owner ? ' AND (v.user_id IS NULL OR v.user_id = ?)' : ' AND v.user_id IS NOT NULL AND v.user_id <> ?';
       const rows = await d.getAllAsync<R>(
         `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${SYNC_STATUS_SQL('v')}
-         FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ? ORDER BY v.sequence`,
-        [date],
+         FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
+        owner ? [date, 'mine' in owner ? owner.mine : owner.team] : [date],
       );
       return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address) }));
     },
@@ -363,15 +370,16 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const d = await db();
       await d.runAsync(
         `INSERT INTO visits (id, customer_id, planned_date, sequence, status, outcome, notes, missed_reason, check_in_at,
-           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng, user_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, planned_date=excluded.planned_date,
            sequence=excluded.sequence, status=excluded.status, outcome=excluded.outcome, notes=excluded.notes,
            missed_reason=excluded.missed_reason, check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
            check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at,
-           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng`,
+           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng,
+           user_id=COALESCE(excluded.user_id, visits.user_id)`,
         [v.id, v.customerId, v.plannedDate, v.sequence, v.status, v.outcome, v.notes, v.missedReason, v.checkInAt,
-          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null],
+          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null, v.userId ?? null],
       );
     },
   };
@@ -704,6 +712,7 @@ function fromCamelVisit(r: R): Visit {
     missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     completedAt: str(r.completedAt), version: num(r.version),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng),
+    userId: str(r.userId ?? r.user_id),
   };
 }
 function fromCamelAttendance(r: R): Attendance {

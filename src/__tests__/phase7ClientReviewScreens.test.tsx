@@ -146,7 +146,7 @@ describe('H3: the organization day on the phone', () => {
       render(<BeatScreen />);
       expect(await screen.findByText('Today is a holiday: Org Day')).toBeTruthy();
     });
-    expect(list).toHaveBeenCalledWith('2026-12-17');
+    expect(list).toHaveBeenCalledWith('2026-12-17', { mine: demoBootstrap.user.id });
   });
 
   it('an unplanned visit is planned for the organization day and waits for its customer\'s unsynced CREATE (H2)', async () => {

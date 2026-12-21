@@ -4,6 +4,7 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
+import { dayProgress, visitPhase } from '../../../core/visitProgress';
 import { formatDay } from '../../../i18n';
 import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
@@ -49,14 +50,16 @@ function Beat() {
   // PHASE8 §3: today's visits with the plan item that created each one (source badge + history), and the items of the
   // published daily plan whose visit is not on the phone yet.
   const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
+  const meId = useApp((s) => s.bootstrap?.user.id ?? null);
   const { data: pq, loading, error, reload } = useLocalQuery(async () => {
-    const visits = await repos.visits.listForDate(today);
+    // Review B4: my own visits only (a manager's phone also holds the team's, for a later team view).
+    const visits = await repos.visits.listForDate(today, meId ? { mine: meId } : undefined);
     if (!plansOn) return { visits, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
     const [byVisit, plans] = await Promise.all([repos.plans.itemsForVisits(visits.map((v) => v.id)), repos.plans.overlapping(today, today)]);
     const day = dayPlan(plans, today);
     const waiting = day?.published ? itemsWithoutVisit(day.items, new Set(visits.map((v) => v.id))) : [];
     return { visits, byVisit, waiting };
-  }, [today, plansOn]);
+  }, [today, plansOn, meId]);
   const data = pq?.visits ?? null;
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
@@ -70,16 +73,14 @@ function Beat() {
   const showPlan = plansOn && view === 'plan';
 
   const all = useMemo(() => data ?? [], [data]);
-  // "Done" = workflow states in the DONE/CANCELLED category (tenant workflow data, not hard-coded codes).
-  const isDone = (status: string) => {
-    const c = wf ? stateOf(wf, status)?.category : undefined;
-    return c === 'DONE' || c === 'CANCELLED';
-  };
-  const doneCount = all.filter((v) => isDone(v.status)).length;
+  // Workflow state categories (tenant data): DONE = done (green tick, counted); CANCELLED (missed, cancelled) = closed —
+  // shown with its own state, neither done nor pending; everything else is pending.
+  const phase = (status: string) => visitPhase(wf, status);
+  const doneCount = dayProgress(wf, all).done;
   const needle = q.trim().toLowerCase();
   const shown = all
     .map((v, index) => ({ v, index }))
-    .filter(({ v }) => (filter === 'all' ? true : filter === 'done' ? isDone(v.status) : !isDone(v.status)))
+    .filter(({ v }) => (filter === 'all' ? true : filter === 'done' ? phase(v.status) === 'done' : phase(v.status) === 'open'))
     .filter(({ v }) => !needle || `${v.customerName ?? ''} ${v.customerAddress ?? ''}`.toLowerCase().includes(needle));
 
   const header = (
@@ -192,12 +193,23 @@ function Beat() {
             const history = planItem ? historyText(planItem) : null;
             const badge = planItem ? sourceBadge(planItem) : null;
             const a11y = [seq, item.customerName ?? '—', status, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
-            const done = isDone(item.status);
+            const ph = phase(item.status);
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
-                  <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: done ? theme.successBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
-                    {done ? <Icon name="check" size={20} color={theme.success} /> : seqN !== null ? <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text> : <Icon name="visit" size={20} color={theme.primaryText} />}
+                  <View
+                    testID={`visit-mark-${index}-${ph}`}
+                    style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: ph === 'done' ? theme.successBg : ph === 'closed' ? theme.dangerBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    {ph === 'done' ? (
+                      <Icon name="check" size={20} color={theme.success} />
+                    ) : ph === 'closed' ? (
+                      <Icon name="close" size={20} color={theme.danger} />
+                    ) : seqN !== null ? (
+                      <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text>
+                    ) : (
+                      <Icon name="visit" size={20} color={theme.primaryText} />
+                    )}
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text numberOfLines={2} style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{item.customerName ?? '—'}</Text>

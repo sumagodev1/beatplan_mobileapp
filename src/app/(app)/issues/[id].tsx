@@ -157,7 +157,14 @@ function Issue() {
           {issue.overdue ? <Pill tone="danger" label={t('issues.overdue')} testID="issue-overdue" /> : null}
         </Row>
         {issue.description ? <Body>{issue.description}</Body> : null}
-        <Body muted>{[issue.owner ? t('issues.to', { name: issue.owner.name }) : null, formatDateTime(issue.createdAt, i18n.language)].filter(Boolean).join(' · ')}</Body>
+        {/* Routed to me: who raised it + "To you" (never my own name); raised by me: "To {owner}" (simulator run). */}
+        <Body muted testID="issue-direction">
+          {[
+            issue.owner?.id === me && issue.raisedBy?.id !== me ? t('issues.from', { name: issue.raisedBy?.name || t('issues.system') }) : null,
+            issue.owner ? (issue.owner.id === me ? t('issues.toYou') : t('issues.to', { name: issue.owner.name })) : null,
+            formatDateTime(issue.createdAt, i18n.language),
+          ].filter(Boolean).join(' · ')}
+        </Body>
       </Card>
       <SectionTitle title={t('issues.thread')} />
       {issue.comments.some((c) => c.kind === 'COMMENT') ? null : <Body muted testID="issue-no-replies">{t('issues.noReplies')}</Body>}

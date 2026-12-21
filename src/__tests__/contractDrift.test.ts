@@ -656,7 +656,8 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
   });
 
   it('§11.8.7 VisitRecord: the phone keeps every field (check-out GPS included)', () => {
-    const visit: Required<Visit> = {
+    // `userId` is added by the pull next to the record (sync-pull.service: `{ ...record, userId }`), not part of VisitRecord.
+    const visit: Required<Omit<Visit, 'userId'>> = {
       id: '', customerId: '', plannedDate: '', sequence: 1, status: '', outcome: null, notes: null, missedReason: null, checkInAt: null,
       checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
     };

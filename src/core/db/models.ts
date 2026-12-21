@@ -44,6 +44,8 @@ export type Visit = {
   checkInLat: number | null; checkInLng: number | null; completedAt: string | null; version: number | null;
   /** §11.8.7 VisitRecord: position at the transition out of IN_PROGRESS (server time); absent = none known. */
   checkOutAt?: string | null; checkOutLat?: number | null; checkOutLng?: number | null;
+  /** Whose visit (the pull's `record.userId`; a manager also pulls the team's). Null = created on this phone / unknown = mine. */
+  userId?: string | null;
 };
 export type Attendance = {
   id: string; date: string; checkInAt: string | null; checkInLat: number | null; checkInLng: number | null;

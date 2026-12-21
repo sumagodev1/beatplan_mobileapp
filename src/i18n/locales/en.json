@@ -211,7 +211,12 @@
     "sheetClose": "Close",
     "remarkRequired": "Remark (required for this reason)",
     "remarkOptional": "Remark (optional)",
-    "missedOfflineNote": "Saved on this phone and sent when you are online; your manager is told."
+    "missedOfflineNote": "Saved on this phone and sent when you are online; your manager is told.",
+    "teamVisit": "A team member's visit",
+    "teamVisitBody": "You can see it because it is in your team. Only the person it belongs to can check in or update it.",
+    "locating": "Getting location…",
+    "locationNeeded": "This step needs your location. Keep the phone where it can get a GPS signal.",
+    "continueWithoutLocation": "Continue without location"
   },
   "customers": {
     "title": "{{customers}}",
@@ -1029,7 +1034,10 @@
       "reassignedFrom": "Reassigned from {{person}} ({{day}})",
       "reassigned": "Reassigned to you ({{day}})",
       "times": "carried {{count}} times",
-      "rescheduled": "Moved from {{day}}"
+      "rescheduled": "Moved from {{day}}",
+      "carriedTo": "Carried forward to {{day}}",
+      "movedTo": "Moved to {{day}}",
+      "reassignedTo": "Reassigned ({{day}})"
     },
     "change": {
       "open": "Request a plan change",
@@ -1173,6 +1181,7 @@
     "loadMore": "Show more",
     "from": "From {{name}}",
     "actions": "Actions",
-    "actionComment": "Comment (needed for some actions)"
+    "actionComment": "Comment (needed for some actions)",
+    "toYou": "To you"
   }
 }

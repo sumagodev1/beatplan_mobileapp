@@ -60,6 +60,7 @@ import { duplicateRules, findDuplicates, type DuplicateCandidate, type Duplicate
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
+import { isOwnVisit } from './visitProgress';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
@@ -1116,6 +1117,7 @@ export const actions = {
     const visit = {
       id: uuid(), customerId, plannedDate: orgToday(), sequence: null, status: entry.code, outcome: null, notes: null,
       missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: null,
+      userId: boot?.user.id ?? null,
     };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -1638,6 +1640,8 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
+  // Review B4: a team member's visit (pulled through a manager's data scope) is never worked on from this phone.
+  if (!isOwnVisit(v, boot.user.id)) throw new ApiError('FORBIDDEN', 'This visit belongs to someone else', false, { reason: 'NOT_OWN_VISIT' });
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).

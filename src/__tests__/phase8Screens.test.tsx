@@ -309,7 +309,7 @@ describe('Phase 8 review fixes on screens', () => {
     const forDate = jest.spyOn(repos.visits, 'listForDate');
     jest.spyOn(actions, 'cachedTargets').mockResolvedValue(null);
     render(<HomeScreen />);
-    await waitFor(() => expect(forDate).toHaveBeenCalledWith(TODAY));
+    await waitFor(() => expect(forDate).toHaveBeenCalledWith(TODAY, { mine: demoBootstrap.user.id }));
   });
   it('target bar is a progressbar with its value (UI review L14); a stale copy is labelled', async () => {
     useApp.setState({ online: false });
@@ -443,5 +443,62 @@ describe('Phase 8 simulator run fixes (2026-12-21)', () => {
     for (const id of badgedIds) expect(withChips).toContain(id); // badge row kept
     expect(withChips.length).toBeLessThan(ids.length); // plain stops: no empty row
     for (const id of ids.filter((x) => !withChips.includes(x))) expect(screen.queryByTestId(`plan-state-${id}`)).toBeNull();
+  });
+});
+
+describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
+  const ME = demoBootstrap.user.id;
+  it('Today: a missed visit shows its own state (no green tick) and is not counted as done', async () => {
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue(visits.map((v, i) => (i === 0 ? { ...v, status: 'MISSED' } : i === 1 ? { ...v, status: 'COMPLETED' } : v)));
+    render(<BeatScreen />);
+    expect(await screen.findByTestId('visit-mark-0-closed')).toBeTruthy();
+    expect(screen.getByTestId('visit-mark-1-done')).toBeTruthy();
+    expect(screen.getByText(new RegExp(`1 of ${visits.length} done`))).toBeTruthy();
+  });
+  it('Home: the next visit skips a missed one; progress counts completed only; asks for my own visits', async () => {
+    const list = jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([{ ...visits[0]!, status: 'MISSED' }, visits[1]!]);
+    jest.spyOn(actions, 'cachedTargets').mockResolvedValue(null);
+    render(<HomeScreen />);
+    expect(await screen.findByText(visits[1]!.customerName!)).toBeTruthy();
+    expect(screen.getByText('0 of 2 done')).toBeTruthy();
+    expect(list).toHaveBeenCalledWith(TODAY, { mine: ME });
+  });
+  it('B4: a team member\'s visit is read-only — no check-in, no actions, and the action refuses it', async () => {
+    const team = { ...visits[0]!, userId: 'someone-else' };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(team);
+    useLocalSearchParams.mockReturnValue({ id: team.id });
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-team')).toBeTruthy();
+    expect(screen.queryByTestId('visit-check-in')).toBeNull();
+    expect(screen.queryByTestId('visit-missed')).toBeNull();
+    await expect(actions.checkInVisit(team.id, null)).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'NOT_OWN_VISIT' } });
+  });
+  it('my own visit (owner = me) keeps check-in', async () => {
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, userId: ME });
+    useLocalSearchParams.mockReturnValue({ id: visits[0]!.id });
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-check-in')).toBeTruthy();
+    expect(screen.queryByTestId('visit-team')).toBeNull();
+  });
+  it('a missed visit whose work was carried forward says where it went', async () => {
+    const v = { ...visits[0]!, status: 'MISSED' };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    const dayItem = { ...dayItems[0]!, id: 'day-1', sourceItemId: 'week-1', state: 'CARRIED_FORWARD' as const, visitId: v.id };
+    jest.spyOn(repos.plans, 'itemsForVisits').mockResolvedValue(new Map([[v.id, dayItem]]));
+    const next = { ...dayItems[0]!, id: 'next-1', date: addDays(TODAY, 1), source: 'CARRY_FORWARD' as const, state: 'PLANNED' as const, visitId: null, originItemId: null,
+      origin: { itemId: 'week-1', date: TODAY, userId: null, userName: null, reasonCode: 'SHOP_CLOSED', remark: null, carryCount: 1, moves: [] } };
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue([{ ...plans[0]!, items: [dayItem, next] }]);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-follow-up')).toBeTruthy();
+    expect(screen.getByText(/^Carried forward to /)).toBeTruthy();
+  });
+  it('issue detail routed to me says "To you" and who raised it, never my own name', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'iss-1' });
+    jest.spyOn(actions, 'issueDetail').mockResolvedValue(issueDetail({ owner: { id: ME, name: 'Rahul Patil' }, raisedBy: { id: 'u-9', name: 'Amit' } }));
+    render(<IssueScreen />);
+    const line = await screen.findByTestId('issue-direction');
+    expect(String(line.props.children)).toMatch(/^From Amit · To you · /);
+    expect(String(line.props.children)).not.toMatch(/To Rahul/);
   });
 });
