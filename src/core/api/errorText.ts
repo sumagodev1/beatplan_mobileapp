@@ -37,6 +37,19 @@ export function describeError(e: unknown): ErrorText {
   // PHASE8 §11.1 / §11.5: planning refusals are CONFLICT / FORBIDDEN + details.reason, or VALIDATION_FAILED issue codes.
   const planning = planningErrorKey(e);
   if (planning) return planning;
+  // PHASE9 §11.1–§11.4: field-work refusals carry details.reason (any code: BLOCKED_BY_POLICY results, 403, 409).
+  const field = detailString(e, 'reason');
+  if (field && (FIELD_REASONS as readonly string[]).includes(field)) {
+    const distanceM = detailNumber(e, 'distanceM');
+    const radiusM = detailNumber(e, 'radiusM');
+    if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
+    if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
+    return { key: `errors.field.${field}` };
+  }
+  if (e.code === 'INSUFFICIENT_BALANCE') {
+    const available = detailNumber(e, 'available');
+    if (available !== null) return { key: 'errors.INSUFFICIENT_BALANCE_available', params: { available } };
+  }
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
@@ -55,6 +68,12 @@ export function describeError(e: unknown): ErrorText {
   }
   return { key: `errors.${e.code}` };
 }
+
+/** PHASE9 §11.1–§11.4 details.reason values with their own text (technical codes; texts in en / hi / mr). */
+export const FIELD_REASONS = [
+  'OFFLINE_NOT_ALLOWED', 'MOCK_LOCATION', 'OUTSIDE_GEOFENCE', 'OPEN_DAY_EXISTS', 'LEAVE_STARTED', 'OVERLAPPING_LEAVE', 'CORRECTION_PENDING',
+  'FILE_NOT_OWNED', 'FILE_EXISTS', 'HASH_MISMATCH',
+] as const;
 
 /** Planning reasons the phone can meet (change requests, issues): CONFLICT / FORBIDDEN details.reason. */
 export const PLANNING_REASONS = [

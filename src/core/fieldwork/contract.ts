@@ -20,22 +20,21 @@ const strOrNull = z.string().nullable().catch(null);
 // ---------------------------------------------------------------------------------------------------------------
 
 export const PHASE9_PENDING = {
-  /** Pull datasets the phone knows that docs/openapi.json does not list yet (sync pull `dataset` enum). */
-  datasets: ['tasks', 'expenses', 'leave'] as readonly string[],
-  /** Sync push entities the phone knows that the spec's SyncOperation.entity enum does not list yet. */
-  entities: ['attendance_correction', 'leave_request', 'task', 'expense_claim'] as readonly string[],
+  /** Pull datasets the phone knows that docs/openapi.json does not list yet (sync pull `dataset` enum). Modules 7, 8. */
+  datasets: ['tasks', 'expenses'] as readonly string[],
+  /** Sync push entities the phone knows that the spec's SyncOperation.entity enum does not list yet. Modules 7, 8. */
+  entities: ['task', 'expense_claim'] as readonly string[],
   /** Mobile routes the phone calls that the spec does not have yet. */
-  paths: [
-    '/api/v1/mobile/tracking/config',
-    '/api/v1/mobile/tracking/consent',
-    '/api/v1/me/notifications',
-    '/api/v1/me/notifications/count',
-    '/api/v1/me/notifications/read',
-    '/api/v1/me/push-tokens',
-    '/api/v1/files/presign-upload',
-  ] as readonly string[],
+  paths: [] as readonly string[],
   /** Error codes the phone handles that the spec does not list yet. */
-  errorCodes: ['CONSENT_REQUIRED', 'INSUFFICIENT_BALANCE'] as readonly string[],
+  errorCodes: [] as readonly string[],
+  /** BootstrapResponse fields the phone reads that the spec does not have yet (§10.1 team block, module 10). */
+  bootstrapFields: ['team'] as readonly string[],
+  /**
+   * SyncPushRequest fields the phone sends that docs/openapi.json does not show yet. `deviceTime` IS read by the server
+   * (src/contracts/sync.ts, §11.3) — only the hand-written OpenAPI override (src/openapi/document.ts) lacks it.
+   */
+  pushRequestFields: ['deviceTime'] as readonly string[],
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -43,12 +42,17 @@ export const PHASE9_PENDING = {
 // ---------------------------------------------------------------------------------------------------------------
 
 export const TRACKING_INACTIVE_REASONS = ['NOT_CHECKED_IN', 'OUTSIDE_HOURS', 'NOT_TRACKING_DAY', 'MODE_DISABLED', 'CONSENT_REQUIRED'] as const;
+/** §11.5 technical enums (generated TrackingConfig): what the phone may label; unknown values show their code. */
+export const TRACKING_MODES = ['DISABLED', 'CHECKIN_ONLY', 'PERIODIC', 'LIVE', 'GEOFENCE'] as const;
+export const TRACKING_DAYS = ['WORK_DAYS', 'ALL_DAYS', 'MON_FRI', 'MON_SAT'] as const;
 
+/** §11.5 `TrackingConsentState`. `disclosureVersion` null = any disclosure version is fine (only the policy counts). */
 export const trackingConsentSchema = z.object({
   required: z.boolean(),
-  disclosureVersion: z.string().min(1),
+  disclosureVersion: z.string().min(1).nullable(),
   policyHash: z.string().min(1),
   accepted: z.boolean(),
+  acceptedAt: isoOrNull,
 });
 export type TrackingConsent = z.infer<typeof trackingConsentSchema>;
 
@@ -57,7 +61,8 @@ export const trackingConfigSchema = z.object({
   periodicMinutes: numOrNull,
   liveSeconds: numOrNull,
   accuracyThresholdM: numOrNull,
-  trackingDays: z.array(z.union([z.number(), z.string()])).catch([]),
+  /** §11.5: a code (WORK_DAYS | ALL_DAYS | MON_FRI | MON_SAT; WORK_DAYS = the employee's calendar). */
+  trackingDays: strOrNull,
   trackingStart: strOrNull,
   trackingEnd: strOrNull,
   workWindowOnly: z.boolean().catch(true),
@@ -117,7 +122,8 @@ export function parseUnreadCount(raw: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
 }
 
-export type PushProvider = 'FCM' | 'APNS' | 'EXPO' | 'MOCK';
+export const PUSH_PROVIDERS = ['FCM', 'APNS', 'EXPO', 'MOCK'] as const;
+export type PushProvider = (typeof PUSH_PROVIDERS)[number];
 export type PushTokenRequest = { provider: PushProvider; token: string };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -153,7 +159,8 @@ export const FILE_PURPOSES = [
 ] as const;
 export type FilePurpose = (typeof FILE_PURPOSES)[number];
 /** Server file statuses (technical enum, §1). */
-export type ServerFileStatus = 'PENDING_UPLOAD' | 'READY' | 'QUARANTINED' | 'REJECTED' | 'MISSING' | 'DELETED';
+export const SERVER_FILE_STATUSES = ['PENDING_UPLOAD', 'READY', 'QUARANTINED', 'REJECTED', 'MISSING', 'DELETED'] as const;
+export type ServerFileStatus = (typeof SERVER_FILE_STATUSES)[number];
 
 export type FilePresignUploadRequest = {
   fileId?: string; purpose: FilePurpose; mime: string; sizeBytes: number; sha256: string; fileName?: string;

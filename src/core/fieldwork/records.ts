@@ -14,13 +14,17 @@ import { PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../sync/types';
 
 type R = Record<string, unknown>;
 
+/** Local group of attendance corrections (not a pull dataset). */
+export const LOCAL_CORRECTIONS = 'corrections';
+
 /** Push entity → the pull dataset that brings it back (records of one dataset are reset together). */
-export const FIELD_ENTITY_DATASET: Record<string, PullDataset> = {
+export const FIELD_ENTITY_DATASET: Record<string, string> = {
   task: 'tasks',
   expense_claim: 'expenses',
   leave_request: 'leave',
-  leave_balance: 'leave',
-  attendance_correction: 'leave',
+  // §11.4 (changed): the `leave` dataset carries leave requests only; corrections come from
+  // `GET /mobile/attendance/corrections` and push results — kept under a local group a dataset reset never clears.
+  attendance_correction: LOCAL_CORRECTIONS,
 };
 
 export function isFieldDataset(ds: string): ds is (typeof PHASE9_PULL_DATASETS)[number] {

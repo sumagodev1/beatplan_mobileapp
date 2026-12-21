@@ -1392,7 +1392,7 @@ export const actions = {
   async acceptTrackingConsent(): Promise<'ACCEPTED' | 'QUEUED' | 'STALE' | 'NONE'> {
     const config = get().trackingConfig;
     if (!config) return 'NONE';
-    const body = consentBody(config);
+    const body = consentBody(config, disclosureTextVersion(get().bootstrap));
     const idempotencyKey = uuid();
     if (get().online) {
       try {

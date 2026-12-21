@@ -7,6 +7,7 @@
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
 import type {
+  BeatplanApi,
   Bootstrap,
   Branding,
   DataScope,
@@ -34,7 +35,8 @@ import { masterRecord } from '../core/db/repositories';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
 import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
 import {
-  CAPABILITIES, CAPABILITY_GATE, FIELD_CHANGE_POLICY, ISSUE_PERMISSIONS, MOBILE_ACCESS_PERMISSION, PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS,
+  CAPABILITIES, CAPABILITY_GATE, FIELD_CHANGE_POLICY, ISSUE_PERMISSIONS, MOBILE_ACCESS_PERMISSION, PHASE9_GATE_DEFAULTS, PHASE9_PULL_GATE, PHASE9_PUSH_GATE,
+  PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS,
   SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS, TARGET_VIEW_PERMISSIONS,
 } from '../core/authz';
 import { MAX_TABS } from '../ui/navItems';
@@ -47,7 +49,14 @@ import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/custom
 import type { BeatRecordWire } from '../core/beats';
 import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
-import { PHASE9_PENDING } from '../core/fieldwork/contract';
+import {
+  attendanceCorrectionSchema, leaveRequestSchema, PHASE9_PENDING, PUSH_PROVIDERS, SERVER_FILE_STATUSES, TRACKING_INACTIVE_REASONS, TRACKING_MODES,
+  type FileMetaLite, type FilePresignUploadRequest, type FileUploadTicket, type NotificationItem, type NotificationStatusFilter, type PushTokenRequest,
+  type TrackingConfig, type TrackingConsentRequest,
+} from '../core/fieldwork/contract';
+import { correctionOp, CORRECTION_KINDS, leaveRequestOp, type CorrectionInput, type LeaveInput } from '../core/fieldwork/ops';
+import { mockPushToken } from '../core/fieldwork/notifications';
+import { PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../core/sync/types';
 import {
   CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
   type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
@@ -108,6 +117,7 @@ const bootstrap: Required<Bootstrap> = {
   hierarchyFetchedAt: 0,
   orgSettings: null,
   calendar: null,
+  tracking: null,
 };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
@@ -175,7 +185,9 @@ const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion:
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
-const pushErrorDetails: Required<PushErrorDetails> = { permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0 };
+const pushErrorDetails: Required<PushErrorDetails> = {
+  permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', distanceM: 0, radiusM: 0,
+};
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
 const pullResponse: Required<PullResponse> = { changes: [], nextCursor: '', hasMore: false, resetRequired: false };
@@ -912,5 +924,122 @@ d('PHASE9 pending names ↔ docs/openapi.json (ratchet)', () => {
     const server = schemas().ErrorBody!.properties!.code!.enum ?? [];
     expect(PHASE9_PENDING.errorCodes.filter((c) => server.includes(c))).toEqual([]);
     expect(PHASE9_PENDING.errorCodes.filter((c) => !(ERROR_CODES as readonly string[]).includes(c))).toEqual([]);
+  });
+});
+
+/**
+ * PHASE9 §11.1–§11.5 (backend modules 1–5: files, notifications, attendance + corrections, leave, tracking): the shapes
+ * the phone sends and reads are exactly the server's (field names, required sets, technical enums, gates).
+ */
+d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
+  const spec = () => JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as {
+    paths: Record<string, Record<string, { parameters?: { name: string; schema?: { enum?: string[] } }[]; responses?: Record<string, { content?: Record<string, { schema?: Schema }> }> }>>;
+  };
+  const enumOf = (name: string, path: string) => [...(propsOf(name, path)?.enum ?? [])].sort();
+
+  it('§11.5 TrackingConfig / TrackingConsentState / TrackingConsentRequest: same fields, all required, same enums', () => {
+    const cfg: Required<TrackingConfig> = {
+      mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
+      workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null,
+      consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null },
+    };
+    expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
+    expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
+    expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
+    expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
+    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '' };
+    expect(sorted(req)).toEqual(keysOf('TrackingConsentRequest'));
+    expect(requiredOf('TrackingConsentRequest')).toEqual(sorted(req));
+    expect(enumOf('TrackingConfig', 'mode')).toEqual([...TRACKING_MODES].sort());
+    expect(enumOf('TrackingConfig', 'inactiveReason')).toEqual([...TRACKING_INACTIVE_REASONS].sort());
+    // Bootstrap `tracking` is the same object (nullable).
+    expect(JSON.stringify(propsOf('BootstrapResponse', 'tracking'))).toContain('#/components/schemas/TrackingConfig');
+  });
+
+  it('§11.2 notifications: item fields, read body, count, keyset envelope; push token body + providers', () => {
+    const item: Required<NotificationItem> = {
+      id: '', eventCode: '', eventLabels: null, templateKey: '', title: '', body: '', link: null, urgent: false, mandatory: false, readAt: null, createdAt: '',
+    };
+    expect(sorted(item)).toEqual(keysOf('NotificationItem'));
+    expect(requiredOf('NotificationItem')).toEqual(sorted(item));
+    expect(keysOf('NotificationLink')).toEqual(['params', 'route']);
+    const read: Required<Parameters<BeatplanApi['markNotificationsRead']>[0]> = { ids: [], all: true };
+    expect(sorted(read)).toEqual(keysOf('NotificationReadRequest'));
+    expect(keysOf('NotificationCount')).toEqual(['unread']);
+    const list = spec().paths['/api/v1/me/notifications']!.get!;
+    expect(list.parameters!.map((p) => p.name).sort()).toEqual(['cursor', 'limit', 'status']);
+    expect(list.parameters!.find((p) => p.name === 'status')!.schema!.enum!.sort()).toEqual(['all', 'unread'] satisfies NotificationStatusFilter[]);
+    expect(Object.keys(list.responses!['200']!.content!['application/json']!.schema!.properties!)).toContain('pagination');
+    const token: Required<PushTokenRequest> = { provider: 'MOCK', token: '' };
+    expect(sorted(token)).toEqual(keysOf('PushTokenRequest'));
+    expect(enumOf('PushTokenRequest', 'provider')).toEqual([...PUSH_PROVIDERS].sort());
+    expect(keysOf('PushTokenResult')).toEqual(['id']);
+    expect(spec().paths['/api/v1/me/push-tokens/{id}']?.delete).toBeDefined();
+    // The mock token fits the server's length rule.
+    expect(mockPushToken('00000000-0000-4000-8000-000000000000').token.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('§11.1 files: presign body, ticket, complete body; statuses; FileMeta has what the phone reads', () => {
+    const presign: Required<FilePresignUploadRequest> = {
+      fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0,
+    };
+    expect(sorted(presign)).toEqual(keysOf('FilePresignUploadRequest'));
+    expect(requiredOf('FilePresignUploadRequest')).toEqual(['mime', 'purpose', 'sha256', 'sizeBytes']);
+    expect(keysOf('FileParentRef')).toEqual(['id', 'type']);
+    const ticket: Required<FileUploadTicket> = { fileId: '', method: 'PUT', url: '', headers: {}, expiresAt: '', maxBytes: 0, status: '' };
+    expect(sorted(ticket)).toEqual(keysOf('FileUploadTicket'));
+    expect(requiredOf('FileUploadTicket')).toEqual(sorted(ticket));
+    expect(enumOf('FileUploadTicket', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
+    expect(enumOf('FileMeta', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
+    const meta: Required<FileMetaLite> = { id: '', purpose: '', status: '', flags: [] };
+    expect(sorted(meta).filter((k) => !keysOf('FileMeta').includes(k))).toEqual([]);
+    expect(keysOf('FileCompleteRequest')).toEqual(['sha256']);
+    expect(spec().paths['/api/v1/files/{id}/complete']?.post).toBeDefined();
+  });
+
+  it('§11.3 / §11.4 offline payloads: correction + leave CREATE bodies are the server create bodies', () => {
+    const correction: Required<CorrectionInput> & { id: string } = {
+      id: '', date: '', kind: 'MISSED_CHECK_IN', requestedCheckInAt: null, requestedCheckOutAt: null, workTypeCode: null, reasonCode: '', remark: null, evidenceFileIds: [],
+    };
+    expect(sorted(correction)).toEqual(keysOf('AttendanceCorrectionCreate'));
+    expect(requiredOf('AttendanceCorrectionCreate')).toEqual(['date', 'kind', 'reasonCode']);
+    expect(enumOf('AttendanceCorrectionCreate', 'kind')).toEqual([...CORRECTION_KINDS].sort());
+    const leave: Required<LeaveInput> & { id: string } = { id: '', typeCode: '', fromDate: '', toDate: '', fromHalf: null, toHalf: null, reason: '', documentFileId: null };
+    expect(sorted(leave)).toEqual(keysOf('LeaveRequestCreate'));
+    expect(requiredOf('LeaveRequestCreate')).toEqual(['fromDate', 'reason', 'toDate', 'typeCode']);
+    expect(enumOf('LeaveRequestCreate', 'fromHalf')).toEqual(['FIRST', 'SECOND']);
+    // Built ops send only server fields.
+    const lop = leaveRequestOp('l', { typeCode: 'CL', fromDate: '2026-12-22', toDate: '2026-12-22', reason: 'x', fromHalf: 'FIRST', documentFileId: 'f' }).op.payload as object;
+    expect(sorted(lop).filter((k) => !keysOf('LeaveRequestCreate').includes(k))).toEqual([]);
+    const cop = correctionOp('c', { date: '2026-12-20', kind: 'WRONG_TIME', requestedCheckInAt: '2026-12-20T09:00:00Z', reasonCode: 'R', remark: 'r', evidenceFileIds: ['f'] }, '2026-12-21').op.payload as object;
+    expect(sorted(cop).filter((k) => !keysOf('AttendanceCorrectionCreate').includes(k))).toEqual([]);
+    // The rows stored from pulls / push results carry every field the phone reads.
+    expect(sorted(leaveRequestSchema.shape).filter((k) => !keysOf('LeaveRequestRow').includes(k))).toEqual([]);
+    expect(sorted(attendanceCorrectionSchema.shape).filter((k) => !keysOf('AttendanceCorrectionRow').includes(k))).toEqual([]);
+  });
+
+  it('§11.3 / §11.4 sync: entities + dataset shipped, deviceTime still missing from the OpenAPI override (ratchet)', () => {
+    const entities = schemas().SyncOperation?.properties?.entity?.enum ?? [];
+    expect(PHASE9_SYNC_ENTITIES.filter((e) => !PHASE9_PENDING.entities.includes(e) && !entities.includes(e))).toEqual([]);
+    const datasets = spec().paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
+    expect(PHASE9_PULL_DATASETS.filter((ds) => !PHASE9_PENDING.datasets.includes(ds) && !datasets.includes(ds))).toEqual([]);
+    expect(PHASE9_PENDING.pushRequestFields.filter((k) => keysOf('SyncPushRequest').includes(k))).toEqual([]);
+    expect(PHASE9_PENDING.bootstrapFields.filter((k) => keysOf('BootstrapResponse').includes(k))).toEqual([]);
+  });
+
+  it('§11.3–§11.5 gates: the seeded Phase 9 gates equal the phone defaults; push / pull gates map the same way', () => {
+    const gates = AUTHZ_SEED.gates as Readonly<Record<string, readonly string[]>>;
+    for (const g of Object.keys(PHASE9_GATE_DEFAULTS) as (keyof typeof PHASE9_GATE_DEFAULTS)[]) {
+      if (gates[g]) expect([g, [...gates[g]!].sort()]).toEqual([g, [...PHASE9_GATE_DEFAULTS[g]].sort()]);
+    }
+    expect(['mobile.leave', 'mobile.attendance.correction', 'mobile.tracking'].filter((g) => !gates[g])).toEqual([]);
+    const push = AUTHZ_SEED.syncPushGates as Readonly<Record<string, string>>;
+    for (const [key, gate] of Object.entries(push)) {
+      const entity = key.split('/')[0]!;
+      if (PHASE9_PUSH_GATE[entity]) expect([key, gate]).toEqual([key, PHASE9_PUSH_GATE[entity]]);
+    }
+    const pull = AUTHZ_SEED.syncPullGates as Readonly<Record<string, string>>;
+    for (const [ds, gate] of Object.entries(pull)) if (PHASE9_PULL_GATE[ds]) expect([ds, gate]).toEqual([ds, PHASE9_PULL_GATE[ds]]);
+    expect(pull.leave).toBe('mobile.leave');
   });
 });

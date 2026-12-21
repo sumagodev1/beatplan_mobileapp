@@ -17,9 +17,12 @@ export function needsTrackingConsent(config: TrackingConfig | null | undefined):
   return !!config && config.consent.required && !config.consent.accepted;
 }
 
-/** The pair to send when the user agrees to what the screen shows. */
-export function consentBody(config: TrackingConfig): TrackingConsentRequest {
-  return { disclosureVersion: config.consent.disclosureVersion, policyHash: config.consent.policyHash };
+/**
+ * The pair to send when the user agrees to what the screen shows. §11.5: `disclosureVersion` null = any version is
+ * fine — the request still needs one, so the text version the phone showed is sent (`shownVersion`).
+ */
+export function consentBody(config: TrackingConfig, shownVersion: string): TrackingConsentRequest {
+  return { disclosureVersion: config.consent.disclosureVersion ?? shownVersion, policyHash: config.consent.policyHash };
 }
 
 /**
@@ -29,7 +32,7 @@ export function consentBody(config: TrackingConfig): TrackingConsentRequest {
 export type ConsentReason = 'FIRST' | 'TEXT_CHANGED' | 'POLICY_CHANGED';
 export function consentReason(config: TrackingConfig, last: AcceptedConsent | null | undefined): ConsentReason {
   if (!last) return 'FIRST';
-  if (last.disclosureVersion !== config.consent.disclosureVersion) return 'TEXT_CHANGED';
+  if (config.consent.disclosureVersion !== null && last.disclosureVersion !== config.consent.disclosureVersion) return 'TEXT_CHANGED';
   if (last.policyHash !== config.consent.policyHash) return 'POLICY_CHANGED';
   return 'FIRST';
 }
@@ -37,7 +40,8 @@ export function consentReason(config: TrackingConfig, last: AcceptedConsent | nu
 /** A consent accepted offline: kept until sent; dropped when the server's pair moved on (it must be shown again). */
 export function queuedConsentStillCurrent(queued: TrackingConsentRequest | null | undefined, config: TrackingConfig | null | undefined): boolean {
   if (!queued || !config) return false;
-  return queued.disclosureVersion === config.consent.disclosureVersion && queued.policyHash === config.consent.policyHash;
+  const versionOk = config.consent.disclosureVersion === null || queued.disclosureVersion === config.consent.disclosureVersion;
+  return versionOk && queued.policyHash === config.consent.policyHash;
 }
 
 /** Config with the consent marked accepted locally (offline acceptance waiting to be sent). */
@@ -60,7 +64,7 @@ export function trackingSummary(c: TrackingConfig): TrackingSummaryLine[] {
   const out: TrackingSummaryLine[] = [{ key: 'mode', params: { mode: c.mode } }];
   if (typeof c.periodicMinutes === 'number' && c.periodicMinutes > 0) out.push({ key: 'interval', params: { minutes: c.periodicMinutes } });
   if (c.trackingStart && c.trackingEnd) out.push({ key: 'hours', params: { start: c.trackingStart, end: c.trackingEnd } });
-  if (c.trackingDays.length) out.push({ key: 'days', params: { count: c.trackingDays.length } });
+  if (c.trackingDays) out.push({ key: 'days', params: { days: c.trackingDays } });
   if (c.workWindowOnly) out.push({ key: 'window', params: {} });
   return out;
 }

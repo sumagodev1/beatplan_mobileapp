@@ -7,6 +7,7 @@
  * evidence per category, caps — are tenant data the server applies (REJECTED / EVIDENCE_REQUIRED come back visible).
  */
 import type { NewOperation } from '../sync/types';
+import { LOCAL_CORRECTIONS } from './records';
 
 type R = Record<string, unknown>;
 export type FieldOp = { op: NewOperation; local: { entity: string; id: string; dataset: string; record: R } | null };
@@ -67,7 +68,7 @@ export function correctionOp(id: string, input: CorrectionInput, today: string):
   for (const k of ['requestedCheckInAt', 'requestedCheckOutAt', 'workTypeCode'] as const) if (input[k]) payload[k] = input[k];
   if (text(input.remark)) payload.remark = text(input.remark);
   if (input.evidenceFileIds?.length) payload.evidenceFileIds = [...input.evidenceFileIds];
-  return { op: { entity: 'attendance_correction', entityId: id, op: 'CREATE', payload, baseVersion: null }, local: { entity: 'attendance_correction', id, dataset: 'leave', record: { id, ...payload } } };
+  return { op: { entity: 'attendance_correction', entityId: id, op: 'CREATE', payload, baseVersion: null }, local: { entity: 'attendance_correction', id, dataset: LOCAL_CORRECTIONS, record: { id, ...payload } } };
 }
 
 // §7 Task (ACTION accept / start / submit; UPDATE progressNote) ---------------------------------------------------

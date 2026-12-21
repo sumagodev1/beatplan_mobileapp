@@ -566,7 +566,22 @@
       "APPROVAL_PENDING": "This is already waiting for approval."
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
-    "INSUFFICIENT_BALANCE": "Not enough leave balance for these days."
+    "INSUFFICIENT_BALANCE": "Not enough leave balance for these days.",
+    "field": {
+      "OFFLINE_NOT_ALLOWED": "Your organization does not allow attendance to be marked offline. Try again when you are online.",
+      "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
+      "OUTSIDE_GEOFENCE": "You are outside the allowed area for attendance.",
+      "OUTSIDE_GEOFENCE_m": "You are {{distance}} m away; attendance is allowed within {{radius}} m.",
+      "OPEN_DAY_EXISTS": "An earlier attendance day is still open. Check out of it or request a correction first.",
+      "OPEN_DAY_EXISTS_date": "Your attendance of {{date}} is still open. Check out of it or request a correction first.",
+      "LEAVE_STARTED": "This leave has already started and can no longer be cancelled here. Ask your manager.",
+      "OVERLAPPING_LEAVE": "You already have leave on some of these days.",
+      "CORRECTION_PENDING": "A correction for this day is already waiting for a decision.",
+      "FILE_NOT_OWNED": "This file belongs to someone else and cannot be used.",
+      "FILE_EXISTS": "A different file with this id is already stored.",
+      "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again."
+    },
+    "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available."
   },
   "validation": {
     "required": "This field is required.",
@@ -1238,7 +1253,7 @@
       "mode": "Tracking: {{mode}}",
       "interval": "Your location is recorded about every {{minutes}} minutes.",
       "hours": "Only between {{start}} and {{end}}.",
-      "days": "On {{count}} days of the week.",
+      "days": "Days: {{days}}.",
       "window": "Only while you are checked in for work."
     },
     "mode": {
@@ -1247,6 +1262,12 @@
       "PERIODIC": "At regular intervals",
       "LIVE": "Live",
       "GEOFENCE": "When you reach or leave a place"
+    },
+    "days": {
+      "WORK_DAYS": "your working days",
+      "ALL_DAYS": "every day",
+      "MON_FRI": "Monday to Friday",
+      "MON_SAT": "Monday to Saturday"
     }
   },
   "team": {

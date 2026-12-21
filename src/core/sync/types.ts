@@ -225,6 +225,12 @@ export type PushErrorDetails = {
   anyOf?: string[];
   /** PHASE7 review H1 / UI review M15: DUPLICATE_SUSPECTED — how many matches are outside the caller's scope (redacted). */
   hiddenMatches?: number;
+  /** PHASE9 §11.3: CONFLICT OPEN_DAY_EXISTS — the attendance day still open. */
+  dayId?: string;
+  date?: string;
+  /** PHASE9 §11.3: BLOCKED_BY_POLICY OUTSIDE_GEOFENCE — how far from the anchor, and its radius (metres). */
+  distanceM?: number;
+  radiusM?: number;
 };
 
 /**

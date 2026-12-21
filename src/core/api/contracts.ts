@@ -145,6 +145,11 @@ export type Bootstrap = {
   orgSettings?: BootstrapOrgSettings | null;
   /** PHASE7 §11.1 (BootstrapCalendar, null = no calendar): shifts, weekly offs, holidays ±1 year. Read via `parseCalendar`. */
   calendar?: BootstrapCalendar | null;
+  /**
+   * PHASE9 §11.5: the tracking config (same object as `GET /mobile/tracking/config`); null when module `gps_tracking`
+   * is off or the user lacks gate `mobile.tracking`. Read through `trackingOf` (runtime-validated).
+   */
+  tracking?: TrackingConfig | null;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };

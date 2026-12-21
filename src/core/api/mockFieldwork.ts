@@ -34,7 +34,8 @@ const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
 const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
   tasks: ['task'],
   expenses: ['expense_claim'],
-  leave: ['leave_request', 'leave_balance', 'attendance_correction'],
+  // §11.4: leave requests only (balances: GET /mobile/leave; corrections: GET /mobile/attendance/corrections).
+  leave: ['leave_request'],
 };
 /** Demo status labels (tenant workflow data in the real server). */
 const STATUS: Record<string, { labels: Record<string, string>; category: string }> = {
@@ -165,7 +166,8 @@ export function createMockFieldwork(deps: {
     const disclosureVersion = (await deps.disclosureVersion()) ?? 'default';
     const policyHash = await currentPolicyHash();
     const c = s.consents[userId];
-    return { required: true, disclosureVersion, policyHash, accepted: !!c && c.disclosureVersion === disclosureVersion && c.policyHash === policyHash };
+    const accepted = !!c && c.disclosureVersion === disclosureVersion && c.policyHash === policyHash;
+    return { required: true, disclosureVersion, policyHash, accepted, acceptedAt: accepted ? c.acceptedAt : null };
   }
 
   async function trackingConfig(): Promise<TrackingConfig> {
@@ -176,7 +178,7 @@ export function createMockFieldwork(deps: {
     const p = deps.gpsPolicy();
     const mode = typeof p.mode === 'string' ? p.mode : 'CHECKIN_ONLY';
     return {
-      mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: [1, 2, 3, 4, 5, 6], trackingStart: '09:00', trackingEnd: '19:00',
+      mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
       workWindowOnly: p.workWindowOnly !== false, mockLocationAction: 'FLAG', active: false,
       inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: iso(),
     };
@@ -196,13 +198,16 @@ export function createMockFieldwork(deps: {
       const u = await deps.user();
       const cur = await consentState(s, u.id);
       if (body.disclosureVersion !== cur.disclosureVersion || body.policyHash !== cur.policyHash) {
-        throw new ApiError('VALIDATION_FAILED', 'Consent is for an older disclosure or policy', false, [{ path: body.policyHash !== cur.policyHash ? 'policyHash' : 'disclosureVersion', code: 'STALE_VERSION' }], 400);
+        throw new ApiError('VALIDATION_FAILED', 'Consent is for an older disclosure or policy', false, [{
+          path: body.policyHash !== cur.policyHash ? 'policyHash' : 'disclosureVersion', code: 'STALE_VERSION',
+          params: { current: body.policyHash !== cur.policyHash ? cur.policyHash : cur.disclosureVersion },
+        }], 400);
       }
       if (!cur.accepted) s.consents[u.id] = { disclosureVersion: body.disclosureVersion, policyHash: body.policyHash, acceptedAt: iso() };
       await save();
       const phase4 = await deps.disclosureVersion();
       if (phase4) await deps.acceptPhase4Disclosure(phase4);
-      return { ...cur, accepted: true };
+      return { ...cur, accepted: true, acceptedAt: s.consents[u.id]?.acceptedAt ?? iso() };
     },
     async notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage> {
       await requireModule('notifications');

@@ -43,6 +43,8 @@ const ROUTES: Record<string, { list: string; detail?: string }> = {
   customer: { list: '/(app)/(tabs)/customers', detail: '/(app)/customer/[id]' },
   customers: { list: '/(app)/(tabs)/customers', detail: '/(app)/customer/[id]' },
   sync: { list: '/(app)/(tabs)/sync' },
+  notifications: { list: '/(app)/notifications' },
+  // §11.2 also names exceptions, tasks, expenses, leave and tracking.alerts: no phone screen yet (Phase 10) → nothing opens.
 };
 
 export type AppLink = { pathname: string; params?: Record<string, string> };

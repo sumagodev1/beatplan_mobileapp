@@ -6,6 +6,7 @@ import { SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { LocalApplier, PullResponse, PushMeta, PushRequestItem, SyncTransport } from '../core/sync/types';
 import { ApiError } from '../core/api/types';
+import { describeError } from '../core/api/errorText';
 import { createMockFieldwork, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { clockOffsetMs, clockSkewMinutes, clockToleranceMin, DEFAULT_CLOCK_SKEW_TOLERANCE_MIN } from '../core/fieldwork/clock';
 import { evidenceFlagOf, parseNotificationItems, parseTrackingConfig, teamOf, trackingOf, type NotificationItem, type TrackingConfig } from '../core/fieldwork/contract';
@@ -20,22 +21,27 @@ import { resolveNavigation } from '../ui/navItems';
 
 const config = (over: Partial<TrackingConfig> = {}): TrackingConfig =>
   parseTrackingConfig({
-    mode: 'PERIODIC', periodicMinutes: 15, liveSeconds: null, accuracyThresholdM: 100, trackingDays: [1, 2, 3, 4, 5, 6],
+    mode: 'PERIODIC', periodicMinutes: 15, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS',
     trackingStart: '09:00', trackingEnd: '19:00', workWindowOnly: true, mockLocationAction: 'FLAG', active: false, inactiveReason: 'NOT_CHECKED_IN',
-    consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false }, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: null,
+    consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false, acceptedAt: null }, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: null,
     ...over,
   })!;
 
 describe('§5.1 tracking consent helpers', () => {
   it('asks when required and not accepted; never without a config (older server)', () => {
     expect(needsTrackingConsent(config())).toBe(true);
-    expect(needsTrackingConsent(config({ consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: true } }))).toBe(false);
-    expect(needsTrackingConsent(config({ consent: { required: false, disclosureVersion: 'v1', policyHash: 'h1', accepted: false } }))).toBe(false);
+    expect(needsTrackingConsent(config({ consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: true, acceptedAt: null } }))).toBe(false);
+    expect(needsTrackingConsent(config({ consent: { required: false, disclosureVersion: 'v1', policyHash: 'h1', accepted: false, acceptedAt: null } }))).toBe(false);
     expect(needsTrackingConsent(null)).toBe(false);
   });
   it('sends exactly the pair the server showed; the notice says which half changed', () => {
     const c = config();
-    expect(consentBody(c)).toEqual({ disclosureVersion: 'v1', policyHash: 'h1' });
+    expect(consentBody(c, 'shown')).toEqual({ disclosureVersion: 'v1', policyHash: 'h1' });
+    // §11.5: null = any version → the version the phone showed is sent; only the policy hash decides.
+    const anyVersion = config({ consent: { required: true, disclosureVersion: null, policyHash: 'h1', accepted: false, acceptedAt: null } });
+    expect(consentBody(anyVersion, 'shown')).toEqual({ disclosureVersion: 'shown', policyHash: 'h1' });
+    expect(queuedConsentStillCurrent({ disclosureVersion: 'old', policyHash: 'h1' }, anyVersion)).toBe(true);
+    expect(consentReason(anyVersion, { disclosureVersion: 'old', policyHash: 'h1', acceptedAt: 1 })).toBe('FIRST');
     expect(consentReason(c, null)).toBe('FIRST');
     expect(consentReason(c, { disclosureVersion: 'v0', policyHash: 'h1', acceptedAt: 1 })).toBe('TEXT_CHANGED');
     expect(consentReason(c, { disclosureVersion: 'v1', policyHash: 'h0', acceptedAt: 1 })).toBe('POLICY_CHANGED');
@@ -54,7 +60,7 @@ describe('§5.1 tracking consent helpers', () => {
   });
   it('summary lines show only what the policy sets', () => {
     expect(trackingSummary(config()).map((l) => l.key)).toEqual(['mode', 'interval', 'hours', 'days', 'window']);
-    expect(trackingSummary(config({ periodicMinutes: null, trackingStart: null, trackingDays: [], workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
+    expect(trackingSummary(config({ periodicMinutes: null, trackingStart: null, trackingDays: null, workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
   });
   it('malformed config / bootstrap blocks → null (the Phase 4 flow applies)', () => {
     expect(parseTrackingConfig({ mode: 1 })).toBeNull();
@@ -278,14 +284,14 @@ describe('mock server (Phase 9 shapes)', () => {
     const { m, kv, accepted } = mock();
     const c1 = await m.trackingConfig();
     expect(c1.consent.accepted).toBe(false);
-    await m.trackingConsent(consentBody(c1));
+    await m.trackingConsent(consentBody(c1, 'v1'));
     expect(accepted).toEqual(['v1']);
     expect((await m.trackingConfig()).consent.accepted).toBe(true);
     await kv.setItem(MOCK_TRACKING_REVISION_KEY, '1');
     const c2 = await m.trackingConfig();
     expect(c2.consent.accepted).toBe(false);
     expect(c2.consent.policyHash).not.toBe(c1.consent.policyHash);
-    await expect(m.trackingConsent(consentBody(c1))).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(m.trackingConsent(consentBody(c1, 'v1'))).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
   it('tracking module off → MODULE_NOT_ENABLED', async () => {
     await expect(mock(['notifications']).m.trackingConfig()).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
@@ -328,5 +334,15 @@ describe('mock server (Phase 9 shapes)', () => {
     expect((await m.presignUpload(body)).fileId).toBe('f1');
     await expect(m.completeFile('f1', 'b'.repeat(64))).rejects.toMatchObject({ code: 'CONFLICT' });
     expect((await m.completeFile('f1', 'a'.repeat(64))).status).toBe('READY');
+  });
+});
+
+describe('§11.1–§11.4 refusal texts', () => {
+  it('details.reason picks its own text (with the numbers the server sent)', () => {
+    expect(describeError(new ApiError('BLOCKED_BY_POLICY' as never, 'x', false, { reason: 'OUTSIDE_GEOFENCE', distanceM: 412.4, radiusM: 200 }))).toEqual({ key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: 412, radius: 200 } });
+    expect(describeError(new ApiError('CONFLICT', 'x', false, { reason: 'OPEN_DAY_EXISTS', dayId: 'd', date: '2026-12-20' }))).toEqual({ key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: '2026-12-20' } });
+    expect(describeError(new ApiError('FORBIDDEN', 'x', false, { reason: 'MOCK_LOCATION' })).key).toBe('errors.field.MOCK_LOCATION');
+    expect(describeError(new ApiError('INSUFFICIENT_BALANCE', 'x', false, { available: 1.5, requested: 3 }))).toEqual({ key: 'errors.INSUFFICIENT_BALANCE_available', params: { available: 1.5 } });
+    expect(describeError(new ApiError('CONSENT_REQUIRED', 'x', false)).key).toBe('errors.CONSENT_REQUIRED');
   });
 });
