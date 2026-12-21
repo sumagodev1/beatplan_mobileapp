@@ -4,7 +4,8 @@ import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
 import { parseMyTargets } from '../targets';
-import { issueCreateBody, parseIssueDetail, parseIssueList } from '../issues';
+import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
+import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow } from '../plans';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
@@ -68,7 +69,11 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     async planChangeRequest(planId, body, operationId) {
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
     },
-    myIssues: async () => parseIssueList(await http.request<unknown>('/mobile/issues', { query: { mine: 'raised' } })),
+    myIssues: async (box, page) => {
+      const res = await http.request<{ data: unknown; pagination: unknown }>('/mobile/issues', { query: { box, page, pageSize: ISSUE_PAGE_SIZE }, envelope: true });
+      return parseIssuePage(res.data, res.pagination, page);
+    },
+    myWeekSummary: async (date) => parseWeekSummary(await http.request<unknown>('/mobile/plans/week-summary', { query: { date } })),
     issue: async (id) => parseIssueDetail(await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}`)),
     createIssue: async (input) =>
       parseIssueDetail(await http.request<unknown>('/mobile/issues', { method: 'POST', body: issueCreateBody(input), idempotencyKey: input.operationId })),

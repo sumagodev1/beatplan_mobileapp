@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday, uuid } from '../../core/app';
 import { canRequestPlanChange } from '../../core/authz';
 import { parseOrgSettings, weekOf } from '../../core/calendar';
-import { changeable, changeRequestErrors, CHANGE_REASON_MAX, covers, MOVED_AWAY_STATES, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
+import { changeable, changeRequestErrors, CHANGE_REASON_MAX, covers, isLiveItem, MOVED_AWAY_STATES, type Plan, type PlanChange, type PlanItem } from '../../core/plans';
 import { formatDay } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SectionTitle, TextField } from '../../ui/components';
 import { InlineError } from '../../ui/authComponents';
@@ -35,6 +35,8 @@ export default function PlanChangeRoute() {
 }
 
 type ItemChoice = 'KEEP' | 'REMOVE' | 'MOVE';
+/** Customers offered per search. */
+const CUSTOMER_SEARCH_LIMIT = 5;
 
 function PlanChangeForm() {
   const { t, i18n } = useTranslation();
@@ -45,10 +47,12 @@ function PlanChangeForm() {
   const today = useOrgToday();
   const week = useMemo(() => weekOf(today, parseOrgSettings(rawSettings)?.weekStart ?? 'MON'), [today, rawSettings]);
   const { data, loading, error, reload } = useLocalQuery(async () => {
+    const mine = (await repos.plans.overlapping(today, week[6]!)).filter((p) => p.kind === 'WEEK' || (p.kind === 'DAY' && covers(p, today)));
     // Only plans that take a change request: locked (a draft is edited by the manager) and not closed (§11.1).
-    const plans = (await repos.plans.overlapping(today, week[6]!)).filter((p) => (p.kind === 'WEEK' || (p.kind === 'DAY' && covers(p, today))) && changeable(p));
-    const customers = await repos.customers.list('');
-    return { plans, customers };
+    const plans = mine.filter(changeable);
+    // Review L12: why there is nothing to change — the week's plan is still a draft, or it is closed, or there is none.
+    const why: 'draft' | 'closed' | 'none' = mine.some((p) => !p.locked) ? 'draft' : mine.length ? 'closed' : 'none';
+    return { plans, why };
   }, [today, week.join(',')]);
 
   const [planId, setPlanId] = useState<string | null>(null);
@@ -63,17 +67,39 @@ function PlanChangeForm() {
   const [sent, setSent] = useState<{ id: string; status: string } | null>(null);
   // One operationId per draft: a retry after a lost answer is replayed by the server (never two requests).
   const [operationId, setOperationId] = useState(() => uuid());
+  // Review M15 / L11: customers come from a limited repository search (debounced), never the whole table in memory.
+  const [candidates, setCandidates] = useState<{ id: string; name: string }[]>([]);
+  const needle = addSearch.trim();
+  const addedIds = adds.map((a) => a.customerId).join(',');
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      if (!needle) return setCandidates([]);
+      void repos.customers.search(needle, CUSTOMER_SEARCH_LIMIT, addedIds ? addedIds.split(',') : []).then(
+        (rows) => live && setCandidates(rows),
+        () => live && setCandidates([]),
+      );
+    }, needle ? 250 : 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [needle, addedIds]);
 
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const header = <ScreenHeader title={t('plan.change.title')} onBack={goBack} backTestID="plan-change-back" />;
   if (loading) return <Screen testID="plan-change-screen" header={header}><Loading variant="list" /></Screen>;
   if (error) return <Screen testID="plan-change-screen" header={header}><ErrorView message={t('common.loadFailed')} onRetry={reload} /></Screen>;
   const plans = data?.plans ?? [];
-  if (!plans.length) return <Screen testID="plan-change-screen" header={header}><Empty icon="calendar" message={t('plan.emptyWeek')} /></Screen>;
+  if (!plans.length) {
+    const message = data?.why === 'draft' ? t('plan.change.draft') : data?.why === 'closed' ? t('plan.change.closed') : t('plan.emptyWeek');
+    return <Screen testID="plan-change-screen" header={header}><Empty icon="calendar" message={message} /></Screen>;
+  }
 
   const plan: Plan = plans.find((p) => p.id === planId) ?? plans.find((p) => p.kind === 'DAY') ?? plans[0]!;
   // Stops still on their day (work already moved / cancelled is not offered again).
-  const items = plan.items.filter((i) => i.date >= today && i.itemType === 'VISIT' && !MOVED_AWAY_STATES.has(i.state));
+  // Unknown newer states are not offered either (review L7).
+  const items = plan.items.filter((i) => i.date >= today && i.itemType === 'VISIT' && !MOVED_AWAY_STATES.has(i.state) && isLiveItem(i));
   const days = week.filter((d) => d >= today && covers(plan, d));
   const dayOpts = days.map((d) => ({ value: d, label: formatDay(d, i18n.language) }));
   const changes: PlanChange[] = [
@@ -85,8 +111,6 @@ function PlanChangeForm() {
     }),
     ...adds.map((a): PlanChange => ({ action: 'ADD', customerId: a.customerId, date: a.date })),
   ];
-  const needle = addSearch.trim().toLowerCase();
-  const candidates = needle ? (data?.customers ?? []).filter((c) => c.name.toLowerCase().includes(needle) && !adds.some((a) => a.customerId === c.id)).slice(0, 5) : [];
 
   async function submit() {
     const e = changeRequestErrors({ reason, changes }, plan, today);

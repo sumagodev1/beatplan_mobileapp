@@ -25,11 +25,12 @@ import { stateOf } from '../workflow/workflow';
 import type { MobileTargetsWire, MyTargets, TargetAchievementWire, TargetPeriodKind } from '../targets';
 import { parseMyTargets } from '../targets';
 import {
-  issueCreateBody, parseIssueDetail, parseIssueList, type IssueActionWire, type IssueCommentInput, type IssueCommentWire, type IssueCreateRequest, type IssueDetail,
-  type IssueDetailWire, type IssueSummary, type IssueTransitionInput, type NewIssueInput,
+  issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage, type IssueActionWire, type IssueBox, type IssueCommentInput, type IssueCommentWire, type IssueCreateRequest,
+  type IssueDetail, type IssueDetailWire, type IssuePage, type IssueTransitionInput, type NewIssueInput,
 } from '../issues';
-import { parseChangeRequestRow, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type WorkPlanDetailWire } from '../plans';
-import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
+import { parseWeekSummary, type MyWeekSummary } from '../weekSummary';
+import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type WorkPlanDetailWire } from '../plans';
+import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
 import { weekOf } from '../calendar';
 import type { Labels } from './contracts';
 
@@ -264,17 +265,50 @@ export function createMockPlanning(deps: {
       return Object.values((await load()).changeRequests);
     },
 
-    async myIssuesWire(): Promise<IssueDetailWire[]> {
+    /** `box` (backend §11.9): all = raised by me OR owned by me; raised; assigned (owned by me). */
+    async myIssuesWire(box: IssueBox = 'all'): Promise<IssueDetailWire[]> {
       const u = await guard('beat_planning', ISSUE_PERMISSIONS);
       const s = await load();
-      const mine = Object.keys(s.issues).filter((id) => s.issues[id]!.raisedById === u.id);
+      const mine = Object.keys(s.issues).filter((id) => {
+        const i = s.issues[id]!;
+        const raised = i.raisedById === u.id;
+        const owned = i.owner?.id === u.id;
+        return box === 'raised' ? raised : box === 'assigned' ? owned : raised || owned;
+      });
       const out: IssueDetailWire[] = [];
       for (const id of mine) out.push(wire(await issueOf(id, u.id), u.permissions));
       return out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     },
-    async myIssues(): Promise<IssueSummary[]> {
-      // The list sends IssueSummary rows (no actions / comments).
-      return parseIssueList((await this.myIssuesWire()).map(({ actions: _a, comments: _c, ...row }) => (void _a, void _c, row)));
+    /** One page (`pagination` like the server's paged lists). The list sends IssueSummary rows (no actions / comments). */
+    async myIssuesEnvelope(box: IssueBox, page: number, pageSize = ISSUE_PAGE_SIZE): Promise<{ data: unknown[]; pagination: { hasMore: boolean; page: number; pageSize: number; total: number } }> {
+      const all = (await this.myIssuesWire(box)).map(({ actions: _a, comments: _c, ...row }) => (void _a, void _c, row));
+      const from = (Math.max(1, page) - 1) * pageSize;
+      return { data: all.slice(from, from + pageSize), pagination: { hasMore: from + pageSize < all.length, page, pageSize, total: all.length } };
+    },
+    async myIssues(box: IssueBox = 'all', page = 1): Promise<IssuePage> {
+      const env = await this.myIssuesEnvelope(box, page);
+      return parseIssuePage(env.data, env.pagination, page);
+    },
+    /** `GET /mobile/plans/week-summary` (§11.6): my row, live preview from the demo plans of the week. */
+    async myWeekSummary(date: string, plans: readonly unknown[]): Promise<MyWeekSummary | null> {
+      await guard('beat_planning', PLAN_VIEW_PERMISSIONS);
+      const parsed = plans.map((p) => parsePlan(p)).filter((p): p is Plan => !!p);
+      const week = parsed.find((p) => p.kind === 'WEEK' && p.periodStart <= date && date <= p.periodEnd);
+      if (!week) return null;
+      const visits = week.items.filter((i) => i.itemType === 'VISIT');
+      const count = (st: string) => visits.filter((i) => i.state === st).length;
+      const planned = visits.filter((i) => isLiveItem(i)).length;
+      const completed = count('EXECUTED');
+      const row = {
+        employees: 1, planned, completed, missed: count('MISSED'), pending: count('PENDING'),
+        carriedForward: visits.filter((i) => i.source === 'CARRY_FORWARD').length, rescheduled: 0, reassigned: 0, unplanned: 0,
+        sales: null, collection: null, coveragePct: null, productivePct: null,
+        adherencePct: planned ? Math.round((completed / planned) * 10000) / 100 : null, target: null, achievementPct: null, gap: null,
+      };
+      return parseWeekSummary({
+        periodId: week.periodId, periodStart: week.periodStart, periodEnd: week.periodEnd, periodLabel: week.title ?? '', frozen: false, closure: null,
+        totals: row, nodes: [], employees: [{ ...row, userId: 'me', userName: '', nodeId: null, nodeName: null }], total: 1, page: 1, pageSize: 1,
+      });
     },
     async issue(id: string): Promise<IssueDetail> {
       const u = await guard('beat_planning', ISSUE_PERMISSIONS);

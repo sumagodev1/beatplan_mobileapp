@@ -13,13 +13,15 @@ import { useErrorText } from '../../../ui/hooks';
 import { useMasters } from '../../../ui/customers';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { goHome, ModuleGate } from '../../../ui/moduleGate';
+import { Sheet } from '../../../ui/forms/pickers';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
 
 /**
  * One issue with its thread (PHASE8 §11.5): replies, status changes, escalations and reminders, oldest first; reply on
- * it, and run the workflow actions the server lists for me (seed: reopen / close a resolved issue I raised; a reason is
- * asked when the action needs one — the reply box text is sent as its comment). ONLINE only.
+ * it, and run the workflow actions the server lists for me (seed: reopen / close a resolved issue I raised). Review M12:
+ * the sticky footer holds only the reply box, Send and the reply error (visible while typing, with the keyboard open);
+ * the workflow actions open from the header in a sheet with their own comment box and error. ONLINE only.
  */
 export default function IssueRoute() {
   const { t } = useTranslation();
@@ -48,6 +50,9 @@ function Issue() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [operationId, setOperationId] = useState(() => uuid());
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [comment, setComment] = useState('');
+  const [actionErr, setActionErr] = useState<string | null>(null);
 
   // State changes only when the answer is there (never synchronously inside the effect).
   const load = useCallback(async () => {
@@ -70,7 +75,13 @@ function Issue() {
   }, [load]);
 
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
-  const header = <ScreenHeader title={issue?.title ?? t('issues.detailTitle')} onBack={goBack} backTestID="issue-back" />;
+  const header = (
+    <ScreenHeader title={issue?.title ?? t('issues.detailTitle')} onBack={goBack} backTestID="issue-back">
+      {issue?.actions.length ? (
+        <Button testID="issue-actions-open" variant="secondary" icon="checklist" title={t('issues.actions')} onPress={() => { setActionErr(null); setActionsOpen(true); }} />
+      ) : null}
+    </ScreenHeader>
+  );
   if (!online) return <Screen testID="issue-screen" header={header}><Empty icon="offline" message={t('issues.offline')} /></Screen>;
   if (!issue && !error) return <Screen testID="issue-screen" header={header}><Loading /></Screen>;
   if (error && !issue) return <Screen testID="issue-screen" header={header}><ErrorView message={errorText(error)} onRetry={() => void refresh()} /></Screen>;
@@ -78,16 +89,16 @@ function Issue() {
   void loading;
 
   async function runAction(action: string, reasonRequired: boolean) {
-    if (reasonRequired && !reply.trim()) return setErr(t('issues.reasonNeeded'));
+    if (reasonRequired && !comment.trim()) return setActionErr(t('issues.reasonNeeded'));
     setBusy(true);
-    setErr(null);
+    setActionErr(null);
     try {
-      const next = await actions.issueTransition(issue!.id, { action, version: issue!.version, comment: reply.trim() || null });
+      const next = await actions.issueTransition(issue!.id, { action, version: issue!.version, comment: comment.trim() || null });
       setIssue(next);
-      setReply('');
-      setOperationId(uuid());
+      setComment('');
+      setActionsOpen(false);
     } catch (x) {
-      setErr(errorText(x));
+      setActionErr(errorText(x));
       void load();
     } finally {
       setBusy(false);
@@ -115,33 +126,26 @@ function Issue() {
       testID="issue-screen"
       header={header}
       footer={
-        <View style={{ gap: spacing.sm }}>
-          <TextField
-            testID="issue-reply"
-            label={t('issues.reply')}
-            value={reply}
-            onChangeText={(v) => {
-              setReply(v);
-              setOperationId(uuid());
-            }}
-            multiline
-            maxLength={ISSUE_BODY_MAX}
-          />
-          <Button testID="issue-reply-send" title={t('issues.send')} loading={busy} onPress={() => void send()} />
-          {issue.actions.length ? (
-            <Row style={{ flexWrap: 'wrap', gap: spacing.sm }}>
-              {issue.actions.map((a) => (
-                <Button
-                  key={a.action}
-                  testID={`issue-action-${a.action}`}
-                  variant="secondary"
-                  title={label(a.labels ?? undefined, i18n.language, a.action)}
-                  disabled={busy}
-                  onPress={() => void runAction(a.action, a.reasonRequired)}
-                />
-              ))}
-            </Row>
-          ) : null}
+        <View style={{ gap: spacing.xs }}>
+          <InlineError testID="issue-reply-error" message={err} />
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm }}>
+            <View style={{ flex: 1 }}>
+              <TextField
+                testID="issue-reply"
+                label={t('issues.reply')}
+                value={reply}
+                onChangeText={(v) => {
+                  setReply(v);
+                  setErr(null);
+                  setOperationId(uuid());
+                }}
+                multiline
+                maxLength={ISSUE_BODY_MAX}
+                style={{ minHeight: 44, maxHeight: 120, paddingTop: spacing.sm }}
+              />
+            </View>
+            <Button testID="issue-reply-send" title={t('issues.send')} loading={busy} onPress={() => void send()} />
+          </View>
         </View>
       }
     >
@@ -183,7 +187,26 @@ function Issue() {
           </View>
         );
       })}
-      <InlineError testID="issue-reply-error" message={err} />
+      <Sheet
+        visible={actionsOpen}
+        title={t('issues.actions')}
+        onClose={() => setActionsOpen(false)}
+        testID="issue-actions"
+        footer={issue.actions.map((a) => (
+          <Button
+            key={a.action}
+            testID={`issue-action-${a.action}`}
+            variant="secondary"
+            title={label(a.labels ?? undefined, i18n.language, a.action)}
+            disabled={busy}
+            onPress={() => void runAction(a.action, a.reasonRequired)}
+            style={{ flexGrow: 1 }}
+          />
+        ))}
+      >
+        <TextField testID="issue-action-comment" label={t('issues.actionComment')} value={comment} onChangeText={(v) => { setComment(v); setActionErr(null); }} multiline maxLength={ISSUE_BODY_MAX} />
+        <InlineError testID="issue-action-error" message={actionErr} />
+      </Sheet>
     </Screen>
   );
 }

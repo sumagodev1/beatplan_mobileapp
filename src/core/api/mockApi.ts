@@ -498,11 +498,17 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.changeRequest(planId, body, operationId, demoPlansNow());
     },
-    myIssues: async () => {
+    myIssues: async (box, page) => {
       online();
       await wait();
       await guardMobileRoute();
-      return planning.myIssues();
+      return planning.myIssues(box, page);
+    },
+    myWeekSummary: async (date) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myWeekSummary(date, demoPlansNow());
     },
     issue: async (id) => {
       online();

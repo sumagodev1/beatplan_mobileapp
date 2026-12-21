@@ -4,7 +4,7 @@
  * (marked "not published yet"). Every item shows its source badge and history. Holidays / weekly offs from the
  * calendar. "Request a change" opens the change request (online, permission + policy).
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -12,9 +12,10 @@ import { actions, repos, useApp, useOrgToday } from '../core/app';
 import { canRequestPlanChange } from '../core/authz';
 import { dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { sourceBadge, weekPlan, type DayPlan, type PlanItem } from '../core/plans';
+import { isLiveItem, sourceBadge, UNKNOWN_ITEM_STATE, weekPlan, type DayPlan, type PlanItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
-import { formatClock, formatDay } from '../i18n';
+import { formatClock, formatCount, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import type { MyWeekSummary } from '../core/weekSummary';
 import { Button, Card, Empty, ErrorView, Loading, Pill, Row } from './components';
 import { useMasters } from './customers';
 import { useLocalQuery } from './hooks';
@@ -45,8 +46,8 @@ export function WeekPlan() {
     const plans = await repos.plans.overlapping(week[0]!, week[6]!);
     const days = weekPlan(plans, week);
     const visitIds = days.flatMap((d) => d.plan?.items.map((i) => i.visitId).filter((v): v is string => !!v) ?? []);
-    const onPhone = new Set<string>();
-    for (const id of visitIds) if (await repos.visits.get(id)) onPhone.add(id);
+    // One IN query for the week's visits (review M12 / L10), not one look-up per item.
+    const onPhone = await repos.visits.existing(visitIds);
     return { days, onPhone, any: plans.length > 0 };
   }, [week.join(',')]);
 
@@ -85,7 +86,12 @@ export function WeekPlan() {
       initialNumToRender={14}
       windowSize={7}
       refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
-      ListHeaderComponent={changeButton}
+      ListHeaderComponent={
+        <View style={{ gap: spacing.md }}>
+          <WeekSummaryCard date={today} />
+          {changeButton}
+        </View>
+      }
       ListEmptyComponent={<Empty icon="calendar" message={t('plan.emptyWeek')} />}
       ListFooterComponent={data?.any ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center', marginTop: spacing.md }}>{t('plan.readOnly')}</Text> : undefined}
       renderItem={({ item: r }) => {
@@ -102,7 +108,7 @@ export function WeekPlan() {
                 {p?.plan.status ? <Pill label={label(p.plan.statusLabels ?? undefined, i18n.language, p.plan.status)} /> : null}
               </Row>
               <Text style={{ color: theme.textMuted, fontSize: font.sm }}>
-                {[off, p ? t('plan.stops', { count: p.items.length }) : t('plan.noPlanDay')].filter(Boolean).join(' · ')}
+                {[off, p ? t('plan.stops', { count: p.items.filter(isLiveItem).length }) : t('plan.noPlanDay')].filter(Boolean).join(' · ')}
               </Text>
             </View>
           );
@@ -132,6 +138,7 @@ export function WeekPlan() {
             <Row style={{ flexWrap: 'wrap', marginLeft: 48 }}>
               <PlanSourceBadge item={it} testID={`plan-source-${it.id}`} />
               {STATE_TONE[it.state] ? <Pill testID={`plan-state-${it.id}`} tone={STATE_TONE[it.state]} label={t(`plan.state.${it.state}`)} /> : null}
+              {it.state === UNKNOWN_ITEM_STATE ? <Pill testID={`plan-state-${it.id}`} tone="neutral" label={t('plan.state.UNKNOWN')} /> : null}
               {purpose ? <Pill label={purpose} /> : null}
               {priority ? <Pill tone="warning" icon="flag" label={priority} /> : null}
             </Row>
@@ -140,5 +147,55 @@ export function WeekPlan() {
         );
       }}
     />
+  );
+}
+
+/**
+ * My week in figures (§11.6, review L13): `GET /mobile/plans/week-summary` — planned / done / missed / pending / carried
+ * forward and adherence, as the server computes them (null → "—"). Online only; hidden offline, without a weekly plan or
+ * when the request fails (the week list below stays the offline source).
+ */
+export function WeekSummaryCard({ date }: { date: string }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const online = useApp((s) => s.online);
+  const dataVersion = useApp((s) => s.dataVersion);
+  const [state, setState] = useState<{ key: string; summary: MyWeekSummary | null } | null>(null);
+  const key = `${date}:${online}:${dataVersion}`;
+  useEffect(() => {
+    let live = true;
+    // State changes only when the answer is there (never synchronously inside the effect).
+    actions.myWeekSummary(date).then(
+      (summary) => live && setState({ key, summary }),
+      () => live && setState({ key, summary: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [date, key]);
+  const s = state?.summary;
+  if (!online || !s) return null;
+  const n = (v: number | null) => (v === null ? '—' : formatCount(v, i18n.language));
+  const pct = (v: number | null) => (v === null ? '—' : `${new Intl.NumberFormat(LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'], { maximumFractionDigits: 1 }).format(v)}%`);
+  const cells: [string, string, string][] = [
+    ['planned', t('plan.summary.planned'), n(s.figures.planned)],
+    ['completed', t('plan.summary.completed'), n(s.figures.completed)],
+    ['missed', t('plan.summary.missed'), n(s.figures.missed)],
+    ['pending', t('plan.summary.pending'), n(s.figures.pending)],
+    ['carriedForward', t('plan.summary.carriedForward'), n(s.figures.carriedForward)],
+    ['adherencePct', t('plan.summary.adherence'), pct(s.figures.adherencePct)],
+  ];
+  return (
+    <Card testID="week-summary" accessibilityLabel={[t('plan.summary.title'), ...cells.map(([, k, v]) => `${k} ${v}`)].join(', ')}>
+      <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{t('plan.summary.title')}</Text>
+      <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>
+        {cells.map(([id, k, v]) => (
+          <View key={id} testID={`week-summary-${id}`} style={{ minWidth: 80, gap: 2 }}>
+            <Text style={{ color: theme.textMuted, fontSize: font.xs }}>{k}</Text>
+            <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{v}</Text>
+          </View>
+        ))}
+      </Row>
+    </Card>
   );
 }

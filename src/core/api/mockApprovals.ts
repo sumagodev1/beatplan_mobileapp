@@ -125,9 +125,20 @@ function seed(now: number): State {
     req('apr-1005', 'Laptop LP-0060', 5400, [step(0, ['u-3'])], 'u-2', 10), // my own request
     // PHASE8 §11.0 core-object requests (rules plan_weekly_manager / plan_change_manager, 1 level up).
     core('apr-1006', 'plan', 'WEEK ' + iso(0).slice(0, 10), 'plan_weekly_manager', 'submit', 'DRAFT', 'SUBMITTED',
-      { kind: 'WEEK', periodStart: iso(0).slice(0, 10), periodEnd: iso(-6 * 24 * 60).slice(0, 10), ownerUserId: 'u-1', nodeId: null }, 30),
+      {
+        kind: 'WEEK', periodStart: iso(0).slice(0, 10), periodEnd: iso(-6 * 24 * 60).slice(0, 10), ownerUserId: 'u-1', nodeId: null,
+        // Review M11 (backend §11.9 snapshot additions): person, stops and stops per day.
+        ownerName: 'Rahul Patil', itemCount: 24, visitCount: 22,
+        days: [0, 1, 2, 3, 4].map((d) => ({ date: iso(-d * 24 * 60).slice(0, 10), count: d === 2 ? 4 : 5 })).filter((x) => x.count > 0),
+      }, 30),
     core('apr-1007', 'plan_change', 'DAY ' + iso(0).slice(0, 10), 'plan_change_manager', 'request', 'IN_PROGRESS', 'IN_PROGRESS',
-      { planId: 'pl-day', planKind: 'DAY', added: 1, removed: 1, updated: 0, reason: 'Shop shifted to Thursday market' }, 15),
+      {
+        planId: 'pl-day', planKind: 'DAY', ownerName: 'Rahul Patil', added: 1, removed: 1, updated: 0, reason: 'Shop shifted to Thursday market',
+        lines: [
+          { action: 'REMOVE', customerName: 'Shree Ganesh Traders', fromDate: iso(0).slice(0, 10), toDate: null },
+          { action: 'ADD', customerName: 'Patil General Store', fromDate: null, toDate: iso(0).slice(0, 10) },
+        ],
+      }, 15),
   ];
   const delegations = [{ fromId: 'u-4', toId: 'u-2' }];
   // Delegate rows next to their principals on started steps (§11.6 "Delegations … add the delegate next to each approver").

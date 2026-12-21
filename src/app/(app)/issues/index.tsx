@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { router } from 'expo-router';
-import { FlatList, RefreshControl } from 'react-native';
+import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, uuid } from '../../../core/app';
 import { canUseIssues } from '../../../core/authz';
-import { issueTone, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, newIssueErrors, summaryOfIssue, type IssueSummary } from '../../../core/issues';
+import { ISSUE_BOXES, issueTone, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, mergeIssuePages, newIssueErrors, summaryOfIssue, type IssueBox, type IssueSummary } from '../../../core/issues';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { label } from '../../../core/workflow/workflow';
 import { formatDateTime } from '../../../i18n';
@@ -18,7 +18,8 @@ import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing, useTheme } from '../../../ui/theme';
 
 /**
- * Issues (PHASE8 §11.5): issues I raised (`GET /mobile/issues?mine=raised`) and their replies. Raising one sends it to
+ * Issues (PHASE8 §11.5): issues I raised and issues routed to me (escalations, a manager on the phone) — boxes All /
+ * Raised by me / With me (`GET /mobile/issues?box=all|raised|assigned&page&pageSize`, review M13), paged with load-more. Raising one sends it to
  * my reporting manager (the server routes it); an optional type from master `issue_type`. ONLINE only; offline shows a
  * clear state and nothing is queued. Gate `mobile.issues`.
  */
@@ -40,22 +41,28 @@ function Issues() {
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const mayCreate = useApp((s) => canUseIssues(s.bootstrap));
-  const [items, setItems] = useState<IssueSummary[] | null>(null);
+  const me = useApp((s) => s.bootstrap?.user.id);
+  const [box, setBox] = useState<IssueBox>('all');
+  const [list, setList] = useState<{ box: IssueBox; items: IssueSummary[]; page: number; hasMore: boolean } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
   const [composing, setComposing] = useState(false);
+  const items = list?.box === box ? list.items : null;
 
-  // State changes only when the answer is there (never synchronously inside the effect).
+  // First page of the box. State changes only when the answer is there (never synchronously inside the effect).
   const load = useCallback(async () => {
     if (!online) return;
-    await actions.myIssues().then(
-      (v) => {
-        setItems(v);
+    await actions.myIssues(box, 1).then(
+      (p) => {
+        setList({ box, items: p.items, page: p.page, hasMore: p.hasMore });
         setError(null);
+        setMoreError(null);
       },
       (e: unknown) => setError(e),
     );
-  }, [online]);
+  }, [online, box]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -64,7 +71,23 @@ function Issues() {
     await load();
     setLoading(false);
   }, [load]);
+  const loadMore = useCallback(async () => {
+    if (!list || list.box !== box || !list.hasMore || moreBusy || !online) return;
+    setMoreBusy(true);
+    try {
+      const p = await actions.myIssues(box, list.page + 1);
+      setList((cur) => (cur && cur.box === box ? { box, items: mergeIssuePages(cur.items, p.items), page: p.page, hasMore: p.hasMore } : cur));
+      setMoreError(null);
+    } catch (e) {
+      setMoreError(e);
+    } finally {
+      setMoreBusy(false);
+    }
+  }, [list, box, moreBusy, online]);
 
+  // Raised by me → "To {owner}"; routed to me → "From {raiser}" (escalations by the system have no raiser).
+  const direction = (i: IssueSummary) =>
+    i.owner?.id === me && i.raisedBy?.id !== me ? t('issues.from', { name: i.raisedBy?.name || t('issues.system') }) : i.owner ? t('issues.to', { name: i.owner.name }) : null;
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const header = (
     <ScreenHeader title={t('issues.title')} onBack={goBack} backTestID="issues-back">
@@ -81,9 +104,16 @@ function Issues() {
       <FlatList
         data={items ?? []}
         keyExtractor={(i) => i.id}
+        onEndReachedThreshold={0.5}
+        onEndReached={() => void loadMore()}
+        ListFooterComponent={
+          moreError ? <ErrorView message={errorText(moreError)} onRetry={() => void loadMore()} />
+          : list?.hasMore ? <Button testID="issues-more" variant="secondary" title={t('issues.loadMore')} loading={moreBusy} onPress={() => void loadMore()} />
+          : undefined
+        }
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={theme.primary} colors={[theme.primary]} />}
-        ListEmptyComponent={<Empty icon="issue" message={t('issues.empty')} />}
+        ListEmptyComponent={<Empty icon="issue" message={t(`issues.emptyBox.${box}`)} />}
         renderItem={({ item }) => {
           const status = label(item.statusLabels ?? undefined, i18n.language, item.status);
           return (
@@ -94,7 +124,7 @@ function Issues() {
                 {item.overdue ? <Pill tone="danger" label={t('issues.overdue')} /> : null}
                 <Pill icon="chat" label={t('issues.replies', { count: item.commentCount })} />
               </Row>
-              <Body muted>{[item.owner ? t('issues.to', { name: item.owner.name }) : null, formatDateTime(item.updatedAt || item.createdAt, i18n.language)].filter(Boolean).join(' · ')}</Body>
+              <Body muted>{[direction(item), formatDateTime(item.updatedAt || item.createdAt, i18n.language)].filter(Boolean).join(' · ')}</Body>
             </Card>
           );
         }}
@@ -104,13 +134,25 @@ function Issues() {
 
   return (
     <Screen testID="issues-screen" scroll={false} padded={false} header={header}>
+      {online ? (
+        <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md }}>
+          <Choice
+            hideLabel
+            label={t('issues.box.label')}
+            testIDPrefix="issues-box"
+            value={box}
+            onChange={(v) => setBox(v as IssueBox)}
+            options={ISSUE_BOXES.map((b) => ({ value: b, label: t(`issues.box.${b}`) }))}
+          />
+        </View>
+      ) : null}
       {body}
       <NewIssueSheet
         visible={composing}
         onClose={() => setComposing(false)}
         onCreated={(issue) => {
           setComposing(false);
-          setItems((list) => [summaryOfIssue(issue), ...(list ?? []).filter((i) => i.id !== issue.id)]);
+          setList((cur) => (cur && cur.box !== 'assigned' ? { ...cur, items: [summaryOfIssue(issue), ...cur.items.filter((i) => i.id !== issue.id)] } : cur));
         }}
       />
     </Screen>

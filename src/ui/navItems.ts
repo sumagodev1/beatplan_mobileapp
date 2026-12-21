@@ -10,7 +10,7 @@
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
 import type { Href } from 'expo-router';
-import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
+import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_PERMISSIONS, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
@@ -41,6 +41,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   approvals: { key: 'approvals', href: '/(app)/approvals', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
   // PHASE8 §3: shown when the server navigation lists them (and always reachable from Home quick access).
   targets: { key: 'targets', href: '/(app)/targets', icon: 'target', labelKey: 'targets.title', testID: 'tab-targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
+  // Review M14: the server drawer item `plans` ("My plan") opens the week plan on its own screen.
+  plans: { key: 'plans', href: '/(app)/plans', icon: 'calendar', labelKey: 'plan.viewWeek', testID: 'tab-plans', module: 'beat_planning', anyOf: PLAN_VIEW_PERMISSIONS },
   issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_PERMISSIONS },
 };
 
@@ -76,7 +78,7 @@ function screenKeyOfRoute(route: string | null | undefined): string | null {
  * Server navigation keys / routes (beatplan_back navigation_items, surfaces MOBILE_TAB / MOBILE_DRAWER) → app screen.
  * "Today" is the visit list of the day (Beat tab), "Outlets" the customer list (tenant terminology names them).
  */
-const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers', 'my-targets': 'targets', 'my-issues': 'issues' };
+const SCREEN_ALIASES: Record<string, string> = { today: 'beat', outlets: 'customers', 'my-targets': 'targets', 'my-issues': 'issues', 'my-plan': 'plans' };
 const registryKey = (k: string | null | undefined): AppScreen | null => (k ? (APP_SCREENS[SCREEN_ALIASES[k] ?? k] ?? null) : null);
 
 function screenOf(item: NavItem): AppScreen | null {

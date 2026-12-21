@@ -18,7 +18,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canUseIssues, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -39,7 +39,7 @@ import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
-import { gainedModules, isSubscriptionActive, lostModules } from './modules';
+import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
@@ -62,7 +62,8 @@ import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
-import type { IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
+import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
+import type { MyWeekSummary } from './weekSummary';
 
 export const uuid = () => Crypto.randomUUID();
 
@@ -334,9 +335,9 @@ const rawApi: BeatplanApi =
       });
 export const api: BeatplanApi = withErrorInterceptor(rawApi, onApiError);
 
-export const repos = createRepositories(getDb);
+export const repos = createRepositories(getDb, { today: () => orgToday() });
 /** The sync engine's own view of the database: every access is checked against the session epoch. */
-const syncRepos = createRepositories(syncDb);
+const syncRepos = createRepositories(syncDb, { today: () => orgToday() });
 
 export const engine = new SyncEngine({
   store: new SqliteOutboxStore(syncDb),
@@ -1476,20 +1477,30 @@ export const actions = {
    * Propose a change to one of my plans (PHASE8 §11.1) — ONLINE only, gate `mobile.plan.change` + policy
    * `planning.fieldCanProposeChanges`. The screen keeps one operationId per draft (the Idempotency-Key), so a retry after
    * a lost answer gets the same request back, never a second one. The plan version sent is the copy on the phone (a
-   * newer server copy → 409 VERSION_CONFLICT: the next pull brings it).
+   * newer server copy → 409 VERSION_CONFLICT: the next pull brings it; no version at all → refused, sync started).
    */
   async requestPlanChange(plan: Pick<Plan, 'id' | 'version'>, input: { operationId: string; reason: string; changes: readonly PlanChange[] }) {
     if (!canRequestPlanChange(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow plan changes', false, { permission: PLAN_CHANGE_PERMISSIONS[0], anyOf: [...PLAN_CHANGE_PERMISSIONS] });
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Plan changes need a connection', true);
+    // Review L8: never `version: 0` — a copy without a version is refused here and the plan is pulled again.
+    if (plan.version === null || plan.version === undefined) {
+      void actions.syncNow();
+      throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
+    }
     const res = await api.planChangeRequest(plan.id, changeRequestBody(plan, input.reason, input.changes), input.operationId);
     void actions.syncNow();
     return res;
   },
 
   /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
-  async myIssues() {
+  async myIssues(box: IssueBox = 'all', page = 1) {
     assertIssues();
-    return api.myIssues();
+    return api.myIssues(box, page);
+  },
+  /** My week in figures (§11.6, `GET /mobile/plans/week-summary`): online only; null offline / without permission. */
+  async myWeekSummary(date: string): Promise<MyWeekSummary | null> {
+    if (!get().online || !canViewPlans(get().bootstrap) || !isModuleEnabled(get().bootstrap?.modules, 'beat_planning')) return null;
+    return api.myWeekSummary(date);
   },
   async issueDetail(id: string) {
     assertIssues();

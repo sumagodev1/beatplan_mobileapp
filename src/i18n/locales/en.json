@@ -543,7 +543,8 @@
       "ITEM_EXECUTED": "A visit that is already done cannot be removed.",
       "REMARK_REQUIRED": "Please add a remark for this reason.",
       "CAPACITY_EXCEEDED": "That day already has the most visits allowed.",
-      "DUPLICATE_VISIT": "This {{customer}} is already planned on that day."
+      "DUPLICATE_VISIT": "This {{customer}} is already planned on that day.",
+      "PLAN_VERSION_UNKNOWN": "Your plan on this phone is not up to date. It is syncing now; try again in a moment."
     }
   },
   "validation": {
@@ -1060,12 +1061,15 @@
       "pastDate": "A day in the past cannot be chosen.",
       "outsidePlan": "That day is outside this plan.",
       "appliedTitle": "Change applied",
-      "appliedBody": "Your plan was updated. It will refresh on the next sync."
+      "appliedBody": "Your plan was updated. It will refresh on the next sync.",
+      "draft": "Your plan is still a draft: your manager edits it.",
+      "closed": "This week's plan is closed and can no longer change."
     },
     "state": {
       "EXECUTED": "Done",
       "MISSED": "Missed",
-      "PENDING": "Pending"
+      "PENDING": "Pending",
+      "UNKNOWN": "Other status"
     },
     "activity": "Activity",
     "kind": {
@@ -1080,7 +1084,31 @@
       "added": "Stops added",
       "removed": "Stops removed",
       "updated": "Stops changed",
-      "reason": "Reason"
+      "reason": "Reason",
+      "owner": "Person",
+      "stops": "Stops",
+      "days": "Stops per day",
+      "lines": "Changes",
+      "someone": "A {{customer}}",
+      "line": {
+        "ADD": "Add {{customer}} on {{day}}",
+        "REMOVE": "Remove {{customer}} from {{day}}",
+        "MOVE": "Move {{customer}} from {{from}} to {{to}}",
+        "CHANGE": "Change {{customer}} on {{day}}"
+      },
+      "dayLine_one": "{{day}}: {{n}} stop",
+      "dayLine_other": "{{day}}: {{n}} stops",
+      "more_one": "and {{n}} more",
+      "more_other": "and {{n}} more"
+    },
+    "summary": {
+      "title": "This week so far",
+      "planned": "Planned",
+      "completed": "Done",
+      "missed": "Missed",
+      "pending": "Pending",
+      "carriedForward": "Carried forward",
+      "adherence": "Plan followed"
     }
   },
   "targets": {
@@ -1099,15 +1127,16 @@
     "periodKind": "Period",
     "month": "This month",
     "week": "This week",
-    "homeAchieved": "{{pct}} achieved this month",
-    "homeOpen": "See your targets and achievement"
+    "homeOpen": "See your targets and achievement",
+    "homeStale": "Last period's figures. Open to see this month.",
+    "homeAsOf": "As of {{time}}",
+    "stale": "These figures are for a period that has ended. Connect to the internet to see the current one."
   },
   "issues": {
     "title": "Issues",
     "short": "Issues",
     "raise": "Raise an issue",
     "offline": "Issues need a connection. Connect to the internet to see or raise them.",
-    "empty": "You have not raised any issue.",
     "replies_one": "1 reply",
     "replies_other": "{{count}} replies",
     "to": "To {{name}}",
@@ -1123,12 +1152,27 @@
     "you": "You",
     "type": "Type",
     "overdue": "Overdue",
-    "reasonNeeded": "Write a reason in the reply box first.",
+    "reasonNeeded": "Write a reason in the comment box first.",
     "system": "System",
     "event": {
       "TRANSITION": "Status changed by {{name}}",
       "ESCALATION": "Escalated",
       "REMINDER": "Reminder sent"
-    }
+    },
+    "box": {
+      "label": "Show",
+      "all": "All",
+      "raised": "Raised by me",
+      "assigned": "With me"
+    },
+    "emptyBox": {
+      "all": "No issue raised by you or sent to you.",
+      "raised": "You have not raised any issue.",
+      "assigned": "No issue is waiting with you."
+    },
+    "loadMore": "Show more",
+    "from": "From {{name}}",
+    "actions": "Actions",
+    "actionComment": "Comment (needed for some actions)"
   }
 }

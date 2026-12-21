@@ -4,7 +4,8 @@ import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
-import type { IssueCommentInput, IssueDetail, IssueSummary, IssueTransitionInput, NewIssueInput } from '../issues';
+import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
+import type { MyWeekSummary } from '../weekSummary';
 import type { PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
@@ -258,8 +259,13 @@ export interface BeatplanApi {
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
   /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
   planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
-  /** GET /mobile/issues?mine=raised — issues I raised (latest change first). */
-  myIssues(): Promise<IssueSummary[]>;
+  /**
+   * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
+   * me), latest change first (review M13; backend §11.9 `box`).
+   */
+  myIssues(box: IssueBox, page: number): Promise<IssuePage>;
+  /** GET /mobile/plans/week-summary?date= — my row of the week summary (§11.6); null = no plan / unreadable. */
+  myWeekSummary(date: string): Promise<MyWeekSummary | null>;
   /** GET /mobile/issues/:id — IssueDetail (thread + my actions). */
   issue(id: string): Promise<IssueDetail>;
   /** POST /mobile/issues IssueCreateRequest (Idempotency-Key = operationId) → IssueDetail; owner = my reporting manager. */

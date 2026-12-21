@@ -99,6 +99,30 @@ export function parseIssueList(v: unknown): IssueSummary[] {
 export function parseIssueDetail(v: unknown): IssueDetail {
   return issueDetailSchema.parse(v);
 }
+/**
+ * Issues list boxes (review M13; backend §11.9 `box=all|raised|assigned`): `all` = raised by me OR routed to me (system
+ * escalations, a manager on the phone), `raised` = I raised it, `assigned` = it is with me (I own it). Default `all`.
+ */
+export const ISSUE_BOXES = ['all', 'raised', 'assigned'] as const;
+export type IssueBox = (typeof ISSUE_BOXES)[number];
+/** Page size of the issues list (load-more pages). */
+export const ISSUE_PAGE_SIZE = 25;
+export type IssuePage = { items: IssueSummary[]; page: number; hasMore: boolean; total: number | null };
+/**
+ * `GET /mobile/issues?box&page&pageSize` envelope (`data` = rows, `pagination` = { hasMore, page, pageSize, total }) →
+ * one page. Without pagination (older server) the page is the last one.
+ */
+export function parseIssuePage(data: unknown, pagination: unknown, page: number): IssuePage {
+  const p = pagination && typeof pagination === 'object' ? (pagination as Record<string, unknown>) : {};
+  const total = typeof p.total === 'number' && Number.isFinite(p.total) ? p.total : null;
+  return { items: parseIssueList(data), page: typeof p.page === 'number' ? p.page : page, hasMore: p.hasMore === true, total };
+}
+/** Pages appended in order; a row seen on an earlier page (list moved while paging) is kept once, at its first place. */
+export function mergeIssuePages(prev: readonly IssueSummary[], next: readonly IssueSummary[]): IssueSummary[] {
+  const seen = new Set(prev.map((i) => i.id));
+  return [...prev, ...next.filter((i) => !seen.has(i.id))];
+}
+
 /** The list row of a detail (after raising / replying, the list is updated without a new request). */
 export function summaryOfIssue(d: IssueDetail): IssueSummary {
   return issueSummarySchema.parse(d);
