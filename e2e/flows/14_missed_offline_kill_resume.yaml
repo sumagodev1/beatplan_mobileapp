@@ -1,0 +1,72 @@
+appId: ${APP_ID}
+name: Phase 8 — missed visit (remark required for OTHER, optional for SHOP_CLOSED) offline → app killed → reopen → synced once
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-1"
+- tapOn:
+    id: "visit-missed"
+- tapOn:
+    id: "reason-OTHER"
+- assertVisible: "Remark (required for this reason)"
+- tapOn:
+    id: "visit-submit"
+- assertVisible: "Please add a remark for this reason."
+- tapOn:
+    id: "visit-header-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-1"
+- tapOn:
+    id: "visit-missed"
+- tapOn:
+    id: "reason-SHOP_CLOSED"
+- assertVisible: "Remark (optional)"
+- assertVisible:
+    id: "visit-missed-offline"
+- tapOn:
+    id: "visit-submit"
+- extendedWaitUntil:
+    visible: "Missed"
+    timeout: 15000
+- assertVisible:
+    id: "sync-QUEUED"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-sync"
+- assertVisible: "Marked missed"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible: "Nothing is waiting to upload."
+    timeout: 20000

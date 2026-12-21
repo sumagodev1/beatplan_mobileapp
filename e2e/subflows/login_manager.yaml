@@ -1,0 +1,23 @@
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      visible:
+        id: "lang-en"
+    commands:
+      - tapOn:
+          id: "lang-en"
+- tapOn:
+    id: "org-code-input"
+- inputText: "DEMO"
+- tapOn:
+    id: "org-code-continue"
+- tapOn:
+    id: "mobile-input"
+- inputText: "9876543211"
+- tapOn:
+    id: "send-otp"
+- tapOn:
+    id: "otp-input"
+- inputText: "123456"
+- runFlow: post_login.yaml
