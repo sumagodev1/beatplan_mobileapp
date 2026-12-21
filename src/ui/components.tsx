@@ -601,8 +601,8 @@ export function Divider() {
   return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginLeft: 52 }} />;
 }
 
-export function Row({ children, style }: { children: ReactNode; style?: ViewStyle }) {
-  return <View style={[{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, style]}>{children}</View>;
+export function Row({ children, style, testID }: { children: ReactNode; style?: ViewStyle; testID?: string }) {
+  return <View testID={testID} style={[{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, style]}>{children}</View>;
 }
 
 const styles = StyleSheet.create({

@@ -13,6 +13,9 @@ export const MASTER_LIST = {
   visitFrequency: 'visit_frequency',
   visitOutcome: 'visit_outcome',
   missedReason: 'missed_reason',
+  visitPurpose: 'visit_purpose',
+  targetType: 'target_type',
+  issueType: 'issue_type',
   duplicateOverrideReason: 'duplicate_override_reason',
   department: 'department',
   designation: 'designation',
@@ -21,3 +24,12 @@ export const MASTER_LIST = {
 } as const;
 
 export type MasterListKey = (typeof MASTER_LIST)[keyof typeof MASTER_LIST];
+
+/**
+ * Does this master value need a remark? PHASE8 §11.0: master `missed_reason` value metadata **`remarkRequired: true`**
+ * (seed: OTHER) — the server refuses the queued transition without notes (VALIDATION_FAILED payload.notes
+ * REMARK_REQUIRED). Anything else = no.
+ */
+export function remarkRequired(value: { metadata?: Record<string, unknown> | null } | null | undefined): boolean {
+  return value?.metadata?.remarkRequired === true;
+}

@@ -100,6 +100,21 @@ const MIGRATIONS: string[] = [
    CREATE TABLE IF NOT EXISTS op_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL,
      operation_id TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL, payload TEXT, details TEXT);
    DELETE FROM sync_cursors WHERE dataset = 'customers';`,
+  // Phase 8 (PHASE8_CONTRACT §3): my weekly / daily plans (read-only, pulled). The plan row keeps the record without its
+  // items; items are rows of their own so the day / visit look-ups use indexes.
+  `CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+     data TEXT NOT NULL, version INTEGER, updated_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_plans_period ON plans(period_start, period_end);
+   CREATE TABLE IF NOT EXISTS plan_items (id TEXT PRIMARY KEY NOT NULL, plan_id TEXT NOT NULL, date TEXT NOT NULL, sequence INTEGER,
+     visit_id TEXT, customer_id TEXT NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_plan_items_plan ON plan_items(plan_id);
+   CREATE INDEX IF NOT EXISTS idx_plan_items_date ON plan_items(date, sequence);
+   CREATE INDEX IF NOT EXISTS idx_plan_items_visit ON plan_items(visit_id);`,
+  // Phase 8 simulator run (B4): whose visit — a manager's pull also brings the team's visits. Visits are pulled again
+  // so existing rows get their owner (rows created on this phone keep NULL = the user's own).
+  `ALTER TABLE visits ADD COLUMN user_id TEXT;
+   CREATE INDEX IF NOT EXISTS idx_visits_user_date ON visits(user_id, planned_date);
+   DELETE FROM sync_cursors WHERE dataset = 'visits';`,
 ];
 
 async function getKey(): Promise<string> {
@@ -158,7 +173,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM beats; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault;',
+    'DELETE FROM customers; DELETE FROM beats; DELETE FROM plans; DELETE FROM plan_items; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault;',
   );
 }
 

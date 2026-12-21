@@ -19,6 +19,13 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows
 | 07_forgot_password | MB-03 forgot/reset: server resend timer, live policy hints, mismatch, new password works |
 | 08_device_revoked_wipe | DEVICE_REVOKED (wipe) erases data and explains (survives restart); device limit and suspended state screens |
 | 09_biometric | MB-04: offer only when enrolled, hidden without hardware, no lock when disabled (Face ID match itself is manual) |
+| 10_customers_filter_duplicate / 11_beats_calendar / 12_visit_cancel_reschedule | Phase 7 customers, beats, visit actions |
+| 13_plan_week_badges | Phase 8 §3: My plan week view, "This week so far", carry-forward / moved-from badges with history, en / hi / mr |
+| 14_missed_offline_kill_resume | Phase 8 §3: missed reason (remark required by master metadata), offline outbox survives a kill, syncs once |
+| 15_targets | Phase 8 §4: My targets month / week; Home targets card per type with "as of" |
+| 16_issues | Phase 8 §11.9: issues boxes, raise (validation), reply from the detail footer |
+| 17_plan_change_approval | Phase 8: change request online only, manager rejects with a required reason in the approvals inbox (`subflows/login_manager.yaml`) |
+| 18_plan_submit_approval | Phase 8 close-out (live API): field user sends next week's draft plan ("My next plans"), manager approves in the inbox (person, stops per day), the phone shows Approved |
 
 Auth/device states are set from **Developer tools** (drawer → Profile, the drawer item `drawer-item-devtools`, or the link on the org-code screen) — mock mode only.
 

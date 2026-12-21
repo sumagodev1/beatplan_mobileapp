@@ -18,7 +18,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -39,7 +39,7 @@ import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
-import { gainedModules, isSubscriptionActive, lostModules } from './modules';
+import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import type { GateDecision } from './version/versionPolicy';
@@ -59,8 +59,20 @@ import { CUSTOMER_LEFT_SCOPE } from './sync/types';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
+import { MASTER_LIST, remarkRequired } from './masterLists';
+import { isOwnVisit } from './visitProgress';
+import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
+import { changeRequestBody, type Plan, type PlanChange } from './plans';
+import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
+import type { MyWeekSummary } from './weekSummary';
 
 export const uuid = () => Crypto.randomUUID();
+
+/** Issues are online-only and gated by `mobile.issues` (PHASE8 §11.0). */
+function assertIssues() {
+  if (!canUseIssues(useApp.getState().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_PERMISSIONS[0], anyOf: [...ISSUE_PERMISSIONS] });
+  if (!useApp.getState().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
+}
 export const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -324,9 +336,11 @@ const rawApi: BeatplanApi =
       });
 export const api: BeatplanApi = withErrorInterceptor(rawApi, onApiError);
 
-export const repos = createRepositories(getDb);
+// §11.10: plans older than the organization's pull window (policy planning.syncPullWindowDays) are pruned.
+const plansWindowDays = () => policyValue(get().bootstrap, 'planning.syncPullWindowDays') as number | undefined;
+export const repos = createRepositories(getDb, { today: () => orgToday(), plansWindowDays });
 /** The sync engine's own view of the database: every access is checked against the session epoch. */
-const syncRepos = createRepositories(syncDb);
+const syncRepos = createRepositories(syncDb, { today: () => orgToday(), plansWindowDays });
 
 export const engine = new SyncEngine({
   store: new SqliteOutboxStore(syncDb),
@@ -1065,9 +1079,19 @@ export const actions = {
     assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
   },
+  /**
+   * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
+   * says so (checked here from the offline master list before anything is queued; the server checks again and opens
+   * the exception event for the manager when the queued transition arrives).
+   */
   async markVisitMissed(visitId: string, reason: string, notes: string | null, loc: Coords | null = null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes }, loc);
+    const reasons = await repos.masters.list(MASTER_LIST.missedReason, { includeInactive: true });
+    const value = reasons.find((m) => m.code === reason);
+    // Masters not on the phone yet (first sync): the server decides.
+    if (reasons.length && (!value || value.active === false)) throw new ApiError('VALIDATION_FAILED', 'Unknown missed reason', false, [{ path: 'missedReason', code: 'INVALID' }]);
+    if (remarkRequired(value) && !notes?.trim()) throw new ApiError('VALIDATION_FAILED', 'A remark is required', false, [{ path: 'notes', code: 'REQUIRED' }]);
+    return transitionVisit(visitId, 'mark_missed', { missedReason: reason, notes: notes?.trim() || null }, loc);
   },
   /**
    * PHASE7 §11.7.4: any other workflow action of a visit (seed v2: `cancel`, `request_reschedule`). A transition with
@@ -1095,6 +1119,7 @@ export const actions = {
     const visit = {
       id: uuid(), customerId, plannedDate: orgToday(), sequence: null, status: entry.code, outcome: null, notes: null,
       missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: null,
+      userId: boot?.user.id ?? null,
     };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -1426,6 +1451,106 @@ export const actions = {
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
   },
 
+  // ---------- Phase 8: targets, plan change requests, issues (ONLINE; PHASE8_CONTRACT §3) ----------
+
+  /** My targets for the month / week: fetched online and kept (encrypted) for offline reading; else the kept copy. */
+  async myTargets(kind: TargetPeriodKind): Promise<{ cached: CachedTargets | null; error?: unknown }> {
+    const all = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
+    const kept = all[kind] ? { data: parseMyTargets(all[kind]!.data), fetchedAt: all[kind]!.fetchedAt } : null;
+    const keptOk = kept?.data ? (kept as CachedTargets) : null;
+    if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0], anyOf: [...TARGET_VIEW_PERMISSIONS] }) };
+    if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+    try {
+      const data = await api.myTargets(kind);
+      const fresh: CachedTargets = { data, fetchedAt: Date.now() };
+      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...all, [kind]: fresh }).catch(() => undefined);
+      // The Home card (still mounted under this screen) reads the kept copy through useLocalQuery: tell it to re-read.
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+      return { cached: fresh };
+    } catch (e) {
+      return { cached: keptOk, error: e };
+    }
+  },
+  /** Kept targets only (no network): Home card. */
+  async cachedTargets(kind: TargetPeriodKind): Promise<CachedTargets | null> {
+    const all = await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null);
+    const c = all?.[kind];
+    const data = c ? parseMyTargets(c.data) : null;
+    return c && data ? { data, fetchedAt: c.fetchedAt } : null;
+  },
+
+  /**
+   * Propose a change to one of my plans (PHASE8 §11.1) — ONLINE only, gate `mobile.plan.change` + policy
+   * `planning.fieldCanProposeChanges`. The screen keeps one operationId per draft (the Idempotency-Key), so a retry after
+   * a lost answer gets the same request back, never a second one. The plan version sent is the copy on the phone (a
+   * newer server copy → 409 VERSION_CONFLICT: the next pull brings it; no version at all → refused, sync started).
+   */
+  async requestPlanChange(plan: Pick<Plan, 'id' | 'version'>, input: { operationId: string; reason: string; changes: readonly PlanChange[] }) {
+    if (!canRequestPlanChange(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role does not allow plan changes', false, { permission: PLAN_CHANGE_PERMISSIONS[0], anyOf: [...PLAN_CHANGE_PERMISSIONS] });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Plan changes need a connection', true);
+    // Review L8: never `version: 0` — a copy without a version is refused here and the plan is pulled again.
+    if (plan.version === null || plan.version === undefined) {
+      void actions.syncNow();
+      throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
+    }
+    const res = await api.planChangeRequest(plan.id, changeRequestBody(plan, input.reason, input.changes), input.operationId);
+    void actions.syncNow();
+    return res;
+  },
+
+  /**
+   * §11.10 (B1): send my own weekly plan (a draft-side, OPEN-category state) for approval — ONLINE only, permission
+   * `plan.record.submit`. One operationId per attempt from the screen (Idempotency-Key: a retry after a lost answer is
+   * replayed). The approval goes to my manager (owner-based routing); the result comes back through the `plans` pull.
+   */
+  async submitMyPlan(plan: Pick<Plan, 'id' | 'version' | 'kind'>, operationId: string): Promise<Plan> {
+    if (!canSubmitOwnPlan(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role cannot send plans for approval', false, { permission: PLAN_SUBMIT_PERMISSION });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Sending a plan needs a connection', true);
+    if (plan.version === null || plan.version === undefined) {
+      void actions.syncNow();
+      throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
+    }
+    const { plan: res, record } = await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId);
+    // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
+    // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
+    await actions.syncNow(true).catch(() => null);
+    const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
+    if (!local || (local.version ?? 0) < (res.version ?? 0)) {
+      await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+    }
+    return res;
+  },
+
+  /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
+  async myIssues(box: IssueBox = 'all', page = 1) {
+    assertIssues();
+    return api.myIssues(box, page);
+  },
+  /** My week in figures (§11.6, `GET /mobile/plans/week-summary`): online only; null offline / without permission. */
+  async myWeekSummary(date: string): Promise<MyWeekSummary | null> {
+    if (!get().online || !canViewPlans(get().bootstrap) || !isModuleEnabled(get().bootstrap?.modules, 'beat_planning')) return null;
+    return api.myWeekSummary(date);
+  },
+  async issueDetail(id: string) {
+    assertIssues();
+    return api.issue(id);
+  },
+  /** Raise an issue to my manager (the server routes it). One operationId per draft (retry = replay). */
+  async createIssue(input: NewIssueInput) {
+    assertIssues();
+    return api.createIssue({ ...input, title: input.title.trim(), description: input.description?.trim() || null });
+  },
+  async commentIssue(id: string, input: IssueCommentInput) {
+    assertIssues();
+    return api.commentIssue(id, { ...input, body: input.body.trim() });
+  },
+  /** Reopen / close my resolved issue (the actions the server lists in the detail). */
+  async issueTransition(id: string, input: IssueTransitionInput) {
+    assertIssues();
+    return api.issueTransition(id, input);
+  },
+
   // ---------- dev tools (mock mode only) ----------
   async setDevOffline(on: boolean) {
     await kv.setItem(KEYS.devOffline, on ? '1' : '0');
@@ -1541,6 +1666,8 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
+  // Review B4: a team member's visit (pulled through a manager's data scope) is never worked on from this phone.
+  if (!isOwnVisit(v, boot.user.id)) throw new ApiError('FORBIDDEN', 'This visit belongs to someone else', false, { reason: 'NOT_OWN_VISIT' });
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).

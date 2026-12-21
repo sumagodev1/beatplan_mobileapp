@@ -3,6 +3,10 @@ import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
+import type { MyTargets, TargetPeriodKind } from '../targets';
+import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
+import type { MyWeekSummary } from '../weekSummary';
+import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -158,12 +162,19 @@ export type DiscoverResponse = {
   country?: string;
 };
 
+/** `MeResponse.tenant.formats` (PHASE8 §11.9). */
+export type TenantFormats = { timezone: string; dateFormat: string; timeFormat: string; currency: string; locale: string; language: string; distanceUnit: string; weekStart: number };
+
 /** /auth/otp/request, /auth/otp/resend, /auth/password/forgot. */
 export type OtpChallenge = { resendAfterSeconds: number; expiresInSeconds: number };
 
 export type Me = {
   user: { id: string; name: string; mobile: string; email: string | null; employeeCode: string; profileConfirmedAt: string | null };
-  tenant: { id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (§11.10, required; read via core/orgTime, see Bootstrap). */ timezone: string };
+  tenant: {
+    id: string; name: string; orgCode: string; status: string; /** IANA tenant time zone (§11.10, required; read via core/orgTime, see Bootstrap). */ timezone: string;
+    /** PHASE8 §11.9: the organization's display formats (same values as the bootstrap org settings); older servers omit it. */
+    formats?: TenantFormats;
+  };
   channels: ('WEB' | 'MOBILE')[];
   /** PHASE4 close-out: each role's own scope and depth (CR-002). */
   roles: { key: string; name: string; dataScope: DataScope; scopeMaxDepth: number | null }[];
@@ -250,6 +261,31 @@ export interface BeatplanApi {
   // ---- PHASE7_CONTRACT §4 ----
   /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
   customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
+  // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
+  /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
+  myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
+  /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
+  planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
+  /**
+   * §11.10: POST /mobile/plans/:id/transitions PlanTransitionRequest (Idempotency-Key = operationId) → WorkPlanDetail
+   * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
+   */
+  planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /**
+   * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
+   * me), latest change first (review M13; backend §11.9 `box`).
+   */
+  myIssues(box: IssueBox, page: number): Promise<IssuePage>;
+  /** GET /mobile/plans/week-summary?date= — my row of the week summary (§11.6); null = no plan / unreadable. */
+  myWeekSummary(date: string): Promise<MyWeekSummary | null>;
+  /** GET /mobile/issues/:id — IssueDetail (thread + my actions). */
+  issue(id: string): Promise<IssueDetail>;
+  /** POST /mobile/issues IssueCreateRequest (Idempotency-Key = operationId) → IssueDetail; owner = my reporting manager. */
+  createIssue(input: NewIssueInput): Promise<IssueDetail>;
+  /** POST /mobile/issues/:id/comments IssueCommentRequest (Idempotency-Key = operationId) → IssueDetail. */
+  commentIssue(id: string, input: IssueCommentInput): Promise<IssueDetail>;
+  /** POST /mobile/issues/:id/transitions IssueTransitionRequest → IssueDetail (reopen / close of my resolved issue). */
+  issueTransition(id: string, input: IssueTransitionInput): Promise<IssueDetail>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */

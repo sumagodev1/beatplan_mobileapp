@@ -3,6 +3,7 @@ import { AUTHZ_SEED } from './authzSeed.generated';
 import { seedMobileNavigation } from '../navigationSeed';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile } from '../employeeProfile';
+import type { PlanItemOriginWire, PlanItemWire, WorkPlanDetailWire } from '../plans';
 
 /**
  * Demo tenant data for the built-in mock server (EXPO_PUBLIC_API_MODE=mock).
@@ -43,7 +44,7 @@ export function mockScopesByPermission(permissions: readonly string[], dataScope
 }
 
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: FIELD_EMPLOYEE_PERMISSIONS, dataScope: 'OWN' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: [...FIELD_EMPLOYEE_PERMISSIONS], dataScope: 'OWN' },
   { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
   { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
@@ -63,6 +64,8 @@ export const demoEffectivePolicy: EffectivePolicy = {
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
   customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true, duplicateRadiusM: 200, duplicateNameThreshold: 0.8 },
   notification: { dailyDigestEmail: false },
+  // PHASE8 §11.0 `planning` section (seed defaults of the user-level fields).
+  planning: { maxVisitsPerDay: 20, allowDuplicateVisits: false, reapproveOnEdit: true, employeeCreatesWeeklyPlan: false, fieldCanProposeChanges: true },
 };
 
 /** Tenant policy seed (tenant data, not app logic). */
@@ -80,7 +83,7 @@ export const demoTenantPolicy = {
 export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
 export const DEMO_COUNTRY = 'IN';
 /** Module keys the demo organization's plan enables (backend STARTER plan modules). */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals'] as const;
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals', 'targets'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
@@ -222,10 +225,39 @@ export const demoMasters: { listKey: string; code: string; sort: number; labels:
   { listKey: 'visit_outcome', code: 'COLLECTION', sort: 2, labels: { en: 'Payment collected', hi: 'भुगतान प्राप्त', mr: 'पेमेंट मिळाले' } },
   { listKey: 'visit_outcome', code: 'NO_ORDER', sort: 3, labels: { en: 'No order', hi: 'कोई ऑर्डर नहीं', mr: 'ऑर्डर नाही' } },
   { listKey: 'visit_outcome', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' } },
-  { listKey: 'missed_reason', code: 'SHOP_CLOSED', sort: 1, labels: { en: 'Shop closed', hi: 'दुकान बंद', mr: 'दुकान बंद' } },
-  { listKey: 'missed_reason', code: 'OWNER_ABSENT', sort: 2, labels: { en: 'Owner not available', hi: 'मालिक उपलब्ध नहीं', mr: 'मालक उपलब्ध नाहीत' } },
-  { listKey: 'missed_reason', code: 'TIME_SHORTAGE', sort: 3, labels: { en: 'Not enough time', hi: 'समय कम', mr: 'वेळ अपुरी' } },
-  { listKey: 'missed_reason', code: 'OTHER', sort: 9, labels: { en: 'Other', hi: 'अन्य', mr: 'इतर' } },
+  // Mirrors prisma/seed-masters.ts (PHASE8 §11.0: the remark rule is metadata `remarkRequired`, seed OTHER).
+  { listKey: 'missed_reason', code: 'SHOP_CLOSED', sort: 1, labels: L('Shop closed', 'दुकान बंद', 'दुकान बंद') },
+  { listKey: 'missed_reason', code: 'OWNER_ABSENT', sort: 2, labels: L('Customer unavailable', 'ग्राहक उपलब्ध नहीं', 'ग्राहक उपलब्ध नाही') },
+  { listKey: 'missed_reason', code: 'CUSTOMER_REFUSED', sort: 3, labels: L('Customer refused', 'ग्राहक ने मना किया', 'ग्राहकाने नकार दिला') },
+  { listKey: 'missed_reason', code: 'EMPLOYEE_ISSUE', sort: 4, labels: L('Employee issue', 'कर्मचारी की समस्या', 'कर्मचाऱ्याची अडचण') },
+  { listKey: 'missed_reason', code: 'VEHICLE_ISSUE', sort: 5, labels: L('Vehicle issue', 'वाहन की समस्या', 'वाहनाची अडचण') },
+  { listKey: 'missed_reason', code: 'ROUTE_ISSUE', sort: 6, labels: L('Route issue', 'रास्ते की समस्या', 'मार्गाची अडचण') },
+  { listKey: 'missed_reason', code: 'MANAGER_INSTRUCTION', sort: 7, labels: L('Manager instruction', 'मैनेजर का निर्देश', 'व्यवस्थापकाची सूचना') },
+  { listKey: 'missed_reason', code: 'EMERGENCY', sort: 8, labels: L('Emergency', 'आपातकाल', 'आणीबाणी') },
+  { listKey: 'missed_reason', code: 'TIME_SHORTAGE', sort: 10, labels: L('Not enough time', 'समय कम', 'वेळ अपुरी') },
+  { listKey: 'missed_reason', code: 'OTHER', sort: 99, labels: L('Other', 'अन्य', 'इतर'), metadata: { remarkRequired: true } },
+  { listKey: 'visit_purpose', code: 'ORDER', sort: 1, labels: L('Order', 'ऑर्डर', 'ऑर्डर') },
+  { listKey: 'visit_purpose', code: 'COLLECTION', sort: 2, labels: L('Collection', 'वसूली', 'वसुली') },
+  { listKey: 'visit_purpose', code: 'SURVEY', sort: 3, labels: L('Survey', 'सर्वेक्षण', 'सर्वेक्षण') },
+  { listKey: 'visit_purpose', code: 'SERVICE', sort: 4, labels: L('Service', 'सेवा', 'सेवा') },
+  { listKey: 'visit_purpose', code: 'MERCHANDISING', sort: 5, labels: L('Merchandising', 'मर्चेंडाइज़िंग', 'मर्चेंडायझिंग') },
+  { listKey: 'visit_purpose', code: 'COMPLAINT', sort: 6, labels: L('Complaint', 'शिकायत', 'तक्रार') },
+  { listKey: 'visit_purpose', code: 'RELATIONSHIP', sort: 7, labels: L('Relationship / discussion', 'संबंध / चर्चा', 'संबंध / चर्चा') },
+  { listKey: 'visit_purpose', code: 'NEW_CUSTOMER', sort: 8, labels: L('New customer onboarding', 'नया ग्राहक जोड़ना', 'नवीन ग्राहक जोडणे') },
+  // PHASE8 §11.3 target types (seed `target_type`; metadata unit / aggregation / kpiKey).
+  { listKey: 'target_type', code: 'SALES', sort: 1, labels: L('Sales', 'बिक्री', 'विक्री'), metadata: { unit: 'CURRENCY', aggregation: 'SUM', kpiKey: 'sales_value' } },
+  { listKey: 'target_type', code: 'VISIT', sort: 2, labels: L('Visit', 'विज़िट', 'भेट'), metadata: { unit: 'COUNT', aggregation: 'SUM', kpiKey: 'completed_visits' } },
+  { listKey: 'target_type', code: 'COLLECTION', sort: 3, labels: L('Collection', 'वसूली', 'वसुली'), metadata: { unit: 'CURRENCY', aggregation: 'SUM', kpiKey: 'collection_value' } },
+  { listKey: 'target_type', code: 'NEW_CUSTOMER', sort: 4, labels: L('New customer', 'नया ग्राहक', 'नवीन ग्राहक'), metadata: { unit: 'COUNT', aggregation: 'SUM', kpiKey: 'new_customers' } },
+  { listKey: 'target_type', code: 'COVERAGE', sort: 5, labels: L('Coverage', 'कवरेज', 'व्याप्ती'), metadata: { unit: 'PERCENT', aggregation: 'AVG', kpiKey: 'coverage_pct' } },
+  { listKey: 'target_type', code: 'ACTIVITY', sort: 6, labels: L('Activity', 'गतिविधि', 'उपक्रम'), metadata: { unit: 'COUNT', aggregation: 'SUM', kpiKey: 'activities_done' } },
+  // PHASE8 §11.5 issue types (seed `issue_type`).
+  { listKey: 'issue_type', code: 'VISIT_PROBLEM', sort: 1, labels: L('Visit problem', 'विज़िट समस्या', 'भेटीतील अडचण') },
+  { listKey: 'issue_type', code: 'CUSTOMER_ISSUE', sort: 2, labels: L('Customer issue', 'ग्राहक समस्या', 'ग्राहक अडचण') },
+  { listKey: 'issue_type', code: 'ROUTE_ISSUE', sort: 3, labels: L('Route issue', 'रास्ते की समस्या', 'मार्गाची अडचण') },
+  { listKey: 'issue_type', code: 'STOCK_ISSUE', sort: 4, labels: L('Stock issue', 'स्टॉक समस्या', 'साठ्याची अडचण') },
+  { listKey: 'issue_type', code: 'INSTRUCTION', sort: 5, labels: L('Instruction', 'निर्देश', 'सूचना') },
+  { listKey: 'issue_type', code: 'ESCALATION', sort: 6, labels: L('Escalation', 'आगे भेजना', 'वरिष्ठांकडे पाठवणे') },
 ];
 
 /** Tenant terminology overrides (FMCG says "Outlet" instead of "Customer"). */
@@ -391,4 +423,78 @@ export function demoVisits(today: string) {
     checkOutLng: null,
     version: 1,
   }));
+}
+
+/**
+ * Demo plans of the field employee (pull dataset `plans`, PHASE8 §11.7) as the server's `WorkPlanDetail` records:
+ * this week's APPROVED weekly plan (items on each day) and today's PUBLISHED daily plan whose items created today's demo
+ * visits (`sourceItemId` = the weekly item). Items 2–4 have an earlier life (carried forward after "Shop closed", pending
+ * from yesterday, reassigned from a teammate) with their `origin` chain, like the backend DEMO planning seed. Seed data
+ * — screens never read it directly.
+ */
+export function demoPlans(today: string, week: readonly string[]): WorkPlanDetailWire[] {
+  const addDays = (d: string, n: number) => {
+    const x = new Date(`${d}T00:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + n);
+    return x.toISOString().slice(0, 10);
+  };
+  const dayId = `pl-day-${today}`;
+  const weekId = `pl-week-${week[0]}`;
+  const prevWeekId = `pl-week-${addDays(week[0]!, -7)}`;
+  const move = (action: string, fromDate: string, toDate: string, reasonCode: string | null, remark: string | null, fromUserId = 'u-1', toUserId = 'u-1') =>
+    ({ action, fromDate, toDate, fromUserId, toUserId, reasonCode, remark, at: `${toDate}T00:00:00.000Z` });
+  const origin = (n: number, date: string, reasonCode: string | null, carryForwardCount: number, moves: PlanItemOriginWire['moves'], userId = 'u-1', userName = 'Rahul Patil'): PlanItemOriginWire =>
+    ({ itemId: `pi-orig-${n}`, date, userId, userName, planId: prevWeekId, reasonCode, carryForwardCount, moves });
+  const lives: Record<number, { source: PlanItemWire['source']; origin: PlanItemOriginWire | null }> = {
+    1: { source: 'GENERATED', origin: null },
+    2: { source: 'CARRY_FORWARD', origin: origin(2, addDays(today, -5), 'SHOP_CLOSED', 1, [move('CARRY_FORWARD', addDays(today, -5), today, 'SHOP_CLOSED', null)]) },
+    3: { source: 'PENDING', origin: origin(3, addDays(today, -1), null, 0, [move('CARRY_FORWARD', addDays(today, -1), today, null, 'Week closure')]) },
+    4: { source: 'REASSIGNED', origin: origin(4, today, null, 0, [move('REASSIGN', today, today, null, 'Absent today', 'u-4', 'u-1')], 'u-4', 'Amit Deshmukh') },
+    5: { source: 'MANUAL', origin: null },
+  };
+  const item = (p: Partial<PlanItemWire> & Pick<PlanItemWire, 'id' | 'planId' | 'date' | 'customerId'>): PlanItemWire => {
+    const c = Number(p.customerId!.slice(2));
+    return {
+      itemType: 'VISIT', userId: 'u-1', userName: 'Rahul Patil', customerCode: `CUST-${String(c).padStart(4, '0')}`, customerName: names[c - 1]![0] ?? null,
+      customerLat: null, customerLng: null, beatId: null, beatCode: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null,
+      priorityCode: null, expectedOutcome: null, taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED',
+      originItemId: null, sourceItemId: null, state: 'PLANNED', visitId: null, visitStatus: null, origin: null, version: 1, ...p,
+    };
+  };
+  const weekDayItems = [1, 2, 3, 4, 5].map((n) => item({
+    id: `pi-${today}-${n}-w`, planId: weekId, customerId: `c-${n}`, beatId: 'b-3', beatCode: 'NSK-B3', date: today, sequence: n,
+    purposeCode: n === 1 ? 'ORDER' : n === 4 ? 'COLLECTION' : null, priorityCode: n <= 2 ? 'HIGH' : null,
+    source: lives[n]!.source, originItemId: lives[n]!.origin?.itemId ?? null, origin: lives[n]!.origin,
+  }));
+  const dayItems = weekDayItems.map((w, k) => ({ ...w, id: `pi-${today}-${k + 1}`, planId: dayId, sourceItemId: w.id, visitId: `v-${today}-${k + 1}`, visitStatus: 'PLANNED' }));
+  const otherDays = week
+    .filter((d) => d !== today)
+    .flatMap((d, k) => [0, 1, 2].map((j) => {
+      const c = ((k + j) % 6) + 1;
+      const carried = j === 2 && d > today;
+      return item({
+        id: `pi-${d}-${j + 1}`, planId: weekId, customerId: `c-${c}`, date: d, sequence: j + 1,
+        source: carried ? 'CARRY_FORWARD' : 'GENERATED', originItemId: carried ? `pi-orig-cf-${d}` : null,
+        origin: carried
+          ? { itemId: `pi-orig-cf-${d}`, date: addDays(today, -7), userId: 'u-1', userName: 'Rahul Patil', planId: prevWeekId, reasonCode: 'TIME_SHORTAGE', carryForwardCount: 2,
+              moves: [move('CARRY_FORWARD', addDays(today, -7), addDays(today, -1), 'TIME_SHORTAGE', null), move('CARRY_FORWARD', addDays(today, -1), d, 'TIME_SHORTAGE', null)] }
+          : null,
+      });
+    }));
+  const base = (p: Pick<WorkPlanDetailWire, 'id' | 'kind' | 'periodId' | 'periodStart' | 'periodEnd' | 'items'> & Partial<WorkPlanDetailWire>): WorkPlanDetailWire => ({
+    nodeId: null, nodeName: null, ownerUserId: 'u-1', ownerName: 'Rahul Patil', parentPlanId: null, title: '', status: 'APPROVED',
+    statusLabels: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' }, statusCategory: 'IN_PROGRESS', workflowVersion: 1, locked: true, lockedReason: 'APPROVED',
+    itemCount: p.items.length, visitCount: p.items.filter((i) => i.visitId).length, submittedAt: `${week[0]}T03:00:00.000Z`, approvedAt: `${week[0]}T03:30:00.000Z`,
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
+    notes: null, customData: {}, actions: [], editable: false, changeRequests: [], versions: [],
+    // §11.9: the owner's effective planning policy (seed defaults).
+    policy: { maxVisitsPerDay: 12, allowDuplicateVisits: false, carryForwardEscalateAfter: 3, reapproveOnEdit: true }, ...p,
+  });
+  return [
+    base({ id: weekId, kind: 'WEEK', periodId: `per-week-${week[0]}`, periodStart: week[0]!, periodEnd: week[week.length - 1]!, version: 3, items: [...otherDays, ...weekDayItems] }),
+    base({
+      id: dayId, kind: 'DAY', periodId: `per-day-${today}`, periodStart: today, periodEnd: today, parentPlanId: weekId, status: 'IN_PROGRESS',
+      statusLabels: { en: 'In progress', hi: 'जारी', mr: 'सुरू आहे' }, submittedAt: null, approvedAt: null, publishedAt: `${today}T03:30:00.000Z`, version: 2, items: dayItems,
+    }),
+  ];
 }

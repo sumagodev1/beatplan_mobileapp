@@ -78,8 +78,11 @@ export type PushResult = {
   error?: { code: string; message: string; details?: PushErrorDetails };
 };
 
-/** `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. */
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats';
+/**
+ * `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. `plans` (PHASE8 §3): my weekly / daily
+ * plans with their items, read-only (delta + tombstones).
+ */
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans';
 
 export type PullChange = {
   entity: string;
@@ -128,6 +131,8 @@ export interface LocalApplier {
   applyChanges(dataset: PullDataset, changes: PullChange[]): Promise<void>;
   /** Full reset of a dataset (cursor expired / scope changed). */
   resetDataset(dataset: PullDataset): Promise<void>;
+  /** Optional: the dataset's pull reached its last page in this run (housekeeping such as the plans prune, §11.7). */
+  afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */
   applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
 }

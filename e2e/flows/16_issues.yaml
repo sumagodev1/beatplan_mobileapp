@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: Phase 8 — issues boxes All / Raised / With me, raise an issue (validation), reply from the detail footer
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "quick-issues"
+- assertVisible:
+    id: "issues-box-all"
+- tapOn:
+    id: "issue-new"
+- tapOn:
+    id: "issue-submit"
+- assertVisible: "This field is required."
+- tapOn:
+    id: "issue-type-STOCK_ISSUE"
+- tapOn:
+    id: "issue-title"
+- inputText: "Distributor short on 1L packs"
+- tapOn:
+    id: "issue-submit"
+- assertVisible: "Distributor short on 1L packs"
+- tapOn:
+    id: "issues-box-raised"
+- assertVisible: "Distributor short on 1L packs"
+- tapOn:
+    id: "issues-box-assigned"
+- tapOn:
+    id: "issues-box-all"
+- tapOn: "Distributor short on 1L packs"
+- tapOn:
+    id: "issue-reply-send"
+- assertVisible: "This field is required."
+- tapOn:
+    id: "issue-reply"
+- inputText: "Also 500ml"
+- assertVisible:
+    id: "issue-reply-send"
+- tapOn:
+    id: "issue-reply-send"
+- assertVisible: "Also 500ml"

@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
-import { formatDay, formatTime } from '../../../i18n';
+import { actions, repos, useApp, useOrgToday } from '../../../core/app';
+import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
   HEADING_MAX_FONT_SCALE,
@@ -16,6 +16,16 @@ import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
+import { achievementTone, homeTargets } from '../../../core/targets';
+import { dayProgress, visitPhase } from '../../../core/visitProgress';
+import { useTargetName, useTargetFormat } from '../../../ui/targets';
+
+/** Split a list into rows of `n`. */
+function chunk<T>(list: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
 
 function greetingKey(now = new Date()) {
   const h = now.getHours();
@@ -37,17 +47,20 @@ export default function Home() {
   // New customer is a field action: the location disclosure comes first when it is still needed (PHASE4 §7).
   const fieldAction = useFieldAction();
   const drawer = useDrawer();
-  const today = todayStr();
+  // Review L12: the organization's day (tenant time zone), never the device date.
+  const today = useOrgToday();
   const theme = useTheme();
+  const meId = boot?.user.id ?? null;
   const { data, error, reload } = useLocalQuery(async () => {
-    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today)]);
+    // Review B4: only my own visits (a manager's phone also holds the team's).
+    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
     return { att, visits };
-  }, [today]);
+  }, [today, meId]);
 
   const visits = data?.visits ?? [];
-  const doneStates = new Set(boot?.workflows.visit.states.filter((s) => s.category === 'DONE' || s.category === 'CANCELLED').map((s) => s.code));
-  const done = visits.filter((v) => doneStates.has(v.status)).length;
-  const next = visits.find((v) => !doneStates.has(v.status));
+  // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
+  const { done } = dayProgress(boot?.workflows.visit, visits);
+  const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
     ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })
@@ -176,6 +189,8 @@ export default function Home() {
           </Card>
           ) : null}
 
+          {sections.has('targets-card') ? <HomeTargetsCard /> : null}
+
           <SectionTitle
             title={t('home.overview')}
             action={sections.has('hero') ? { label: t('common.seeAll'), onPress: () => router.navigate('/(app)/(tabs)/beat'), testID: 'home-see-beat' } : undefined}
@@ -191,12 +206,24 @@ export default function Home() {
       ) : null}
 
       <SectionTitle title={t('home.quickAccess')} />
-      <Row style={{ alignItems: 'flex-start', gap: spacing.sm }}>
-        {quick.includes('attendance') ? <QuickAction testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null}
-        {quick.includes('new-customer') ? <QuickAction testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => fieldAction(() => router.push('/(app)/customer-new'))} /> : null}
-        <QuickAction testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
-        <QuickAction testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />
-      </Row>
+      {/* PHASE8: up to 6 tiles → rows of at most 4 so every tile keeps its size on a narrow phone. */}
+      {chunk(
+        [
+          quick.includes('attendance') ? <QuickAction key="att" testID="quick-attendance" icon="attendance" label={t('home.attendance')} onPress={() => router.push('/(app)/attendance')} /> : null,
+          quick.includes('new-customer') ? <QuickAction key="new" testID="quick-new-customer" icon="storeAdd" label={t('customers.add')} onPress={() => fieldAction(() => router.push('/(app)/customer-new'))} /> : null,
+          quick.includes('targets') ? <QuickAction key="targets" testID="quick-targets" icon="target" label={t('targets.short')} onPress={() => router.push('/(app)/targets')} /> : null,
+          quick.includes('issues') ? <QuickAction key="issues" testID="quick-issues" icon="issue" label={t('issues.short')} onPress={() => router.push('/(app)/issues')} /> : null,
+          <QuickAction key="sync" testID="quick-sync" icon="sync" label={t('tabs.sync')} badge={attention} onPress={() => router.navigate('/(app)/(tabs)/sync')} />,
+          <QuickAction key="lang" testID="quick-language" icon="language" label={t('profile.language')} onPress={() => router.push('/language')} />,
+        ].filter(Boolean),
+        4,
+      ).map((row, i) => (
+        <Row key={i} style={{ alignItems: 'flex-start', gap: spacing.sm }}>
+          {row}
+          {/* keep tile width equal on a short last row */}
+          {Array.from({ length: 4 - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1 }} />)}
+        </Row>
+      ))}
 
       {attention > 0 ? (
         <Card testID="home-pending-sync" onPress={() => router.navigate('/(app)/(tabs)/sync')} accessibilityLabel={`${t('home.pendingSync')}, ${attention}`}>
@@ -217,5 +244,48 @@ export default function Home() {
         </Card>
       ) : null}
     </Screen>
+  );
+}
+
+/**
+ * PHASE8 §3: "My targets" on Home — this month's figures per target type from the copy kept on the phone (offline too),
+ * refreshed when the targets screen is opened online. No invented "overall" mean (review M10): each type shows its own
+ * achievement. A copy of an ended period is never shown as current: the card asks to open the screen instead. Tap → My
+ * targets.
+ */
+function HomeTargetsCard() {
+  const { t, i18n } = useTranslation();
+  const fmt = useTargetFormat();
+  const nameOf = useTargetName();
+  const theme = useTheme();
+  const today = useOrgToday();
+  const { data } = useLocalQuery(() => actions.cachedTargets('MONTH'), []);
+  const view = homeTargets(data ?? null, today);
+  const rows = view.state === 'current' ? view.rows.slice(0, 3) : [];
+  const caption =
+    view.state === 'stale' ? t('targets.homeStale')
+    : rows.length ? t('targets.homeAsOf', { time: formatDateTime(view.state === 'current' ? view.fetchedAt : 0, i18n.language) })
+    : t('targets.homeOpen');
+  const parts = rows.map((r) => `${nameOf(r)} ${r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'}`);
+  return (
+    <Card testID="home-targets" onPress={() => router.push('/(app)/targets')} accessibilityLabel={[t('targets.title'), ...parts, caption].join(', ')}>
+      <Row style={{ gap: spacing.md }}>
+        <IconChip name="target" tone="primary" />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Body style={{ fontWeight: '700' }}>{t('targets.title')}</Body>
+          <Body muted testID="home-targets-caption" style={{ fontSize: font.sm }}>{caption}</Body>
+        </View>
+        <Icon name="chevronRight" size={16} color={theme.textMuted} />
+      </Row>
+      {rows.map((r) => {
+        const tone = achievementTone(r.achievementPct);
+        return (
+          <View key={r.typeCode} testID={`home-target-${r.typeCode}`} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: font.sm }}>{nameOf(r)}</Text>
+            <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'} />
+          </View>
+        );
+      })}
+    </Card>
   );
 }

@@ -3,6 +3,10 @@ import type { BeatplanApi } from './contracts';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
+import { parseMyTargets } from '../targets';
+import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
+import { parseWeekSummary } from '../weekSummary';
+import { parseChangeRequestRow, parsePlan } from '../plans';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -57,5 +61,42 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       });
       return approvalActionResultSchema.parse(res);
     },
+    async myTargets(periodKind) {
+      const t = parseMyTargets(await http.request<unknown>('/mobile/targets/me', { query: { periodKind } }));
+      if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
+      return t;
+    },
+    async planChangeRequest(planId, body, operationId) {
+      return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
+    },
+    async planTransition(planId, body, operationId) {
+      const record = await http.request<Record<string, unknown>>(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, { method: 'POST', body, idempotencyKey: operationId });
+      const plan = parsePlan(record);
+      if (!plan) throw new ApiError('UNKNOWN', 'Invalid plan payload', true);
+      return { plan, record };
+    },
+    myIssues: async (box, page) => {
+      const res = await http.request<{ data: unknown; pagination: unknown }>('/mobile/issues', { query: { box, page, pageSize: ISSUE_PAGE_SIZE }, envelope: true });
+      return parseIssuePage(res.data, res.pagination, page);
+    },
+    myWeekSummary: async (date) => parseWeekSummary(await http.request<unknown>('/mobile/plans/week-summary', { query: { date } })),
+    issue: async (id) => parseIssueDetail(await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}`)),
+    createIssue: async (input) =>
+      parseIssueDetail(await http.request<unknown>('/mobile/issues', { method: 'POST', body: issueCreateBody(input), idempotencyKey: input.operationId })),
+    commentIssue: async (id, input) =>
+      parseIssueDetail(
+        await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}/comments`, {
+          method: 'POST',
+          body: { body: input.body.trim(), operationId: input.operationId },
+          idempotencyKey: input.operationId,
+        }),
+      ),
+    issueTransition: async (id, input) =>
+      parseIssueDetail(
+        await http.request<unknown>(`/mobile/issues/${encodeURIComponent(id)}/transitions`, {
+          method: 'POST',
+          body: { action: input.action, version: input.version, ...(input.comment?.trim() ? { comment: input.comment.trim() } : {}) },
+        }),
+      ),
   };
 }

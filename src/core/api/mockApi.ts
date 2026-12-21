@@ -1,6 +1,6 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBeats, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
@@ -9,8 +9,10 @@ import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
-import { MASTER_LIST } from '../masterLists';
+import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
+import { weekOf } from '../calendar';
+import { createMockPlanning } from './mockPlanning';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -67,6 +69,11 @@ export function createMockApi(deps: {
     return demoBootstrap.modules.filter((m) => !disabled.includes(m));
   };
   const approvals = createMockApprovals({ kv: deps.kv, now: deps.now ?? Date.now, user: currentUser, modules: enabledModules });
+  const planning = createMockPlanning({
+    kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
+    visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
+    policy: async () => demoBootstrap.policy as Record<string, unknown>,
+  });
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -145,6 +152,9 @@ export function createMockApi(deps: {
         ? { ...b, customerIds, customers: customerIds.map((customerId, i) => ({ customerId, sequence: b.customers.find((c) => c.customerId === customerId)?.sequence ?? i + 1 })), version: b.version + 1 }
         : b;
     });
+
+  /** The demo plans of today (this week of the organization's week start). */
+  const demoPlansNow = () => demoPlans(deps.today(), weekOf(deps.today(), 'MON'));
 
   /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
   const visitAllowedFor = (s: ServerState, customerId: unknown) => {
@@ -284,6 +294,17 @@ export function createMockApi(deps: {
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
       }
+      // PHASE8 §11.4: a missed reason whose master metadata says remarkRequired (seed: OTHER) needs notes / comment.
+      if (typeof payload.missedReason === 'string' && payload.missedReason) {
+        const reason = demoMasters.find((m) => m.listKey === MASTER_LIST.missedReason && m.code === payload.missedReason);
+        const remark = typeof payload.notes === 'string' ? payload.notes : typeof payload.comment === 'string' ? payload.comment : '';
+        if (remarkRequired(reason) && !remark.trim()) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'VALIDATION_FAILED', message: 'Add a remark for this reason', details: { issues: [{ path: 'payload.notes', code: 'REMARK_REQUIRED', params: { reason: payload.missedReason } }] } },
+          };
+        }
+      }
       // PHASE7 §11.7.4 engine rules: transition permissions (any of), gps / comment evidence (reasonRequired).
       const tr = transitionFor(demoBootstrap.workflows.visit, String(current.status), op.action ?? '');
       if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
@@ -307,6 +328,11 @@ export function createMockApi(deps: {
       if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
       else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
       if (category === 'DONE') payload.completedAt = now;
+      // PHASE8 §5.1: a transition to a MISSED-category state (CANCELLED category, a missed reason given) makes the
+      // server open an exception event for the manager.
+      if (category === 'CANCELLED' && typeof payload.missedReason === 'string' && payload.missedReason) {
+        await planning.recordMissed({ visitId: op.entityId, customerId: String(current.customerId), date: String(current.plannedDate), reason: payload.missedReason, remark: (payload.notes as string | null) ?? null });
+      }
     }
     if (op.op === 'DELETE') {
       put(op.entity, { ...current, version: current.version + 1, _deleted: true });
@@ -460,6 +486,60 @@ export function createMockApi(deps: {
       await wait();
       return approvals.act(id, body);
     },
+    myTargets: async (periodKind) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myTargets(periodKind);
+    },
+    planChangeRequest: async (planId, body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.changeRequest(planId, body, operationId, demoPlansNow());
+    },
+    planTransition: async (planId, body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.transition(planId, body, operationId, demoPlansNow());
+    },
+    myIssues: async (box, page) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myIssues(box, page);
+    },
+    myWeekSummary: async (date) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myWeekSummary(date, demoPlansNow());
+    },
+    issue: async (id) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.issue(id);
+    },
+    createIssue: async (input) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.createIssue(input);
+    },
+    commentIssue: async (id, input) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.commentIssue(id, input);
+    },
+    issueTransition: async (id, input) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.issueTransition(id, input);
+    },
     async syncPull(dataset, cursor) {
       online();
       await wait();
@@ -498,6 +578,18 @@ export function createMockApi(deps: {
         const full = !cursor || (cursor !== 'b1' && !cursor.startsWith('b1:'));
         const beats = liveBeats(offSet).filter((b) => full || demoBeats().find((d) => d.id === b.id)!.customerIds.some((id) => flipped.has(id)));
         return { changes: beats.map((b) => ({ entity: 'beat', id: b.id, version: b.version, deleted: false, record: b })), nextCursor: next, hasMore: false, resetRequired: false };
+      }
+      if (dataset === 'plans') {
+        // PHASE8 §3: my weekly + today's daily plan. The cursor names the day it was taken on: a new day sends the new
+        // plans and tombstones for the ones no longer sent (yesterday's daily plan, last week's plan).
+        const current = demoPlansNow();
+        const next = `p1:${deps.today()}:${current.map((p) => p.id).join(',')}`;
+        if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
+        const before = cursor?.startsWith('p1:') ? cursor.split(':')[2]?.split(',').filter(Boolean) ?? [] : [];
+        const ids = new Set(current.map((p) => p.id));
+        const gone: PullChange[] = before.filter((id) => !ids.has(id)).map((id) => ({ entity: 'plan', id, version: 0, deleted: true }));
+        const changes: PullChange[] = [...gone, ...current.map((p) => ({ entity: 'plan', id: p.id, version: p.version, deleted: false, record: p as unknown as Record<string, unknown> }))];
+        return { changes, nextCursor: next, hasMore: false, resetRequired: false };
       }
       if (dataset === 'terminology') {
         return cursor === 't1'

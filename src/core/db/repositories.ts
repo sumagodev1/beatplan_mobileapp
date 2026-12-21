@@ -3,6 +3,7 @@ import type { Attendance, Customer, MasterValue, Visit, WithSync } from './model
 import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
+import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
@@ -59,6 +60,7 @@ export function visitFromRow(r: R): WithSync<Visit> {
     checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat), checkInLng: num(r.check_in_lng),
     completedAt: str(r.completed_at), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
     checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat), checkOutLng: num(r.check_out_lng),
+    userId: str(r.user_id),
   };
 }
 export function attendanceFromRow(r: R): WithSync<Attendance> {
@@ -69,8 +71,50 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
   };
 }
 
-export function createRepositories(db: Db) {
+/** SQLite host-parameter limit headroom: IN lists are sent in chunks of this size. */
+export const IN_CHUNK = 900;
+/** §11.7: the server sends plans whose period ended no earlier than this many days before today; older ones are pruned. */
+export const PLANS_WINDOW_DAYS = 35;
+
+function dayMinus(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+export type RepositoryOptions = {
+  /** The organization's day (tenant time zone) for date rules such as the plans prune; default the device's UTC day. */
+  today?: () => string;
+  /** §11.10 policy `planning.syncPullWindowDays` (the server's plans window); default PLANS_WINDOW_DAYS. */
+  plansWindowDays?: () => number | null | undefined;
+};
+
+/** The plans prune window: the organization's `planning.syncPullWindowDays` when it is a sane day count, else 35. */
+export function plansWindow(v: unknown): number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366 ? v : PLANS_WINDOW_DAYS;
+}
+
+export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
+  const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
+    /**
+     * Limited search (review M15 / L11): the first `limit` live customers whose name or code contains `needle`, in name
+     * order — one indexed query, nothing else loaded into memory. Empty needle → [].
+     */
+    async search(needle: string, limit = 5, excludeIds: readonly string[] = []): Promise<{ id: string; name: string; code: string | null }[]> {
+      const q = needle.trim().toLowerCase();
+      if (!q) return [];
+      const d = await db();
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      const ex = excludeIds.slice(0, IN_CHUNK);
+      const rows = await d.getAllAsync<R>(
+        `SELECT id, name, code FROM customers
+         WHERE (lower(name) LIKE ? ESCAPE '\\' OR lower(coalesce(code,'')) LIKE ? ESCAPE '\\')${ex.length ? ` AND id NOT IN (${ex.map(() => '?').join(',')})` : ''}
+         ORDER BY name LIMIT ?`,
+        [like, like, ...ex, Math.max(1, Math.min(50, limit))],
+      );
+      return rows.map((r) => ({ id: String(r.id), name: String(r.name), code: str(r.code) }));
+    },
     /** Search by name, code, address or phone (offline). */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
@@ -208,6 +252,79 @@ export function createRepositories(db: Db) {
     },
   };
 
+  /**
+   * My plans (PHASE8 §3), read-only: written by the pull only. Plans whose period overlaps a range come back whole
+   * (items included, in day + sequence order); the pure helpers in core/plans.ts pick the day's plan.
+   */
+  const plans = {
+    /**
+     * §11.7 / review M11: plans whose period ended before `cutoff` are not re-sent by the server; the phone drops them
+     * and their items (one transaction). Returns the number of plans removed.
+     */
+    async pruneEndedBefore(cutoff: string): Promise<number> {
+      const d = await db();
+      let n = 0;
+      await d.withTransactionAsync(async () => {
+        await d.runAsync('DELETE FROM plan_items WHERE plan_id IN (SELECT id FROM plans WHERE period_end < ?)', [cutoff]);
+        const r = await d.runAsync('DELETE FROM plans WHERE period_end < ?', [cutoff]);
+        n = Number((r as { changes?: number } | undefined)?.changes ?? 0);
+      });
+      return n;
+    },
+    async overlapping(from: string, to: string): Promise<Plan[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT id, data FROM plans WHERE period_start <= ? AND period_end >= ? ORDER BY period_start, kind', [to, from]);
+      if (!rows.length) return [];
+      const ids = rows.map((r) => String(r.id));
+      const itemRows = await d.getAllAsync<R>(
+        `SELECT plan_id, data FROM plan_items WHERE plan_id IN (${ids.map(() => '?').join(',')}) ORDER BY date, sequence`,
+        ids,
+      );
+      const byPlan = new Map<string, unknown[]>();
+      for (const r of itemRows) {
+        try {
+          const list = byPlan.get(String(r.plan_id)) ?? [];
+          list.push(JSON.parse(String(r.data)));
+          byPlan.set(String(r.plan_id), list);
+        } catch {
+          // an item this build cannot read is skipped (replaced on the next pull)
+        }
+      }
+      const out: Plan[] = [];
+      for (const r of rows) {
+        try {
+          const p = parsePlan({ ...(JSON.parse(String(r.data)) as R), items: byPlan.get(String(r.id)) ?? [] });
+          if (p) out.push(p);
+        } catch {
+          // skipped, as above
+        }
+      }
+      return out;
+    },
+    /** The plan items that created these visits (one look-up by the visit index). */
+    async itemsForVisits(visitIds: readonly string[]): Promise<Map<string, PlanItem>> {
+      const out = new Map<string, PlanItem>();
+      if (!visitIds.length) return out;
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT i.visit_id, i.data, p.kind FROM plan_items i JOIN plans p ON p.id = i.plan_id
+         WHERE i.visit_id IN (${visitIds.map(() => '?').join(',')}) ORDER BY CASE p.kind WHEN 'DAY' THEN 0 ELSE 1 END`,
+        [...visitIds],
+      );
+      for (const r of rows) {
+        const id = String(r.visit_id);
+        if (out.has(id)) continue;
+        try {
+          const item = parsePlanItem(JSON.parse(String(r.data)));
+          if (item) out.set(id, item);
+        } catch {
+          // skipped
+        }
+      }
+      return out;
+    },
+  };
+
   const visits = {
     /** Customer 360 lite (PHASE7 §8): this customer's visits stored on the phone, newest planned date first. */
     async forCustomer(customerId: string): Promise<WithSync<Visit>[]> {
@@ -218,12 +335,18 @@ export function createRepositories(db: Db) {
       );
       return rows.map(visitFromRow);
     },
-    async listForDate(date: string): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
+    /**
+     * The day's visits. `owner` (review B4): `{ mine: userId }` = the user's own (owner NULL counts as own: created here
+     * or stored before owners were kept), `{ team: userId }` = other people's visits pulled through the data scope (a
+     * later team view; never worked on from this phone). Without `owner`: every visit on the phone.
+     */
+    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
       const d = await db();
+      const ownerSql = !owner ? '' : 'mine' in owner ? ' AND (v.user_id IS NULL OR v.user_id = ?)' : ' AND v.user_id IS NOT NULL AND v.user_id <> ?';
       const rows = await d.getAllAsync<R>(
         `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${SYNC_STATUS_SQL('v')}
-         FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ? ORDER BY v.sequence`,
-        [date],
+         FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
+        owner ? [date, 'mine' in owner ? owner.mine : owner.team] : [date],
       );
       return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address) }));
     },
@@ -231,6 +354,19 @@ export function createRepositories(db: Db) {
       const d = await db();
       const r = await d.getFirstAsync<R>(`SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.id = ?`, [id]);
       return r ? visitFromRow(r) : null;
+    },
+    /** Which of these visit ids are on the phone (review M12): one `IN` query per 900 ids, not one query per id. */
+    async existing(ids: readonly string[]): Promise<Set<string>> {
+      const out = new Set<string>();
+      const unique = [...new Set(ids)];
+      if (!unique.length) return out;
+      const d = await db();
+      for (let i = 0; i < unique.length; i += IN_CHUNK) {
+        const part = unique.slice(i, i + IN_CHUNK);
+        const rows = await d.getAllAsync<R>(`SELECT id FROM visits WHERE id IN (${part.map(() => '?').join(',')})`, part);
+        for (const r of rows) out.add(String(r.id));
+      }
+      return out;
     },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
@@ -241,15 +377,16 @@ export function createRepositories(db: Db) {
       const d = await db();
       await d.runAsync(
         `INSERT INTO visits (id, customer_id, planned_date, sequence, status, outcome, notes, missed_reason, check_in_at,
-           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           check_in_lat, check_in_lng, completed_at, version, updated_at, check_out_at, check_out_lat, check_out_lng, user_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, planned_date=excluded.planned_date,
            sequence=excluded.sequence, status=excluded.status, outcome=excluded.outcome, notes=excluded.notes,
            missed_reason=excluded.missed_reason, check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
            check_in_lng=excluded.check_in_lng, completed_at=excluded.completed_at, version=excluded.version, updated_at=excluded.updated_at,
-           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng`,
+           check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat, check_out_lng=excluded.check_out_lng,
+           user_id=COALESCE(excluded.user_id, visits.user_id)`,
         [v.id, v.customerId, v.plannedDate, v.sequence, v.status, v.outcome, v.notes, v.missedReason, v.checkInAt,
-          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null],
+          v.checkInLat, v.checkInLng, v.completedAt, v.version, Date.now(), v.checkOutAt ?? null, v.checkOutLat ?? null, v.checkOutLng ?? null, v.userId ?? null],
       );
     },
   };
@@ -444,6 +581,26 @@ export function createRepositories(db: Db) {
             else await d.runAsync('INSERT OR REPLACE INTO beats (id, name, data, version, updated_at) VALUES (?,?,?,?,?)', [b.id, b.name, JSON.stringify(ch.record), b.version, Date.now()]);
             continue;
           }
+          if (dataset === 'plans') {
+            // Read-only dataset: the server copy always wins (tombstone or a record this build cannot read → removed).
+            const p = !ch.deleted && ch.record ? parsePlan(ch.record) : null;
+            await d.runAsync('DELETE FROM plan_items WHERE plan_id = ?', [ch.id]);
+            await d.runAsync('DELETE FROM plans WHERE id = ?', [ch.id]);
+            if (!p) continue;
+            // The plan row keeps the record without items; each item row keeps the server's item as sent (wire names).
+            const { items: rawItems, ...head } = ch.record as R & { items?: unknown };
+            const rawById = new Map((Array.isArray(rawItems) ? (rawItems as R[]) : []).map((x) => [String(x.id), x]));
+            await d.runAsync('INSERT INTO plans (id, kind, period_start, period_end, data, version, updated_at) VALUES (?,?,?,?,?,?,?)', [
+              p.id, p.kind, p.periodStart, p.periodEnd, JSON.stringify(head), p.version, Date.now(),
+            ]);
+            for (const i of p.items) {
+              // customer_id: '' for an ACTIVITY item without a customer (column NOT NULL since the Phase 8 migration).
+              await d.runAsync('INSERT OR REPLACE INTO plan_items (id, plan_id, date, sequence, visit_id, customer_id, data) VALUES (?,?,?,?,?,?,?)', [
+                i.id, p.id, i.date, i.sequence, i.visitId, i.customerId ?? '', JSON.stringify({ ...rawById.get(i.id), planId: p.id }),
+              ]);
+            }
+            continue;
+          }
           if (dataset === 'customers' && ch.deleted) {
             // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
             // it goes from the phone even with unsent edits. Those edits are not dropped: every unsynced op on it (queued,
@@ -475,8 +632,17 @@ export function createRepositories(db: Db) {
         }
       });
     },
+    /** After a dataset's pull completed: plans older than the server's 35-day window are pruned (§11.7). */
+    async afterPull(dataset: PullDataset) {
+      if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), plansWindow(opts.plansWindowDays?.())));
+    },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
+      if (dataset === 'plans') {
+        await d.runAsync('DELETE FROM plan_items');
+        await d.runAsync('DELETE FROM plans');
+        return;
+      }
       const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
       if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
       else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
@@ -503,8 +669,9 @@ export function createRepositories(db: Db) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, beats, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+  return { customers, beats, plans, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
 }
+
 
 /** Review M8: the lat/lng box around `p` that holds every point within `radiusM` (null without a point). */
 export function boundingBox(p: { lat?: number | null; lng?: number | null }, radiusM: number): { minLat: number; maxLat: number; minLng: number; maxLng: number } | null {
@@ -552,6 +719,7 @@ function fromCamelVisit(r: R): Visit {
     missedReason: str(r.missedReason), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     completedAt: str(r.completedAt), version: num(r.version),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng),
+    userId: str(r.userId ?? r.user_id),
   };
 }
 function fromCamelAttendance(r: R): Attendance {

@@ -14,6 +14,8 @@ export const ERROR_CODES = [
   'DUPLICATE_SUSPECTED',
   // Phase 7 §11.6: 409 with details { impact } — a beat change with future work needs confirmImpact (web only today).
   'IMPACT_CONFIRMATION_REQUIRED',
+  // Phase 8 (PHASE8_CONTRACT §11.0): 409 { metricCode?, nodeId?, parentValue, allocated, remaining } — target shares.
+  'EXCEEDS_PARENT',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;

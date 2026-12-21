@@ -34,6 +34,9 @@ export function describeError(e: unknown): ErrorText {
     if (approval === 'NOT_APPROVER' && detailString(e, 'scope') === 'OUT_OF_SCOPE') return { key: 'errors.approval.NOT_APPROVER_OUT_OF_SCOPE' };
     return { key: `errors.approval.${approval}` };
   }
+  // PHASE8 §11.1 / §11.5: planning refusals are CONFLICT / FORBIDDEN + details.reason, or VALIDATION_FAILED issue codes.
+  const planning = planningErrorKey(e);
+  if (planning) return planning;
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
@@ -51,6 +54,36 @@ export function describeError(e: unknown): ErrorText {
     if (list.includes('comment')) return { key: 'errors.EVIDENCE_REQUIRED_comment' };
   }
   return { key: `errors.${e.code}` };
+}
+
+/** Planning reasons the phone can meet (change requests, issues): CONFLICT / FORBIDDEN details.reason. */
+export const PLANNING_REASONS = [
+  'PLAN_EDITABLE', 'PLAN_CLOSED', 'SAME_DAY_CHANGE_BLOCKED', 'CHANGE_PENDING', 'PLAN_CHANGED', 'VERSION_CONFLICT', 'POLICY_FIELD_CHANGES_OFF', 'NO_MANAGER',
+  // client-side (review L8): the plan copy on the phone has no version → refused before sending, sync started.
+  'PLAN_VERSION_UNKNOWN',
+  // §11.10: a move / change already waiting for approval.
+  'APPROVAL_PENDING',
+] as const;
+/** VALIDATION_FAILED issue codes of a change request / missed visit with their own text. */
+export const PLANNING_ISSUE_CODES = [
+  'EMPTY_CHANGE', 'PAST_DAY', 'ITEM_EXECUTED', 'REMARK_REQUIRED', 'CAPACITY_EXCEEDED', 'DUPLICATE_VISIT',
+  // §11.10: planning horizon (params { daysAhead, lastStartDate }) and level responsibility (params { responsibility }).
+  'BEYOND_HORIZON', 'LEVEL_NOT_RESPONSIBLE',
+] as const;
+
+function planningErrorKey(e: ApiError): ErrorText | null {
+  const reason = detailString(e, 'reason');
+  if ((e.code === 'CONFLICT' || e.code === 'FORBIDDEN') && reason && (PLANNING_REASONS as readonly string[]).includes(reason)) return { key: `errors.planning.${reason}` };
+  if (e.code === 'VALIDATION_FAILED') {
+    const hit = validationIssues(e).find((i) => (PLANNING_ISSUE_CODES as readonly string[]).includes(i.code));
+    if (hit) {
+      const daysAhead = hit.params?.daysAhead;
+      return hit.code === 'BEYOND_HORIZON' && typeof daysAhead === 'number'
+        ? { key: 'errors.planning.BEYOND_HORIZON', params: { daysAhead } }
+        : { key: `errors.planning.${hit.code}` };
+    }
+  }
+  return null;
 }
 
 /** PASSWORD_POLICY_FAILED details.rules[] → known rule keys (unknown rule names are ignored). */

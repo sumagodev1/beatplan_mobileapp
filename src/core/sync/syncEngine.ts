@@ -508,7 +508,7 @@ export class SyncEngine {
   }
 
   private async pullAll(report: SyncReport) {
-    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats'];
+    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans'];
     for (const ds of datasets) {
       const moduleKey = DATASET_MODULE[ds];
       // Disabled module: its data is not pulled at all (the server would answer 403 MODULE_NOT_ENABLED).
@@ -567,7 +567,10 @@ export class SyncEngine {
         report.pulled += res.changes.length;
         cursor = res.nextCursor;
         await this.deps.cursors.set(ds, cursor);
-        if (!res.hasMore) break;
+        if (!res.hasMore) {
+          await this.deps.applier.afterPull?.(ds);
+          break;
+        }
       }
     }
   }

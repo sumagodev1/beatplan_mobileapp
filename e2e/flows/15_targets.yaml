@@ -1,0 +1,21 @@
+appId: ${APP_ID}
+name: Phase 8 — My targets (month / week) and the Home targets card with "as of" after opening the screen
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "home-targets"
+- assertVisible:
+    id: "targets-screen"
+- assertVisible:
+    id: "targets-period"
+- assertVisible: "Gap"
+- tapOn:
+    id: "targets-kind-WEEK"
+- tapOn:
+    id: "targets-kind-MONTH"
+- tapOn:
+    id: "targets-back"
+- assertVisible: "As of .*"
+- takeScreenshot: p8_home_targets

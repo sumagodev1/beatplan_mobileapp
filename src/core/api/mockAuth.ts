@@ -357,7 +357,11 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const u = await currentUser();
       return {
         user: { id: u.id, name: u.name, mobile: u.mobile, email: u.email, employeeCode: u.employeeCode, profileConfirmedAt: s.profiles[u.id]?.profileConfirmedAt ?? null },
-        tenant: { id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE', timezone: 'Asia/Kolkata' },
+        tenant: {
+          id: 't-demo', name: 'Sumago Demo FMCG', orgCode: DEMO_ORG, status: 'ACTIVE', timezone: 'Asia/Kolkata',
+          // §11.9: display formats (same values as the bootstrap org settings).
+          formats: { timezone: 'Asia/Kolkata', dateFormat: 'DD/MM/YYYY', timeFormat: 'hh:mm A', currency: 'INR', locale: 'en-IN', language: 'en', distanceUnit: 'KM', weekStart: 1 },
+        },
         channels: u.channels,
         roles: u.roles.map((r) => ({ ...r })),
         permissions: [...u.permissions],

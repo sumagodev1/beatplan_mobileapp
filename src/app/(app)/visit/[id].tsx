@@ -3,18 +3,25 @@ import { Linking } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
-import { getLocation } from '../../../core/location';
-import { formatTime } from '../../../i18n';
-import { actionLabel, availableActions, label, needsComment, stateOf, transitionFor } from '../../../core/workflow/workflow';
-import { validate, visitCompleteSchema, visitMissedSchema, type FieldErrors } from '../../../validation/schemas';
+import { formatDay, formatTime } from '../../../i18n';
+import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
+import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { spacing } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { Sheet } from '../../../ui/forms/pickers';
-import { ModuleGate } from '../../../ui/moduleGate';
+import { InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
-import { MASTER_LIST } from '../../../core/masterLists';
+import { MASTER_LIST, remarkRequired } from '../../../core/masterLists';
+import { canViewPlans } from '../../../core/authz';
+import { isModuleEnabled } from '../../../core/modules';
+import { useMasters } from '../../../ui/customers';
+import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
+import { LocatingNotice, useLocate } from '../../../ui/locate';
+import { isOwnVisit } from '../../../core/visitProgress';
+import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
+import { addDays } from '../../../core/calendar';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -34,21 +41,37 @@ export default function VisitScreenRoute() {
   );
 }
 
+/** Days after the visit searched for the follow-up of moved work (the plans pull keeps about five weeks). */
+const FOLLOW_UP_DAYS = 42;
+
 function VisitScreen() {
   const { t, i18n } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
   // (location disclosure first).
-  const canExecute = useCan('visit.execute');
+  const canAct = useCan('visit.execute');
+  const meId = useApp((s) => s.bootstrap?.user.id ?? null);
+  const { locating, locate, skip } = useLocate();
+  const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data, loading, error: loadError, reload } = useLocalQuery(async () => {
     const visit = await repos.visits.get(id);
     const customer = visit ? await repos.customers.get(visit.customerId) : null;
     const [outcomes, reasons] = await Promise.all([repos.masters.list(MASTER_LIST.visitOutcome), repos.masters.list(MASTER_LIST.missedReason)]);
-    return { visit, customer, outcomes, reasons };
-  }, [id]);
+    // PHASE8 §3: the plan item behind this visit (source badge + history), when plans are on.
+    const planItem = visit && plansOn ? ((await repos.plans.itemsForVisits([visit.id])).get(visit.id) ?? null) : null;
+    // Simulator run: work that moved away (carried forward / rescheduled / reassigned) says where it went, when the
+    // follow-up item is in the plans on the phone.
+    const followUp =
+      visit && planItem && MOVED_AWAY_STATES.has(planItem.state)
+        ? followUpOf(planItem, (await repos.plans.overlapping(visit.plannedDate, addDays(visit.plannedDate, FOLLOW_UP_DAYS))).flatMap((p) => p.items))
+        : null;
+    return { visit, customer, outcomes, reasons, planItem, followUp };
+  }, [id, plansOn]);
+  const planMasters = useMasters(PLAN_LISTS);
+  const historyText = usePlanHistoryText(planMasters.labelOf);
 
   const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
   /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
@@ -73,7 +96,12 @@ function VisitScreen() {
     return bare(<ErrorView message={t('visit.notFound')} action={{ title: t('common.back'), onPress: goBack, testID: 'visit-back' }} />);
   }
   const state = stateOf(wf, visit.status);
+  // Review B4: a team member's visit (a manager's pull) is shown read-only: no check-in, no actions.
+  const own = isOwnVisit(visit, meId);
+  const canExecute = canAct && own;
   const workflowActs = availableActions(wf, visit.status);
+  /** The device position for this step: "Getting location…" while waiting; skippable when the step needs no GPS. */
+  const where = (action: string) => locate(needsGps(transitionFor(wf, visit.status, action)));
   const acts = canExecute ? workflowActs : [];
   const opts = (list: { code: string; labels: Record<string, string | undefined> }[]) => list.map((m) => ({ value: m.code, label: label(m.labels, i18n.language, m.code) }));
 
@@ -101,7 +129,7 @@ function VisitScreen() {
     const reason = notes.trim();
     if (needsComment(transitionFor(wf!, visit!.status, pending)) && !reason) return setErrors({ notes: { key: 'visit.commentRequired' } });
     setErrors({});
-    if (await run(async () => actions.runVisitAction(visit!.id, pending, reason || null, await getLocation(false)))) setPending(null);
+    if (await run(async () => actions.runVisitAction(visit!.id, pending, reason || null, await where(pending)))) setPending(null);
   }
   const closeConfirm = () => {
     setPending(null);
@@ -114,12 +142,14 @@ function VisitScreen() {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await getLocation(false)))) goBack();
+      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete')))) goBack();
     } else if (mode === 'missed') {
-      const v = validate(visitMissedSchema, { reason: choice ?? '', notes });
+      // PHASE8 §3: the remark is required when the chosen reason's master metadata says so (tenant data).
+      const needsRemark = (code: string) => remarkRequired(data?.reasons.find((r) => r.code === code));
+      const v = validate(visitMissedSchemaFor(needsRemark), { reason: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
-      if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await getLocation(false)))) goBack();
+      if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await where('mark_missed')))) goBack();
     }
   }
 
@@ -147,7 +177,9 @@ function VisitScreen() {
   const phone = customer?.phone;
 
   const footer =
-    mode !== null ? (
+    locating && !pending ? (
+      <LocatingNotice state={locating} onSkip={skip} />
+    ) : mode !== null ? (
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
         <Button title={t('common.cancel')} variant="ghost" onPress={() => setMode(null)} />
@@ -159,7 +191,7 @@ function VisitScreen() {
         title={t('visit.checkIn')}
         subtitle={customer?.name ?? null}
         loading={busy}
-        onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await getLocation(false))))}
+        onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))}
       />
     ) : primary === 'complete' ? (
       <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => setMode('complete'))} />
@@ -196,22 +228,30 @@ function VisitScreen() {
         {visit.checkInAt ? <Body muted>{t('visit.checkedInAt', { time: formatTime(visit.checkInAt, i18n.language) })}</Body> : null}
         {visit.completedAt ? <Body muted>{t('visit.completedAt', { time: formatTime(visit.completedAt, i18n.language) })}</Body> : null}
         <Body muted={!visit.notes}>{visit.notes ?? t('visit.noNotes')}</Body>
+        {data?.planItem ? (
+          <Row style={{ flexWrap: 'wrap' }}>
+            <PlanSourceBadge item={data.planItem} testID="visit-plan-source" />
+          </Row>
+        ) : null}
+        <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
+        {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
+      {!own ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
       <InlineError testID="visit-error" message={err} />
 
       {mode === null ? (
         <>
           {acts.includes('check_in') && primary !== 'check_in' ? (
-            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await getLocation(false))))} />
+            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))} />
           ) : null}
           {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => setMode('complete'))} /> : null}
           {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}
           {otherActs.map((a) => (
             <Button key={a} testID={`visit-action-${a}`} title={nameOf(a)} variant="secondary" loading={busy && pending === a} onPress={() => startAction(a)} />
           ))}
-          {!canExecute && workflowActs.length ? <Body testID="visit-view-only" muted>{t('authz.viewOnly')}</Body> : null}
-          {!primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
+          {own && !canExecute && workflowActs.length ? <Body testID="visit-view-only" muted>{t('authz.viewOnly')}</Body> : null}
+          {own && !primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
       ) : (
         <Card>
@@ -223,7 +263,17 @@ function VisitScreen() {
             onChange={setChoice}
             error={fieldError(mode === 'complete' ? 'outcome' : 'reason')}
           />
-          <TextField testID="visit-notes" label={t('visit.notes')} placeholder={t('visit.notesPlaceholder')} value={notes} onChangeText={setNotes} multiline maxLength={500} error={fieldError('notes')} />
+          <TextField
+            testID="visit-notes"
+            label={mode === 'missed' ? (choice && remarkRequired(data?.reasons.find((r) => r.code === choice)) ? t('visit.remarkRequired') : t('visit.remarkOptional')) : t('visit.notes')}
+            placeholder={t('visit.notesPlaceholder')}
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            maxLength={500}
+            error={fieldError('notes')}
+          />
+          {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
         </Card>
       )}
       <Sheet
@@ -257,6 +307,7 @@ function VisitScreen() {
           maxLength={2000}
           error={fieldError('notes')}
         />
+        <LocatingNotice state={locating} onSkip={skip} testID="visit-action-locating" />
         <InlineError testID="visit-action-error" message={err} />
       </Sheet>
     </Screen>

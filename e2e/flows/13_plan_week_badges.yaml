@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: Phase 8 — My plan week view, "This week so far", carry-forward / moved-from badges with history, en / hi / mr
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- assertVisible:
+    id: "week-plan"
+- assertVisible:
+    id: "week-summary"
+- assertVisible: "This week so far"
+- assertVisible: "Carried forward"
+- assertVisible: "Carried from .*"
+- takeScreenshot: p8_myplan_en
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-language"
+- tapOn:
+    id: "lang-hi"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- assertVisible: "इस हफ़्ते अब तक"
+- takeScreenshot: p8_myplan_hi
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-language"
+- tapOn:
+    id: "lang-mr"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- assertVisible: "या आठवड्यात आतापर्यंत"
+- takeScreenshot: p8_myplan_mr

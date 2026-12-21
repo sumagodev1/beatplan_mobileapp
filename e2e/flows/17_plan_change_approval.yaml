@@ -1,0 +1,75 @@
+appId: ${APP_ID}
+name: Phase 8 — plan change request (online only) and the manager's decision in the approvals inbox
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "plan-change-open"
+- assertVisible: "Plan changes need a connection."
+- tapOn:
+    id: "plan-change-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "plan-change-open"
+- tapOn: "Remove"
+- tapOn:
+    id: "plan-change-reason"
+- inputText: "Shop closed on that day"
+- tapOn:
+    id: "plan-change-submit"
+- assertVisible: "Request sent"
+- tapOn:
+    id: "plan-change-done"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-logout"
+- tapOn: "Log out"
+- runFlow: ../subflows/login_manager.yaml
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-approvals"
+- tapOn:
+    id: "approvals-list"
+- assertVisible:
+    id: "approval-plan-summary"
+- tapOn:
+    id: "approval-reject"
+- tapOn:
+    id: "approval-confirm"
+- assertVisible: "Enter a reason."
+- tapOn:
+    id: "approval-reason"
+- inputText: "Keep the visit"
+- tapOn:
+    id: "approval-confirm"
+- assertVisible: "Rejected"
