@@ -6,7 +6,7 @@ import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from 
 import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
-import { parseChangeRequestRow } from '../plans';
+import { parseChangeRequestRow, parsePlan } from '../plans';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -68,6 +68,12 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     },
     async planChangeRequest(planId, body, operationId) {
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
+    },
+    async planTransition(planId, body, operationId) {
+      const record = await http.request<Record<string, unknown>>(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, { method: 'POST', body, idempotencyKey: operationId });
+      const plan = parsePlan(record);
+      if (!plan) throw new ApiError('UNKNOWN', 'Invalid plan payload', true);
+      return { plan, record };
     },
     myIssues: async (box, page) => {
       const res = await http.request<{ data: unknown; pagination: unknown }>('/mobile/issues', { query: { box, page, pageSize: ISSUE_PAGE_SIZE }, envelope: true });

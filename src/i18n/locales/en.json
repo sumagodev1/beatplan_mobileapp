@@ -549,7 +549,10 @@
       "REMARK_REQUIRED": "Please add a remark for this reason.",
       "CAPACITY_EXCEEDED": "That day already has the most visits allowed.",
       "DUPLICATE_VISIT": "This {{customer}} is already planned on that day.",
-      "PLAN_VERSION_UNKNOWN": "Your plan on this phone is not up to date. It is syncing now; try again in a moment."
+      "PLAN_VERSION_UNKNOWN": "Your plan on this phone is not up to date. It is syncing now; try again in a moment.",
+      "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
+      "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
+      "APPROVAL_PENDING": "This is already waiting for approval."
     }
   },
   "validation": {
@@ -1071,7 +1074,14 @@
       "appliedTitle": "Change applied",
       "appliedBody": "Your plan was updated. It will refresh on the next sync.",
       "draft": "Your plan is still a draft: your manager edits it.",
-      "closed": "This week's plan is closed and can no longer change."
+      "closed": "This week's plan is closed and can no longer change.",
+      "last": {
+        "PENDING": "Change request waiting for approval",
+        "APPROVED": "Change request approved",
+        "REJECTED": "Change request rejected",
+        "CANCELLED": "Change request cancelled",
+        "note": "Manager's note: {{note}}"
+      }
     },
     "state": {
       "EXECUTED": "Done",
@@ -1117,6 +1127,15 @@
       "pending": "Pending",
       "carriedForward": "Carried forward",
       "adherence": "Plan followed"
+    },
+    "upcoming": {
+      "title": "My next plans",
+      "range": "{{from}} – {{to}}",
+      "waiting": "Waiting for approval",
+      "noStops": "No stops yet",
+      "send": "Send for approval",
+      "sent": "Sent to your manager for approval.",
+      "needsOnline": "Connect to the internet to send the plan."
     }
   },
   "targets": {

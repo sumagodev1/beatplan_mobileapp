@@ -85,7 +85,14 @@ function dayMinus(day: string, n: number): string {
 export type RepositoryOptions = {
   /** The organization's day (tenant time zone) for date rules such as the plans prune; default the device's UTC day. */
   today?: () => string;
+  /** §11.10 policy `planning.syncPullWindowDays` (the server's plans window); default PLANS_WINDOW_DAYS. */
+  plansWindowDays?: () => number | null | undefined;
 };
+
+/** The plans prune window: the organization's `planning.syncPullWindowDays` when it is a sane day count, else 35. */
+export function plansWindow(v: unknown): number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366 ? v : PLANS_WINDOW_DAYS;
+}
 
 export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
@@ -627,7 +634,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
     /** After a dataset's pull completed: plans older than the server's 35-day window are pruned (§11.7). */
     async afterPull(dataset: PullDataset) {
-      if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), PLANS_WINDOW_DAYS));
+      if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), plansWindow(opts.plansWindowDays?.())));
     },
     async resetDataset(dataset: PullDataset) {
       const d = await db();

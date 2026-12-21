@@ -25,6 +25,7 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows
 | 15_targets | Phase 8 §4: My targets month / week; Home targets card per type with "as of" |
 | 16_issues | Phase 8 §11.9: issues boxes, raise (validation), reply from the detail footer |
 | 17_plan_change_approval | Phase 8: change request online only, manager rejects with a required reason in the approvals inbox (`subflows/login_manager.yaml`) |
+| 18_plan_submit_approval | Phase 8 close-out (live API): field user sends next week's draft plan ("My next plans"), manager approves in the inbox (person, stops per day), the phone shows Approved |
 
 Auth/device states are set from **Developer tools** (drawer → Profile, the drawer item `drawer-item-devtools`, or the link on the org-code screen) — mock mode only.
 

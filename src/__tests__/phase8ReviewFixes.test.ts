@@ -165,6 +165,21 @@ describe('repository queries', () => {
     await repos.applier.afterPull!('customers');
     expect(calls).toEqual([]);
   });
+  it('the prune window follows policy planning.syncPullWindowDays (§11.10 P8-S4); absent / invalid → 35', async () => {
+    const { calls, fake } = fakeDb();
+    let windowDays: unknown = 14;
+    const repos = createRepositories(async () => fake as never, { today: () => '2026-12-21', plansWindowDays: () => windowDays as number });
+    await repos.applier.afterPull!('plans');
+    expect(calls.map((c) => c.params[0])).toEqual(['2026-12-07', '2026-12-07']);
+    calls.length = 0;
+    windowDays = undefined;
+    await repos.applier.afterPull!('plans');
+    expect(calls.map((c) => c.params[0])).toEqual(['2026-11-16', '2026-11-16']);
+    calls.length = 0;
+    windowDays = -3;
+    await repos.applier.afterPull!('plans');
+    expect(calls.map((c) => c.params[0])).toEqual(['2026-11-16', '2026-11-16']);
+  });
 });
 
 describe('sync engine: afterPull runs once the dataset reached its last page', () => {

@@ -502,3 +502,92 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
     expect(String(line.props.children)).not.toMatch(/To Rahul/);
   });
 });
+
+describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
+  const summary = { periodStart: WEEK[0]!, periodEnd: WEEK[6]!, periodLabel: 'W', frozen: false,
+    figures: { planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, adherencePct: null, coveragePct: null, achievementPct: null } };
+  const nextStart = addDays(WEEK[0]!, 7);
+  const base = plans.find((p) => p.kind === 'WEEK')!;
+  const draft: Plan = {
+    ...base, id: 'w-next', periodStart: nextStart, periodEnd: addDays(nextStart, 6), status: 'DRAFT', statusLabels: { en: 'Draft', hi: 'ड्राफ़्ट', mr: 'मसुदा' },
+    statusCategory: 'OPEN', locked: false, pendingApproval: false, version: 2, changeRequests: [],
+    items: base.items.slice(0, 3).map((i, k) => ({ ...i, id: `n-${k}`, planId: 'w-next', date: addDays(nextStart, k === 2 ? 1 : 0), state: 'PLANNED', visitId: null })),
+  };
+  const withSubmit = () => boot({ permissions: [...demoBootstrap.permissions, 'plan.record.submit'] });
+  beforeEach(() => {
+    jest.spyOn(actions, 'myWeekSummary').mockResolvedValue(summary);
+    jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set());
+    jest.spyOn(repos.plans, 'overlapping').mockImplementation(async (from: string, to: string) => (to > WEEK[6]! ? [...plans, draft] : plans).filter((p) => p.periodEnd >= from && p.periodStart <= to));
+  });
+  it('my next plan shows its range, status and stops per day; "Send for approval" sends it once per attempt', async () => {
+    useApp.setState({ bootstrap: withSubmit() });
+    const send = jest.spyOn(actions, 'submitMyPlan').mockResolvedValue({ ...draft, status: 'SUBMITTED', pendingApproval: true });
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('upcoming-plan-w-next')).toBeTruthy();
+    expect(screen.getByText('Draft')).toBeTruthy();
+    expect(screen.getByTestId(`upcoming-plan-day-w-next-${nextStart}`)).toBeTruthy();
+    expect(screen.getByTestId(`upcoming-plan-day-w-next-${addDays(nextStart, 1)}`)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('upcoming-plan-send-w-next'));
+    expect(await screen.findByText('Sent to your manager for approval.')).toBeTruthy();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: 'w-next', version: 2 }), 'id-1');
+  });
+  it('without plan.record.submit there is no send button', async () => {
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('upcoming-plan-w-next')).toBeTruthy();
+    expect(screen.queryByTestId('upcoming-plan-send-w-next')).toBeNull();
+  });
+  it('offline the send button is off and says why', async () => {
+    useApp.setState({ bootstrap: withSubmit(), online: false });
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('upcoming-plan-send-w-next')).toBeTruthy();
+    expect(screen.getByText('Connect to the internet to send the plan.')).toBeTruthy();
+  });
+  it('a refusal is shown in the card (translated error)', async () => {
+    useApp.setState({ bootstrap: withSubmit() });
+    jest.spyOn(actions, 'submitMyPlan').mockRejectedValue(new ApiError('INVALID_TRANSITION', 'x', false, undefined, 409));
+    render(<PlansScreen />);
+    fireEvent.press(await screen.findByTestId('upcoming-plan-send-w-next'));
+    expect(await screen.findByText('This action is not allowed now.')).toBeTruthy();
+  });
+  it('waiting / decided: the waiting pill, and the latest change request with the manager note (hi)', async () => {
+    const waiting: Plan = { ...draft, status: 'SUBMITTED', pendingApproval: true, locked: true,
+      changeRequests: [{ id: 'c1', status: 'REJECTED', reason: 'r', decisionComment: 'Keep Navkar', decidedAt: null, createdAt: '2026-12-21T06:00:00Z' }] };
+    jest.spyOn(repos.plans, 'overlapping').mockImplementation(async (_f: string, to: string) => (to > WEEK[6]! ? [...plans, waiting] : plans));
+    useApp.setState({ bootstrap: withSubmit() });
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('upcoming-plan-waiting-w-next')).toBeTruthy();
+    expect(screen.queryByTestId('upcoming-plan-send-w-next')).toBeNull();
+    expect(screen.getByText('Change request rejected')).toBeTruthy();
+    expect(screen.getByText("Manager's note: Keep Navkar")).toBeTruthy();
+    await setLang('hi');
+    expect(await screen.findByText('बदलाव अनुरोध अस्वीकार हुआ')).toBeTruthy();
+  });
+  it('the app prunes plans with the bootstrap policy planning.syncPullWindowDays (35 when absent)', async () => {
+    const prune = jest.spyOn(repos.plans, 'pruneEndedBefore').mockResolvedValue(0);
+    const b = boot();
+    useApp.setState({ bootstrap: { ...b, policy: { ...b.policy, planning: { ...(b.policy?.planning ?? {}), syncPullWindowDays: 10 } } } as Bootstrap });
+    await repos.applier.afterPull!('plans');
+    expect(prune).toHaveBeenLastCalledWith(addDays(TODAY, -10));
+    useApp.setState({ bootstrap: { ...b, policy: { ...b.policy, planning: {} } } as Bootstrap });
+    await repos.applier.afterPull!('plans');
+    expect(prune).toHaveBeenLastCalledWith(addDays(TODAY, -35));
+  });
+  it('submitMyPlan: permission, online and version checks; the server answer is kept when the pull was older', async () => {
+    useApp.setState({ bootstrap: boot() });
+    await expect(actions.submitMyPlan(draft, 'o')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    useApp.setState({ bootstrap: withSubmit(), online: false });
+    await expect(actions.submitMyPlan(draft, 'o')).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    useApp.setState({ online: true });
+    jest.spyOn(actions, 'syncNow').mockResolvedValue(undefined as never);
+    await expect(actions.submitMyPlan({ ...draft, version: null }, 'o')).rejects.toMatchObject({ details: { reason: 'PLAN_VERSION_UNKNOWN' } });
+    const record = { id: 'w-next', version: 3 };
+    jest.spyOn(api, 'planTransition').mockResolvedValue({ plan: { ...draft, version: 3, status: 'SUBMITTED' }, record });
+    const apply = jest.spyOn(repos.applier, 'applyChanges').mockResolvedValue(undefined as never);
+    const before = useApp.getState().dataVersion;
+    const res = await actions.submitMyPlan(draft, 'op-9');
+    expect(res.status).toBe('SUBMITTED');
+    expect(api.planTransition).toHaveBeenCalledWith('w-next', { action: 'submit', version: 2 }, 'op-9');
+    expect(apply).toHaveBeenCalledWith('plans', [expect.objectContaining({ id: 'w-next', record })]);
+    expect(useApp.getState().dataVersion).toBe(before + 1);
+  });
+});

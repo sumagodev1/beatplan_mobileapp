@@ -164,6 +164,16 @@ export function canRequestPlanChange(a: AuthzLike & PolicyHolder): boolean {
   return gateAllows(a, PLAN_CHANGE_PERMISSIONS) && policyValue(a, FIELD_CHANGE_POLICY) !== false;
 }
 
+/**
+ * §11.10 (B1): sending my own weekly plan for approval from the phone (`POST /mobile/plans/:id/transitions`). The server
+ * checks the plan workflow transition's permission — `plan.record.submit` by default, not in the default field role
+ * (organizations grant it). No navigation gate exists for it: the permission itself decides whether the button shows.
+ */
+export const PLAN_SUBMIT_PERMISSION = 'plan.record.submit' as const;
+export function canSubmitOwnPlan(a: AuthzLike): boolean {
+  return gateAllows(a, PLAN_VIEW_PERMISSIONS) && gateAllows(a, [PLAN_SUBMIT_PERMISSION]);
+}
+
 /** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
 export function canPullDataset(a: AuthzLike, dataset: string): boolean {
   const set = SYNC_PULL_PERMISSIONS[dataset];

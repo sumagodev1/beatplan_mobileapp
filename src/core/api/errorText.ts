@@ -36,7 +36,7 @@ export function describeError(e: unknown): ErrorText {
   }
   // PHASE8 §11.1 / §11.5: planning refusals are CONFLICT / FORBIDDEN + details.reason, or VALIDATION_FAILED issue codes.
   const planning = planningErrorKey(e);
-  if (planning) return { key: planning };
+  if (planning) return planning;
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
@@ -61,16 +61,27 @@ export const PLANNING_REASONS = [
   'PLAN_EDITABLE', 'PLAN_CLOSED', 'SAME_DAY_CHANGE_BLOCKED', 'CHANGE_PENDING', 'PLAN_CHANGED', 'VERSION_CONFLICT', 'POLICY_FIELD_CHANGES_OFF', 'NO_MANAGER',
   // client-side (review L8): the plan copy on the phone has no version → refused before sending, sync started.
   'PLAN_VERSION_UNKNOWN',
+  // §11.10: a move / change already waiting for approval.
+  'APPROVAL_PENDING',
 ] as const;
 /** VALIDATION_FAILED issue codes of a change request / missed visit with their own text. */
-export const PLANNING_ISSUE_CODES = ['EMPTY_CHANGE', 'PAST_DAY', 'ITEM_EXECUTED', 'REMARK_REQUIRED', 'CAPACITY_EXCEEDED', 'DUPLICATE_VISIT'] as const;
+export const PLANNING_ISSUE_CODES = [
+  'EMPTY_CHANGE', 'PAST_DAY', 'ITEM_EXECUTED', 'REMARK_REQUIRED', 'CAPACITY_EXCEEDED', 'DUPLICATE_VISIT',
+  // §11.10: planning horizon (params { daysAhead, lastStartDate }) and level responsibility (params { responsibility }).
+  'BEYOND_HORIZON', 'LEVEL_NOT_RESPONSIBLE',
+] as const;
 
-function planningErrorKey(e: ApiError): string | null {
+function planningErrorKey(e: ApiError): ErrorText | null {
   const reason = detailString(e, 'reason');
-  if ((e.code === 'CONFLICT' || e.code === 'FORBIDDEN') && reason && (PLANNING_REASONS as readonly string[]).includes(reason)) return `errors.planning.${reason}`;
+  if ((e.code === 'CONFLICT' || e.code === 'FORBIDDEN') && reason && (PLANNING_REASONS as readonly string[]).includes(reason)) return { key: `errors.planning.${reason}` };
   if (e.code === 'VALIDATION_FAILED') {
     const hit = validationIssues(e).find((i) => (PLANNING_ISSUE_CODES as readonly string[]).includes(i.code));
-    if (hit) return `errors.planning.${hit.code}`;
+    if (hit) {
+      const daysAhead = hit.params?.daysAhead;
+      return hit.code === 'BEYOND_HORIZON' && typeof daysAhead === 'number'
+        ? { key: 'errors.planning.BEYOND_HORIZON', params: { daysAhead } }
+        : { key: `errors.planning.${hit.code}` };
+    }
   }
   return null;
 }

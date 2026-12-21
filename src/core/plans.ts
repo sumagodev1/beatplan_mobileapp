@@ -238,6 +238,17 @@ export function parsePlanItem(v: unknown, planId?: string): PlanItem | null {
   return r.success ? { ...r.data, planId: r.data.planId ?? planId ?? null } : null;
 }
 
+/** The plan's change requests as the `plans` pull sends them (only what the phone shows: status + the manager's note). */
+const planChangeSchema = z.object({
+  id: z.string(),
+  status: z.enum(CHANGE_REQUEST_STATUSES).catch('PENDING'),
+  reason: z.string().catch(''),
+  decisionComment: z.string().nullish().catch(null).transform((v) => v ?? null),
+  decidedAt: z.string().nullish().catch(null).transform((v) => v ?? null),
+  createdAt: z.string().catch(''),
+});
+export type PlanChangeSummary = z.output<typeof planChangeSchema>;
+
 const planSchema = z
   .object({
     id: z.string(),
@@ -255,6 +266,11 @@ const planSchema = z
     lockedReason: optStr,
     pendingApproval: z.boolean().nullish().catch(null),
     version: optInt,
+    changeRequests: z
+      .array(z.unknown())
+      .nullish()
+      .catch([])
+      .transform((a) => (a ?? []).map((x) => planChangeSchema.safeParse(x)).filter((r) => r.success).map((r) => r.data)),
     /** Unreadable items are dropped one by one (the rest of the plan stays). */
     items: z
       .array(z.unknown())
@@ -280,6 +296,8 @@ const planSchema = z
     lockedReason: p.lockedReason,
     pendingApproval: p.pendingApproval ?? false,
     version: p.version,
+    /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
+    changeRequests: p.changeRequests,
     items: p.items.map((i) => ({ ...i, planId: i.planId ?? p.id })).sort(byDayAndSequence),
   }));
 export type Plan = z.output<typeof planSchema>;
@@ -562,4 +580,39 @@ export function planApprovalRows(entityKey: string, data: Record<string, unknown
     return rows;
   }
   return null;
+}
+
+/**
+ * §11.10 (B1) "My plans to come": my own WEEK plans after the shown week, plus a plan of the shown week that is still
+ * on the draft side (status category OPEN), earliest first — so a field user can see a draft prepared for him, send it
+ * for approval (when the role allows) and later see the manager's decision (status label) on the phone.
+ */
+export function upcomingWeekPlans(plans: readonly Plan[], week: { start: string; end: string }, meId: string | null | undefined): Plan[] {
+  return plans
+    .filter((p) => p.kind === 'WEEK' && (!meId || !p.ownerUserId || p.ownerUserId === meId))
+    .filter((p) => p.periodStart > week.end || (p.statusCategory === 'OPEN' && p.periodEnd >= week.start))
+    .sort((a, b) => (a.periodStart === b.periodStart ? a.id.localeCompare(b.id) : a.periodStart < b.periodStart ? -1 : 1));
+}
+
+/** Live stops per day of a plan (days without a stop are left out), in date order. */
+export function stopsPerDay(p: Pick<Plan, 'items'>): { date: string; count: number }[] {
+  const by = new Map<string, number>();
+  for (const i of p.items) if (i.date && isLiveItem(i)) by.set(i.date, (by.get(i.date) ?? 0) + 1);
+  return [...by.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, count]) => ({ date, count }));
+}
+
+/**
+ * May this plan be sent for approval from the phone? Draft side (status category OPEN), not already waiting for an
+ * approval and not locked (a SUBMITTED plan is OPEN too but locked / pending). The workflow is not on the phone: the
+ * server still decides (409 INVALID_TRANSITION).
+ */
+export function canSendForApproval(p: Pick<Plan, 'kind' | 'statusCategory' | 'pendingApproval' | 'locked' | 'version'>): boolean {
+  return p.kind === 'WEEK' && p.statusCategory === 'OPEN' && !p.pendingApproval && !p.locked && p.version !== null;
+}
+
+/** The latest change request of these plans (by request time) — how the field user learns the manager's decision. */
+export function latestChangeRequest(plans: readonly Pick<Plan, 'changeRequests'>[]): PlanChangeSummary | null {
+  let best: PlanChangeSummary | null = null;
+  for (const p of plans) for (const c of p.changeRequests ?? []) if (!best || c.createdAt > best.createdAt) best = c;
+  return best;
 }

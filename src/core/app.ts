@@ -18,7 +18,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -336,9 +336,11 @@ const rawApi: BeatplanApi =
       });
 export const api: BeatplanApi = withErrorInterceptor(rawApi, onApiError);
 
-export const repos = createRepositories(getDb, { today: () => orgToday() });
+// §11.10: plans older than the organization's pull window (policy planning.syncPullWindowDays) are pruned.
+const plansWindowDays = () => policyValue(get().bootstrap, 'planning.syncPullWindowDays') as number | undefined;
+export const repos = createRepositories(getDb, { today: () => orgToday(), plansWindowDays });
 /** The sync engine's own view of the database: every access is checked against the session epoch. */
-const syncRepos = createRepositories(syncDb, { today: () => orgToday() });
+const syncRepos = createRepositories(syncDb, { today: () => orgToday(), plansWindowDays });
 
 export const engine = new SyncEngine({
   store: new SqliteOutboxStore(syncDb),
@@ -1493,6 +1495,30 @@ export const actions = {
     }
     const res = await api.planChangeRequest(plan.id, changeRequestBody(plan, input.reason, input.changes), input.operationId);
     void actions.syncNow();
+    return res;
+  },
+
+  /**
+   * §11.10 (B1): send my own weekly plan (a draft-side, OPEN-category state) for approval — ONLINE only, permission
+   * `plan.record.submit`. One operationId per attempt from the screen (Idempotency-Key: a retry after a lost answer is
+   * replayed). The approval goes to my manager (owner-based routing); the result comes back through the `plans` pull.
+   */
+  async submitMyPlan(plan: Pick<Plan, 'id' | 'version' | 'kind'>, operationId: string): Promise<Plan> {
+    if (!canSubmitOwnPlan(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role cannot send plans for approval', false, { permission: PLAN_SUBMIT_PERMISSION });
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Sending a plan needs a connection', true);
+    if (plan.version === null || plan.version === undefined) {
+      void actions.syncNow();
+      throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
+    }
+    const { plan: res, record } = await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId);
+    // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
+    // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
+    await actions.syncNow(true).catch(() => null);
+    const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
+    if (!local || (local.version ?? 0) < (res.version ?? 0)) {
+      await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+    }
     return res;
   },
 

@@ -4,21 +4,21 @@
  * (marked "not published yet"). Every item shows its source badge and history. Holidays / weekly offs from the
  * calendar. "Request a change" opens the change request (online, permission + policy).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp, useOrgToday } from '../core/app';
-import { canRequestPlanChange } from '../core/authz';
-import { dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../core/calendar';
+import { actions, repos, useApp, useOrgToday, uuid } from '../core/app';
+import { canRequestPlanChange, canSubmitOwnPlan } from '../core/authz';
+import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { isLiveItem, sourceBadge, UNKNOWN_ITEM_STATE, weekPlan, type DayPlan, type PlanItem } from '../core/plans';
+import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
 import { formatClock, formatCount, formatDay, isSupported, LOCALE_TAG } from '../i18n';
 import type { MyWeekSummary } from '../core/weekSummary';
 import { Button, Card, Empty, ErrorView, Loading, Pill, Row } from './components';
 import { useMasters } from './customers';
-import { useLocalQuery } from './hooks';
+import { useErrorText, useLocalQuery } from './hooks';
 import { Icon } from './icons';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from './plans';
 import { font, radius, spacing, useTheme } from './theme';
@@ -48,7 +48,7 @@ export function WeekPlan() {
     const visitIds = days.flatMap((d) => d.plan?.items.map((i) => i.visitId).filter((v): v is string => !!v) ?? []);
     // One IN query for the week's visits (review M12 / L10), not one look-up per item.
     const onPhone = await repos.visits.existing(visitIds);
-    return { days, onPhone, any: plans.length > 0 };
+    return { days, onPhone, any: plans.length > 0, lastChange: latestChangeRequest(plans) };
   }, [week.join(',')]);
 
   const rows: Row_[] = useMemo(() => {
@@ -90,7 +90,9 @@ export function WeekPlan() {
         <View style={{ gap: spacing.md }}>
           {/* No weekly plan on the phone → no figures card (it would only show zeros above the empty state). */}
           {data?.any ? <WeekSummaryCard date={today} /> : null}
+          {data?.lastChange ? <ChangeRequestLine change={data.lastChange} testID="plan-last-change" /> : null}
           {changeButton}
+          <UpcomingPlans week={week} />
         </View>
       }
       ListEmptyComponent={<Empty icon="calendar" message={t('plan.emptyWeek')} />}
@@ -201,5 +203,99 @@ export function WeekSummaryCard({ date }: { date: string }) {
         ))}
       </Row>
     </Card>
+  );
+}
+
+/** How far after the shown week the phone looks for my next weekly plans (the server's pull window decides what is there). */
+const UPCOMING_DAYS = 70;
+
+/**
+ * §11.10 (B1) My next weekly plans: date range, status (the plan workflow's label — the manager's decision shows here
+ * after the next sync), stops per day, and "Send for approval" on a draft when the role has `plan.record.submit`.
+ * Online only for sending; one operationId per attempt (a retry after a lost answer is replayed by the server).
+ */
+export function UpcomingPlans({ week }: { week: readonly string[] }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const online = useApp((s) => s.online);
+  const meId = useApp((s) => s.bootstrap?.user.id ?? null);
+  const maySend = useApp((s) => canSubmitOwnPlan(s.bootstrap));
+  const errorText = useErrorText();
+  const start = week[0]!;
+  const end = week[6]!;
+  const { data } = useLocalQuery(async () => upcomingWeekPlans(await repos.plans.overlapping(start, addDays(end, UPCOMING_DAYS)), { start, end }, meId), [start, end, meId]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const ops = useRef(new Map<string, string>());
+  if (!data?.length) return null;
+  const send = async (p: Plan) => {
+    const key = `${p.id}:${p.version}`;
+    if (!ops.current.has(key)) ops.current.set(key, uuid());
+    setBusy(p.id);
+    setResult(null);
+    try {
+      await actions.submitMyPlan(p, ops.current.get(key)!);
+      setResult({ id: p.id, ok: true, text: t('plan.upcoming.sent') });
+    } catch (e) {
+      setResult({ id: p.id, ok: false, text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <View testID="upcoming-plans" style={{ gap: spacing.sm }}>
+      <Text accessibilityRole="header" style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{t('plan.upcoming.title')}</Text>
+      {data.map((p) => {
+        const perDay = stopsPerDay(p);
+        const total = perDay.reduce((n, d) => n + d.count, 0);
+        const sendable = maySend && canSendForApproval(p);
+        const mine = result?.id === p.id ? result : null;
+        return (
+          <Card key={p.id} testID={`upcoming-plan-${p.id}`}>
+            <Row style={{ flexWrap: 'wrap', gap: spacing.sm }}>
+              <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>
+                {t('plan.upcoming.range', { from: formatDay(p.periodStart, i18n.language), to: formatDay(p.periodEnd, i18n.language) })}
+              </Text>
+              {p.status ? <Pill testID={`upcoming-plan-status-${p.id}`} tone={p.statusCategory === 'CANCELLED' ? 'danger' : p.statusCategory === 'OPEN' ? 'neutral' : 'success'} label={label(p.statusLabels ?? undefined, i18n.language, p.status)} /> : null}
+              {p.pendingApproval ? <Pill testID={`upcoming-plan-waiting-${p.id}`} tone="warning" label={t('plan.upcoming.waiting')} /> : null}
+            </Row>
+            <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{total ? t('plan.stops', { count: total }) : t('plan.upcoming.noStops')}</Text>
+            {/* Stops per day as compact chips (the week list above stays the place for the stops themselves). */}
+            {perDay.length ? (
+              <Row style={{ flexWrap: 'wrap', gap: spacing.xs }}>
+                {perDay.map((d) => (
+                  <Pill key={d.date} testID={`upcoming-plan-day-${p.id}-${d.date}`} label={`${formatDay(d.date, i18n.language)} · ${formatCount(d.count, i18n.language)}`} />
+                ))}
+              </Row>
+            ) : null}
+            {sendable ? (
+              <View style={{ gap: spacing.xs }}>
+                <Button testID={`upcoming-plan-send-${p.id}`} icon="arrowUpRight" title={t('plan.upcoming.send')} disabled={!online || busy !== null} loading={busy === p.id} onPress={() => void send(p)} />
+                {!online ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center' }}>{t('plan.upcoming.needsOnline')}</Text> : null}
+              </View>
+            ) : null}
+            {p.changeRequests.length ? <ChangeRequestLine change={latestChangeRequest([p])!} testID={`upcoming-plan-change-${p.id}`} /> : null}
+            {mine ? <Text testID={`upcoming-plan-result-${p.id}`} style={{ color: mine.ok ? theme.success : theme.danger, fontSize: font.sm }}>{mine.text}</Text> : null}
+          </Card>
+        );
+      })}
+    </View>
+  );
+}
+
+const CHANGE_TONE: Record<PlanChangeSummary['status'], 'warning' | 'success' | 'danger' | 'neutral'> = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger', CANCELLED: 'neutral' };
+
+/** My latest change request and the manager's decision (+ note), from the `plans` pull — readable offline. */
+export function ChangeRequestLine({ change, testID }: { change: PlanChangeSummary; testID?: string }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const note = change.status !== 'PENDING' && change.decisionComment ? change.decisionComment : null;
+  return (
+    <View testID={testID} style={{ gap: 2 }}>
+      <Row style={{ flexWrap: 'wrap', gap: spacing.sm }}>
+        <Pill testID={testID ? `${testID}-status` : undefined} tone={CHANGE_TONE[change.status]} label={t(`plan.change.last.${change.status}`)} />
+      </Row>
+      {note ? <Text testID={testID ? `${testID}-note` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('plan.change.last.note', { note })}</Text> : null}
+    </View>
   );
 }

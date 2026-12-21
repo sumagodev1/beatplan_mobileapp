@@ -1,0 +1,62 @@
+appId: ${APP_ID}
+name: Phase 8 close-out — field user sends next week's draft plan for approval; the manager approves; the phone shows Approved
+# Live API only (EXPO_PUBLIC_API_MODE=live). Setup on the backend: the field role has plan.record.submit, and a DRAFT
+# WEEK plan of the field user exists within org_settings.planning.daysAhead (POST /admin/plans + /generate).
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- scrollUntilVisible:
+    element:
+      id: "upcoming-plan-send-.*"
+    direction: DOWN
+- assertVisible:
+    id: "upcoming-plan-day-.*"
+- tapOn:
+    id: "upcoming-plan-send-.*"
+- assertVisible: "Sent to your manager for approval."
+- assertVisible: "Waiting for approval"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-logout"
+- tapOn: "Log out"
+- runFlow: ../subflows/login_manager.yaml
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-approvals"
+- tapOn:
+    text: ".*Plan · .*"
+- assertVisible:
+    id: "approval-plan-owner"
+- assertVisible:
+    id: "approval-plan-days"
+- tapOn:
+    id: "approval-approve"
+- tapOn:
+    id: "approval-confirm"
+- assertVisible: "Approved"
+- tapOn:
+    id: "approval-back"
+- tapOn:
+    id: "approvals-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-logout"
+- tapOn: "Log out"
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "beat-view-plan"
+- scrollUntilVisible:
+    element:
+      id: "upcoming-plan-status-.*"
+    direction: DOWN
+- assertVisible: "Approved"

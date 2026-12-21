@@ -6,7 +6,7 @@ import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } fro
 import type { MyTargets, TargetPeriodKind } from '../targets';
 import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
 import type { MyWeekSummary } from '../weekSummary';
-import type { PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
+import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -266,6 +266,11 @@ export interface BeatplanApi {
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
   /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
   planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
+  /**
+   * §11.10: POST /mobile/plans/:id/transitions PlanTransitionRequest (Idempotency-Key = operationId) → WorkPlanDetail
+   * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
+   */
+  planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   /**
    * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
    * me), latest change first (review M13; backend §11.9 `box`).

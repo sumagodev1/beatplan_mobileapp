@@ -30,7 +30,7 @@ import {
 } from '../issues';
 import { parseWeekSummary, type MyWeekSummary } from '../weekSummary';
 import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type WorkPlanDetailWire } from '../plans';
-import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
+import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_SUBMIT_PERMISSION, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
 import { weekOf } from '../calendar';
 import type { Labels } from './contracts';
 
@@ -68,7 +68,7 @@ type StoredIssue = Omit<IssueDetailWire, 'actions' | 'canComment'> & { ownerId: 
 type State = {
   issues: Record<string, StoredIssue>;
   /** Idempotency-Key → the answer's record id. */
-  operations: Record<string, { kind: 'issue' | 'comment' | 'change'; id: string; issueId?: string }>;
+  operations: Record<string, { kind: 'issue' | 'comment' | 'change' | 'transition'; id: string; issueId?: string; plan?: WorkPlanDetailWire }>;
   changeRequests: Record<string, PlanChangeRequestRowWire>;
   exceptions: { kind: 'MISSED'; visitId: string; customerId: string; date: string; reason: string; remark: string | null; ownerId: string | null; at: string }[];
 };
@@ -260,6 +260,34 @@ export function createMockPlanning(deps: {
       s.operations[operationId] = { kind: 'change', id };
       await save();
       return parseChangeRequestRow(s.changeRequests[id]!);
+    },
+    /**
+     * §11.10 `POST /mobile/plans/:id/transitions`: own WEEK plan only (404), permission `plan.record.submit` for submit
+     * (403 FORBIDDEN { permission }), version (409 VERSION_CONFLICT), draft side only (409 INVALID_TRANSITION) →
+     * SUBMITTED + pendingApproval. Same Idempotency-Key → the same answer.
+     */
+    async transition(planId: string, body: { action: string; version: number }, operationId: string, myPlans: readonly WorkPlanDetailWire[]): Promise<{ plan: Plan; record: Record<string, unknown> }> {
+      const u = await guard('beat_planning', PLAN_VIEW_PERMISSIONS);
+      const s = await load();
+      const prior = s.operations[operationId];
+      if (prior) {
+        if (prior.kind !== 'transition' || !prior.plan) throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
+        return { plan: parsePlan(prior.plan)!, record: prior.plan as unknown as Record<string, unknown> };
+      }
+      const plan = myPlans.find((p) => p.id === planId && p.ownerUserId === u.id && p.kind === 'WEEK');
+      if (!plan) throw notFound('Plan');
+      if (body.action === 'submit' && !u.permissions.includes(PLAN_SUBMIT_PERMISSION)) {
+        throw new ApiError('FORBIDDEN', 'You do not have access to this function', false, { permission: PLAN_SUBMIT_PERMISSION }, 403);
+      }
+      if (plan.version !== body.version) throw conflict('The plan was changed by someone else. Reload and try again.', { reason: 'VERSION_CONFLICT', currentVersion: plan.version });
+      if (body.action !== 'submit' || plan.statusCategory !== 'OPEN' || plan.pendingApproval) throw new ApiError('INVALID_TRANSITION', 'This action is not allowed now', false, { from: plan.status, action: body.action }, 409);
+      const next: WorkPlanDetailWire = {
+        ...plan, status: 'SUBMITTED', statusLabels: { en: 'Submitted', hi: 'जमा की गई', mr: 'सादर केली' }, locked: true, lockedReason: 'SUBMITTED', editable: false,
+        pendingApproval: true, approvalRequestId: `apr-plan-${plan.id}`, submittedAt: iso(), version: plan.version + 1, updatedAt: iso(),
+      };
+      s.operations[operationId] = { kind: 'transition', id: planId, plan: next };
+      await save();
+      return { plan: parsePlan(next)!, record: next as unknown as Record<string, unknown> };
     },
     /** Test hook: the change requests the mock holds (wire rows). */
     async changeRequests() {
