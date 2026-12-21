@@ -1460,6 +1460,8 @@ export const actions = {
       const data = await api.myTargets(kind);
       const fresh: CachedTargets = { data, fetchedAt: Date.now() };
       await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...all, [kind]: fresh }).catch(() => undefined);
+      // The Home card (still mounted under this screen) reads the kept copy through useLocalQuery: tell it to re-read.
+      set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return { cached: fresh };
     } catch (e) {
       return { cached: keptOk, error: e };

@@ -7,7 +7,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
-import { actions, repos, useApp } from '../core/app';
+import { actions, api, repos, useApp } from '../core/app';
 import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings, demoPlans } from '../core/api/mockData';
 import type { Bootstrap } from '../core/api/contracts';
 import { customerFromServer } from '../core/customers/record';
@@ -404,5 +404,44 @@ describe('Phase 8 review fixes on screens', () => {
     const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(undefined as never);
     await expect(actions.requestPlanChange({ id: 'p', version: null }, { operationId: 'o', reason: 'r', changes: [{ action: 'REMOVE', itemId: 'a' }] })).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'PLAN_VERSION_UNKNOWN' } });
     expect(sync).toHaveBeenCalled();
+  });
+});
+
+describe('Phase 8 simulator run fixes (2026-12-21)', () => {
+  const summary = { periodStart: WEEK[0]!, periodEnd: WEEK[6]!, periodLabel: 'W', frozen: false,
+    figures: { planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, adherencePct: null, coveragePct: null, achievementPct: null } };
+  it('opening My targets online makes the Home card re-read the kept copy (dataVersion bump)', async () => {
+    jest.spyOn(api, 'myTargets').mockResolvedValue(targets as never);
+    const before = useApp.getState().dataVersion;
+    const r = await actions.myTargets('MONTH');
+    expect(r.cached?.data.items[0]?.typeCode).toBe('VISIT');
+    expect(useApp.getState().dataVersion).toBe(before + 1);
+  });
+  it('a failed targets fetch does not bump dataVersion', async () => {
+    jest.spyOn(api, 'myTargets').mockRejectedValue(new ApiError('INTERNAL_ERROR', 'x', true));
+    const before = useApp.getState().dataVersion;
+    await actions.myTargets('MONTH');
+    expect(useApp.getState().dataVersion).toBe(before);
+  });
+  it('no weekly plan on the phone → no "This week so far" card of zeros above the empty state', async () => {
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue([]);
+    const spy = jest.spyOn(actions, 'myWeekSummary').mockResolvedValue(summary);
+    render(<PlansScreen />);
+    expect(await screen.findByText(/No plan for this week on this phone yet/)).toBeTruthy();
+    expect(screen.queryByTestId('week-summary')).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+  });
+  it('a plain planned stop has no empty chip row; a carried / moved stop keeps its badge row', async () => {
+    jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(visits.map((v) => v.id)));
+    jest.spyOn(actions, 'myWeekSummary').mockResolvedValue(summary);
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('week-plan')).toBeTruthy();
+    const ids = screen.queryAllByTestId(/^plan-item-/).map((n) => String(n.props.testID).slice('plan-item-'.length));
+    const withChips = ids.filter((id) => screen.queryByTestId(`plan-chips-${id}`));
+    const badgedIds = ids.filter((id) => screen.queryByTestId(`plan-source-${id}`));
+    expect(badgedIds.length).toBeGreaterThan(0);
+    for (const id of badgedIds) expect(withChips).toContain(id); // badge row kept
+    expect(withChips.length).toBeLessThan(ids.length); // plain stops: no empty row
+    for (const id of ids.filter((x) => !withChips.includes(x))) expect(screen.queryByTestId(`plan-state-${id}`)).toBeNull();
   });
 });

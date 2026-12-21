@@ -88,7 +88,8 @@ export function WeekPlan() {
       refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
       ListHeaderComponent={
         <View style={{ gap: spacing.md }}>
-          <WeekSummaryCard date={today} />
+          {/* No weekly plan on the phone → no figures card (it would only show zeros above the empty state). */}
+          {data?.any ? <WeekSummaryCard date={today} /> : null}
           {changeButton}
         </View>
       }
@@ -135,13 +136,16 @@ export function WeekPlan() {
               </View>
               {open ? <Icon name="chevronRight" size={16} color={theme.textMuted} /> : null}
             </Row>
-            <Row style={{ flexWrap: 'wrap', marginLeft: 48 }}>
-              <PlanSourceBadge item={it} testID={`plan-source-${it.id}`} />
-              {STATE_TONE[it.state] ? <Pill testID={`plan-state-${it.id}`} tone={STATE_TONE[it.state]} label={t(`plan.state.${it.state}`)} /> : null}
-              {it.state === UNKNOWN_ITEM_STATE ? <Pill testID={`plan-state-${it.id}`} tone="neutral" label={t('plan.state.UNKNOWN')} /> : null}
-              {purpose ? <Pill label={purpose} /> : null}
-              {priority ? <Pill tone="warning" icon="flag" label={priority} /> : null}
-            </Row>
+            {/* No empty chip row: it would leave a blank gap under the name of a plain planned stop. */}
+            {badge || STATE_TONE[it.state] || it.state === UNKNOWN_ITEM_STATE || purpose || priority ? (
+              <Row testID={`plan-chips-${it.id}`} style={{ flexWrap: 'wrap', marginLeft: 48 }}>
+                <PlanSourceBadge item={it} testID={`plan-source-${it.id}`} />
+                {STATE_TONE[it.state] ? <Pill testID={`plan-state-${it.id}`} tone={STATE_TONE[it.state]} label={t(`plan.state.${it.state}`)} /> : null}
+                {it.state === UNKNOWN_ITEM_STATE ? <Pill testID={`plan-state-${it.id}`} tone="neutral" label={t('plan.state.UNKNOWN')} /> : null}
+                {purpose ? <Pill label={purpose} /> : null}
+                {priority ? <Pill tone="warning" icon="flag" label={priority} /> : null}
+              </Row>
+            ) : null}
             {history ? <View style={{ marginLeft: 48 }}><PlanHistoryLine text={history} testID={`plan-history-${it.id}`} /></View> : null}
           </Card>
         );

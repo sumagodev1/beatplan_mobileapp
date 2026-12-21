@@ -1044,7 +1044,7 @@
       "remove": "Remove",
       "move": "Move to another day",
       "moveTo": "Move to",
-      "addTitle": "Add a {{customer}}",
+      "addTitle": "Add {{customer}}",
       "addOn": "On",
       "addSearch": "Search your {{customers}}",
       "pickDayFirst": "Choose the day first.",
