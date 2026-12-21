@@ -538,6 +538,20 @@ function approvalLine(v: unknown): PlanApprovalLine | null {
     raw === 'ADD' || raw === 'REMOVE' ? raw : raw === 'MOVE' || raw === 'RESCHEDULE' || (from && to && from !== to) ? 'MOVE' : 'CHANGE';
   return { action, customer: s('customerName') ?? s('customerCode') ?? s('title'), from, to };
 }
+/**
+ * §11.10 (B5) The structured period of a `plan` / `plan_change` request snapshot (`record.data`: periodStart, periodEnd,
+ * periodLabel; owner name) so the phone writes the period in the organization's date format instead of the title's
+ * label. null for other entities or without a readable period (older requests keep their stored title).
+ */
+export function planApprovalPeriod(entityKey: string, data: Record<string, unknown> | null | undefined): { owner: string | null; from: string; to: string; label: string | null } | null {
+  if ((entityKey !== 'plan' && entityKey !== 'plan_change') || !data) return null;
+  const from = dayOf(data.periodStart);
+  const to = dayOf(data.periodEnd);
+  if (!from || !to) return null;
+  const str = (k: string) => (typeof data[k] === 'string' && (data[k] as string).trim() ? (data[k] as string).trim() : null);
+  return { owner: str('ownerName'), from, to, label: str('periodLabel') };
+}
+
 export function planApprovalRows(entityKey: string, data: Record<string, unknown>): PlanApprovalRow[] | null {
   const str = (k: string) => (typeof data[k] === 'string' && (data[k] as string).trim() ? (data[k] as string) : null);
   const num = (k: string) => (typeof data[k] === 'number' && Number.isFinite(data[k]) ? (data[k] as number) : null);
@@ -566,6 +580,10 @@ export function planApprovalRows(entityKey: string, data: Record<string, unknown
     if (owner) rows.push({ key: 'owner', labelKey: 'plan.approval.owner', type: 'text', value: owner });
     const k = kind('planKind');
     if (k) rows.push({ key: 'planKind', labelKey: 'plan.approval.kind', type: 'kind', value: k });
+    // §11.10 (B5): the plan's period travels in the snapshot (the title has only the period label).
+    const from = dayOf(data.periodStart);
+    const to = dayOf(data.periodEnd);
+    if (from && to) rows.push({ key: 'period', labelKey: 'plan.approval.period', type: 'period', from, to });
     for (const c of ['added', 'removed', 'updated'] as const) {
       const n = num(c);
       if (n !== null) rows.push({ key: c, labelKey: `plan.approval.${c}`, type: 'count', value: n });

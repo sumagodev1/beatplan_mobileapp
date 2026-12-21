@@ -10,7 +10,7 @@ import { demoPlans } from '../core/api/mockData';
 import { canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION } from '../core/authz';
 import { weekOf } from '../core/calendar';
 import { plansWindow, PLANS_WINDOW_DAYS } from '../core/db/repositories';
-import { canSendForApproval, latestChangeRequest, parsePlan, stopsPerDay, upcomingWeekPlans, type Plan, type WorkPlanDetailWire } from '../core/plans';
+import { canSendForApproval, latestChangeRequest, parsePlan, planApprovalPeriod, planApprovalRows, stopsPerDay, upcomingWeekPlans, type Plan, type WorkPlanDetailWire } from '../core/plans';
 
 jest.mock('expo-sqlite', () => ({}));
 jest.mock('expo-secure-store', () => ({}));
@@ -122,6 +122,20 @@ describe('mock POST /mobile/plans/:id/transitions mirrors the server', () => {
     await expect(m.transition('w01', { action: 'submit', version: 1 }, 'op-4', [draft])).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'VERSION_CONFLICT' } });
     await expect(m.transition('w01', { action: 'submit', version: 2 }, 'op-5', [{ ...draft, statusCategory: 'IN_PROGRESS' }])).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
     await expect(m.transition('w01', { action: 'approve', version: 2 }, 'op-6', [draft])).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+  });
+});
+
+describe('plan approval period from the snapshot (§11.10 B5)', () => {
+  it('plan and plan_change give owner + period; other entities, missing or bad dates give null', () => {
+    expect(planApprovalPeriod('plan', { ownerName: 'Rahul', periodStart: '2027-01-11', periodEnd: '2027-01-17', periodLabel: '2027-W02' })).toEqual({ owner: 'Rahul', from: '2027-01-11', to: '2027-01-17', label: '2027-W02' });
+    expect(planApprovalPeriod('plan_change', { periodStart: '2027-01-04T00:00:00Z', periodEnd: '2027-01-10' })).toEqual({ owner: null, from: '2027-01-04', to: '2027-01-10', label: null });
+    expect(planApprovalPeriod('asset', { periodStart: '2027-01-04', periodEnd: '2027-01-10' })).toBeNull();
+    expect(planApprovalPeriod('plan', { periodStart: 'W01', periodEnd: '2027-01-10' })).toBeNull();
+    expect(planApprovalPeriod('plan', null)).toBeNull();
+  });
+  it('a plan change snapshot now lists its period row', () => {
+    const rows = planApprovalRows('plan_change', { planKind: 'WEEK', periodStart: '2027-01-04', periodEnd: '2027-01-10' })!;
+    expect(rows.find((r) => r.key === 'period')).toEqual({ key: 'period', labelKey: 'plan.approval.period', type: 'period', from: '2027-01-04', to: '2027-01-10' });
   });
 });
 

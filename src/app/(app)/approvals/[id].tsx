@@ -13,7 +13,7 @@ import { ApiError } from '../../../core/api/types';
 import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
 import { formatCount, formatDate, formatDateTime } from '../../../i18n';
-import { planApprovalRows, type PlanApprovalLine } from '../../../core/plans';
+import { planApprovalPeriod, planApprovalRows, type PlanApprovalLine } from '../../../core/plans';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
 import { recordSummary } from '../../../ui/forms/recordSummary';
@@ -282,7 +282,15 @@ function ApprovalDetailScreen() {
       )}
     </View>
   ) : undefined;
-  const header = <ScreenHeader title={approvalTitle(s, i18n.language)} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
+  // §11.10 (B5): a plan / plan change request names its period in the organization's date format (snapshot period).
+  const period = planApprovalPeriod(s.entityKey, d?.record?.data);
+  const periodText = period
+    ? period.from === period.to
+      ? formatDate(period.from, i18n.language)
+      : t('plan.approval.periodValue', { from: formatDate(period.from, i18n.language), to: formatDate(period.to, i18n.language) })
+    : null;
+  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalTitle(s, i18n.language);
+  const header = <ScreenHeader title={title} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
     <Screen testID="approval-screen" header={header} footer={footer}>
       {legacyNote ? (

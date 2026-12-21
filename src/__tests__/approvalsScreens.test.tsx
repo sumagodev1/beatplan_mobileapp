@@ -6,7 +6,7 @@
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { formatDate, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -208,6 +208,18 @@ describe('approval detail', () => {
     const lines = screen.getByTestId('approval-plan-lines');
     expect(within(lines).getByText(/^Move Shree Traders from .+ to .+$/)).toBeTruthy();
     expect(within(lines).getByText(/^Add Patil Store on /)).toBeTruthy();
+  });
+
+  it('plan / plan change (§11.10 B5): header and period row use the snapshot period in the org date format, not the title label', async () => {
+    const data = { planId: 'pl-1', planKind: 'WEEK', ownerName: 'Rahul Patil', periodStart: '2027-01-04', periodEnd: '2027-01-10', periodLabel: '2027-W01', updated: 1 };
+    const d = { ...detail, title: 'Rahul Patil · 2027-W01', entityKey: 'plan_change', record: { ...detail.record!, entityKey: 'plan_change', data }, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, title: 'Rahul Patil · 2027-W01', entityKey: 'plan_change' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-plan-period')).toBeTruthy();
+    const range = `${formatDate('2027-01-04', 'en')} – ${formatDate('2027-01-10', 'en')}`;
+    expect(screen.getByText(`Rahul Patil · ${range}`)).toBeTruthy();
+    expect(screen.queryByText('Rahul Patil · 2027-W01')).toBeNull();
   });
 
   it('decision buttons and the reason field sit in the sticky footer (MM1)', async () => {
