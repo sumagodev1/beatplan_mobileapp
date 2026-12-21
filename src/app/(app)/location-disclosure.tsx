@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +9,7 @@ import { useErrorText } from '../../ui/hooks';
 import { spacing } from '../../ui/theme';
 import { needsLocationDisclosure } from '../../core/authz';
 import { takePendingFieldAction } from '../../ui/permissionGate';
+import { consentReason, needsTrackingConsent, trackingSummary, type ConsentReason } from '../../core/fieldwork/tracking';
 
 /**
  * Prominent location disclosure (PHASE4_CONTRACT §7; Google Play "prominent disclosure" / App Store purpose text).
@@ -16,14 +17,28 @@ import { takePendingFieldAction } from '../../ui/permissionGate';
  * keeps the app usable for viewing and syncing work already saved on this phone; field actions ask again.
  * The OS location permission prompt is a separate, later step (on the first action that needs a fix).
  * After "I agree" the field action that opened this screen continues. Once agreed, Profile opens it read-only.
+ *
+ * PHASE9 §5.1: with the tracking module on, the screen also shows the tracking settings in force (mode, interval,
+ * hours, days, work window) and "I agree" records the versioned consent (disclosure version + policy hash exactly as
+ * the server sent them). A new text or a changed tracking policy asks again, with a notice saying which changed.
  */
 export default function LocationDisclosure() {
   const { t } = useTranslation();
   const { from } = useLocalSearchParams<{ from?: string }>();
   const online = useApp((s) => s.online);
   // Already agreed (opened from Profile): read-only review, nothing to accept.
-  const accepted = useApp((s) => !!s.bootstrap && !needsLocationDisclosure(s.bootstrap));
-  const textUpdated = useApp((s) => s.disclosureTextUpdated);
+  const accepted = useApp((s) => !!s.bootstrap && !needsLocationDisclosure(s.bootstrap) && !needsTrackingConsent(s.trackingConfig));
+  const textUpdated = useApp((s) => s.disclosureTextUpdated || s.consentStale);
+  const tracking = useApp((s) => s.trackingConfig);
+  const [reason, setReason] = useState<ConsentReason>('FIRST');
+  useEffect(() => {
+    if (!tracking) return;
+    let alive = true;
+    void actions.lastAcceptedConsent().then((last) => alive && setReason(consentReason(tracking, last)), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [tracking]);
   const [reviewOnly] = useState(accepted);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +101,10 @@ export default function LocationDisclosure() {
         <Card testID="disclosure-text-updated">
           <Body>{t('disclosure.textUpdated')}</Body>
         </Card>
+      ) : !reviewOnly && reason !== 'FIRST' ? (
+        <Card testID={`disclosure-reason-${reason}`}>
+          <Body>{t(reason === 'TEXT_CHANGED' ? 'tracking.reasonText' : 'tracking.reasonPolicy')}</Body>
+        </Card>
       ) : null}
       <Body>{t('disclosure.intro')}</Body>
       <Card>
@@ -98,6 +117,17 @@ export default function LocationDisclosure() {
           </Row>
         ))}
       </Card>
+      {tracking ? (
+        <Card testID="tracking-summary">
+          <Body style={{ fontWeight: '700' }}>{t('tracking.summaryTitle')}</Body>
+          {trackingSummary(tracking).map((l) => (
+            <Body key={l.key} testID={`tracking-${l.key}`}>
+              {t(`tracking.line.${l.key}`, { ...l.params, mode: l.key === 'mode' ? t(`tracking.mode.${tracking.mode}`, { defaultValue: tracking.mode }) : undefined })}
+            </Body>
+          ))}
+          <Body muted testID="tracking-version">{t('tracking.version', { version: tracking.consent.disclosureVersion })}</Body>
+        </Card>
+      ) : null}
       {reviewOnly ? <Body muted testID="disclosure-accepted-note">{t('disclosure.acceptedNote')}</Body> : null}
       {!online && !reviewOnly ? <Body muted testID="disclosure-offline-note">{t('disclosure.offlineNote')}</Body> : null}
       <InlineError message={error} />

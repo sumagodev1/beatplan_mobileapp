@@ -7,6 +7,7 @@ import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan } from '../plans';
+import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -38,8 +39,8 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     bootstrap: () => http.request('/mobile/bootstrap'),
     acceptLocationDisclosure: (input, idempotencyKey) =>
       http.request('/mobile/me/location-disclosure', { method: 'POST', body: input, idempotencyKey: idempotencyKey ?? uuid() }),
-    syncPush: (operations) =>
-      http.request('/mobile/sync/push', { method: 'POST', body: { operations }, idempotencyKey: uuid() }),
+    syncPush: (operations, meta) =>
+      http.request('/mobile/sync/push', { method: 'POST', body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}) }, idempotencyKey: uuid() }),
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),
     publishedForm: (key) => http.request(`/forms/${encodeURIComponent(key)}/published`),
     async approvalsInbox({ box, cursor, limit }) {
@@ -98,5 +99,31 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
           body: { action: input.action, version: input.version, ...(input.comment?.trim() ? { comment: input.comment.trim() } : {}) },
         }),
       ),
+    // ---- PHASE9 ----
+    async trackingConfig() {
+      const c = parseTrackingConfig(await http.request<unknown>('/mobile/tracking/config'));
+      if (!c) throw new ApiError('UNKNOWN', 'Invalid tracking config payload', true);
+      return c;
+    },
+    trackingConsent: async (body, idempotencyKey) =>
+      trackingConsentSchema.parse(await http.request<unknown>('/mobile/tracking/consent', { method: 'POST', body, idempotencyKey })),
+    async notifications({ status, cursor, limit }) {
+      const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null; hasMore?: boolean } | null }>('/me/notifications', {
+        query: { status, cursor, limit },
+        envelope: true,
+      });
+      const next = res.pagination?.hasMore === false ? null : (res.pagination?.nextCursor ?? null);
+      return { items: parseNotificationItems(res.data), nextCursor: next };
+    },
+    notificationCount: async () => parseUnreadCount(await http.request<unknown>('/me/notifications/count')),
+    markNotificationsRead: (body) => http.request('/me/notifications/read', { method: 'POST', body }),
+    registerPushToken: (body) => http.request('/me/push-tokens', { method: 'POST', body, idempotencyKey: uuid() }),
+    async deletePushToken(id) {
+      await http.request(`/me/push-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    },
+    presignUpload: async (body, idempotencyKey) =>
+      fileUploadTicketSchema.parse(await http.request<unknown>('/files/presign-upload', { method: 'POST', body, idempotencyKey })),
+    completeFile: async (id, sha256) =>
+      fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { sha256 } })),
   };
 }

@@ -6,6 +6,7 @@ import { parseBeat, type Beat } from '../beats';
 import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
+import { FIELD_ENTITY_DATASET, fieldRowOfServerRecord, isFieldDataset, parseStoredRecord, planFieldChange, type FieldRecordRow } from '../fieldwork/records';
 import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
@@ -368,6 +369,19 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       }
       return out;
     },
+    /**
+     * PHASE9 §6.3: the extended VisitRecord as the server sent it last (purpose, source, radius result, outcomes,
+     * evidence file ids, participants, flags, role …). Empty for visits created here and not synced yet.
+     */
+    async extras(id: string): Promise<R> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT data FROM visits WHERE id = ?', [id]);
+      return parseStoredRecord(r?.data);
+    },
+    async setExtras(id: string, record: R) {
+      const d = await db();
+      await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
+    },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
       const d = await db();
@@ -406,6 +420,54 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
          check_out_lng=excluded.check_out_lng, version=excluded.version, updated_at=excluded.updated_at`,
         [a.id, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
       );
+    },
+    /** PHASE9 §3.3: the extended AttendanceRecord as last sent by the server (status codes, flags, geofence …). */
+    async extras(id: string): Promise<R> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT data FROM attendance WHERE id = ?', [id]);
+      return parseStoredRecord(r?.data);
+    },
+    async setExtras(id: string, record: R) {
+      const d = await db();
+      await d.runAsync('UPDATE attendance SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
+    },
+  };
+
+  /**
+   * PHASE9 §10.2: Phase 9 sync records (core/fieldwork/records.ts). Read by entity; written by the applier (pull /
+   * accepted push) and by local offline actions (Phase 10 screens).
+   */
+  const fieldRecords = {
+    async list(entity: string): Promise<FieldRecordRow[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM field_records WHERE entity = ? ORDER BY updated_at DESC', [entity]);
+      return rows.map(fieldRowFromDb);
+    },
+    async listDataset(dataset: string): Promise<FieldRecordRow[]> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>('SELECT * FROM field_records WHERE dataset = ? ORDER BY entity, updated_at DESC', [dataset]);
+      return rows.map(fieldRowFromDb);
+    },
+    async get(entity: string, id: string): Promise<FieldRecordRow | null> {
+      const d = await db();
+      const r = await d.getFirstAsync<R>('SELECT * FROM field_records WHERE entity = ? AND id = ?', [entity, id]);
+      return r ? fieldRowFromDb(r) : null;
+    },
+    async put(row: Omit<FieldRecordRow, 'updatedAt'>) {
+      const d = await db();
+      await d.runAsync(
+        'INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?,?,?,?,?,?)',
+        [row.entity, row.id, row.dataset, row.version, JSON.stringify(row.record), Date.now()],
+      );
+    },
+    async remove(entity: string, id: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM field_records WHERE entity = ? AND id = ?', [entity, id]);
+    },
+    async counts(): Promise<Record<string, number>> {
+      const d = await db();
+      const rows = await d.getAllAsync<{ entity: string; n: number }>('SELECT entity, COUNT(*) AS n FROM field_records GROUP BY entity');
+      return Object.fromEntries(rows.map((r) => [r.entity, Number(r.n)]));
     },
   };
 
@@ -540,8 +602,18 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
 
   async function writeRecord(entity: SyncEntity | string, rec: R) {
     if (entity === 'customer') return customers.upsert(customerFromServer(rec));
-    if (entity === 'visit') return visits.upsert(fromCamelVisit(rec));
-    if (entity === 'attendance') return attendance.upsert(fromCamelAttendance(rec));
+    if (entity === 'visit') {
+      const v = fromCamelVisit(rec);
+      await visits.upsert(v);
+      return visits.setExtras(v.id, rec);
+    }
+    if (entity === 'attendance') {
+      const a = fromCamelAttendance(rec);
+      await attendance.upsert(a);
+      return attendance.setExtras(a.id, rec);
+    }
+    // PHASE9: tasks, claims, leave requests, corrections (and any entity a newer server adds) are kept as sent.
+    if (typeof rec.id === 'string' || FIELD_ENTITY_DATASET[entity]) return fieldRecords.put(fieldRowOfServerRecord(entity, rec, String(rec.id ?? '')));
   }
 
   /** Applies server state locally. Local records with unsynced edits are never overwritten by a pull. */
@@ -601,6 +673,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             }
             continue;
           }
+          if (isFieldDataset(dataset)) {
+            // PHASE9 §10.3: generic field records (tombstones applied; local work protected; unknown entities kept).
+            const act = planFieldChange(dataset, ch, await hasPendingOps(ch.id));
+            if (act.kind === 'delete') await d.runAsync('DELETE FROM field_records WHERE entity = ? AND id = ?', [act.entity, act.id]);
+            else if (act.kind === 'upsert') {
+              await d.runAsync('INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?,?,?,?,?,?)', [
+                act.row.entity, act.row.id, act.row.dataset, act.row.version, JSON.stringify(act.row.record), Date.now(),
+              ]);
+            }
+            continue;
+          }
           if (dataset === 'customers' && ch.deleted) {
             // §11.8.7: the customer left the caller's scope (reassigned, transferred, moved territory) or was deleted:
             // it goes from the phone even with unsent edits. Those edits are not dropped: every unsynced op on it (queued,
@@ -643,6 +726,11 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
         await d.runAsync('DELETE FROM plans');
         return;
       }
+      if (isFieldDataset(dataset)) {
+        // Records with unsynced local work stay (the user's own work), like the other datasets.
+        await d.runAsync("DELETE FROM field_records WHERE dataset = ? AND id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')", [dataset]);
+        return;
+      }
       const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
       if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
       else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
@@ -659,6 +747,10 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   }
   async function setVersion(entity: string, id: string, version: number) {
     const d = await db();
+    if (FIELD_ENTITY_DATASET[entity]) {
+      await d.runAsync('UPDATE field_records SET version = ? WHERE entity = ? AND id = ?', [version, entity, id]);
+      return;
+    }
     const table = entity === 'customer' ? 'customers' : entity === 'visit' ? 'visits' : 'attendance';
     await d.runAsync(`UPDATE ${table} SET version = ? WHERE id = ?`, [version, id]);
   }
@@ -669,7 +761,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<SyncStatus, number>>;
   }
 
-  return { customers, beats, plans, visits, attendance, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
+  return { customers, beats, plans, visits, attendance, fieldRecords, masters, terminology, forms, approvals, applier, outboxCounts, opLog };
 }
 
 
@@ -729,3 +821,10 @@ function fromCamelAttendance(r: R): Attendance {
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;
+
+function fieldRowFromDb(r: R): FieldRecordRow {
+  return {
+    entity: String(r.entity), id: String(r.id), dataset: String(r.dataset), version: num(r.version), record: parseStoredRecord(r.record),
+    updatedAt: Number(r.updated_at ?? 0),
+  };
+}

@@ -115,6 +115,23 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE visits ADD COLUMN user_id TEXT;
    CREATE INDEX IF NOT EXISTS idx_visits_user_date ON visits(user_id, planned_date);
    DELETE FROM sync_cursors WHERE dataset = 'visits';`,
+  // Phase 9 (PHASE9_CONTRACT §10.2/§10.3): the Phase 9 sync records (tasks, claims, leave requests / balances,
+  // corrections, and any entity this build does not know yet) kept as sent; the extended attendance / visit records
+  // (§3.3 / §6.3: flags, geofence, evidence ids …) as JSON next to their columns; local file references (§1: the
+  // phone creates the file id, refers to it offline, uploads after the data; never deleted before the server has it).
+  // Visits / attendance are pulled again so their extended records arrive.
+  `CREATE TABLE IF NOT EXISTS field_records (entity TEXT NOT NULL, id TEXT NOT NULL, dataset TEXT NOT NULL, version INTEGER,
+     record TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (entity, id));
+   CREATE INDEX IF NOT EXISTS idx_field_records_dataset ON field_records(dataset, entity);
+   ALTER TABLE visits ADD COLUMN data TEXT;
+   ALTER TABLE attendance ADD COLUMN data TEXT;
+   CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY NOT NULL, purpose TEXT NOT NULL, parent_type TEXT, parent_id TEXT,
+     local_uri TEXT NOT NULL, mime TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, file_name TEXT,
+     captured_at TEXT, lat REAL, lng REAL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+     next_attempt_at INTEGER NOT NULL DEFAULT 0, server_status TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_files_status ON files(status, created_at);
+   CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent_type, parent_id);
+   DELETE FROM sync_cursors WHERE dataset IN ('visits', 'attendance');`,
 ];
 
 async function getKey(): Promise<string> {
@@ -173,7 +190,7 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   const db = await openShared();
   await db.execAsync(
-    'DELETE FROM customers; DELETE FROM beats; DELETE FROM plans; DELETE FROM plan_items; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault;',
+    'DELETE FROM customers; DELETE FROM beats; DELETE FROM plans; DELETE FROM plan_items; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault; DELETE FROM field_records; DELETE FROM files;',
   );
 }
 

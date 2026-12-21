@@ -107,7 +107,8 @@ describe('bootstrap modules', () => {
     // The server switched attendance off but the phone has not refreshed its bootstrap yet.
     await AsyncStorage.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['attendance']));
     const report = await actions.syncNow(true);
-    expect(report?.skippedDatasets).toEqual(['attendance']);
+    // PHASE9 §10.3: `leave` belongs to the attendance module too.
+    expect(report?.skippedDatasets).toEqual(['attendance', 'leave']);
     await new Promise((r) => setTimeout(r, 0));
     const s = useApp.getState();
     expect(s.session).toBe('signedIn');

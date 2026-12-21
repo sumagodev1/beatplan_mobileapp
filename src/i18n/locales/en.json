@@ -146,7 +146,11 @@
     "openSettings": "Open settings",
     "subtitle": "Mark the start and end of your working day.",
     "checkInLabel": "Check-in",
-    "checkOutLabel": "Check-out"
+    "checkOutLabel": "Check-out",
+    "clockAhead_one": "Your phone clock is 1 minute ahead of the server. The server time will be used.",
+    "clockAhead_other": "Your phone clock is {{count}} minutes ahead of the server. The server time will be used.",
+    "clockBehind_one": "Your phone clock is 1 minute behind the server. The server time will be used.",
+    "clockBehind_other": "Your phone clock is {{count}} minutes behind the server. The server time will be used."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -216,7 +220,10 @@
     "teamVisitBody": "You can see it because it is in your team. Only the person it belongs to can check in or update it.",
     "locating": "Getting location…",
     "locationNeeded": "This step needs your location. Keep the phone where it can get a GPS signal.",
-    "continueWithoutLocation": "Continue without location"
+    "continueWithoutLocation": "Continue without location",
+    "purposeTitle": "Purpose of this {{visit}}",
+    "purposeHint": "Optional — choose why you are making this {{visit}}.",
+    "purpose": "Purpose"
   },
   "customers": {
     "title": "{{customers}}",
@@ -334,7 +341,11 @@
       "customer": "{{customer}}",
       "visit": "{{visit}}",
       "attendance": "Attendance",
-      "approval": "Approval"
+      "approval": "Approval",
+      "attendance_correction": "Attendance correction",
+      "leave_request": "Leave request",
+      "task": "Task",
+      "expense_claim": "Expense claim"
     },
     "op": {
       "CREATE": "Created",
@@ -553,7 +564,9 @@
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
       "APPROVAL_PENDING": "This is already waiting for approval."
-    }
+    },
+    "CONSENT_REQUIRED": "Please agree to the use of your location first.",
+    "INSUFFICIENT_BALANCE": "Not enough leave balance for these days."
   },
   "validation": {
     "required": "This field is required.",
@@ -1202,5 +1215,50 @@
     "actions": "Actions",
     "actionComment": "Comment (needed for some actions)",
     "toYou": "To you"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "markAll": "Mark all read",
+    "stale": "Could not refresh. Showing the notifications saved on this phone.",
+    "loadMore": "Load more",
+    "empty": "No notifications yet.",
+    "emptyOffline": "You are offline. Notifications you opened before will show here.",
+    "unread": "Unread",
+    "new": "New",
+    "urgent": "Urgent",
+    "unreadCount_one": "1 unread",
+    "unreadCount_other": "{{count}} unread"
+  },
+  "tracking": {
+    "summaryTitle": "Location tracking set by your organization",
+    "reasonText": "The text about the use of your location changed. Please read it again and agree to continue.",
+    "reasonPolicy": "Your organization changed the location tracking settings. Please review them and agree to continue.",
+    "version": "Version {{version}}",
+    "line": {
+      "mode": "Tracking: {{mode}}",
+      "interval": "Your location is recorded about every {{minutes}} minutes.",
+      "hours": "Only between {{start}} and {{end}}.",
+      "days": "On {{count}} days of the week.",
+      "window": "Only while you are checked in for work."
+    },
+    "mode": {
+      "DISABLED": "Off",
+      "CHECKIN_ONLY": "At check-in and check-out only",
+      "PERIODIC": "At regular intervals",
+      "LIVE": "Live",
+      "GEOFENCE": "When you reach or leave a place"
+    }
+  },
+  "team": {
+    "title": "My team",
+    "counts": "{{direct}} direct · {{total}} in total"
+  },
+  "files": {
+    "pending_one": "1 photo or file waiting to upload",
+    "pending_other": "{{count}} photos or files waiting to upload",
+    "failed_one": "1 file could not be uploaded",
+    "failed_other": "{{count}} files could not be uploaded",
+    "missing_one": "1 file is no longer on this phone (evidence missing)",
+    "missing_other": "{{count}} files are no longer on this phone (evidence missing)"
   }
 }

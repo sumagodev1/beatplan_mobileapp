@@ -1,0 +1,232 @@
+/**
+ * PHASE9_CONTRACT §1 "Offline references": the phone creates the file id, a record (sync op payload) may refer to it
+ * before the upload, and the bytes follow the data. This module keeps the local references and runs the upload queue:
+ *
+ *   PENDING_UPLOAD ─(parent record synced)→ presign → PUT → complete → UPLOADED
+ *        ↑  network / 5xx: back to PENDING_UPLOAD with backoff (same file id: presign of a pending file resumes)
+ *        └─ refused (QUARANTINED / REJECTED / HASH_MISMATCH / NOT_ALLOWED / TOO_LARGE / FILE_NOT_OWNED): FAILED, kept
+ *   the local file is gone (cleared by the OS / user): LOCAL_MISSING, kept — the record shows "evidence missing"
+ *
+ * Rules: nothing is ever deleted here (the server's `filesPending` job flags records EVIDENCE_MISSING after
+ * `files.pendingUploadHours`; the phone shows that flag, it never drops a reference); files go only after their
+ * parent record reached the server (dependency order "files after data", §10.3); one upload run at a time.
+ */
+import { backoffDelayMs } from '../sync/backoff';
+import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './contract';
+
+export type LocalFileStatus = 'PENDING_UPLOAD' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'LOCAL_MISSING';
+
+export type LocalFileRef = {
+  id: string;
+  purpose: FilePurpose;
+  parentType: string | null;
+  parentId: string | null;
+  localUri: string;
+  mime: string;
+  sizeBytes: number;
+  sha256: string;
+  fileName: string | null;
+  capturedAt: string | null;
+  lat: number | null;
+  lng: number | null;
+  status: LocalFileStatus;
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: number;
+  /** The server's status after complete (READY / QUARANTINED / REJECTED …). */
+  serverStatus: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export interface FileRefStore {
+  insert(f: LocalFileRef): Promise<void>;
+  get(id: string): Promise<LocalFileRef | null>;
+  update(id: string, patch: Partial<LocalFileRef>): Promise<void>;
+  listAll(): Promise<LocalFileRef[]>;
+  /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD (presign resumes, server idempotent). */
+  resetInFlight(): Promise<number>;
+}
+
+export interface FileTransport {
+  presign(req: FilePresignUploadRequest, idempotencyKey: string): Promise<FileUploadTicket>;
+  /** PUT the local bytes to the ticket URL. Throws FileReadError when the local file cannot be read. */
+  put(ticket: FileUploadTicket, file: LocalFileRef): Promise<void>;
+  complete(id: string, sha256: string): Promise<{ status: string }>;
+}
+
+/** The local file is not readable any more (deleted from the cache / storage). */
+export class FileReadError extends Error {
+  constructor(message = 'Local file not readable') {
+    super(message);
+    this.name = 'FileReadError';
+  }
+}
+
+/** Server refusals a re-send cannot fix (the file is kept and shown; the user re-captures in Phase 10 screens). */
+const PERMANENT = new Set(['VALIDATION_FAILED', 'CONFLICT', 'FORBIDDEN', 'STORAGE_LIMIT_EXCEEDED', 'NOT_FOUND']);
+
+export type NewFileRef = Pick<LocalFileRef, 'id' | 'purpose' | 'localUri' | 'mime' | 'sizeBytes' | 'sha256'> &
+  Partial<Pick<LocalFileRef, 'parentType' | 'parentId' | 'fileName' | 'capturedAt' | 'lat' | 'lng'>>;
+
+export function newFileRef(input: NewFileRef, now: number): LocalFileRef {
+  return {
+    parentType: null, parentId: null, fileName: null, capturedAt: null, lat: null, lng: null,
+    ...input,
+    status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null, createdAt: now, updatedAt: now,
+  };
+}
+
+/** The presign body of a reference (fileId = the phone's id; resumes a pending upload). */
+export function presignBody(f: LocalFileRef): FilePresignUploadRequest {
+  return {
+    fileId: f.id, purpose: f.purpose, mime: f.mime, sizeBytes: f.sizeBytes, sha256: f.sha256,
+    ...(f.fileName ? { fileName: f.fileName } : {}),
+    ...(f.parentType && f.parentId ? { parent: { type: f.parentType, id: f.parentId } } : {}),
+    ...(f.capturedAt ? { capturedAt: f.capturedAt } : {}),
+    ...(typeof f.lat === 'number' && typeof f.lng === 'number' ? { lat: f.lat, lng: f.lng } : {}),
+  };
+}
+
+export type FileUploadReport = { uploaded: number; failed: number; retrying: number; missing: number; waiting: number };
+
+/** What the user sees for evidence (Sync centre / record detail). */
+export type EvidenceState = 'uploaded' | 'pending' | 'failed' | 'missing';
+export function evidenceStateOf(f: Pick<LocalFileRef, 'status'>): EvidenceState {
+  switch (f.status) {
+    case 'UPLOADED':
+      return 'uploaded';
+    case 'FAILED':
+      return 'failed';
+    case 'LOCAL_MISSING':
+      return 'missing';
+    default:
+      return 'pending';
+  }
+}
+
+export type FileCounts = { pending: number; failed: number; missing: number };
+export function fileCounts(files: readonly Pick<LocalFileRef, 'status'>[]): FileCounts {
+  const c: FileCounts = { pending: 0, failed: 0, missing: 0 };
+  for (const f of files) {
+    const s = evidenceStateOf(f);
+    if (s === 'pending') c.pending++;
+    else if (s === 'failed') c.failed++;
+    else if (s === 'missing') c.missing++;
+  }
+  return c;
+}
+
+export class FileUploadQueue {
+  private running: Promise<FileUploadReport> | null = null;
+  private readonly now: () => number;
+
+  constructor(
+    private readonly deps: {
+      store: FileRefStore;
+      transport: FileTransport;
+      /** Has the parent record reached the server (no unsynced op on it)? No parent → true. */
+      parentSynced: (parentId: string) => Promise<boolean>;
+      uuid: () => string;
+      now?: () => number;
+      jitter?: () => number;
+    },
+  ) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** Record a reference (call in the same flow that writes the referencing record / op). */
+  async add(input: NewFileRef): Promise<LocalFileRef> {
+    const f = newFileRef(input, this.now());
+    await this.deps.store.insert(f);
+    return f;
+  }
+
+  /** Single flight: concurrent callers share the run. */
+  run(opts: { force?: boolean } = {}): Promise<FileUploadReport> {
+    this.running ??= this.runOnce(opts.force ?? false).finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  /** The user taps Retry on a failed / missing file (e.g. after fixing storage): it goes back to the queue. */
+  async retry(id: string): Promise<void> {
+    const f = await this.deps.store.get(id);
+    if (!f || f.status === 'UPLOADED' || f.status === 'UPLOADING') return;
+    await this.deps.store.update(id, { status: 'PENDING_UPLOAD', nextAttemptAt: 0, lastError: null, updatedAt: this.now() });
+  }
+
+  private async runOnce(force: boolean): Promise<FileUploadReport> {
+    const report: FileUploadReport = { uploaded: 0, failed: 0, retrying: 0, missing: 0, waiting: 0 };
+    const t = this.now();
+    const all = (await this.deps.store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD').sort((a, b) => a.createdAt - b.createdAt);
+    for (const f of all) {
+      if (!force && f.nextAttemptAt > t) continue;
+      if (f.parentId && !(await this.deps.parentSynced(f.parentId))) {
+        report.waiting++;
+        continue;
+      }
+      await this.deps.store.update(f.id, { status: 'UPLOADING', updatedAt: this.now() });
+      try {
+        const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
+        await this.deps.transport.put(ticket, f);
+        const done = await this.deps.transport.complete(f.id, f.sha256);
+        if (done.status === 'READY' || done.status === 'PENDING_UPLOAD') {
+          // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
+          await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
+          report.uploaded++;
+        } else {
+          await this.deps.store.update(f.id, { status: 'FAILED', serverStatus: done.status, attempts: f.attempts + 1, lastError: done.status, updatedAt: this.now() });
+          report.failed++;
+        }
+      } catch (e) {
+        if (e instanceof FileReadError) {
+          await this.deps.store.update(f.id, { status: 'LOCAL_MISSING', attempts: f.attempts + 1, lastError: 'LOCAL_MISSING', updatedAt: this.now() });
+          report.missing++;
+          continue;
+        }
+        const code = (e as { code?: string }).code ?? 'NETWORK_ERROR';
+        const retryable = (e as { retryable?: boolean }).retryable;
+        if (PERMANENT.has(code) && retryable !== true) {
+          await this.deps.store.update(f.id, { status: 'FAILED', attempts: f.attempts + 1, lastError: code, updatedAt: this.now() });
+          report.failed++;
+        } else {
+          const attempts = f.attempts + 1;
+          await this.deps.store.update(f.id, {
+            status: 'PENDING_UPLOAD', attempts, lastError: code,
+            nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }), updatedAt: this.now(),
+          });
+          report.retrying++;
+          // Offline: the rest would fail the same way.
+          if (code === 'NETWORK_ERROR' || code === 'TIMEOUT') break;
+        }
+      }
+    }
+    return report;
+  }
+}
+
+export class MemoryFileRefStore implements FileRefStore {
+  private rows = new Map<string, LocalFileRef>();
+  async insert(f: LocalFileRef) {
+    if (this.rows.has(f.id)) throw new Error('duplicate file id');
+    this.rows.set(f.id, { ...f });
+  }
+  async get(id: string) {
+    const r = this.rows.get(id);
+    return r ? { ...r } : null;
+  }
+  async update(id: string, patch: Partial<LocalFileRef>) {
+    const r = this.rows.get(id);
+    if (r) this.rows.set(id, { ...r, ...patch });
+  }
+  async listAll() {
+    return [...this.rows.values()].map((r) => ({ ...r }));
+  }
+  async resetInFlight() {
+    let n = 0;
+    for (const r of this.rows.values()) if (r.status === 'UPLOADING') { r.status = 'PENDING_UPLOAD'; n++; }
+    return n;
+  }
+}

@@ -44,6 +44,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   // Review M14: the server drawer item `plans` ("My plan") opens the week plan on its own screen.
   plans: { key: 'plans', href: '/(app)/plans', icon: 'calendar', labelKey: 'plan.viewWeek', testID: 'tab-plans', module: 'beat_planning', anyOf: PLAN_VIEW_PERMISSIONS },
   issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_PERMISSIONS },
+  // PHASE9 §2 / §10.2: my own inbox (own data — no permission key), module `notifications`.
+  notifications: { key: 'notifications', href: '/(app)/notifications', icon: 'bell', labelKey: 'notifications.title', testID: 'tab-notifications', module: 'notifications' },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
@@ -51,6 +53,8 @@ export const MAX_TABS = MOBILE_MAX_TABS;
 /** Always reachable, whatever the server navigation says. */
 const ALWAYS_TABS = ['home'] as const;
 const ALWAYS_SOMEWHERE = ['sync', 'profile'] as const;
+/** Always reachable while their module is enabled (own data, no permission key). */
+const MODULE_ALWAYS = ['notifications'] as const;
 
 /** Fallback when the bootstrap has no navigation: the platform seed (generated from beatplan_back authz-seed.json). */
 const SEED_NAVIGATION = seedMobileNavigation();
@@ -128,6 +132,13 @@ export function resolveNavigation(boot: BootLike): ResolvedNavigation {
   for (const k of ALWAYS_SOMEWHERE) {
     if (taken.has(k)) continue;
     drawer.push(APP_SCREENS[k]!);
+    taken.add(k);
+  }
+  // PHASE9 §10.2: the inbox is reachable whenever its module is on (the server navigation may not list it yet).
+  for (const k of MODULE_ALWAYS) {
+    const s = APP_SCREENS[k]!;
+    if (taken.has(k) || !screenAllowed(s, boot)) continue;
+    drawer.push(s);
     taken.add(k);
   }
   return { tabs, drawer, source: fromServer ? 'server' : 'static' };

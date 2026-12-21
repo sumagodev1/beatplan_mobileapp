@@ -11,7 +11,8 @@ import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate } from '../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../ui/permissionGate';
-import { attendanceOfflineAllowed } from '../../core/authz';
+import { attendanceOfflineAllowed, policyValue } from '../../core/authz';
+import { clockSkewMinutes, clockToleranceMin } from '../../core/fieldwork/clock';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -101,6 +102,7 @@ function AttendanceScreen() {
 
   return (
     <Screen testID="attendance-screen" header={header} footer={action}>
+      <ClockSkewNotice />
       <View style={{ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg, ...shadow(theme, 'float') }}>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ gap: 2 }}>
@@ -170,5 +172,25 @@ function TimeTile({ label, value }: { label: string; value: string }) {
       <Text style={{ color: theme.onHeroMuted, fontSize: font.xs, fontWeight: '600' }}>{label}</Text>
       <Text style={{ color: theme.onHero, fontSize: font.xl, fontWeight: '800' }}>{value}</Text>
     </View>
+  );
+}
+
+/**
+ * PHASE9 §3.2: the phone clock is off by more than policy `attendance.clockSkewToleranceMin` (default 10) from the
+ * server's (last heartbeat). The phone still records its own time; the server uses its time + a CLOCK_SKEW flag.
+ */
+function ClockSkewNotice() {
+  const { t } = useTranslation();
+  const offset = useApp((s) => s.clockOffsetMs);
+  const tolerance = useApp((s) => clockToleranceMin(policyValue(s.bootstrap, 'attendance.clockSkewToleranceMin')));
+  const minutes = clockSkewMinutes(offset, tolerance);
+  if (minutes === null) return null;
+  return (
+    <Card testID="attendance-clock-skew">
+      <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+        <IconChip name="clock" size={36} />
+        <Body style={{ flex: 1 }}>{t(minutes > 0 ? 'attendance.clockAhead' : 'attendance.clockBehind', { count: Math.abs(minutes) })}</Body>
+      </Row>
+    </Card>
   );
 }

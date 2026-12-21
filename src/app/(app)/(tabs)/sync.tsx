@@ -103,6 +103,7 @@ export default function SyncCentre() {
           );
         })}
       </View>
+      <FilesCard />
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}
       {tab === 'hold' && lists.hold.length > 0 ? <HeldNotice heldModules={lists.hold.map((o) => ENTITY_MODULE[o.entity])} /> : null}
@@ -362,5 +363,39 @@ function StatOnHero({ value, label: text, alert, testID }: { value: number; labe
         <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ flexShrink: 1, color: theme.onHeroMuted, fontSize: font.xs, lineHeight: 16, fontWeight: '600' }}>{text}</Text>
       </Row>
     </View>
+  );
+}
+
+/**
+ * PHASE9 §1: evidence files kept on this phone — waiting to upload after their record, refused, or no longer readable
+ * on the phone ("evidence missing"). Files are never deleted before the server has them; "Retry" sends again.
+ */
+function FilesCard() {
+  const { t } = useTranslation();
+  const counts = useApp((s) => s.fileCounts);
+  const online = useApp((s) => s.online);
+  const [busy, setBusy] = useState(false);
+  if (!counts.pending && !counts.failed && !counts.missing) return null;
+  async function retryAll() {
+    setBusy(true);
+    try {
+      const files = await actions.evidenceFiles();
+      for (const f of files) if (f.status === 'FAILED') await actions.retryFile(f.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card testID="sync-files">
+      <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+        <IconChip name="cloudUpload" size={36} tone={counts.missing || counts.failed ? 'danger' : 'primary'} />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          {counts.pending ? <Body testID="sync-files-pending">{t('files.pending', { count: counts.pending })}</Body> : null}
+          {counts.failed ? <Body testID="sync-files-failed">{t('files.failed', { count: counts.failed })}</Body> : null}
+          {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
+        </View>
+      </Row>
+      {counts.failed ? <Button testID="sync-files-retry" variant="secondary" icon="refresh" title={t('common.retry')} disabled={!online} loading={busy} onPress={() => void retryAll()} /> : null}
+    </Card>
   );
 }

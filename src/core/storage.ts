@@ -65,6 +65,17 @@ export const KEYS = {
   authNotice: 'auth.notice',
   /** Approval decisions sent without an answer, by request id + version (session vault, review M2). */
   pendingDecisions: 'approvals.pendingDecisions',
+  // ---- PHASE9 ----
+  /** TrackingConfig of the last fetch (§5.1; session vault). */
+  trackingConfig: 'tracking.config',
+  /** Tracking consent accepted offline, waiting to be sent ({ disclosureVersion, policyHash, idempotencyKey }). */
+  pendingTrackingConsent: 'tracking.pendingConsent',
+  /** The last consent pair this phone sent (re-acceptance notice: text vs policy changed). */
+  lastTrackingConsent: 'tracking.lastConsent',
+  /** Push token registration { id, token, userId } (§2, mock provider in Phase 9). */
+  pushTokenRegistration: 'notify.pushToken',
+  /** Last fetched in-app notifications (session vault: readable offline). */
+  notificationsCache: 'notify.cache',
   // secure
   accessToken: 'auth_access_token',
   refreshToken: 'auth_refresh_token',

@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { isHeldOp, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from './types';
+import { isHeldOp, MODULE_NOT_ENABLED, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   CursorStore,
   LocalApplier,
@@ -69,7 +69,18 @@ export type SyncEngineDeps = {
    * `fn` must not open a transaction of its own.
    */
   transaction?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /**
+   * PHASE9 §10.2: datasets an older server may not know yet (Phase 9 `tasks`, `expenses`, `leave`). A pull of one of
+   * them answered 400 VALIDATION_FAILED / 404 NOT_FOUND is skipped for this run (listed in skippedDatasets) instead of
+   * failing the whole sync. Default: the Phase 9 datasets.
+   */
+  optionalDatasets?: readonly PullDataset[];
 };
+
+/** Every dataset the phone pulls, in order (masters / terminology first: other records refer to them). */
+export const DEFAULT_DATASETS: readonly PullDataset[] = ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans', ...PHASE9_PULL_DATASETS];
+/** Pull errors that mean "this server does not have the dataset" (an optional dataset is then skipped). */
+const UNKNOWN_DATASET_CODES = new Set(['VALIDATION_FAILED', 'NOT_FOUND']);
 
 /** PHASE7_CONTRACT §4: the server suspects a duplicate customer (error details carry { candidates }). */
 export const DUPLICATE_SUSPECTED = 'DUPLICATE_SUSPECTED';
@@ -331,6 +342,8 @@ export class SyncEngine {
             baseVersion: o.baseVersion,
             clientTime: o.clientTime,
           })),
+          // PHASE9 §3.2: the phone's clock at send time; the server corrects clientTime by the measured skew.
+          { deviceTime: new Date(this.now()).toISOString() },
         );
       } catch (e) {
         // Whole batch failed (offline / server down): back to QUEUED with backoff. Nothing lost.
@@ -508,7 +521,8 @@ export class SyncEngine {
   }
 
   private async pullAll(report: SyncReport) {
-    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans'];
+    const datasets = this.deps.datasets ?? DEFAULT_DATASETS;
+    const optional = new Set<PullDataset>(this.deps.optionalDatasets ?? PHASE9_PULL_DATASETS);
     for (const ds of datasets) {
       const moduleKey = DATASET_MODULE[ds];
       // Disabled module: its data is not pulled at all (the server would answer 403 MODULE_NOT_ENABLED).
@@ -546,6 +560,11 @@ export class SyncEngine {
           // 403 FORBIDDEN for the dataset (PHASE4: the role may not read it any more): skip it, forget what was
           // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
           // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
+          // PHASE9: an older server does not know a Phase 9 dataset yet: skip it, keep the rest of the run.
+          if (optional.has(ds) && UNKNOWN_DATASET_CODES.has(code)) {
+            (report.skippedDatasets ??= []).push(ds);
+            break;
+          }
           if (code === 'FORBIDDEN' && !this.deps.isSessionForbidden?.(err.details)) {
             (report.skippedDatasets ??= []).push(ds);
             await this.forgetDataset(ds);

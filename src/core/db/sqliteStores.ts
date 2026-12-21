@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from '../sync/types';
+import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
 
 type Row = {
   operation_id: string; seq: number; entity: string; entity_id: string; op: string; action: string | null;
@@ -116,5 +117,57 @@ export class SqliteCursorStore implements CursorStore {
   async set(ds: PullDataset, cursor: string | null) {
     const db = await this.db();
     await db.runAsync('INSERT INTO sync_cursors (dataset, cursor) VALUES (?, ?) ON CONFLICT(dataset) DO UPDATE SET cursor = excluded.cursor', [ds, cursor]);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// PHASE9 §1: local file references (core/fieldwork/files.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+const FILE_COLS: Record<keyof LocalFileRef, string> = {
+  id: 'id', purpose: 'purpose', parentType: 'parent_type', parentId: 'parent_id', localUri: 'local_uri', mime: 'mime',
+  sizeBytes: 'size_bytes', sha256: 'sha256', fileName: 'file_name', capturedAt: 'captured_at', lat: 'lat', lng: 'lng',
+  status: 'status', attempts: 'attempts', lastError: 'last_error', nextAttemptAt: 'next_attempt_at', serverStatus: 'server_status',
+  createdAt: 'created_at', updatedAt: 'updated_at',
+};
+
+function fileFromRow(r: Record<string, unknown>): LocalFileRef {
+  const out = {} as Record<string, unknown>;
+  for (const [k, c] of Object.entries(FILE_COLS)) out[k] = r[c] ?? null;
+  return out as LocalFileRef;
+}
+
+export class SqliteFileRefStore implements FileRefStore {
+  constructor(private readonly db: () => Promise<SQLiteDatabase>) {}
+  async insert(f: LocalFileRef) {
+    const d = await this.db();
+    const keys = Object.keys(FILE_COLS) as (keyof LocalFileRef)[];
+    await d.runAsync(
+      `INSERT INTO files (${keys.map((k) => FILE_COLS[k]).join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
+      keys.map((k) => (f[k] ?? null) as string | number | null),
+    );
+  }
+  async get(id: string) {
+    const d = await this.db();
+    const r = await d.getFirstAsync<Record<string, unknown>>('SELECT * FROM files WHERE id = ?', [id]);
+    return r ? fileFromRow(r) : null;
+  }
+  async update(id: string, patch: Partial<LocalFileRef>) {
+    const keys = (Object.keys(patch) as (keyof LocalFileRef)[]).filter((k) => k !== 'id' && FILE_COLS[k]);
+    if (!keys.length) return;
+    const d = await this.db();
+    await d.runAsync(`UPDATE files SET ${keys.map((k) => `${FILE_COLS[k]} = ?`).join(', ')} WHERE id = ?`, [
+      ...keys.map((k) => (patch[k] ?? null) as string | number | null),
+      id,
+    ]);
+  }
+  async listAll() {
+    const d = await this.db();
+    return (await d.getAllAsync<Record<string, unknown>>('SELECT * FROM files ORDER BY created_at')).map(fileFromRow);
+  }
+  async resetInFlight() {
+    const d = await this.db();
+    const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD' WHERE status = 'UPLOADING'");
+    return r.changes;
   }
 }

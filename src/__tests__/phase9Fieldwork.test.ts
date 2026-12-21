@@ -1,0 +1,332 @@
+/**
+ * PHASE9_CONTRACT mobile wiring (§1 files, §2 notifications / push, §3.2 clock, §5.1 consent, §10.2 / §10.3 sync):
+ * pure helpers, the sync engine (deviceTime, optional datasets), the file upload queue and the mock server.
+ */
+import { SyncEngine, TransportError } from '../core/sync/syncEngine';
+import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
+import type { LocalApplier, PullResponse, PushMeta, PushRequestItem, SyncTransport } from '../core/sync/types';
+import { ApiError } from '../core/api/types';
+import { createMockFieldwork, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
+import { clockOffsetMs, clockSkewMinutes, clockToleranceMin, DEFAULT_CLOCK_SKEW_TOLERANCE_MIN } from '../core/fieldwork/clock';
+import { evidenceFlagOf, parseNotificationItems, parseTrackingConfig, teamOf, trackingOf, type NotificationItem, type TrackingConfig } from '../core/fieldwork/contract';
+import { FileReadError, FileUploadQueue, fileCounts, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
+import { linkOf, markReadLocally, mergeNotifications, mockPushToken, pushTokenNeedsRegistration, unreadOf } from '../core/fieldwork/notifications';
+import { cancelOp, correctionOp, expenseActionOp, expenseDraftOp, FieldOpError, leaveRequestOp, taskActionOp } from '../core/fieldwork/ops';
+import { planFieldChange, fieldRowOfServerRecord } from '../core/fieldwork/records';
+import { consentBody, consentReason, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, trackingSummary, withLocalConsent } from '../core/fieldwork/tracking';
+import { canBeTracked, canExecuteTasks, canPullDataset, canUseLeave, pushPermissionsFor } from '../core/authz';
+import { ENTITY_MODULE, DATASET_MODULE } from '../core/modules';
+import { resolveNavigation } from '../ui/navItems';
+
+const config = (over: Partial<TrackingConfig> = {}): TrackingConfig =>
+  parseTrackingConfig({
+    mode: 'PERIODIC', periodicMinutes: 15, liveSeconds: null, accuracyThresholdM: 100, trackingDays: [1, 2, 3, 4, 5, 6],
+    trackingStart: '09:00', trackingEnd: '19:00', workWindowOnly: true, mockLocationAction: 'FLAG', active: false, inactiveReason: 'NOT_CHECKED_IN',
+    consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false }, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: null,
+    ...over,
+  })!;
+
+describe('§5.1 tracking consent helpers', () => {
+  it('asks when required and not accepted; never without a config (older server)', () => {
+    expect(needsTrackingConsent(config())).toBe(true);
+    expect(needsTrackingConsent(config({ consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: true } }))).toBe(false);
+    expect(needsTrackingConsent(config({ consent: { required: false, disclosureVersion: 'v1', policyHash: 'h1', accepted: false } }))).toBe(false);
+    expect(needsTrackingConsent(null)).toBe(false);
+  });
+  it('sends exactly the pair the server showed; the notice says which half changed', () => {
+    const c = config();
+    expect(consentBody(c)).toEqual({ disclosureVersion: 'v1', policyHash: 'h1' });
+    expect(consentReason(c, null)).toBe('FIRST');
+    expect(consentReason(c, { disclosureVersion: 'v0', policyHash: 'h1', acceptedAt: 1 })).toBe('TEXT_CHANGED');
+    expect(consentReason(c, { disclosureVersion: 'v1', policyHash: 'h0', acceptedAt: 1 })).toBe('POLICY_CHANGED');
+  });
+  it('an offline acceptance counts only while the pair is current', () => {
+    const c = config();
+    expect(queuedConsentStillCurrent({ disclosureVersion: 'v1', policyHash: 'h1' }, c)).toBe(true);
+    expect(withLocalConsent(c, { disclosureVersion: 'v1', policyHash: 'h1' }).consent.accepted).toBe(true);
+    expect(queuedConsentStillCurrent({ disclosureVersion: 'v1', policyHash: 'h0' }, c)).toBe(false);
+    expect(withLocalConsent(c, { disclosureVersion: 'v1', policyHash: 'h0' }).consent.accepted).toBe(false);
+  });
+  it('STALE_VERSION is recognised in both detail shapes', () => {
+    expect(isStaleConsent(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'policyHash', code: 'STALE_VERSION' }]))).toBe(true);
+    expect(isStaleConsent(new ApiError('VALIDATION_FAILED', 'x', false, { issues: [{ code: 'STALE_VERSION' }] }))).toBe(true);
+    expect(isStaleConsent(new ApiError('VALIDATION_FAILED', 'x', false, [{ code: 'REQUIRED' }]))).toBe(false);
+  });
+  it('summary lines show only what the policy sets', () => {
+    expect(trackingSummary(config()).map((l) => l.key)).toEqual(['mode', 'interval', 'hours', 'days', 'window']);
+    expect(trackingSummary(config({ periodicMinutes: null, trackingStart: null, trackingDays: [], workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
+  });
+  it('malformed config / bootstrap blocks → null (the Phase 4 flow applies)', () => {
+    expect(parseTrackingConfig({ mode: 1 })).toBeNull();
+    expect(trackingOf({})).toBeNull();
+    expect(teamOf({ team: { hasTeam: true, directCount: 3, subtreeCount: 7 } })).toEqual({ hasTeam: true, directCount: 3, subtreeCount: 7 });
+    expect(teamOf({ team: 'x' })).toBeNull();
+  });
+});
+
+describe('§3.2 clock offset', () => {
+  it('offset = phone − server; warning only beyond tolerance (policy or default 10)', () => {
+    const server = '2026-12-21T10:00:00.000Z';
+    expect(clockOffsetMs(server, Date.parse(server) + 15 * 60_000)).toBe(15 * 60_000);
+    expect(clockOffsetMs('nope', 1)).toBeNull();
+    expect(clockToleranceMin(undefined)).toBe(DEFAULT_CLOCK_SKEW_TOLERANCE_MIN);
+    expect(clockToleranceMin(5)).toBe(5);
+    expect(clockSkewMinutes(15 * 60_000, 10)).toBe(15);
+    expect(clockSkewMinutes(-12 * 60_000, 10)).toBe(-12);
+    expect(clockSkewMinutes(5 * 60_000, 10)).toBeNull();
+    expect(clockSkewMinutes(null, 10)).toBeNull();
+  });
+});
+
+describe('§2 notifications helpers', () => {
+  const n = (id: string, readAt: string | null = null, createdAt = '2026-12-21T10:00:00Z'): NotificationItem =>
+    ({ id, eventCode: 'E', eventLabels: null, templateKey: 't', title: id, body: '', link: null, urgent: false, mandatory: false, readAt, createdAt });
+  it('first page replaces (server wins), later pages append without duplicates', () => {
+    expect(mergeNotifications([n('a'), n('b')], [n('c')], true).map((x) => x.id)).toEqual(['c']);
+    expect(mergeNotifications([n('a')], [n('a', 'r'), n('b')], false).map((x) => [x.id, x.readAt])).toEqual([['a', 'r'], ['b', null]]);
+  });
+  it('mark read locally (ids or all) and count unread', () => {
+    const list = [n('a'), n('b'), n('c', 'x')];
+    expect(unreadOf(markReadLocally(list, ['a'], 'now'))).toBe(1);
+    expect(unreadOf(markReadLocally(list, null, 'now'))).toBe(0);
+    expect(markReadLocally(list, null, 'now')[2]!.readAt).toBe('x'); // already read keeps its time
+  });
+  it('a bad row never hides the others', () => {
+    expect(parseNotificationItems([{ id: 'ok' }, { nope: true }, 3]).map((x) => x.id)).toEqual(['ok']);
+  });
+  it('links are routes only; unknown routes open nothing', () => {
+    expect(linkOf({ route: 'issues', params: {} })?.pathname).toBe('/(app)/issues');
+    expect(linkOf({ route: 'customer', params: { id: 'c-1' } })).toEqual({ pathname: '/(app)/customer/[id]', params: { id: 'c-1' } });
+    expect(linkOf({ route: 'nowhere', params: {} })).toBeNull();
+    expect(linkOf(null)).toBeNull();
+  });
+  it('mock push token: per device, registered again only when token or user changed', () => {
+    const t = mockPushToken('dev-1');
+    expect(t).toEqual({ provider: 'MOCK', token: 'mock-push-dev-1' });
+    expect(pushTokenNeedsRegistration(null, t.token, 'u-1')).toBe(true);
+    expect(pushTokenNeedsRegistration({ id: 'p', token: t.token, userId: 'u-1' }, t.token, 'u-1')).toBe(false);
+    expect(pushTokenNeedsRegistration({ id: 'p', token: t.token, userId: 'u-1' }, t.token, 'u-2')).toBe(true);
+  });
+});
+
+describe('§10.3 Phase 9 records + ops', () => {
+  it('pulled changes: local work wins until pushed; tombstones delete; unknown entities are kept', () => {
+    expect(planFieldChange('tasks', { entity: 'task', id: 't1', version: 2, record: { id: 't1' } } as never, true)).toEqual({ kind: 'skip', reason: 'LOCAL_WORK' });
+    expect(planFieldChange('tasks', { entity: 'task', id: 't1', deleted: true } as never, false)).toEqual({ kind: 'delete', entity: 'task', id: 't1' });
+    expect(planFieldChange('leave', { entity: 'leave_balance_v2', id: 'b', record: { id: 'b', version: 3 } } as never, false)).toMatchObject({ kind: 'upsert', row: { entity: 'leave_balance_v2', dataset: 'leave', version: 3 } });
+    expect(fieldRowOfServerRecord('expense_claim', { id: 'e1', version: 4 }, 'x')).toMatchObject({ dataset: 'expenses', version: 4 });
+  });
+  it('op builders: operation per action, validation before queueing', () => {
+    const leave = leaveRequestOp('l1', { typeCode: 'CL', fromDate: '2026-12-22', toDate: '2026-12-23', reason: 'Trip' });
+    expect(leave.op).toMatchObject({ entity: 'leave_request', entityId: 'l1', op: 'CREATE', baseVersion: null });
+    expect(leave.local?.dataset).toBe('leave');
+    expect(() => leaveRequestOp('l2', { typeCode: 'CL', fromDate: '2026-12-23', toDate: '2026-12-22', reason: 'x' })).toThrow(FieldOpError);
+    expect(() => correctionOp('c1', { date: '2026-12-30', kind: 'MISSED_CHECK_IN', reasonCode: 'FORGOT' } as never, '2026-12-21')).toThrow(FieldOpError);
+    expect(cancelOp('leave_request', 'l1', 2).op).toMatchObject({ op: 'ACTION', action: 'cancel', baseVersion: 2 });
+    expect(taskActionOp('t1', 'submit', 3, { evidenceFileIds: ['f1'] }).op).toMatchObject({ entity: 'task', action: 'submit', baseVersion: 3, payload: { evidenceFileIds: ['f1'] } });
+    const draft = { periodFrom: '2026-12-01', periodTo: '2026-12-21', items: [] };
+    expect(expenseDraftOp('e1', draft, null).op.op).toBe('CREATE');
+    expect(expenseDraftOp('e1', draft, { version: 2 }).op).toMatchObject({ op: 'UPDATE', baseVersion: 2 });
+    expect(expenseActionOp('e1', 'submit', 3).op).toMatchObject({ op: 'ACTION', action: 'submit' });
+  });
+  it('evidence flag of a record: upload pending / evidence missing', () => {
+    expect(evidenceFlagOf({ flags: ['EVIDENCE_MISSING'] })).toBe('missing');
+    expect(evidenceFlagOf({ flags: [] })).toBeNull();
+  });
+  it('entities / datasets belong to modules; gates fail closed without permissions', () => {
+    expect(ENTITY_MODULE.task).toBe('tasks');
+    expect(ENTITY_MODULE.leave_request).toBe('attendance');
+    expect(DATASET_MODULE.expenses).toBe('expenses');
+    const none = { permissions: [] as string[], authzVersion: 1 };
+    expect(canUseLeave(none)).toBe(false);
+    expect(canExecuteTasks(none)).toBe(false);
+    expect(canBeTracked({ permissions: ['att.record.mark'], authzVersion: 1 })).toBe(true);
+    expect(canPullDataset({ permissions: ['task.record.view'], authzVersion: 1 } as never, 'tasks')).toBe(true);
+    expect(canPullDataset(none as never, 'tasks')).toBe(false);
+    expect(pushPermissionsFor({ entity: 'task', op: 'ACTION' }).length).toBeGreaterThan(0);
+  });
+  it('the inbox is in the drawer whenever the notifications module is on', () => {
+    expect(resolveNavigation({ permissions: [], modules: ['notifications'] }).drawer.some((e) => e.key === 'notifications')).toBe(true);
+    expect(resolveNavigation({ permissions: [], modules: ['visits'] }).drawer.some((e) => e.key === 'notifications')).toBe(false);
+  });
+});
+
+describe('sync engine: deviceTime + optional Phase 9 datasets', () => {
+  const applier: LocalApplier = { async onAccepted() {}, async applyChanges() {}, async resetDataset() {}, async applyServerRecord() {} };
+  it('every push carries the phone time (server corrects clock skew)', async () => {
+    const metas: (PushMeta | undefined)[] = [];
+    const transport: SyncTransport = {
+      async push(ops: PushRequestItem[], meta?: PushMeta) {
+        metas.push(meta);
+        return ops.map((o) => ({ operationId: o.operationId, status: 'ACCEPTED' as const, serverVersion: 1, serverRecord: { id: o.entityId, version: 1 } }));
+      },
+      async pull(): Promise<PullResponse> {
+        return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
+      },
+    };
+    let i = 0;
+    const engine = new SyncEngine({ store: new MemoryOutboxStore(), transport, applier, cursors: new MemoryCursorStore(), uuid: () => `op-${++i}`, jitter: () => 1, datasets: [], now: () => Date.parse('2026-12-21T10:00:00Z') });
+    await engine.enqueue({ entity: 'leave_request', entityId: 'l1', op: 'CREATE', payload: {}, baseVersion: null });
+    await engine.syncNow();
+    expect(metas).toEqual([{ deviceTime: '2026-12-21T10:00:00.000Z' }]);
+  });
+  it('an older server that does not know a Phase 9 dataset: skipped, the others still pull', async () => {
+    const pulled: string[] = [];
+    const transport: SyncTransport = {
+      async push() {
+        return [];
+      },
+      async pull(ds: string): Promise<PullResponse> {
+        if (ds === 'tasks') throw new TransportError('VALIDATION_FAILED', 'dataset: unknown');
+        pulled.push(ds);
+        return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
+      },
+    };
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), transport, applier, cursors: new MemoryCursorStore(), uuid: () => 'x', jitter: () => 1,
+      datasets: ['customers', 'tasks', 'leave'], optionalDatasets: ['tasks', 'leave'],
+    });
+    const report = await engine.syncNow();
+    expect(report.error).toBeFalsy();
+    expect(report.skippedDatasets).toContain('tasks');
+    expect(pulled).toEqual(['customers', 'leave']);
+  });
+});
+
+describe('§1 file upload queue (files after data, never deleted)', () => {
+  function setup(transport: Partial<FileTransport> = {}, parentSynced = async () => true) {
+    const store = new MemoryFileRefStore();
+    const calls: string[] = [];
+    const t: FileTransport = {
+      async presign(body) {
+        calls.push(`presign:${body.fileId}`);
+        return { fileId: body.fileId!, method: 'PUT', url: `mock://${body.fileId}`, headers: {}, expiresAt: '', maxBytes: 1e9, status: 'PENDING_UPLOAD' };
+      },
+      async put(_t, f) {
+        calls.push(`put:${f.id}`);
+      },
+      async complete(id) {
+        calls.push(`complete:${id}`);
+        return { id, purpose: 'TASK_EVIDENCE', status: 'READY', flags: [] };
+      },
+      ...transport,
+    };
+    let i = 0;
+    const q = new FileUploadQueue({ store, transport: t, parentSynced, uuid: () => `u${++i}`, now: () => 1_000, jitter: () => 1 });
+    return { store, q, calls };
+  }
+  const file = (id: string, parentId: string | null = 't1') => ({ id, purpose: 'TASK_EVIDENCE' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: parentId ? 'task' : null, parentId });
+
+  it('waits for its record to reach the server, then presign → PUT → complete', async () => {
+    let synced = false;
+    const { store, q, calls } = setup({}, async () => synced);
+    await q.add(file('f1'));
+    expect((await q.run()).waiting).toBe(1);
+    expect(calls).toEqual([]);
+    synced = true;
+    expect((await q.run()).uploaded).toBe(1);
+    expect(calls).toEqual(['presign:f1', 'put:f1', 'complete:f1']);
+    expect((await store.get('f1'))?.status).toBe('UPLOADED');
+  });
+  it('file gone from the phone → LOCAL_MISSING (kept, shown as evidence missing)', async () => {
+    const { store, q } = setup({ async put() { throw new FileReadError(); } });
+    await q.add(file('f1'));
+    expect((await q.run()).missing).toBe(1);
+    expect((await store.get('f1'))?.status).toBe('LOCAL_MISSING');
+    expect(fileCounts(await store.listAll())).toEqual({ pending: 0, failed: 0, missing: 1 });
+  });
+  it('offline → stays pending with backoff; permanent refusal → FAILED; retry puts it back', async () => {
+    const offline = setup({ async presign() { throw new ApiError('NETWORK_ERROR', 'offline', true); } });
+    await offline.q.add(file('f1'));
+    await offline.q.add(file('f2'));
+    const r = await offline.q.run();
+    expect(r.retrying).toBe(1); // stops after the first network failure
+    expect((await offline.store.get('f1'))?.status).toBe('PENDING_UPLOAD');
+
+    const refused = setup({ async presign() { throw new ApiError('STORAGE_LIMIT_EXCEEDED', 'full', false); } });
+    await refused.q.add(file('f1'));
+    expect((await refused.q.run()).failed).toBe(1);
+    expect((await refused.store.get('f1'))?.status).toBe('FAILED');
+    await refused.q.retry('f1');
+    expect((await refused.store.get('f1'))?.status).toBe('PENDING_UPLOAD');
+  });
+  it('app killed mid-upload → UPLOADING goes back to the queue', async () => {
+    const store = new MemoryFileRefStore();
+    await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });
+    expect(await store.resetInFlight()).toBe(1);
+    expect((await store.get('f9'))?.status).toBe('PENDING_UPLOAD');
+  });
+});
+
+describe('mock server (Phase 9 shapes)', () => {
+  function mock(modules = ['gps_tracking', 'notifications', 'tasks', 'expenses', 'attendance']) {
+    const mem = new Map<string, string>();
+    const kv = {
+      getItem: async (k: string) => mem.get(k) ?? null,
+      setItem: async (k: string, v: string) => void mem.set(k, v),
+      removeItem: async (k: string) => void mem.delete(k),
+    };
+    const accepted: string[] = [];
+    const m = createMockFieldwork({
+      kv: kv as never, now: () => Date.parse('2026-12-21T10:00:00Z'), today: () => '2026-12-21',
+      user: async () => ({ id: 'u-1', name: 'Demo', permissions: [] }), modules: async () => modules,
+      disclosureVersion: async () => 'v1', acceptPhase4Disclosure: async (v) => void accepted.push(v), gpsPolicy: () => ({ mode: 'PERIODIC' }),
+    });
+    return { m, kv, accepted };
+  }
+  it('consent: accept the current pair; a policy change asks again; an old pair is STALE', async () => {
+    const { m, kv, accepted } = mock();
+    const c1 = await m.trackingConfig();
+    expect(c1.consent.accepted).toBe(false);
+    await m.trackingConsent(consentBody(c1));
+    expect(accepted).toEqual(['v1']);
+    expect((await m.trackingConfig()).consent.accepted).toBe(true);
+    await kv.setItem(MOCK_TRACKING_REVISION_KEY, '1');
+    const c2 = await m.trackingConfig();
+    expect(c2.consent.accepted).toBe(false);
+    expect(c2.consent.policyHash).not.toBe(c1.consent.policyHash);
+    await expect(m.trackingConsent(consentBody(c1))).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+  it('tracking module off → MODULE_NOT_ENABLED', async () => {
+    await expect(mock(['notifications']).m.trackingConfig()).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED' });
+  });
+  it('notifications: unread count, mark read, push token idempotent', async () => {
+    const { m } = mock();
+    const before = await m.notificationCount();
+    expect(before).toBeGreaterThan(0);
+    await m.markRead({ all: true });
+    expect(await m.notificationCount()).toBe(0);
+    const a = await m.registerPushToken(mockPushToken('d1'));
+    const b = await m.registerPushToken(mockPushToken('d1'));
+    expect(a.id).toBe(b.id);
+  });
+  it('pull: deltas after the cursor, then an applied op shows up once', async () => {
+    const { m } = mock();
+    const first = await m.pull('tasks', null);
+    expect(first.changes.length).toBe(2);
+    const again = await m.pull('tasks', first.nextCursor);
+    expect(again.changes).toEqual([]);
+    const task = first.changes.find((c) => (c.record as { status?: string })?.status === 'OPEN')!;
+    const res = await m.applyOp({ operationId: 'o1', entity: 'task', entityId: task.id, op: 'ACTION', action: 'accept', payload: {}, baseVersion: 1 } as never);
+    expect(res.status).toBe('ACCEPTED');
+    expect((await m.pull('tasks', first.nextCursor)).changes.map((c) => c.id)).toEqual([task.id]);
+  });
+  it('task conflicts are visible (server version moved on); evidence required for merchandising', async () => {
+    const { m } = mock();
+    const { changes } = await m.pull('tasks', null);
+    const merch = changes.find((c) => (c.record as { categoryCode?: string })?.categoryCode === 'MERCHANDISING')!;
+    const conflict = await m.applyOp({ operationId: 'o1', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 9 } as never);
+    expect(conflict.status).toBe('CONFLICT');
+    await m.applyOp({ operationId: 'o2', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'start', payload: {}, baseVersion: 1 } as never);
+    const noEvidence = await m.applyOp({ operationId: 'o3', entity: 'task', entityId: merch.id, op: 'ACTION', action: 'submit', payload: {}, baseVersion: 2 } as never);
+    expect(noEvidence).toMatchObject({ status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED' } });
+  });
+  it('files: presign is idempotent by the phone id; the hash must match on complete', async () => {
+    const { m } = mock();
+    const body = { fileId: 'f1', purpose: 'TASK_EVIDENCE' as const, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64) };
+    expect((await m.presignUpload(body)).fileId).toBe('f1');
+    expect((await m.presignUpload(body)).fileId).toBe('f1');
+    await expect(m.completeFile('f1', 'b'.repeat(64))).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await m.completeFile('f1', 'a'.repeat(64))).status).toBe('READY');
+  });
+});

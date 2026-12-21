@@ -82,8 +82,12 @@ export const demoTenantPolicy = {
 /** Tenant branding seed (PHASE3_CONTRACT §5). logoUrl null → the app shows its own brand mark. */
 export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
 export const DEMO_COUNTRY = 'IN';
-/** Module keys the demo organization's plan enables (backend STARTER plan modules). */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals', 'targets'] as const;
+/**
+ * Module keys the demo organization's plan enables. Phase 9: the backend GROWTH plan modules (Starter + GPS, targets,
+ * tasks, expenses, approvals) so the field-execution plumbing (tracking consent, tasks / expenses / leave datasets) is
+ * exercised in mock mode (DECISIONS 2026-12-21 "Mock demo org on the Growth modules").
+ */
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree

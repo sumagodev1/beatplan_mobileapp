@@ -3,7 +3,14 @@
  * Approval decisions are NOT sync entities (F.7: approvals require online, PHASE6_CONTRACT §11.6). Outbox rows with
  * entity `approval` left by builds before 2026-12-16 are taken out at start (src/core/approvals.ts legacy notes).
  */
-export type SyncEntity = 'customer' | 'visit' | 'attendance';
+export type SyncEntity = 'customer' | 'visit' | 'attendance' | Phase9SyncEntity;
+/**
+ * PHASE9_CONTRACT §10.3: new push entities. The phone stores and queues them now (screens are Phase 10); the server's
+ * per-op validation answers REJECTED / VALIDATION_FAILED for an entity it does not know yet (older server), which the
+ * Sync centre shows like any refused op — nothing is dropped.
+ */
+export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim';
+export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim'];
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
 /** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */
@@ -82,7 +89,13 @@ export type PushResult = {
  * `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. `plans` (PHASE8 §3): my weekly / daily
  * plans with their items, read-only (delta + tombstones).
  */
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans';
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans' | Phase9PullDataset;
+/**
+ * PHASE9_CONTRACT §10.3: new pull datasets (`tasks` assigned to me, own `expenses` claims, `leave` = own requests +
+ * balances + own corrections). Kept as generic field records (core/fieldwork/records.ts); unknown records are kept.
+ */
+export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave';
+export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave'];
 
 export type PullChange = {
   entity: string;
@@ -99,8 +112,15 @@ export type PullResponse = {
   resetRequired: boolean;
 };
 
+/**
+ * PHASE9_CONTRACT §3.2: the push body carries the phone's clock when it SENT the batch (`deviceTime`); the server
+ * computes the skew (deviceTime − server receive time) and corrects each op's `clientTime` with it (bounded,
+ * CLOCK_SKEW flag beyond tolerance). Older servers ignore the field (the envelope is not strict).
+ */
+export type PushMeta = { deviceTime: string };
+
 export interface SyncTransport {
-  push(operations: PushRequestItem[]): Promise<PushResult[]>;
+  push(operations: PushRequestItem[], meta?: PushMeta): Promise<PushResult[]>;
   pull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
 }
 

@@ -7,7 +7,7 @@ import { getDb } from './database';
 import { KEYS, kv } from '../storage';
 
 /** Keys kept in the vault instead of AsyncStorage. */
-export const VAULT_KEYS: ReadonlySet<string> = new Set<string>([KEYS.bootstrap, KEYS.me, KEYS.pendingDecisions]);
+export const VAULT_KEYS: ReadonlySet<string> = new Set<string>([KEYS.bootstrap, KEYS.me, KEYS.pendingDecisions, KEYS.trackingConfig, KEYS.notificationsCache]);
 
 export const sessionVault = {
   async getJSON<T>(key: string): Promise<T | null> {

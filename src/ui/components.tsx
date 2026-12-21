@@ -116,9 +116,12 @@ export function MenuButton({ tone = 'hero' }: { tone?: 'hero' | 'surface' }) {
   const drawer = useDrawer();
   const { t } = useTranslation();
   const theme = useTheme();
-  const badge = useDrawerSyncBadge();
+  const syncBadge = useDrawerSyncBadge();
+  // PHASE9 §10.2: unread notifications (drawer row) add to the menu button badge.
+  const unread = useApp((s) => (resolveNavigation(s.bootstrap).drawer.some((e) => e.key === 'notifications') ? s.notificationsUnread : 0));
+  const badge = syncBadge + unread;
   if (!drawer) return null;
-  const label = badge ? `${t('drawer.open')}, ${t('tabs.badge', { count: badge })}` : t('drawer.open');
+  const label = [t('drawer.open'), syncBadge ? t('tabs.badge', { count: syncBadge }) : null, unread ? t('notifications.unreadCount', { count: unread }) : null].filter(Boolean).join(', ');
   return (
     <View>
       <HeaderButton testID="drawer-open" icon="menu" label={label} onPress={drawer.open} tone={tone} />

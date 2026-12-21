@@ -47,6 +47,7 @@ import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/custom
 import type { BeatRecordWire } from '../core/beats';
 import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
+import { PHASE9_PENDING } from '../core/fieldwork/contract';
 import {
   CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
   type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
@@ -683,8 +684,10 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
     const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
-    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true };
-    expect([...datasets].sort()).toEqual(sorted(phone));
+    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true, tasks: true, expenses: true, leave: true };
+    // PHASE9 ratchet: datasets the phone already knows that the spec does not list yet (contract §10.3) — see the
+    // PHASE9 block below. Everything else must be exactly the server's.
+    expect([...datasets].sort()).toEqual(sorted(phone).filter((k) => !PHASE9_PENDING.datasets.includes(k)));
     expect(DATASET_MODULE.beats).toBe('beat_planning');
     expect(AUTHZ_SEED.syncPullGates).toMatchObject({ beats: 'mobile.beats' });
   });
@@ -879,5 +882,35 @@ d('visit workflow v2 (§11.7.4) ↔ docs/openapi.json', () => {
   });
   it('WorkflowState: code / category / labels', () => {
     for (const k of ['code', 'category', 'labels']) expect(keysOf('WorkflowState')).toContain(k);
+  });
+});
+
+/**
+ * PHASE9 ratchet (PHASE9_CONTRACT §11 not appended yet): the phone already speaks the Phase 9 names the contract defines
+ * (datasets, push entities, mobile / me / files paths, error codes) and builds against the mock. Each pending name must
+ * NOT be in the spec yet — the moment the backend ships it this test fails, the name is removed from PHASE9_PENDING and
+ * the phone's shapes are aligned with the generated ones (zero tolerance from then on).
+ */
+d('PHASE9 pending names ↔ docs/openapi.json (ratchet)', () => {
+  const spec = () => JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as {
+    paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }>;
+    components: { schemas: Record<string, Schema> };
+  };
+  it('pending pull datasets are not in the spec yet', () => {
+    const datasets = spec().paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
+    expect(PHASE9_PENDING.datasets.filter((d) => datasets.includes(d))).toEqual([]);
+  });
+  it('pending push entities are not in the spec yet', () => {
+    const entities = schemas().SyncOperation?.properties?.entity?.enum ?? [];
+    expect(PHASE9_PENDING.entities.filter((e) => entities.includes(e))).toEqual([]);
+  });
+  it('pending paths are not in the spec yet', () => {
+    const paths = Object.keys(spec().paths);
+    expect(PHASE9_PENDING.paths.filter((p) => paths.includes(p))).toEqual([]);
+  });
+  it('pending error codes are not in the spec yet (the app already knows them)', () => {
+    const server = schemas().ErrorBody!.properties!.code!.enum ?? [];
+    expect(PHASE9_PENDING.errorCodes.filter((c) => server.includes(c))).toEqual([]);
+    expect(PHASE9_PENDING.errorCodes.filter((c) => !(ERROR_CODES as readonly string[]).includes(c))).toEqual([]);
   });
 });

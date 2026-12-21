@@ -4,7 +4,7 @@ import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFi
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, PHASE9_GATES, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
@@ -13,6 +13,8 @@ import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
+import { createMockFieldwork } from './mockFieldwork';
+import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -73,6 +75,16 @@ export function createMockApi(deps: {
     kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
     visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
     policy: async () => demoBootstrap.policy as Record<string, unknown>,
+  });
+
+  // PHASE9: tracking consent, notifications, push tokens, files and the Phase 9 datasets / entities.
+  const field = createMockFieldwork({
+    kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
+    disclosureVersion: () => mockDisclosureVersion(deps.kv),
+    acceptPhase4Disclosure: async (textVersion) => {
+      await authApi.acceptLocationDisclosure({ accepted: true, textVersion });
+    },
+    gpsPolicy: () => (demoBootstrap.policy.gps ?? {}) as Record<string, unknown>,
   });
 
   async function load(): Promise<ServerState> {
@@ -163,7 +175,7 @@ export function createMockApi(deps: {
     return demoBeats().some((b) => b.customerIds.includes(String(customerId)));
   };
 
-  async function applyOp(s: ServerState, op: PushRequestItem, permissions: readonly string[] = []): Promise<PushResult> {
+  async function applyOp(s: ServerState, op: PushRequestItem & { entity: keyof ServerState['records'] }, permissions: readonly string[] = []): Promise<PushResult> {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
@@ -395,7 +407,9 @@ export function createMockApi(deps: {
       // PHASE4_CONTRACT §8: the server sends only the items the caller may see (permission any-of + enabled module).
       const visible = (items: NavItem[]) =>
         items.filter((i) => (!i.permissionKeys?.length || i.permissionKeys.some((k) => u.permissions.includes(k))) && isModuleEnabled(modules, i.moduleKey));
-      return {
+      // PHASE9 §10.1 / §5.1: bootstrap `team` and `tracking` (not in the generated Bootstrap type until §11 lands).
+      const extras = await field.bootstrapExtras(u.id);
+      const boot = {
         ...demoBootstrap,
         tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv), subscriptionActive },
         modules,
@@ -413,6 +427,7 @@ export function createMockApi(deps: {
         orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] },
         calendar: demoCalendar(deps.today()),
       };
+      return Object.assign(boot, extras);
     },
     async customFields(target) {
       online();
@@ -420,7 +435,8 @@ export function createMockApi(deps: {
       if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
       return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
-    async syncPush(operations) {
+    async syncPush(operations, _meta) {
+      void _meta; // deviceTime: the mock stamps server time itself (no skew correction to show).
       online();
       await wait();
       await guardMobileRoute();
@@ -459,7 +475,12 @@ export function createMockApi(deps: {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
-        const r = await applyOp(s, op, user.permissions);
+        // PHASE9 §10.3: corrections, leave, tasks and claims are served by the field-work part of the mock.
+        const r = isFieldEntity(op.entity)
+          ? await field.applyOp(op)
+          : op.entity in s.records
+            ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions)
+            : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
         if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
         results.push(r);
       }
@@ -540,6 +561,51 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.issueTransition(id, input);
     },
+    // ---- PHASE9 ----
+    async trackingConfig() {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.trackingConfig();
+    },
+    async trackingConsent(body) {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.trackingConsent(body);
+    },
+    async notifications(params) {
+      online();
+      await wait();
+      return field.notifications(params);
+    },
+    async notificationCount() {
+      online();
+      return field.notificationCount();
+    },
+    async markNotificationsRead(body) {
+      online();
+      await wait();
+      return field.markRead(body);
+    },
+    async registerPushToken(body) {
+      online();
+      return field.registerPushToken(body);
+    },
+    async deletePushToken(id) {
+      online();
+      await field.deletePushToken(id);
+    },
+    async presignUpload(body) {
+      online();
+      await wait();
+      return field.presignUpload(body);
+    },
+    async completeFile(id, sha256) {
+      online();
+      await wait();
+      return field.completeFile(id, sha256);
+    },
     async syncPull(dataset, cursor) {
       online();
       await wait();
@@ -558,6 +624,13 @@ export function createMockApi(deps: {
         if (!viewPerms.some((k) => permissions.includes(k))) {
           throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: viewPerms[0] }, 403);
         }
+      }
+      if (isFieldDataset(dataset)) {
+        // PHASE9 §10.3 gates (contract defaults until the seed has them).
+        const gate = PHASE9_GATES[PHASE9_PULL_GATE[dataset]!];
+        const { permissions } = await currentUser();
+        if (!gate.some((k) => permissions.includes(k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: gate[0] }, 403);
+        return field.pull(dataset, cursor);
       }
       const s = await load();
       const scoped = await applyScope(s);

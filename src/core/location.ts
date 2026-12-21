@@ -1,6 +1,23 @@
 import * as Location from 'expo-location';
 
-export type Coords = { lat: number; lng: number };
+/**
+ * A position. PHASE9 §3.3 / §6.3: `accuracyM` and `isMock` (expo-location `mocked`, Android) travel with attendance and
+ * visit operations as evidence — the server flags LOW_ACCURACY / MOCK_LOCATION by policy; the phone never decides.
+ */
+export type Coords = { lat: number; lng: number; accuracyM?: number | null; isMock?: boolean };
+
+/** The evidence fields of a position for an op payload (only what is known). */
+export function positionEvidence(loc: Coords | null | undefined): { accuracyM?: number; isMock?: boolean } {
+  if (!loc) return {};
+  return {
+    ...(typeof loc.accuracyM === 'number' && Number.isFinite(loc.accuracyM) ? { accuracyM: Math.round(loc.accuracyM) } : {}),
+    ...(typeof loc.isMock === 'boolean' ? { isMock: loc.isMock } : {}),
+  };
+}
+const evidenceOf = (pos: Location.LocationObject) => ({
+  accuracyM: typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
+  ...(typeof pos.mocked === 'boolean' ? { isMock: pos.mocked } : {}),
+});
 
 export async function locationPermission(): Promise<'granted' | 'denied' | 'undetermined'> {
   const p = await Location.getForegroundPermissionsAsync();
@@ -18,7 +35,7 @@ export async function getLocation(ask: boolean): Promise<Coords | null> {
       Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
       new Promise<null>((r) => setTimeout(() => r(null), 10_000)),
     ]));
-    return pos ? { lat: pos.coords.latitude, lng: pos.coords.longitude } : null;
+    return pos ? { lat: pos.coords.latitude, lng: pos.coords.longitude, ...evidenceOf(pos) } : null;
   } catch {
     return null;
   }
@@ -46,6 +63,7 @@ export async function getFix(ask: boolean, timeoutMs = 20_000): Promise<Fix | nu
       lat: pos.coords.latitude,
       lng: pos.coords.longitude,
       accuracyM: typeof acc === 'number' && Number.isFinite(acc) ? Math.round(acc) : null,
+      ...(typeof pos.mocked === 'boolean' ? { isMock: pos.mocked } : {}),
       capturedAt: new Date(pos.timestamp || Date.now()).toISOString(),
     };
   } catch {
