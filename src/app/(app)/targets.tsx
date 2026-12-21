@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { RefreshControl, ScrollView } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useApp } from '../../core/app';
+import { useApp, useOrgToday } from '../../core/app';
 import { canViewTargets } from '../../core/authz';
 import type { TargetPeriodKind } from '../../core/targets';
 import { formatDate, formatDateTime } from '../../i18n';
@@ -39,6 +39,9 @@ function Targets() {
   const { cached, error, loading, reload } = useMyTargets(kind);
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const data = cached?.data ?? null;
+  const today = useOrgToday();
+  // A kept copy of a period that already ended (offline at a month / week change) is labelled, never shown as current.
+  const stale = !!data && (data.periodEnd < today || data.periodStart > today);
 
   let body;
   if (loading && !data) body = <Loading variant="list" />;
@@ -49,6 +52,7 @@ function Targets() {
     body = (
       <>
         <Body muted testID="targets-period">{t('targets.period', { from: formatDate(data.periodStart, i18n.language), to: formatDate(data.periodEnd, i18n.language) })}</Body>
+        {stale ? <InfoNotice testID="targets-stale" title={t('targets.stale')} /> : null}
         {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} testID={`target-row-${r.typeCode}`} />)}
         {(!online || error) && cached ? (
           <InfoNotice testID="targets-as-of" title={t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) })} />

@@ -86,6 +86,14 @@ export function getOrgFormat(): fmt.OrgFormat {
   return orgFormat;
 }
 
+/** A count in the language's number format ("1,234" / "१,२३४" where the locale uses its digits). */
+export function formatCount(n: number, lang: string): string {
+  try {
+    return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return String(Math.round(n));
+  }
+}
 /** The organization's date pattern: "16/12/2026". */
 export function formatDate(date: Date | string | number | null | undefined, lang: string): string {
   return fmt.formatDate(date, tagOf(lang), orgFormat);

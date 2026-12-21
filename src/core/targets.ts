@@ -4,8 +4,9 @@
  * Achievement %. Fetched online (`GET /mobile/targets/me?periodKind=MONTH|WEEK`) and kept on the phone with the time it
  * was fetched, so the card stays readable offline ("as of …").
  *
- * The server computes every number (KPI engine). The phone only fills what an older / partial answer leaves out (gap =
- * target − actual, achievement = actual / target) and never invents a target. Pure (unit-tested).
+ * The server computes every number (KPI engine). The phone never fills or invents one: a null gap / achievement % stays
+ * null ("—"), because null is meaningful (target 0, or a KPI not available until a later phase; review L9). Pure
+ * (unit-tested).
  */
 import { z } from 'zod';
 import type { Labels } from './api/contracts';
@@ -71,9 +72,9 @@ const rowSchema = z
     target: r.target,
     planned: r.planned,
     actual: r.actual,
-    // The server computes both (gap = target − actual, % = actual ÷ target × 100); filled only when an answer lacks them.
-    gap: r.gap ?? (r.target !== null && r.actual !== null ? r.target - r.actual : null),
-    achievementPct: r.achievementPct ?? (r.target !== null && r.actual !== null && r.target > 0 ? Math.round((r.actual / r.target) * 10000) / 100 : null),
+    // Server figures as sent: null stays null (review L9).
+    gap: r.gap,
+    achievementPct: r.achievementPct,
   }));
 export type MyTargetRow = z.output<typeof rowSchema>;
 
@@ -101,10 +102,17 @@ export type CachedTargets = { data: MyTargets; fetchedAt: number };
 /** v2: the §11.3 shape (`items`, `asOf`); copies kept by the pre-backend build (v1) are not read. */
 export const TARGETS_CACHE_KEY = 'targets.mine.v2';
 
-/** Tone of an achievement: ≥ 100 % success, ≥ 70 % warning, else danger (display only). */
+/**
+ * Achievement colour thresholds (display only), the SAME values as the web (`beatplan_front` planning/ui.tsx
+ * `ACHIEVEMENT_THRESHOLDS`): ≥ 100 % success, ≥ 75 % warning, else danger. The backend exposes no policy or KPI
+ * metadata for them yet; DECISIONS_LOG 2026-12-21 records the shared constant (review M9 / web-mobile alignment).
+ */
+export const ACHIEVEMENT_THRESHOLDS = { success: 100, warning: 75 } as const;
+
+/** Tone of an achievement by ACHIEVEMENT_THRESHOLDS. */
 export function achievementTone(pct: number | null): 'success' | 'warning' | 'danger' | 'neutral' {
   if (pct === null) return 'neutral';
-  return pct >= 100 ? 'success' : pct >= 70 ? 'warning' : 'danger';
+  return pct >= ACHIEVEMENT_THRESHOLDS.success ? 'success' : pct >= ACHIEVEMENT_THRESHOLDS.warning ? 'warning' : 'danger';
 }
 
 /** Achievement bar fill 0..1. */
@@ -127,9 +135,13 @@ export function formatTargetValue(v: number | null, unit: TargetUnit, localeTag:
   }
 }
 
-/** Overall achievement of a period = mean of the rows that have one (headline on Home), null when none. */
-export function overallAchievement(rows: readonly Pick<MyTargetRow, 'achievementPct'>[]): number | null {
-  const with_ = rows.map((r) => r.achievementPct).filter((p): p is number => p !== null);
-  if (!with_.length) return null;
-  return Math.round((with_.reduce((a, b) => a + b, 0) / with_.length) * 10) / 10;
+/**
+ * Home targets card (review M10): the kept copy's rows, one per target type (no invented "overall" mean — the server
+ * defines no such KPI), and whether the copy is still about the current period. A copy whose period ended before the
+ * organization's day (`today`) is last period's: the card must not show it as current.
+ */
+export function homeTargets(cached: CachedTargets | null, today: string): { state: 'none' } | { state: 'stale'; periodEnd: string } | { state: 'current'; rows: MyTargetRow[]; fetchedAt: number } {
+  if (!cached) return { state: 'none' };
+  if (cached.data.periodEnd < today || cached.data.periodStart > today) return { state: 'stale', periodEnd: cached.data.periodEnd };
+  return { state: 'current', rows: cached.data.items, fetchedAt: cached.fetchedAt };
 }

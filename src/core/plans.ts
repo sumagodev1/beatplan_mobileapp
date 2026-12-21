@@ -21,6 +21,15 @@ export type PlanItemSource = (typeof PLAN_ITEM_SOURCES)[number];
 /** What happened to the item (`PlanItem.state`, §11.4). */
 export const PLAN_ITEM_STATES = ['PLANNED', 'EXECUTED', 'MISSED', 'PENDING', 'CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED'] as const;
 export type PlanItemState = (typeof PLAN_ITEM_STATES)[number];
+/**
+ * A state this build does not know (a newer server). Review L7: it is NOT read as PLANNED (a new "moved-away" state
+ * would then show the work twice): the item stays listed on its day with a neutral pill, but it is not counted as
+ * planned work (stops, waiting visits) and not offered for a change.
+ */
+export const UNKNOWN_ITEM_STATE = 'UNKNOWN' as const;
+export type ItemState = PlanItemState | typeof UNKNOWN_ITEM_STATE;
+/** States of live work on the day (the server's LIVE_ITEM_STATES). */
+export const LIVE_ITEM_STATES: ReadonlySet<string> = new Set<PlanItemState>(['PLANNED', 'EXECUTED', 'MISSED', 'PENDING']);
 /** States of an item whose work moved elsewhere (a follow-up item holds it) or was dropped: not on the day any more. */
 export const MOVED_AWAY_STATES: ReadonlySet<string> = new Set<PlanItemState>(['CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED']);
 /** Sources that get a badge and a history line (the work has an earlier life). */
@@ -178,8 +187,11 @@ const itemSchema = z
     title: optStr,
     /** Unknown newer sources read as GENERATED (no badge) instead of dropping the item. */
     source: z.enum(PLAN_ITEM_SOURCES).catch('GENERATED'),
-    /** Unknown newer states read as PLANNED (the item stays on its day). */
-    state: z.enum(PLAN_ITEM_STATES).catch('PLANNED'),
+    /**
+     * Unknown newer states read as UNKNOWN (listed with a neutral pill, not counted as work; review L7). A record without
+     * a state (older answer) is still PLANNED work.
+     */
+    state: z.preprocess((v) => (v === undefined || v === null ? 'PLANNED' : v), z.enum([...PLAN_ITEM_STATES, UNKNOWN_ITEM_STATE]).catch(UNKNOWN_ITEM_STATE)),
     originItemId: optStr,
     sourceItemId: optStr,
     origin: originSchema.nullish().catch(null),
@@ -206,7 +218,7 @@ const itemSchema = z
     expectedOutcome: i.expectedOutcome,
     title: i.title,
     source: i.source as PlanItemSource,
-    state: i.state as PlanItemState,
+    state: i.state as ItemState,
     originItemId: i.originItemId,
     origin: i.origin ?? null,
     visitId: i.visitId,
@@ -323,9 +335,14 @@ export function itemsByVisit(plans: readonly Plan[]): Map<string, PlanItem> {
   return out;
 }
 
+/** Is the item live work (a known state the server counts)? Unknown states are not. */
+export function isLiveItem(i: Pick<PlanItem, 'state'>): boolean {
+  return LIVE_ITEM_STATES.has(i.state);
+}
+
 /** VISIT items of today's plan whose visit is not on the phone yet (published moments ago, visits not pulled). */
 export function itemsWithoutVisit(items: readonly PlanItem[], visitIds: ReadonlySet<string>): PlanItem[] {
-  return items.filter((i) => i.itemType === 'VISIT' && (!i.visitId || !visitIds.has(i.visitId)));
+  return items.filter((i) => i.itemType === 'VISIT' && isLiveItem(i) && (!i.visitId || !visitIds.has(i.visitId)));
 }
 
 /** Badge of an item with an earlier life (carried forward / pending / reassigned / rescheduled); null otherwise. */
@@ -369,8 +386,21 @@ export type PlanChange =
   | { action: 'RESCHEDULE'; itemId: string; date: string }
   | { action: 'ADD'; customerId: string; date: string };
 
+/**
+ * The plan copy on the phone has no version (an older / partial record): a change request is refused instead of
+ * sending `version: 0`, which the server would always answer with 409 (review L8). The phone syncs and the user retries.
+ */
+export class PlanVersionUnknownError extends Error {
+  readonly code = 'PLAN_VERSION_UNKNOWN';
+  constructor() {
+    super('The plan on this phone has no version; sync first');
+    this.name = 'PlanVersionUnknownError';
+  }
+}
+
 /** The draft → `PlanChangeRequestCreate` (plan version = the copy on the phone; a stale one → 409 VERSION_CONFLICT). */
 export function changeRequestBody(plan: Pick<Plan, 'version'>, reason: string, changes: readonly PlanChange[]): PlanChangeRequestCreate {
+  if (plan.version === null || plan.version === undefined) throw new PlanVersionUnknownError();
   const add: PlanItemInputWire[] = [];
   const remove: string[] = [];
   const update: { id: string; patch: PlanItemPatchWire }[] = [];
@@ -379,7 +409,7 @@ export function changeRequestBody(plan: Pick<Plan, 'version'>, reason: string, c
     else if (c.action === 'RESCHEDULE') update.push({ id: c.itemId, patch: { date: c.date } });
     else add.push({ itemType: 'VISIT', customerId: c.customerId, date: c.date });
   }
-  return { version: plan.version ?? 0, reason: reason.trim(), add, remove, update };
+  return { version: plan.version, reason: reason.trim(), add, remove, update };
 }
 
 const changeRowSchema = z.object({
@@ -412,34 +442,74 @@ export function changeRequestErrors(input: { reason: string; changes: readonly P
 
 /**
  * Core-object approvals (PHASE8 §11.0): the engine routes `plan` (submit) and `plan_change` (request) requests; their
- * detail carries no form, only `record.data` as a SNAPSHOT — `{ kind, periodStart, periodEnd, ownerUserId, nodeId }`
- * for plans, `{ planId, planKind, added, removed, updated, reason }` for changes. Rows the approval screen shows instead
- * of the generic key / value list (i18n key + value; `kind` values are plan kinds, `days` a period). null = another entity.
+ * detail carries no form, only `record.data` as a SNAPSHOT. Review M11: the approver needs the person, the stops and the
+ * day changes to decide on the phone. Read (all optional, unknown keys ignored; backend §11.9 snapshot additions):
+ *  - plan: `{ kind, periodStart, periodEnd, ownerUserId, ownerName?, itemCount?, visitCount?, days?: [{ date, count }] }`
+ *  - plan_change: `{ planId, planKind, ownerName?, added, removed, updated, reason, lines?: [{ action, customerName?,
+ *    customerCode?, fromDate?, toDate? }] }` (the first lines of the diff).
+ * Rows: i18n label key + a typed value the screen formats (counts with the locale, days as dates). null = another entity.
  */
 export const PLAN_APPROVAL_ENTITIES = ['plan', 'plan_change'] as const;
-export type PlanApprovalRow = { key: string; labelKey: string } & ({ type: 'kind'; value: PlanKind } | { type: 'period'; from: string; to: string } | { type: 'count'; value: number } | { type: 'text'; value: string });
+/** At most this many diff lines / days are shown (the rest is summarised as "+N more"). */
+export const PLAN_APPROVAL_MAX_LINES = 8;
+export type PlanApprovalLine = { action: 'ADD' | 'REMOVE' | 'MOVE' | 'CHANGE'; customer: string | null; from: string | null; to: string | null };
+export type PlanApprovalRow = { key: string; labelKey: string } & (
+  | { type: 'kind'; value: PlanKind }
+  | { type: 'period'; from: string; to: string }
+  | { type: 'count'; value: number }
+  | { type: 'text'; value: string }
+  | { type: 'days'; days: { date: string; count: number }[]; more: number }
+  | { type: 'lines'; lines: PlanApprovalLine[]; more: number }
+);
+const DAY_RE = /^\d{4}-\d{2}-\d{2}/;
+const dayOf = (v: unknown) => (typeof v === 'string' && DAY_RE.test(v) ? v.slice(0, 10) : null);
+function approvalLine(v: unknown): PlanApprovalLine | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === 'string' && (o[k] as string).trim() ? (o[k] as string) : null);
+  const raw = (s('action') ?? '').toUpperCase();
+  const from = dayOf(o.fromDate);
+  const to = dayOf(o.toDate ?? o.date);
+  const action: PlanApprovalLine['action'] =
+    raw === 'ADD' || raw === 'REMOVE' ? raw : raw === 'MOVE' || raw === 'RESCHEDULE' || (from && to && from !== to) ? 'MOVE' : 'CHANGE';
+  return { action, customer: s('customerName') ?? s('customerCode') ?? s('title'), from, to };
+}
 export function planApprovalRows(entityKey: string, data: Record<string, unknown>): PlanApprovalRow[] | null {
-  const str = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : null);
+  const str = (k: string) => (typeof data[k] === 'string' && (data[k] as string).trim() ? (data[k] as string) : null);
   const num = (k: string) => (typeof data[k] === 'number' && Number.isFinite(data[k]) ? (data[k] as number) : null);
   const kind = (k: string) => {
     const v = str(k);
     return v && (PLAN_KINDS as readonly string[]).includes(v) ? (v as PlanKind) : null;
   };
   const rows: PlanApprovalRow[] = [];
+  const owner = str('ownerName');
   if (entityKey === 'plan') {
+    if (owner) rows.push({ key: 'owner', labelKey: 'plan.approval.owner', type: 'text', value: owner });
     const k = kind('kind');
     if (k) rows.push({ key: 'kind', labelKey: 'plan.approval.kind', type: 'kind', value: k });
-    const from = str('periodStart');
-    const to = str('periodEnd');
-    if (from && to) rows.push({ key: 'period', labelKey: 'plan.approval.period', type: 'period', from: from.slice(0, 10), to: to.slice(0, 10) });
+    const from = dayOf(data.periodStart);
+    const to = dayOf(data.periodEnd);
+    if (from && to) rows.push({ key: 'period', labelKey: 'plan.approval.period', type: 'period', from, to });
+    const stops = num('visitCount') ?? num('itemCount');
+    if (stops !== null) rows.push({ key: 'stops', labelKey: 'plan.approval.stops', type: 'count', value: stops });
+    const days = (Array.isArray(data.days) ? data.days : [])
+      .map((d) => (d && typeof d === 'object' ? { date: dayOf((d as Record<string, unknown>).date), count: (d as Record<string, unknown>).count } : null))
+      .filter((d): d is { date: string; count: number } => !!d?.date && typeof d.count === 'number' && Number.isFinite(d.count));
+    if (days.length) rows.push({ key: 'days', labelKey: 'plan.approval.days', type: 'days', days: days.slice(0, PLAN_APPROVAL_MAX_LINES), more: Math.max(0, days.length - PLAN_APPROVAL_MAX_LINES) });
     return rows;
   }
   if (entityKey === 'plan_change') {
+    if (owner) rows.push({ key: 'owner', labelKey: 'plan.approval.owner', type: 'text', value: owner });
     const k = kind('planKind');
     if (k) rows.push({ key: 'planKind', labelKey: 'plan.approval.kind', type: 'kind', value: k });
     for (const c of ['added', 'removed', 'updated'] as const) {
       const n = num(c);
       if (n !== null) rows.push({ key: c, labelKey: `plan.approval.${c}`, type: 'count', value: n });
+    }
+    const lines = (Array.isArray(data.lines) ? data.lines : []).map(approvalLine).filter((l): l is PlanApprovalLine => !!l);
+    if (lines.length) {
+      const total = num('lineCount') ?? lines.length;
+      rows.push({ key: 'lines', labelKey: 'plan.approval.lines', type: 'lines', lines: lines.slice(0, PLAN_APPROVAL_MAX_LINES), more: Math.max(0, total - Math.min(lines.length, PLAN_APPROVAL_MAX_LINES)) });
     }
     const reason = str('reason');
     if (reason) rows.push({ key: 'reason', labelKey: 'plan.approval.reason', type: 'text', value: reason });

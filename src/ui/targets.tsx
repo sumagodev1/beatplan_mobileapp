@@ -42,12 +42,19 @@ export function useTargetFormat() {
   return (v: number | null, unit: MyTargetRow['unit']) => formatTargetValue(v, unit, tag, currency);
 }
 
+/** Name of a target type: the server's labels, else the offline `target_type` master, else the code. */
+export function useTargetName() {
+  const { i18n } = useTranslation();
+  const masters = useMasters([MASTER_LIST.targetType]);
+  return (row: Pick<MyTargetRow, 'typeCode' | 'typeLabels'>) =>
+    row.typeLabels && Object.keys(row.typeLabels).length ? label(row.typeLabels, i18n.language, row.typeCode) : (masters.labelOf(MASTER_LIST.targetType, row.typeCode) ?? row.typeCode);
+}
+
 export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const theme = useTheme();
   const fmt = useTargetFormat();
-  const masters = useMasters([MASTER_LIST.targetType]);
-  const name = row.typeLabels && Object.keys(row.typeLabels).length ? label(row.typeLabels, i18n.language, row.typeCode) : (masters.labelOf(MASTER_LIST.targetType, row.typeCode) ?? row.typeCode);
+  const name = useTargetName()(row);
   const tone = achievementTone(row.achievementPct);
   const fill = progressOf(row.achievementPct);
   const barColor = tone === 'success' ? theme.success : tone === 'warning' ? theme.warning : tone === 'danger' ? theme.danger : theme.textMuted;
@@ -64,7 +71,13 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
         <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '800' }}>{name}</Text>
         <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={pct} testID={testID ? `${testID}-pct` : undefined} />
       </Row>
-      <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: theme.neutralBg, overflow: 'hidden' }}>
+      <View
+        testID={testID ? `${testID}-bar` : undefined}
+        accessibilityRole="progressbar"
+        accessibilityLabel={`${t('targets.achievement')} ${pct}`}
+        accessibilityValue={row.achievementPct !== null ? { min: 0, max: 100, now: Math.round(fill * 100), text: pct } : { text: pct }}
+        style={{ height: 8, borderRadius: radius.pill, backgroundColor: theme.neutralBg, overflow: 'hidden' }}
+      >
         <View style={{ width: `${Math.round(fill * 100)}%`, height: 8, backgroundColor: barColor }} />
       </View>
       <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>

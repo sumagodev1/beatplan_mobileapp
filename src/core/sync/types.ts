@@ -131,6 +131,8 @@ export interface LocalApplier {
   applyChanges(dataset: PullDataset, changes: PullChange[]): Promise<void>;
   /** Full reset of a dataset (cursor expired / scope changed). */
   resetDataset(dataset: PullDataset): Promise<void>;
+  /** Optional: the dataset's pull reached its last page in this run (housekeeping such as the plans prune, §11.7). */
+  afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */
   applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
 }

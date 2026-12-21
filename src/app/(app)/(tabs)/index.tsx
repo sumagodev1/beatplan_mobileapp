@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
-import { formatDay, formatTime } from '../../../i18n';
+import { actions, repos, useApp, useOrgToday } from '../../../core/app';
+import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
   HEADING_MAX_FONT_SCALE,
@@ -16,8 +16,8 @@ import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
-import { achievementTone, overallAchievement } from '../../../core/targets';
-import { useTargetFormat } from '../../../ui/targets';
+import { achievementTone, homeTargets } from '../../../core/targets';
+import { useTargetName, useTargetFormat } from '../../../ui/targets';
 
 /** Split a list into rows of `n`. */
 function chunk<T>(list: T[], n: number): T[][] {
@@ -46,7 +46,8 @@ export default function Home() {
   // New customer is a field action: the location disclosure comes first when it is still needed (PHASE4 §7).
   const fieldAction = useFieldAction();
   const drawer = useDrawer();
-  const today = todayStr();
+  // Review L12: the organization's day (tenant time zone), never the device date.
+  const today = useOrgToday();
   const theme = useTheme();
   const { data, error, reload } = useLocalQuery(async () => {
     const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today)]);
@@ -244,27 +245,44 @@ export default function Home() {
 }
 
 /**
- * PHASE8 §3: "My targets" on Home — this month's overall achievement from the copy kept on the phone (offline too);
- * refreshed when the targets screen is opened online. Tap → My targets.
+ * PHASE8 §3: "My targets" on Home — this month's figures per target type from the copy kept on the phone (offline too),
+ * refreshed when the targets screen is opened online. No invented "overall" mean (review M10): each type shows its own
+ * achievement. A copy of an ended period is never shown as current: the card asks to open the screen instead. Tap → My
+ * targets.
  */
 function HomeTargetsCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const fmt = useTargetFormat();
+  const nameOf = useTargetName();
   const theme = useTheme();
+  const today = useOrgToday();
   const { data } = useLocalQuery(() => actions.cachedTargets('MONTH'), []);
-  const overall = data ? overallAchievement(data.data.items) : null;
-  const tone = achievementTone(overall);
-  const caption = overall !== null ? t('targets.homeAchieved', { pct: fmt(overall, 'PERCENT') }) : t('targets.homeOpen');
+  const view = homeTargets(data ?? null, today);
+  const rows = view.state === 'current' ? view.rows.slice(0, 3) : [];
+  const caption =
+    view.state === 'stale' ? t('targets.homeStale')
+    : rows.length ? t('targets.homeAsOf', { time: formatDateTime(view.state === 'current' ? view.fetchedAt : 0, i18n.language) })
+    : t('targets.homeOpen');
+  const parts = rows.map((r) => `${nameOf(r)} ${r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'}`);
   return (
-    <Card testID="home-targets" onPress={() => router.push('/(app)/targets')} accessibilityLabel={`${t('targets.title')}, ${caption}`}>
+    <Card testID="home-targets" onPress={() => router.push('/(app)/targets')} accessibilityLabel={[t('targets.title'), ...parts, caption].join(', ')}>
       <Row style={{ gap: spacing.md }}>
-        <IconChip name="target" tone={tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : tone === 'warning' ? 'warning' : 'primary'} />
+        <IconChip name="target" tone="primary" />
         <View style={{ flex: 1, gap: 2 }}>
           <Body style={{ fontWeight: '700' }}>{t('targets.title')}</Body>
-          <Body muted style={{ fontSize: font.sm }}>{caption}</Body>
+          <Body muted testID="home-targets-caption" style={{ fontSize: font.sm }}>{caption}</Body>
         </View>
         <Icon name="chevronRight" size={16} color={theme.textMuted} />
       </Row>
+      {rows.map((r) => {
+        const tone = achievementTone(r.achievementPct);
+        return (
+          <View key={r.typeCode} testID={`home-target-${r.typeCode}`} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: font.sm }}>{nameOf(r)}</Text>
+            <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'} />
+          </View>
+        );
+      })}
     </Card>
   );
 }

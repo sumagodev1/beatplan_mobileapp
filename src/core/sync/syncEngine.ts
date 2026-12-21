@@ -567,7 +567,10 @@ export class SyncEngine {
         report.pulled += res.changes.length;
         cursor = res.nextCursor;
         await this.deps.cursors.set(ds, cursor);
-        if (!res.hasMore) break;
+        if (!res.hasMore) {
+          await this.deps.applier.afterPull?.(ds);
+          break;
+        }
       }
     }
   }

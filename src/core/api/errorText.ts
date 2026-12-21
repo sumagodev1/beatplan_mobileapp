@@ -59,6 +59,8 @@ export function describeError(e: unknown): ErrorText {
 /** Planning reasons the phone can meet (change requests, issues): CONFLICT / FORBIDDEN details.reason. */
 export const PLANNING_REASONS = [
   'PLAN_EDITABLE', 'PLAN_CLOSED', 'SAME_DAY_CHANGE_BLOCKED', 'CHANGE_PENDING', 'PLAN_CHANGED', 'VERSION_CONFLICT', 'POLICY_FIELD_CHANGES_OFF', 'NO_MANAGER',
+  // client-side (review L8): the plan copy on the phone has no version → refused before sending, sync started.
+  'PLAN_VERSION_UNKNOWN',
 ] as const;
 /** VALIDATION_FAILED issue codes of a change request / missed visit with their own text. */
 export const PLANNING_ISSUE_CODES = ['EMPTY_CHANGE', 'PAST_DAY', 'ITEM_EXECUTED', 'REMARK_REQUIRED', 'CAPACITY_EXCEEDED', 'DUPLICATE_VISIT'] as const;

@@ -70,8 +70,43 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
   };
 }
 
-export function createRepositories(db: Db) {
+/** SQLite host-parameter limit headroom: IN lists are sent in chunks of this size. */
+export const IN_CHUNK = 900;
+/** §11.7: the server sends plans whose period ended no earlier than this many days before today; older ones are pruned. */
+export const PLANS_WINDOW_DAYS = 35;
+
+function dayMinus(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+export type RepositoryOptions = {
+  /** The organization's day (tenant time zone) for date rules such as the plans prune; default the device's UTC day. */
+  today?: () => string;
+};
+
+export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
+  const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
+    /**
+     * Limited search (review M15 / L11): the first `limit` live customers whose name or code contains `needle`, in name
+     * order — one indexed query, nothing else loaded into memory. Empty needle → [].
+     */
+    async search(needle: string, limit = 5, excludeIds: readonly string[] = []): Promise<{ id: string; name: string; code: string | null }[]> {
+      const q = needle.trim().toLowerCase();
+      if (!q) return [];
+      const d = await db();
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      const ex = excludeIds.slice(0, IN_CHUNK);
+      const rows = await d.getAllAsync<R>(
+        `SELECT id, name, code FROM customers
+         WHERE (lower(name) LIKE ? ESCAPE '\\' OR lower(coalesce(code,'')) LIKE ? ESCAPE '\\')${ex.length ? ` AND id NOT IN (${ex.map(() => '?').join(',')})` : ''}
+         ORDER BY name LIMIT ?`,
+        [like, like, ...ex, Math.max(1, Math.min(50, limit))],
+      );
+      return rows.map((r) => ({ id: String(r.id), name: String(r.name), code: str(r.code) }));
+    },
     /** Search by name, code, address or phone (offline). */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
@@ -214,6 +249,20 @@ export function createRepositories(db: Db) {
    * (items included, in day + sequence order); the pure helpers in core/plans.ts pick the day's plan.
    */
   const plans = {
+    /**
+     * §11.7 / review M11: plans whose period ended before `cutoff` are not re-sent by the server; the phone drops them
+     * and their items (one transaction). Returns the number of plans removed.
+     */
+    async pruneEndedBefore(cutoff: string): Promise<number> {
+      const d = await db();
+      let n = 0;
+      await d.withTransactionAsync(async () => {
+        await d.runAsync('DELETE FROM plan_items WHERE plan_id IN (SELECT id FROM plans WHERE period_end < ?)', [cutoff]);
+        const r = await d.runAsync('DELETE FROM plans WHERE period_end < ?', [cutoff]);
+        n = Number((r as { changes?: number } | undefined)?.changes ?? 0);
+      });
+      return n;
+    },
     async overlapping(from: string, to: string): Promise<Plan[]> {
       const d = await db();
       const rows = await d.getAllAsync<R>('SELECT id, data FROM plans WHERE period_start <= ? AND period_end >= ? ORDER BY period_start, kind', [to, from]);
@@ -291,6 +340,19 @@ export function createRepositories(db: Db) {
       const d = await db();
       const r = await d.getFirstAsync<R>(`SELECT v.*, ${SYNC_STATUS_SQL('v')} FROM visits v WHERE v.id = ?`, [id]);
       return r ? visitFromRow(r) : null;
+    },
+    /** Which of these visit ids are on the phone (review M12): one `IN` query per 900 ids, not one query per id. */
+    async existing(ids: readonly string[]): Promise<Set<string>> {
+      const out = new Set<string>();
+      const unique = [...new Set(ids)];
+      if (!unique.length) return out;
+      const d = await db();
+      for (let i = 0; i < unique.length; i += IN_CHUNK) {
+        const part = unique.slice(i, i + IN_CHUNK);
+        const rows = await d.getAllAsync<R>(`SELECT id FROM visits WHERE id IN (${part.map(() => '?').join(',')})`, part);
+        for (const r of rows) out.add(String(r.id));
+      }
+      return out;
     },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
@@ -554,6 +616,10 @@ export function createRepositories(db: Db) {
           else if (ch.record) await writeRecord(ch.entity, ch.record);
         }
       });
+    },
+    /** After a dataset's pull completed: plans older than the server's 35-day window are pruned (§11.7). */
+    async afterPull(dataset: PullDataset) {
+      if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), PLANS_WINDOW_DAYS));
     },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
