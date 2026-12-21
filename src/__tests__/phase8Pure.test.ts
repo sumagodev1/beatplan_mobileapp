@@ -4,8 +4,8 @@
  * targets (gap / achievement filled only when missing, formatting), issues, the missed-reason remark rule from master
  * metadata, and the authorization helpers (permission + policy, pull gate fallback).
  */
-import { BADGED_SOURCES, changeable, changeRequestErrors, dayPlan, planApprovalRows, historyOf, itemsByVisit, itemsWithoutVisit, parsePlan, sourceBadge, weekPlan, type Plan } from '../core/plans';
-import { achievementTone, formatTargetValue, overallAchievement, parseMyTargets, progressOf } from '../core/targets';
+import { BADGED_SOURCES, changeable, changeRequestErrors, dayPlan, planApprovalRows, historyOf, isLiveItem, itemsByVisit, itemsWithoutVisit, onDay, parsePlan, sourceBadge, weekPlan, type Plan } from '../core/plans';
+import { ACHIEVEMENT_THRESHOLDS, achievementTone, formatTargetValue, homeTargets, parseMyTargets, progressOf } from '../core/targets';
 import { issueTone, newIssueErrors, parseIssueDetail, parseIssueList } from '../core/issues';
 import { remarkRequired } from '../core/masterLists';
 import { validate, visitMissedSchemaFor } from '../validation/schemas';
@@ -28,7 +28,7 @@ describe('plans record (PHASE8 §3)', () => {
     const w = plans[0]!.items;
     expect(w.every((x, i) => i === 0 || w[i - 1]!.date <= x.date)).toBe(true);
   });
-  it('is defensive: unknown source → GENERATED, unknown state → PLANNED, bad / dateless / COMMITMENT items dropped, kind case-insensitive', () => {
+  it('is defensive: unknown source → GENERATED, unknown state → UNKNOWN (not PLANNED, review L7), bad / dateless / COMMITMENT items dropped, kind case-insensitive', () => {
     const p = parsePlan({
       id: 'p', kind: 'day', periodStart: '2026-12-16T00:00:00Z', periodEnd: '2026-12-16', status: 'X', publishedAt: '2026-12-16T03:00:00Z',
       items: [
@@ -45,10 +45,14 @@ describe('plans record (PHASE8 §3)', () => {
     expect(p.published).toBe(true); // from publishedAt
     expect(p.locked).toBe(false); // not sent → not locked
     expect(p.items.map((i) => i.id)).toEqual(['a', 'act', 'c']);
-    expect(p.items[0]).toMatchObject({ source: 'GENERATED', state: 'PLANNED', itemType: 'VISIT', purpose: 'ORDER', priority: 'HIGH', planId: 'p' });
+    expect(p.items[0]).toMatchObject({ source: 'GENERATED', state: 'UNKNOWN', itemType: 'VISIT', purpose: 'ORDER', priority: 'HIGH', planId: 'p' });
     expect(p.items[1]).toMatchObject({ itemType: 'ACTIVITY', customerId: null, title: 'Team meeting' });
     expect(p.items[2]).toMatchObject({ sequence: null, timeFrom: '09:30', timeTo: null, origin: { date: '2026-12-12', reasonCode: 'SHOP_CLOSED', remark: 'Closed', carryCount: 2 } });
     expect(p.items[2]!.origin!.moves).toHaveLength(1);
+    // An unknown state stays listed on its day but is not live work: not a waiting visit, not counted.
+    expect(onDay(p.items, '2026-12-16').map((i) => i.id)).toContain('a');
+    expect(isLiveItem(p.items[0]!)).toBe(false);
+    expect(itemsWithoutVisit(p.items, new Set()).map((i) => i.id)).toEqual(['c']);
     expect(parsePlan({ id: 'x' })).toBeNull();
     expect(parsePlan({ id: 'x', kind: 'YEAR', periodStart: '2026-01-01', periodEnd: '2026-12-31' })).toBeNull();
   });
@@ -124,7 +128,7 @@ describe('plan change request validation', () => {
 });
 
 describe('my targets (PHASE8 §4)', () => {
-  it('parses MobileTargets items, keeps server numbers and fills gap / achievement only when missing', () => {
+  it('parses MobileTargets items and keeps server numbers as sent: null gap / achievement stays null (review L9)', () => {
     const type = (code: string, unit: string) => ({ code, labels: { en: code }, unit, aggregation: 'SUM', kpiKey: null });
     const t = parseMyTargets({
       periodKind: 'MONTH', periodId: 'p', periodStart: '2026-12-01', periodEnd: '2026-12-31', periodLabel: '2026-12', asOf: '2026-12-16T06:00:00Z',
@@ -138,17 +142,25 @@ describe('my targets (PHASE8 §4)', () => {
     })!;
     expect(t.items.map((r) => r.typeCode)).toEqual(['SALES', 'VISIT', 'NEW', 'NOTARGET']);
     expect(t.items[0]).toMatchObject({ unit: 'CURRENCY', typeLabels: { en: 'SALES' }, gap: 750, achievementPct: 25 });
-    expect(t.items[1]).toMatchObject({ gap: 5, achievementPct: 75, planned: null });
-    expect(t.items[2]).toMatchObject({ unit: 'COUNT', gap: -3, achievementPct: null });
+    expect(t.items[1]).toMatchObject({ gap: null, achievementPct: null, planned: null });
+    expect(t.items[2]).toMatchObject({ unit: 'COUNT', gap: null, achievementPct: null });
     expect(t.items[3]).toMatchObject({ target: null, gap: null, achievementPct: null });
     expect(t).toMatchObject({ periodLabel: '2026-12', asOf: '2026-12-16T06:00:00Z' });
     expect(parseMyTargets({ periodKind: 'YEAR' })).toBeNull();
   });
-  it('tones, progress and the overall headline', () => {
-    expect([achievementTone(120), achievementTone(75), achievementTone(10), achievementTone(null)]).toEqual(['success', 'warning', 'danger', 'neutral']);
+  it('tones use the thresholds shared with the web (100 / 75) and progress is clamped', () => {
+    expect(ACHIEVEMENT_THRESHOLDS).toEqual({ success: 100, warning: 75 });
+    expect([achievementTone(120), achievementTone(100), achievementTone(75), achievementTone(74.9), achievementTone(10), achievementTone(null)]).toEqual(['success', 'success', 'warning', 'danger', 'danger', 'neutral']);
     expect([progressOf(150), progressOf(-5), progressOf(null), progressOf(50)]).toEqual([1, 0, 0, 0.5]);
-    expect(overallAchievement([{ achievementPct: 50 }, { achievementPct: null }, { achievementPct: 100 }])).toBe(75);
-    expect(overallAchievement([])).toBeNull();
+  });
+  it('Home targets: per type rows of the current period; a copy of an ended period is stale, never current (review M10)', () => {
+    const data = parseMyTargets({ periodKind: 'MONTH', periodId: 'p', periodStart: '2026-11-01', periodEnd: '2026-11-30', periodLabel: '2026-11', asOf: null,
+      items: [{ typeCode: 'SALES', target: 10, actual: 5, achievementPct: 50 }, { typeCode: 'VISIT', target: 10, actual: 10, achievementPct: 100 }] })!;
+    expect(homeTargets(null, '2026-12-01')).toEqual({ state: 'none' });
+    expect(homeTargets({ data, fetchedAt: 1 }, '2026-12-01')).toEqual({ state: 'stale', periodEnd: '2026-11-30' });
+    const cur = homeTargets({ data, fetchedAt: 1 }, '2026-11-30');
+    expect(cur.state).toBe('current');
+    expect(cur.state === 'current' && cur.rows.map((r) => [r.typeCode, r.achievementPct])).toEqual([['SALES', 50], ['VISIT', 100]]);
   });
   it('formats in the unit (currency of the organization, %)', () => {
     expect(formatTargetValue(150000, 'CURRENCY', 'en-IN', 'INR')).toMatch(/1,50,000/);

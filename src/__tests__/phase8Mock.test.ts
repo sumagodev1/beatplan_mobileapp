@@ -141,7 +141,7 @@ describe('issues (§11.5)', () => {
     expect(a).toMatchObject({ id: 'iss-1', typeCode: 'STOCK_ISSUE', title: 'Stock not delivered', status: 'OPEN', statusCategory: 'OPEN', owner: { id: 'u-2' }, raisedBy: { id: 'u-1' }, version: 1, actions: [] });
     expect(a.slaDueAt).toBe('2026-12-17T06:00:00.000Z');
     expect(await api.createIssue({ operationId: 'i1', title: 'Stock not delivered', description: null })).toMatchObject({ id: 'iss-1' });
-    expect(await api.myIssues()).toHaveLength(1);
+    expect((await api.myIssues('all', 1)).items).toHaveLength(1);
     expect((await api.issue('iss-1')).comments).toEqual([]);
     advance(61_000); // the manager starts work and answers
     const d = await api.issue('iss-1');
@@ -167,7 +167,7 @@ describe('issues (§11.5)', () => {
     const { api, kv } = await mock();
     await api.createIssue({ operationId: 'i1', title: 'Mine', description: null });
     await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([...ISSUE_PERMISSIONS]));
-    await expect(api.myIssues()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(api.myIssues('all', 1)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify([]));
     const raw = JSON.parse((await kv.getItem(MOCK_AUTH_STATE_KEY)) ?? '{}') as Record<string, unknown>;
     await kv.setItem(MOCK_AUTH_STATE_KEY, JSON.stringify({ ...raw, currentUserId: 'u-3' }));

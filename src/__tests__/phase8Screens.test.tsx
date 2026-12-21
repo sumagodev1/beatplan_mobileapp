@@ -4,7 +4,7 @@
  * metadata, My targets (cached copy with "as of" offline), issues (online-only list / raise) and the change request
  * form. en / hi / mr.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, repos, useApp } from '../core/app';
@@ -12,7 +12,7 @@ import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSetting
 import type { Bootstrap } from '../core/api/contracts';
 import { customerFromServer } from '../core/customers/record';
 import { orgDayOf, orgTimeZone } from '../core/orgTime';
-import { weekOf } from '../core/calendar';
+import { addDays, weekOf } from '../core/calendar';
 import { itemsByVisit, parsePlan, type Plan } from '../core/plans';
 import type { MasterValue } from '../core/db/models';
 import { ApiError } from '../core/api/types';
@@ -22,6 +22,8 @@ import TargetsScreen from '../app/(app)/targets';
 import IssuesScreen from '../app/(app)/issues';
 import PlanChangeScreen from '../app/(app)/plan-change';
 import IssueScreen from '../app/(app)/issues/[id]';
+import HomeScreen from '../app/(app)/(tabs)/index';
+import PlansScreen from '../app/(app)/plans';
 import { parseIssueDetail, type IssueDetail } from '../core/issues';
 
 jest.mock('expo-router', () => {
@@ -212,10 +214,10 @@ describe('Issues (online only)', () => {
     expect(list).not.toHaveBeenCalled();
   });
   it('lists my issues and raises one to my manager', async () => {
-    jest.spyOn(actions, 'myIssues').mockResolvedValue([]);
+    jest.spyOn(actions, 'myIssues').mockResolvedValue({ items: [], page: 1, hasMore: false, total: 0 });
     const create = jest.spyOn(actions, 'createIssue').mockResolvedValue(issueDetail());
     render(<IssuesScreen />);
-    expect(await screen.findByText('You have not raised any issue.')).toBeTruthy();
+    expect(await screen.findByText('No issue raised by you or sent to you.')).toBeTruthy();
     fireEvent.press(screen.getByTestId('issue-new'));
     await act(async () => fireEvent.press(await screen.findByTestId('issue-submit')));
     expect(screen.getByText('This field is required.')).toBeTruthy();
@@ -227,7 +229,7 @@ describe('Issues (online only)', () => {
 });
 
 describe('Issue detail (§11.5)', () => {
-  it('thread events are not bubbles; the raiser closes / reopens a resolved issue (reason from the reply box)', async () => {
+  it('thread events are not bubbles; the raiser closes / reopens a resolved issue from the actions sheet (reason from its comment box)', async () => {
     useLocalSearchParams.mockReturnValue({ id: 'iss-1' });
     const resolved = issueDetail({
       status: 'RESOLVED', statusCategory: 'DONE', version: 4, typeCode: 'STOCK_ISSUE',
@@ -244,8 +246,12 @@ describe('Issue detail (§11.5)', () => {
     expect(screen.getByTestId('issue-comment-c2')).toBeTruthy();
     expect(screen.getByTestId('issue-type')).toBeTruthy();
     expect(screen.getByText('Stock issue')).toBeTruthy();
-    await act(async () => fireEvent.press(screen.getByTestId('issue-action-reopen')));
-    expect(screen.getByText('Write a reason in the reply box first.')).toBeTruthy();
+    // Review M12: the footer holds only the reply box and Send; actions open from the header in a sheet.
+    expect(screen.queryByTestId('issue-action-reopen')).toBeNull();
+    fireEvent.press(screen.getByTestId('issue-actions-open'));
+    await act(async () => fireEvent.press(await screen.findByTestId('issue-action-reopen')));
+    expect(screen.getByTestId('issue-action-error')).toBeTruthy();
+    expect(screen.getByText('Write a reason in the comment box first.')).toBeTruthy();
     expect(move).not.toHaveBeenCalled();
     await act(async () => fireEvent.press(screen.getByTestId('issue-action-close')));
     expect(move).toHaveBeenCalledWith('iss-1', { action: 'close', version: 4, comment: null });
@@ -268,5 +274,127 @@ describe('plan change request', () => {
     useApp.setState({ bootstrap: boot({ permissions: [] }) });
     render(<PlanChangeScreen />);
     await waitFor(() => expect(screen.queryByTestId('plan-change-submit')).toBeNull());
+  });
+});
+
+describe('Phase 8 review fixes on screens', () => {
+  const monthTargets = (start: string, end: string) => ({
+    ...targets, periodStart: start, periodEnd: end,
+    items: [
+      { typeCode: 'SALES', typeLabels: { en: 'Sales' }, unit: 'CURRENCY' as const, target: 1000, planned: null, actual: 400, gap: 600, achievementPct: 40 },
+      { typeCode: 'VISIT', typeLabels: { en: 'Visits' }, unit: 'COUNT' as const, target: 20, planned: 20, actual: 20, gap: 0, achievementPct: 100 },
+    ],
+  });
+  beforeEach(() => {
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+  });
+
+  it('Home targets: one figure per type (no invented average), with "as of" (client review M10)', async () => {
+    jest.spyOn(actions, 'cachedTargets').mockResolvedValue({ data: monthTargets(addDays(TODAY, -3), addDays(TODAY, 3)), fetchedAt: Date.parse('2026-12-16T05:00:00Z') });
+    render(<HomeScreen />);
+    expect(await screen.findByTestId('home-target-SALES')).toBeTruthy();
+    expect(screen.getByTestId('home-target-VISIT')).toBeTruthy();
+    expect(screen.getByText('40%')).toBeTruthy();
+    expect(screen.getByText('100%')).toBeTruthy();
+    expect(screen.queryByText('70%')).toBeNull(); // the old mean of 40 and 100
+    expect(screen.getByTestId('home-targets-caption').props.children).toMatch(/^As of /);
+  });
+  it('Home targets: last period\'s kept copy is never shown as current', async () => {
+    jest.spyOn(actions, 'cachedTargets').mockResolvedValue({ data: monthTargets(addDays(TODAY, -40), addDays(TODAY, -1)), fetchedAt: 1 });
+    render(<HomeScreen />);
+    expect(await screen.findByText("Last period's figures. Open to see this month.")).toBeTruthy();
+    expect(screen.queryByTestId('home-target-SALES')).toBeNull();
+  });
+  it('Home asks for the organization\'s day, not the device date (client review L12)', async () => {
+    const forDate = jest.spyOn(repos.visits, 'listForDate');
+    jest.spyOn(actions, 'cachedTargets').mockResolvedValue(null);
+    render(<HomeScreen />);
+    await waitFor(() => expect(forDate).toHaveBeenCalledWith(TODAY));
+  });
+  it('target bar is a progressbar with its value (UI review L14); a stale copy is labelled', async () => {
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'myTargets').mockResolvedValue({ cached: { data: monthTargets(addDays(TODAY, -40), addDays(TODAY, -1)), fetchedAt: 1 }, error: new ApiError('NETWORK_ERROR', 'offline', true) });
+    render(<TargetsScreen />);
+    const bar = await screen.findByTestId('target-row-SALES-bar');
+    expect(bar.props.accessibilityRole).toBe('progressbar');
+    expect(bar.props.accessibilityValue).toMatchObject({ min: 0, max: 100, now: 40 });
+    expect(screen.getByTestId('targets-stale')).toBeTruthy();
+  });
+
+  it('week plan: one IN query for the visits, unknown state pill, week summary from the server (L10 / L7 / L13)', async () => {
+    const odd = plans.map((p) => (p.kind === 'DAY' ? { ...p, items: [...p.items, { ...p.items[0]!, id: 'odd', state: 'UNKNOWN' as const, visitId: null }] } : p));
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue(odd);
+    const existing = jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(visits.map((v) => v.id)));
+    const get = jest.spyOn(repos.visits, 'get');
+    const summary = jest.spyOn(actions, 'myWeekSummary').mockResolvedValue({ periodStart: WEEK[0]!, periodEnd: WEEK[6]!, periodLabel: 'W', frozen: false,
+      figures: { planned: 1234, completed: 12, missed: 1, pending: 2, carriedForward: 3, adherencePct: null, coveragePct: null, achievementPct: null } });
+    render(<PlansScreen />);
+    expect(await screen.findByTestId('week-plan')).toBeTruthy();
+    expect(existing).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+    expect(summary).toHaveBeenCalledWith(TODAY);
+    expect(await screen.findByTestId('week-summary')).toBeTruthy();
+    expect(screen.getByText('1,234')).toBeTruthy(); // locale count
+    expect(screen.getByTestId('week-summary-adherencePct')).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0); // server null kept
+    expect(screen.getByTestId('plan-state-odd')).toBeTruthy();
+    expect(screen.getByText('Other status')).toBeTruthy();
+  });
+  it('"My plan" screen is denied without the plans gate', async () => {
+    useApp.setState({ bootstrap: boot({ permissions: [] }) });
+    render(<PlansScreen />);
+    await waitFor(() => expect(screen.queryByTestId('week-plan')).toBeNull());
+  });
+
+  it('plan change: a draft week says so (UI review L12)', async () => {
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue(plans.map((p) => ({ ...p, locked: false, lockedReason: null })));
+    render(<PlanChangeScreen />);
+    expect(await screen.findByText('Your plan is still a draft: your manager edits it.')).toBeTruthy();
+  });
+  it('plan change: customers come from the limited repository search, never the whole list (client review M15)', async () => {
+    const list = jest.spyOn(repos.customers, 'list');
+    const search = jest.spyOn(repos.customers, 'search').mockResolvedValue([{ id: customers[0]!.id, name: customers[0]!.name, code: null }]);
+    render(<PlanChangeScreen />);
+    fireEvent.press(await screen.findByTestId(`plan-change-add-date-${TODAY}`));
+    fireEvent.changeText(screen.getByTestId('plan-change-add-search'), 'shr');
+    expect(await screen.findByTestId(`plan-change-add-${customers[0]!.id}`, {}, { timeout: 2000 })).toBeTruthy();
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenLastCalledWith('shr', 5, []);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('issues: All / Raised by me / With me boxes, paged with "Show more" (client review M13)', async () => {
+    const row = (id: string, over: Record<string, unknown> = {}) => ({ ...issueDetail({ id, title: id, ...over }) });
+    const spy = jest.spyOn(actions, 'myIssues').mockImplementation(async (box = 'all', page = 1) => {
+      if (box === 'assigned') return { items: [row('esc', { raisedBy: null, owner: { id: demoBootstrap.user.id, name: 'Me' } })], page: 1, hasMore: false, total: 1 };
+      return page === 1 ? { items: [row('a'), row('b')], page: 1, hasMore: true, total: 3 } : { items: [row('b'), row('c')], page: 2, hasMore: false, total: 3 };
+    });
+    render(<IssuesScreen />);
+    expect(await screen.findByTestId('issue-a')).toBeTruthy();
+    expect(spy).toHaveBeenCalledWith('all', 1);
+    await act(async () => fireEvent.press(screen.getByTestId('issues-more')));
+    expect(spy).toHaveBeenCalledWith('all', 2);
+    expect(screen.getByTestId('issue-c')).toBeTruthy();
+    expect(screen.getAllByTestId(/^issue-b$/)).toHaveLength(1);
+    expect(screen.queryByTestId('issues-more')).toBeNull();
+    fireEvent.press(screen.getByTestId('issues-box-assigned'));
+    expect(await screen.findByTestId('issue-esc')).toBeTruthy();
+    expect(screen.getByText(/From System/)).toBeTruthy(); // a system escalation routed to me
+  });
+  it('issue detail: the reply error is in the footer, visible while typing (UI review M12)', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'iss-1' });
+    jest.spyOn(actions, 'issueDetail').mockResolvedValue(issueDetail());
+    jest.spyOn(actions, 'commentIssue').mockRejectedValue(new ApiError('NETWORK_ERROR', 'x', true));
+    render(<IssueScreen />);
+    fireEvent.changeText(await screen.findByTestId('issue-reply'), 'Any update?');
+    await act(async () => fireEvent.press(screen.getByTestId('issue-reply-send')));
+    const footer = screen.getByTestId('issue-screen-footer');
+    expect(within(footer).getByTestId('issue-reply-error')).toBeTruthy();
+    expect(within(footer).queryByTestId('issue-actions-open')).toBeNull();
+  });
+  it('plan change without a plan version is refused and a sync starts (client review L8)', async () => {
+    const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(undefined as never);
+    await expect(actions.requestPlanChange({ id: 'p', version: null }, { operationId: 'o', reason: 'r', changes: [{ action: 'REMOVE', itemId: 'a' }] })).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'PLAN_VERSION_UNKNOWN' } });
+    expect(sync).toHaveBeenCalled();
   });
 });

@@ -213,10 +213,11 @@ describe('mock approvals server mirrors §11.6', () => {
     const t = server();
     const plan = await t.s.request('apr-1006');
     expect(plan).toMatchObject({ entityKey: 'plan', record: { dataSource: 'SNAPSHOT', data: { kind: 'WEEK', ownerUserId: 'u-1' } }, form: { schema: null } });
-    expect(planApprovalRows(plan.entityKey, plan.record!.data)!.map((r) => r.key)).toEqual(['kind', 'period']);
+    expect(planApprovalRows(plan.entityKey, plan.record!.data)!.map((r) => r.key)).toEqual(['owner', 'kind', 'period', 'stops', 'days']);
     const change = await t.s.request('apr-1007');
     expect(change).toMatchObject({ entityKey: 'plan_change', record: { dataSource: 'SNAPSHOT', data: { planKind: 'DAY', added: 1, removed: 1, updated: 0 } } });
     expect(planApprovalRows(change.entityKey, change.record!.data)!.find((r) => r.key === 'reason')).toMatchObject({ type: 'text' });
+    expect(planApprovalRows(change.entityKey, change.record!.data)!.find((r) => r.key === 'lines')).toMatchObject({ type: 'lines', more: 0, lines: [{ action: 'REMOVE', customer: 'Shree Ganesh Traders' }, { action: 'ADD', customer: 'Patil General Store' }] });
   });
 
   it('ANY step: approve moves to the next step (version + 1); replay = 201 replayed with the CURRENT status', async () => {

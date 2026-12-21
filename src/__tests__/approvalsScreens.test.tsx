@@ -190,6 +190,26 @@ describe('approvals inbox: box switcher (MM5)', () => {
 });
 
 describe('approval detail', () => {
+  it('plan change (core object): person, stops and the day changes with locale counts (UI review M11)', async () => {
+    const data = {
+      planId: 'pl-1', planKind: 'WEEK', ownerName: 'Rahul Patil', added: 1200, removed: 1, updated: 1, reason: 'Market day',
+      lines: [
+        { action: 'RESCHEDULE', customerName: 'Shree Traders', fromDate: '2026-12-16', toDate: '2026-12-18' },
+        { action: 'ADD', customerName: 'Patil Store', toDate: '2026-12-17' },
+      ],
+    };
+    const d = { ...detail, entityKey: 'plan_change', record: { ...detail.record!, entityKey: 'plan_change', data }, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'plan_change' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-plan-summary')).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-owner')).getByText('Rahul Patil')).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-added')).getByText('1,200')).toBeTruthy();
+    const lines = screen.getByTestId('approval-plan-lines');
+    expect(within(lines).getByText(/^Move Shree Traders from .+ to .+$/)).toBeTruthy();
+    expect(within(lines).getByText(/^Add Patil Store on /)).toBeTruthy();
+  });
+
   it('decision buttons and the reason field sit in the sticky footer (MM1)', async () => {
     render(<ApprovalDetailScreen />);
     const footer = await screen.findByTestId('approval-screen-footer');
