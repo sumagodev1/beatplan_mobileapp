@@ -33,21 +33,30 @@ app and its mock server use the server's own keys. Since Phase 6 it also copies 
 (`../beatplan_back/packages/form-engine/src/**` and `fixtures/*.json`, version 1.2.1) verbatim into
 `src/generated/form-engine/` and records a SHA-256 of every file in `src/generated/form-engine.manifest.json`; the
 drift test fails when the backend engine changed and `gen:api` was not re-run. Never edit the copy by hand (see
-`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–7.
+`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–8.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 7 (2026-12-17, branch `phase-07-org`, merge pending; latest recorded run): typecheck and
+Status at the end of Phase 8 (2026-12-21, branch `phase-08-planning` `bbe5819`, merge pending): typecheck and lint
+clean, **1055 Jest** tests in 61 suites pass (run twice), including `contractDrift.test.ts` against backend `2c5ce05`
+with no tolerance (`src/core/api/generated.ts` carries the same openapi-sha256) and the Phase 8 pure, mock-server,
+outbox and screen tests (plans, targets, issues, plan approvals); `expo-doctor` 20/20. The mobile tester ran Phase 8 end
+to end on the iOS simulator against the real backend (week plan, missed offline, change request, send my weekly plan,
+manager approval, targets, issues) — all pass.
+
+End of Phase 7 (2026-12-17): typecheck and
 lint clean, 927 Jest tests pass (run twice) (including `contractDrift.test.ts` against backend `d7a8cff` with no pending fields,
 the duplicate-detection parity vectors shared with the backend, the Phase 7 outbox paths and screens), `expo-doctor`
 20/20. The mobile tester ran the Phase 7 cases on the iOS simulator against the real backend (customers, duplicate
 resolution, My beats, profile correction, work calendar, Hindi / Marathi). (End of Phase 6: 723 Jest tests. End of
 Phase 5: 460. End of Phase 4: 416.)
-Nine Maestro flows are written (`e2e/flows/01…09`, including password login, forgot password, device revoked + wipe and
-biometric unlock) but have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be
+Eighteen Maestro flows are written (`e2e/flows/01…18`, including password login, forgot password, device revoked + wipe,
+biometric unlock and the Phase 8 flows 13–18: week plan badges, missed offline + app kill, targets, issues, plan change +
+manager decision, plan submit + approval; run with `npm run test:e2e`) but have not been run, because Maestro is not
+installed on the build Mac; the Phase 4 flows will be
 written when it is (see `../docs/GAPS.md`).
 
 ## Build numbers and force update
@@ -121,6 +130,24 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
   in the encrypted database.
 - The built-in mock server's tree mirrors the backend's DEMO seed, and the position summary is validated when it
   arrives.
+
+### Added in Phase 8 (plans, targets, exceptions, issues)
+- **My week plan** (drawer › Plans, `src/app/(app)/plans.tsx`): the person's weekly and daily plans, available offline
+  (sync dataset `plans`), with source badges (planned, carried forward, reassigned, rescheduled) and each visit's
+  history; **My next plans** with status, waiting work and stops per day; a week summary (planned / done / missed /
+  pending / carried / adherence, online).
+- **Send for approval**: a draft weekly plan can be sent from the phone when the person's role allows it (online only).
+- **Change requests** on an approved plan (`plan-change.tsx`): add, remove or move visits on working days; the manager's
+  decision and note come back with the next sync.
+- **Missed visits offline**: the reason comes from the organization's list; "Other" needs a remark (rule from the list's
+  data). Visit detail shows where moved work went.
+- **My targets** (`targets.tsx`): achievement per target type, colours at 100 % / 75 %, last copy offline with "as of".
+- **Issues** (`issues/`): raise an issue to the manager, boxes All / Raised by me / With me, replies, actions; online.
+- **Managers**: plan and plan-change requests in the approvals inbox with a summary of visits per day or the changed
+  lines, the period in the organization's date format; a team member's visit is read-only (Home and Today list only my
+  own visits).
+- Location capture shows "Getting location…" and lets the person continue without location after a few seconds when
+  the step does not need GPS.
 
 ### Added in Phase 7 (customers, beats, calendar, profile)
 - **Customers**: list with verification badges, detail (profile, contacts, beats, visits on the phone), add / edit with
