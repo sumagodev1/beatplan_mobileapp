@@ -28,6 +28,7 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows
 | 18_plan_submit_approval | Phase 8 close-out (live API): field user sends next week's draft plan ("My next plans"), manager approves in the inbox (person, stops per day), the phone shows Approved |
 | 19_tracking_consent | Phase 9 §5.1: versioned tracking consent after sign-in (what is tracked, Not now, review from Profile, agree), not asked again after a restart |
 | 20_notifications | Phase 9 §2: inbox with unread badge, open one = read, mark all read, offline shows the saved list |
+| 21_unplanned_visit_purpose | Phase 9 §6: unplanned visit from the outlet page — purpose sheet (cancel keeps nothing), start with a purpose, check-in on the new visit |
 
 Auth/device states are set from **Developer tools** (drawer → Profile, the drawer item `drawer-item-devtools`, or the link on the org-code screen) — mock mode only.
 

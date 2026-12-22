@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: Phase 9 §6 — unplanned visit from the outlet page with a purpose (sheet, optional purpose, created + synced, then check-in)
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-customers"
+- tapOn:
+    id: "customer-card-c-2"
+- extendedWaitUntil:
+    visible:
+      id: "customer-detail-screen"
+    timeout: 10000
+# The purpose sheet: master list of purposes, optional, cancel keeps nothing.
+- tapOn:
+    id: "customer-unplanned-visit"
+- assertVisible:
+    id: "unplanned-purpose-sheet"
+- tapOn:
+    id: "unplanned-purpose-sheet-cancel"
+- assertNotVisible:
+    id: "unplanned-purpose-sheet"
+- tapOn:
+    id: "customer-unplanned-visit"
+- tapOn:
+    id: "unplanned-purpose-SURVEY"
+- tapOn:
+    id: "unplanned-purpose-start"
+# The new visit opens on the phone (created through the outbox, synced in mock), ready for check-in.
+- extendedWaitUntil:
+    visible:
+      id: "visit-screen"
+    timeout: 10000
+- assertNotVisible:
+    id: "customer-unplanned-error"
+- tapOn:
+    id: "visit-check-in"
+- extendedWaitUntil:
+    visible:
+      id: "visit-complete"
+    timeout: 15000
