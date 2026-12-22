@@ -1795,18 +1795,26 @@ export const actions = {
     return activityRows(await engine.listOperations(), Date.now());
   },
 
-  async attendanceCheckIn(loc: Coords | null) {
+  /**
+   * Check in (offline). PHASE10 N.9: an optional selfie (ATTENDANCE_SELFIE, front camera) goes as `selfieFileId`; its
+   * upload waits for this CREATE. Policy `attendance.selfieRequired` + `selfieMissingAction: BLOCK` is asked on the
+   * screen before this runs (the server refuses EVIDENCE_REQUIRED { missing: ['selfie'] } otherwise).
+   */
+  async attendanceCheckIn(loc: Coords | null, selfie: NewFileRef | null = null) {
     assertFieldAction('attendance.mark');
     const date = todayStr();
     const existing = await repos.attendance.forDate(date);
     if (existing?.checkInAt) return;
-    const rec = { id: existing?.id ?? uuid(), date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
+    const id = existing?.id ?? uuid();
+    const rec = { id, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc) }, baseVersion: null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null });
+      if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
+    if (selfie) await refreshCounts();
     await afterLocalWrite();
   },
   async attendanceCheckOut(loc: Coords | null) {

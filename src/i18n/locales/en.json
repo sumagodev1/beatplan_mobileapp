@@ -158,7 +158,10 @@
     "clockAhead_other": "Your phone clock is {{count}} minutes ahead of the server. The server time will be used.",
     "clockBehind_one": "Your phone clock is 1 minute behind the server. The server time will be used.",
     "clockBehind_other": "Your phone clock is {{count}} minutes behind the server. The server time will be used.",
-    "clockFix": "Turn on automatic date and time in your phone Settings."
+    "clockFix": "Turn on automatic date and time in your phone Settings.",
+    "selfieNeeded": "Take a selfie to check in.",
+    "selfieRequiredNote": "A selfie is required at check-in.",
+    "selfieOptionalNote": "You will be asked for a selfie at check-in."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -243,7 +246,14 @@
       "photoFlag_other": "{{count}} photos are expected. Completing without them marks the {{visit}} as evidence missing.",
       "signature": "A signature is required. Completing without it will be refused.",
       "signatureFlag": "A signature is expected. Completing without it marks the {{visit}} as evidence missing."
-    }
+    },
+    "evidence": {
+      "photos": "Photos",
+      "signature": "Customer signature",
+      "signed": "Signature captured.",
+      "documents": "Documents"
+    },
+    "evidenceMissing": "Add the required photos / signature before completing the visit."
   },
   "customers": {
     "title": "{{customers}}",

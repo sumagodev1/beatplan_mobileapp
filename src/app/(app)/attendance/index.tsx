@@ -14,6 +14,7 @@ import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGa
 import { attendanceOfflineAllowed, canRequestCorrection, policyValue } from '../../../core/authz';
 import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clock';
 import { flagsOf } from '../../../core/fieldwork/flags';
+import { useCapture } from '../../../ui/fieldwork';
 import { RecordFlags } from '../../../ui/recordFlags';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
@@ -49,6 +50,11 @@ function AttendanceScreen() {
   const [locationMsg, setLocationMsg] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // PHASE10 N.9: check-in selfie by policy (front camera, never the gallery).
+  const attPolicy = useApp((s) => s.bootstrap?.policy?.attendance as { selfieRequired?: unknown; selfieMissingAction?: unknown } | undefined);
+  const selfieRequired = attPolicy?.selfieRequired === true;
+  const selfieBlocks = selfieRequired && attPolicy?.selfieMissingAction === 'BLOCK';
+  const { capture, sheet: captureSheet } = useCapture();
 
   useEffect(() => {
     const check = () => locationPermission().then(setPerm, () => setPerm('undetermined'));
@@ -88,7 +94,15 @@ function AttendanceScreen() {
       const nextPerm = await locationPermission().catch(() => perm);
       setPerm(nextPerm);
       if (!loc) setLocationMsg(nextPerm === 'granted' ? t('attendance.locationUnavailable') : t('attendance.locationDenied'));
-      if (kind === 'in') await actions.attendanceCheckIn(loc);
+      let selfie = null;
+      if (kind === 'in' && selfieRequired) {
+        selfie = await capture({ purpose: 'ATTENDANCE_SELFIE', source: 'camera', facing: 'front', parentType: 'attendance_day', position: loc ? { lat: loc.lat, lng: loc.lng } : null });
+        if (!selfie && selfieBlocks) {
+          setError(t('attendance.selfieNeeded'));
+          return;
+        }
+      }
+      if (kind === 'in') await actions.attendanceCheckIn(loc, selfie);
       else await actions.attendanceCheckOut(loc);
       if (!online) setSavedMsg(t('attendance.savedOffline'));
     } catch (e) {
@@ -121,6 +135,8 @@ function AttendanceScreen() {
         </Row>
       </View>
       <RecordFlags flags={flags ?? []} testID="attendance-flags" />
+      {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
+      {captureSheet}
       {perm === 'undetermined' ? (
         <Card>
           <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>

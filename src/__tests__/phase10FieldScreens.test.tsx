@@ -24,6 +24,7 @@ import DaySummary from '../app/(app)/attendance/day';
 import History from '../app/(app)/attendance/history';
 import CorrectionNew from '../app/(app)/attendance/correction/new';
 import Activity from '../app/(app)/activity';
+import AttendanceScreen from '../app/(app)/attendance/index';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -249,5 +250,45 @@ describe('states and behaviour', () => {
     jest.spyOn(actions, 'activity').mockResolvedValue([]);
     render(<Activity />);
     expect(await screen.findByText(i18n.t('activity.empty'))).toBeTruthy();
+  });
+});
+
+describe('PHASE10 N.9: check-in selfie by policy', () => {
+  beforeEach(async () => {
+    mockScheme = 'light';
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+  });
+  const withPolicy = (selfieMissingAction: 'BLOCK' | 'FLAG') =>
+    useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, attendance: { ...(demoBootstrap.policy?.attendance as object), selfieRequired: true, selfieMissingAction } } as never }) });
+
+  it('BLOCK: a cancelled selfie checks nothing in; a taken one goes with the check-in', async () => {
+    withPolicy('BLOCK');
+    const checkIn = jest.spyOn(actions, 'attendanceCheckIn').mockResolvedValue(undefined);
+    const cap = jest.spyOn(actions, 'captureMedia').mockResolvedValueOnce(null as never);
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-selfie-note', {}, { timeout: 4000 })).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('attendance-check-in')));
+    expect(await screen.findByText(i18n.t('attendance.selfieNeeded'))).toBeTruthy();
+    expect(checkIn).not.toHaveBeenCalled();
+    expect(cap.mock.calls[0]![0]).toMatchObject({ purpose: 'ATTENDANCE_SELFIE', source: 'camera', facing: 'front' });
+    const selfie = { id: 's-1', purpose: 'ATTENDANCE_SELFIE', localUri: 'file:///s.jpg', mime: 'image/jpeg', sizeBytes: 3, sha256: 'h' };
+    cap.mockResolvedValueOnce(selfie as never);
+    await act(async () => fireEvent.press(screen.getByTestId('attendance-check-in')));
+    await waitFor(() => expect(checkIn).toHaveBeenCalled());
+    expect(checkIn.mock.calls[0]![1]).toEqual(selfie);
+  });
+
+  it('FLAG: no selfie still checks in (the server flags SELFIE_MISSING)', async () => {
+    withPolicy('FLAG');
+    const checkIn = jest.spyOn(actions, 'attendanceCheckIn').mockResolvedValue(undefined);
+    jest.spyOn(actions, 'captureMedia').mockResolvedValue(null as never);
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-selfie-note', {}, { timeout: 4000 })).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('attendance-check-in')));
+    await waitFor(() => expect(checkIn).toHaveBeenCalled());
+    expect(checkIn.mock.calls[0]![1]).toBeNull();
   });
 });

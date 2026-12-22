@@ -654,5 +654,33 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     expect(screen.getByText(i18n.t('visit.warn.short', { minutes: 3, required: 10 }))).toBeTruthy();
     expect(screen.getByTestId('visit-warn-photo')).toBeTruthy();
   });
+  it('PHASE10 N.9: BLOCK evidence — no photo, nothing queued; a captured photo + signature go with the completion', async () => {
+    useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: true, signatureRequired: true, evidenceMissingAction: 'BLOCK' } }) });
+    const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    let k = 0;
+    jest.spyOn(actions, 'captureMedia').mockImplementation(async (req) => ({ id: `00000000-0000-4000-8000-00000000000${++k}`, purpose: req.purpose, localUri: 'file:///x.jpg', mime: 'image/jpeg', sizeBytes: 5, sha256: 'h', parentType: req.parentType, parentId: req.parentId }) as never);
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    fireEvent.press(await screen.findByTestId('outcome-ORDER'));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    expect(await screen.findByTestId('visit-evidence-error')).toBeTruthy();
+    expect(complete).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('visit-photos-add-library'));
+    expect(await screen.findByTestId('visit-photos-file-0')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('visit-signature-sign'));
+    fireEvent.press(await screen.findByTestId('visit-signature-pad-done'));
+    expect(await screen.findByTestId('visit-signature-done')).toBeTruthy();
+    expect(screen.queryByTestId('visit-warn-photo')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    const [, outcome, , , extras, files] = complete.mock.calls[0]!;
+    expect(outcome).toBe('ORDER');
+    expect(extras).toEqual({ photoFileIds: ['00000000-0000-4000-8000-000000000001'], signatureFileId: '00000000-0000-4000-8000-000000000002' });
+    expect((files ?? []).map((f) => [f.purpose, f.parentType, f.parentId])).toEqual([['VISIT_PHOTO', 'visit', v.id], ['VISIT_SIGNATURE', 'visit', v.id]]);
+  });
 });
 

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
@@ -25,6 +25,9 @@ import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { completionWarnings, visitRequirementsFor } from '../../../core/fieldwork/visitRequirements';
 import { RecordFlags } from '../../../ui/recordFlags';
+import type { NewFileRef } from '../../../core/fieldwork/files';
+import { EvidenceStrip } from '../../../ui/fieldwork';
+import { SignatureSheet } from '../../../ui/signaturePad';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -97,6 +100,11 @@ function VisitScreen() {
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  // PHASE10 N.9: completion evidence captured on the phone (photos / signature / documents), queued with the visit.
+  const [photos, setPhotos] = useState<NewFileRef[]>([]);
+  const [signature, setSignature] = useState<NewFileRef | null>(null);
+  const [docs, setDocs] = useState<NewFileRef[]>([]);
+  const [signing, setSigning] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -156,12 +164,23 @@ function VisitScreen() {
     setErrors({});
   };
 
+  const requirements = () => visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
+  const warnings = () => completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: completeOpenedAt, photos: photos.length, signature: !!signature });
+
   async function submit() {
     if (mode === 'complete') {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
+      // Evidence the policy BLOCKs on is asked for here, before anything is queued (the server checks again).
+      if (warnings().some((w) => w.blocking)) return setErrors({ evidence: { key: 'visit.evidenceMissing' } } as FieldErrors);
       setErrors({});
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete')))) goBack();
+      const extras = {
+        ...(photos.length ? { photoFileIds: photos.map((f) => f.id) } : {}),
+        ...(signature ? { signatureFileId: signature.id } : {}),
+        ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
+      };
+      const files = [...photos, ...(signature ? [signature] : []), ...docs];
+      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files))) goBack();
     } else if (mode === 'missed') {
       // PHASE8 §3: the remark is required when the chosen reason's master metadata says so (tenant data).
       const needsRemark = (code: string) => remarkRequired(data?.reasons.find((r) => r.code === code));
@@ -296,9 +315,44 @@ function VisitScreen() {
             maxLength={500}
             error={fieldError('notes')}
           />
+          {mode === 'complete' ? (
+            <View style={{ gap: spacing.md }}>
+              <EvidenceStrip
+                testID="visit-photos"
+                label={t('visit.evidence.photos')}
+                required={requirements().photoMin > 0}
+                files={photos}
+                onChange={setPhotos}
+                request={{ purpose: 'VISIT_PHOTO', parentType: 'visit', parentId: visit.id }}
+                sources={['camera', 'library']}
+                max={Math.max(10, requirements().photoMin)}
+              />
+              <View style={{ gap: spacing.xs }}>
+                <Body>{requirements().signatureRequired ? `${t('visit.evidence.signature')} · ${t('media.required')}` : t('visit.evidence.signature')}</Body>
+                {signature ? <Body muted testID="visit-signature-done">{t('visit.evidence.signed')}</Body> : null}
+                <Row>
+                  <Button testID="visit-signature-sign" variant="secondary" icon="signature" title={signature ? t('signature.again') : t('signature.sign')} onPress={() => setSigning(true)} style={{ flex: 1 }} />
+                  {signature ? <Button testID="visit-signature-remove" variant="ghost" title={t('media.removeShort')} onPress={() => setSignature(null)} /> : null}
+                </Row>
+              </View>
+              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
+              {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
+              <SignatureSheet
+                visible={signing}
+                title={t('visit.evidence.signature')}
+                testID="visit-signature-pad"
+                request={{ purpose: 'VISIT_SIGNATURE', parentType: 'visit', parentId: visit.id }}
+                onClose={() => setSigning(false)}
+                onDone={(f) => {
+                  setSignature(f);
+                  setSigning(false);
+                }}
+              />
+            </View>
+          ) : null}
           {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
           {mode === 'complete'
-            ? completionWarnings(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: 0, signature: false }).map((w) => (
+            ? completionWarnings(requirements(), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: photos.length, signature: !!signature }).map((w) => (
                 <Body key={w.key} testID={`visit-warn-${w.key.split('.').pop()}`} style={{ color: w.blocking ? theme.danger : theme.warning }}>
                   {t(w.key, w.params)}
                 </Body>
