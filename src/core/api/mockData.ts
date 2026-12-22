@@ -204,6 +204,19 @@ export const demoBootstrap: Bootstrap = {
 /** Master lists added by Phase 7 (PHASE7_CONTRACT §0, seed A2.1): seed data, never read by screens directly. */
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
 export const demoMasters: { listKey: string; code: string; sort: number; labels: Labels; metadata?: Record<string, unknown> }[] = [
+  // Phase 9 / PHASE10 §1.2 lists (codes and metadata as prisma/seed-masters.ts)
+  { listKey: 'leave_type', code: 'CASUAL', sort: 1, labels: L('Casual', 'आकस्मिक', 'नैमित्तिक'), metadata: { halfDayAllowed: true, paid: true } },
+  { listKey: 'leave_type', code: 'SICK', sort: 2, labels: L('Sick', 'बीमारी', 'आजारपण'), metadata: { halfDayAllowed: true, paid: true, documentAfterDays: 2 } },
+  { listKey: 'expense_type', code: 'TA_DA', sort: 1, labels: L('TA / DA', 'टीए / डीए', 'टीए / डीए'), metadata: { distanceBased: true, receiptRequired: false } },
+  { listKey: 'expense_type', code: 'CLIENT_MEALS', sort: 4, labels: L('Client meals', 'ग्राहक भोजन', 'ग्राहक भोजन'), metadata: { distanceBased: false, receiptRequired: true } },
+  { listKey: 'expense_type', code: 'LODGING', sort: 3, labels: L('Lodging', 'ठहरना', 'निवास'), metadata: { distanceBased: false, receiptRequired: true } },
+  { listKey: 'expense_type', code: 'MISC', sort: 5, labels: L('Miscellaneous', 'विविध', 'इतर'), metadata: { distanceBased: false, receiptRequired: false } },
+  { listKey: 'work_type', code: 'FIELD', sort: 1, labels: L('Field work', 'फ़ील्ड कार्य', 'फील्ड काम') },
+  { listKey: 'work_type', code: 'OFFICE', sort: 2, labels: L('Office', 'ऑफ़िस', 'ऑफिस') },
+  { listKey: 'attendance_correction_reason', code: 'FORGOT_CHECK_IN', sort: 1, labels: L('Forgot to check in', 'चेक-इन करना भूल गए', 'चेक-इन करायला विसरलो') },
+  { listKey: 'attendance_correction_reason', code: 'FORGOT_CHECK_OUT', sort: 2, labels: L('Forgot to check out', 'चेक-आउट करना भूल गए', 'चेक-आउट करायला विसरलो') },
+  { listKey: 'attendance_correction_reason', code: 'NO_NETWORK', sort: 4, labels: L('No network', 'नेटवर्क नहीं', 'नेटवर्क नाही') },
+  { listKey: 'attendance_correction_reason', code: 'OTHER', sort: 7, labels: L('Other', 'अन्य', 'इतर'), metadata: { remarkRequired: true } },
   { listKey: 'customer_type', code: 'RETAILER', sort: 1, labels: L('Retailer', 'खुदरा विक्रेता', 'किरकोळ विक्रेता') },
   { listKey: 'customer_type', code: 'WHOLESALER', sort: 2, labels: L('Wholesaler', 'थोक विक्रेता', 'घाऊक विक्रेता') },
   { listKey: 'customer_type', code: 'DISTRIBUTOR', sort: 3, labels: L('Distributor', 'वितरक', 'वितरक') },

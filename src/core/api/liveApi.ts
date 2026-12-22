@@ -7,6 +7,7 @@ import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan } from '../plans';
+import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
 import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
@@ -128,5 +129,22 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     completeFile: async (id, sha256) =>
       fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { sha256 } })),
     getFile: async (id) => fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}`)),
+    // ---- PHASE10 N.11 ----
+    filePurposes: async () => parseFilePurposes(await http.request<unknown>('/files/purposes')),
+    async myLeave() {
+      const v = parseMobileLeave(await http.request<unknown>('/mobile/leave'));
+      if (!v) throw new ApiError('UNKNOWN', 'Invalid leave payload', true);
+      return v;
+    },
+    leavePreview: async (q) => leavePreviewSchema.parse(await http.request<unknown>('/mobile/leave/preview', { query: { ...q, fromHalf: q.fromHalf ?? undefined, toHalf: q.toHalf ?? undefined } })),
+    async expensePolicy(date) {
+      const v = parseExpensePolicy(await http.request<unknown>('/mobile/expenses/policy', { query: { date } }));
+      if (!v) throw new ApiError('UNKNOWN', 'Invalid expense policy payload', true);
+      return v;
+    },
+    expenseDistance: async (date) => expenseDistanceSchema.parse(await http.request<unknown>('/mobile/expenses/distance', { query: { date } })),
+    daySummary: async (date) => daySummarySchema.parse(await http.request<unknown>('/mobile/attendance/day-summary', { query: { date } })),
+    attendanceHistory: async (month) => parseAttendanceHistory(await http.request<unknown>('/mobile/attendance/history', { query: { month } })),
+    myCorrections: async () => parseCorrections(await http.request<unknown>('/mobile/attendance/corrections')),
   };
 }

@@ -14,6 +14,11 @@ import type {
   FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock,
   TrackingConfig, TrackingConsent, TrackingConsentRequest,
 } from '../fieldwork/contract';
+import {
+  parseCorrections, parseExpensePolicy, parseMobileLeave, type CorrectionRow, type ExpenseDistance, type LeavePreview, type LeavePreviewQuery, type MobileLeave,
+  type MyExpensePolicy,
+} from '../fieldwork/reads';
+import type { PurposeRule } from '../media/capture';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
 /** Dev tools: the mock "Org Admin" changes the tracking policy (new policy hash → consent asked again). */
@@ -32,6 +37,19 @@ type State = {
 };
 
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+
+/** Demo leave types (master `leave_type` metadata on the real server). */
+const MOCK_LEAVE_TYPES = [
+  { code: 'CASUAL', labels: L('Casual', 'आकस्मिक', 'नैमित्तिक'), halfDayAllowed: true, documentAfterDays: null, allowNegative: false, paid: true },
+  { code: 'SICK', labels: L('Sick', 'बीमारी', 'आजारपण'), halfDayAllowed: true, documentAfterDays: 2, allowNegative: false, paid: true },
+];
+/** Demo expense policy (expense_type metadata + expense_policies on the real server). */
+const MOCK_EXPENSE_TYPES = [
+  { typeCode: 'TA_DA', labels: L('Travel (per km)', 'यात्रा (प्रति कि.मी.)', 'प्रवास (प्रति कि.मी.)'), distanceBased: true, receiptRequired: false, policyCode: 'TRAVEL', period: 'PER_DAY', capAmount: 600, ratePerKm: 4, receiptRequiredAbove: null, distanceTolerancePct: 10 },
+  { typeCode: 'CLIENT_MEALS', labels: L('Client meals', 'ग्राहक भोजन', 'ग्राहक भोजन'), distanceBased: false, receiptRequired: false, policyCode: 'MEALS', period: 'PER_DAY', capAmount: 300, ratePerKm: null, receiptRequiredAbove: 200, distanceTolerancePct: null },
+  { typeCode: 'LODGING', labels: L('Lodging', 'ठहरना', 'निवास'), distanceBased: false, receiptRequired: true, policyCode: 'LODGING', period: 'PER_DAY', capAmount: 2500, ratePerKm: null, receiptRequiredAbove: null, distanceTolerancePct: null },
+  { typeCode: 'MISC', labels: L('Miscellaneous', 'विविध', 'इतर'), distanceBased: false, receiptRequired: false, policyCode: null, period: null, capAmount: null, ratePerKm: null, receiptRequiredAbove: null, distanceTolerancePct: null },
+];
 
 /**
  * §11.1 presign: is the file's parent visible to the caller? Only the parents this mock keeps are checked (the visit
@@ -191,14 +209,14 @@ export function createMockFieldwork(deps: {
       title: 'December travel', periodFrom: `${today.slice(0, 8)}01`, periodTo: today, ...withStatus('DRAFT'), currency: 'INR',
       totalAmount: 640, approvedAmount: null, itemCount: 2, violationCount: 0, items: [], actions: [], submittedAt: null,
     });
-    for (const [code, available] of [['CL', 6], ['SL', 4.5]] as const) {
+    for (const [code, available] of [['CASUAL', 6], ['SICK', 4.5]] as const) {
       put(s, 'leave_balance', {
         id: `${userId}:${code}:${today.slice(0, 4)}`, _user: userId, version: 1, typeCode: code, year: Number(today.slice(0, 4)),
         opening: 0, accrued: available, used: 0, pending: 0, adjusted: 0, available,
       });
     }
     put(s, 'leave_request', {
-      id: `00000000-0000-4000-9200-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, typeCode: 'CL',
+      id: `00000000-0000-4000-9200-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, typeCode: 'CASUAL',
       typeLabels: L('Casual leave', 'आकस्मिक अवकाश', 'नैमित्तिक रजा'), fromDate: due(7).slice(0, 10), toDate: due(7).slice(0, 10), fromHalf: null,
       toHalf: null, days: 1, ...withStatus('PENDING'), reason: 'Family function', documentFileId: null, createdAt: iso(),
     });
@@ -222,6 +240,20 @@ export function createMockFieldwork(deps: {
       id: `n-${templateKey}-${ageH}-${Math.round(deps.now() / 1000)}`, eventCode, eventLabels: null, templateKey, title, body, titleLabels: labels.title, bodyLabels: labels.body, link, urgent: false,
       mandatory: false, readAt: read ? at : null, createdAt: at,
     };
+  }
+
+  async function leaveView(): Promise<MobileLeave> {
+    await requireModule('attendance');
+    const s = await load();
+    const u = await deps.user();
+    const year = Number(deps.today().slice(0, 4));
+    const mine = (e: FieldEntity) => Object.values(s.records[e]).filter((r) => r._user === u.id && !r._deleted).map(strip);
+    const requests = mine('leave_request');
+    const balances = mine('leave_balance').map((b) => {
+      const pending = requests.filter((r) => r.status === 'PENDING' && r.typeCode === b.typeCode).reduce((n, r) => n + Number(r.days ?? 0), 0);
+      return { ...b, typeLabels: MOCK_LEAVE_TYPES.find((t) => t.code === b.typeCode)?.labels ?? {}, pending, available: Number(b.accrued ?? 0) - Number(b.used ?? 0) - pending };
+    });
+    return parseMobileLeave({ year, balances, requests, types: MOCK_LEAVE_TYPES, policy: { allowNegative: false, backdateDays: 7, yearStartMonth: 1 } })!;
   }
 
   async function requireModule(key: string) {
@@ -373,6 +405,62 @@ export function createMockFieldwork(deps: {
       return { id, purpose: f.purpose, status: f.status, flags: [] };
     },
 
+    // ---- PHASE10 N.11: online reads of the field screens (PHASE9 §11 shapes) ----
+    filePurposes(): PurposeRule[] {
+      const img = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
+      const doc = [...img, 'application/pdf'];
+      const MB = 1024 * 1024;
+      return [
+        { key: 'ATTENDANCE_SELFIE', allowedMime: img, maxBytes: 5 * MB }, { key: 'VISIT_PHOTO', allowedMime: img, maxBytes: 10 * MB },
+        { key: 'VISIT_SIGNATURE', allowedMime: img, maxBytes: 2 * MB }, { key: 'VISIT_DOCUMENT', allowedMime: doc, maxBytes: 20 * MB },
+        ...(['TASK_EVIDENCE', 'EXPENSE_RECEIPT', 'CUSTOMER_PHOTO', 'FORM_FILE', 'LEAVE_DOCUMENT', 'CORRECTION_EVIDENCE', 'ENTITY_ATTACHMENT'] as const).map((key) => ({ key, allowedMime: doc, maxBytes: 10 * MB })),
+      ];
+    },
+    myLeave: () => leaveView(),
+    async leavePreview(q: LeavePreviewQuery): Promise<LeavePreview> {
+      await requireModule('attendance');
+      const type = MOCK_LEAVE_TYPES.find((t) => t.code === q.typeCode);
+      if (!type) throw new ApiError('VALIDATION_FAILED', 'Unknown leave type', false, [{ path: 'typeCode', code: 'UNKNOWN_VALUE' }], 400);
+      if (q.fromDate > q.toDate) throw new ApiError('VALIDATION_FAILED', 'toDate before fromDate', false, [{ path: 'toDate', code: 'BEFORE_START' }], 400);
+      const dayList = leaveDayList(q);
+      const days = dayList.reduce((n, x) => n + x.amount, 0);
+      const bal = (await leaveView()).balances.find((b) => b.typeCode === q.typeCode);
+      const available = bal?.available ?? 0;
+      const s = await load();
+      const u = await deps.user();
+      const overlap = Object.values(s.records.leave_request).find((r) => r._user === u.id && !r._deleted && (r.status === 'PENDING' || r.status === 'APPROVED') && String(r.fromDate) <= q.toDate && String(r.toDate) >= q.fromDate);
+      return { days, dayList, available, afterApproval: available - days, plannedVisits: 0, documentRequired: type.documentAfterDays != null && days > type.documentAfterDays, overlapping: overlap ? String(overlap.id) : null };
+    },
+    async expensePolicy(date: string): Promise<MyExpensePolicy> {
+      await requireModule('expenses');
+      return parseExpensePolicy({ date, currency: 'INR', submitWithinDays: 30, types: MOCK_EXPENSE_TYPES })!;
+    },
+    async expenseDistance(date: string): Promise<ExpenseDistance> {
+      await requireModule('expenses');
+      const km = date === deps.today() ? 18.4 : 23.6;
+      return { date, distanceKm: km, source: date === deps.today() ? 'LIVE' : 'SUMMARY', ratePerKm: 4, suggestedAmount: Math.round(km * 4 * 100) / 100 };
+    },
+    async corrections(): Promise<CorrectionRow[]> {
+      await requireModule('attendance');
+      const s = await load();
+      const u = await deps.user();
+      return parseCorrections(Object.values(s.records.attendance_correction).filter((r) => r._user === u.id && !r._deleted).map(strip));
+    },
+    /** Day summary parts this mock owns (tasks due / done / overdue on the day, draft expense amount). */
+    async dayParts(date: string): Promise<{ tasks: { due: number; done: number; overdue: number } | null; draftExpenseAmount: number | null }> {
+      const s = await load();
+      const u = await deps.user();
+      const mods = await deps.modules();
+      const tasks = Object.values(s.records.task).filter((r) => r._user === u.id && !r._deleted);
+      const dueOn = tasks.filter((t) => String(t.dueAt ?? '').slice(0, 10) === date);
+      const drafts = Object.values(s.records.expense_claim).filter((r) => r._user === u.id && !r._deleted && r.status === 'DRAFT');
+      const items = drafts.flatMap((c) => (Array.isArray(c.items) ? (c.items as Record<string, unknown>[]) : [])).filter((i) => i.date === date);
+      return {
+        tasks: mods.includes('tasks') ? { due: dueOn.length, done: dueOn.filter((t) => t.statusCategory === 'DONE').length, overdue: tasks.filter((t) => t.overdue === true).length } : null,
+        draftExpenseAmount: mods.includes('expenses') && items.length ? items.reduce((n, i) => n + Number(i.amount ?? 0), 0) : null,
+      };
+    },
+
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
     async pull(dataset: string, cursor: string | null): Promise<PullResponse> {
       const entities = DATASET_ENTITIES[dataset];
@@ -410,7 +498,7 @@ export function createMockFieldwork(deps: {
           if (Object.values(table).some((r) => r._user === u.id && !r._deleted && r.status === 'PENDING' && String(r.fromDate) <= String(p.toDate) && String(r.toDate) >= String(p.fromDate))) {
             return { operationId: op.operationId, status: 'CONFLICT', error: { code: 'CONFLICT', message: 'Overlapping leave' } };
           }
-          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), days: 1, createdAt: iso() });
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), days: leaveDayList(p as unknown as LeavePreviewQuery).reduce((n, x) => n + x.amount, 0), createdAt: iso() });
           return done(table[op.entityId]!);
         }
         if (entity === 'attendance_correction') {
@@ -481,3 +569,15 @@ export function createMockFieldwork(deps: {
   };
 }
 export type MockFieldwork = ReturnType<typeof createMockFieldwork>;
+
+/** The demo working days of a leave range (Sunday off; first / last half days count 0.5) — preview and CREATE agree. */
+export function leaveDayList(q: Pick<LeavePreviewQuery, 'fromDate' | 'toDate' | 'fromHalf' | 'toHalf'>): { date: string; amount: number }[] {
+  const out: { date: string; amount: number }[] = [];
+  for (let d = new Date(`${q.fromDate}T00:00:00Z`); d.toISOString().slice(0, 10) <= q.toDate; d.setUTCDate(d.getUTCDate() + 1)) {
+    const date = d.toISOString().slice(0, 10);
+    if (d.getUTCDay() === 0) continue; // the demo weekly off (Sunday)
+    const half = (date === q.fromDate && q.fromHalf === 'SECOND') || (date === q.toDate && q.toHalf === 'FIRST');
+    out.push({ date, amount: half ? 0.5 : 1 });
+  }
+  return out;
+}

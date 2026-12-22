@@ -72,8 +72,15 @@ import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
 import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
-import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
-import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
+import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave, canViewExpenses } from './authz';
+import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
+import {
+  daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
+  type LeavePreview, type LeavePreviewQuery,
+} from './fieldwork/reads';
+import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
+import type { FieldRecordRow } from './fieldwork/records';
+import { parseWith, trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
@@ -1609,10 +1616,12 @@ export const actions = {
 
   // ---------- PHASE9: offline field operations (§3.4, §4, §7, §8; screens are Phase 10) ----------
   /** Leave request (gate mobile.leave). Returns the new request id. */
-  async requestLeave(input: LeaveInput): Promise<string> {
+  /** `files`: the supporting document (LEAVE_DOCUMENT), uploaded after the request reaches the server. */
+  async requestLeave(input: LeaveInput, files: readonly NewFileRef[] = []): Promise<string> {
     if (!canUseLeave(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'leave.request.create' });
     const id = uuid();
-    await queueFieldOp(leaveRequestOp(id, input));
+    const doc = files[0];
+    await queueFieldOp(leaveRequestOp(id, { ...input, ...(doc ? { documentFileId: doc.id } : {}) }), files.map((f) => ({ ...f, parentType: f.parentType ?? 'leave_request', parentId: f.parentId ?? id })));
     return id;
   },
   async cancelLeave(id: string, comment?: string | null) {
@@ -1620,10 +1629,12 @@ export const actions = {
     await queueFieldOp(cancelOp('leave_request', id, row?.version ?? null, comment));
   },
   /** Attendance correction (gate mobile.attendance.correction). Returns the new request id. */
-  async requestCorrection(input: CorrectionInput): Promise<string> {
+  /** `files`: evidence (CORRECTION_EVIDENCE, ≤ 5), uploaded after the correction reaches the server. */
+  async requestCorrection(input: CorrectionInput, files: readonly NewFileRef[] = []): Promise<string> {
     if (!canRequestCorrection(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'att.correction.request' });
     const id = uuid();
-    await queueFieldOp(correctionOp(id, input, orgToday()));
+    const ids = [...(input.evidenceFileIds ?? []), ...files.map((f) => f.id)];
+    await queueFieldOp(correctionOp(id, { ...input, ...(ids.length ? { evidenceFileIds: ids } : {}) }, orgToday()), files.map((f) => ({ ...f, parentType: f.parentType ?? 'attendance_correction', parentId: f.parentId ?? id })));
     return id;
   },
   async cancelCorrection(id: string) {
@@ -1669,6 +1680,41 @@ export const actions = {
   },
   async evidenceFiles() {
     return new SqliteFileRefStore(getDb).listAll();
+  },
+
+  // ---------- PHASE10 N.9: capture → process → store → hash (core/media/capture.ts) ----------
+  /** null = cancelled. Throws DevicePermissionError / CaptureRefused (the screen explains both). */
+  async captureMedia(req: CaptureRequest): Promise<NewFileRef | null> {
+    const purposes = await cachedPurposes();
+    if (get().online) void refreshPurposes(purposes);
+    return captureMedia(req, { native: native(), uuid, purposes: purposes?.data ?? null });
+  },
+
+  // ---------- PHASE10 N.11: online reads of the field screens, last good copy kept (works offline) ----------
+  myLeave: () => cachedRead('leave', canUseLeave(get().bootstrap), () => api.myLeave(), parseMobileLeave),
+  async leavePreview(q: LeavePreviewQuery): Promise<LeavePreview> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
+    return api.leavePreview(q);
+  },
+  expensePolicy: (date: string) => cachedRead(`expensePolicy:${date}`, canViewExpenses(get().bootstrap), () => api.expensePolicy(date), parseExpensePolicy),
+  expenseDistance: (date: string) =>
+    cachedRead(`expenseDistance:${date}`, canViewExpenses(get().bootstrap), () => api.expenseDistance(date), (r) => parseWith(expenseDistanceSchema, r)),
+  daySummary: (date: string) => cachedRead(`daySummary:${date}`, true, () => api.daySummary(date), (r) => parseWith(daySummarySchema, r)),
+  attendanceHistory: (month: string) => cachedRead(`attendanceHistory:${month}`, true, () => api.attendanceHistory(month), (r) => (Array.isArray(r) ? parseAttendanceHistory(r) : null)),
+  myCorrections: () => cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (r) => (Array.isArray(r) ? parseCorrections(r) : null)),
+  /** Field records of an entity with their local sync state (waiting / failed / conflict stay visible). */
+  async fieldRecordsWithSync(entity: string): Promise<{ row: FieldRecordRow; sync: LocalSyncInfo | null }[]> {
+    const [rows, ops] = await Promise.all([repos.fieldRecords.list(entity), engine.listOperations()]);
+    const info = syncInfoById(ops.filter((o) => o.entity === entity));
+    return rows.map((row) => ({ row, sync: info.get(row.id) ?? null }));
+  },
+  async fieldRecordWithSync(entity: string, id: string): Promise<{ row: FieldRecordRow | null; sync: LocalSyncInfo | null }> {
+    const [row, ops] = await Promise.all([repos.fieldRecords.get(entity, id), engine.unsyncedOpsFor(id)]);
+    return { row, sync: ops.length ? syncInfoOf(ops) : null };
+  },
+  /** My recent actions on this phone (activity history, last 30 days). */
+  async activity(): Promise<ActivityRow[]> {
+    return activityRows(await engine.listOperations(), Date.now());
   },
 
   async attendanceCheckIn(loc: Coords | null) {
@@ -2484,6 +2530,59 @@ async function dependencyOf(op: NewOperation, ownPrevious = true): Promise<strin
   const create = own.find((o) => o.op === 'CREATE');
   if (create) return create.operationId;
   return (await crossDependency(op)) ?? (ownPrevious ? own[own.length - 1]?.operationId ?? null : null);
+}
+
+
+// ---------- PHASE10 N.11: cached online reads ----------
+export type CachedRead<T> = { data: T; fetchedAt: number };
+const FIELD_READ_PREFIX = 'field.read.v1:';
+/** Kept copies of a key family (`daySummary:` …): only the newest few stay (per-day / per-month keys never pile up). */
+const FIELD_READ_KEEP = 6;
+
+/**
+ * Online: fetch, keep the copy (encrypted session vault, wiped on logout), return it. Offline / failed: the kept copy
+ * with the error. Not allowed: FORBIDDEN (the screen shows its permission state; nothing is fetched).
+ */
+async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise<T>, parse: (raw: unknown) => T | null): Promise<{ cached: CachedRead<T> | null; error?: unknown }> {
+  const storeKey = FIELD_READ_PREFIX + key;
+  const keptRaw = await sessionVault.getJSON<{ data: unknown; fetchedAt: number }>(storeKey).catch(() => null);
+  const keptData = keptRaw ? parse(keptRaw.data) : null;
+  const kept = keptRaw && keptData != null ? { data: keptData, fetchedAt: keptRaw.fetchedAt } : null;
+  if (!allowed) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false) };
+  if (!get().online) return { cached: kept, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+  try {
+    const data = await fetch();
+    const fresh = { data, fetchedAt: Date.now() };
+    await sessionVault.setJSON(storeKey, fresh).catch(() => undefined);
+    await rememberReadKey(key).catch(() => undefined);
+    return { cached: fresh };
+  } catch (e) {
+    return { cached: kept, error: e };
+  }
+}
+async function rememberReadKey(key: string) {
+  const family = key.includes(':') ? key.slice(0, key.indexOf(':') + 1) : null;
+  if (!family) return;
+  const indexKey = `${FIELD_READ_PREFIX}index:${family}`;
+  const list = ((await sessionVault.getJSON<string[]>(indexKey).catch(() => null)) ?? []).filter((k) => k !== key);
+  list.unshift(key);
+  for (const old of list.splice(FIELD_READ_KEEP)) await sessionVault.remove(FIELD_READ_PREFIX + old);
+  await sessionVault.setJSON(indexKey, list);
+}
+
+/** `GET /files/purposes` kept for a day (the server enforces it again on presign). */
+const PURPOSES_KEY = `${FIELD_READ_PREFIX}filePurposes`;
+async function cachedPurposes(): Promise<CachedRead<PurposeRule[]> | null> {
+  const kept = await sessionVault.getJSON<{ data: unknown; fetchedAt: number }>(PURPOSES_KEY).catch(() => null);
+  return kept ? { data: parseFilePurposes(kept.data), fetchedAt: kept.fetchedAt } : null;
+}
+async function refreshPurposes(kept: CachedRead<PurposeRule[]> | null) {
+  if (kept && Date.now() - kept.fetchedAt < 86_400_000) return;
+  try {
+    await sessionVault.setJSON(PURPOSES_KEY, { data: await api.filePurposes(), fetchedAt: Date.now() });
+  } catch {
+    // offline / older server: the server checks on presign anyway
+  }
 }
 
 /**

@@ -15,6 +15,10 @@ export const MASTER_LIST = {
   missedReason: 'missed_reason',
   visitPurpose: 'visit_purpose',
   leaveType: 'leave_type',
+  // PHASE9 §11 masters read by the Phase 10 field screens.
+  expenseType: 'expense_type',
+  attendanceCorrectionReason: 'attendance_correction_reason',
+  workType: 'work_type',
   taskCategory: 'task_category',
   targetType: 'target_type',
   issueType: 'issue_type',

@@ -692,7 +692,12 @@
     "position": "Position",
     "territory": "Territory",
     "tax_id": "Tax ID",
-    "pin_code": "Postal code"
+    "pin_code": "Postal code",
+    "task": "Task",
+    "claim": "Claim",
+    "leave": "Leave",
+    "team": "Team",
+    "record": "Record"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -1486,13 +1491,188 @@
     "checked": "Checked {{time}}"
   },
   "tasks": {
-    "title": "Tasks"
+    "title": "Tasks",
+    "detailTitle": "{{task}} details",
+    "untitled": "Untitled task",
+    "empty": "No open tasks. New tasks appear here after sync.",
+    "emptyDone": "No finished tasks yet.",
+    "filter": "Show",
+    "filterOpen": "Open",
+    "filterDone": "Done",
+    "bucket": {
+      "overdue": "Overdue",
+      "today": "Due today",
+      "upcoming": "Upcoming",
+      "noDue": "No due date",
+      "done": "Done"
+    },
+    "due": "Due {{time}}",
+    "dueLabel": "Due",
+    "overdue": "Overdue",
+    "category": "Category",
+    "priority": "Priority",
+    "customer": "{{customer}}",
+    "escalatedTo": "Escalated to",
+    "evidenceTitle": "To submit, add:",
+    "evidencePhotos_one": "{{count}} photo",
+    "evidencePhotos_other": "{{count}} photos",
+    "evidenceGps": "your location",
+    "evidenceComment": "a comment",
+    "lastComment": "Latest comment",
+    "readOnly": "You can view this task but not act on it.",
+    "progressNote": "Progress note",
+    "saveNote": "Save note",
+    "notOnPhone": "This task is not on this phone. Sync and try again.",
+    "action": {
+      "accept": "Accept",
+      "start": "Start",
+      "submit": "Submit"
+    },
+    "commentRequired": "Comment (required)",
+    "commentOptional": "Comment (optional)",
+    "photos": "Photos",
+    "missing": {
+      "comment": "Add a comment.",
+      "gps": "Your location could not be read. Turn on location and try again.",
+      "photo_one": "Add at least {{count}} photo.",
+      "photo_other": "Add at least {{count}} photos."
+    },
+    "gpsAttached": "Your location is attached when you send.",
+    "queueAction": "{{action}}",
+    "queuedNote": "Works offline: it is sent when the phone is online.",
+    "actionFailed": "Could not save this action. Try again."
   },
   "expenses": {
-    "title": "Expenses"
+    "title": "Expenses",
+    "claim": "{{claim}}",
+    "new": "New {{claim}}",
+    "untitled": "Untitled {{claim}}",
+    "empty": "No claims yet. Add your travel and other expenses here.",
+    "period": "{{from}} – {{to}}",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "violations_one": "{{count}} policy issue",
+    "violations_other": "{{count}} policy issues",
+    "notOnPhone": "This claim is not on this phone. Sync and try again.",
+    "approved": "Approved amount",
+    "titleLabel": "Title (optional)",
+    "from": "From",
+    "to": "To",
+    "itemsTitle": "Expenses",
+    "noItems": "No expenses added yet.",
+    "km": "{{km}} km",
+    "receipts_one": "{{count}} receipt",
+    "receipts_other": "{{count}} receipts",
+    "hint": {
+      "OVER_CAP": "Above the limit",
+      "RECEIPT_NEEDED": "Receipt needed",
+      "DISTANCE_REQUIRED": "Add the distance"
+    },
+    "addItem": "Add expense",
+    "total": "Total",
+    "noTypes": "Expense types appear once the phone has been online.",
+    "saveDraft": "Save draft",
+    "action": {
+      "submit": "Submit",
+      "withdraw": "Withdraw"
+    },
+    "confirm": {
+      "submit": {
+        "title": "Submit this claim?",
+        "body": "Total {{total}}. It goes for approval; you cannot edit it after."
+      },
+      "withdraw": {
+        "title": "Withdraw this claim?",
+        "body": "Total {{total}}. A submitted claim comes back as a draft; a draft is cancelled."
+      }
+    },
+    "err": {
+      "EMPTY": "Add at least one expense before submitting.",
+      "REQUIRED": "Something required is missing ({{path}}).",
+      "INVALID": "Check the values and try again ({{path}}).",
+      "TOO_MANY": "Too many entries ({{path}}).",
+      "ORDER": "The end date cannot be before the start date.",
+      "type": "Choose a type.",
+      "amount": "Enter an amount above zero.",
+      "km": "Enter a valid distance."
+    },
+    "itemTitle": "Expense",
+    "removeItem": "Remove",
+    "itemDone": "Done",
+    "type": "Type",
+    "date": "Date",
+    "distance": "Distance (km)",
+    "rate": "Rate {{rate}} per km",
+    "useTracked": "Use my tracked distance",
+    "trackedOffline": "Tracked distance needs a connection",
+    "noTrackedDistance": "No tracked distance for this day. Enter it yourself.",
+    "amount": "Amount",
+    "cap": "Limit {{cap}} {{period}}",
+    "capPeriod": {
+      "PER_ITEM": "per expense",
+      "PER_DAY": "per day",
+      "PER_MONTH": "per month"
+    },
+    "description": "Description (optional)",
+    "receiptsLabel": "Receipts",
+    "keptReceipts_one": "{{count}} receipt already added.",
+    "keptReceipts_other": "{{count}} receipts already added."
   },
   "leave": {
-    "title": "Leave"
+    "title": "Leave",
+    "newTitle": "Apply for {{leave}}",
+    "apply": "Apply for {{leave}}",
+    "applyOffline": "Sent when you are online",
+    "balances": "Balance {{year}}",
+    "balancesOffline": "Balances show when you are online.",
+    "noBalances": "No leave balance yet.",
+    "availableOf": "{{type}} available",
+    "requests": "My requests",
+    "empty": "No requests yet.",
+    "range": "{{from}} – {{to}}",
+    "days_one": "{{n}} day",
+    "days_other": "{{n}} days",
+    "cancel": "Cancel request",
+    "cancelTitle": "Cancel this request?",
+    "cancelBody": "{{from}} – {{to}}. Your manager is told.",
+    "cancelConfirm": "Cancel request",
+    "action": {
+      "cancel": "Cancel"
+    },
+    "type": "Type",
+    "noTypes": "Leave types appear once the phone has been online.",
+    "from": "From",
+    "to": "To",
+    "dayPart": "Day",
+    "fullDay": "Full day",
+    "firstHalf": "First half",
+    "secondHalf": "Second half",
+    "startDay": "First day",
+    "endDay": "Last day",
+    "fromAfternoon": "From afternoon",
+    "tillNoon": "Till noon",
+    "previewPick": "Pick a type and dates to see the days.",
+    "previewLoading": "Counting days…",
+    "previewOffline": "About {{n}} calendar days. Working days are counted when it is sent.",
+    "previewDays": "Working days",
+    "previewAvailable": "Available now",
+    "previewAfter": "Left after approval",
+    "insufficient": "Not enough balance for these days.",
+    "overlapping": "You already have leave on some of these days.",
+    "plannedVisits_one": "{{count}} planned visit falls in these days.",
+    "plannedVisits_other": "{{count}} planned visits fall in these days.",
+    "reason": "Reason",
+    "document": "Supporting document",
+    "send": "Send request",
+    "queue": "Save — send when online",
+    "offlineNote": "You are offline. The request is saved and sent when you are online.",
+    "err": {
+      "type": "Choose a type.",
+      "order": "The last day cannot be before the first day.",
+      "reason": "Write a reason.",
+      "document": "Attach the supporting document.",
+      "invalid": "Check this request and try again."
+    }
   },
   "records": {
     "title": "Records"
@@ -1510,9 +1690,136 @@
     "title": "My day on the map"
   },
   "activity": {
-    "title": "Activity"
+    "title": "Activity",
+    "subtitle": "My actions on this phone, last 30 days",
+    "empty": "Nothing done on this phone in the last 30 days.",
+    "row": "{{entity}} · {{what}}",
+    "entity": {
+      "attendance": "Attendance",
+      "visit": "{{visit}}",
+      "customer": "{{customer}}",
+      "task": "{{task}}",
+      "expense_claim": "{{claim}}",
+      "leave_request": "{{leave}}",
+      "attendance_correction": "Attendance correction"
+    },
+    "op": {
+      "CREATE": "Created",
+      "UPDATE": "Changed",
+      "DELETE": "Removed",
+      "ACTION": "Action"
+    },
+    "action": {
+      "accept": "Accepted",
+      "start": "Started",
+      "submit": "Submitted",
+      "withdraw": "Withdrawn",
+      "cancel": "Cancelled"
+    }
   },
   "settings": {
     "title": "Settings"
+  },
+  "field": {
+    "asOf": "Shown as of {{time}} — will refresh when online.",
+    "waitingAction": "{{action}} · waiting to sync",
+    "onlyOnPhone": "Saved on this phone only",
+    "seeSyncCentre": "Open Sync to retry or resolve it."
+  },
+  "media": {
+    "count": "{{count}} of {{max}}",
+    "required": "required",
+    "remove": "Remove file {{n}}",
+    "removeShort": "Remove",
+    "add": {
+      "camera": "Take photo",
+      "library": "From gallery",
+      "document": "Attach file",
+      "signature": "Sign"
+    },
+    "refusedTitle": "File not added",
+    "refused": {
+      "MIME_NOT_ALLOWED": "This type of file is not allowed here.",
+      "TOO_LARGE": "The file is too large (up to {{mb}} MB).",
+      "SELFIE_CAMERA_ONLY": "A selfie must be taken with the camera.",
+      "STORAGE": "The phone could not save the file. Free some space and try again."
+    },
+    "failed": "Something went wrong while adding the file. Try again."
+  },
+  "daySummary": {
+    "title": "Day summary",
+    "checkIn": "Check-in",
+    "notCheckedIn": "Not checked in",
+    "worked": "Worked",
+    "hoursMinutes": "{{h}} h {{m}} min",
+    "distance": "Distance",
+    "visitsTitle": "{{visits}}",
+    "planned": "Planned",
+    "completed": "Completed",
+    "missed": "Missed",
+    "pending": "Pending",
+    "unplanned": "Unplanned",
+    "productive": "Productive",
+    "tasksDue": "Tasks due today",
+    "tasksDone": "Tasks done",
+    "tasksOverdue": "Tasks overdue",
+    "openExceptions": "Open exceptions",
+    "draftExpenses": "Expenses in draft today",
+    "empty": "Nothing recorded today yet.",
+    "offlineEmpty": "The day summary shows when you are online.",
+    "note": "Counted by the server from what has synced."
+  },
+  "attHistory": {
+    "title": "Attendance history",
+    "tabs": "Show",
+    "days": "Days",
+    "corrections": "Corrections",
+    "prev": "Previous",
+    "next": "Next",
+    "empty": "No attendance in this month.",
+    "offlineEmpty": "History shows when you are online.",
+    "inOut": "In {{in}} · Out {{out}}",
+    "noCheckIn": "No check-in",
+    "late": "Late {{m}} min",
+    "early": "Left {{m}} min early",
+    "autoOut": "Checked out automatically",
+    "correct": "Correct this day"
+  },
+  "correction": {
+    "newTitle": "Request a correction",
+    "empty": "No correction requests.",
+    "offlineEmpty": "Your requests show when you are online.",
+    "cancel": "Cancel request",
+    "decision": "{{name}}: {{comment}}",
+    "kind": {
+      "MISSED_CHECK_IN": "Missed check-in",
+      "MISSED_CHECK_OUT": "Missed check-out",
+      "WRONG_TIME": "Wrong time",
+      "MARK_PRESENT": "Mark me present",
+      "WORK_TYPE": "Wrong work type"
+    },
+    "kindLabel": "What went wrong?",
+    "date": "Day",
+    "inTime": "Check-in time",
+    "outTime": "Check-out time",
+    "pickTime": "Pick a time",
+    "workType": "Work type",
+    "reason": "Reason",
+    "noReasons": "Reasons appear once the phone has synced.",
+    "remark": "Remark (optional)",
+    "remarkRequired": "Remark (required)",
+    "evidence": "Evidence",
+    "send": "Send request",
+    "queue": "Save — send when online",
+    "offlineNote": "You are offline. The request is saved and sent when you are online.",
+    "err": {
+      "kind": "Choose what went wrong.",
+      "reason": "Choose a reason.",
+      "remark": "This reason needs a remark.",
+      "time": "Pick the right time.",
+      "workType": "Choose the work type.",
+      "order": "Check-out must be after check-in.",
+      "invalid": "Check this request and try again."
+    }
   }
 }

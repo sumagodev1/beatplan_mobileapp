@@ -692,7 +692,12 @@
     "position": "पद",
     "territory": "क्षेत्र",
     "tax_id": "टैक्स आईडी",
-    "pin_code": "पिन कोड"
+    "pin_code": "पिन कोड",
+    "task": "कार्य",
+    "claim": "दावा",
+    "leave": "छुट्टी",
+    "team": "टीम",
+    "record": "रिकॉर्ड"
   },
   "passwordRule": {
     "minLength": "कम से कम {{count}} अक्षर",
@@ -1486,13 +1491,188 @@
     "checked": "{{time}} पर जाँचा"
   },
   "tasks": {
-    "title": "काम"
+    "title": "काम",
+    "detailTitle": "{{task}} विवरण",
+    "untitled": "बिना शीर्षक का कार्य",
+    "empty": "कोई खुला कार्य नहीं। नए कार्य सिंक के बाद यहाँ दिखेंगे।",
+    "emptyDone": "अभी कोई पूरा कार्य नहीं।",
+    "filter": "दिखाएँ",
+    "filterOpen": "खुले",
+    "filterDone": "पूरे",
+    "bucket": {
+      "overdue": "समय निकल गया",
+      "today": "आज तक",
+      "upcoming": "आगामी",
+      "noDue": "कोई अंतिम तिथि नहीं",
+      "done": "पूरे"
+    },
+    "due": "अंतिम समय {{time}}",
+    "dueLabel": "अंतिम समय",
+    "overdue": "समय निकल गया",
+    "category": "श्रेणी",
+    "priority": "प्राथमिकता",
+    "customer": "{{customer}}",
+    "escalatedTo": "आगे भेजा गया",
+    "evidenceTitle": "जमा करने के लिए जोड़ें:",
+    "evidencePhotos_one": "{{count}} फ़ोटो",
+    "evidencePhotos_other": "{{count}} फ़ोटो",
+    "evidenceGps": "आपकी लोकेशन",
+    "evidenceComment": "एक टिप्पणी",
+    "lastComment": "नवीनतम टिप्पणी",
+    "readOnly": "आप यह कार्य देख सकते हैं, पर उस पर कार्रवाई नहीं कर सकते।",
+    "progressNote": "प्रगति नोट",
+    "saveNote": "नोट सहेजें",
+    "notOnPhone": "यह कार्य इस फ़ोन पर नहीं है। सिंक करके फिर कोशिश करें।",
+    "action": {
+      "accept": "स्वीकार करें",
+      "start": "शुरू करें",
+      "submit": "जमा करें"
+    },
+    "commentRequired": "टिप्पणी (ज़रूरी)",
+    "commentOptional": "टिप्पणी (वैकल्पिक)",
+    "photos": "फ़ोटो",
+    "missing": {
+      "comment": "टिप्पणी जोड़ें।",
+      "gps": "आपकी लोकेशन नहीं मिली। लोकेशन चालू करके फिर कोशिश करें।",
+      "photo_one": "कम से कम {{count}} फ़ोटो जोड़ें।",
+      "photo_other": "कम से कम {{count}} फ़ोटो जोड़ें।"
+    },
+    "gpsAttached": "भेजते समय आपकी लोकेशन जुड़ जाएगी।",
+    "queueAction": "{{action}}",
+    "queuedNote": "ऑफ़लाइन भी चलेगा: फ़ोन ऑनलाइन होने पर भेजा जाएगा।",
+    "actionFailed": "यह कार्रवाई सहेजी नहीं जा सकी। फिर कोशिश करें।"
   },
   "expenses": {
-    "title": "खर्च"
+    "title": "खर्च",
+    "claim": "{{claim}}",
+    "new": "नया {{claim}}",
+    "untitled": "बिना शीर्षक {{claim}}",
+    "empty": "अभी कोई दावा नहीं। अपनी यात्रा और अन्य खर्च यहाँ जोड़ें।",
+    "period": "{{from}} – {{to}}",
+    "items_one": "{{count}} मद",
+    "items_other": "{{count}} मदें",
+    "violations_one": "{{count}} नीति समस्या",
+    "violations_other": "{{count}} नीति समस्याएँ",
+    "notOnPhone": "यह दावा इस फ़ोन पर नहीं है। सिंक करके फिर कोशिश करें।",
+    "approved": "मंज़ूर राशि",
+    "titleLabel": "शीर्षक (वैकल्पिक)",
+    "from": "से",
+    "to": "तक",
+    "itemsTitle": "खर्च",
+    "noItems": "अभी कोई खर्च नहीं जोड़ा।",
+    "km": "{{km}} कि.मी.",
+    "receipts_one": "{{count}} रसीद",
+    "receipts_other": "{{count}} रसीदें",
+    "hint": {
+      "OVER_CAP": "सीमा से अधिक",
+      "RECEIPT_NEEDED": "रसीद ज़रूरी",
+      "DISTANCE_REQUIRED": "दूरी जोड़ें"
+    },
+    "addItem": "खर्च जोड़ें",
+    "total": "कुल",
+    "noTypes": "खर्च के प्रकार फ़ोन के ऑनलाइन होने पर दिखेंगे।",
+    "saveDraft": "ड्राफ़्ट सहेजें",
+    "action": {
+      "submit": "जमा करें",
+      "withdraw": "वापस लें"
+    },
+    "confirm": {
+      "submit": {
+        "title": "यह दावा जमा करें?",
+        "body": "कुल {{total}}। यह मंज़ूरी के लिए जाएगा; इसके बाद बदलाव नहीं होगा।"
+      },
+      "withdraw": {
+        "title": "यह दावा वापस लें?",
+        "body": "कुल {{total}}। जमा किया दावा ड्राफ़्ट बन जाएगा; ड्राफ़्ट रद्द हो जाएगा।"
+      }
+    },
+    "err": {
+      "EMPTY": "जमा करने से पहले कम से कम एक खर्च जोड़ें।",
+      "REQUIRED": "कुछ ज़रूरी जानकारी छूट गई है ({{path}})।",
+      "INVALID": "मान जाँचकर फिर कोशिश करें ({{path}})।",
+      "TOO_MANY": "बहुत अधिक प्रविष्टियाँ ({{path}})।",
+      "ORDER": "अंतिम तारीख शुरुआती तारीख से पहले नहीं हो सकती।",
+      "type": "प्रकार चुनें।",
+      "amount": "शून्य से अधिक राशि लिखें।",
+      "km": "सही दूरी लिखें।"
+    },
+    "itemTitle": "खर्च",
+    "removeItem": "हटाएँ",
+    "itemDone": "हो गया",
+    "type": "प्रकार",
+    "date": "तारीख",
+    "distance": "दूरी (कि.मी.)",
+    "rate": "दर {{rate}} प्रति कि.मी.",
+    "useTracked": "मेरी दर्ज दूरी लें",
+    "trackedOffline": "दर्ज दूरी के लिए इंटरनेट चाहिए",
+    "noTrackedDistance": "इस दिन की कोई दर्ज दूरी नहीं। स्वयं लिखें।",
+    "amount": "राशि",
+    "cap": "सीमा {{cap}} {{period}}",
+    "capPeriod": {
+      "PER_ITEM": "प्रति खर्च",
+      "PER_DAY": "प्रति दिन",
+      "PER_MONTH": "प्रति माह"
+    },
+    "description": "विवरण (वैकल्पिक)",
+    "receiptsLabel": "रसीदें",
+    "keptReceipts_one": "{{count}} रसीद पहले से जुड़ी है।",
+    "keptReceipts_other": "{{count}} रसीदें पहले से जुड़ी हैं।"
   },
   "leave": {
-    "title": "छुट्टी"
+    "title": "छुट्टी",
+    "newTitle": "{{leave}} के लिए आवेदन",
+    "apply": "{{leave}} के लिए आवेदन",
+    "applyOffline": "ऑनलाइन होने पर भेजा जाएगा",
+    "balances": "शेष {{year}}",
+    "balancesOffline": "शेष छुट्टियाँ ऑनलाइन होने पर दिखेंगी।",
+    "noBalances": "अभी कोई शेष छुट्टी नहीं।",
+    "availableOf": "{{type}} उपलब्ध",
+    "requests": "मेरे आवेदन",
+    "empty": "अभी कोई आवेदन नहीं।",
+    "range": "{{from}} – {{to}}",
+    "days_one": "{{n}} दिन",
+    "days_other": "{{n}} दिन",
+    "cancel": "आवेदन रद्द करें",
+    "cancelTitle": "यह आवेदन रद्द करें?",
+    "cancelBody": "{{from}} – {{to}}। आपके मैनेजर को सूचना जाएगी।",
+    "cancelConfirm": "आवेदन रद्द करें",
+    "action": {
+      "cancel": "रद्द करें"
+    },
+    "type": "प्रकार",
+    "noTypes": "छुट्टी के प्रकार फ़ोन के ऑनलाइन होने पर दिखेंगे।",
+    "from": "से",
+    "to": "तक",
+    "dayPart": "दिन",
+    "fullDay": "पूरा दिन",
+    "firstHalf": "पहला आधा दिन",
+    "secondHalf": "दूसरा आधा दिन",
+    "startDay": "पहला दिन",
+    "endDay": "आख़िरी दिन",
+    "fromAfternoon": "दोपहर से",
+    "tillNoon": "दोपहर तक",
+    "previewPick": "दिन देखने के लिए प्रकार और तारीखें चुनें।",
+    "previewLoading": "दिन गिने जा रहे हैं…",
+    "previewOffline": "लगभग {{n}} कैलेंडर दिन। कार्य दिवस भेजते समय गिने जाएँगे।",
+    "previewDays": "कार्य दिवस",
+    "previewAvailable": "अभी उपलब्ध",
+    "previewAfter": "मंज़ूरी के बाद शेष",
+    "insufficient": "इन दिनों के लिए पर्याप्त शेष नहीं है।",
+    "overlapping": "इनमें से कुछ दिनों पर आपकी छुट्टी पहले से है।",
+    "plannedVisits_one": "इन दिनों में {{count}} योजनाबद्ध विज़िट है।",
+    "plannedVisits_other": "इन दिनों में {{count}} योजनाबद्ध विज़िट हैं।",
+    "reason": "कारण",
+    "document": "सहायक दस्तावेज़",
+    "send": "आवेदन भेजें",
+    "queue": "सहेजें — ऑनलाइन होने पर भेजें",
+    "offlineNote": "आप ऑफ़लाइन हैं। आवेदन सहेजा जाएगा और ऑनलाइन होने पर भेजा जाएगा।",
+    "err": {
+      "type": "प्रकार चुनें।",
+      "order": "आख़िरी दिन पहले दिन से पहले नहीं हो सकता।",
+      "reason": "कारण लिखें।",
+      "document": "सहायक दस्तावेज़ जोड़ें।",
+      "invalid": "आवेदन जाँचकर फिर कोशिश करें।"
+    }
   },
   "records": {
     "title": "रिकॉर्ड"
@@ -1510,9 +1690,136 @@
     "title": "नक्शे पर मेरा दिन"
   },
   "activity": {
-    "title": "गतिविधि"
+    "title": "गतिविधि",
+    "subtitle": "इस फ़ोन पर मेरे काम, पिछले 30 दिन",
+    "empty": "पिछले 30 दिनों में इस फ़ोन पर कुछ नहीं किया गया।",
+    "row": "{{entity}} · {{what}}",
+    "entity": {
+      "attendance": "हाज़िरी",
+      "visit": "{{visit}}",
+      "customer": "{{customer}}",
+      "task": "{{task}}",
+      "expense_claim": "{{claim}}",
+      "leave_request": "{{leave}}",
+      "attendance_correction": "हाज़िरी सुधार"
+    },
+    "op": {
+      "CREATE": "बनाया",
+      "UPDATE": "बदला",
+      "DELETE": "हटाया",
+      "ACTION": "कार्रवाई"
+    },
+    "action": {
+      "accept": "स्वीकार किया",
+      "start": "शुरू किया",
+      "submit": "जमा किया",
+      "withdraw": "वापस लिया",
+      "cancel": "रद्द किया"
+    }
   },
   "settings": {
     "title": "सेटिंग्स"
+  },
+  "field": {
+    "asOf": "{{time}} तक की जानकारी — ऑनलाइन होने पर ताज़ा होगी।",
+    "waitingAction": "{{action}} · सिंक की प्रतीक्षा",
+    "onlyOnPhone": "केवल इस फ़ोन पर सहेजा गया",
+    "seeSyncCentre": "दोबारा भेजने या हल करने के लिए सिंक खोलें।"
+  },
+  "media": {
+    "count": "{{max}} में से {{count}}",
+    "required": "ज़रूरी",
+    "remove": "फ़ाइल {{n}} हटाएँ",
+    "removeShort": "हटाएँ",
+    "add": {
+      "camera": "फ़ोटो लें",
+      "library": "गैलरी से",
+      "document": "फ़ाइल जोड़ें",
+      "signature": "हस्ताक्षर करें"
+    },
+    "refusedTitle": "फ़ाइल नहीं जुड़ी",
+    "refused": {
+      "MIME_NOT_ALLOWED": "यहाँ इस प्रकार की फ़ाइल की अनुमति नहीं है।",
+      "TOO_LARGE": "फ़ाइल बहुत बड़ी है ({{mb}} MB तक)।",
+      "SELFIE_CAMERA_ONLY": "सेल्फ़ी कैमरे से ही लेनी होगी।",
+      "STORAGE": "फ़ोन फ़ाइल सहेज नहीं सका। थोड़ी जगह खाली करके फिर कोशिश करें।"
+    },
+    "failed": "फ़ाइल जोड़ते समय कुछ गड़बड़ हुई। फिर कोशिश करें।"
+  },
+  "daySummary": {
+    "title": "दिन का सारांश",
+    "checkIn": "चेक-इन",
+    "notCheckedIn": "चेक-इन नहीं किया",
+    "worked": "काम का समय",
+    "hoursMinutes": "{{h}} घं {{m}} मि",
+    "distance": "दूरी",
+    "visitsTitle": "{{visits}}",
+    "planned": "योजनाबद्ध",
+    "completed": "पूरे",
+    "missed": "छूटे",
+    "pending": "बाकी",
+    "unplanned": "बिना योजना",
+    "productive": "उत्पादक",
+    "tasksDue": "आज के कार्य",
+    "tasksDone": "पूरे कार्य",
+    "tasksOverdue": "समय निकले कार्य",
+    "openExceptions": "खुले अपवाद",
+    "draftExpenses": "आज के ड्राफ़्ट खर्च",
+    "empty": "आज अभी कुछ दर्ज नहीं हुआ।",
+    "offlineEmpty": "दिन का सारांश ऑनलाइन होने पर दिखेगा।",
+    "note": "सर्वर द्वारा सिंक हुई जानकारी से गिना गया।"
+  },
+  "attHistory": {
+    "title": "हाज़िरी इतिहास",
+    "tabs": "दिखाएँ",
+    "days": "दिन",
+    "corrections": "सुधार",
+    "prev": "पिछला",
+    "next": "अगला",
+    "empty": "इस महीने कोई हाज़िरी नहीं।",
+    "offlineEmpty": "इतिहास ऑनलाइन होने पर दिखेगा।",
+    "inOut": "आए {{in}} · गए {{out}}",
+    "noCheckIn": "चेक-इन नहीं",
+    "late": "{{m}} मि देर",
+    "early": "{{m}} मि पहले गए",
+    "autoOut": "अपने आप चेक-आउट",
+    "correct": "इस दिन को सुधारें"
+  },
+  "correction": {
+    "newTitle": "सुधार का अनुरोध",
+    "empty": "कोई सुधार अनुरोध नहीं।",
+    "offlineEmpty": "आपके अनुरोध ऑनलाइन होने पर दिखेंगे।",
+    "cancel": "अनुरोध रद्द करें",
+    "decision": "{{name}}: {{comment}}",
+    "kind": {
+      "MISSED_CHECK_IN": "चेक-इन छूट गया",
+      "MISSED_CHECK_OUT": "चेक-आउट छूट गया",
+      "WRONG_TIME": "गलत समय",
+      "MARK_PRESENT": "मुझे उपस्थित दर्ज करें",
+      "WORK_TYPE": "गलत कार्य प्रकार"
+    },
+    "kindLabel": "क्या गलत हुआ?",
+    "date": "दिन",
+    "inTime": "चेक-इन समय",
+    "outTime": "चेक-आउट समय",
+    "pickTime": "समय चुनें",
+    "workType": "कार्य प्रकार",
+    "reason": "कारण",
+    "noReasons": "कारण फ़ोन के सिंक होने पर दिखेंगे।",
+    "remark": "टिप्पणी (वैकल्पिक)",
+    "remarkRequired": "टिप्पणी (ज़रूरी)",
+    "evidence": "सबूत",
+    "send": "अनुरोध भेजें",
+    "queue": "सहेजें — ऑनलाइन होने पर भेजें",
+    "offlineNote": "आप ऑफ़लाइन हैं। अनुरोध सहेजा जाएगा और ऑनलाइन होने पर भेजा जाएगा।",
+    "err": {
+      "kind": "चुनें क्या गलत हुआ।",
+      "reason": "कारण चुनें।",
+      "remark": "इस कारण के लिए टिप्पणी ज़रूरी है।",
+      "time": "सही समय चुनें।",
+      "workType": "कार्य प्रकार चुनें।",
+      "order": "चेक-आउट चेक-इन के बाद होना चाहिए।",
+      "invalid": "अनुरोध जाँचकर फिर कोशिश करें।"
+    }
   }
 }

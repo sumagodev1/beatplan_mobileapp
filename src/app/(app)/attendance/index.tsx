@@ -2,19 +2,19 @@ import { useEffect, useState } from 'react';
 import { AppState, Linking, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../core/app';
-import { getLocation, locationPermission } from '../../core/location';
-import { formatDay, formatTime } from '../../i18n';
-import { Body, Button, Card, CtaBar, ErrorView, IconChip, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../ui/components';
-import { font, radius, shadow, spacing, useTheme } from '../../ui/theme';
-import { InlineError } from '../../ui/authComponents';
-import { useErrorText, useLocalQuery } from '../../ui/hooks';
-import { ModuleGate } from '../../ui/moduleGate';
-import { PermissionGate, useCan, useFieldAction } from '../../ui/permissionGate';
-import { attendanceOfflineAllowed, policyValue } from '../../core/authz';
-import { clockSkewMinutes, clockToleranceMin } from '../../core/fieldwork/clock';
-import { flagsOf } from '../../core/fieldwork/flags';
-import { RecordFlags } from '../../ui/recordFlags';
+import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { getLocation, locationPermission } from '../../../core/location';
+import { formatDay, formatTime } from '../../../i18n';
+import { Body, Button, Card, CtaBar, Divider, ErrorView, IconChip, ListRow, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
+import { font, radius, shadow, spacing, useTheme } from '../../../ui/theme';
+import { InlineError } from '../../../ui/authComponents';
+import { useErrorText, useLocalQuery } from '../../../ui/hooks';
+import { ModuleGate } from '../../../ui/moduleGate';
+import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
+import { attendanceOfflineAllowed, canRequestCorrection, policyValue } from '../../../core/authz';
+import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clock';
+import { flagsOf } from '../../../core/fieldwork/flags';
+import { RecordFlags } from '../../../ui/recordFlags';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -166,6 +166,7 @@ function AttendanceScreen() {
         </Body>
       ) : null}
       <InlineError testID="attendance-error" message={error} onRetry={error ? () => mark(att?.checkInAt ? 'out' : 'in') : null} />
+      <AttendanceLinks />
     </Screen>
   );
 }
@@ -201,6 +202,25 @@ function ClockSkewNotice() {
           <Body muted testID="attendance-clock-fix">{t('attendance.clockFix')}</Body>
         </View>
       </Row>
+    </Card>
+  );
+}
+
+/** PHASE10 §1.2 #14 / #15: day summary, history and correction requests. */
+function AttendanceLinks() {
+  const { t } = useTranslation();
+  const canCorrect = useApp((s) => canRequestCorrection(s.bootstrap));
+  return (
+    <Card testID="attendance-links">
+      <ListRow testID="attendance-link-day" icon="checklist" title={t('daySummary.title')} onPress={() => router.push('/(app)/attendance/day')} />
+      <Divider />
+      <ListRow testID="attendance-link-history" icon="history" title={t('attHistory.title')} onPress={() => router.push('/(app)/attendance/history')} />
+      {canCorrect ? (
+        <>
+          <Divider />
+          <ListRow testID="attendance-link-correction" icon="edit" title={t('correction.newTitle')} onPress={() => router.push('/(app)/attendance/correction/new')} />
+        </>
+      ) : null}
     </Card>
   );
 }

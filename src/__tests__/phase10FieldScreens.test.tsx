@@ -1,0 +1,253 @@
+/**
+ * PHASE10 N.11 / N.9 — field screens on the phone (tasks, expenses, leave, attendance day / history / correction,
+ * activity) in en / hi / mr × light / dark: the screen renders from local records + cached reads, no raw keys, and
+ * the loading / empty / offline / permission-denied states; offline actions go to the outbox (actions.*).
+ */
+import { Alert } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import i18n from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
+import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
+import { actions, repos, useApp } from '../core/app';
+import { demoBootstrap, demoMasters } from '../core/api/mockData';
+import type { Bootstrap, WorkflowDef } from '../core/api/contracts';
+import type { MasterValue } from '../core/db/models';
+import type { FieldRecordRow } from '../core/fieldwork/records';
+import type { LocalSyncInfo } from '../core/fieldwork/views';
+import Tasks from '../app/(app)/tasks/index';
+import TaskDetail from '../app/(app)/tasks/[id]';
+import Leave from '../app/(app)/leave/index';
+import LeaveNew from '../app/(app)/leave/new';
+import Expenses from '../app/(app)/expenses/index';
+import Claim from '../app/(app)/expenses/[id]';
+import DaySummary from '../app/(app)/attendance/day';
+import History from '../app/(app)/attendance/history';
+import CorrectionNew from '../app/(app)/attendance/correction/new';
+import Activity from '../app/(app)/activity';
+
+let mockScheme: 'light' | 'dark' = 'light';
+jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return { router: mockRouter, useRouter: () => mockRouter, useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
+jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })), addEventListener: jest.fn(() => () => undefined) }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({ getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })), authenticateBiometric: jest.fn(async () => 'success') }));
+jest.mock('../config/env', () => ({ env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 } }));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+
+
+
+const { useLocalSearchParams, router } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock; router: { push: jest.Mock; back: jest.Mock } };
+const L = (en: string) => ({ en, hi: en, mr: en });
+const TASK_WF = {
+  states: [
+    { code: 'OPEN', category: 'OPEN', labels: L('Open') }, { code: 'IN_PROGRESS', category: 'IN_PROGRESS', labels: L('In progress') },
+    { code: 'SUBMITTED', category: 'IN_PROGRESS', labels: L('Submitted') }, { code: 'CLOSED', category: 'DONE', labels: L('Closed') },
+  ],
+  transitions: [
+    { from: 'OPEN', to: 'IN_PROGRESS', action: 'start', permissions: ['task.record.execute'] },
+    { from: 'IN_PROGRESS', to: 'SUBMITTED', action: 'submit', permissions: ['task.record.execute'] },
+    { from: 'SUBMITTED', to: 'CLOSED', action: 'close', permissions: ['task.record.verify'] },
+  ],
+} as unknown as WorkflowDef;
+const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({
+  ...demoBootstrap,
+  modules: [...(demoBootstrap.modules ?? []), 'tasks', 'expenses'],
+  permissions: [...(demoBootstrap.permissions ?? []), 'task.record.view', 'task.record.execute', 'exp.claim.view', 'exp.claim.submit', 'leave.request.create', 'att.correction.request'],
+  workflows: { ...demoBootstrap.workflows, task: TASK_WF },
+  ...over,
+} as Bootstrap);
+const row = (entity: string, record: Record<string, unknown>): FieldRecordRow => ({ entity, id: String(record.id), dataset: entity, version: 1, record, updatedAt: 1 } as FieldRecordRow);
+const sync = (over: Partial<LocalSyncInfo> = {}): LocalSyncInfo => ({ status: 'QUEUED', pendingAction: null, localOnly: false, lastErrorCode: null, lastErrorDetails: null, count: 1, ...over });
+const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }) as MasterValue);
+const cached = <T,>(data: T) => ({ cached: { data, fetchedAt: Date.now() - 60_000 } });
+const offline = { cached: null, error: Object.assign(new Error('Offline'), { code: 'NETWORK_ERROR' }) };
+
+const TASK = { id: 't1', title: 'Fix display stand', categoryCode: null, priorityCode: null, dueAt: '2026-12-20T10:00:00.000Z', overdue: true, status: 'IN_PROGRESS', statusLabels: L('In progress'), statusCategory: 'IN_PROGRESS', customerId: null, visitId: null, evidenceRule: { photo: true, gps: false, comment: true, minPhotos: 1 }, attachmentFileIds: [], progressNote: null, lastComment: null, escalation: null, version: 2 };
+const CLAIM = { id: 'c1', number: 'EXP-1', title: 'Week 51', periodFrom: '2026-12-14', periodTo: '2026-12-20', status: 'DRAFT', statusLabels: L('Draft'), statusCategory: 'OPEN', currency: 'INR', totalAmount: 640, approvedAmount: null, itemCount: 1, violationCount: 1, version: 1, items: [{ id: 'i1', typeCode: 'TA_DA', date: '2026-12-15', amount: 640, distanceKm: 160, receiptFileIds: [], description: null }] };
+const LEAVE = {
+  year: 2026, policy: { allowNegative: false, backdateDays: 3, yearStartMonth: 1 },
+  types: [{ code: 'CASUAL', labels: L('Casual'), halfDayAllowed: true, documentAfterDays: null, allowNegative: false, paid: true }],
+  balances: [{ typeCode: 'CASUAL', typeLabels: L('Casual'), year: 2026, opening: 0, accrued: 12, used: 6, pending: 0, adjusted: 0, available: 6 }],
+  requests: [{ id: 'l1', typeCode: 'CASUAL', typeLabels: L('Casual'), fromDate: '2027-01-05', toDate: '2027-01-06', fromHalf: null, toHalf: null, days: 2, status: 'PENDING', statusLabels: L('Pending'), reason: 'Trip', version: 1 }],
+};
+const SUMMARY = { date: '2026-12-22', checkInAt: '2026-12-22T03:45:00.000Z', workedMinutes: 275, visits: { planned: 8, completed: 5, missed: 1, pending: 2, unplanned: 1, productive: 4 }, tasks: { due: 2, done: 1, overdue: 1 }, distanceKm: 18.4, openExceptions: 1, draftExpenseAmount: 320 };
+const DAYS = [{ id: 'd1', date: '2026-12-21', checkInAt: '2026-12-21T03:50:00.000Z', checkOutAt: '2026-12-21T12:40:00.000Z', statusCode: 'PRESENT', statusLabels: L('Present'), workTypeCode: 'FIELD', lateMinutes: 20, earlyExitMinutes: null, workedMinutes: 530, flags: [], autoCheckedOut: false, leaveTypeCode: null, version: 1 }];
+const CORR = [{ id: 'k1', date: '2026-12-19', kind: 'MISSED_CHECK_OUT', requested: { checkOutAt: '2026-12-19T13:00:00.000Z' }, reasonCode: 'FORGOT_CHECK_OUT', reasonLabels: L('Forgot to check out'), remark: null, status: 'PENDING', statusLabels: L('Pending'), decidedByName: null, decidedAt: null, decisionComment: null, version: 1, createdAt: null }];
+
+function stubData() {
+  jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => masterRows(list));
+  jest.spyOn(actions, 'fieldRecordsWithSync').mockImplementation(async (entity: string) => {
+    if (entity === 'task') return [{ row: row('task', TASK), sync: sync({ pendingAction: 'start' }) }, { row: row('task', { ...TASK, id: 't2', title: 'Old', status: 'CLOSED', statusCategory: 'DONE', overdue: false }), sync: null }];
+    if (entity === 'expense_claim') return [{ row: row('expense_claim', CLAIM), sync: null }];
+    if (entity === 'leave_request') return [{ row: row('leave_request', LEAVE.requests[0]!), sync: null }];
+    if (entity === 'attendance_correction') return [{ row: row('attendance_correction', { id: 'k2', date: '2026-12-18', kind: 'WRONG_TIME', reasonCode: 'OTHER', status: '', version: 0 }), sync: sync({ localOnly: true }) }];
+    return [];
+  });
+  jest.spyOn(actions, 'fieldRecordWithSync').mockImplementation(async (entity: string) => (entity === 'task' ? { row: row('task', TASK), sync: null } : { row: row('expense_claim', CLAIM), sync: null }));
+  jest.spyOn(actions, 'myLeave').mockResolvedValue(cached(LEAVE) as never);
+  jest.spyOn(actions, 'leavePreview').mockResolvedValue({ days: 2, dayList: [], available: 6, afterApproval: 4, plannedVisits: 0, documentRequired: false, overlapping: null } as never);
+  jest.spyOn(actions, 'expensePolicy').mockResolvedValue(cached({ date: '2026-12-22', currency: 'INR', submitWithinDays: 30, types: [{ typeCode: 'TA_DA', labels: L('TA / DA'), distanceBased: true, receiptRequired: false, policyCode: 'T', period: 'PER_DAY', capAmount: 600, ratePerKm: 4, receiptRequiredAbove: null, distanceTolerancePct: 10 }] }) as never);
+  jest.spyOn(actions, 'expenseDistance').mockResolvedValue(cached({ date: '2026-12-22', km: 18.4, source: 'LIVE' }) as never);
+  jest.spyOn(actions, 'daySummary').mockResolvedValue(cached(SUMMARY) as never);
+  jest.spyOn(actions, 'attendanceHistory').mockResolvedValue(cached(DAYS) as never);
+  jest.spyOn(actions, 'myCorrections').mockResolvedValue(cached(CORR) as never);
+  jest.spyOn(actions, 'activity').mockResolvedValue([
+    { id: 'o1', entity: 'leave_request', op: 'CREATE', action: null, status: 'SYNCED', at: Date.now() - 5000, entityId: 'l1' },
+    { id: 'o2', entity: 'task', op: 'ACTION', action: 'start', status: 'FAILED', at: Date.now() - 1000, entityId: 't1' },
+  ]);
+}
+
+beforeAll(() => warmUpReactNative(), 30_000);
+beforeEach(() => {
+  jest.restoreAllMocks();
+  useLocalSearchParams.mockReturnValue({});
+  useApp.setState({ session: 'signedIn', online: true, bootstrap: boot() });
+  stubData();
+});
+afterAll(() => i18n.changeLanguage('en'));
+
+// Each row has 4 cells (params null when none): a shorter row would make jest treat the last argument as `done`.
+const SCREENS: [string, () => React.ReactElement, string, Record<string, string> | null][] = [
+  ['tasks', () => <Tasks />, 'task-t1', null],
+  ['task detail', () => <TaskDetail />, 'task-card', { id: 't1' }],
+  ['leave', () => <Leave />, 'leave-request-l1', null],
+  ['leave new', () => <LeaveNew />, 'leave-new-screen', null],
+  ['expenses', () => <Expenses />, 'claim-c1', null],
+  ['claim', () => <Claim />, 'claim-summary', { id: 'c1' }],
+  ['day summary', () => <DaySummary />, 'day-visits-planned', null],
+  ['history', () => <History />, 'history-day-2026-12-21', null],
+  ['correction', () => <CorrectionNew />, 'correction-new-screen', null],
+  ['activity', () => <Activity />, 'activity-o2', null],
+];
+
+describe.each(MATRIX)('%s / %s', (lang, scheme) => {
+  beforeEach(async () => {
+    mockScheme = scheme;
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+  });
+  it.each(SCREENS)('%s renders its content, no raw keys', async (_n, el, testID, params) => {
+    if (params) useLocalSearchParams.mockReturnValue(params);
+    render(el());
+    expect(await screen.findByTestId(testID)).toBeTruthy();
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+});
+
+describe('states and behaviour', () => {
+  beforeEach(async () => {
+    mockScheme = 'light';
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+  it('tasks: overdue bucket, waiting action, done filter', async () => {
+    render(<Tasks />);
+    expect(await screen.findByTestId('tasks-section-overdue')).toBeTruthy();
+    expect(screen.queryByTestId('task-t2')).toBeNull();
+    fireEvent.press(screen.getByTestId('tasks-filter-done'));
+    expect(await screen.findByTestId('task-t2')).toBeTruthy();
+  });
+  it('task submit: evidence required before queueing', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 't1' });
+    const act1 = jest.spyOn(actions, 'taskAction').mockResolvedValue(undefined as never);
+    render(<TaskDetail />);
+    fireEvent.press(await screen.findByTestId('task-action-submit'));
+    fireEvent.press(await screen.findByTestId('task-action-send'));
+    expect(await screen.findByTestId('task-missing-photo')).toBeTruthy();
+    expect(screen.getByText(i18n.t('tasks.missing.comment'))).toBeTruthy();
+    expect(act1).not.toHaveBeenCalled();
+  });
+  it('module off / no permission → gated, not the screen', async () => {
+    useApp.setState({ bootstrap: boot({ modules: ['visits', 'attendance', 'customers'] }) });
+    render(<Expenses />);
+    expect(screen.queryByTestId('expenses-screen')).toBeNull();
+    useApp.setState({ bootstrap: boot({ permissions: ['visit.record.view'] }) });
+    render(<Tasks />);
+    expect(screen.queryByTestId('tasks-screen')).toBeNull();
+  });
+  it('day summary offline without a copy → offline empty state', async () => {
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'daySummary').mockResolvedValue(offline as never);
+    render(<DaySummary />);
+    expect(await screen.findByText(i18n.t('daySummary.offlineEmpty'))).toBeTruthy();
+  });
+  it('day summary shown from the kept copy with an "as of" notice when offline', async () => {
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'daySummary').mockResolvedValue({ ...cached(SUMMARY), error: offline.error } as never);
+    render(<DaySummary />);
+    expect(await screen.findByTestId('day-as-of')).toBeTruthy();
+  });
+  it('history: corrections tab merges server rows and phone-only requests; pending can be cancelled', async () => {
+    const cancel = jest.spyOn(actions, 'cancelCorrection').mockResolvedValue(undefined as never);
+    render(<History />);
+    fireEvent.press(await screen.findByTestId('history-tab-corrections'));
+    expect(await screen.findByTestId('correction-k1')).toBeTruthy();
+    expect(screen.getByTestId('correction-k2')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('correction-cancel-k1'));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('k1'));
+    expect(screen.queryByTestId('correction-cancel-k2')).toBeNull();
+  });
+  it('history: next month disabled at the current month; previous loads the month before', async () => {
+    const hist = jest.spyOn(actions, 'attendanceHistory');
+    render(<History />);
+    await screen.findByTestId('history-day-2026-12-21');
+    fireEvent.press(screen.getByTestId('history-prev'));
+    await waitFor(() => expect(hist.mock.calls.length).toBeGreaterThanOrEqual(2));
+    const months = hist.mock.calls.map((c) => c[0]);
+    expect(months[months.length - 1]! < months[0]!).toBe(true);
+  });
+  it('correction: validation, remark required by the reason, queued with the org-zone time', async () => {
+    const req = jest.spyOn(actions, 'requestCorrection').mockResolvedValue('k9' as never);
+    useLocalSearchParams.mockReturnValue({ date: '2026-12-19' });
+    render(<CorrectionNew />);
+    fireEvent.press(await screen.findByTestId('correction-submit'));
+    expect(await screen.findByText(i18n.t('correction.err.kind'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('correction.err.reason'))).toBeTruthy();
+    fireEvent.press(screen.getByTestId('correction-kind-WORK_TYPE'));
+    fireEvent.press(await screen.findByTestId('correction-work-type-OFFICE'));
+    fireEvent.press(screen.getByTestId('correction-reason-OTHER'));
+    fireEvent.press(screen.getByTestId('correction-submit'));
+    expect(await screen.findByText(i18n.t('correction.err.remark'))).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('correction-remark'), 'Was at the office');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('correction-submit'));
+    });
+    expect(req).toHaveBeenCalledWith({ date: '2026-12-19', kind: 'WORK_TYPE', reasonCode: 'OTHER', remark: 'Was at the office', workTypeCode: 'OFFICE' }, []);
+    expect(router.back).toHaveBeenCalled();
+  });
+  it('correction: no permission → denied state', () => {
+    useApp.setState({ bootstrap: boot({ permissions: ['visit.record.view'] }) });
+    render(<CorrectionNew />);
+    expect(screen.queryByTestId('correction-new-screen')).toBeNull();
+  });
+  it('leave: cancel a pending request after confirm', async () => {
+    const cancel = jest.spyOn(actions, 'cancelLeave').mockResolvedValue(undefined as never);
+    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+    render(<Leave />);
+    fireEvent.press(await screen.findByTestId('leave-cancel-l1'));
+    await waitFor(() => expect(cancel).toHaveBeenCalled());
+  });
+  it('activity: empty state', async () => {
+    jest.spyOn(actions, 'activity').mockResolvedValue([]);
+    render(<Activity />);
+    expect(await screen.findByText(i18n.t('activity.empty'))).toBeTruthy();
+  });
+});

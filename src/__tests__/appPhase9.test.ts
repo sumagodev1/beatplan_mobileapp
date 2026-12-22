@@ -181,7 +181,7 @@ describe('PHASE9 §3.2 / §3.4 offline field work', () => {
     await actions.acceptLocationDisclosure();
     useApp.setState({ online: false });
     const enqueue = jest.spyOn(engine, 'enqueue');
-    const id = await actions.requestLeave({ typeCode: 'SL', fromDate: '2027-01-10', toDate: '2027-01-10', reason: 'Doctor' });
+    const id = await actions.requestLeave({ typeCode: 'SICK', fromDate: '2027-01-10', toDate: '2027-01-10', reason: 'Doctor' });
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ entity: 'leave_request', entityId: id, op: 'CREATE', baseVersion: null, dependsOn: null }));
     // The local copy and the op are written in one transaction.
     expect(mockDb.withTransactionAsync).toHaveBeenCalled();

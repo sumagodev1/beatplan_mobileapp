@@ -1,4 +1,6 @@
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
+import type { PurposeRule } from '../media/capture';
+import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
 import type {
@@ -329,7 +331,25 @@ export interface BeatplanApi {
   completeFile(id: string, sha256: string): Promise<FileMetaLite>;
   /** GET /files/:id (review H5: after a complete refused NOT_PENDING). */
   getFile(id: string): Promise<FileMetaLite>;
+  // ---- PHASE10 N.11 (Phase 9 server routes; shapes in core/fieldwork/reads.ts) ----
+  /** GET /files/purposes → FilePurposeView[] (mime + size the server enforces; checked before queueing). */
+  filePurposes(): Promise<PurposeRule[]>;
+  /** GET /mobile/leave → MobileLeave (balances, requests, types, policy). */
+  myLeave(): Promise<MobileLeave>;
+  /** GET /mobile/leave/preview → LeavePreview (online only; same evaluation as apply, without the 409s). */
+  leavePreview(q: LeavePreviewQuery): Promise<LeavePreview>;
+  /** GET /mobile/expenses/policy?date → MyExpensePolicy. */
+  expensePolicy(date: string): Promise<MyExpensePolicy>;
+  /** GET /mobile/expenses/distance?date → ExpenseDistance. */
+  expenseDistance(date: string): Promise<ExpenseDistance>;
+  /** GET /mobile/attendance/day-summary?date → DaySummary. */
+  daySummary(date: string): Promise<DaySummary>;
+  /** GET /mobile/attendance/history?month=YYYY-MM → AttendanceRecord[]. */
+  attendanceHistory(month: string): Promise<AttendanceDay[]>;
+  /** GET /mobile/attendance/corrections → my latest 100. */
+  myCorrections(): Promise<CorrectionRow[]>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
 export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };
+

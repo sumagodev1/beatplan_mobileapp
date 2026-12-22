@@ -14,6 +14,7 @@ import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
 import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
+import { parseAttendanceHistory } from '../fieldwork/reads';
 import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 
 /**
@@ -696,6 +697,63 @@ export function createMockApi(deps: {
       online();
       await wait();
       return field.getFile(id);
+    },
+    // ---- PHASE10 N.11 ----
+    async filePurposes() {
+      online();
+      return field.filePurposes();
+    },
+    async myLeave() {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.myLeave();
+    },
+    async leavePreview(q) {
+      online();
+      await wait();
+      return field.leavePreview(q);
+    },
+    async expensePolicy(date) {
+      online();
+      await wait();
+      return field.expensePolicy(date);
+    },
+    async expenseDistance(date) {
+      online();
+      await wait();
+      return field.expenseDistance(date);
+    },
+    async myCorrections() {
+      online();
+      await wait();
+      return field.corrections();
+    },
+    async attendanceHistory(month) {
+      online();
+      await wait();
+      const st = await load();
+      return parseAttendanceHistory(Object.values(st.records.attendance).filter((a) => !a._deleted && String(a.date ?? '').startsWith(month)).map(({ _seq, _deleted, ...r }) => (void _seq, void _deleted, r)));
+    },
+    async daySummary(date) {
+      online();
+      await wait();
+      const st = await load();
+      const day = Object.values(st.records.attendance).find((a) => !a._deleted && a.date === date);
+      const visits = Object.values(st.records.visit).filter((v) => !v._deleted && v.plannedDate === date);
+      const status = (v: Record<string, unknown>) => String(v.status ?? '');
+      const checkIn = typeof day?.checkInAt === 'string' ? day.checkInAt : null;
+      const end = typeof day?.checkOutAt === 'string' ? Date.parse(day.checkOutAt) : (deps.now ?? Date.now)();
+      const parts = await field.dayParts(date);
+      return {
+        date, checkInAt: checkIn, workedMinutes: checkIn ? Math.max(0, Math.round((end - Date.parse(checkIn)) / 60_000)) : null,
+        visits: {
+          planned: visits.filter((v) => !v.unplanned).length, completed: visits.filter((v) => status(v) === 'COMPLETED').length,
+          missed: visits.filter((v) => status(v) === 'MISSED').length, pending: visits.filter((v) => ['PLANNED', 'IN_PROGRESS', 'CHECKED_IN'].includes(status(v))).length,
+          unplanned: visits.filter((v) => !!v.unplanned).length, productive: visits.filter((v) => status(v) === 'COMPLETED' && v.productive !== false).length,
+        },
+        tasks: parts.tasks, distanceKm: checkIn ? 18.4 : null, openExceptions: 0, draftExpenseAmount: parts.draftExpenseAmount,
+      };
     },
     async syncPull(dataset, cursor) {
       online();

@@ -33,7 +33,8 @@ export function pickInitialLanguage(stored: string | null, deviceLanguageCodes: 
 type TermMap = Record<string, Partial<Record<Language, string>>>;
 let tenantTerms: TermMap = {};
 /** `tax_id` (review L12): the tax-ID label is terminology, neutral "Tax ID" unless the organization renames it (e.g. GSTIN). `pin_code` (P7 review L3): the postal-code label, neutral "Postal code" in English. */
-const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code'] as const;
+// PHASE10 §1.4: task, claim, leave, team, record added (tenant terminology; defaults in term.*).
+const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code', 'task', 'claim', 'leave', 'team', 'record'] as const;
 
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};
@@ -112,6 +113,24 @@ export function formatCount(n: number, lang: string): string {
     return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n);
   } catch {
     return String(Math.round(n));
+  }
+}
+/** A quantity that may be fractional (leave days 0.5, km 12.4): up to `maxFractionDigits`, no trailing zeros. */
+export function formatDecimal(n: number, lang: string, maxFractionDigits = 2): string {
+  try {
+    return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: maxFractionDigits }).format(n);
+  } catch {
+    return String(Math.round(n * 10 ** maxFractionDigits) / 10 ** maxFractionDigits);
+  }
+}
+/** A month `YYYY-MM` as "December 2026" in the user's language. */
+export function formatMonth(month: string, lang: string): string {
+  const [y, m] = month.split('-').map(Number);
+  if (!y || !m) return month;
+  try {
+    return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(tagOf(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  } catch {
+    return month;
   }
 }
 /** Money in its currency, in the language's number format ("₹5,400.00"); an unknown currency code → "XYZ 5,400". */
