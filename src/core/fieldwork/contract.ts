@@ -195,6 +195,9 @@ export const taskRecordSchema = z.object({
   dueAt: isoOrNull,
   overdue: z.boolean().catch(false),
   status: z.string().catch(''),
+  /** §11.11: the task workflow's labels / category of `status` (null → the code is shown). */
+  statusLabels: labels.nullable().catch(null),
+  statusCategory: strOrNull,
   customerId: strOrNull,
   visitId: strOrNull,
   evidenceRule: z.object({ photo: z.boolean().catch(false), gps: z.boolean().catch(false), comment: z.boolean().catch(false), minPhotos: z.number().catch(0) }).nullable().catch(null),

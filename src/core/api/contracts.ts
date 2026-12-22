@@ -111,7 +111,8 @@ export type Bootstrap = {
   permissions: string[];
   /** Phase 1–3 tenant policy flags; Phase 4 `policy` (effective, per user) wins where it has the value. */
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
-  workflows: { visit: WorkflowDef };
+  /** PHASE9 §11.11: `task` / `expense_claim` only while those modules are on. */
+  workflows: { visit: WorkflowDef; task?: WorkflowDef; expense_claim?: WorkflowDef };
   // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
   // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
   channels: Channel[];

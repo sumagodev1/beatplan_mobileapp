@@ -55,7 +55,7 @@ import {
   type TrackingConfig, type TrackingConsentRequest,
 } from '../core/fieldwork/contract';
 import {
-  correctionOp, CORRECTION_KINDS, EXPENSE_LIMITS, expenseActionOp, expenseDraftOp, leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput,
+  cancelOp, correctionOp, CORRECTION_KINDS, EXPENSE_LIMITS, expenseActionOp, expenseDraftOp, leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput,
   type LeaveInput,
 } from '../core/fieldwork/ops';
 import { EVIDENCE_KINDS, FIELD_ISSUE_CODES, FIELD_REASONS } from '../core/api/errorText';
@@ -63,6 +63,7 @@ import en from '../i18n/locales/en.json';
 import hi from '../i18n/locales/hi.json';
 import mr from '../i18n/locales/mr.json';
 import { mockPushToken } from '../core/fieldwork/notifications';
+import { MOCK_FIELD_WORKFLOWS, mockFieldWorkflows } from '../core/api/mockFieldwork';
 import {
   completionExtrasIssues, VISIT_ACTION_WIRE_KEYS, VISIT_CREATE_WIRE_KEYS, VISIT_RECORD_EXTRA_KEYS, visitActionWire, type VisitFollowUpWire,
 } from '../core/fieldwork/visitWire';
@@ -116,7 +117,7 @@ const bootstrap: Required<Bootstrap> = {
   modules: [],
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
-  workflows: { visit: { states: [], transitions: [] } },
+  workflows: { visit: { states: [], transitions: [] }, task: { states: [], transitions: [] }, expense_claim: { states: [], transitions: [] } },
   channels: ['MOBILE'],
   dataScope: 'OWN',
   scopesByPermission: {},
@@ -1071,42 +1072,16 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
 /**
  * PHASE9 §11.6–§11.10 (backend modules 6–10: visit execution, tasks, expenses, approvals completion, team): what the
- * phone sends and reads is exactly the server's. Sync payloads are not OpenAPI schemas (the push body is an opaque
- * `payload`), so their field names are read from the backend's Zod contracts (src/contracts) — still zero tolerance.
+ * phone sends and reads is exactly the server's. §11.11: the sync push payloads are OpenAPI components too.
  */
-d('PHASE9 §11.6–§11.10 ↔ docs/openapi.json + src/contracts + authz-seed.json', () => {
-  /** Top-level keys of `export const <name> = z.object({ … })` in a backend contract file (comments / strings skipped). */
-  const zodKeys = (file: string, name: string): string[] => {
-    const src = fs.readFileSync(`${BACK}/src/contracts/${file}`, 'utf8');
-    const head = `export const ${name} = z`;
-    const at = src.indexOf(head);
-    if (at < 0) throw new Error(`${name} not found in src/contracts/${file}`);
-    let i = src.indexOf('z.object({', at) + 'z.object({'.length;
-    const keys: string[] = [];
-    let depth = 0;
-    let token = '';
-    while (i < src.length) {
-      const c = src[i]!;
-      const two = src.slice(i, i + 2);
-      if (two === '//') { i = src.indexOf('\n', i); continue; }
-      if (two === '/*') { i = src.indexOf('*/', i) + 2; continue; }
-      if (c === "'" || c === '"' || c === '`') { i = src.indexOf(c, i + 1) + 1; token = ''; continue; }
-      if ('({['.includes(c)) depth++;
-      else if (')}]'.includes(c)) { if (depth === 0) break; depth--; }
-      else if (depth === 0 && c === ':' && token) keys.push(token);
-      if (/[A-Za-z0-9_$]/.test(c)) token += c;
-      else if (!/\s/.test(c)) token = '';
-      i++;
-    }
-    return keys.sort();
-  };
+d('PHASE9 §11.6–§11.11 ↔ docs/openapi.json + authz-seed.json', () => {
   const enumOfSchema = (name: string, path: string) => [...(propsOf(name, path)?.enum ?? [])].sort();
   /** Keys of an array-of-objects property's items. */
   const nestedKeys = (name: string, path: string) => Object.keys(propsOf(name, path)?.items?.properties ?? {}).sort();
 
   it('§11.6 VisitCreatePayload / VisitActionPayload: the phone wire keys are exactly the server payload keys', () => {
-    expect([...VISIT_CREATE_WIRE_KEYS].sort()).toEqual(zodKeys('records.ts', 'VisitCreatePayload'));
-    expect([...VISIT_ACTION_WIRE_KEYS].sort()).toEqual(zodKeys('records.ts', 'VisitActionPayload'));
+    expect([...VISIT_CREATE_WIRE_KEYS].sort()).toEqual(keysOf('VisitCreatePayload'));
+    expect([...VISIT_ACTION_WIRE_KEYS].sort()).toEqual(keysOf('VisitActionPayload'));
     const followUp: Required<VisitFollowUpWire> = { kind: 'VISIT', date: '', note: null, purposeCode: null, taskCategoryCode: null };
     expect(sorted(followUp)).toEqual(keysOf('VisitFollowUp'));
     expect(requiredOf('VisitFollowUp')).toEqual(['date', 'kind']);
@@ -1133,10 +1108,15 @@ d('PHASE9 §11.6–§11.10 ↔ docs/openapi.json + src/contracts + authz-seed.js
 
   it('§11.7 task push: ACTION payload keys = TaskActionPayload, UPDATE = TaskUpdatePayload; TaskRecord fields the phone reads exist', () => {
     const action = taskActionOp('t', 'submit', 1, { comment: 'c', evidenceFileIds: ['f'], lat: 1, lng: 2, accuracyM: 5 }).op;
-    expect(Object.keys(action.payload as object).sort()).toEqual(zodKeys('tasks.ts', 'TaskActionPayload'));
-    expect(Object.keys(taskProgressOp('t', 1, 'n').op.payload as object).sort()).toEqual(zodKeys('tasks.ts', 'TaskUpdatePayload'));
+    expect(Object.keys(action.payload as object).sort()).toEqual(keysOf('TaskActionPayload'));
+    expect(Object.keys(taskProgressOp('t', 1, 'n').op.payload as object).sort()).toEqual(keysOf('TaskUpdatePayload'));
     const phone = Object.keys(taskRecordSchema.shape).sort();
     expect(phone.filter((k) => !keysOf('TaskRecord').includes(k))).toEqual([]);
+    // §11.11: the record names its state (labels + category) like ExpenseClaim.
+    expect(phone).toEqual(expect.arrayContaining(['statusCategory', 'statusLabels']));
+    // §11.11 SyncCommentPayload: cancel / submit / withdraw carry { comment? } only.
+    expect(Object.keys(expenseActionOp('e', 'submit', 1, 'c').op.payload as object).filter((k) => !keysOf('SyncCommentPayload').includes(k))).toEqual([]);
+    expect(Object.keys(cancelOp('leave_request', 'l', 1, 'c').op.payload as object).filter((k) => !keysOf('SyncCommentPayload').includes(k))).toEqual([]);
     expect(Object.keys(taskRecordSchema.shape.evidenceRule.unwrap().unwrap().shape).sort()).toEqual(keysOf('TaskEvidenceRule'));
   });
 
@@ -1161,6 +1141,14 @@ d('PHASE9 §11.6–§11.10 ↔ docs/openapi.json + src/contracts + authz-seed.js
   it('§11.10 bootstrap team: same fields as BootstrapTeam', () => {
     expect(Object.keys(teamBlockSchema.shape).sort()).toEqual(keysOf('BootstrapTeam'));
     expect(propsOf('BootstrapResponse', 'team')).toBeDefined();
+  });
+
+  it('§11.11 bootstrap workflows: visit + task + expense_claim (module-dependent); mock transitions use only seeded task / claim actions', () => {
+    expect(sorted(bootstrap.workflows)).toEqual(Object.keys(propsOf('BootstrapResponse', 'workflows')?.properties ?? {}).sort());
+    expect([...(propsOf('BootstrapResponse', 'workflows')?.required ?? [])]).toEqual(['visit']);
+    expect(mockFieldWorkflows(['tasks'])).toEqual({ task: MOCK_FIELD_WORKFLOWS.task });
+    expect([...new Set(MOCK_FIELD_WORKFLOWS.task.transitions.map((t) => t.action))].sort()).toEqual(['accept', 'cancel', 'close', 'return', 'start', 'submit']);
+    expect(Object.keys(taskRecordSchema.shape)).toEqual(expect.arrayContaining(['statusLabels', 'statusCategory']));
   });
 
   it('§11.6–§11.8 refusals: every new reason / issue / evidence kind has its text in en / hi / mr', () => {

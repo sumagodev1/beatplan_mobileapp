@@ -13,7 +13,7 @@ import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
-import { createMockFieldwork } from './mockFieldwork';
+import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
 import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 
 /**
@@ -426,6 +426,8 @@ export function createMockApi(deps: {
         hierarchy: demoHierarchyFor(u.id),
         orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] },
         calendar: demoCalendar(deps.today()),
+        // §11.11: task / expense_claim workflows while those modules are on.
+        workflows: { ...demoBootstrap.workflows, ...mockFieldWorkflows(modules) },
       };
       return Object.assign(boot, extras);
     },

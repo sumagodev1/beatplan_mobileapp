@@ -7,6 +7,7 @@
  * State persists in the key-value store like the rest of the mock. Codes and labels below are DEMO SEED DATA.
  */
 import { ApiError } from './types';
+import type { WorkflowDef, WorkflowState } from './contracts';
 import type { KeyValue } from './mockApi';
 import type { PullChange, PullResponse, PushRequestItem, PushResult } from '../sync/types';
 import type {
@@ -46,7 +47,45 @@ const STATUS: Record<string, { labels: Record<string, string>; category: string 
   PENDING: { labels: L('Pending', 'लंबित', 'प्रलंबित'), category: 'OPEN' },
   CANCELLED: { labels: L('Cancelled', 'रद्द', 'रद्द'), category: 'CANCELLED' },
   DRAFT: { labels: L('Draft', 'ड्राफ़्ट', 'मसुदा'), category: 'OPEN' },
+  CLOSED: { labels: L('Closed', 'बंद', 'बंद'), category: 'DONE' },
+  APPROVED: { labels: L('Approved', 'मंज़ूर', 'मंजूर'), category: 'IN_PROGRESS' },
+  PAID: { labels: L('Paid', 'भुगतान हुआ', 'पैसे दिले'), category: 'DONE' },
+  REJECTED: { labels: L('Rejected', 'अस्वीकृत', 'नाकारले'), category: 'CANCELLED' },
 };
+
+/**
+ * §11.11 bootstrap `workflows.task` / `workflows.expense_claim` (seed v2 on the server), only while the module is on.
+ * The mock's push rules (TASK_ACTIONS, expense branch) follow the same transitions.
+ */
+const wfState = (code: string) => ({ code, category: STATUS[code]!.category as WorkflowState['category'], labels: STATUS[code]!.labels });
+export const MOCK_FIELD_WORKFLOWS: { task: WorkflowDef; expense_claim: WorkflowDef } = {
+  task: {
+    states: ['OPEN', 'ACCEPTED', 'IN_PROGRESS', 'SUBMITTED', 'CLOSED', 'CANCELLED'].map(wfState),
+    transitions: [
+      { from: 'OPEN', to: 'ACCEPTED', action: 'accept' },
+      { from: 'ACCEPTED', to: 'IN_PROGRESS', action: 'start' },
+      { from: 'IN_PROGRESS', to: 'SUBMITTED', action: 'submit' },
+      { from: 'SUBMITTED', to: 'CLOSED', action: 'close' },
+      { from: 'SUBMITTED', to: 'IN_PROGRESS', action: 'return', reasonRequired: true },
+      ...['OPEN', 'ACCEPTED', 'IN_PROGRESS'].map((from) => ({ from, to: 'CANCELLED', action: 'cancel', reasonRequired: true })),
+    ],
+  },
+  expense_claim: {
+    states: ['DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED', 'CANCELLED'].map(wfState),
+    transitions: [
+      { from: 'DRAFT', to: 'SUBMITTED', action: 'submit' },
+      { from: 'DRAFT', to: 'CANCELLED', action: 'withdraw' },
+      { from: 'SUBMITTED', to: 'DRAFT', action: 'withdraw' },
+      { from: 'SUBMITTED', to: 'APPROVED', action: 'approve' },
+      { from: 'SUBMITTED', to: 'REJECTED', action: 'reject', reasonRequired: true },
+      { from: 'SUBMITTED', to: 'DRAFT', action: 'return', reasonRequired: true },
+      { from: 'APPROVED', to: 'PAID', action: 'mark_paid' },
+    ],
+  },
+};
+export function mockFieldWorkflows(modules: readonly string[]): Partial<typeof MOCK_FIELD_WORKFLOWS> {
+  return { ...(modules.includes('tasks') ? { task: MOCK_FIELD_WORKFLOWS.task } : {}), ...(modules.includes('expenses') ? { expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } : {}) };
+}
 /** §11.7 `TaskEvidenceRule` per category (seed data on the server: task_category master metadata). */
 const NO_EVIDENCE = { photo: false, gps: false, comment: false, minPhotos: 0 };
 const task = (t: Record<string, unknown> & { id: string }) => ({
@@ -118,16 +157,16 @@ export function createMockFieldwork(deps: {
       x.setUTCDate(x.getUTCDate() + d);
       return x.toISOString();
     };
-    // §11.7 TaskRecord (no status labels on the record: the task workflow names the states).
+    // §11.7 / §11.11 TaskRecord (status labels + category from the task workflow).
     put(s, 'task', task({
       id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1,
       title: 'Check shelf display at Shree Kirana', categoryCode: 'MERCHANDISING', priorityCode: 'HIGH', dueAt: due(1), overdue: false,
-      status: 'OPEN', customerId: 'c-1', evidenceRule: { photo: true, gps: true, comment: false, minPhotos: 1 },
+      ...withStatus('OPEN'), customerId: 'c-1', evidenceRule: { photo: true, gps: true, comment: false, minPhotos: 1 },
     }));
     put(s, 'task', task({
       id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000002' : '000000000102'}`, _user: userId, version: 1,
       title: 'Collect pending payment', categoryCode: 'COLLECTION', priorityCode: 'MEDIUM', dueAt: due(-1), overdue: true,
-      status: 'ACCEPTED', lastComment: 'Customer asked to come after 4 pm',
+      ...withStatus('ACCEPTED'), lastComment: 'Customer asked to come after 4 pm',
     }));
     put(s, 'expense_claim', {
       id: `00000000-0000-4000-9100-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, number: `CLM-${today.slice(0, 4)}-00001`,
@@ -377,7 +416,7 @@ export function createMockFieldwork(deps: {
           if (missing.length) return reject('EVIDENCE_REQUIRED', 'Add the required evidence', { missing });
         }
         return next({
-          status: tr.to, ...(p.comment ? { lastComment: p.comment } : {}),
+          ...withStatus(tr.to), ...(p.comment ? { lastComment: p.comment } : {}),
           ...(Array.isArray(p.evidenceFileIds) ? { attachmentFileIds: [...((existing.attachmentFileIds as string[]) ?? []), ...(p.evidenceFileIds as string[])] } : {}),
         });
       }
