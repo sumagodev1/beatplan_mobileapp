@@ -134,6 +134,10 @@ const MIGRATIONS: string[] = [
    DELETE FROM sync_cursors WHERE dataset IN ('visits', 'attendance');`,
   // Phase 9 review H6: the sync record a file waits for (a claim for its item receipts …); NULL = its parent id.
   `ALTER TABLE files ADD COLUMN owner_entity_id TEXT;`,
+  // PHASE10 §2.2: GPS buffer (background samples waiting for upload; capped at 20 000, oldest dropped first).
+  `CREATE TABLE IF NOT EXISTS gps_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+     acc REAL, speed REAL, heading REAL, is_mock INTEGER NOT NULL DEFAULT 0, battery REAL, provider TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_gps_samples_t ON gps_samples(t);`,
 ];
 
 async function getKey(): Promise<string> {

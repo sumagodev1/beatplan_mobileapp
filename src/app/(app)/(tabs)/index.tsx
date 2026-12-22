@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday, startFieldWorkStep } from '../../../core/app';
 import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
@@ -52,11 +52,15 @@ export default function Home() {
   const today = useOrgToday();
   const theme = useTheme();
   const meId = boot?.user.id ?? null;
+  const fieldStep = startFieldWorkStep(boot);
+  const trackerProblem = useApp((s) => s.tracker.reason === 'PERMISSION');
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
     const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
-    return { att, visits };
-  }, [today, meId]);
+    const fieldStartedAt = att && fieldStep ? await actions.fieldWorkStartedAt().catch(() => null) : null;
+    return { att, visits, fieldStartedAt };
+  }, [today, meId, fieldStep]);
+  const fieldStartedAt = data?.fieldStartedAt ?? null;
 
   const visits = data?.visits ?? [];
   // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
@@ -198,6 +202,25 @@ export default function Home() {
               <Icon name="chevronRight" size={16} color={theme.textMuted} />
             </Row>
           </Card>
+          ) : null}
+
+          {/* PHASE10 §1.2 #11/#12: Start field work after check-in, when the policy step is on. */}
+          {fieldStep && att?.checkInAt && !att.checkOutAt && !fieldStartedAt ? (
+            <Card testID="home-field-start" onPress={() => router.push('/(app)/field-start')} accessibilityLabel={t('fieldStart.title')}>
+              <Row style={{ gap: spacing.md }}>
+                <IconChip name="route" tone="warning" />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Body style={{ fontWeight: '700' }}>{t('fieldStart.title')}</Body>
+                  <Body muted style={{ fontSize: font.sm }}>{t('fieldStart.homeHint')}</Body>
+                </View>
+                <Icon name="chevronRight" size={16} color={theme.textMuted} />
+              </Row>
+            </Card>
+          ) : null}
+          {trackerProblem ? (
+            <Card testID="home-tracking-off" onPress={() => router.push('/(app)/permissions')} accessibilityLabel={t('tracking.reason.PERMISSION')}>
+              <Body style={{ color: theme.danger, fontWeight: '700' }}>{t('tracking.reason.PERMISSION')}</Body>
+            </Card>
           ) : null}
 
           {sections.has('targets-card') ? <HomeTargetsCard /> : null}

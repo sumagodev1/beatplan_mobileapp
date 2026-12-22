@@ -1,6 +1,7 @@
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
 import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
+import type { BatchAnswer, BatchWire } from '../tracking/buffer';
 import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
@@ -314,6 +315,8 @@ export interface BeatplanApi {
   trackingConfig(): Promise<TrackingConfig>;
   /** POST /mobile/tracking/consent { disclosureVersion, policyHash } → consent state (400 STALE_VERSION when not current). */
   trackingConsent(body: TrackingConsentRequest, idempotencyKey: string): Promise<TrackingConsent>;
+  /** PHASE10 §2.2 / §11.4: POST /mobile/tracking/batches — idempotent by batchId (≤ 500 samples, deviceTime, meta). */
+  trackingBatch(body: BatchWire): Promise<BatchAnswer>;
   /** GET /me/notifications?status&cursor&limit — own inbox, newest first (keyset paged). */
   notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage>;
   /** GET /me/notifications/count → { unread }. */

@@ -38,7 +38,7 @@ import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
-import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
+import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore, SqliteSampleStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
@@ -56,7 +56,7 @@ import {
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
-import { orgDayOf, orgTimeZone } from './orgTime';
+import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
 import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
 import { attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
@@ -74,6 +74,8 @@ import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
+import { GpsBuffer, UPLOAD_AT, type SampleStore, type StoredSample } from './tracking/buffer';
+import { backgroundConfigFor, nextWindowEdge, trackingDecision } from './tracking/tracker';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -155,6 +157,8 @@ type AppStore = {
   // ---- Phase 9 ----
   /** PHASE9 §5.1: the tracking config (null = module off / older server / not fetched yet). Consent queued offline counts as accepted. */
   trackingConfig: TrackingConfig | null;
+  /** PHASE10 §2.2: background tracker state (running + why not) and the GPS buffer (samples waiting, last sent). */
+  tracker: TrackerState;
   /** A tracking consent accepted offline, waiting to be sent. */
   consentQueued: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
@@ -183,6 +187,10 @@ export class PreviousUserDataError extends Error {
   }
 }
 export type AuthNotice = { code: AuthNoticeCode; details?: Record<string, unknown> };
+
+// PHASE10 §2.2 (defined before the store: its initial state uses it).
+export type TrackerState = { running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; lastSentAt: number | null; droppedPending: number };
+export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, lastSentAt: null, droppedPending: 0 };
 
 export const useApp = create<AppStore>(() => ({
   online: true,
@@ -214,6 +222,7 @@ export const useApp = create<AppStore>(() => ({
   disclosureQueued: false,
   disclosureTextUpdated: false,
   trackingConfig: null,
+  tracker: IDLE_TRACKER,
   consentQueued: false,
   consentStale: false,
   notificationsUnread: 0,
@@ -713,6 +722,7 @@ export const actions = {
     // Enrolment may have changed in OS settings while we were away.
     void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
     void actions.checkGate();
+    if (get().session === 'signedIn') void actions.syncTracking();
     if (get().online && get().session === 'signedIn') {
       void actions.heartbeat();
       void actions.flushProfileConfirm();
@@ -775,6 +785,8 @@ export const actions = {
       if (report.pulled) await loadTerminology();
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await fileQueue.run().catch(() => undefined);
+      // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
+      if (!report.error) await actions.uploadGps().catch(() => undefined);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
@@ -1190,6 +1202,7 @@ export const actions = {
     registerKey = null;
     newSessionEpoch();
     engine.pause();
+    await stopTracker('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
@@ -1816,6 +1829,7 @@ export const actions = {
     });
     if (selfie) await refreshCounts();
     await afterLocalWrite();
+    await actions.syncTracking();
   },
   async attendanceCheckOut(loc: Coords | null) {
     assertFieldAction('attendance.mark');
@@ -1833,6 +1847,79 @@ export const actions = {
       await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
     });
     await afterLocalWrite();
+    await actions.syncTracking();
+  },
+  /**
+   * PHASE10 §11.4 Start field work (S04-457): attendance ACTION `start_field_work { lat, lng, accuracyM?, isMock? }` on
+   * the open day, after its check-in reaches the server. Only when policy `attendance.startFieldWorkStep` is on; the
+   * tracking window and visit check-ins then wait for it (FIELD_WORK_NOT_STARTED is lifted once it syncs).
+   */
+  async startFieldWork(loc: Coords | null) {
+    assertFieldAction('attendance.mark');
+    if (!startFieldWorkStep(get().bootstrap)) throw new ApiError('VALIDATION_FAILED', 'Start field work is off', false, [{ path: 'action', code: 'NOT_ALLOWED' }]);
+    const a = await repos.attendance.forDate(todayStr());
+    if (!a?.checkInAt || a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'The day is not open', false, { reason: a?.checkOutAt ? 'DAY_CHECKED_OUT' : 'ATTENDANCE_REQUIRED' });
+    const extras = await repos.attendance.extras(a.id);
+    if (extras.fieldWorkStartedAt) return;
+    if (!loc) throw new ApiError('VALIDATION_FAILED', 'Location needed', false, [{ path: 'lat', code: 'REQUIRED' }]);
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await repos.attendance.setExtras(a.id, { ...extras, fieldWorkStartedAt: new Date().toISOString() });
+      const ops = await engine.listOperations();
+      const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
+      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: 'start_field_work', payload: { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) }, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
+    });
+    await afterLocalWrite();
+    await actions.syncTracking();
+  },
+  /** Today's field-work start (local copy; the server's record replaces it after sync). */
+  async fieldWorkStartedAt(): Promise<string | null> {
+    const a = await repos.attendance.forDate(todayStr());
+    if (!a) return null;
+    const v = (await repos.attendance.extras(a.id)).fieldWorkStartedAt;
+    return typeof v === 'string' ? v : null;
+  },
+
+  // ---------- PHASE10 §2.2 background tracking + GPS buffer ----------
+  /** Starts / stops the background tracker from the policy, consent and today's day (idempotent). */
+  async syncTracking() {
+    listenToBackground();
+    const s = get();
+    if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
+    const a = await repos.attendance.forDate(todayStr()).catch(() => null);
+    const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
+    const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+      startFieldWorkStep: startFieldWorkStep(s.bootstrap),
+      now: new Date(),
+      timeZone: orgTimeZone(s.bootstrap, s.me),
+    });
+    scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
+    if (!decision.run) return stopTracker(decision.reason);
+    const bg = native().background;
+    const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
+    try {
+      const st = await bg.status();
+      if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
+      trackerKey = JSON.stringify(cfg);
+      set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    } catch (e) {
+      // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
+      set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: (e as Error)?.message ?? 'START_FAILED' } }));
+    }
+    await refreshGpsCounts();
+  },
+  /** Uploads waiting samples when due (or `force`), in idempotent batches; the buffer keeps anything not answered. */
+  async uploadGps(force = false) {
+    if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
+    const buffer = gpsBuffer();
+    if (!force && !(await buffer.due())) return refreshGpsCounts();
+    await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
+    await refreshGpsCounts();
+  },
+  /** Today's own samples on the phone (own map, oldest first). */
+  async todaysSamples(): Promise<StoredSample[]> {
+    const zone = orgTimeZone(get().bootstrap, get().me);
+    return gpsStore().since(zonedInstant(todayStr(), '00:00', zone), 2000);
   },
 
   async retryOp(operationId: string) {
@@ -2278,6 +2365,7 @@ function resetSessionState(forgetOrg: boolean) {
     disclosureQueued: false,
     disclosureTextUpdated: false,
     trackingConfig: null,
+    tracker: IDLE_TRACKER,
     consentQueued: false,
     consentStale: false,
     notificationsUnread: 0,
@@ -2554,6 +2642,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
   if (!config) {
     set({ trackingConfig: null });
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
+    await stopTracker('NO_CONFIG');
     return;
   }
   const queued = await kv.getJSON<TrackingConsentRequest>(KEYS.pendingTrackingConsent);
@@ -2565,6 +2654,8 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
   const next = withLocalConsent(config, queuedConsentStillCurrent(queued, config) ? queued : null);
   await sessionVault.setJSON(KEYS.trackingConfig, next).catch(() => undefined);
   set({ trackingConfig: next });
+  // PHASE10 §2.2: a policy / consent change starts or stops the background tracker.
+  if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined);
 }
 
 async function rememberConsent(body: TrackingConsentRequest) {
@@ -2707,4 +2798,70 @@ function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>,
   };
   walk(values);
   return files.filter((f) => used.has(f.id)).map((f) => ({ ...f, purpose: f.purpose, parentType: f.parentType ?? parentType, parentId: f.parentId ?? parentId }));
+}
+
+// ---- PHASE10 §2.2 tracker plumbing ----
+let trackerKey: string | null = null;
+let windowTimer: ReturnType<typeof setTimeout> | null = null;
+let bgUnsub: (() => void)[] | null = null;
+let bgSource: unknown = null;
+let sampleStore: SampleStore | null = null;
+let buffer: GpsBuffer | null = null;
+function gpsStore(): SampleStore {
+  return (sampleStore ??= new SqliteSampleStore(getDb));
+}
+function gpsBuffer(): GpsBuffer {
+  return (buffer ??= new GpsBuffer(gpsStore(), { uuid, now: () => Date.now() }));
+}
+/** Tests: swap the sample store (memory). */
+export function setGpsStoreForTests(store: SampleStore | null) {
+  sampleStore = store;
+  buffer = null;
+}
+export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {
+  return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
+}
+async function refreshGpsCounts() {
+  const c = await gpsBuffer().counts().catch(() => null);
+  if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending } }));
+}
+async function stopTracker(reason: string) {
+  if (windowTimer && reason === 'LOGGED_OUT') {
+    clearTimeout(windowTimer);
+    windowTimer = null;
+  }
+  try {
+    const bg = native().background;
+    if ((await bg.status()).running) await bg.stop();
+  } catch {
+    // nothing running / module missing
+  }
+  trackerKey = null;
+  set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+}
+/** Re-decide at the next window edge (start / end of tracking hours) while the app is alive. */
+function scheduleWindowCheck(config: TrackingConfig | null, zone: string) {
+  if (windowTimer) clearTimeout(windowTimer);
+  windowTimer = null;
+  const at = nextWindowEdge(config, new Date(), zone);
+  if (at === null) return;
+  windowTimer = setTimeout(() => void actions.syncTracking(), Math.min(at - Date.now() + 1000, 2 ** 31 - 1));
+}
+/** One subscription to the OS task / mock samples: they go to the buffer; an error (permission revoked) stops tracking. */
+function listenToBackground() {
+  const bg = native().background;
+  if (bgUnsub && bgSource === bg) return;
+  bgUnsub?.forEach((u) => u());
+  bgSource = bg;
+  bgUnsub = [
+    bg.onSamples(async (samples) => {
+      await gpsBuffer().add(samples).catch(() => undefined);
+      await refreshGpsCounts();
+      if (get().tracker.waiting >= UPLOAD_AT) void actions.uploadGps();
+    }),
+    bg.onError((code) => {
+      set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: code } }));
+      void stopTracker('PERMISSION');
+    }),
+  ];
 }

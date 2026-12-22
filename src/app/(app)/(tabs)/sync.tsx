@@ -1,3 +1,4 @@
+import { TrackingStatusCard } from '../../../ui/tracking';
 import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +30,8 @@ const EMPTY_KEY: Record<SyncTab, string> = { queue: 'sync.emptyQueue', conflicts
  * never red, not an issue of the user (M-M1).
  */
 export default function SyncCentre() {
+  // PHASE10 §1.2 #30: the GPS buffer row (samples waiting, last sent) when tracking is part of the job.
+  const gpsOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'gps_tracking') && s.trackingConfig !== null);
   const { t, i18n } = useTranslation();
   const { online, syncing, lastSyncAt } = useApp();
   const errorText = useErrorText();
@@ -115,6 +118,7 @@ export default function SyncCentre() {
         })}
       </View>
       <FilesCard />
+      {gpsOn ? <TrackingStatusCard testID="sync-gps" showSend /> : null}
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}
       {tab === 'hold' && lists.hold.length > 0 ? <HeldNotice heldModules={lists.hold.map((o) => ENTITY_MODULE[o.entity])} /> : null}

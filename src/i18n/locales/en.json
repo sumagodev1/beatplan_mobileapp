@@ -1435,6 +1435,30 @@
       "ALL_DAYS": "every day",
       "MON_FRI": "Monday to Friday",
       "MON_SAT": "Monday to Saturday"
+    },
+    "title": "Location tracking",
+    "on": "On",
+    "off": "Off",
+    "notifyTitle": "Beatplan is recording your work route",
+    "notifyBody": "Only during working hours. It stops when you check out.",
+    "openPermissions": "Open permissions",
+    "sendNow": "Send now",
+    "waiting_one": "{{n}} position waiting on this phone",
+    "waiting_other": "{{n}} positions waiting on this phone",
+    "lastSent": "Last sent {{time}}",
+    "dropped_one": "{{count}} old position was removed (phone storage limit).",
+    "dropped_other": "{{count}} old positions were removed (phone storage limit).",
+    "reason": {
+      "NO_CONFIG": "Tracking is not used for you.",
+      "MODE_DISABLED": "Your organization does not track location in the background.",
+      "CONSENT_REQUIRED": "Accept the location notice to start tracking.",
+      "NOT_CHECKED_IN": "Starts when you check in.",
+      "CHECKED_OUT": "Stopped: you checked out.",
+      "FIELD_WORK_NOT_STARTED": "Starts when you start field work.",
+      "NOT_TRACKING_DAY": "Not a tracking day.",
+      "OUTSIDE_HOURS": "Outside tracking hours.",
+      "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
+      "LOGGED_OUT": "Stopped: signed out."
     }
   },
   "team": {
@@ -1774,7 +1798,11 @@
     "title": "Team tasks"
   },
   "map": {
-    "title": "My day on the map"
+    "title": "My day on the map",
+    "listMode": "Map view needs a map key from your organization. Your positions are listed below.",
+    "empty": "No positions recorded on this phone today.",
+    "accuracy": "±{{m}} m",
+    "mock": "simulated"
   },
   "activity": {
     "title": "Activity",
@@ -1926,5 +1954,17 @@
     "done": "Done",
     "hint": "Sign inside the box with your finger.",
     "pad": "Signature pad"
+  },
+  "fieldStart": {
+    "title": "Start field work",
+    "start": "Start field work now",
+    "homeHint": "You are checked in. Start field work when you leave for your first visit.",
+    "explain": "Visits and location tracking start after this step.",
+    "ready": "You are checked in and ready to start.",
+    "checkInFirst": "Check in first.",
+    "dayClosed": "You have checked out for today.",
+    "startedAt": "Field work started at {{time}}",
+    "needLocation": "Your location is needed to start field work. Turn on location and try again.",
+    "off": "Your organization does not use a separate start of field work."
   }
 }

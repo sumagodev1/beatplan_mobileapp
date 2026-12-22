@@ -107,6 +107,10 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       if (!c) throw new ApiError('UNKNOWN', 'Invalid tracking config payload', true);
       return c;
     },
+    async trackingBatch(body) {
+      const r = await http.request<{ received?: unknown; stored?: unknown; active?: unknown; inactiveReason?: unknown }>('/mobile/tracking/batches', { method: 'POST', body, idempotencyKey: body.batchId });
+      return { received: Number(r?.received ?? 0), stored: Number(r?.stored ?? 0), active: r?.active === true, inactiveReason: typeof r?.inactiveReason === 'string' ? r.inactiveReason : null };
+    },
     trackingConsent: async (body, idempotencyKey) =>
       trackingConsentSchema.parse(await http.request<unknown>('/mobile/tracking/consent', { method: 'POST', body, idempotencyKey })),
     async notifications({ status, cursor, limit }) {

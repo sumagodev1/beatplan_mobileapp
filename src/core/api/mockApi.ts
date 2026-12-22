@@ -342,6 +342,18 @@ export function createMockApi(deps: {
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
+    // PHASE10 §11.4: start field work on an open day (only when the policy step is on).
+    if (op.entity === 'attendance' && op.op === 'ACTION') {
+      if (op.action !== 'start_field_work' || (demoBootstrap.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep !== true) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'action: not allowed', details: { issues: [{ path: 'action', code: 'NOT_ALLOWED' }] } } };
+      }
+      if (!current.checkInAt || current.checkOutAt || current.fieldWorkStartedAt) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Field work cannot start now' } };
+      }
+      put(op.entity, { ...current, fieldWorkStartedAt: new Date(deps.now?.() ?? Date.now()).toISOString(), id: current.id, version: current.version + 1, _seq: 0 });
+      const out = table[op.entityId]!;
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
+    }
     if (op.entity === 'visit' && op.op === 'ACTION') {
       const to = String(payload.status ?? '');
       if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
@@ -649,6 +661,12 @@ export function createMockApi(deps: {
       await wait();
       await guardMobileRoute();
       return field.trackingConfig();
+    },
+    async trackingBatch(body) {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.trackingBatch(body);
     },
     async trackingConsent(body) {
       online();

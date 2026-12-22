@@ -67,6 +67,7 @@ export default function AppLayout() {
       <Stack.Screen name="records/index" options={{ headerShown: false }} />
       <Stack.Screen name="forms/index" options={{ headerShown: false }} />
       <Stack.Screen name="forms/[key]" options={{ headerShown: false }} />
+      <Stack.Screen name="field-start" options={{ headerShown: false }} />
       <Stack.Screen name="records/[entity]/index" options={{ headerShown: false }} />
       <Stack.Screen name="records/[entity]/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="records/[entity]/edit" options={{ headerShown: false }} />

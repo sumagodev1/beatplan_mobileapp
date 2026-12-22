@@ -1,0 +1,64 @@
+/**
+ * PHASE10 §2.2 — when the background tracker runs (pure). It runs only while: consent is accepted for the current
+ * policy, the attendance day is open (and field work started when policy `attendance.startFieldWorkStep` is on), the
+ * mode is PERIODIC / LIVE / GEOFENCE, and now is inside the tracking days / hours. It stops at check-out, consent
+ * withdrawal, logout, mode DISABLED or the window end. This only saves battery: the server is the judge.
+ */
+import type { TrackingConfig } from '../fieldwork/contract';
+import { needsTrackingConsent } from '../fieldwork/tracking';
+import type { BackgroundConfig } from '../native/types';
+import { zonedParts } from '../orgTime';
+
+export type TrackDay = { checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
+export type TrackReason = 'NO_CONFIG' | 'MODE_DISABLED' | 'CONSENT_REQUIRED' | 'NOT_CHECKED_IN' | 'CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | 'NOT_TRACKING_DAY' | 'OUTSIDE_HOURS';
+export type TrackDecision = { run: true; mode: BackgroundConfig['mode'] } | { run: false; reason: TrackReason };
+
+export const BACKGROUND_MODES = ['PERIODIC', 'LIVE', 'GEOFENCE'] as const;
+const DAY_SETS: Record<string, readonly number[]> = { MON_FRI: [1, 2, 3, 4, 5], MON_SAT: [1, 2, 3, 4, 5, 6], ALL_DAYS: [0, 1, 2, 3, 4, 5, 6] };
+
+function weekday(date: string): number {
+  return new Date(`${date}T12:00:00Z`).getUTCDay();
+}
+
+export function trackingDecision(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): TrackDecision {
+  if (!config) return { run: false, reason: 'NO_CONFIG' };
+  const mode = (BACKGROUND_MODES as readonly string[]).includes(config.mode) ? (config.mode as BackgroundConfig['mode']) : null;
+  if (!mode) return { run: false, reason: 'MODE_DISABLED' };
+  if (needsTrackingConsent(config)) return { run: false, reason: 'CONSENT_REQUIRED' };
+  if (!day?.checkInAt) return { run: false, reason: 'NOT_CHECKED_IN' };
+  if (day.checkOutAt) return { run: false, reason: 'CHECKED_OUT' };
+  if (opts.startFieldWorkStep && !day.fieldWorkStartedAt) return { run: false, reason: 'FIELD_WORK_NOT_STARTED' };
+  const parts = zonedParts(opts.now.toISOString(), opts.timeZone);
+  if (parts) {
+    // WORK_DAYS (the employee's calendar) and unknown codes: the server decides; the phone does not guess holidays.
+    const set = config.trackingDays ? DAY_SETS[config.trackingDays] : undefined;
+    if (set && !set.includes(weekday(parts.date))) return { run: false, reason: 'NOT_TRACKING_DAY' };
+    if (config.workWindowOnly !== false && config.trackingStart && config.trackingEnd) {
+      const inside = config.trackingStart <= config.trackingEnd ? parts.time >= config.trackingStart && parts.time < config.trackingEnd : parts.time >= config.trackingStart || parts.time < config.trackingEnd;
+      if (!inside) return { run: false, reason: 'OUTSIDE_HOURS' };
+    }
+  }
+  return { run: true, mode };
+}
+
+/** OS settings of the background task for a policy (PERIODIC: periodicMinutes, LIVE: liveSeconds; defaults 15 min / 60 s). */
+export function backgroundConfigFor(config: TrackingConfig, mode: BackgroundConfig['mode'], texts: { title: string; body: string }): BackgroundConfig {
+  const periodic = Math.max(1, config.periodicMinutes ?? 15) * 60;
+  const live = Math.max(10, config.liveSeconds ?? 60);
+  return { mode, intervalSec: mode === 'LIVE' ? live : periodic, distanceFilterM: 50, notificationTitle: texts.title, notificationBody: texts.body };
+}
+
+/** The next time (ms) the decision may change by the clock alone (window start / end), for a re-check timer. */
+export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
+  if (!config?.trackingStart || !config.trackingEnd) return null;
+  const parts = zonedParts(now.toISOString(), timeZone);
+  if (!parts) return null;
+  const edges = [config.trackingStart, config.trackingEnd].map((hm) => {
+    const [h, m] = hm.split(':').map(Number);
+    const [nh, nm] = parts.time.split(':').map(Number);
+    let delta = ((h! * 60 + m!) - (nh! * 60 + nm!)) * 60_000;
+    if (delta <= 0) delta += 24 * 60 * 60_000;
+    return now.getTime() + delta;
+  });
+  return Math.min(...edges);
+}

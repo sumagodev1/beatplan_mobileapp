@@ -363,6 +363,20 @@ export function createMockFieldwork(deps: {
       const tracking = (await deps.modules()).includes('gps_tracking') ? await trackingConfig() : null;
       return { team, tracking };
     },
+    /** PHASE10 §11.4 tracking batch (mock): idempotent by batchId; stores every valid sample (the work window is not simulated). */
+    async trackingBatch(body: { batchId: string; deviceTime: string; samples: unknown[]; meta?: Record<string, unknown> }) {
+      await requireModule('gps_tracking');
+      if (!/^[0-9a-f-]{36}$/i.test(body.batchId) || !body.deviceTime || !Array.isArray(body.samples) || body.samples.length > 500) {
+        throw new ApiError('VALIDATION_FAILED', 'Invalid batch', false, [{ path: 'batchId', code: 'INVALID' }], 400);
+      }
+      const s = await load();
+      const seen = ((s as unknown as { batches?: Record<string, number> }).batches ??= {});
+      const dup = body.batchId in seen;
+      if (!dup) seen[body.batchId] = body.samples.length;
+      await save();
+      const cfg = await trackingConfig();
+      return { received: body.samples.length, stored: dup ? 0 : body.samples.length, active: cfg.consent.accepted, inactiveReason: cfg.consent.accepted ? null : 'CONSENT_REQUIRED' };
+    },
     async trackingConsent(body: TrackingConsentRequest): Promise<TrackingConsent> {
       await requireModule('gps_tracking');
       const s = await load();

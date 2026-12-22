@@ -1,6 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from '../sync/types';
 import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
+import type { BackgroundSample } from '../native/types';
+import { EMPTY_STATE, type BufferState, type SampleStore, type StoredSample } from '../tracking/buffer';
 
 type Row = {
   operation_id: string; seq: number; entity: string; entity_id: string; op: string; action: string | null;
@@ -177,5 +179,72 @@ export class SqliteFileRefStore implements FileRefStore {
     const d = await this.db();
     const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD' WHERE status = 'UPLOADING'");
     return r.changes;
+  }
+}
+
+// ---- PHASE10 §2.2: GPS buffer (`gps_samples`, encrypted DB) ----
+
+type SampleRow = { id: number; t: string; lat: number; lng: number; acc: number | null; speed: number | null; heading: number | null; is_mock: number; battery: number | null; provider: string };
+const sampleOf = (r: SampleRow): StoredSample => ({
+  id: r.id, t: r.t, lat: r.lat, lng: r.lng, acc: r.acc, speed: r.speed, heading: r.heading, isMock: !!r.is_mock, battery: r.battery,
+  provider: r.provider as BackgroundSample['provider'],
+});
+const BUFFER_STATE_KEY = 'gps.buffer';
+
+export class SqliteSampleStore implements SampleStore {
+  constructor(private readonly db: () => Promise<SQLiteDatabase>) {}
+  async append(samples: readonly BackgroundSample[]) {
+    const db = await this.db();
+    await db.withTransactionAsync(async () => {
+      for (const s of samples) {
+        await db.runAsync('INSERT INTO gps_samples (t, lat, lng, acc, speed, heading, is_mock, battery, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+          s.t, s.lat, s.lng, s.acc, s.speed, s.heading, s.isMock ? 1 : 0, s.battery, s.provider,
+        ]);
+      }
+    });
+  }
+  async count() {
+    const r = await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples');
+    return r?.n ?? 0;
+  }
+  async oldest(limit: number) {
+    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples ORDER BY id LIMIT ?', [limit])).map(sampleOf);
+  }
+  async byIds(ids: readonly number[]) {
+    if (!ids.length) return [];
+    const out: StoredSample[] = [];
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      out.push(...(await (await this.db()).getAllAsync<SampleRow>(`SELECT * FROM gps_samples WHERE id IN (${part.map(() => '?').join(',')}) ORDER BY id`, [...part])).map(sampleOf));
+    }
+    return out;
+  }
+  async remove(ids: readonly number[]) {
+    const db = await this.db();
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      await db.runAsync(`DELETE FROM gps_samples WHERE id IN (${part.map(() => '?').join(',')})`, [...part]);
+    }
+  }
+  async dropOldest(n: number, keep: readonly number[]) {
+    const db = await this.db();
+    const notIn = keep.length ? `WHERE id NOT IN (${keep.map(() => '?').join(',')})` : '';
+    const r = await db.runAsync(`DELETE FROM gps_samples WHERE id IN (SELECT id FROM gps_samples ${notIn} ORDER BY id LIMIT ?)`, [...keep, n]);
+    return r.changes;
+  }
+  async getState(): Promise<BufferState> {
+    const r = await (await this.db()).getFirstAsync<{ value: string }>('SELECT value FROM session_vault WHERE key = ?', [BUFFER_STATE_KEY]);
+    if (!r) return { ...EMPTY_STATE };
+    try {
+      return { ...EMPTY_STATE, ...(JSON.parse(r.value) as Partial<BufferState>) };
+    } catch {
+      return { ...EMPTY_STATE };
+    }
+  }
+  async setState(s: BufferState) {
+    await (await this.db()).runAsync('INSERT OR REPLACE INTO session_vault (key, value) VALUES (?, ?)', [BUFFER_STATE_KEY, JSON.stringify(s)]);
+  }
+  async since(iso: string, limit: number) {
+    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE t >= ? ORDER BY id LIMIT ?', [iso, limit])).map(sampleOf);
   }
 }
