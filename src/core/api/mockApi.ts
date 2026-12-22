@@ -57,6 +57,9 @@ const STATE_KEY = 'mock-server-state-v2';
 const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
 export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
 
+/** Mock server copy of PATCH /me/preferences (null = organization default). */
+let mockLanguage: string | null = null;
+
 export function createMockApi(deps: {
   kv: KeyValue;
   platform: 'android' | 'ios' | 'web';
@@ -373,6 +376,16 @@ export function createMockApi(deps: {
       for (const k of ['lat', 'lng', 'checkInLat', 'checkInLng', 'checkInAt', 'completedAt', 'checkOutAt', 'checkOutLat', 'checkOutLng']) delete payload[k];
       const category = stateOf(demoBootstrap.workflows.visit, to)?.category;
       const now = new Date().toISOString();
+      // Backend 9a47ef3 (visit-execution): attendance first — refused for good (REJECTED, details.permanent).
+      if (category === 'IN_PROGRESS' && (demoBootstrap.policy?.visit as Record<string, unknown> | undefined)?.requireAttendance !== false) {
+        const days = Object.values(state!.records.attendance).filter((a) => !a._deleted && typeof a.checkInAt === 'string' && a.checkInAt <= now);
+        if (!days.length) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'Check in to attendance before starting a visit', details: { reason: 'ATTENDANCE_REQUIRED', permanent: true } } };
+        }
+        if (!days.some((a) => !a.checkOutAt || String(a.checkOutAt) >= now)) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'The attendance day is already checked out', details: { reason: 'DAY_CHECKED_OUT', permanent: true } } };
+        }
+      }
       if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
       else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
       if (category === 'DONE') {
@@ -651,6 +664,15 @@ export function createMockApi(deps: {
       online();
       await wait();
       return field.markRead(body);
+    },
+    async myPreferences() {
+      online();
+      return { language: mockLanguage };
+    },
+    async setMyLanguage(language) {
+      online();
+      mockLanguage = language;
+      return { language };
     },
     async registerPushToken(body) {
       online();

@@ -240,6 +240,8 @@ export type PushErrorDetails = {
   /** PHASE9 §11.3: BLOCKED_BY_POLICY OUTSIDE_GEOFENCE — how far from the anchor, and its radius (metres). */
   distanceM?: number;
   radiusM?: number;
+  /** Backend 9a47ef3: REJECTED FORBIDDEN that a resend can never turn into an acceptance (see permanentForbidden). */
+  permanent?: boolean;
 };
 
 /**
@@ -260,6 +262,8 @@ export const PERMANENT_FORBIDDEN_REASONS: ReadonlySet<string> = new Set([
 export function permanentForbidden(code: string | null | undefined, details: unknown): boolean {
   if (code !== 'FORBIDDEN' || !details || typeof details !== 'object') return false;
   const d = details as Record<string, unknown>;
+  // Backend 9a47ef3: REJECTED + details.permanent true; the reason list stays for older servers (BLOCKED_BY_POLICY).
+  if (d.permanent === true) return true;
   return typeof d.reason === 'string' && PERMANENT_FORBIDDEN_REASONS.has(d.reason) && typeof d.permission !== 'string';
 }
 /** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */

@@ -74,6 +74,8 @@ export const KEYS = {
   lastTrackingConsent: 'tracking.lastConsent',
   /** Push token registration { id, token, userId } (§2, mock provider in Phase 9). */
   pushTokenRegistration: 'notify.pushToken',
+  /** Backend 9a47ef3 §11.14: the language the server has for this user { userId, language } (sent / confirmed). */
+  languageOnServer: 'prefs.languageOnServer',
   /** Last fetched in-app notifications (session vault: readable offline). */
   notificationsCache: 'notify.cache',
   // secure

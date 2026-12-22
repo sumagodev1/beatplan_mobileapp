@@ -82,12 +82,14 @@ async function setup(revoked: string[] = []) {
 describe('sync push visit rules (mock mirrors sync-push.service)', () => {
   it('CREATE with payload.status UNPLANNED starts there; check-in follows', async () => {
     const { engine, accepted } = await setup();
+    await engine.enqueue({ entity: 'attendance', entityId: 'att-open', op: 'CREATE', payload: { checkInAt: '2000-01-01T00:00:00.000Z' }, baseVersion: null }); // attendance first
     const create = await engine.enqueue({ entity: 'visit', entityId: 'v-u1', op: 'CREATE', payload: { customerId: 'c-1', plannedDate: '2026-12-16', status: 'UNPLANNED' }, baseVersion: null });
     await engine.enqueue({ entity: 'visit', entityId: 'v-u1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS', checkInLat: 20, checkInLng: 73 }, baseVersion: null, dependsOn: create.operationId });
     const r = await engine.syncNow();
-    expect(r.accepted).toBe(2);
-    expect(accepted[0]).toMatchObject({ id: 'v-u1', status: 'UNPLANNED' });
-    expect(accepted[1]).toMatchObject({ id: 'v-u1', status: 'IN_PROGRESS' });
+    expect(r.accepted).toBe(3);
+    const visits = accepted.filter((a) => (a as { id?: string }).id === 'v-u1');
+    expect(visits[0]).toMatchObject({ id: 'v-u1', status: 'UNPLANNED' });
+    expect(visits[1]).toMatchObject({ id: 'v-u1', status: 'IN_PROGRESS' });
   });
   it('UNPLANNED without visit.unplanned.create → FORBIDDEN { permission }; a non-entry start state → INVALID_TRANSITION', async () => {
     const { engine } = await setup([VISIT_UNPLANNED_PERMISSION]);

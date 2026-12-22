@@ -4,7 +4,7 @@
  * queued offline with its operation id and sent on the next sync.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, fileQueue, repos, useApp } from '../core/app';
+import { actions, api, engine, fileQueue, i18n, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
@@ -372,5 +372,41 @@ describe('simulator re-test (1): attendance first and removing a refused check-i
     expect(discarded).toEqual(['op-ci', 'op-done']);
     expect(mockDb.runAsync).toHaveBeenCalledWith('DELETE FROM files WHERE id = ?', ['ph-1']);
     expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/ph-1.jpg']);
+  });
+});
+
+describe('backend 9a47ef3 §11.14: the person language goes to the server', () => {
+  it('after sign-in: read first, write only when it differs; once confirmed nothing is sent; a switch offline goes on the next try', async () => {
+    await signIn();
+    await new Promise((r) => setTimeout(r, 0));
+    await AsyncStorage.removeItem('prefs.languageOnServer');
+    const read = jest.spyOn(api, 'myPreferences').mockResolvedValue({ language: 'en' });
+    const write = jest.spyOn(api, 'setMyLanguage').mockImplementation(async (language) => ({ language }));
+    await i18n.changeLanguage('mr');
+    await actions.syncLanguage();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith('mr');
+    await actions.syncLanguage();
+    expect(write).toHaveBeenCalledTimes(1);
+    // offline switch: nothing sent, sent when back online (no new read: the server value is known)
+    useApp.setState({ online: false });
+    await i18n.changeLanguage('hi');
+    await actions.syncLanguage();
+    expect(write).toHaveBeenCalledTimes(1);
+    useApp.setState({ online: true });
+    await actions.syncLanguage();
+    expect(write).toHaveBeenLastCalledWith('hi');
+    expect(read).toHaveBeenCalledTimes(1);
+    await i18n.changeLanguage('en');
+  });
+  it('the server already has the language: no write', async () => {
+    await signIn();
+    await new Promise((r) => setTimeout(r, 0));
+    await AsyncStorage.removeItem('prefs.languageOnServer');
+    jest.spyOn(api, 'myPreferences').mockResolvedValue({ language: 'en' });
+    const write = jest.spyOn(api, 'setMyLanguage');
+    await i18n.changeLanguage('en');
+    await actions.syncLanguage();
+    expect(write).not.toHaveBeenCalled();
   });
 });

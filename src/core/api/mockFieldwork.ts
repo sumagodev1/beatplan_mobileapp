@@ -204,16 +204,23 @@ export function createMockFieldwork(deps: {
     });
     s.notifications[userId] = [
       note('issue.raised', 'ISSUE_RAISED', 'Reply on your issue', 'Your manager replied: please share the photo.', { route: 'issues', params: {} }, false, 0),
-      note('task.assigned', 'TASK_ASSIGNED', 'New task assigned', 'Check shelf display at Shree Kirana — due tomorrow.', null, false, 1),
+      note('task.assigned', 'TASK_ASSIGNED', 'New task assigned', 'Check shelf display at Shree Kirana — due tomorrow.', null, false, 1, {
+        title: L('New task assigned', 'नया कार्य सौंपा गया', 'नवीन काम दिले'),
+        body: L('Check shelf display at Shree Kirana — due tomorrow.', 'श्री किराना में शेल्फ डिस्प्ले जाँचें — कल तक।', 'श्री किराणा येथे शेल्फ डिस्प्ले तपासा — उद्यापर्यंत.'),
+      }),
       note('exception.missed', 'VISIT_MISSED', 'Missed visit recorded', 'A visit yesterday was marked missed.', null, false, 2),
       note('planning.published', 'PLAN_PUBLISHED', 'Weekly plan published', 'Your plan for this week is ready.', { route: 'plans', params: {} }, true, 3),
     ];
   }
-  function note(templateKey: string, eventCode: string, title: string, body: string, link: NotificationItem['link'], read: boolean, ageH: number): NotificationItem {
+  function note(
+    templateKey: string, eventCode: string, title: string, body: string, link: NotificationItem['link'], read: boolean, ageH: number,
+    // §11.14: the text in every organization language ({} = only the sent language, like older rows)
+    labels: { title: Record<string, string>; body: Record<string, string> } = { title: {}, body: {} },
+  ): NotificationItem {
     const at = new Date(deps.now() - ageH * 3_600_000).toISOString();
     return {
-      id: `n-${templateKey}-${ageH}-${Math.round(deps.now() / 1000)}`, eventCode, eventLabels: null, templateKey, title, body, link, urgent: false, mandatory: false,
-      readAt: read ? at : null, createdAt: at,
+      id: `n-${templateKey}-${ageH}-${Math.round(deps.now() / 1000)}`, eventCode, eventLabels: null, templateKey, title, body, titleLabels: labels.title, bodyLabels: labels.body, link, urgent: false,
+      mandatory: false, readAt: read ? at : null, createdAt: at,
     };
   }
 

@@ -4,6 +4,7 @@ import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
 import type { NotificationItem } from '../../core/fieldwork/contract';
+import { notificationText } from '../../core/fieldwork/notifications';
 import { label } from '../../core/workflow/workflow';
 import { formatDateTime } from '../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, OfflineBanner, Pill, Row, Screen, ScreenHeader } from '../../ui/components';
@@ -141,19 +142,20 @@ function Notifications() {
         renderItem={({ item }) => {
           const unreadRow = !item.readAt;
           const event = item.eventLabels ? label(item.eventLabels, i18n.language, item.eventCode) : null;
+          const text = notificationText(item, i18n.language);
           return (
             <Card
               testID={`notification-${item.id}`}
               onPress={() => void open(item)}
-              accessibilityLabel={[unreadRow ? t('notifications.unread') : null, item.title, item.body].filter(Boolean).join(', ')}
+              accessibilityLabel={[unreadRow ? t('notifications.unread') : null, text.title, text.body].filter(Boolean).join(', ')}
               selected={unreadRow}
             >
               <Row style={{ flexWrap: 'wrap' }}>
-                <Body style={{ flex: 1, fontWeight: unreadRow ? '700' : '400' }}>{item.title}</Body>
+                <Body style={{ flex: 1, fontWeight: unreadRow ? '700' : '400' }}>{text.title}</Body>
                 {unreadRow ? <Pill tone="primary" label={t('notifications.new')} testID={`notification-${item.id}-new`} /> : null}
                 {item.urgent ? <Pill tone="danger" label={t('notifications.urgent')} /> : null}
               </Row>
-              {item.body ? <Body muted>{item.body}</Body> : null}
+              {text.body ? <Body muted>{text.body}</Body> : null}
               <Body muted>{[event, item.createdAt ? formatDateTime(item.createdAt, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
             </Card>
           );

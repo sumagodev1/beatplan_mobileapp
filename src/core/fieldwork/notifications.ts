@@ -76,3 +76,15 @@ export type StoredPushToken = { id: string; token: string; userId: string };
 export function pushTokenNeedsRegistration(stored: StoredPushToken | null | undefined, token: string, userId: string): boolean {
   return !stored || stored.token !== token || stored.userId !== userId;
 }
+
+/**
+ * §11.14: the title / body in the phone's language (`titleLabels[lang] ?? title`), for the inbox and for a push shown
+ * on the phone. The server's own text (the person's language when it was sent) is the fallback.
+ */
+export function notificationText(n: Pick<NotificationItem, 'title' | 'body'> & Partial<Pick<NotificationItem, 'titleLabels' | 'bodyLabels'>>, lang: string): { title: string; body: string } {
+  const pick = (labels: Record<string, string> | undefined, fallback: string) => {
+    const base = lang.split('-')[0] ?? lang;
+    return (labels && (labels[lang] || labels[base])) || fallback;
+  };
+  return { title: pick(n.titleLabels, n.title), body: pick(n.bodyLabels, n.body) };
+}

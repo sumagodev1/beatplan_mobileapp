@@ -916,6 +916,7 @@ export const actions = {
     void actions.heartbeat(true);
     await actions.refreshTrackingConfig();
     void actions.registerPushToken();
+    void actions.syncLanguage();
     void actions.refreshUnreadCount();
     await actions.syncNow(true);
   },
@@ -1089,6 +1090,7 @@ export const actions = {
     // PHASE9 §5.1: a tracking-policy change shows up as a new policy hash (no tenant-config bump is promised for it).
     await actions.refreshTrackingConfig();
     void actions.registerPushToken();
+    void actions.syncLanguage();
     return outcome;
   },
 
@@ -1562,6 +1564,28 @@ export const actions = {
     return after;
   },
   notificationLink: linkOf,
+  /**
+   * Backend 9a47ef3 §11.14: the server sends notifications in the person's language. The phone's language goes to
+   * PATCH /me/preferences when it differs from what the server has: after sign-in (read first), on a language switch,
+   * and — when that happened offline — on the next heartbeat (the pending state is "not confirmed for this user and
+   * language"). A plain set, so sending it again is harmless.
+   */
+  async syncLanguage(): Promise<void> {
+    const userId = get().bootstrap?.user?.id;
+    if (!get().online || get().session !== 'signedIn' || !userId) return;
+    const language = (i18n.language || '').split('-')[0] || null;
+    if (!language) return;
+    try {
+      const known = await kv.getJSON<{ userId: string; language: string | null }>(KEYS.languageOnServer);
+      if (known?.userId === userId && known.language === language) return;
+      // First time for this user on this phone: the server may already have it (no write then).
+      const server = known?.userId === userId ? known.language : (await api.myPreferences()).language;
+      if (server !== language) await api.setMyLanguage(language);
+      await kv.setJSON(KEYS.languageOnServer, { userId, language });
+    } catch {
+      // offline / older server (404): tried again on the next heartbeat or language switch
+    }
+  },
   /** Mock push provider until FCM / APNs keys and the dev-client build exist (GAPS). Idempotent per device + user. */
   async registerPushToken(): Promise<void> {
     const boot = get().bootstrap;
@@ -2082,7 +2106,7 @@ const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
   sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache],
+    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */

@@ -153,6 +153,7 @@ describe('mock server mirrors §11.8.1 / §11.8.7', () => {
   });
   it('visit actions: lat / lng are check-in GPS when entering IN_PROGRESS, check-out GPS otherwise (server time)', async () => {
     const { push } = await mock();
+    expect((await push({ entity: 'attendance', entityId: 'att-open', op: 'CREATE', payload: { checkInAt: '2000-01-01T00:00:00.000Z' }, baseVersion: null })).status).toBe('ACCEPTED'); // attendance first
     const a = await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS', lat: 20.01, lng: 73.79 }, baseVersion: 1 });
     expect(a.status).toBe('ACCEPTED');
     expect(a.serverRecord).toMatchObject({ checkInLat: 20.01, checkInLng: 73.79, checkOutLat: null });

@@ -95,7 +95,7 @@ describe('§3.2 clock offset', () => {
 
 describe('§2 notifications helpers', () => {
   const n = (id: string, readAt: string | null = null, createdAt = '2026-12-21T10:00:00Z'): NotificationItem =>
-    ({ id, eventCode: 'E', eventLabels: null, templateKey: 't', title: id, body: '', link: null, urgent: false, mandatory: false, readAt, createdAt });
+    ({ id, eventCode: 'E', eventLabels: null, templateKey: 't', title: id, body: '', titleLabels: {}, bodyLabels: {}, link: null, urgent: false, mandatory: false, readAt, createdAt });
   it('first page replaces (server wins), later pages append without duplicates', () => {
     expect(mergeNotifications([n('a'), n('b')], [n('c')], true).map((x) => x.id)).toEqual(['c']);
     expect(mergeNotifications([n('a')], [n('a', 'r'), n('b')], false).map((x) => [x.id, x.readAt])).toEqual([['a', 'r'], ['b', null]]);

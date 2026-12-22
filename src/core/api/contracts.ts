@@ -315,6 +315,10 @@ export interface BeatplanApi {
   markNotificationsRead(body: { ids?: string[]; all?: true }): Promise<{ updated: number }>;
   /** POST /me/push-tokens { provider, token } (device from X-Device-Id) → { id }. */
   registerPushToken(body: PushTokenRequest): Promise<{ id: string }>;
+  /** GET /me/preferences → { language } (null = organization default). Backend 9a47ef3 §11.14. */
+  myPreferences(): Promise<{ language: string | null }>;
+  /** PATCH /me/preferences { language } — the person's language for notifications (idempotent: a plain set). */
+  setMyLanguage(language: string | null): Promise<{ language: string | null }>;
   /** DELETE /me/push-tokens/:id (sign-out; best effort). */
   deletePushToken(id: string): Promise<void>;
   /** POST /files/presign-upload (Idempotency-Key) → FileUploadTicket (fileId = the phone's id; re-presign resumes). */

@@ -118,6 +118,8 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     notificationCount: async () => parseUnreadCount(await http.request<unknown>('/me/notifications/count')),
     markNotificationsRead: (body) => http.request('/me/notifications/read', { method: 'POST', body }),
     registerPushToken: (body) => http.request('/me/push-tokens', { method: 'POST', body, idempotencyKey: uuid() }),
+    myPreferences: () => http.request('/me/preferences'),
+    setMyLanguage: (language) => http.request('/me/preferences', { method: 'PATCH', body: { language } }),
     async deletePushToken(id) {
       await http.request(`/me/push-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
     },

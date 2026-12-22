@@ -616,7 +616,7 @@
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough leave balance for these days.",
     "field": {
-      "OFFLINE_NOT_ALLOWED": "Your organization does not allow attendance to be marked offline. Try again when you are online.",
+      "OFFLINE_NOT_ALLOWED": "Your organization does not allow attendance to be marked offline, so this one cannot be sent. Remove it and mark your attendance again while online.",
       "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
       "OUTSIDE_GEOFENCE": "You are outside the allowed area for attendance.",
       "OUTSIDE_GEOFENCE_m": "You are {{distance}} m away; attendance is allowed within {{radius}} m.",
@@ -649,7 +649,8 @@
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
     "EVIDENCE_REQUIRED_signature": "A signature is needed. Ask the {{customer}} to sign and try again.",
     "EVIDENCE_REQUIRED_form": "Fill in the {{visit}} form and try again.",
-    "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again."
+    "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again.",
+    "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone."
   },
   "validation": {
     "required": "This field is required.",

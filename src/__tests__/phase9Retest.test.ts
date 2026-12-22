@@ -13,6 +13,8 @@ import { ApiError } from '../core/api/types';
 import { filesOfRemovedOps, type LocalFileRef } from '../core/fieldwork/files';
 import { forbiddenText } from '../ui/syncGroups';
 import en from '../i18n/locales/en.json';
+import { notificationText } from '../core/fieldwork/notifications';
+import { taskRecordSchema } from '../core/fieldwork/contract';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: jest.fn(), useLocalSearchParams: jest.fn(() => ({})) }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
@@ -127,5 +129,48 @@ describe('engine: a refused check-in and the completion waiting on it', () => {
     await engine.discard(ci.operationId, () => true);
     await engine.syncNow();
     expect((await engine.listOperations()).find((o) => o.operationId === done.operationId)).toMatchObject({ status: 'FAILED', lastErrorCode: DEPENDENCY_REFUSED });
+  });
+});
+
+describe('backend 9a47ef3 alignment', () => {
+  it('REJECTED FORBIDDEN details.permanent: refusal for any reason; unknown reason → generic permanent text', () => {
+    expect(permanentForbidden('FORBIDDEN', { reason: 'SOMETHING_NEW', permanent: true })).toBe(true);
+    expect(retryUseless(op({ lastErrorDetails: { reason: 'SOMETHING_NEW', permanent: true } }))).toBe(true);
+    expect(forbiddenText({ lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'SOMETHING_NEW', permanent: true } })).toEqual({ key: 'errors.FORBIDDEN_permanent', code: 'FORBIDDEN · SOMETHING_NEW', disclosure: false });
+    expect(forbiddenText({ lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'DAY_CHECKED_OUT', permanent: true } })?.key).toBe('errors.field.DAY_CHECKED_OUT');
+    expect(forbiddenText({ lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'OFFLINE_NOT_ALLOWED', permanent: true } })?.key).toBe('errors.field.OFFLINE_NOT_ALLOWED');
+    expect((en as { errors: { field: Record<string, string> } }).errors.field.OFFLINE_NOT_ALLOWED).not.toMatch(/try again/i);
+  });
+  it('the engine stores REJECTED FORBIDDEN permanent as refused and the waiting completion as DEPENDENCY_REFUSED', async () => {
+    const store = new MemoryOutboxStore();
+    const transport: SyncTransport = {
+      async push(ops) {
+        return ops.map((o) => ({ operationId: o.operationId, status: 'REJECTED' as const, error: { code: 'FORBIDDEN', message: 'checked out', details: { reason: 'DAY_CHECKED_OUT', permanent: true } } }));
+      },
+      async pull() {
+        return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
+      },
+    };
+    const applier: LocalApplier = { async onAccepted() {}, async applyChanges() {}, async resetDataset() {}, async applyServerRecord() {} };
+    let n = 0;
+    const engine = new SyncEngine({ store, cursors: new MemoryCursorStore(), applier, transport, uuid: () => `op-${++n}`, isFinalRefusal } as never);
+    const ci = await engine.enqueue({ entity: 'visit', entityId: 'v1', op: 'ACTION', action: 'check_in', payload: {}, baseVersion: 1 });
+    const done = await engine.enqueue({ entity: 'visit', entityId: 'v1', op: 'ACTION', action: 'complete', payload: {}, baseVersion: 1, dependsOn: ci.operationId });
+    await engine.syncNow();
+    await engine.syncNow();
+    const ops = await engine.listOperations();
+    expect(ops.find((o) => o.operationId === ci.operationId)).toMatchObject({ status: 'FAILED', lastErrorDetails: { reason: 'DAY_CHECKED_OUT', permanent: true } });
+    expect(ops.find((o) => o.operationId === done.operationId)?.lastErrorCode).toBe(DEPENDENCY_REFUSED);
+  });
+  it('notification text in the phone language: titleLabels / bodyLabels, else the sent text', () => {
+    const n = { title: 'New task assigned', body: 'Check shelf', titleLabels: { en: 'New task assigned', mr: 'नवीन काम दिले' }, bodyLabels: { mr: 'शेल्फ तपासा' } };
+    expect(notificationText(n, 'mr')).toEqual({ title: 'नवीन काम दिले', body: 'शेल्फ तपासा' });
+    expect(notificationText(n, 'hi')).toEqual({ title: 'New task assigned', body: 'Check shelf' });
+    expect(notificationText({ title: 'T', body: 'B' }, 'mr')).toEqual({ title: 'T', body: 'B' });
+  });
+  it('a pulled task keeps its latest escalation', () => {
+    const t = taskRecordSchema.parse({ id: 't1', status: 'OPEN', version: 2, escalation: { level: 1, escalatedTo: 'u-9', escalatedToName: 'Priya', at: '2026-12-22T10:00:00Z' } });
+    expect(t.escalation).toEqual({ level: 1, escalatedTo: 'u-9', escalatedToName: 'Priya', at: '2026-12-22T10:00:00Z' });
+    expect(taskRecordSchema.parse({ id: 't2', escalation: 'bad' }).escalation).toBeNull();
   });
 });

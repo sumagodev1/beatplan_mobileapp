@@ -93,6 +93,9 @@ export const notificationItemSchema = z.object({
   templateKey: z.string().catch(''),
   title: z.string().catch(''),
   body: z.string().catch(''),
+  /** Backend 9a47ef3 §11.14: title / body in every organization language ({} on older rows) — see notificationText. */
+  titleLabels: labels,
+  bodyLabels: labels,
   link: z.object({ route: z.string(), params: z.record(z.string(), z.unknown()).catch({}) }).nullable().catch(null),
   urgent: z.boolean().catch(false),
   mandatory: z.boolean().catch(false),
@@ -204,6 +207,11 @@ export const taskRecordSchema = z.object({
   attachmentFileIds: z.array(z.string()).catch([]),
   progressNote: strOrNull,
   lastComment: strOrNull,
+  /** §11.13 (backend 9a47ef3): the latest escalation, null when never escalated (stored; the screen is Phase 10). */
+  escalation: z
+    .object({ level: z.number().nullable().catch(null), escalatedTo: strOrNull, escalatedToName: strOrNull, at: z.string().catch('') })
+    .nullable()
+    .catch(null),
   version: z.number().catch(0),
 });
 export type TaskRecord = z.infer<typeof taskRecordSchema>;

@@ -204,7 +204,7 @@ const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, conf
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
 const pushErrorDetails: Required<PushErrorDetails> = {
-  permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', recordedDate: '', recordedAt: '', distanceM: 0, radiusM: 0,
+  permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', recordedDate: '', recordedAt: '', distanceM: 0, radiusM: 0, permanent: true,
 };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
@@ -992,7 +992,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.2 notifications: item fields, read body, count, keyset envelope; push token body + providers', () => {
     const item: Required<NotificationItem> = {
-      id: '', eventCode: '', eventLabels: null, templateKey: '', title: '', body: '', link: null, urgent: false, mandatory: false, readAt: null, createdAt: '',
+      id: '', eventCode: '', eventLabels: null, templateKey: '', title: '', body: '', titleLabels: {}, bodyLabels: {}, link: null, urgent: false, mandatory: false, readAt: null, createdAt: '',
     };
     expect(sorted(item)).toEqual(keysOf('NotificationItem'));
     expect(requiredOf('NotificationItem')).toEqual(sorted(item));
@@ -1128,6 +1128,8 @@ d('PHASE9 §11.6–§11.11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(Object.keys(expenseActionOp('e', 'submit', 1, 'c').op.payload as object).filter((k) => !keysOf('SyncCommentPayload').includes(k))).toEqual([]);
     expect(Object.keys(cancelOp('leave_request', 'l', 1, 'c').op.payload as object).filter((k) => !keysOf('SyncCommentPayload').includes(k))).toEqual([]);
     expect(Object.keys(taskRecordSchema.shape.evidenceRule.unwrap().unwrap().shape).sort()).toEqual(keysOf('TaskEvidenceRule'));
+    // §11.13: the latest escalation on the phone record
+    expect(Object.keys(taskRecordSchema.shape.escalation.unwrap().unwrap().shape).sort()).toEqual(keysOf('TaskEscalation'));
   });
 
   it('§11.8 expense push: CREATE / UPDATE payload = ExpenseClaimDraft without id, items = ExpenseItemInput; ACTION { comment? }', () => {

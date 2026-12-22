@@ -1,3 +1,4 @@
+import { FIELD_REASONS } from '../core/api/errorText';
 /**
  * Sync centre grouping and the "why on hold" message (pure, unit-tested; no React Native imports).
  * M-M1: work held until the organization turns a feature / the subscription back on is its own neutral group,
@@ -99,7 +100,10 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
   // Simulator re-test (1): refused for a rule of the work itself (ATTENDANCE_REQUIRED …), not a permission.
-  if (info.reason && !info.permission && permanentForbidden(op.lastErrorCode, op.lastErrorDetails)) return { key: `errors.field.${info.reason}`, code: `FORBIDDEN · ${info.reason}`, disclosure: false };
+  if (permanentForbidden(op.lastErrorCode, op.lastErrorDetails)) {
+    const known = !!info.reason && (FIELD_REASONS as readonly string[]).includes(info.reason);
+    return { key: known ? `errors.field.${info.reason}` : 'errors.FORBIDDEN_permanent', code: info.reason ? `FORBIDDEN · ${info.reason}` : 'FORBIDDEN', disclosure: false };
+  }
   // PHASE7 §11.7.4: a transition with several permissions names them all (any one of them is enough).
   const keys = info.anyOf.length > 1 ? info.anyOf.join(' / ') : info.permission;
   return {
