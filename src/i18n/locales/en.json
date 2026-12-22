@@ -1106,6 +1106,19 @@
       "claimNo": "Claim number",
       "title": "Title",
       "byType": "By type"
+    },
+    "facts": {
+      "range": "{{from}} – {{to}}",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "due": "Due {{when}}",
+      "kind": {
+        "MISSED_CHECK_IN": "Missed check-in",
+        "MISSED_CHECK_OUT": "Missed check-out",
+        "WRONG_TIME": "Wrong time",
+        "MARK_PRESENT": "Mark present",
+        "WORK_TYPE": "Work type"
+      }
     }
   },
   "calendar": {

@@ -157,6 +157,20 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(screen.getByTestId('notifications-read-all').props.accessibilityState?.disabled).toBe(true);
   });
 
+  it('backend 115cb33: new events (task.escalated, plan.published) render with their labels; a link to a screen the phone lacks opens nothing', async () => {
+    const esc = { ...note('n7', null), eventCode: 'task.escalated', eventLabels: { en: 'Task escalated', hi: 'कार्य आगे भेजा गया', mr: 'काम वरिष्ठांकडे पाठवले' }, title: 'Task escalated', body: 'Amit escalated Stock audit: urgent', link: { route: 'tasks', params: { id: 't-1' } } };
+    const plan = { ...note('n8', null), eventCode: 'plan.published', eventLabels: { en: 'New plan', hi: 'नया प्लान', mr: 'नवीन प्लॅन' }, link: { route: 'plans', params: { id: 'p-1' } } };
+    jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [esc, plan] as NotificationItem[], nextCursor: null });
+    jest.spyOn(actions, 'markNotificationsRead').mockResolvedValue([{ ...esc, readAt: 'x' }, { ...plan, readAt: 'x' }] as NotificationItem[]);
+    render(<Notifications />);
+    expect(await screen.findByTestId('notification-n7')).toHaveTextContent(new RegExp(esc.eventLabels[lng]));
+    expect(await screen.findByTestId('notification-n8')).toHaveTextContent(new RegExp(plan.eventLabels[lng]));
+    await act(async () => fireEvent.press(screen.getByTestId('notification-n7')));
+    expect(router.push).not.toHaveBeenCalled();
+    await act(async () => fireEvent.press(screen.getByTestId('notification-n8')));
+    expect(router.push).toHaveBeenCalledWith('/(app)/plans');
+  });
+
   it('notifications: empty state', async () => {
     jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [], nextCursor: null });
     render(<Notifications />);

@@ -290,7 +290,7 @@ function ApprovalDetailScreen() {
       ? formatDate(period.from, i18n.language)
       : t('plan.approval.periodValue', { from: formatDate(period.from, i18n.language), to: formatDate(period.to, i18n.language) })
     : null;
-  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalText.title(approvalTitle(s, i18n.language), s.entityKey);
+  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalText.title(s, approvalTitle(s, i18n.language));
   const header = <ScreenHeader title={title} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
     <Screen testID="approval-screen" header={header} footer={footer}>
@@ -308,6 +308,8 @@ function ApprovalDetailScreen() {
           {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
           {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
         </Row>
+        {approvalText.facts(s) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s)}</Body> : null}
+        {s.amount ? <Body testID="approval-amount" style={{ fontWeight: '700' }}>{approvalText.amount(s.amount)}</Body> : null}
         <Body testID="approval-what">{approvalTransitionText(t, approvalDisplay(s, i18n.language))}</Body>
         {approvalDisplay(s, i18n.language).rule ? <Body muted testID="approval-rule">{t('approvals.rule', { rule: approvalDisplay(s, i18n.language).rule })}</Body> : null}
         <Body muted>{t('approvals.requestedBy', { name: s.requester.name || t('common.notAvailable'), when: formatDateTime(s.createdAt, i18n.language) })}</Body>

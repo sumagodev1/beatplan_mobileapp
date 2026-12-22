@@ -1106,6 +1106,19 @@
       "claimNo": "दावा क्रमांक",
       "title": "शीर्षक",
       "byType": "प्रकारानुसार"
+    },
+    "facts": {
+      "range": "{{from}} – {{to}}",
+      "days_one": "{{count}} दिवस",
+      "days_other": "{{count}} दिवस",
+      "due": "मुदत {{when}}",
+      "kind": {
+        "MISSED_CHECK_IN": "चेक-इन राहिले",
+        "MISSED_CHECK_OUT": "चेक-आउट राहिले",
+        "WRONG_TIME": "चुकीची वेळ",
+        "MARK_PRESENT": "हजर नोंदवा",
+        "WORK_TYPE": "कामाचा प्रकार"
+      }
     }
   },
   "calendar": {

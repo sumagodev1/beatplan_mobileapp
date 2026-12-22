@@ -190,6 +190,15 @@ export const demoBootstrap: Bootstrap = {
       ],
     },
   },
+  // backend 115cb33 BootstrapVisitRules (same values as policy visit.*; SURVEY needs a photo)
+  visitRules: {
+    minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK',
+    purposes: [
+      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      { code: 'COLLECTION', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      { code: 'SURVEY', photoMin: 1, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+    ],
+  },
 };
 
 /** Master lists added by Phase 7 (PHASE7_CONTRACT §0, seed A2.1): seed data, never read by screens directly. */

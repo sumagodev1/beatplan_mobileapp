@@ -192,7 +192,7 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
 }
 
 /** PHASE9 §11.9: period / amount / subject from the request's snapshot data (same rules as the server). */
-function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject'> {
+function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject' | 'facts'> {
   const d = (r.snapshot?.data ?? r.record.data) as Record<string, unknown>;
   const str = (k: string) => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : null);
   const start = str('periodStart') ?? str('periodFrom') ?? str('fromDate') ?? str('date');
@@ -202,6 +202,16 @@ function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' 
     period: start && end ? { start, end, label: str('periodLabel') ?? (start === end ? start : `${start} – ${end}`) } : null,
     amount: total !== null ? { value: total, currency: str('currency') ?? 'INR' } : null,
     subject: person(r.requesterId) ?? null,
+    // backend 115cb33 ApprovalFacts (same keys as the server)
+    facts: {
+      leaveTypeCode: r.entityKey === 'leave_request' ? str('typeCode') : null,
+      from: str('fromDate') ?? str('periodFrom') ?? str('periodStart'),
+      to: str('toDate') ?? str('periodTo') ?? str('periodEnd'),
+      date: str('date'),
+      days: typeof d.days === 'number' ? d.days : null,
+      kindCode: r.entityKey === 'attendance_correction' ? str('kind') : null,
+      reasonCode: str('reasonCode'), categoryCode: str('categoryCode'), purposeCode: str('purposeCode'), dueAt: str('dueAt'), number: str('number'),
+    },
   };
 }
 

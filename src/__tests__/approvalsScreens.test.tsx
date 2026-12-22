@@ -644,6 +644,18 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(row).not.toHaveTextContent(/leave_request|CASUAL|2026-12-29/);
     expect(screen.getByTestId('approval-apr-c-amount')).toHaveTextContent(formatMoney(5400, 'INR', lng));
   });
+  it.each(LANGS)('backend facts (%s): plain server title, facts line from masters + org dates, entity label from the server', async (lng) => {
+    await setLang(lng);
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    const facts = { leaveTypeCode: 'CASUAL', from: '2026-12-29', to: '2026-12-29', date: null, days: 1, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
+    const item = { ...summaryOf(leave), title: 'Rahul Patil', facts, entityLabels: { en: 'Leave request', hi: 'छुट्टी अनुरोध', mr: 'रजा विनंती' }, box: 'mine' as const };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([item]);
+    render(<ApprovalsInbox />);
+    const row = await screen.findByTestId('approval-apr-l');
+    expect(screen.getByTestId('approval-apr-l-facts')).toHaveTextContent(`${casual.labels[lng]} · ${formatDate('2026-12-29', lng)} · ${tr('approvals.facts.days', { count: 1 })}`);
+    expect(row).toHaveTextContent(contains(item.entityLabels[lng]));
+    expect(row).not.toHaveTextContent(/CASUAL|2026-12-29|leave_request/);
+  });
   it('detail: no user-id row, no duplicated period / "Amount 1"; leave type label; readable field names', async () => {
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });
     jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: leave });

@@ -8,12 +8,16 @@ import { ApiError } from '../core/api/types';
 import { describeError, validationIssues } from '../core/api/errorText';
 import { resolveUploadUrl, verifyPutResponse, type PutResponse } from '../core/fieldwork/uploadPut';
 import { FileUploadQueue, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
-import { completionWarnings, visitRequirementsOf } from '../core/fieldwork/visitRequirements';
+import { completionWarnings, visitRequirementsFor, visitRequirementsOf, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
+import { CORRECTION_KINDS } from '../core/fieldwork/ops';
+import { planFieldChange } from '../core/fieldwork/records';
+import { taskRecordSchema } from '../core/fieldwork/contract';
+import { availableActions, nextStateFor } from '../core/workflow/workflow';
 import { dayProgress, visitPhase } from '../core/visitProgress';
 import { canDiscard, retryUseless } from '../core/sync/refusals';
 import type { OutboxOperation } from '../core/sync/types';
 import { isOwnFile, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
-import { readableApprovalTitle } from '../core/approvals';
+import { approvalFactParts, hasFacts, readableApprovalTitle } from '../core/approvals';
 import { isIdRow, recordSummary } from '../ui/forms/recordSummary';
 import { opTitle } from '../ui/syncGroups';
 import { formatDateTime, formatMoney, setOrgFormat } from '../i18n';
@@ -212,5 +216,47 @@ describe('L4: times follow the organization 12 / 24 h setting', () => {
     expect(formatDateTime('2026-12-22T13:24:00', 'en')).not.toMatch(/[AP]M/i);
     setOrgFormat({ dateFormat: 'DD/MM/YYYY', timeFormat: 'hh:mm A' });
     expect(formatDateTime('2026-12-22T13:24:00', 'en')).toMatch(/PM/i);
+  });
+});
+
+describe('backend 115cb33 alignment', () => {
+  const rules: BootstrapVisitRules = {
+    minDurationMin: 5, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: true, evidenceMissingAction: 'FLAG',
+    purposes: [{ code: 'SURVEY', photoMin: 2, signatureRequired: false, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: 15 }, { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: true, minDurationMin: null }],
+  };
+  it('bootstrap visitRules win over policy visit.* / master metadata; purpose rule nulls fall back to the policy values', () => {
+    const fallback = { policy: { minDurationMin: 99, photoRequired: true }, purposeMetadata: { photoMin: 9 } };
+    expect(visitRequirementsFor(rules, 'SURVEY', fallback)).toEqual({ minDurationMin: 15, photoMin: 2, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
+    expect(visitRequirementsFor(rules, 'ORDER', fallback)).toEqual({ minDurationMin: 5, photoMin: 0, signatureRequired: true, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
+    expect(visitRequirementsFor(rules, null, fallback).minDurationMin).toBe(5);
+    // older server / cached bootstrap: the previous reading
+    expect(visitRequirementsFor(undefined, 'SURVEY', fallback)).toMatchObject({ minDurationMin: 99, photoMin: 9 });
+    expect(visitRequirementsFor(demoBootstrap.visitRules, 'SURVEY', { policy: undefined }).photoMin).toBe(1);
+  });
+  it('MIN_DURATION params { minMinutes, actualMinutes } (older { minutes, required } still read)', () => {
+    const e = new ApiError('VALIDATION_FAILED', '', false, { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: 10, actualMinutes: 4.2 } }] });
+    expect(describeError(e)).toEqual({ key: 'errors.field.MIN_DURATION_n', params: { minutes: 4, required: 10 } });
+  });
+  it('approval facts: master labels, org dates, days, correction kind words; none → null', () => {
+    const fmt = {
+      date: (d: string) => d.split('-').reverse().join('/'), dateTime: (d: string) => `@${d}`, t: (k: string, o?: Record<string, unknown>) => `${k}${o ? JSON.stringify(o) : ''}`,
+      master: (l: string, c: string) => (l === 'leave_type' && c === 'CASUAL' ? 'Casual' : null),
+    };
+    const none = { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
+    expect(approvalFactParts({ ...none, leaveTypeCode: 'CASUAL', from: '2026-12-29', to: '2026-12-29', days: 1 }, fmt)).toEqual(['Casual', '29/12/2026', 'approvals.facts.days{"count":1}']);
+    expect(approvalFactParts({ ...none, number: 'CLM-1', categoryCode: 'NEW_CAT' }, fmt)).toEqual(['CLM-1', 'NEW_CAT']);
+    expect(approvalFactParts({ ...none, from: '2026-12-01', to: '2026-12-03' }, fmt)).toEqual(['approvals.facts.range{"from":"01/12/2026","to":"03/12/2026"}']);
+    expect(approvalFactParts({ ...none, kindCode: 'WRONG_TIME', date: '2026-12-20' }, fmt)[0]).toMatch(/^approvals\.facts\.kind\.WRONG_TIME/);
+    expect(hasFacts(none)).toBe(false);
+    expect(hasFacts(null)).toBe(false);
+    for (const loc of [en, hi, mr] as unknown as { approvals: { facts: { kind: Record<string, string> } } }[]) expect(Object.keys(loc.approvals.facts.kind).sort()).toEqual([...CORRECTION_KINDS].sort());
+  });
+  it('task escalate: a self transition in the workflow; a pulled task with escalation history is stored as sent', () => {
+    const wf = { states: [{ code: 'OPEN', category: 'OPEN', labels: {} }], transitions: [{ from: 'OPEN', to: 'OPEN', action: 'escalate', labels: { en: 'Escalate' } }] } as never;
+    expect(availableActions(wf, 'OPEN')).toContain('escalate');
+    expect(nextStateFor(wf, 'OPEN', 'escalate')).toBe('OPEN');
+    const record = { id: 't1', version: 3, status: 'OPEN', history: [{ kind: 'TRANSITION', action: 'escalate', fromState: 'OPEN', toState: 'OPEN', data: { escalatedTo: 'u-9', level: 2 } }] };
+    expect(planFieldChange('tasks', { id: 't1', entity: 'task', version: 3, record } as never, false)).toEqual({ kind: 'upsert', row: { entity: 'task', id: 't1', dataset: 'tasks', version: 3, record } });
+    expect(taskRecordSchema.parse(record)).toMatchObject({ id: 't1', status: 'OPEN', version: 3 });
   });
 });

@@ -15,6 +15,7 @@ export const MASTER_LIST = {
   missedReason: 'missed_reason',
   visitPurpose: 'visit_purpose',
   leaveType: 'leave_type',
+  taskCategory: 'task_category',
   targetType: 'target_type',
   issueType: 'issue_type',
   duplicateOverrideReason: 'duplicate_override_reason',

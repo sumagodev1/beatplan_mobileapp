@@ -23,7 +23,7 @@ import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, visitRequirementsOf } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, visitRequirementsFor } from '../../../core/fieldwork/visitRequirements';
 import { RecordFlags } from '../../../ui/recordFlags';
 
 /**
@@ -53,6 +53,7 @@ function VisitScreen() {
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   // H3a: effective visit policy from the bootstrap (minimum duration, evidence) — warned before submitting.
   const visitPolicy = useApp((s) => s.bootstrap?.policy?.visit);
+  const visitRules = useApp((s) => s.bootstrap?.visitRules);
   const theme = useTheme();
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
   // (location disclosure first).
@@ -80,7 +81,7 @@ function VisitScreen() {
     // H3a: the purpose's master metadata overrides the visit policy (photoMin, minDurationMin, signatureRequired).
     const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
     const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null };
+    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null };
   }, [id, plansOn]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
@@ -297,7 +298,7 @@ function VisitScreen() {
           />
           {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
           {mode === 'complete'
-            ? completionWarnings(visitRequirementsOf(visitPolicy, data?.purposeMeta), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: 0, signature: false }).map((w) => (
+            ? completionWarnings(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: 0, signature: false }).map((w) => (
                 <Body key={w.key} testID={`visit-warn-${w.key.split('.').pop()}`} style={{ color: w.blocking ? theme.danger : theme.warning }}>
                   {t(w.key, w.params)}
                 </Body>

@@ -28,6 +28,7 @@ import type {
   Tokens,
   WorkflowTransition,
 } from '../core/api/contracts';
+import type { BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
 import { RECORD_DATA_SOURCES } from '../core/approvals';
@@ -133,7 +134,9 @@ const bootstrap: Required<Bootstrap> = {
   calendar: null,
   tracking: null,
   team: { hasTeam: false, directCount: 0, subtreeCount: 0 },
+  visitRules: { minDurationMin: 0, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK', purposes: [] },
 };
+const purposeRule: Required<BootstrapVisitRules['purposes'][number]> = { code: '', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
 const hierarchy: Required<HierarchySummary> = { reporting: null, territory: null };
 const position: Required<HierarchyPosition> = { nodeId: '', nodeName: '', nodeCode: '', levelLabel: {}, breadcrumb: [] };
@@ -303,6 +306,11 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
     expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
     expect(sorted(bootstrap.team!)).toEqual(keysOf('BootstrapTeam'));
     expect(requiredOf('BootstrapTeam')).toEqual(sorted(bootstrap.team!));
+    // backend 115cb33: visit Complete requirements
+    expect(sorted(bootstrap.visitRules!)).toEqual(keysOf('BootstrapVisitRules'));
+    expect(requiredOf('BootstrapVisitRules')).toEqual(sorted(bootstrap.visitRules!));
+    expect(sorted(purposeRule)).toEqual(keysOf('VisitPurposeRule'));
+    expect(schemas().BootstrapVisitRules!.properties!.shortDurationAction!.enum).toEqual(['BLOCK', 'FLAG']);
     expect(sorted(branding)).toEqual(Object.keys(b$.tenant!.properties!.branding!.properties!).sort());
     expect(b$.modules!.items).toMatchObject({ type: 'string' });
   });
@@ -507,6 +515,7 @@ const inboxItem: Required<ApprovalSummary> = {
   entityLabels: {}, actionLabels: {}, fromStateLabels: {}, toStateLabels: {}, ruleLabels: {},
   step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
   period: { start: '', end: '', label: '' }, amount: { value: 0, currency: '' }, subject: { id: '', name: '' },
+  facts: { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null },
 };
 const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
 const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', startedAt: null, dueAt: null, escalationLevel: 0, approvers: [approver] };
@@ -541,6 +550,8 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(inboxItem.period!)).toEqual(nested('ApprovalInboxItem', 'period'));
     expect(sorted(inboxItem.amount!)).toEqual(nested('ApprovalInboxItem', 'amount'));
     expect(sorted(inboxItem.subject!)).toEqual(nested('ApprovalInboxItem', 'subject'));
+    expect(sorted(inboxItem.facts!)).toEqual(keysOf('ApprovalFacts'));
+    expect(requiredOf('ApprovalFacts')).toEqual(sorted(inboxItem.facts!));
   });
 
   it('ApprovalRequestDetail: same fields (record / form / workflow / can)', () => {

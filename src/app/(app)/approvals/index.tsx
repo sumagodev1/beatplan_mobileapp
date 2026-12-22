@@ -120,7 +120,7 @@ function ApprovalsInbox() {
             <Card
               testID={`approval-${item.id}`}
               onPress={() => router.push({ pathname: '/(app)/approvals/[id]', params: { id: item.id } })}
-              accessibilityLabel={`${text.title(approvalTitle(item, i18n.language), item.entityKey)}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
+              accessibilityLabel={`${text.title(item, approvalTitle(item, i18n.language))}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
               accessibilityHint={t('approvals.openHint')}
             >
               <Row>
@@ -128,7 +128,8 @@ function ApprovalsInbox() {
                 {item.step.overdue ? <Pill testID={`approval-${item.id}-overdue`} label={t('approvals.overdue')} tone="danger" /> : null}
                 {from ? <Pill icon="person" label={t('approvals.delegatedFrom', { name: from.name })} tone="info" /> : null}
               </Row>
-              <Body style={{ fontWeight: '700' }}>{text.title(approvalTitle(item, i18n.language), item.entityKey)}</Body>
+              <Body style={{ fontWeight: '700' }}>{text.title(item, approvalTitle(item, i18n.language))}</Body>
+              {text.facts(item) ? <Body testID={`approval-${item.id}-facts`}>{text.facts(item)}</Body> : null}
               {item.amount ? <Body testID={`approval-${item.id}-amount`} style={{ fontWeight: '700' }}>{text.amount(item.amount)}</Body> : null}
               <Body testID={`approval-${item.id}-what`} muted>{approvalTransitionText(t, approvalDisplay(item, i18n.language))}</Body>
               <Body muted>{t('approvals.requestedBy', { name: item.requester.name || t('common.notAvailable'), when: formatDateTime(item.createdAt, i18n.language) })}</Body>

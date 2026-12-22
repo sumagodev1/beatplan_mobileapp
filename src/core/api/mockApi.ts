@@ -379,14 +379,14 @@ export function createMockApi(deps: {
         payload.completedAt = now;
         // §11.12 (mirrors visit-execution): shorter than visit.minDurationMin → refused (BLOCK, details for the phone's
         // "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG).
-        const pol = (demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
+        const pol = (demoBootstrap.visitRules ?? demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
         const minDur = typeof pol.minDurationMin === 'number' ? pol.minDurationMin : null;
         const lasted = typeof current.checkInAt === 'string' ? Math.floor((Date.now() - Date.parse(current.checkInAt)) / 60_000) : null;
         if (minDur !== null && lasted !== null && lasted < minDur) {
           if (pol.shortDurationAction !== 'FLAG') {
             return {
               operationId: op.operationId, status: 'REJECTED',
-              error: { code: 'VALIDATION_FAILED', message: `A visit lasts at least ${minDur} minutes`, details: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: lasted, required: minDur } }] } },
+              error: { code: 'VALIDATION_FAILED', message: `A visit lasts at least ${minDur} minutes`, details: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: minDur, actualMinutes: lasted, minutes: lasted, required: minDur } }] } },
             };
           }
           payload.flags = [...new Set([...((current.flags as string[] | undefined) ?? []), 'SHORT_DURATION'])];

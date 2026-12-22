@@ -63,8 +63,9 @@ export function describeError(e: unknown): ErrorText {
     const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
     if (hit?.code === 'MIN_DURATION') {
       // Issue params { minutes, required }, or details { actualMinutes, minMinutes } (simulator run M1).
-      const minutes = hit.params?.minutes ?? detailNumber(e, 'actualMinutes');
-      const required = hit.params?.required ?? detailNumber(e, 'minMinutes');
+      // Backend 115cb33: params { minMinutes, actualMinutes } (minutes / required kept for older builds).
+      const minutes = hit.params?.actualMinutes ?? hit.params?.minutes ?? detailNumber(e, 'actualMinutes');
+      const required = hit.params?.minMinutes ?? hit.params?.required ?? detailNumber(e, 'minMinutes');
       if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
     }
     if (hit) return { key: `errors.field.${hit.code}` };

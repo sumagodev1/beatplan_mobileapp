@@ -1,3 +1,4 @@
+import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
 import type {
@@ -153,6 +154,8 @@ export type Bootstrap = {
   tracking?: TrackingConfig | null;
   /** PHASE9 §11.10 `BootstrapTeam` (reports-to chain, active people). Read through `teamOf` (runtime-validated). */
   team?: TeamBlock | null;
+  /** Backend 115cb33 (simulator H3): visit Complete requirements; absent from older servers / cached bootstraps. */
+  visitRules?: BootstrapVisitRules;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };

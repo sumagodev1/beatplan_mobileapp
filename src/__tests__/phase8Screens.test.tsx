@@ -642,7 +642,8 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     expect(screen.getAllByText(i18n.t('visit.phaseWaiting', { status: 'Completed' })).length).toBeGreaterThan(0);
   });
   it('Complete form warns before submitting: too short (policy from the bootstrap) and evidence', async () => {
-    useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, visit: { ...demoBootstrap.policy?.visit, minDurationMin: 10, shortDurationAction: 'BLOCK', photoRequired: true } } as never }) });
+    // backend 115cb33: bootstrap visitRules (policy visit.* is only the fallback for older servers)
+    useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 10, shortDurationAction: 'BLOCK', photoRequired: true }, policy: { ...demoBootstrap.policy, visit: { minDurationMin: 99 } } as never }) });
     const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 3 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
     jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
     useLocalSearchParams.mockReturnValue({ id: v.id });
