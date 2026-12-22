@@ -66,7 +66,9 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard } from './sync/refusals';
+import { canDiscard, leftScopeIssue } from './sync/refusals';
+import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
+import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
 import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
@@ -421,6 +423,25 @@ export const engine = new SyncEngine({
  * PHASE9 §1: evidence files follow their record (uploaded only once the record's ops reached the server). The PUT goes
  * straight to the storage URL of the ticket (no auth header); mock tickets (`mock://`) need no bytes.
  */
+/** Dataset that brings a record back after its refused op was removed (server wins). Corrections: local group only. */
+const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
+  customer: 'customers', visit: 'visits', attendance: 'attendance', task: 'tasks', expense_claim: 'expenses', leave_request: 'leave',
+};
+
+/**
+ * Simulator run M3: a wipe removes the evidence files on the phone too — every own file a local reference points to,
+ * plus the evidence folders. Never throws (logout / revoke must finish).
+ */
+async function wipeLocalEvidence(): Promise<void> {
+  let uris: string[] = [];
+  try {
+    uris = (await new SqliteFileRefStore(syncDb).listAll()).map((f) => f.localUri);
+  } catch {
+    // Database already gone / locked: the folders are still removed.
+  }
+  wipeEvidenceFiles(nativeFs, uris);
+}
+
 const fileTransport: FileTransport = {
   presign: (body, key) => api.presignUpload(body, key),
   complete: (id, sha256) => api.completeFile(id, sha256),
@@ -433,8 +454,15 @@ const fileTransport: FileTransport = {
     } catch {
       throw new FileReadError();
     }
-    const res = await fetch(ticket.url, { method: 'PUT', headers: ticket.headers, body: blob });
-    if (!res.ok) throw new ApiError(res.status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_FAILED', `Upload failed (${res.status})`, res.status >= 500);
+    // H2: a relative link (local storage driver) is resolved against the API host; the answer must prove the bytes
+    // were stored (never a dev-server page / manifest), else the queue retries.
+    let res: Response;
+    try {
+      res = await fetch(resolveUploadUrl(ticket.url, env.apiBaseUrl), { method: 'PUT', headers: ticket.headers, body: blob });
+    } catch {
+      throw new ApiError('NETWORK_ERROR', 'Upload failed (network)', true);
+    }
+    await verifyPutResponse(res);
   },
 };
 export const fileQueue = new FileUploadQueue({
@@ -810,6 +838,7 @@ export const actions = {
             throw new PreviousUserDataError(unsynced);
           }
         }
+        await wipeLocalEvidence();
         await wipeDatabase();
       }
       const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
@@ -1069,6 +1098,7 @@ export const actions = {
       engine.pause();
       // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
       await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+      if (wipe) await wipeLocalEvidence(); // M3: evidence bytes go with the data (read the references first)
       if (wipe) lockDatabaseUntilSignIn(); // nothing may re-create the DB until the next sign-in
       await clearLocalData(
         wipe,
@@ -1144,7 +1174,10 @@ export const actions = {
     newSessionEpoch();
     engine.pause();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
-    if (wipe) await wipeDatabase();
+    if (wipe) {
+      await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
+      await wipeDatabase();
+    }
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     set({ previousUserPending: null });
@@ -1351,12 +1384,20 @@ export const actions = {
    * local operation log with what it carried; the server copy (server wins) comes with the next pull.
    */
   async discardUnsendableOp(operationId: string) {
+    // Server wins: the server's copy is loaded right after, so this needs a connection (the Sync card says so).
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
     const op = await engine.discard(
       operationId,
-      (o) => canDiscard(o),
+      (o) => canDiscard(o) && !leftScopeIssue(o),
       (o) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null }),
     );
+    if (op) {
+      await syncRepos.applier.forgetRecord?.(op.entity, op.entityId);
+      const ds = DISCARD_REFETCH[op.entity];
+      if (ds) await engine.refetchDataset(ds);
+    }
     await afterLocalWrite();
+    if (op) void actions.syncNow();
     return op;
   },
   /**

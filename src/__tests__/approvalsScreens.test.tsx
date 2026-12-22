@@ -6,7 +6,7 @@
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
-import i18n, { formatDate, setTenantTerminology } from '../i18n';
+import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -618,5 +618,42 @@ describe('review M8 / L1 / L7 / H2 on the approval screens', () => {
     expect(await screen.findByTestId('record-cost')).toHaveTextContent(/50,000/);
     expect(screen.getByTestId('record-total')).toHaveTextContent(/99,999/); // stored, not recomputed (100,000)
     expect(screen.queryByTestId('record-mobileNote')).toBeNull(); // hidden for me AND no stored value
+  });
+});
+
+describe('Phase 9 simulator run L1: leave and claim requests read like words', () => {
+  const leaveData = { userId: '3f2b8c1e-1111-4222-8333-944445555666', userName: 'Rahul Patil', typeCode: 'CASUAL', fromDate: '2026-12-29', toDate: '2026-12-29', periodStart: '2026-12-29', periodEnd: '2026-12-29', days: 1, amount: 1, reason: 'Family', plannedVisits: 2 };
+  const leave = {
+    ...detail, id: 'apr-l', entityKey: 'leave_request', entityLabels: {}, title: 'Rahul Patil · CASUAL · 2026-12-29–2026-12-29', recordId: 'lr-1', action: 'approve', fromState: 'PENDING', toState: 'APPROVED',
+    record: { ...detail.record!, id: 'lr-1', entityKey: 'leave_request', data: leaveData }, form: null,
+  } as ApprovalDetail;
+  const casual = { id: 'm-c', listKey: 'leave_type', code: 'CASUAL', labels: { en: 'Casual', hi: 'आकस्मिक', mr: 'नैमित्तिक' }, sortOrder: 1, parentCode: null, metadata: null, active: true, version: 1 };
+  beforeEach(() => {
+    jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => (list === 'leave_type' ? [casual] : []) as never);
+  });
+  it.each(LANGS)('inbox (%s): leave title with the type label and org dates; core entity word; claim amount with currency', async (lng) => {
+    await setLang(lng);
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    const claim = { ...summary, id: 'apr-c', entityKey: 'expense_claim', entityLabels: {}, title: 'CLM-2026-DEMO01 · Rahul Patil', amount: { value: 5400, currency: 'INR' }, box: 'mine' as const };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ ...summaryOf(leave), box: 'mine' }, claim]);
+    render(<ApprovalsInbox />);
+    const row = await screen.findByTestId('approval-apr-l');
+    const day = formatDate('2026-12-29', lng);
+    expect(row).toHaveTextContent(contains(`Rahul Patil · ${casual.labels[lng]} · ${day}–${day}`));
+    expect(row).toHaveTextContent(contains(tr('approvals.coreEntity.leave_request')));
+    expect(row).not.toHaveTextContent(/leave_request|CASUAL|2026-12-29/);
+    expect(screen.getByTestId('approval-apr-c-amount')).toHaveTextContent(formatMoney(5400, 'INR', lng));
+  });
+  it('detail: no user-id row, no duplicated period / "Amount 1"; leave type label; readable field names', async () => {
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: leave });
+    render(<ApprovalDetailScreen />);
+    const box = await screen.findByTestId('approval-record-summary');
+    expect(screen.queryByTestId('approval-record-userId')).toBeNull();
+    expect(screen.queryByTestId('approval-record-amount')).toBeNull();
+    expect(screen.queryByTestId('approval-record-periodStart')).toBeNull();
+    expect(await screen.findByTestId('approval-record-typeCode')).toHaveProp('accessibilityLabel', `${tr('approvals.field.typeCode')}: Casual`);
+    expect(screen.getByTestId('approval-record-plannedVisits')).toHaveProp('accessibilityLabel', `${tr('approvals.field.plannedVisits')}: 2`);
+    expect(box).not.toHaveTextContent(/3f2b8c1e|CASUAL/);
   });
 });

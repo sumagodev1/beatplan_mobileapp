@@ -375,7 +375,23 @@ export function createMockApi(deps: {
       const now = new Date().toISOString();
       if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
       else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
-      if (category === 'DONE') payload.completedAt = now;
+      if (category === 'DONE') {
+        payload.completedAt = now;
+        // §11.12 (mirrors visit-execution): shorter than visit.minDurationMin → refused (BLOCK, details for the phone's
+        // "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG).
+        const pol = (demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
+        const minDur = typeof pol.minDurationMin === 'number' ? pol.minDurationMin : null;
+        const lasted = typeof current.checkInAt === 'string' ? Math.floor((Date.now() - Date.parse(current.checkInAt)) / 60_000) : null;
+        if (minDur !== null && lasted !== null && lasted < minDur) {
+          if (pol.shortDurationAction !== 'FLAG') {
+            return {
+              operationId: op.operationId, status: 'REJECTED',
+              error: { code: 'VALIDATION_FAILED', message: `A visit lasts at least ${minDur} minutes`, details: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: lasted, required: minDur } }] } },
+            };
+          }
+          payload.flags = [...new Set([...((current.flags as string[] | undefined) ?? []), 'SHORT_DURATION'])];
+        }
+      }
       // PHASE8 §5.1: a transition to a MISSED-category state (CANCELLED category, a missed reason given) makes the
       // server open an exception event for the manager.
       if (category === 'CANCELLED' && typeof payload.missedReason === 'string' && payload.missedReason) {

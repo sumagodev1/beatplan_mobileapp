@@ -64,7 +64,7 @@ export default function Profile() {
         const team = teamOf(boot);
         return team?.hasTeam ? (
           <Card testID="profile-team">
-            <ListRow icon="customers" title={t('team.title')} value={t('team.counts', { direct: team.directCount, total: team.subtreeCount })} />
+            <ListRow icon="team" title={t('team.title')} value={t('team.counts', { direct: team.directCount, total: team.subtreeCount })} />
           </Card>
         ) : null;
       })()}

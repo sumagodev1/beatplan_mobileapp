@@ -1,6 +1,7 @@
 /** Refused sync ops the user cannot fix by retrying (Sync centre › Issues): what they need instead. */
 import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
 import { CUSTOMER_LEFT_SCOPE, type OutboxOperation } from './types';
+import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED } from './syncEngine';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
 
@@ -28,9 +29,29 @@ export function alreadyOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorC
   return op.status === 'FAILED' && op.lastErrorCode === DUPLICATE;
 }
 
-/** Ops the user may remove from the phone (kept in the local operation log): they can never be sent as they are. */
+/**
+ * Refusals a plain resend can never turn into an acceptance (the same payload meets the same rule): the Sync card shows
+ * no Retry for them (simulator run M1). Others (FORBIDDEN, SCOPE_VIOLATION, unknown codes …) may pass later.
+ */
+export const RETRY_NEVER_HELPS: ReadonlySet<string> = new Set(['VALIDATION_FAILED', 'INVALID_TRANSITION', DUPLICATE, 'NOT_FOUND', 'EVIDENCE_REQUIRED']);
+export function retryUseless(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
+  return op.status === 'FAILED' && (RETRY_NEVER_HELPS.has(op.lastErrorCode ?? '') || !!correctionNeeded(op));
+}
+
+/** FAILED codes with their own way out (the duplicate sheet; send without the missing dependency) — never removed here. */
+const OWN_FLOW: ReadonlySet<string> = new Set([DUPLICATE_SUSPECTED, DEPENDENCY_MISSING]);
+
+/**
+ * Ops the user may remove from the phone (confirmed, kept in the local operation log): any op the server refused
+ * (FAILED), except those with their own flow; the left-scope marker too. Server wins: the record is loaded again.
+ */
 export function canDiscard(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
+  if (op.status !== 'FAILED' || !op.lastErrorCode) return false;
+  return !OWN_FLOW.has(op.lastErrorCode);
+}
+
+/** The left-scope issue (§11.8.7) — removed through its own flow (discardLeftScopeOp). */
+export function leftScopeIssue(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
   const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
-  const leftScope = op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
-  return (op.status === 'FAILED' && leftScope) || !!correctionNeeded(op) || alreadyOnServer(op);
+  return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
 }

@@ -157,6 +157,8 @@ export interface LocalApplier {
   afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */
   applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
+  /** Optional: drop the local copy of a record without unsynced work (it comes again with a full pull). */
+  forgetRecord?(entity: string, id: string): Promise<void>;
 }
 
 export interface CursorStore {

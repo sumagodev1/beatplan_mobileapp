@@ -61,8 +61,11 @@ describe('refusals a retry never fixes', () => {
     expect(canDiscard(op({ lastErrorCode: 'DUPLICATE' }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: 'INVALID_TRANSITION', lastErrorDetails: { reason: 'DAY_CLOSED' } }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: CUSTOMER_LEFT_SCOPE.code, lastErrorDetails: { reason: CUSTOMER_LEFT_SCOPE.reason } }))).toBe(true);
-    expect(canDiscard(op({ lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { reason: 'X' } }))).toBe(false);
-    expect(canDiscard(op({ lastErrorCode: 'NETWORK_ERROR' }))).toBe(false);
+    // Simulator run M1: any refused op may be removed, except those with their own flow; never one still queued.
+    expect(canDiscard(op({ lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { reason: 'X' } }))).toBe(true);
+    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE_SUSPECTED' }))).toBe(false);
+    expect(canDiscard(op({ lastErrorCode: 'DEPENDENCY_MISSING' }))).toBe(false);
+    expect(canDiscard(op({ status: 'QUEUED', lastErrorCode: 'NETWORK_ERROR' }))).toBe(false);
   });
 });
 

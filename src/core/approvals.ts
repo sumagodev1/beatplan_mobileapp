@@ -422,3 +422,12 @@ export function historyShowsDecision(
     detail.history.find((h) => h.action === pending.action && h.actor?.id === userId && (h.comment ?? '').trim() === comment) ?? null
   );
 }
+
+/**
+ * Simulator run L1: a request title as the server built it ("Rahul Patil · CASUAL · 2026-12-29–2026-12-29") made
+ * readable — calendar days in the organization's format, a leave type code replaced by its master label.
+ */
+export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null }): string {
+  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? p) : p));
+  return parts.join(' · ').replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
+}

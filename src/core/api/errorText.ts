@@ -62,8 +62,9 @@ export function describeError(e: unknown): ErrorText {
   if (e.code === 'VALIDATION_FAILED') {
     const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
     if (hit?.code === 'MIN_DURATION') {
-      const minutes = hit.params?.minutes;
-      const required = hit.params?.required;
+      // Issue params { minutes, required }, or details { actualMinutes, minMinutes } (simulator run M1).
+      const minutes = hit.params?.minutes ?? detailNumber(e, 'actualMinutes');
+      const required = hit.params?.required ?? detailNumber(e, 'minMinutes');
       if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
     }
     if (hit) return { key: `errors.field.${hit.code}` };
@@ -149,13 +150,17 @@ export function policyFailures(e: unknown): PasswordRule[] {
 export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
 
 /**
- * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. Entries without a string path / code are skipped; any other
- * error (or a details shape that is not a list) gives []. Clients translate `code`, never the server's English text.
+ * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. `details` is the list itself (HTTP errors) or an object with
+ * `issues` (sync push results, simulator run M1). Entries without a string path / code are skipped; any other error (or
+ * another details shape) gives []. Clients translate `code`, never the server's English text.
  */
 export function validationIssues(e: unknown): ValidationIssue[] {
-  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED' || !Array.isArray(e.details)) return [];
+  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED') return [];
+  const d = e.details;
+  const list = Array.isArray(d) ? d : d && typeof d === 'object' && Array.isArray((d as { issues?: unknown }).issues) ? ((d as { issues: unknown[] }).issues) : null;
+  if (!list) return [];
   const out: ValidationIssue[] = [];
-  for (const raw of e.details as unknown[]) {
+  for (const raw of list as unknown[]) {
     const i = raw as { path?: unknown; code?: unknown; params?: unknown } | null;
     if (!i || typeof i.path !== 'string' || typeof i.code !== 'string' || !i.code) continue;
     const params = i.params && typeof i.params === 'object' && !Array.isArray(i.params) ? (i.params as Record<string, unknown>) : undefined;

@@ -6,7 +6,7 @@
  */
 import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { formatDate, formatDateTime, setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, engine, repos, useApp } from '../core/app';
 import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings } from '../core/api/mockData';
@@ -195,8 +195,10 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
     render(<SyncCentre />);
     await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
-    expect(await screen.findByText(tr('errors.field.DAY_CLOSED_date', { date: '2026-12-19' }))).toBeTruthy();
-    expect(screen.getByText(tr('sync.correctionHelp_date', { date: '2026-12-19' }))).toBeTruthy();
+    // L2: the day in the organization's date format.
+    const day = formatDate('2026-12-19', lng);
+    expect(await screen.findByText(tr('errors.field.DAY_CLOSED_date', { date: day }))).toBeTruthy();
+    expect(screen.getByText(tr('sync.correctionHelp_date', { date: day }))).toBeTruthy();
     expect(screen.getByText(tr('sync.alreadyOnServer'))).toBeTruthy();
     expect(screen.queryByTestId('retry-op')).toBeNull();
     expect(screen.getAllByTestId('discard-op')).toHaveLength(2);
@@ -204,6 +206,41 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(alert).toHaveBeenCalled();
     expect(discard).toHaveBeenCalledWith('o1');
     expectNoRawKeys();
+  });
+
+  it('simulator run M1 / L3: a refused visit completion — titled with the outlet, "lasted X min", Remove (needs a connection), no Retry', async () => {
+    const c = customers[0]!;
+    const op = {
+      operationId: 'ov', seq: 1, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED', outcome: 'ORDER' }, baseVersion: 1, dependsOn: null,
+      status: 'FAILED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: 1, required: 2 } }] },
+    } as unknown as Awaited<ReturnType<typeof engine.listOperations>>[number];
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ id: 'v-1', customerId: c.id } as never);
+    jest.spyOn(repos.customers, 'byIds').mockResolvedValue([c]);
+    const { unmount } = render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    expect(await screen.findByText(new RegExp(`^${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · `))).toBeTruthy();
+    expect(screen.getByText(tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 }))).toBeTruthy();
+    expect(screen.queryByTestId('retry-op')).toBeNull();
+    expect(screen.getByTestId('discard-op').props.accessibilityState?.disabled).toBeFalsy();
+    expectNoRawKeys();
+    unmount();
+    useApp.setState({ online: false });
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    expect(await screen.findByTestId('discard-op-offline')).toBeTruthy();
+    expect(screen.getByTestId('discard-op').props.accessibilityState?.disabled).toBe(true);
+  });
+
+  it('simulator run L4: notification times follow the organization 24 h setting', async () => {
+    useApp.setState({ bootstrap: boot({ orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays], timeFormat: 'HH:mm' } }) });
+    setOrgFormat({ dateFormat: demoOrgSettings.dateFormat, timeFormat: 'HH:mm' });
+    jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [note('n1', null)], nextCursor: null });
+    render(<Notifications />);
+    expect(await screen.findByTestId('notification-n1')).toHaveTextContent(new RegExp(formatDateTime('2026-12-21T09:00:00.000Z', lng).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    expect(screen.getByTestId('notification-n1')).not.toHaveTextContent(/\b[AP]M\b/i);
+    setOrgFormat({ dateFormat: demoOrgSettings.dateFormat, timeFormat: demoOrgSettings.timeFormat });
   });
 
   it('§11.12 files on hold while their module is off: neutral text, not an error', async () => {
@@ -262,6 +299,8 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(await screen.findByTestId('profile-team')).toBeTruthy();
     expect(screen.getByText(tr('team.counts', { direct: 3, total: 7 }))).toBeTruthy();
     expect(bg('profile-team')).toBe(surface);
+    // L6: a group icon, not the single-person one.
+    expect(screen.getByTestId('profile-team').findAll((n) => n.props.name === 'team').length).toBeGreaterThan(0);
     expectNoRawKeys();
     unmount();
     useApp.setState({ bootstrap: { ...boot(), team: { hasTeam: false, directCount: 0, subtreeCount: 0 } } });

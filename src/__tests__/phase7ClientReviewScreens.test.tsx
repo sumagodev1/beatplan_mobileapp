@@ -206,7 +206,7 @@ describe('M3: Sync — a customer that left the scope', () => {
     expect(discard).not.toHaveBeenCalled();
     const [title, body, buttons] = alert.mock.calls[0]!;
     expect(title).toBe('Remove this change?');
-    expect(body).toMatch(/address: Shop 5/);
+    expect(body).toMatch(/Address: Shop 5/); // L2: readable field names
     act(() => (buttons as { style?: string; onPress?: () => void }[]).find((b) => b.style === 'destructive')!.onPress!());
     expect(discard).toHaveBeenCalledWith('op-ls');
   });

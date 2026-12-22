@@ -48,6 +48,20 @@ jest.mock('../core/location', () => ({
   locationPermission: jest.fn(async () => 'granted'),
 }));
 
+// Simulator run M3: the native file system replaced by a recorder (the wipe logic itself is the real one).
+const mockFsCalls: string[] = [];
+jest.mock('../core/fieldwork/localFiles', () => {
+  const actual = jest.requireActual('../core/fieldwork/localFiles');
+  return {
+    ...actual,
+    nativeFs: {
+      roots: () => ['file:///app/Documents/', 'file:///app/Caches/'],
+      deleteDirectory: (root: string, name: string) => void mockFsCalls.push(`dir:${root}/${name}`),
+      deleteFile: (uri: string) => void mockFsCalls.push(`file:${uri}`),
+    },
+  };
+});
+
 jest.setTimeout(20_000);
 
 async function signIn() {
@@ -296,5 +310,24 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     unsynced({});
     await actions.completeVisit('v-8', 'ORDER', null, null, { photoFileIds: ['p-1'] }, [{ ...receipt('p-1', 'v-8'), purpose: 'VISIT_PHOTO', parentType: 'visit' }]);
     expect(added).toEqual([{ id: 'p-1', ownerEntityId: 'v-8', inTx: true }]);
+  });
+});
+
+describe('simulator run M3: logout wipe removes the evidence files', () => {
+  it('own files of the local references and the evidence folders go; files outside the app are never touched', async () => {
+    await signIn();
+    mockFsCalls.length = 0;
+    const row = (id: string, uri: string) => ({ id, purpose: 'VISIT_PHOTO', local_uri: uri, mime: 'image/jpeg', size_bytes: 1, sha256: 'a', status: 'PENDING_UPLOAD', attempts: 0, next_attempt_at: 0, created_at: 1, updated_at: 1 });
+    mockDb.getAllAsync.mockImplementation((async (sql: string) =>
+      sql.includes('FROM files') ? [row('f1', 'file:///app/Documents/evidence/f1.jpg'), row('f2', 'content://media/external/images/9')] : []) as never);
+    await actions.logout(true);
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', 'dir:cache/evidence']);
+  });
+  it('a logout without wipe keeps them', async () => {
+    await signIn();
+    mockFsCalls.length = 0;
+    await actions.logout(false);
+    expect(mockFsCalls).toEqual([]);
   });
 });

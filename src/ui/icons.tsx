@@ -54,6 +54,7 @@ const ICONS = {
   note: { ios: 'note.text', android: 'description' },
   flag: { ios: 'flag.fill', android: 'flag' },
   person: { ios: 'person.fill', android: 'person' },
+  team: { ios: 'person.3.fill', android: 'groups' },
   building: { ios: 'building.2.fill', android: 'business' },
   cloudUpload: { ios: 'icloud.and.arrow.up', android: 'cloud_upload' },
   storeAdd: { ios: 'plus.app', android: 'add_business' },

@@ -23,7 +23,7 @@ describe('day progress (missed is closed, not done)', () => {
     expect(visitPhase(wf, 'PLANNED')).toBe('open');
     expect(visitPhase(wf, 'SOMETHING_NEW')).toBe('open');
     expect(visitPhase(null, 'COMPLETED')).toBe('open');
-    expect(dayProgress(wf, [{ status: 'COMPLETED' }, { status: 'MISSED' }, { status: 'PLANNED' }, { status: 'PLANNED' }])).toEqual({ done: 1, closed: 1, open: 2, total: 4 });
+    expect(dayProgress(wf, [{ status: 'COMPLETED' }, { status: 'MISSED' }, { status: 'PLANNED' }, { status: 'PLANNED' }])).toEqual({ done: 1, closed: 1, waiting: 0, refused: 0, open: 2, total: 4 });
   });
 });
 

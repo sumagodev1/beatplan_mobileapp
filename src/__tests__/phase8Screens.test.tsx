@@ -614,3 +614,44 @@ describe('PHASE9 review L10: tracking hours on the consent screen', () => {
     }
   });
 });
+
+describe('Phase 9 simulator run H3: completion before the server took it', () => {
+  it('Today and Home: a completed visit still in the outbox waits; a refused one asks for action; never "all done"', async () => {
+    const two = visits.slice(0, 2);
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([{ ...two[0]!, status: 'COMPLETED', syncStatus: 'QUEUED' }, { ...two[1]!, status: 'COMPLETED', syncStatus: 'FAILED' }]);
+    jest.spyOn(actions, 'cachedTargets').mockResolvedValue(null);
+    const { unmount } = render(<BeatScreen />);
+    expect(await screen.findByTestId('visit-mark-0-waiting')).toBeTruthy();
+    expect(screen.getByTestId('visit-mark-1-refused')).toBeTruthy();
+    expect(screen.getByText(/0 of 2 done/)).toBeTruthy();
+    unmount();
+    render(<HomeScreen />);
+    expect(await screen.findByText(i18n.t('home.visitsRefused', { count: 1 }))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('home.allDone'))).toBeNull();
+  });
+  it('Visit: the status pill says waiting / refused from the local operation; the server copy (SYNCED) says Completed', async () => {
+    useLocalSearchParams.mockReturnValue({ id: visits[0]!.id });
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, userId: demoBootstrap.user.id, status: 'COMPLETED', syncStatus: 'FAILED' });
+    const { unmount } = render(<VisitScreen />);
+    await screen.findByTestId('visit-status');
+    expect(screen.getAllByText(i18n.t('visit.phaseRefused')).length).toBeGreaterThan(0);
+    unmount();
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, userId: demoBootstrap.user.id, status: 'COMPLETED', syncStatus: 'QUEUED' });
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status');
+    expect(screen.getAllByText(i18n.t('visit.phaseWaiting', { status: 'Completed' })).length).toBeGreaterThan(0);
+  });
+  it('Complete form warns before submitting: too short (policy from the bootstrap) and evidence', async () => {
+    useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, visit: { ...demoBootstrap.policy?.visit, minDurationMin: 10, shortDurationAction: 'BLOCK', photoRequired: true } } as never }) });
+    const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 3 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    expect(await screen.findByTestId('visit-warn-short')).toBeTruthy();
+    expect(screen.getByText(i18n.t('visit.warn.short', { minutes: 3, required: 10 }))).toBeTruthy();
+    expect(screen.getByTestId('visit-warn-photo')).toBeTruthy();
+  });
+});
+

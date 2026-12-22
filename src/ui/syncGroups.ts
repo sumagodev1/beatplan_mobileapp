@@ -6,7 +6,7 @@
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
 import { CUSTOMER_LEFT_SCOPE, isHeldOp, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
-export { alreadyOnServer, canDiscard, correctionNeeded, DUPLICATE } from '../core/sync/refusals';
+export { alreadyOnServer, canDiscard, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
 export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'hold'];
@@ -40,7 +40,7 @@ export interface OpTitleDeps {
   entityLabel: string;
   date: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
-  /** Name of the record on the phone (customers), when the payload has none. */
+  /** Name of the record on the phone (customers; a visit's outlet), when the payload has none. */
   recordName?: string | null;
 }
 
@@ -54,6 +54,11 @@ export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | '
     const kept = op.lastErrorDetails?.name;
     if (d.recordName) return d.recordName;
     if (typeof kept === 'string' && kept) return kept;
+  }
+  // Simulator run L3: a visit card names its outlet, with what happened ("Shree Stores · Completed").
+  if (op.entity === 'visit' && d.recordName) {
+    const what = p.status ? d.statusLabel(p.status) : op.action ? d.opLabel : null;
+    return what ? `${d.recordName} · ${what}` : d.recordName;
   }
   if (op.entity === 'attendance') {
     return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });

@@ -127,7 +127,11 @@
     "alertsNone": "Sync centre, everything synced",
     "openVisit": "Open {{visit}}",
     "noNext": "Nothing left for today",
-    "onHold": "On hold: {{count}}"
+    "onHold": "On hold: {{count}}",
+    "visitsWaitingSync_one": "1 {{visit}} waiting to sync",
+    "visitsWaitingSync_other": "{{count}} {{visits}} waiting to sync",
+    "visitsRefused_one": "1 {{visit}} not accepted — open Sync",
+    "visitsRefused_other": "{{count}} {{visits}} not accepted — open Sync"
   },
   "attendance": {
     "title": "Attendance",
@@ -224,7 +228,19 @@
     "continueWithoutLocation": "Continue without location",
     "purposeTitle": "Purpose of this {{visit}}",
     "purposeHint": "Optional — choose why you are making this {{visit}}.",
-    "purpose": "Purpose"
+    "purpose": "Purpose",
+    "phaseWaiting": "{{status}} · waiting to sync",
+    "phaseRefused": "Not accepted — action needed",
+    "warn": {
+      "short": "The {{visit}} has lasted {{minutes}} min; the minimum is {{required}} min. Completing now will be refused.",
+      "shortFlag": "The {{visit}} has lasted {{minutes}} min; the minimum is {{required}} min. Completing now marks it as too short.",
+      "photo_one": "A photo is required. Completing without it will be refused.",
+      "photo_other": "{{count}} photos are required. Completing without them will be refused.",
+      "photoFlag_one": "A photo is expected. Completing without it marks the {{visit}} as evidence missing.",
+      "photoFlag_other": "{{count}} photos are expected. Completing without them marks the {{visit}} as evidence missing.",
+      "signature": "A signature is required. Completing without it will be refused.",
+      "signatureFlag": "A signature is expected. Completing without it marks the {{visit}} as evidence missing."
+    }
   },
   "customers": {
     "title": "{{customers}}",
@@ -420,7 +436,31 @@
     "correctionHelp": "Sending it again will not help. Ask for an attendance correction for that day, then remove this item from the phone.",
     "correctionHelp_date": "Sending it again will not help. Ask for an attendance correction for {{date}}, then remove this item from the phone.",
     "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
-    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log. The change:"
+    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
+    "field": {
+      "date": "Date",
+      "checkInAt": "Check-in",
+      "checkOutAt": "Check-out",
+      "completedAt": "Completed",
+      "status": "Status",
+      "outcome": "Outcome",
+      "notes": "Notes",
+      "comment": "Comment",
+      "name": "Name",
+      "phone": "Phone",
+      "email": "Email",
+      "address": "Address",
+      "plannedDate": "Planned date",
+      "missedReason": "Missed reason",
+      "checkOut": "Check-out",
+      "reason": "Reason",
+      "kind": "Type",
+      "fromDate": "From",
+      "toDate": "To",
+      "typeCode": "Type",
+      "title": "Title"
+    }
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -593,7 +633,7 @@
       "NOT_ASSIGNEE": "Only the person this task is assigned to can do this.",
       "NOT_DRAFT": "This claim is no longer a draft and cannot be changed.",
       "MIN_DURATION": "The {{visit}} is too short to complete.",
-      "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; it can be completed after {{required}} min.",
+      "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; the minimum is {{required}} min.",
       "OPTION": "One of the chosen options is not available. Sync and choose again.",
       "EMPTY": "Add at least one item before submitting.",
       "DATE_MISMATCH": "The check-in time is on a different day than the attendance day. File an attendance correction for that day instead.",
@@ -1042,7 +1082,30 @@
       "plan": "Plan",
       "plan_change": "Plan change",
       "target": "Target",
-      "carry_forward": "Carry-forward"
+      "carry_forward": "Carry-forward",
+      "leave_request": "Leave request",
+      "expense_claim": "Expense claim",
+      "attendance_correction": "Attendance correction",
+      "task": "Task",
+      "visit": "Visit",
+      "customer": "Outlet"
+    },
+    "field": {
+      "typeCode": "Leave type",
+      "fromDate": "From",
+      "toDate": "To",
+      "fromHalf": "From (half day)",
+      "toHalf": "To (half day)",
+      "days": "Days",
+      "reason": "Reason",
+      "plannedVisits": "Planned visits in this period",
+      "balanceAfter": "Balance after approval",
+      "balanceAvailable": "Balance available",
+      "totalAmount": "Total amount",
+      "currency": "Currency",
+      "claimNo": "Claim number",
+      "title": "Title",
+      "byType": "By type"
     }
   },
   "calendar": {

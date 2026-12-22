@@ -1,0 +1,57 @@
+/**
+ * Simulator run H3a — what completing a visit needs, read from the bootstrap's effective policy (`visit.*`) and the
+ * visit purpose's master metadata (which overrides the policy for that purpose, PHASE9 §6.2). The phone only WARNS
+ * before submitting; the server decides (server wins). A value missing from the bootstrap is not invented here.
+ */
+type Scalar = boolean | number | string;
+export type VisitPolicySection = Record<string, Scalar> | null | undefined;
+
+export type VisitRequirements = {
+  /** Minimum visit length in minutes (check-in → completion); null = none known. */
+  minDurationMin: number | null;
+  /** Photos needed (0 = none). */
+  photoMin: number;
+  signatureRequired: boolean;
+  /** BLOCK = the server refuses; FLAG = it completes with a flag (SHORT_DURATION / EVIDENCE_MISSING). */
+  shortDurationAction: 'BLOCK' | 'FLAG';
+  evidenceMissingAction: 'BLOCK' | 'FLAG';
+};
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+const action = (v: unknown): 'BLOCK' | 'FLAG' => (v === 'FLAG' ? 'FLAG' : 'BLOCK');
+
+export function visitRequirementsOf(policy: VisitPolicySection, purposeMetadata?: Record<string, unknown> | null): VisitRequirements {
+  const p = policy ?? {};
+  const m = purposeMetadata ?? {};
+  // Policy field name is `minDurationMin` (backend visit-rules); `minDurationMinutes` accepted too.
+  const minDur = num(m.minDurationMin) ?? num(p.minDurationMin) ?? num(p.minDurationMinutes);
+  const photoMin = num(m.photoMin) ?? (bool(p.photoRequired) ? 1 : 0);
+  return {
+    minDurationMin: minDur && minDur > 0 ? minDur : null,
+    photoMin: Math.floor(photoMin),
+    signatureRequired: bool(m.signatureRequired) ?? bool(p.signatureRequired) ?? false,
+    shortDurationAction: action(p.shortDurationAction),
+    evidenceMissingAction: action(p.evidenceMissingAction),
+  };
+}
+
+export type CompletionWarning = { key: string; params?: Record<string, number>; blocking: boolean };
+
+/** Warnings for the Complete form: too short so far, photo / signature the phone has not attached. */
+export function completionWarnings(
+  req: VisitRequirements,
+  v: { checkInAt: string | null; now: number; photos: number; signature: boolean },
+): CompletionWarning[] {
+  const out: CompletionWarning[] = [];
+  if (req.minDurationMin !== null && v.checkInAt) {
+    const lasted = Math.max(0, Math.floor((v.now - Date.parse(v.checkInAt)) / 60_000));
+    if (Number.isFinite(lasted) && lasted < req.minDurationMin) {
+      out.push({ key: req.shortDurationAction === 'FLAG' ? 'visit.warn.shortFlag' : 'visit.warn.short', params: { minutes: lasted, required: req.minDurationMin }, blocking: req.shortDurationAction === 'BLOCK' });
+    }
+  }
+  const blockEvidence = req.evidenceMissingAction === 'BLOCK';
+  if (req.photoMin > v.photos) out.push({ key: blockEvidence ? 'visit.warn.photo' : 'visit.warn.photoFlag', params: { count: req.photoMin }, blocking: blockEvidence });
+  if (req.signatureRequired && !v.signature) out.push({ key: blockEvidence ? 'visit.warn.signature' : 'visit.warn.signatureFlag', blocking: blockEvidence });
+  return out;
+}

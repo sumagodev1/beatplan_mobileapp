@@ -622,6 +622,11 @@ export class SyncEngine {
     this.emit();
   }
 
+  /** The next pull of `ds` starts from the beginning (a full pull: the server's copy of every record comes again). */
+  async refetchDataset(ds: PullDataset): Promise<void> {
+    await this.deps.cursors.set(ds, null);
+  }
+
   /** User taps "Retry" on a FAILED / BLOCKED item. */
   async retry(operationId: string): Promise<void> {
     const op = await this.deps.store.get(operationId);

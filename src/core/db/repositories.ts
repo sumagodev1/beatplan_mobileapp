@@ -738,6 +738,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async applyServerRecord(entity: SyncEntity, record: R) {
       await writeRecord(entity, record);
     },
+    /**
+     * Simulator run M1 — server wins after the user removed a refused op: the local copy of the record goes (unless
+     * other unsynced work is on it) so the next full pull of its dataset brings the server's copy back.
+     */
+    async forgetRecord(entity: string, id: string) {
+      const d = await db();
+      const keep = "SELECT entity_id FROM outbox WHERE status != 'SYNCED'";
+      const table = ({ customer: 'customers', visit: 'visits', attendance: 'attendance' } as Record<string, string>)[entity];
+      if (table) await d.runAsync(`DELETE FROM ${table} WHERE id = ? AND id NOT IN (${keep})`, [id]);
+      else await d.runAsync(`DELETE FROM field_records WHERE entity = ? AND id = ? AND id NOT IN (${keep})`, [entity, id]);
+    },
   };
 
   async function hasNewerOps(op: OutboxOperation) {

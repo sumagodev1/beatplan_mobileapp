@@ -94,6 +94,15 @@ export function formatCount(n: number, lang: string): string {
     return String(Math.round(n));
   }
 }
+/** Money in its currency, in the language's number format ("₹5,400.00"); an unknown currency code → "XYZ 5,400". */
+export function formatMoney(value: number, currency: string | null | undefined, lang: string): string {
+  try {
+    if (currency) return new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
+  } catch {
+    // unknown ISO code: code + number
+  }
+  return [currency, new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 2 }).format(value)].filter(Boolean).join(' ');
+}
 /** The organization's date pattern: "16/12/2026". */
 export function formatDate(date: Date | string | number | null | undefined, lang: string): string {
   return fmt.formatDate(date, tagOf(lang), orgFormat);

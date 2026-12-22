@@ -1,7 +1,11 @@
 /** Approvals UI helpers (labels, approver reasons, notes of legacy offline decisions). */
 import type { TFunction } from 'i18next';
-import { actions } from '../core/app';
-import type { ApprovalDisplay, ApproverReason, LegacyDecisionNote } from '../core/approvals';
+import { readableApprovalTitle, type ApprovalDisplay, type ApproverReason, type LegacyDecisionNote } from '../core/approvals';
+import { useTranslation } from 'react-i18next';
+import { actions, repos } from '../core/app';
+import { MASTER_LIST } from '../core/masterLists';
+import { label as labelOf } from '../core/workflow/workflow';
+import { formatDate, formatMoney } from '../i18n';
 import { useLocalQuery } from './hooks';
 
 /** Request / step / approver status label: known statuses are translated, an unknown (newer) one shows its code. */
@@ -55,6 +59,24 @@ export function useLegacyApprovalNotes(): { notes: LegacyDecisionNote[]; dismiss
 const CORE_ENTITY_KEYS = ['plan', 'plan_change', 'target', 'carry_forward'];
 
 export function approvalTransitionText(t: TFunction, d0: ApprovalDisplay): string {
-  const d = CORE_ENTITY_KEYS.includes(d0.entity) ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`) } : d0;
+  // Simulator run L1: no server label (the raw key came back) → the phone's own word for the core record type.
+  const raw = /^[a-z][a-z0-9_]*$/.test(d0.entity);
+  const d = CORE_ENTITY_KEYS.includes(d0.entity) || raw ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`, { defaultValue: d0.entity }) } : d0;
   return d.from && d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
+}
+
+/** Titles, amounts and leave type labels of approval requests in the user's language (masters on the phone). */
+export function useApprovalText() {
+  const { i18n } = useTranslation();
+  const lang = i18n.language;
+  const { data: leaveTypes } = useLocalQuery(() => repos.masters.list(MASTER_LIST.leaveType, { includeInactive: true }), []);
+  const leaveType = (code: string): string | null => {
+    const m = (leaveTypes ?? []).find((x) => x.code === code);
+    return m ? labelOf(m.labels, lang, code) : null;
+  };
+  return {
+    leaveType,
+    title: (title: string, entityKey: string) => readableApprovalTitle(title, entityKey, { date: (d) => formatDate(d, lang), leaveType }),
+    amount: (a: { value: number; currency: string } | null | undefined) => (a ? formatMoney(a.value, a.currency, lang) : null),
+  };
 }

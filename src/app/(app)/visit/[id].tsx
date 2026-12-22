@@ -7,7 +7,7 @@ import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
-import { spacing } from '../../../ui/theme';
+import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { Sheet } from '../../../ui/forms/pickers';
@@ -19,10 +19,11 @@ import { isModuleEnabled } from '../../../core/modules';
 import { useMasters } from '../../../ui/customers';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 import { LocatingNotice, useLocate } from '../../../ui/locate';
-import { isOwnVisit } from '../../../core/visitProgress';
+import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
+import { completionWarnings, visitRequirementsOf } from '../../../core/fieldwork/visitRequirements';
 import { RecordFlags } from '../../../ui/recordFlags';
 
 /**
@@ -50,6 +51,9 @@ function VisitScreen() {
   const { t, i18n } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  // H3a: effective visit policy from the bootstrap (minimum duration, evidence) — warned before submitting.
+  const visitPolicy = useApp((s) => s.bootstrap?.policy?.visit);
+  const theme = useTheme();
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
   // (location disclosure first).
   const canAct = useCan('visit.execute');
@@ -71,13 +75,23 @@ function VisitScreen() {
         ? followUpOf(planItem, (await repos.plans.overlapping(visit.plannedDate, addDays(visit.plannedDate, FOLLOW_UP_DAYS))).flatMap((p) => p.items))
         : null;
     // §11.12: server flags (EVIDENCE_MISSING / SHORT_DURATION under a FLAG policy, FOLLOW_UP_DATE_ADJUSTED …) — shown only.
-    const flags = visit ? flagsOf(await repos.visits.extras(visit.id)) : [];
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags };
+    const extras = visit ? await repos.visits.extras(visit.id) : {};
+    const flags = flagsOf(extras);
+    // H3a: the purpose's master metadata overrides the visit policy (photoMin, minDurationMin, signatureRequired).
+    const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
+    const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
+    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null };
   }, [id, plansOn]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
 
   const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
+  // H3a: the duration warning is measured when the Complete form opens (render stays pure).
+  const [completeOpenedAt, setCompleteOpenedAt] = useState(0);
+  const openComplete = () => {
+    setCompleteOpenedAt(Date.now());
+    setMode('complete');
+  };
   /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
@@ -174,7 +188,10 @@ function VisitScreen() {
   const pendingDestructive = pendingTarget?.category === 'CANCELLED';
 
   const customer = data?.customer;
-  const statusLabel = label(state?.labels, i18n.language, visit.status);
+  // H3: closed here but not taken by the server → "waiting to sync" / "refused — action needed" (server wins).
+  const phase = visitPhase(wf, visit.status, visit.syncStatus);
+  const stateText = label(state?.labels, i18n.language, visit.status);
+  const statusLabel = phase === 'waiting' ? t('visit.phaseWaiting', { status: stateText }) : phase === 'refused' ? t('visit.phaseRefused') : stateText;
   // Primary action goes in the sticky CTA bar; the workflow (tenant data) decides which actions exist.
   const primary = acts.includes('check_in') ? 'check_in' : acts.includes('complete') ? 'complete' : null;
   const time = visit.completedAt ? formatTime(visit.completedAt, i18n.language) : visit.checkInAt ? formatTime(visit.checkInAt, i18n.language) : '—';
@@ -198,7 +215,7 @@ function VisitScreen() {
         onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))}
       />
     ) : primary === 'complete' ? (
-      <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => setMode('complete'))} />
+      <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => openComplete())} />
     ) : undefined;
 
   return (
@@ -214,7 +231,7 @@ function VisitScreen() {
           right={phone ? <HeaderButton testID="visit-call" icon="phone" label={`${t('customers.phone')}: ${phone}`} onPress={() => void Linking.openURL(`tel:${phone}`)} /> : null}
         >
           <Row style={{ flexWrap: 'wrap' }}>
-            <Pill label={statusLabel} tone="primary" />
+            <Pill testID="visit-status" label={statusLabel} tone={phase === 'refused' ? 'danger' : phase === 'waiting' ? 'info' : 'primary'} />
             <SyncBadge status={visit.syncStatus} />
           </Row>
         </ScreenHeader>
@@ -250,7 +267,7 @@ function VisitScreen() {
           {acts.includes('check_in') && primary !== 'check_in' ? (
             <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))} />
           ) : null}
-          {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => setMode('complete'))} /> : null}
+          {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => openComplete())} /> : null}
           {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}
           {otherActs.map((a) => (
             <Button key={a} testID={`visit-action-${a}`} title={nameOf(a)} variant="secondary" loading={busy && pending === a} onPress={() => startAction(a)} />
@@ -279,6 +296,13 @@ function VisitScreen() {
             error={fieldError('notes')}
           />
           {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
+          {mode === 'complete'
+            ? completionWarnings(visitRequirementsOf(visitPolicy, data?.purposeMeta), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: 0, signature: false }).map((w) => (
+                <Body key={w.key} testID={`visit-warn-${w.key.split('.').pop()}`} style={{ color: w.blocking ? theme.danger : theme.warning }}>
+                  {t(w.key, w.params)}
+                </Body>
+              ))
+            : null}
         </Card>
       )}
       <Sheet
