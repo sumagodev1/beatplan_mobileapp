@@ -18,7 +18,8 @@
     "loadFailed": "Could not load the data on this phone.",
     "clearSearch": "Clear search",
     "seeAll": "See all",
-    "edit": "Edit"
+    "edit": "Edit",
+    "comingSoon": "This screen arrives with the next update."
   },
   "language": {
     "title": "Choose your language",
@@ -100,7 +101,8 @@
     "profile": "Profile",
     "badge": "{{count}} waiting to sync",
     "position": "tab {{n}} of {{total}}",
-    "approvals": "Approvals"
+    "approvals": "Approvals",
+    "team": "Team"
   },
   "home": {
     "greeting": "Hello, {{name}}",
@@ -1482,5 +1484,35 @@
     "deviceDeniedTitle": "{{capability}} is needed here",
     "openCentre": "Permission centre",
     "checked": "Checked {{time}}"
+  },
+  "tasks": {
+    "title": "Tasks"
+  },
+  "expenses": {
+    "title": "Expenses"
+  },
+  "leave": {
+    "title": "Leave"
+  },
+  "records": {
+    "title": "Records"
+  },
+  "formsHub": {
+    "title": "Forms"
+  },
+  "teamExceptions": {
+    "title": "Team exceptions"
+  },
+  "teamTasks": {
+    "title": "Team tasks"
+  },
+  "map": {
+    "title": "My day on the map"
+  },
+  "activity": {
+    "title": "Activity"
+  },
+  "settings": {
+    "title": "Settings"
   }
 }

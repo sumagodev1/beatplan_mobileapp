@@ -285,8 +285,8 @@ describe('date and time pickers (MM2)', () => {
   });
 
   it.each([
-    ['hi', 'दिसंबर 2026', '१५'],
-    ['mr', 'डिसेंबर २०२६', '१५'],
+    ['hi', 'दिसंबर 2026', '15'],
+    ['mr', 'डिसेंबर 2026', '15'],
   ])('%s: month / day names and digits follow the app locale', async (lang, month, day) => {
     await act(async () => {
       await i18n.changeLanguage(lang);
@@ -304,8 +304,9 @@ describe('date and time pickers (MM2)', () => {
     const weeks = monthWeeks(2026, 12); // 1 Dec 2026 is a Tuesday
     expect(weeks[0]).toEqual([null, null, 1, 2, 3, 4, 5]);
     expect(weeks.flat().filter(Boolean)).toHaveLength(31);
-    expect(localDigits(7, 'mr', 2)).toBe('०७');
-    expect(formatTimeValue('09:05', 'mr')).toBe('०९:०५');
+    // PHASE10 N.2: Latin digits in every language.
+    expect(localDigits(7, 'mr', 2)).toBe('07');
+    expect(formatTimeValue('09:05', 'mr')).toBe('09:05');
     expect(formatTimeValue('9:5', 'en')).toBe('9:5');
     expect(formatDateValue('2026-12-16', 'en')).toMatch(/^Wed, 16 Dec,? 2026$/);
   });

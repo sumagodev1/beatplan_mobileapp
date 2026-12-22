@@ -11,7 +11,12 @@ export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 export const resources = { en: { translation: en }, hi: { translation: hi }, mr: { translation: mr } } as const;
 
 /** BCP-47 locale used for dates/numbers. */
-export const LOCALE_TAG: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN' };
+/**
+ * PHASE10 N.2 (GAPS "Hindi / Marathi number and time formatting"): one digit system everywhere — Latin digits in all
+ * three languages (`-u-nu-latn`), so a Marathi date, a count in a sentence, an amount and a typed phone number never mix
+ * Devanagari and Latin digits. Month / weekday names and AM / PM stay in the language (orgFormat DAY_PERIODS).
+ */
+export const LOCALE_TAG: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN-u-nu-latn', mr: 'mr-IN-u-nu-latn' };
 
 export function isSupported(lang: string | null | undefined): lang is Language {
   return !!lang && (SUPPORTED_LANGUAGES as readonly string[]).includes(lang);
@@ -38,6 +43,21 @@ function applyTerminology(lang: string) {
   }
   // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}, {{visit}}).
   i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: vars };
+}
+
+/** A tenant term in a language (e.g. `role_field_employee`), or null when the organization has none. */
+export function termLabel(key: string, lang: string): string | null {
+  const t = tenantTerms[key];
+  return t?.[lang as Language] || t?.en || null;
+}
+
+/**
+ * PHASE10 §11.1: a role's display name — the organization's terminology `role_<template key>` in the user's language
+ * (hi / mr defaults from the server), else the name the server sent.
+ */
+export function roleLabel(role: { key: string; name: string; templateKey?: string | null }, lang: string): string {
+  const base = (role.templateKey || role.key || '').toLowerCase();
+  return (base && termLabel(`role_${base}`, lang)) || role.name;
 }
 
 export function setTenantTerminology(terms: TermMap) {

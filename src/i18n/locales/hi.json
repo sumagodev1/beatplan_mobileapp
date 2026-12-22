@@ -18,7 +18,8 @@
     "loadFailed": "इस फ़ोन का डेटा लोड नहीं हो सका।",
     "clearSearch": "खोज साफ़ करें",
     "seeAll": "सभी देखें",
-    "edit": "बदलें"
+    "edit": "बदलें",
+    "comingSoon": "यह स्क्रीन अगले अपडेट में आएगी।"
   },
   "language": {
     "title": "अपनी भाषा चुनें",
@@ -100,7 +101,8 @@
     "profile": "प्रोफ़ाइल",
     "badge": "सिंक के लिए {{count}} बाकी",
     "position": "टैब {{n}} / {{total}}",
-    "approvals": "अनुमोदन"
+    "approvals": "अनुमोदन",
+    "team": "टीम"
   },
   "home": {
     "greeting": "नमस्ते, {{name}}",
@@ -1482,5 +1484,35 @@
     "deviceDeniedTitle": "यहाँ {{capability}} ज़रूरी है",
     "openCentre": "अनुमति केंद्र",
     "checked": "{{time}} पर जाँचा"
+  },
+  "tasks": {
+    "title": "काम"
+  },
+  "expenses": {
+    "title": "खर्च"
+  },
+  "leave": {
+    "title": "छुट्टी"
+  },
+  "records": {
+    "title": "रिकॉर्ड"
+  },
+  "formsHub": {
+    "title": "फ़ॉर्म"
+  },
+  "teamExceptions": {
+    "title": "टीम अपवाद"
+  },
+  "teamTasks": {
+    "title": "टीम के काम"
+  },
+  "map": {
+    "title": "नक्शे पर मेरा दिन"
+  },
+  "activity": {
+    "title": "गतिविधि"
+  },
+  "settings": {
+    "title": "सेटिंग्स"
   }
 }

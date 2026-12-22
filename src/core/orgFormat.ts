@@ -6,7 +6,8 @@
  * Wire values (beatplan_back/src/contracts/org-setup.ts DATE_FORMATS / TIME_FORMATS): dateFormat 'DD/MM/YYYY' |
  * 'MM/DD/YYYY' | 'YYYY-MM-DD' | 'DD-MM-YYYY' | 'DD MMM YYYY'; timeFormat 'HH:mm' (24 h) | 'hh:mm A' (12 h). Anything
  * else (older server, cached bootstrap, a format added later) falls back to the server defaults (org-defaults.ts).
- * Month names, digits (Marathi: Devanagari) and AM / PM come from Intl in the user's language. Pure: unit-tested.
+ * Month names come from Intl in the user's language; digits are Latin in every language (i18n LOCALE_TAG) and AM / PM
+ * words come from DAY_PERIODS for hi / mr (PHASE10 N.2). Pure: unit-tested.
  */
 
 export const DEFAULT_DATE_FORMAT = 'DD/MM/YYYY';
@@ -120,12 +121,22 @@ export function formatTime(v: DateIn | null | undefined, tag: string, f: OrgForm
   return clock(x.date, tag, f, x.utc);
 }
 
+/**
+ * PHASE10 N.2: AM / PM words per language. Intl prints Hindi "am / pm" abbreviated to a single letter ("अ") on Hermes;
+ * the phone names the period itself (before / after noon) so it is always readable.
+ */
+export const DAY_PERIODS: Record<string, readonly [string, string]> = { hi: ['पूर्वाह्न', 'अपराह्न'], mr: ['म.पू.', 'म.नं.'] };
+
 function clock(date: Date, tag: string, f: OrgFormat, utc: boolean): string {
   const p = parts(date, tag, { hour: '2-digit', minute: '2-digit', hour12: f.hour12 }, utc);
   if (!p.hour) return '';
   // Some engines print midnight as "24" with hour12:false.
   const hour = !f.hour12 && /^(24|२४)$/.test(p.hour) ? p.hour.replace(/24|२४/, (m) => (m === '24' ? '00' : '००')) : p.hour;
-  return f.hour12 && p.dayPeriod ? `${hour}:${p.minute} ${p.dayPeriod}` : `${hour}:${p.minute}`;
+  if (!f.hour12) return `${hour}:${p.minute}`;
+  const own = DAY_PERIODS[tag.slice(0, 2)];
+  const h24 = utc ? date.getUTCHours() : date.getHours();
+  const period = own ? own[h24 < 12 ? 0 : 1] : p.dayPeriod;
+  return period ? `${hour}:${p.minute} ${period}` : `${hour}:${p.minute}`;
 }
 
 /** A wall-clock 'HH:MM' value (shift start / end, form time fields) in the 12 / 24-hour setting; else as given. */

@@ -10,7 +10,8 @@
  * Home, Sync and Profile are always reachable (offline work, unsynced items and sign-out must never disappear).
  */
 import type { Href } from 'expo-router';
-import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_PERMISSIONS, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
+import { APPROVAL_INBOX_PERMISSIONS, can, gateAllows, hasAnyPermission, ISSUE_PERMISSIONS, phase9GateSet, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS, type AuthzLike, type Capability } from '../core/authz';
+import { teamOf } from '../core/fieldwork/contract';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
@@ -28,7 +29,16 @@ export type AppScreen = {
   capability?: Capability;
   /** Any-of permission set (fails closed like a gate) for screens that are not field capabilities. */
   anyOf?: readonly string[];
+  /** PHASE10 §1.3: manager screens — hidden when bootstrap `team.hasTeam` is false. */
+  needsTeam?: boolean;
 };
+
+/** PHASE10 §11.1 any-of sets of the manager / records items (navigation seed rows without a gate). */
+export const TEAM_VIEW_PERMISSIONS = ['gps.live.view', 'att.record.view', 'visit.record.view'] as const;
+export const TEAM_EXCEPTION_PERMISSIONS = ['exception.record.view', 'exception.record.action'] as const;
+export const TEAM_TASK_PERMISSIONS = ['task.record.create', 'task.record.close'] as const;
+export const RECORDS_PERMISSIONS = ['entity.*.view'] as const;
+export const FORMS_PERMISSIONS = ['form.submission.create'] as const;
 
 export const APP_SCREENS: Record<string, AppScreen> = {
   home: { key: 'home', tab: 'index', href: '/(app)/(tabs)', icon: 'home', labelKey: 'tabs.home', testID: 'tab-home' },
@@ -38,7 +48,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   profile: { key: 'profile', tab: 'profile', href: '/(app)/(tabs)/profile', icon: 'person', labelKey: 'profile.title', testID: 'tab-profile' },
   attendance: { key: 'attendance', href: '/(app)/attendance', icon: 'attendance', labelKey: 'home.attendance', testID: 'tab-attendance', module: 'attendance', capability: 'attendance.view' },
   // PHASE6 §6/§8: shown only when the server navigation lists it (navigation seed item), like every other screen.
-  approvals: { key: 'approvals', href: '/(app)/approvals', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
+  // PHASE10 §11.1: a manager tab (route `inbox` in the tabs navigator; the stack route /(app)/approvals stays for links).
+  approvals: { key: 'approvals', tab: 'inbox', href: '/(app)/(tabs)/inbox', icon: 'approvals', labelKey: 'tabs.approvals', testID: 'tab-approvals', module: 'approvals', anyOf: APPROVAL_INBOX_PERMISSIONS },
   // PHASE8 §3: shown when the server navigation lists them (and always reachable from Home quick access).
   targets: { key: 'targets', href: '/(app)/targets', icon: 'target', labelKey: 'targets.title', testID: 'tab-targets', module: 'targets', anyOf: TARGET_VIEW_PERMISSIONS },
   // Review M14: the server drawer item `plans` ("My plan") opens the week plan on its own screen.
@@ -48,6 +59,18 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   notifications: { key: 'notifications', href: '/(app)/notifications', icon: 'bell', labelKey: 'notifications.title', testID: 'tab-notifications', module: 'notifications' },
   // PHASE10 §1.4 / §2.7: own device — no permission key (always reachable from Profile too).
   permissions: { key: 'permissions', href: '/(app)/permissions', icon: 'shield', labelKey: 'perm.title', testID: 'tab-permissions' },
+  // ---- PHASE10 §1.4 / §11.1 ----
+  tasks: { key: 'tasks', href: '/(app)/tasks', icon: 'task', labelKey: 'tasks.title', testID: 'tab-tasks', module: 'tasks', anyOf: phase9GateSet('mobile.tasks') },
+  expenses: { key: 'expenses', href: '/(app)/expenses', icon: 'receipt', labelKey: 'expenses.title', testID: 'tab-expenses', module: 'expenses', anyOf: phase9GateSet('mobile.expenses') },
+  leave: { key: 'leave', href: '/(app)/leave', icon: 'leave', labelKey: 'leave.title', testID: 'tab-leave', module: 'attendance', anyOf: phase9GateSet('mobile.leave') },
+  records: { key: 'records', href: '/(app)/records', icon: 'records', labelKey: 'records.title', testID: 'tab-records', module: 'dynamic_entities', anyOf: RECORDS_PERMISSIONS },
+  forms: { key: 'forms', href: '/(app)/forms', icon: 'form', labelKey: 'formsHub.title', testID: 'tab-forms', module: 'dynamic_entities', anyOf: FORMS_PERMISSIONS },
+  team: { key: 'team', tab: 'team', href: '/(app)/(tabs)/team', icon: 'team', labelKey: 'tabs.team', testID: 'tab-team', anyOf: TEAM_VIEW_PERMISSIONS, needsTeam: true },
+  'team-exceptions': { key: 'team-exceptions', href: '/(app)/team/exceptions', icon: 'issue', labelKey: 'teamExceptions.title', testID: 'tab-team-exceptions', module: 'beat_planning', anyOf: TEAM_EXCEPTION_PERMISSIONS, needsTeam: true },
+  'team-tasks': { key: 'team-tasks', href: '/(app)/team/tasks', icon: 'checklist', labelKey: 'teamTasks.title', testID: 'tab-team-tasks', module: 'tasks', anyOf: TEAM_TASK_PERMISSIONS, needsTeam: true },
+  map: { key: 'map', href: '/(app)/map', icon: 'map', labelKey: 'map.title', testID: 'tab-map', module: 'gps_tracking', anyOf: phase9GateSet('mobile.tracking') },
+  activity: { key: 'activity', href: '/(app)/activity', icon: 'history', labelKey: 'activity.title', testID: 'tab-activity' },
+  settings: { key: 'settings', href: '/(app)/settings', icon: 'settings', labelKey: 'settings.title', testID: 'tab-settings' },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */
@@ -61,15 +84,24 @@ const MODULE_ALWAYS = ['notifications'] as const;
 /** Fallback when the bootstrap has no navigation: the platform seed (generated from beatplan_back authz-seed.json). */
 const SEED_NAVIGATION = seedMobileNavigation();
 
-export type NavEntry = AppScreen & { labels?: Labels };
+export type NavEntry = AppScreen & { labels?: Labels; pinned?: boolean };
 export type ResolvedNavigation = { tabs: NavEntry[]; drawer: NavEntry[]; source: 'server' | 'static' };
 
-type BootLike = (AuthzLike & { modules?: ModuleSet; navigation?: { tabs?: NavItem[] | null; drawer?: NavItem[] | null } | null }) | null | undefined;
+type BootLike = (AuthzLike & { modules?: ModuleSet; navigation?: { tabs?: NavItem[] | null; drawer?: NavItem[] | null } | null; team?: unknown }) | null | undefined;
+
+/** PHASE10 §1.3: a manager screen needs a team — hidden when bootstrap `team.hasTeam` is false or the key is missing. */
+function teamAllowed(boot: BootLike): boolean {
+  return !!boot && teamOf(boot)?.hasTeam === true;
+}
 
 /** Allowed by the enabled modules and the user's permissions (unknown sets → allowed; the server enforces). */
 function screenAllowed(s: AppScreen, boot: BootLike): boolean {
-  return isModuleEnabled(boot?.modules, s.module) && (!s.capability || can(boot, s.capability)) && (!s.anyOf || gateAllows(boot, s.anyOf));
+  return (
+    isModuleEnabled(boot?.modules, s.module) && (!s.capability || can(boot, s.capability)) && (!s.anyOf || gateAllows(boot, s.anyOf)) &&
+    (!s.needsTeam || teamAllowed(boot))
+  );
 }
+export const isNavScreenAllowed = (key: string, boot: BootLike) => !!APP_SCREENS[key] && screenAllowed(APP_SCREENS[key]!, boot);
 
 /** `/(app)/(tabs)/beat`, `beat`, `/attendance` … → registry key. */
 function screenKeyOfRoute(route: string | null | undefined): string | null {
@@ -98,7 +130,7 @@ function entryOf(item: NavItem, boot: BootLike): NavEntry | null {
   const perms = item.permissionKeys ?? null;
   if (!hasAnyPermission(boot, perms) || !isModuleEnabled(boot?.modules, item.moduleKey)) return null;
   if (!screenAllowed(s, boot)) return null;
-  return { ...s, ...(item.labels ? { labels: item.labels } : {}) };
+  return { ...s, ...(item.labels ? { labels: item.labels } : {}), ...(item.pinned ? { pinned: true } : {}) };
 }
 
 const byOrder = (a: NavItem, b: NavItem) => (a.order ?? 0) - (b.order ?? 0);
@@ -126,9 +158,23 @@ export function resolveNavigation(boot: BootLike): ResolvedNavigation {
   // A stack screen (e.g. Attendance) cannot be a tab: it goes to the drawer.
   const tabbable = dedupe(tabCandidates.filter((e) => e.tab));
   const nonTab = tabCandidates.filter((e) => !e.tab);
-  for (const k of ALWAYS_TABS) if (!tabbable.some((e) => e.key === k)) tabbable.unshift(APP_SCREENS[k]!);
-  const tabs = tabbable.slice(0, MAX_TABS);
-  const overflow = tabbable.slice(MAX_TABS);
+  for (const k of ALWAYS_TABS) if (!tabbable.some((e) => e.key === k)) tabbable.unshift({ ...APP_SCREENS[k]!, pinned: true });
+  // PHASE10 §11.1 (server splitMobile): pinned tabs always keep a slot, the others fill the rest in order; the rest
+  // moves to the top of the drawer. A navigation without any pinned item (older server) keeps the first N in order.
+  const anyPinned = (nav.tabs ?? []).some((i) => i.pinned);
+  let tabs: NavEntry[];
+  let overflow: NavEntry[];
+  if (anyPinned) {
+    const pinned = tabbable.filter((e) => e.pinned).slice(0, MAX_TABS);
+    const free = tabbable.filter((e) => !e.pinned);
+    const room = Math.max(0, MAX_TABS - pinned.length);
+    const kept = new Set([...pinned, ...free.slice(0, room)]);
+    tabs = tabbable.filter((e) => kept.has(e));
+    overflow = free.slice(room);
+  } else {
+    tabs = tabbable.slice(0, MAX_TABS);
+    overflow = tabbable.slice(MAX_TABS);
+  }
   const taken = new Set(tabs.map((e) => e.key));
   const drawer = dedupe([...overflow, ...nonTab, ...drawerCandidates], taken);
   for (const k of ALWAYS_SOMEWHERE) {

@@ -60,6 +60,8 @@ export type NavItem = {
   permissionKeys: string[];
   moduleKey: string | null;
   children: NavItem[];
+  /** PHASE10 §11.1: present (true) only on pinned items — they always keep a tab slot. */
+  pinned?: boolean;
 };
 export type Navigation = { tabs: NavItem[]; drawer: NavItem[] };
 

@@ -29,11 +29,24 @@ export function permissionsKnown(a: AuthzLike): boolean {
   return !!a && Array.isArray(a.permissions) && typeof a.authzVersion === 'number';
 }
 
+/**
+ * PHASE10 §11.1: a navigation key may hold `*` for exactly one key segment (`entity.*.view` ⇒ any
+ * `entity.<key>.view`) — same rule as the server's `holdsKey()` (src/rbac/navigation.ts).
+ */
+export function holdsKey(held: readonly string[], key: string): boolean {
+  if (!key.includes('*')) return held.includes(key);
+  const want = key.split('.');
+  return held.some((h) => {
+    const got = h.split('.');
+    return got.length === want.length && want.every((w, i) => w === '*' ? !!got[i] : w === got[i]);
+  });
+}
+
 /** Any of `keys` granted. No keys = no permission needed. Unknown permission set = allowed (server enforces). */
 export function hasAnyPermission(a: AuthzLike, keys: readonly string[] | null | undefined): boolean {
   if (!keys || keys.length === 0) return true;
   if (!permissionsKnown(a)) return true;
-  return keys.some((k) => a!.permissions!.includes(k));
+  return keys.some((k) => holdsKey(a!.permissions!, k));
 }
 
 /**
@@ -75,7 +88,7 @@ export const CAPABILITIES = Object.fromEntries(
  */
 export function gateAllows(a: AuthzLike, keys: readonly string[]): boolean {
   if (!permissionsKnown(a)) return true;
-  return keys.some((k) => a!.permissions!.includes(k));
+  return keys.some((k) => holdsKey(a!.permissions!, k));
 }
 
 export function can(a: AuthzLike, cap: Capability): boolean {

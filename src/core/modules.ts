@@ -12,7 +12,9 @@ import type { PullDataset, SyncEntity } from './sync/types';
 export type ModuleKey =
   | 'visits' | 'attendance' | 'customers' | 'approvals' | 'beat_planning' | 'targets'
   // PHASE9_CONTRACT §0: field execution modules (catalogue keys, beatplan_back prisma/seed-catalogue.ts).
-  | 'tasks' | 'expenses' | 'gps_tracking' | 'notifications';
+  | 'tasks' | 'expenses' | 'gps_tracking' | 'notifications'
+  // PHASE10 §11.1: custom entities (Records) and standalone forms.
+  | 'dynamic_entities';
 
 /** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
 export type ModuleSet = readonly string[] | null | undefined;

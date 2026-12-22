@@ -54,6 +54,17 @@ export default function AppLayout() {
       <Stack.Screen name="issues/[id]" options={{ title: t('issues.detailTitle'), headerShown: false }} />
       <Stack.Screen name="notifications" options={{ title: t('notifications.title'), headerShown: false }} />
       <Stack.Screen name="permissions" options={{ title: t('perm.title'), headerShown: false }} />
+      {/* PHASE10 §11.1 drawer screens (own ScreenHeader). */}
+      <Stack.Screen name="tasks/index" options={{ headerShown: false }} />
+      <Stack.Screen name="expenses/index" options={{ headerShown: false }} />
+      <Stack.Screen name="leave/index" options={{ headerShown: false }} />
+      <Stack.Screen name="records/index" options={{ headerShown: false }} />
+      <Stack.Screen name="forms/index" options={{ headerShown: false }} />
+      <Stack.Screen name="team/exceptions" options={{ headerShown: false }} />
+      <Stack.Screen name="team/tasks" options={{ headerShown: false }} />
+      <Stack.Screen name="map" options={{ headerShown: false }} />
+      <Stack.Screen name="activity" options={{ headerShown: false }} />
+      <Stack.Screen name="settings" options={{ headerShown: false }} />
     </Stack>
   );
 }

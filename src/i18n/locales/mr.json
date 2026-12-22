@@ -18,7 +18,8 @@
     "loadFailed": "या फोनवरील माहिती लोड करता आली नाही.",
     "clearSearch": "शोध साफ करा",
     "seeAll": "सर्व पहा",
-    "edit": "बदला"
+    "edit": "बदला",
+    "comingSoon": "ही स्क्रीन पुढील अपडेटमध्ये येईल."
   },
   "language": {
     "title": "तुमची भाषा निवडा",
@@ -100,7 +101,8 @@
     "profile": "प्रोफाइल",
     "badge": "सिंकसाठी {{count}} बाकी",
     "position": "टॅब {{n}} / {{total}}",
-    "approvals": "मंजुरी"
+    "approvals": "मंजुरी",
+    "team": "टीम"
   },
   "home": {
     "greeting": "नमस्कार, {{name}}",
@@ -1482,5 +1484,35 @@
     "deviceDeniedTitle": "येथे {{capability}} आवश्यक आहे",
     "openCentre": "परवानगी केंद्र",
     "checked": "{{time}} ला तपासले"
+  },
+  "tasks": {
+    "title": "कामे"
+  },
+  "expenses": {
+    "title": "खर्च"
+  },
+  "leave": {
+    "title": "रजा"
+  },
+  "records": {
+    "title": "नोंदी"
+  },
+  "formsHub": {
+    "title": "फॉर्म"
+  },
+  "teamExceptions": {
+    "title": "टीम अपवाद"
+  },
+  "teamTasks": {
+    "title": "टीमची कामे"
+  },
+  "map": {
+    "title": "नकाशावर माझा दिवस"
+  },
+  "activity": {
+    "title": "क्रियाकलाप"
+  },
+  "settings": {
+    "title": "सेटिंग्ज"
   }
 }
