@@ -174,6 +174,16 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(router.push).toHaveBeenCalledWith('/(app)/plans');
   });
 
+  it('backend 80324c8: a manager taps plan.submitted → the approvals inbox', async () => {
+    const sub = { ...note('n9', null), eventCode: 'plan.submitted', eventLabels: { en: 'Plan submitted', hi: 'प्लान जमा', mr: 'प्लॅन सादर' }, link: { route: 'plans', params: { id: 'p-1' } } };
+    jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [sub] as NotificationItem[], nextCursor: null });
+    jest.spyOn(actions, 'markNotificationsRead').mockResolvedValue([{ ...sub, readAt: 'x' }] as NotificationItem[]);
+    render(<Notifications />);
+    const row = await screen.findByTestId('notification-n9');
+    await act(async () => fireEvent.press(row));
+    expect(router.push).toHaveBeenCalledWith('/(app)/approvals');
+  });
+
   it('notifications: empty state', async () => {
     jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [], nextCursor: null });
     render(<Notifications />);

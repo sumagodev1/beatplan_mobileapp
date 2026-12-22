@@ -51,7 +51,19 @@ const ROUTES: Record<string, { list: string; detail?: string }> = {
 };
 
 export type AppLink = { pathname: string; params?: Record<string, string> };
-export function linkOf(link: NotificationItem['link']): AppLink | null {
+
+/**
+ * Events whose recipient acts somewhere else than the link's own screen (app structure, not a business rule):
+ * `plan.submitted` goes to the owner's MANAGER, whose work is the approvals inbox (the `plans` link names the
+ * owner's plan, which the phone's "My plan" screen does not show to someone else).
+ */
+const EVENT_SCREENS: Record<string, AppLink> = {
+  'plan.submitted': { pathname: '/(app)/approvals' },
+};
+
+export function linkOf(link: NotificationItem['link'], eventCode?: string | null): AppLink | null {
+  const byEvent = eventCode ? EVENT_SCREENS[eventCode] : undefined;
+  if (byEvent) return byEvent;
   if (!link?.route) return null;
   const parts = link.route.split('/').filter((p) => p && !p.startsWith(':') && !/^\(.*\)$/.test(p));
   const key = parts.find((p) => ROUTES[p]);
