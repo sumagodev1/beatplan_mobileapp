@@ -1,0 +1,483 @@
+/**
+ * Mock server part for PHASE9_CONTRACT (mock mode only): tracking config + versioned consent with a policy hash (§5.1),
+ * own notification inbox + push tokens (§2), files presign / complete (§1), the new pull datasets `tasks`, `expenses`,
+ * `leave` with deltas and tombstones, and the new push entities (`attendance_correction`, `leave_request`, `task`,
+ * `expense_claim`) with optimistic-lock conflicts (§10.3). Same contract as the real server so the phone's plumbing
+ * is exercised end to end; idempotency by operationId is handled by the caller (mockApi syncPush `processed`).
+ * State persists in the key-value store like the rest of the mock. Codes and labels below are DEMO SEED DATA.
+ */
+import { ApiError } from './types';
+import type { WorkflowDef, WorkflowState } from './contracts';
+import type { KeyValue } from './mockApi';
+import type { PullChange, PullResponse, PushRequestItem, PushResult } from '../sync/types';
+import type {
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock,
+  TrackingConfig, TrackingConsent, TrackingConsentRequest,
+} from '../fieldwork/contract';
+
+export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
+/** Dev tools: the mock "Org Admin" changes the tracking policy (new policy hash → consent asked again). */
+export const MOCK_TRACKING_REVISION_KEY = 'mock-tracking-revision-v1';
+
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _user: string };
+type FieldEntity = 'task' | 'expense_claim' | 'leave_request' | 'leave_balance' | 'attendance_correction';
+type State = {
+  seq: number;
+  seededFor: string[];
+  records: Record<FieldEntity, Record<string, Rec>>;
+  consents: Record<string, { disclosureVersion: string; policyHash: string; acceptedAt: string }>;
+  notifications: Record<string, NotificationItem[]>;
+  pushTokens: Record<string, { id: string; userId: string; provider: string; token: string }>;
+  files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string }>;
+};
+
+const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+
+/**
+ * §11.1 presign: is the file's parent visible to the caller? Only the parents this mock keeps are checked (the visit
+ * / attendance mocks live elsewhere): own task / claim / leave / correction rows, and items of own claims.
+ */
+function parentVisible(s: State, userId: string, parent: { type: string; id: string }): boolean {
+  const own = (r: Rec | undefined) => !!r && !r._deleted && r._user === userId;
+  if (parent.type === 'expense_item') {
+    return Object.values(s.records.expense_claim).some((c) => own(c) && Array.isArray(c.items) && (c.items as { id?: string }[]).some((i) => i.id === parent.id));
+  }
+  const entity = parent.type as FieldEntity;
+  return s.records[entity] ? own(s.records[entity][parent.id]) : true;
+}
+/** §11.12 SEC9-L9 (files.service assertModule): module of each file parent type; core records (customers …) have none. */
+const FILE_PARENT_MODULE: Record<string, string> = {
+  attendance: 'attendance', attendance_correction: 'attendance', leave_request: 'attendance', visit: 'visits', task: 'tasks',
+  expense_claim: 'expenses', expense_item: 'expenses',
+};
+const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
+  tasks: ['task'],
+  expenses: ['expense_claim'],
+  // §11.4: leave requests only (balances: GET /mobile/leave; corrections: GET /mobile/attendance/corrections).
+  leave: ['leave_request'],
+};
+/** Demo status labels (tenant workflow data in the real server). */
+const STATUS: Record<string, { labels: Record<string, string>; category: string }> = {
+  OPEN: { labels: L('Open', 'खुला', 'खुले'), category: 'OPEN' },
+  ACCEPTED: { labels: L('Accepted', 'स्वीकार किया', 'स्वीकारले'), category: 'OPEN' },
+  IN_PROGRESS: { labels: L('In progress', 'जारी', 'सुरू'), category: 'IN_PROGRESS' },
+  SUBMITTED: { labels: L('Submitted', 'जमा किया', 'सादर केले'), category: 'IN_PROGRESS' },
+  PENDING: { labels: L('Pending', 'लंबित', 'प्रलंबित'), category: 'OPEN' },
+  CANCELLED: { labels: L('Cancelled', 'रद्द', 'रद्द'), category: 'CANCELLED' },
+  DRAFT: { labels: L('Draft', 'ड्राफ़्ट', 'मसुदा'), category: 'OPEN' },
+  CLOSED: { labels: L('Closed', 'बंद', 'बंद'), category: 'DONE' },
+  APPROVED: { labels: L('Approved', 'मंज़ूर', 'मंजूर'), category: 'IN_PROGRESS' },
+  PAID: { labels: L('Paid', 'भुगतान हुआ', 'पैसे दिले'), category: 'DONE' },
+  REJECTED: { labels: L('Rejected', 'अस्वीकृत', 'नाकारले'), category: 'CANCELLED' },
+};
+
+/**
+ * §11.11 bootstrap `workflows.task` / `workflows.expense_claim` (seed v2 on the server), only while the module is on.
+ * The mock's push rules (TASK_ACTIONS, expense branch) follow the same transitions.
+ */
+const wfState = (code: string) => ({ code, category: STATUS[code]!.category as WorkflowState['category'], labels: STATUS[code]!.labels });
+export const MOCK_FIELD_WORKFLOWS: { task: WorkflowDef; expense_claim: WorkflowDef } = {
+  task: {
+    states: ['OPEN', 'ACCEPTED', 'IN_PROGRESS', 'SUBMITTED', 'CLOSED', 'CANCELLED'].map(wfState),
+    transitions: [
+      { from: 'OPEN', to: 'ACCEPTED', action: 'accept' },
+      { from: 'ACCEPTED', to: 'IN_PROGRESS', action: 'start' },
+      { from: 'IN_PROGRESS', to: 'SUBMITTED', action: 'submit' },
+      { from: 'SUBMITTED', to: 'CLOSED', action: 'close' },
+      { from: 'SUBMITTED', to: 'IN_PROGRESS', action: 'return', reasonRequired: true },
+      ...['OPEN', 'ACCEPTED', 'IN_PROGRESS'].map((from) => ({ from, to: 'CANCELLED', action: 'cancel', reasonRequired: true })),
+    ],
+  },
+  expense_claim: {
+    states: ['DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED', 'CANCELLED'].map(wfState),
+    transitions: [
+      { from: 'DRAFT', to: 'SUBMITTED', action: 'submit' },
+      { from: 'DRAFT', to: 'CANCELLED', action: 'withdraw' },
+      { from: 'SUBMITTED', to: 'DRAFT', action: 'withdraw' },
+      { from: 'SUBMITTED', to: 'APPROVED', action: 'approve' },
+      { from: 'SUBMITTED', to: 'REJECTED', action: 'reject', reasonRequired: true },
+      { from: 'SUBMITTED', to: 'DRAFT', action: 'return', reasonRequired: true },
+      { from: 'APPROVED', to: 'PAID', action: 'mark_paid' },
+    ],
+  },
+};
+export function mockFieldWorkflows(modules: readonly string[]): Partial<typeof MOCK_FIELD_WORKFLOWS> {
+  return { ...(modules.includes('tasks') ? { task: MOCK_FIELD_WORKFLOWS.task } : {}), ...(modules.includes('expenses') ? { expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } : {}) };
+}
+/** §11.7 `TaskEvidenceRule` per category (seed data on the server: task_category master metadata). */
+const NO_EVIDENCE = { photo: false, gps: false, comment: false, minPhotos: 0 };
+const task = (t: Record<string, unknown> & { id: string }) => ({
+  batchId: null, description: null, assignedByUserId: 'u-2', assignedByName: 'Priya Manager', customerId: null, visitId: null,
+  evidenceRule: NO_EVIDENCE, attachmentFileIds: [], progressNote: null, lastComment: null, customData: {}, closedAt: null, ...t,
+});
+const TASK_ACTIONS: Record<string, { from: string[]; to: string }> = {
+  accept: { from: ['OPEN'], to: 'ACCEPTED' },
+  start: { from: ['ACCEPTED'], to: 'IN_PROGRESS' },
+  submit: { from: ['IN_PROGRESS'], to: 'SUBMITTED' },
+};
+
+/** Small stable string hash (mock policy hash only; the server hashes the effective gps.* policy). */
+function hash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return `ph-${(h >>> 0).toString(16)}`;
+}
+
+export function createMockFieldwork(deps: {
+  kv: KeyValue;
+  now: () => number;
+  today: () => string;
+  user: () => Promise<{ id: string; name: string; permissions: readonly string[] }>;
+  modules: () => Promise<readonly string[]>;
+  disclosureVersion: () => Promise<string | null>;
+  /** Accepting the tracking consent also records the Phase 4 acceptance (same server table, §5.1 alias). */
+  acceptPhase4Disclosure: (textVersion: string) => Promise<void>;
+  gpsPolicy: () => Record<string, unknown>;
+}) {
+  let state: State | null = null;
+  const iso = () => new Date(deps.now()).toISOString();
+
+  async function load(): Promise<State> {
+    if (!state) {
+      const raw = await deps.kv.getItem(MOCK_FIELDWORK_KEY);
+      state = raw
+        ? (JSON.parse(raw) as State)
+        : { seq: 0, seededFor: [], records: { task: {}, expense_claim: {}, leave_request: {}, leave_balance: {}, attendance_correction: {} }, consents: {}, notifications: {}, pushTokens: {}, files: {} };
+    }
+    const u = await deps.user();
+    if (!state.seededFor.includes(u.id)) {
+      seed(state, u.id);
+      state.seededFor.push(u.id);
+      await save();
+    }
+    return state;
+  }
+  async function save() {
+    await deps.kv.setItem(MOCK_FIELDWORK_KEY, JSON.stringify(state));
+  }
+  function put(s: State, entity: FieldEntity, rec: Record<string, unknown> & { id: string }) {
+    s.seq += 1;
+    s.records[entity][rec.id] = { ...rec, _seq: s.seq } as Rec;
+  }
+  const strip = (r: Rec) => {
+    const { _seq, _deleted, _user, ...rest } = r;
+    void _seq;
+    void _deleted;
+    void _user;
+    return rest;
+  };
+  const withStatus = (code: string) => ({ status: code, statusLabels: STATUS[code]?.labels ?? L(code, code, code), statusCategory: STATUS[code]?.category ?? 'OPEN' });
+
+  function seed(s: State, userId: string) {
+    const today = deps.today();
+    const due = (d: number) => {
+      const x = new Date(`${today}T12:00:00Z`);
+      x.setUTCDate(x.getUTCDate() + d);
+      return x.toISOString();
+    };
+    // §11.7 / §11.11 TaskRecord (status labels + category from the task workflow).
+    put(s, 'task', task({
+      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1,
+      title: 'Check shelf display at Shree Kirana', categoryCode: 'MERCHANDISING', priorityCode: 'HIGH', dueAt: due(1), overdue: false,
+      ...withStatus('OPEN'), customerId: 'c-1', evidenceRule: { photo: true, gps: true, comment: false, minPhotos: 1 },
+    }));
+    put(s, 'task', task({
+      id: `00000000-0000-4000-9000-${userId === 'u-1' ? '000000000002' : '000000000102'}`, _user: userId, version: 1,
+      title: 'Collect pending payment', categoryCode: 'COLLECTION', priorityCode: 'MEDIUM', dueAt: due(-1), overdue: true,
+      ...withStatus('ACCEPTED'), lastComment: 'Customer asked to come after 4 pm',
+    }));
+    put(s, 'expense_claim', {
+      id: `00000000-0000-4000-9100-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, number: `CLM-${today.slice(0, 4)}-00001`,
+      title: 'December travel', periodFrom: `${today.slice(0, 8)}01`, periodTo: today, ...withStatus('DRAFT'), currency: 'INR',
+      totalAmount: 640, approvedAmount: null, itemCount: 2, violationCount: 0, items: [], actions: [], submittedAt: null,
+    });
+    for (const [code, available] of [['CL', 6], ['SL', 4.5]] as const) {
+      put(s, 'leave_balance', {
+        id: `${userId}:${code}:${today.slice(0, 4)}`, _user: userId, version: 1, typeCode: code, year: Number(today.slice(0, 4)),
+        opening: 0, accrued: available, used: 0, pending: 0, adjusted: 0, available,
+      });
+    }
+    put(s, 'leave_request', {
+      id: `00000000-0000-4000-9200-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, typeCode: 'CL',
+      typeLabels: L('Casual leave', 'आकस्मिक अवकाश', 'नैमित्तिक रजा'), fromDate: due(7).slice(0, 10), toDate: due(7).slice(0, 10), fromHalf: null,
+      toHalf: null, days: 1, ...withStatus('PENDING'), reason: 'Family function', documentFileId: null, createdAt: iso(),
+    });
+    s.notifications[userId] = [
+      note('issue.raised', 'ISSUE_RAISED', 'Reply on your issue', 'Your manager replied: please share the photo.', { route: 'issues', params: {} }, false, 0),
+      note('task.assigned', 'TASK_ASSIGNED', 'New task assigned', 'Check shelf display at Shree Kirana — due tomorrow.', null, false, 1, {
+        title: L('New task assigned', 'नया कार्य सौंपा गया', 'नवीन काम दिले'),
+        body: L('Check shelf display at Shree Kirana — due tomorrow.', 'श्री किराना में शेल्फ डिस्प्ले जाँचें — कल तक।', 'श्री किराणा येथे शेल्फ डिस्प्ले तपासा — उद्यापर्यंत.'),
+      }),
+      note('exception.missed', 'VISIT_MISSED', 'Missed visit recorded', 'A visit yesterday was marked missed.', null, false, 2),
+      note('planning.published', 'PLAN_PUBLISHED', 'Weekly plan published', 'Your plan for this week is ready.', { route: 'plans', params: {} }, true, 3),
+    ];
+  }
+  function note(
+    templateKey: string, eventCode: string, title: string, body: string, link: NotificationItem['link'], read: boolean, ageH: number,
+    // §11.14: the text in every organization language ({} = only the sent language, like older rows)
+    labels: { title: Record<string, string>; body: Record<string, string> } = { title: {}, body: {} },
+  ): NotificationItem {
+    const at = new Date(deps.now() - ageH * 3_600_000).toISOString();
+    return {
+      id: `n-${templateKey}-${ageH}-${Math.round(deps.now() / 1000)}`, eventCode, eventLabels: null, templateKey, title, body, titleLabels: labels.title, bodyLabels: labels.body, link, urgent: false,
+      mandatory: false, readAt: read ? at : null, createdAt: at,
+    };
+  }
+
+  async function requireModule(key: string) {
+    if (!(await deps.modules()).includes(key)) throw new ApiError('MODULE_NOT_ENABLED', 'Module not enabled', false, { key, upgradeHint: true }, 403);
+  }
+
+  async function currentPolicyHash(): Promise<string> {
+    const rev = (await deps.kv.getItem(MOCK_TRACKING_REVISION_KEY)) ?? '0';
+    return hash(JSON.stringify({ ...deps.gpsPolicy(), rev }));
+  }
+  async function consentState(s: State, userId: string): Promise<TrackingConsent> {
+    const disclosureVersion = (await deps.disclosureVersion()) ?? 'default';
+    const policyHash = await currentPolicyHash();
+    const c = s.consents[userId];
+    const accepted = !!c && c.disclosureVersion === disclosureVersion && c.policyHash === policyHash;
+    return { required: true, disclosureVersion, policyHash, accepted, acceptedAt: accepted ? c.acceptedAt : null };
+  }
+
+  async function trackingConfig(): Promise<TrackingConfig> {
+    await requireModule('gps_tracking');
+    const s = await load();
+    const u = await deps.user();
+    const consent = await consentState(s, u.id);
+    const p = deps.gpsPolicy();
+    const mode = typeof p.mode === 'string' ? p.mode : 'CHECKIN_ONLY';
+    return {
+      mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
+      workWindowOnly: p.workWindowOnly !== false, mockLocationAction: 'FLAG', active: false,
+      inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: iso(),
+    };
+  }
+
+  return {
+    trackingConfig,
+    /** Bootstrap blocks (§10.1 team, §5.1 tracking) — null when the module is off. */
+    async bootstrapExtras(userId: string): Promise<{ team: TeamBlock; tracking: TrackingConfig | null }> {
+      const team: TeamBlock = userId === 'u-2' ? { hasTeam: true, directCount: 1, subtreeCount: 1 } : userId === 'u-3' ? { hasTeam: true, directCount: 1, subtreeCount: 2 } : { hasTeam: false, directCount: 0, subtreeCount: 0 };
+      const tracking = (await deps.modules()).includes('gps_tracking') ? await trackingConfig() : null;
+      return { team, tracking };
+    },
+    async trackingConsent(body: TrackingConsentRequest): Promise<TrackingConsent> {
+      await requireModule('gps_tracking');
+      const s = await load();
+      const u = await deps.user();
+      const cur = await consentState(s, u.id);
+      if (body.disclosureVersion !== cur.disclosureVersion || body.policyHash !== cur.policyHash) {
+        throw new ApiError('VALIDATION_FAILED', 'Consent is for an older disclosure or policy', false, [{
+          path: body.policyHash !== cur.policyHash ? 'policyHash' : 'disclosureVersion', code: 'STALE_VERSION',
+          params: { current: body.policyHash !== cur.policyHash ? cur.policyHash : cur.disclosureVersion },
+        }], 400);
+      }
+      if (!cur.accepted) s.consents[u.id] = { disclosureVersion: body.disclosureVersion, policyHash: body.policyHash, acceptedAt: iso() };
+      await save();
+      const phase4 = await deps.disclosureVersion();
+      if (phase4) await deps.acceptPhase4Disclosure(phase4);
+      return { ...cur, accepted: true, acceptedAt: s.consents[u.id]?.acceptedAt ?? iso() };
+    },
+    async notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage> {
+      await requireModule('notifications');
+      const s = await load();
+      const u = await deps.user();
+      const all = [...(s.notifications[u.id] ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const list = params.status === 'unread' ? all.filter((n) => !n.readAt) : all;
+      const start = params.cursor ? Number(params.cursor) || 0 : 0;
+      const limit = Math.min(params.limit ?? 20, 100);
+      const items = list.slice(start, start + limit);
+      return { items, nextCursor: start + limit < list.length ? String(start + limit) : null };
+    },
+    async notificationCount(): Promise<number> {
+      await requireModule('notifications');
+      const s = await load();
+      return (s.notifications[(await deps.user()).id] ?? []).filter((n) => !n.readAt).length;
+    },
+    async markRead(body: { ids?: string[]; all?: true }): Promise<{ updated: number }> {
+      await requireModule('notifications');
+      if (!body.all && !(body.ids?.length)) throw new ApiError('VALIDATION_FAILED', 'ids or all is required', false, [{ path: 'ids', code: 'REQUIRED' }], 400);
+      const s = await load();
+      let updated = 0;
+      for (const n of s.notifications[(await deps.user()).id] ?? []) {
+        if (n.readAt || (!body.all && !body.ids!.includes(n.id))) continue;
+        n.readAt = iso();
+        updated++;
+      }
+      await save();
+      return { updated };
+    },
+    /** Dev tools: a new in-app notification arrives (as the dispatcher would write it). */
+    async addNotification(title: string, body: string) {
+      const s = await load();
+      const u = await deps.user();
+      (s.notifications[u.id] ??= []).push({ ...note('dev.sample', 'SAMPLE', title, body, null, false, 0), id: `n-dev-${deps.now()}` });
+      await save();
+    },
+    async registerPushToken(body: PushTokenRequest): Promise<{ id: string }> {
+      if (!['FCM', 'APNS', 'EXPO', 'MOCK'].includes(body.provider) || !body.token) throw new ApiError('VALIDATION_FAILED', 'provider / token invalid', false, [{ path: 'token', code: 'REQUIRED' }], 400);
+      const s = await load();
+      const u = await deps.user();
+      const existing = Object.values(s.pushTokens).find((t) => t.userId === u.id && t.token === body.token);
+      if (existing) return { id: existing.id };
+      const id = `pt-${Object.keys(s.pushTokens).length + 1}-${deps.now()}`;
+      s.pushTokens[id] = { id, userId: u.id, provider: body.provider, token: body.token };
+      await save();
+      return { id };
+    },
+    async deletePushToken(id: string) {
+      const s = await load();
+      delete s.pushTokens[id];
+      await save();
+    },
+    async pushTokens(): Promise<{ id: string; provider: string; token: string }[]> {
+      const s = await load();
+      const u = await deps.user();
+      return Object.values(s.pushTokens).filter((t) => t.userId === u.id);
+    },
+    async presignUpload(body: FilePresignUploadRequest): Promise<FileUploadTicket> {
+      const s = await load();
+      const u = await deps.user();
+      if (!body.mime || !body.sizeBytes || !body.sha256) throw new ApiError('VALIDATION_FAILED', 'mime / sizeBytes / sha256 required', false, [{ path: 'mime', code: 'REQUIRED' }], 400);
+      if (body.sizeBytes > 20 * 1024 * 1024) throw new ApiError('VALIDATION_FAILED', 'File too large', false, [{ path: 'sizeBytes', code: 'TOO_LARGE', params: { max: 20 * 1024 * 1024 } }], 400);
+      const id = body.fileId ?? `f-${deps.now()}`;
+      const prev = s.files[id];
+      if (prev && prev.userId !== u.id) throw new ApiError('FORBIDDEN', 'File belongs to someone else', false, { reason: 'FILE_NOT_OWNED' }, 403);
+      if (prev && prev.status === 'READY' && prev.sha256 !== body.sha256) throw new ApiError('CONFLICT', 'File exists', false, { reason: 'FILE_EXISTS' }, 409);
+      // §11.12 SEC9-L9: the parent's module must be on (403 MODULE_NOT_ENABLED; the phone holds the file).
+      const parentModule = body.parent ? FILE_PARENT_MODULE[body.parent.type] : undefined;
+      if (parentModule) await requireModule(parentModule);
+      // §11.1: the parent must be visible to the caller (404 while its record has not reached the server).
+      if (!prev && body.parent && !parentVisible(s, u.id, body.parent)) throw new ApiError('NOT_FOUND', 'Parent record not found', false, { parent: body.parent.type }, 404);
+      s.files[id] = prev ?? { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD' };
+      await save();
+      return { fileId: id, method: 'PUT', url: `mock://files/blob/${id}`, headers: { 'Content-Type': body.mime }, expiresAt: new Date(deps.now() + 600_000).toISOString(), maxBytes: 20 * 1024 * 1024, status: s.files[id]!.status };
+    },
+    async completeFile(id: string, sha256: string): Promise<FileMetaLite> {
+      const s = await load();
+      const f = s.files[id];
+      if (!f) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
+      if (f.sha256 !== sha256) throw new ApiError('CONFLICT', 'Hash mismatch', false, { reason: 'HASH_MISMATCH' }, 409);
+      // §11.1: only a pending upload is completed (a second complete after a crash is refused, like the server).
+      if (f.status !== 'PENDING_UPLOAD') throw new ApiError('CONFLICT', 'File is not pending', false, { reason: 'NOT_PENDING', status: f.status }, 409);
+      f.status = 'READY';
+      await save();
+      return { id, purpose: f.purpose, status: 'READY', flags: [] };
+    },
+    async getFile(id: string): Promise<FileMetaLite> {
+      const s = await load();
+      const f = s.files[id];
+      const u = await deps.user();
+      if (!f || f.userId !== u.id) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
+      return { id, purpose: f.purpose, status: f.status, flags: [] };
+    },
+
+    /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
+    async pull(dataset: string, cursor: string | null): Promise<PullResponse> {
+      const entities = DATASET_ENTITIES[dataset];
+      if (!entities) throw new ApiError('VALIDATION_FAILED', 'dataset: unknown', false, [{ path: 'dataset', code: 'INVALID' }], 400);
+      const s = await load();
+      const u = await deps.user();
+      if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
+      const since = cursor ? Number(cursor) : 0;
+      const rows = entities.flatMap((e) => Object.values(s.records[e]).filter((r) => r._user === u.id && r._seq > since).map((r) => ({ e, r })));
+      rows.sort((a, b) => a.r._seq - b.r._seq);
+      const changes: PullChange[] = rows
+        .filter(({ r }) => since > 0 || !r._deleted)
+        .map(({ e, r }) => ({ entity: e, id: r.id, version: r.version, deleted: !!r._deleted, ...(r._deleted ? {} : { record: strip(r) }) }));
+      return { changes, nextCursor: String(rows.length ? rows[rows.length - 1]!.r._seq : since || s.seq), hasMore: false, resetRequired: false };
+    },
+
+    /** Push of a Phase 9 entity (the caller did idempotency, module, permission and disclosure checks). */
+    async applyOp(op: PushRequestItem): Promise<PushResult> {
+      const s = await load();
+      const u = await deps.user();
+      const entity = op.entity as FieldEntity;
+      const table = s.records[entity];
+      const p = { ...(op.payload as Record<string, unknown>) };
+      const reject = (code: string, message: string, details?: Record<string, unknown>): PushResult => ({ operationId: op.operationId, status: 'REJECTED', error: { code, message, ...(details ? { details } : {}) } });
+      const accepted = (r: Rec): PushResult => ({ operationId: op.operationId, status: 'ACCEPTED', serverVersion: r.version, serverRecord: strip(r) });
+      const existing = table[op.entityId];
+      const done = async (r: Rec) => {
+        await save();
+        return accepted(r);
+      };
+      if (op.op === 'CREATE') {
+        if (existing) return reject('DUPLICATE', 'Record already exists');
+        if (entity === 'leave_request') {
+          if (!p.typeCode || !p.fromDate || !p.toDate || !p.reason) return reject('VALIDATION_FAILED', 'typeCode, fromDate, toDate, reason required', { issues: [{ path: 'payload', code: 'REQUIRED' }] });
+          if (Object.values(table).some((r) => r._user === u.id && !r._deleted && r.status === 'PENDING' && String(r.fromDate) <= String(p.toDate) && String(r.toDate) >= String(p.fromDate))) {
+            return { operationId: op.operationId, status: 'CONFLICT', error: { code: 'CONFLICT', message: 'Overlapping leave' } };
+          }
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), days: 1, createdAt: iso() });
+          return done(table[op.entityId]!);
+        }
+        if (entity === 'attendance_correction') {
+          if (!p.date || !p.kind || !p.reasonCode) return reject('VALIDATION_FAILED', 'date, kind, reasonCode required', { issues: [{ path: 'payload', code: 'REQUIRED' }] });
+          if (String(p.date) > deps.today()) return reject('VALIDATION_FAILED', 'Future day', { issues: [{ path: 'payload.date', code: 'FUTURE_DAY' }] });
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), createdAt: iso() });
+          return done(table[op.entityId]!);
+        }
+        if (entity === 'expense_claim') {
+          const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+          const total = items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0);
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, number: `CLM-${deps.today().slice(0, 4)}-${String(s.seq + 1).padStart(5, '0')}`, ...withStatus('DRAFT'), currency: 'INR', totalAmount: total, itemCount: items.length, violationCount: 0, approvedAmount: null });
+          return done(table[op.entityId]!);
+        }
+        return reject('VALIDATION_FAILED', `${entity}: CREATE not allowed from the phone`);
+      }
+      if (!existing || existing._deleted || existing._user !== u.id) return reject('NOT_FOUND', 'Record not found');
+      if (op.baseVersion !== null && op.baseVersion !== existing.version) {
+        return { operationId: op.operationId, status: 'CONFLICT', serverVersion: existing.version, serverRecord: strip(existing), error: { code: 'CONFLICT', message: 'Record changed on server' } };
+      }
+      const next = (patch: Record<string, unknown>) => {
+        put(s, entity, { ...existing, ...patch, id: existing.id, version: existing.version + 1, updatedAt: iso() });
+        return done(table[op.entityId]!);
+      };
+      if (op.op === 'ACTION' && op.action === 'cancel' && (entity === 'leave_request' || entity === 'attendance_correction')) {
+        if (existing.status !== 'PENDING') return reject('INVALID_TRANSITION', `${String(existing.status)} cannot be cancelled`);
+        return next(withStatus('CANCELLED'));
+      }
+      if (entity === 'task') {
+        if (op.op === 'UPDATE') return next({ progressNote: p.progressNote ?? null });
+        const tr = op.op === 'ACTION' ? TASK_ACTIONS[op.action ?? ''] : undefined;
+        if (!tr || !tr.from.includes(String(existing.status))) return reject('INVALID_TRANSITION', `${String(existing.status)} → ${op.action ?? ''} not allowed`);
+        if (op.action === 'submit') {
+          // §11.7: evidence per category (TaskEvidenceRule) → EVIDENCE_REQUIRED { missing: ('photo'|'gps'|'comment')[] }
+          const rule = (existing.evidenceRule ?? NO_EVIDENCE) as typeof NO_EVIDENCE;
+          const photos = Array.isArray(p.evidenceFileIds) ? p.evidenceFileIds.length : 0;
+          const missing = [
+            ...(rule.photo && photos < Math.max(1, rule.minPhotos) ? ['photo'] : []),
+            ...(rule.gps && (typeof p.lat !== 'number' || typeof p.lng !== 'number') ? ['gps'] : []),
+            ...(rule.comment && !p.comment ? ['comment'] : []),
+          ];
+          if (missing.length) return reject('EVIDENCE_REQUIRED', 'Add the required evidence', { missing });
+        }
+        return next({
+          ...withStatus(tr.to), ...(p.comment ? { lastComment: p.comment } : {}),
+          ...(Array.isArray(p.evidenceFileIds) ? { attachmentFileIds: [...((existing.attachmentFileIds as string[]) ?? []), ...(p.evidenceFileIds as string[])] } : {}),
+        });
+      }
+      if (entity === 'expense_claim') {
+        // §11.8: only a DRAFT is edited (CONFLICT reason NOT_DRAFT); submit needs items; withdraw DRAFT→CANCELLED, SUBMITTED→DRAFT.
+        if (existing.status !== 'DRAFT' && op.op === 'UPDATE') {
+          return { operationId: op.operationId, status: 'CONFLICT', serverVersion: existing.version, serverRecord: strip(existing), error: { code: 'CONFLICT', message: 'Only a draft can be edited', details: { reason: 'NOT_DRAFT' } } };
+        }
+        if (op.op === 'UPDATE') {
+          const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+          return next({ ...p, itemCount: items.length, totalAmount: items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0) });
+        }
+        if (op.action === 'submit' && existing.status === 'DRAFT') {
+          if (!Number(existing.itemCount)) return reject('VALIDATION_FAILED', 'Add at least one item', { issues: [{ path: 'items', code: 'EMPTY' }] });
+          return next({ ...withStatus('SUBMITTED'), submittedAt: iso() });
+        }
+        if (op.action === 'withdraw' && existing.status === 'DRAFT') return next(withStatus('CANCELLED'));
+        if (op.action === 'withdraw' && existing.status === 'SUBMITTED') return next(withStatus('DRAFT'));
+        return reject('INVALID_TRANSITION', `${String(existing.status)} → ${op.action ?? op.op} not allowed`);
+      }
+      return reject('VALIDATION_FAILED', `${entity}: ${op.op} not allowed`);
+    },
+  };
+}
+export type MockFieldwork = ReturnType<typeof createMockFieldwork>;

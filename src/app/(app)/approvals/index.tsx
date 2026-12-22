@@ -11,7 +11,7 @@ import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing } from '../../../ui/theme';
-import { approvalStatusLabel, approvalTransitionText, useLegacyApprovalNotes } from '../../../ui/approvals';
+import { approvalStatusLabel, approvalTransitionText, useApprovalText, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 /**
  * Approvals inbox (PHASE6_CONTRACT §11.6; BUILD_GUIDE MG-09 "Approvals"): requests waiting for me (`box=mine`) and the
@@ -40,6 +40,7 @@ function ApprovalsInbox() {
   const [fetchedOnce, setFetchedOnce] = useState(false);
   const { data, loading, error, reload } = useLocalQuery(() => repos.approvals.list(), []);
   const legacy = useLegacyApprovalNotes();
+  const text = useApprovalText();
 
   const fetchInbox = useCallback(
     () =>
@@ -119,7 +120,7 @@ function ApprovalsInbox() {
             <Card
               testID={`approval-${item.id}`}
               onPress={() => router.push({ pathname: '/(app)/approvals/[id]', params: { id: item.id } })}
-              accessibilityLabel={`${approvalTitle(item, i18n.language)}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
+              accessibilityLabel={`${text.title(item, approvalTitle(item, i18n.language))}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
               accessibilityHint={t('approvals.openHint')}
             >
               <Row>
@@ -127,7 +128,9 @@ function ApprovalsInbox() {
                 {item.step.overdue ? <Pill testID={`approval-${item.id}-overdue`} label={t('approvals.overdue')} tone="danger" /> : null}
                 {from ? <Pill icon="person" label={t('approvals.delegatedFrom', { name: from.name })} tone="info" /> : null}
               </Row>
-              <Body style={{ fontWeight: '700' }}>{approvalTitle(item, i18n.language)}</Body>
+              <Body style={{ fontWeight: '700' }}>{text.title(item, approvalTitle(item, i18n.language))}</Body>
+              {text.facts(item) ? <Body testID={`approval-${item.id}-facts`}>{text.facts(item)}</Body> : null}
+              {item.amount ? <Body testID={`approval-${item.id}-amount`} style={{ fontWeight: '700' }}>{text.amount(item.amount)}</Body> : null}
               <Body testID={`approval-${item.id}-what`} muted>{approvalTransitionText(t, approvalDisplay(item, i18n.language))}</Body>
               <Body muted>{t('approvals.requestedBy', { name: item.requester.name || t('common.notAvailable'), when: formatDateTime(item.createdAt, i18n.language) })}</Body>
               {item.step.count > 1 ? <Body muted>{t('approvals.step', { n: item.step.index + 1, total: item.step.count })}</Body> : null}

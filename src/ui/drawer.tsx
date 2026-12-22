@@ -94,6 +94,8 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   const rows = resolveNavigation(boot).drawer;
   // Sync moved here by the tab limit (surface MOBILE_TAB maxItems): its attention badge comes along.
   const syncBadge = useDrawerSyncBadge();
+  const unread = useApp((s) => s.notificationsUnread);
+  const badgeOf = (k: string) => (k === 'sync' ? syncBadge : k === 'notifications' ? unread : 0);
   const confirmLogout = useConfirmLogout();
   const errorText = useErrorText();
   const [checking, setChecking] = useState(false);
@@ -150,8 +152,8 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
               k={r.key}
               icon={r.icon}
               label={tr(r.labelKey)}
-              badge={r.key === 'sync' ? syncBadge : 0}
-              value={r.key === 'sync' && syncBadge ? tr('tabs.badge', { count: syncBadge }) : null}
+              badge={badgeOf(r.key)}
+              value={r.key === 'sync' && syncBadge ? tr('tabs.badge', { count: syncBadge }) : r.key === 'notifications' && unread ? tr('notifications.unreadCount', { count: unread }) : null}
               onPress={() => go(r.href)}
             />
           ))}

@@ -65,6 +65,7 @@ const mineSchema = z.object({ via: str, delegatedFrom: nullablePerson }).nullabl
 const labelsSchema = z.record(z.string(), z.string()).catch({});
 
 /** `ApprovalInboxItem` (§11.6). */
+const strOrNullCatch = z.string().nullable().catch(null);
 export const approvalSummarySchema = z.object({
   id: z.string(),
   title: str,
@@ -89,6 +90,21 @@ export const approvalSummarySchema = z.object({
   version: int,
   createdAt: str,
   updatedAt: str,
+  /** PHASE9 §11.9: period / amount / subject of the record (leave, claim, correction, plan, unplanned visit …); null = none. */
+  period: z.object({ start: z.string(), end: z.string(), label: z.string().catch('') }).nullable().catch(null),
+  amount: z.object({ value: z.number(), currency: z.string().catch('') }).nullable().catch(null),
+  subject: z.object({ id: z.string(), name: z.string().catch('') }).nullable().catch(null),
+  /**
+   * Backend 115cb33 `ApprovalFacts`: the structured subject (master codes, ISO days) rendered with masters and the
+   * organization's formats — the title is then plain. null = a server / cached copy from before facts.
+   */
+  facts: z
+    .object({
+      leaveTypeCode: strOrNullCatch, from: strOrNullCatch, to: strOrNullCatch, date: strOrNullCatch, days: z.number().nullable().catch(null),
+      kindCode: strOrNullCatch, reasonCode: strOrNullCatch, categoryCode: strOrNullCatch, purposeCode: strOrNullCatch, dueAt: strOrNullCatch, number: strOrNullCatch,
+    })
+    .nullable()
+    .catch(null),
 });
 export type ApprovalSummary = z.infer<typeof approvalSummarySchema>;
 
@@ -417,4 +433,43 @@ export function historyShowsDecision(
   return (
     detail.history.find((h) => h.action === pending.action && h.actor?.id === userId && (h.comment ?? '').trim() === comment) ?? null
   );
+}
+
+/**
+ * Simulator run L1: a request title as the server built it ("Rahul Patil · CASUAL · 2026-12-29–2026-12-29") made
+ * readable — calendar days in the organization's format, a leave type code replaced by its master label.
+ */
+export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null }): string {
+  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? p) : p));
+  return parts.join(' · ').replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
+}
+
+export type ApprovalFacts = NonNullable<ApprovalSummary['facts']>;
+export type FactsFormat = {
+  date: (d: string) => string;
+  dateTime: (d: string) => string;
+  master: (list: 'leave_type' | 'task_category' | 'visit_purpose', code: string) => string | null;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+};
+/** Facts with any value (an all-null object from a record without facts counts as none). */
+export function hasFacts(f: ApprovalSummary['facts'] | undefined): f is ApprovalFacts {
+  return !!f && Object.values(f).some((v) => v !== null);
+}
+/**
+ * Backend 115cb33: the request's facts as readable parts — leave type / task category / visit purpose labels from the
+ * masters, correction kind in words, days in the organization's date format, the number as sent. Codes never shown
+ * raw where the phone has a word for them (an unknown master code falls back to the code).
+ */
+export function approvalFactParts(f: ApprovalFacts, fmt: FactsFormat): string[] {
+  const out: string[] = [];
+  if (f.number) out.push(f.number);
+  if (f.leaveTypeCode) out.push(fmt.master('leave_type', f.leaveTypeCode) ?? f.leaveTypeCode);
+  if (f.categoryCode) out.push(fmt.master('task_category', f.categoryCode) ?? f.categoryCode);
+  if (f.purposeCode) out.push(fmt.master('visit_purpose', f.purposeCode) ?? f.purposeCode);
+  if (f.kindCode) out.push(fmt.t(`approvals.facts.kind.${f.kindCode}`, { defaultValue: f.kindCode }));
+  if (f.from && f.to && f.from !== f.to) out.push(fmt.t('approvals.facts.range', { from: fmt.date(f.from), to: fmt.date(f.to) }));
+  else if (f.from ?? f.date) out.push(fmt.date((f.from ?? f.date)!));
+  if (f.days !== null) out.push(fmt.t('approvals.facts.days', { count: f.days }));
+  if (f.dueAt) out.push(fmt.t('approvals.facts.due', { when: fmt.dateTime(f.dueAt) }));
+  return out;
 }

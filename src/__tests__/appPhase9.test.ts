@@ -1,0 +1,412 @@
+/**
+ * PHASE9 wiring on the composition root with the mock server: versioned tracking consent (online / offline / policy
+ * change), in-app notifications + unread badge, mock push token, clock offset from the heartbeat, a leave request
+ * queued offline with its operation id and sent on the next sync.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { actions, api, engine, fileQueue, i18n, repos, useApp } from '../core/app';
+import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
+import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
+import { KEYS } from '../core/storage';
+import { needsTrackingConsent } from '../core/fieldwork/tracking';
+import type { OutboxOperation } from '../core/sync/types';
+
+const mockDb = {
+  execAsync: jest.fn(async () => undefined),
+  getFirstAsync: jest.fn(async () => null),
+  getAllAsync: jest.fn(async () => []),
+  runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
+  withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  closeAsync: jest.fn(async () => undefined),
+};
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => mockDb),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+const mockSecure = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+  getItemAsync: jest.fn(async (k: string) => mockSecure.get(k) ?? null),
+  setItemAsync: jest.fn(async (k: string, v: string) => void mockSecure.set(k, v)),
+  deleteItemAsync: jest.fn(async (k: string) => void mockSecure.delete(k)),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}`, getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: true, kind: 'face' })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({
+  ...jest.requireActual('../core/location'),
+  locationPermission: jest.fn(async () => 'granted'),
+}));
+
+// Simulator run M3: the native file system replaced by a recorder (the wipe logic itself is the real one).
+const mockFsCalls: string[] = [];
+jest.mock('../core/fieldwork/localFiles', () => {
+  const actual = jest.requireActual('../core/fieldwork/localFiles');
+  return {
+    ...actual,
+    nativeFs: {
+      roots: () => ['file:///app/Documents/', 'file:///app/Caches/'],
+      deleteDirectory: (root: string, name: string) => void mockFsCalls.push(`dir:${root}/${name}`),
+      deleteFile: (uri: string) => void mockFsCalls.push(`file:${uri}`),
+    },
+  };
+});
+
+jest.setTimeout(20_000);
+
+async function signIn() {
+  await actions.discover('DEMO');
+  await actions.passwordLogin('9876543210', 'Demo@1234');
+}
+
+beforeAll(async () => {
+  await actions.start();
+});
+afterAll(() => actions.dispose());
+beforeEach(async () => {
+  await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY, KEYS.pushTokenRegistration, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent]);
+  await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
+  jest.restoreAllMocks();
+  if (useApp.getState().session === 'signedIn') await actions.logout(true);
+  useApp.setState({ online: true, devOffline: false, gate: null });
+  jest.clearAllMocks();
+});
+
+describe('PHASE9 §5.1 tracking consent', () => {
+  it('after sign-in the consent screen is asked; agreeing records the exact pair and stops asking', async () => {
+    await signIn();
+    const config = useApp.getState().trackingConfig;
+    expect(config?.consent).toMatchObject({ required: true, accepted: false });
+    useApp.setState({ needsProfileConfirm: false });
+    expect(actions.nextRoute()).toBe('/(app)/location-disclosure');
+    await expect(actions.acceptLocationDisclosure()).resolves.toBe('ACCEPTED');
+    expect(useApp.getState().trackingConfig?.consent.accepted).toBe(true);
+    expect(needsTrackingConsent(useApp.getState().trackingConfig)).toBe(false);
+    expect(actions.nextRoute()).not.toBe('/(app)/location-disclosure');
+    expect(await actions.lastAcceptedConsent()).toMatchObject({ disclosureVersion: config!.consent.disclosureVersion, policyHash: config!.consent.policyHash });
+  });
+
+  it('a tracking-policy change asks again (heartbeat re-reads the config)', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    await AsyncStorage.setItem(MOCK_TRACKING_REVISION_KEY, '7');
+    await actions.heartbeat(true);
+    expect(useApp.getState().trackingConfig?.consent.accepted).toBe(false);
+    useApp.setState({ needsProfileConfirm: false, disclosureDeferred: false });
+    expect(actions.nextRoute()).toBe('/(app)/location-disclosure');
+  });
+
+  it('offline: kept on the phone (field work not blocked), sent on reconnect', async () => {
+    await signIn();
+    useApp.setState({ online: false });
+    await expect(actions.acceptTrackingConsent()).resolves.toBe('QUEUED');
+    expect(useApp.getState().consentQueued).toBe(true);
+    expect(useApp.getState().trackingConfig?.consent.accepted).toBe(true);
+    useApp.setState({ online: true });
+    await actions.flushTrackingConsent();
+    expect(useApp.getState().consentQueued).toBe(false);
+    expect(await AsyncStorage.getItem(KEYS.pendingTrackingConsent)).toBeNull();
+    expect(useApp.getState().trackingConfig?.consent.accepted).toBe(true);
+  });
+
+  it('offline acceptance of a pair that changed meanwhile is dropped and asked again (stale notice)', async () => {
+    await signIn();
+    useApp.setState({ online: false });
+    await actions.acceptTrackingConsent();
+    useApp.setState({ online: true });
+    await AsyncStorage.setItem(MOCK_TRACKING_REVISION_KEY, '9');
+    await actions.flushTrackingConsent();
+    expect(useApp.getState().consentQueued).toBe(false);
+    expect(useApp.getState().consentStale).toBe(true);
+    expect(useApp.getState().trackingConfig?.consent.accepted).toBe(false);
+  });
+});
+
+describe('PHASE9 §2 notifications + push token', () => {
+  it('unread badge, list cached for offline, mark all read', async () => {
+    await signIn();
+    expect(await actions.refreshUnreadCount()).toBeGreaterThan(0);
+    const page = await actions.loadNotifications(null);
+    expect(page.items.length).toBeGreaterThan(0);
+    // Cached in the session vault (encrypted DB) for offline reading.
+    const write = (mockDb.runAsync.mock.calls as unknown as [string, string[]][]).filter(([sql, args]) => sql.includes('session_vault') && args?.[0] === KEYS.notificationsCache).pop();
+    expect(JSON.parse(write![1][1]!)).toHaveLength(page.items.length);
+    const after = await actions.markNotificationsRead(null);
+    expect(after.every((n) => n.readAt)).toBe(true);
+    expect(useApp.getState().notificationsUnread).toBe(0);
+  });
+
+  it('review L6: "load more" keeps every page on screen; only the newest 200 are cached offline', async () => {
+    await signIn();
+    const item = (i: number) => ({ id: `n-${String(i).padStart(3, '0')}`, eventKey: 'x', title: 't', body: 'b', link: null, createdAt: new Date(Date.UTC(2026, 0, 1) + (500 - i) * 60_000).toISOString(), readAt: null });
+    const shown = Array.from({ length: 200 }, (_, i) => item(i));
+    jest.spyOn(api, 'notifications').mockResolvedValue({ items: Array.from({ length: 30 }, (_, i) => item(200 + i)) as never, nextCursor: 'c3' });
+    const page = await actions.loadNotifications('c2', shown as never);
+    expect(page.items).toHaveLength(230);
+    expect(page.nextCursor).toBe('c3');
+    const write = (mockDb.runAsync.mock.calls as unknown as [string, string[]][]).filter(([sql, args]) => sql.includes('session_vault') && args?.[0] === KEYS.notificationsCache).pop();
+    expect(JSON.parse(write![1][1]!)).toHaveLength(200);
+  });
+
+  it('mock push token is registered once per device + user', async () => {
+    await signIn();
+    await actions.registerPushToken();
+    const stored = JSON.parse((await AsyncStorage.getItem(KEYS.pushTokenRegistration))!);
+    expect(stored.token).toMatch(/^mock-push-/);
+    await actions.registerPushToken();
+    expect(JSON.parse((await AsyncStorage.getItem(KEYS.pushTokenRegistration))!).id).toBe(stored.id);
+  });
+});
+
+describe('PHASE9 §3.2 / §3.4 offline field work', () => {
+  it('heartbeat records the phone clock offset', async () => {
+    await signIn();
+    await actions.heartbeat(true);
+    expect(typeof useApp.getState().clockOffsetMs).toBe('number');
+  });
+
+  it('a leave request is queued offline with its local copy in one transaction', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const id = await actions.requestLeave({ typeCode: 'SL', fromDate: '2027-01-10', toDate: '2027-01-10', reason: 'Doctor' });
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ entity: 'leave_request', entityId: id, op: 'CREATE', baseVersion: null, dependsOn: null }));
+    // The local copy and the op are written in one transaction.
+    expect(mockDb.withTransactionAsync).toHaveBeenCalled();
+    expect((mockDb.runAsync.mock.calls as unknown as [string, unknown[]][]).some(([sql, args]) => sql.includes('field_records') && args?.includes(id))).toBe(true);
+  });
+});
+
+describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
+  it('outcomes, form, evidence file ids, follow-up and position evidence travel in the one complete op; phone-only times stay local', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    const visit = {
+      id: 'v-9', customerId: 'c-1', customerName: 'Shree', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null,
+      missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me,
+    };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit as never);
+    const upsert = jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ purposeCode: 'ORDER_TAKING' });
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const followUp = { kind: 'VISIT' as const, date: '2026-12-28', note: 'Bring samples' };
+    await actions.completeVisit('v-9', 'ORDER', 'ok', { lat: 18.5, lng: 73.8, accuracyM: 12, isMock: false }, {
+      outcomes: [{ code: 'ORDER', value: 1200 }], form: { formKey: 'visit_report', formVersion: 2, values: { shelf: 'OK' } },
+      photoFileIds: ['f-1'], signatureFileId: 'f-2', followUp,
+    });
+    const op = enqueue.mock.calls.at(-1)![0];
+    expect(op).toMatchObject({ entity: 'visit', entityId: 'v-9', op: 'ACTION', action: 'complete', baseVersion: 3 });
+    expect(op.payload).toMatchObject({
+      status: 'COMPLETED', outcome: 'ORDER', notes: 'ok', lat: 18.5, lng: 73.8, accuracyM: 12, isMock: false, outcomes: [{ code: 'ORDER', value: 1200 }],
+      form: { formKey: 'visit_report', formVersion: 2 }, photoFileIds: ['f-1'], signatureFileId: 'f-2', followUp,
+    });
+    expect(op.payload).not.toHaveProperty('completedAt');
+    // The local row keeps the visit columns; the extended record keeps the evidence (shown offline) next to what the server sent.
+    expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ status: 'COMPLETED', outcome: 'ORDER' });
+    expect(upsert.mock.calls.at(-1)![0]).not.toHaveProperty('form');
+    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2' });
+  });
+
+  it('limits are checked before anything is queued', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await expect(actions.completeVisit('v-9', 'ORDER', null, null, { photoFileIds: Array(11).fill('f') })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, files wait for their owner record', () => {
+  const receipt = (id: string, parentId: string) => ({
+    id, purpose: 'EXPENSE_RECEIPT' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: 'expense_item', parentId,
+  });
+  function trackTx() {
+    let inTx = false;
+    mockDb.withTransactionAsync.mockImplementation(async (fn: () => Promise<void>) => {
+      inTx = true;
+      try {
+        await fn();
+      } finally {
+        inTx = false;
+      }
+    });
+    const added: { id: string; ownerEntityId: string | null; inTx: boolean }[] = [];
+    jest.spyOn(fileQueue, 'add').mockImplementation(async (f) => (added.push({ id: f.id, ownerEntityId: f.ownerEntityId ?? null, inTx }), f as never));
+    return added;
+  }
+  const unsynced = (map: Record<string, { op: string; operationId: string; seq: number }[]>) =>
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (map[id] ?? []) as never);
+
+  it('an expense draft with a visit created offline waits for that visit CREATE; receipts are written in the same transaction and wait for the claim', async () => {
+    await signIn();
+    const added = trackTx();
+    unsynced({ 'v-new': [{ op: 'CREATE', operationId: 'op-visit', seq: 4 }, { op: 'ACTION', operationId: 'op-visit-2', seq: 6 }] });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const id = await actions.saveExpenseDraft(null, {
+      periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [{ id: 'item-1', typeCode: 'TA', date: '2026-12-01', amount: 40, visitId: 'v-new', receiptFileIds: ['r-1'] }],
+    }, [receipt('r-1', 'item-1')]);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'expense_claim', entityId: id, op: 'CREATE', dependsOn: 'op-visit' });
+    expect(added).toEqual([{ id: 'r-1', ownerEntityId: id, inTx: true }]);
+  });
+
+  it('own unsynced CREATE comes first; a task action waits for its visit; nothing pending → no dependency', async () => {
+    await signIn();
+    trackTx();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    unsynced({ 'claim-1': [{ op: 'CREATE', operationId: 'op-claim', seq: 2 }], 'v-2': [{ op: 'CREATE', operationId: 'op-v2', seq: 3 }] });
+    await actions.expenseAction('claim-1', 'submit');
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entityId: 'claim-1', dependsOn: 'op-claim' });
+    jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue({ entity: 'task', id: 't-1', dataset: 'tasks', version: 2, record: { id: 't-1', visitId: 'v-2' } } as never);
+    await actions.taskAction('t-1', 'start');
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'task', entityId: 't-1', dependsOn: 'op-v2' });
+    unsynced({});
+    await actions.taskAction('t-1', 'submit', { comment: 'ok' }, [{ ...receipt('e-1', 't-1'), purpose: 'TASK_EVIDENCE', parentType: 'task' }]);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ dependsOn: null, payload: { comment: 'ok', evidenceFileIds: ['e-1'] } });
+  });
+
+  it('a visit check-in waits for today\'s attendance check-in that is not on the server yet', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    trackTx();
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({
+      id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+      checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
+    } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'att-1', checkInAt: '2026-12-22T03:30:00.000Z', checkOutAt: null } as never);
+    unsynced({ 'att-1': [{ op: 'CREATE', operationId: 'op-att', seq: 1 }] });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.checkInVisit('v-7', { lat: 1, lng: 2 });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'visit', action: 'check_in', dependsOn: 'op-att' });
+  });
+
+  it('completeVisit writes its new photo refs in the op transaction; they wait for the visit', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    const added = trackTx();
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({
+      id: 'v-8', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null,
+      checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 2, userId: me,
+    } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    unsynced({});
+    await actions.completeVisit('v-8', 'ORDER', null, null, { photoFileIds: ['p-1'] }, [{ ...receipt('p-1', 'v-8'), purpose: 'VISIT_PHOTO', parentType: 'visit' }]);
+    expect(added).toEqual([{ id: 'p-1', ownerEntityId: 'v-8', inTx: true }]);
+  });
+});
+
+describe('simulator run M3: logout wipe removes the evidence files', () => {
+  it('own files of the local references and the evidence folders go; files outside the app are never touched', async () => {
+    await signIn();
+    mockFsCalls.length = 0;
+    const row = (id: string, uri: string) => ({ id, purpose: 'VISIT_PHOTO', local_uri: uri, mime: 'image/jpeg', size_bytes: 1, sha256: 'a', status: 'PENDING_UPLOAD', attempts: 0, next_attempt_at: 0, created_at: 1, updated_at: 1 });
+    mockDb.getAllAsync.mockImplementation((async (sql: string) =>
+      sql.includes('FROM files') ? [row('f1', 'file:///app/Documents/evidence/f1.jpg'), row('f2', 'content://media/external/images/9')] : []) as never);
+    await actions.logout(true);
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', 'dir:cache/evidence']);
+  });
+  it('a logout without wipe keeps them', async () => {
+    await signIn();
+    mockFsCalls.length = 0;
+    await actions.logout(false);
+    expect(mockFsCalls).toEqual([]);
+  });
+});
+
+describe('simulator re-test (1): attendance first and removing a refused check-in with what waits on it', () => {
+  const visit = (me: string) => ({
+    id: 'v-9', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+    checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
+  });
+  it('no check-in for the day / the day checked out → refused on the phone with the reason, nothing queued', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit(useApp.getState().bootstrap!.user.id) as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    await expect(actions.checkInVisit('v-9', { lat: 1, lng: 2 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'ATTENDANCE_REQUIRED' } });
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a', checkInAt: '2026-12-22T03:00:00Z', checkOutAt: '2026-12-22T12:00:00Z' } as never);
+    await expect(actions.checkInVisit('v-9', { lat: 1, lng: 2 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'DAY_CHECKED_OUT' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  it('Remove takes the refused check-in, the completion waiting on it and the completion photos', async () => {
+    await signIn();
+    const base = { entity: 'visit', entityId: 'v-9', op: 'ACTION', baseVersion: 1, attempts: 1, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null };
+    const ci = { ...base, operationId: 'op-ci', seq: 1, action: 'check_in', payload: {}, dependsOn: null, status: 'FAILED', lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'ATTENDANCE_REQUIRED' } } as unknown as OutboxOperation;
+    const done = { ...base, operationId: 'op-done', seq: 2, action: 'complete', payload: { status: 'COMPLETED', photoFileIds: ['ph-1'] }, dependsOn: 'op-ci', status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'op-ci' } } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'dependentsOf').mockResolvedValue([done]);
+    const discarded: string[] = [];
+    jest.spyOn(engine, 'discard').mockImplementation(async (id, allowed) => {
+      const o = id === 'op-ci' ? ci : done;
+      if (!allowed(o)) return null;
+      discarded.push(id);
+      return o;
+    });
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    jest.spyOn(engine, 'refetchDataset').mockResolvedValue(undefined as never);
+    const file = { id: 'ph-1', parentId: 'v-9', ownerEntityId: null, status: 'PENDING_UPLOAD', localUri: 'file:///app/Documents/evidence/ph-1.jpg' };
+    mockDb.getAllAsync.mockImplementation((async (sql: string) => (sql.includes('FROM files') ? [{ ...file, local_uri: file.localUri, parent_id: 'v-9' }] : [])) as never);
+    mockFsCalls.length = 0;
+    await actions.discardUnsendableOp('op-ci');
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(discarded).toEqual(['op-ci', 'op-done']);
+    expect(mockDb.runAsync).toHaveBeenCalledWith('DELETE FROM files WHERE id = ?', ['ph-1']);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/ph-1.jpg']);
+  });
+});
+
+describe('backend 9a47ef3 §11.14: the person language goes to the server', () => {
+  it('after sign-in: read first, write only when it differs; once confirmed nothing is sent; a switch offline goes on the next try', async () => {
+    await signIn();
+    await new Promise((r) => setTimeout(r, 0));
+    await AsyncStorage.removeItem('prefs.languageOnServer');
+    const read = jest.spyOn(api, 'myPreferences').mockResolvedValue({ language: 'en' });
+    const write = jest.spyOn(api, 'setMyLanguage').mockImplementation(async (language) => ({ language }));
+    await i18n.changeLanguage('mr');
+    await actions.syncLanguage();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith('mr');
+    await actions.syncLanguage();
+    expect(write).toHaveBeenCalledTimes(1);
+    // offline switch: nothing sent, sent when back online (no new read: the server value is known)
+    useApp.setState({ online: false });
+    await i18n.changeLanguage('hi');
+    await actions.syncLanguage();
+    expect(write).toHaveBeenCalledTimes(1);
+    useApp.setState({ online: true });
+    await actions.syncLanguage();
+    expect(write).toHaveBeenLastCalledWith('hi');
+    expect(read).toHaveBeenCalledTimes(1);
+    await i18n.changeLanguage('en');
+  });
+  it('the server already has the language: no write', async () => {
+    await signIn();
+    await new Promise((r) => setTimeout(r, 0));
+    await AsyncStorage.removeItem('prefs.languageOnServer');
+    jest.spyOn(api, 'myPreferences').mockResolvedValue({ language: 'en' });
+    const write = jest.spyOn(api, 'setMyLanguage');
+    await i18n.changeLanguage('en');
+    await actions.syncLanguage();
+    expect(write).not.toHaveBeenCalled();
+  });
+});

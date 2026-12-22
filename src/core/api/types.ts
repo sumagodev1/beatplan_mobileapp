@@ -16,6 +16,9 @@ export const ERROR_CODES = [
   'IMPACT_CONFIRMATION_REQUIRED',
   // Phase 8 (PHASE8_CONTRACT §11.0): 409 { metricCode?, nodeId?, parentValue, allocated, remaining } — target shares.
   'EXCEEDS_PARENT',
+  // Phase 9 (PHASE9_CONTRACT §10.8): 403 { disclosureVersion, policyHash } — GPS batch without current consent;
+  // 409 { available, requested } — leave beyond the balance.
+  'CONSENT_REQUIRED', 'INSUFFICIENT_BALANCE',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;

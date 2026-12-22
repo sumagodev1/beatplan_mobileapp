@@ -11,7 +11,10 @@ import { InlineError } from '../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate } from '../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../ui/permissionGate';
-import { attendanceOfflineAllowed } from '../../core/authz';
+import { attendanceOfflineAllowed, policyValue } from '../../core/authz';
+import { clockSkewMinutes, clockToleranceMin } from '../../core/fieldwork/clock';
+import { flagsOf } from '../../core/fieldwork/flags';
+import { RecordFlags } from '../../ui/recordFlags';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -38,6 +41,8 @@ function AttendanceScreen() {
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data: att, loading, error: loadError, reload } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
+  // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
+  const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus]);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
@@ -101,6 +106,7 @@ function AttendanceScreen() {
 
   return (
     <Screen testID="attendance-screen" header={header} footer={action}>
+      <ClockSkewNotice />
       <View style={{ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg, ...shadow(theme, 'float') }}>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ gap: 2 }}>
@@ -114,6 +120,7 @@ function AttendanceScreen() {
           <TimeTile label={t('attendance.checkOutLabel')} value={att?.checkOutAt ? formatTime(att.checkOutAt, i18n.language) : '—'} />
         </Row>
       </View>
+      <RecordFlags flags={flags ?? []} testID="attendance-flags" />
       {perm === 'undetermined' ? (
         <Card>
           <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
@@ -170,5 +177,30 @@ function TimeTile({ label, value }: { label: string; value: string }) {
       <Text style={{ color: theme.onHeroMuted, fontSize: font.xs, fontWeight: '600' }}>{label}</Text>
       <Text style={{ color: theme.onHero, fontSize: font.xl, fontWeight: '800' }}>{value}</Text>
     </View>
+  );
+}
+
+/**
+ * PHASE9 §3.2: the phone clock is off by more than policy `attendance.clockSkewToleranceMin` (default 10) from the
+ * server's (last heartbeat). The phone still records its own time; the server uses its time + a CLOCK_SKEW flag.
+ */
+function ClockSkewNotice() {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const offset = useApp((s) => s.clockOffsetMs);
+  const tolerance = useApp((s) => clockToleranceMin(policyValue(s.bootstrap, 'attendance.clockSkewToleranceMin')));
+  const minutes = clockSkewMinutes(offset, tolerance);
+  if (minutes === null) return null;
+  return (
+    <Card testID="attendance-clock-skew" style={{ borderWidth: 1, borderColor: theme.warning }}>
+      <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+        <IconChip name="clock" size={36} tone="warning" />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Body>{t(minutes > 0 ? 'attendance.clockAhead' : 'attendance.clockBehind', { count: Math.abs(minutes) })}</Body>
+          {/* UI review L8: how to fix it. */}
+          <Body muted testID="attendance-clock-fix">{t('attendance.clockFix')}</Body>
+        </View>
+      </Row>
+    </Card>
   );
 }

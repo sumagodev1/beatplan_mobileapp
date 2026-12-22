@@ -2,16 +2,16 @@ import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp } from '../../../core/app';
-import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
+import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, conflictValue, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
-import { formatDateTime, formatDay } from '../../../i18n';
+import { formatDate, formatDateTime, formatDay } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
@@ -36,12 +36,23 @@ export default function SyncCentre() {
   const [tab, setTab] = useState<SyncTab>('queue');
   const { data, error: loadError, reload } = useLocalQuery(() => engine.listOperations());
   const ops = data ?? [];
-  // A customer edit carries only the changed fields: its card is titled with the name stored on the phone.
-  const customerIds = [...new Set(ops.filter((o) => o.entity === 'customer').map((o) => o.entityId))].sort().join('|');
+  // A customer edit carries only the changed fields: its card is titled with the name stored on the phone. A visit
+  // card is titled with its outlet's name (simulator run L3): from the payload's customerId, else the stored visit.
+  const recordKeys = [...new Set(ops.filter((o) => o.entity === 'customer' || o.entity === 'visit').map((o) => `${o.entity}:${o.entityId}:${String((o.payload as { customerId?: unknown }).customerId ?? '')}`))].sort().join('|');
   const names = useLocalQuery(async () => {
-    const ids = customerIds ? customerIds.split('|') : [];
-    return new Map((await repos.customers.byIds(ids)).map((c) => [c.id, c.name] as const));
-  }, [customerIds]);
+    const keys = recordKeys ? recordKeys.split('|').map((k) => k.split(':') as [string, string, string]) : [];
+    const customerOf = new Map<string, string>();
+    for (const [entity, id, customerId] of keys) {
+      if (entity === 'customer') customerOf.set(id, id);
+      else if (customerId) customerOf.set(id, customerId);
+      else {
+        const v = await repos.visits.get(id);
+        if (v?.customerId) customerOf.set(id, v.customerId);
+      }
+    }
+    const byId = new Map((await repos.customers.byIds([...new Set(customerOf.values())])).map((c) => [c.id, c.name] as const));
+    return new Map([...customerOf].flatMap(([rec, cid]) => (byId.has(cid) ? [[rec, byId.get(cid)!] as const] : [])));
+  }, [recordKeys]);
   const lists = groupOperations(ops);
   const shown = lists[tab];
   // Derived from the same list shown below so the summary and the list can never disagree.
@@ -103,6 +114,7 @@ export default function SyncCentre() {
           );
         })}
       </View>
+      <FilesCard />
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}
       {tab === 'hold' && lists.hold.length > 0 ? <HeldNotice heldModules={lists.hold.map((o) => ENTITY_MODULE[o.entity])} /> : null}
@@ -122,11 +134,29 @@ export default function SyncCentre() {
           recordName={names.data?.get(op.entityId) ?? null}
           waiting={waitsForEarlierChange(op, ops)}
           laterEdits={laterEditsOf(op, ops)}
+          dependents={dependentsCount(op, ops)}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
       ))}
     </Screen>
   );
+}
+
+/** Simulator re-test (1): unsent changes that wait (through dependsOn) on this one — removed together with it. */
+function dependentsCount(op: OutboxOperation, ops: readonly OutboxOperation[]): number {
+  const ids = new Set([op.operationId]);
+  let n = 0;
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of ops) {
+      if (o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId) && o.status !== 'SYNCED') {
+        ids.add(o.operationId);
+        n++;
+        grew = true;
+      }
+    }
+  }
+  return n;
 }
 
 /** Review M1: unsent later changes of the same local record (discarded if the user picks "use existing"). */
@@ -135,16 +165,30 @@ function laterEditsOf(op: OutboxOperation, ops: readonly OutboxOperation[]): num
   return ops.filter((o) => o.entityId === op.entityId && o.seq > op.seq && o.status !== 'SYNCED').length;
 }
 
-/** What a left-scope change carried, for the "remove from phone" confirmation (field: value, short). */
-function payloadSummary(payload: Record<string, unknown>): string {
+/**
+ * What a change carried, for the "remove from phone" confirmation (simulator run L2): readable field names
+ * (sync.field.*), dates / times in the organization's format; ids, coordinates and nested data are left out.
+ */
+const SUMMARY_SKIP = /(Id|Ids|Lat|Lng)$|^(id|lat|lng|accuracyM|isMock|version|duplicateOverride|customData)$/;
+function payloadSummary(payload: Record<string, unknown>, t: (k: string, o?: Record<string, unknown>) => string, lang: string, has: (k: string) => boolean): string {
   return Object.entries(payload)
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .filter(([k, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'object' && !SUMMARY_SKIP.test(k))
     .slice(0, 8)
-    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v).slice(0, 60) : String(v).slice(0, 60)}`)
+    .map(([k, v]) => {
+      const name = has(`sync.field.${k}`) ? t(`sync.field.${k}`) : k;
+      const text = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+        ? formatDate(v, lang)
+        : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)
+          ? formatDateTime(v, lang)
+          : typeof v === 'boolean'
+            ? t(v ? 'common.yes' : 'common.no')
+            : String(v).slice(0, 60);
+      return `${name}: ${text}`;
+    })
     .join('\n');
 }
 
-function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -177,9 +221,20 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
   const leftScope = op.status === 'FAILED' && customerLeftScope(op);
   const customerBack = leftScope && recordName !== null;
   const confirmDiscard = () =>
-    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardConfirmBody')}\n\n${payloadSummary(op.payload)}`, [
+    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardConfirmBody')}\n\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))}`, [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
+    ]);
+  // §11.12: refusals a retry never fixes — the day needs an attendance correction, or the server already has it.
+  const correction = correctionNeeded(op);
+  const onServer = alreadyOnServer(op);
+  // M1: any refused op may be removed (confirmed; the server's copy is loaded again) — except the flows of their own.
+  const online = useApp((s) => s.online);
+  const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op));
+  const confirmDiscardUnsendable = () =>
+    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))].filter(Boolean).join('\n\n'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardUnsendableOp(op.operationId).catch(() => Alert.alert(t('sync.discardConfirmTitle'), t('sync.discardNeedsConnection'))) },
     ]);
   // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
   const missing = evidenceMissing(op);
@@ -256,6 +311,24 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
             </Row>
           ) : null}
         </>
+      ) : correction ? (
+        <>
+          <Body testID="op-correction-needed">{errorText(op.lastErrorCode ?? '', op.lastErrorDetails)}</Body>
+          <Body testID="op-correction-help" muted>
+            {correction.date ? t('sync.correctionHelp_date', { date: formatDate(correction.date, i18n.language) }) : t('sync.correctionHelp')}
+          </Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: correction.reason })}</Body>
+        </>
+      ) : onServer ? (
+        <>
+          <Body testID="op-already-on-server">{t('sync.alreadyOnServer')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+        </>
+      ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_REFUSED ? (
+        <>
+          <Body testID="op-dependency-refused">{t('sync.dependencyRefused')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DEPENDENCY_REFUSED })}</Body>
+        </>
       ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_MISSING ? (
         <>
           <Body testID="op-dependency-missing">{t('sync.dependencyMissing')}</Body>
@@ -277,8 +350,14 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
           ) : null}
         </>
       ) : null}
-      {(op.status === 'FAILED' && !duplicate && !leftScope && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !leftScope && !retryUseless(op) && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
+      ) : null}
+      {removable ? (
+        <>
+          {!online ? <Body testID="discard-op-offline" muted>{t('sync.discardNeedsConnection')}</Body> : null}
+          <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" disabled={!online} onPress={confirmDiscardUnsendable} />
+        </>
       ) : null}
       {op.status === 'CONFLICT' ? (
         <>
@@ -362,5 +441,74 @@ function StatOnHero({ value, label: text, alert, testID }: { value: number; labe
         <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ flexShrink: 1, color: theme.onHeroMuted, fontSize: font.xs, lineHeight: 16, fontWeight: '600' }}>{text}</Text>
       </Row>
     </View>
+  );
+}
+
+/**
+ * PHASE9 §1: evidence files kept on this phone — waiting to upload after their record, refused, or no longer readable
+ * on the phone ("evidence missing"). Files are never deleted before the server has them; "Retry" sends again.
+ */
+/** Result of "Retry" on failed files (UI review M17): every file is tried; failures are counted, never thrown. */
+type RetryResult = { total: number; retried: number; failed: number; reason: string | null };
+
+function FilesCard() {
+  const { t } = useTranslation();
+  const errorText = useErrorText();
+  const counts = useApp((s) => s.fileCounts);
+  const online = useApp((s) => s.online);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<RetryResult | null>(null);
+  // Evidence no longer on the phone: which records it belongs to, so the person knows where to take it again.
+  const missing = useLocalQuery(
+    async () => (counts.missing ? (await actions.evidenceFiles()).filter((f) => f.status === 'LOCAL_MISSING') : []),
+    [counts.missing],
+  );
+  if (!counts.pending && !counts.failed && !counts.missing && !result) return null;
+  async function retryAll() {
+    setBusy(true);
+    const r: RetryResult = { total: 0, retried: 0, failed: 0, reason: null };
+    try {
+      const files = (await actions.evidenceFiles()).filter((f) => f.status === 'FAILED');
+      r.total = files.length;
+      for (const f of files) {
+        try {
+          await actions.retryFile(f.id);
+          r.retried++;
+        } catch (e) {
+          r.failed++;
+          r.reason ??= errorText(e);
+        }
+      }
+    } catch (e) {
+      r.reason = errorText(e);
+      r.failed = Math.max(r.failed, 1);
+    } finally {
+      setResult(r);
+      setBusy(false);
+    }
+  }
+  const visitIds = [...new Set((missing.data ?? []).filter((f) => f.parentType === 'visit' && f.parentId).map((f) => f.parentId!))];
+  return (
+    <Card testID="sync-files">
+      <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+        <IconChip name="cloudUpload" size={36} tone={counts.missing || counts.failed ? 'danger' : 'primary'} />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          {counts.pending ? <Body testID="sync-files-pending">{t('files.pending', { count: counts.pending })}</Body> : null}
+          {counts.failed ? <Body testID="sync-files-failed">{t('files.failed', { count: counts.failed })}</Body> : null}
+          {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
+          {counts.missing ? <Body muted testID="sync-files-missing-help">{t('files.missingHelp')}</Body> : null}
+          {counts.held ? <Body muted testID="sync-files-held">{t('files.heldModule', { count: counts.held })}</Body> : null}
+          {result ? (
+            <Body testID="sync-files-retry-result">
+              {[t('files.retryResult', { retried: result.retried, total: result.total }), result.failed ? t('files.retryFailed', { count: result.failed, reason: result.reason ?? '' }) : null].filter(Boolean).join(' ')}
+            </Body>
+          ) : null}
+        </View>
+      </Row>
+      {visitIds.map((id) => (
+        <Button key={id} testID={`sync-files-open-visit-${id}`} variant="secondary" icon="visit" title={t('files.retakeVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
+      ))}
+      {counts.failed ? <Button testID="sync-files-retry" variant="secondary" icon="refresh" title={t('common.retry')} disabled={!online} loading={busy} onPress={() => void retryAll()} /> : null}
+    </Card>
   );
 }

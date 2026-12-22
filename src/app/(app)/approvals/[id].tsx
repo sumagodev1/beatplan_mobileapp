@@ -22,7 +22,7 @@ import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing } from '../../../ui/theme';
-import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useLegacyApprovalNotes } from '../../../ui/approvals';
+import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useApprovalText, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
   const { t } = useTranslation();
@@ -59,6 +59,7 @@ function ApprovalDetailScreen() {
   const roles = useApp((s) => s.bootstrap?.roles);
   const roleLabel = useMemo(() => roleLabelFrom(roles), [roles]);
   const legacy = useLegacyApprovalNotes();
+  const approvalText = useApprovalText();
   const legacyNote = legacy.notes.find((n) => n.requestId === id) ?? null;
   const [state, setState] = useState<{ loading: boolean; data: Loaded | null }>({ loading: true, data: null });
   const [form, setForm] = useState<{ schema: FormSchema; masters: Record<string, MasterOption[]> } | null>(null);
@@ -289,7 +290,7 @@ function ApprovalDetailScreen() {
       ? formatDate(period.from, i18n.language)
       : t('plan.approval.periodValue', { from: formatDate(period.from, i18n.language), to: formatDate(period.to, i18n.language) })
     : null;
-  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalTitle(s, i18n.language);
+  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalText.title(s, approvalTitle(s, i18n.language));
   const header = <ScreenHeader title={title} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
     <Screen testID="approval-screen" header={header} footer={footer}>
@@ -307,6 +308,8 @@ function ApprovalDetailScreen() {
           {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
           {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
         </Row>
+        {approvalText.facts(s) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s)}</Body> : null}
+        {s.amount ? <Body testID="approval-amount" style={{ fontWeight: '700' }}>{approvalText.amount(s.amount)}</Body> : null}
         <Body testID="approval-what">{approvalTransitionText(t, approvalDisplay(s, i18n.language))}</Body>
         {approvalDisplay(s, i18n.language).rule ? <Body muted testID="approval-rule">{t('approvals.rule', { rule: approvalDisplay(s, i18n.language).rule })}</Body> : null}
         <Body muted>{t('approvals.requestedBy', { name: s.requester.name || t('common.notAvailable'), when: formatDateTime(s.createdAt, i18n.language) })}</Body>
@@ -337,7 +340,7 @@ function ApprovalDetailScreen() {
           ) : planApprovalRows(s.entityKey, d.record.data) ? (
             <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
           ) : (
-            <RecordSummary data={d.record.data} rawSchema={rawSchema} />
+            <RecordSummary data={d.record.data} rawSchema={rawSchema} entityKey={s.entityKey} />
             )}
           </>
         ) : (
@@ -406,9 +409,23 @@ const ACTION_BUTTON_STACKED = { flexGrow: 1, flexBasis: '100%' } as const;
 const STACK_FONT_SCALE = 1.4;
 
 /** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
-function RecordSummary({ data, rawSchema }: { data: Record<string, unknown>; rawSchema: unknown }) {
+/** Snapshot keys that only repeat another row (the approval period copies; a leave's `amount` = its days). */
+const DUPLICATE_ROWS: Record<string, readonly string[]> = { '*': ['periodStart', 'periodEnd', 'periodLabel', 'userName'], leave_request: ['amount'] };
+
+function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, unknown>; rawSchema: unknown; entityKey: string }) {
   const { t, i18n } = useTranslation();
-  const rows = recordSummary(data, rawSchema, i18n.language, t);
+  const text = useApprovalText();
+  const dup = new Set([...(DUPLICATE_ROWS['*'] ?? []), ...(DUPLICATE_ROWS[entityKey] ?? [])]);
+  const rows = recordSummary(data, rawSchema, i18n.language, t, {
+    hide: (k) => dup.has(k),
+    label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
+    value: (k, v) =>
+      k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
+        ? text.leaveType(v)
+        : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'
+          ? text.amount({ value: v, currency: data.currency })
+          : null,
+  });
   return (
     <View testID="approval-record-summary" style={{ gap: spacing.md }}>
       <Body muted>{t('approvals.recordWithoutForm')}</Body>

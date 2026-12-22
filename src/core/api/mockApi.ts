@@ -4,7 +4,7 @@ import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFi
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, phase9GateSet, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
@@ -13,6 +13,8 @@ import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
+import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
+import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 
 /**
  * In-process mock of beatplan_back, used when EXPO_PUBLIC_API_MODE=mock (default in development).
@@ -33,8 +35,18 @@ type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
   processed: Record<string, PushResult>;
+  /** §11.12 SEC9-L7: who sent each processed operation id (another user's id → REJECTED DUPLICATE). */
+  processedBy?: Record<string, string>;
   seededFor?: string;
 };
+
+/** Device-local calendar day of an ISO time (the mock's organization time zone is the phone's). */
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** §11.12: attendance rows the server closed itself (day close / calendar / approved leave): changed only by a correction. */
+const SERVER_CLOSED_SOURCES = ['JOB', 'CALENDAR', 'LEAVE'];
 
 export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
 
@@ -44,6 +56,9 @@ const STATE_KEY = 'mock-server-state-v2';
 /** Pull datasets → permissions (any of): the generated server gates (PHASE4_CONTRACT §11); masters / terminology none. */
 const PULL_PERMISSIONS = SYNC_PULL_PERMISSIONS;
 export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
+
+/** Mock server copy of PATCH /me/preferences (null = organization default). */
+let mockLanguage: string | null = null;
 
 export function createMockApi(deps: {
   kv: KeyValue;
@@ -73,6 +88,16 @@ export function createMockApi(deps: {
     kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
     visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
     policy: async () => demoBootstrap.policy as Record<string, unknown>,
+  });
+
+  // PHASE9: tracking consent, notifications, push tokens, files and the Phase 9 datasets / entities.
+  const field = createMockFieldwork({
+    kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
+    disclosureVersion: () => mockDisclosureVersion(deps.kv),
+    acceptPhase4Disclosure: async (textVersion) => {
+      await authApi.acceptLocationDisclosure({ accepted: true, textVersion });
+    },
+    gpsPolicy: () => (demoBootstrap.policy.gps ?? {}) as Record<string, unknown>,
   });
 
   async function load(): Promise<ServerState> {
@@ -163,7 +188,12 @@ export function createMockApi(deps: {
     return demoBeats().some((b) => b.customerIds.includes(String(customerId)));
   };
 
-  async function applyOp(s: ServerState, op: PushRequestItem, permissions: readonly string[] = []): Promise<PushResult> {
+  async function applyOp(
+    s: ServerState,
+    op: PushRequestItem & { entity: keyof ServerState['records'] },
+    permissions: readonly string[] = [],
+    deviceTime: string | null = null,
+  ): Promise<PushResult> {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
@@ -211,6 +241,27 @@ export function createMockApi(deps: {
     }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
+      // §11.12 (mirrors attendance.service H1): the attendance day must be the local day of the recorded check-in, and a
+      // past day the server already closed is never replaced — both need an attendance correction.
+      if (op.entity === 'attendance' && typeof payload.date === 'string') {
+        const recordedAt = typeof payload.checkInAt === 'string' ? payload.checkInAt : new Date(deps.now?.() ?? Date.now()).toISOString();
+        const recordedDate = localDay(recordedAt);
+        if (recordedDate !== payload.date) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'VALIDATION_FAILED', message: 'payload.date: does not match the recorded check-in time', details: { reason: 'DATE_MISMATCH', recordedDate, recordedAt, issues: [{ path: 'date', code: 'DATE_MISMATCH' }] } },
+          };
+        }
+        const closed = Object.values(table).find((r) => r.date === payload.date && SERVER_CLOSED_SOURCES.includes(String(r.source)));
+        if (closed && payload.date < deps.today()) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'INVALID_TRANSITION', message: 'This day is already closed. Request an attendance correction instead.', details: { reason: 'DAY_CLOSED', dayId: closed.id, date: payload.date, recordedAt } },
+          };
+        }
+        // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
+        if (!deviceTime) payload.flags = ['NO_DEVICE_TIME'];
+      }
       // PHASE7 §11.7.4 (mirrors sync-push.service applyVisit): the start state is the first OPEN state, or another OPEN
       // state no transition leads to (UNPLANNED) — that one needs visit.unplanned.create.
       if (op.entity === 'visit') {
@@ -325,9 +376,35 @@ export function createMockApi(deps: {
       for (const k of ['lat', 'lng', 'checkInLat', 'checkInLng', 'checkInAt', 'completedAt', 'checkOutAt', 'checkOutLat', 'checkOutLng']) delete payload[k];
       const category = stateOf(demoBootstrap.workflows.visit, to)?.category;
       const now = new Date().toISOString();
+      // Backend 9a47ef3 (visit-execution): attendance first — refused for good (REJECTED, details.permanent).
+      if (category === 'IN_PROGRESS' && (demoBootstrap.policy?.visit as Record<string, unknown> | undefined)?.requireAttendance !== false) {
+        const days = Object.values(state!.records.attendance).filter((a) => !a._deleted && typeof a.checkInAt === 'string' && a.checkInAt <= now);
+        if (!days.length) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'Check in to attendance before starting a visit', details: { reason: 'ATTENDANCE_REQUIRED', permanent: true } } };
+        }
+        if (!days.some((a) => !a.checkOutAt || String(a.checkOutAt) >= now)) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'The attendance day is already checked out', details: { reason: 'DAY_CHECKED_OUT', permanent: true } } };
+        }
+      }
       if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
       else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
-      if (category === 'DONE') payload.completedAt = now;
+      if (category === 'DONE') {
+        payload.completedAt = now;
+        // §11.12 (mirrors visit-execution): shorter than visit.minDurationMin → refused (BLOCK, details for the phone's
+        // "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG).
+        const pol = (demoBootstrap.visitRules ?? demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
+        const minDur = typeof pol.minDurationMin === 'number' ? pol.minDurationMin : null;
+        const lasted = typeof current.checkInAt === 'string' ? Math.floor((Date.now() - Date.parse(current.checkInAt)) / 60_000) : null;
+        if (minDur !== null && lasted !== null && lasted < minDur) {
+          if (pol.shortDurationAction !== 'FLAG') {
+            return {
+              operationId: op.operationId, status: 'REJECTED',
+              error: { code: 'VALIDATION_FAILED', message: `A visit lasts at least ${minDur} minutes`, details: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: minDur, actualMinutes: lasted, minutes: lasted, required: minDur } }] } },
+            };
+          }
+          payload.flags = [...new Set([...((current.flags as string[] | undefined) ?? []), 'SHORT_DURATION'])];
+        }
+      }
       // PHASE8 §5.1: a transition to a MISSED-category state (CANCELLED category, a missed reason given) makes the
       // server open an exception event for the manager.
       if (category === 'CANCELLED' && typeof payload.missedReason === 'string' && payload.missedReason) {
@@ -395,7 +472,9 @@ export function createMockApi(deps: {
       // PHASE4_CONTRACT §8: the server sends only the items the caller may see (permission any-of + enabled module).
       const visible = (items: NavItem[]) =>
         items.filter((i) => (!i.permissionKeys?.length || i.permissionKeys.some((k) => u.permissions.includes(k))) && isModuleEnabled(modules, i.moduleKey));
-      return {
+      // PHASE9 §10.1 / §5.1: bootstrap `team` and `tracking` (not in the generated Bootstrap type until §11 lands).
+      const extras = await field.bootstrapExtras(u.id);
+      const boot = {
         ...demoBootstrap,
         tenant: { ...demoBootstrap.tenant, configVersion: await mockTenantConfigVersion(deps.kv), subscriptionActive },
         modules,
@@ -412,7 +491,10 @@ export function createMockApi(deps: {
         hierarchy: demoHierarchyFor(u.id),
         orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] },
         calendar: demoCalendar(deps.today()),
+        // §11.11: task / expense_claim workflows while those modules are on.
+        workflows: { ...demoBootstrap.workflows, ...mockFieldWorkflows(modules) },
       };
+      return Object.assign(boot, extras);
     },
     async customFields(target) {
       online();
@@ -420,7 +502,9 @@ export function createMockApi(deps: {
       if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
       return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
-    async syncPush(operations) {
+    async syncPush(operations, meta) {
+      // deviceTime: the mock stamps server time itself (no skew correction to show); without it attendance is flagged.
+      const deviceTime = meta?.deviceTime ?? null;
       online();
       await wait();
       await guardMobileRoute();
@@ -434,6 +518,12 @@ export function createMockApi(deps: {
       for (const op of operations) {
         // Decision (b): an already-processed operationId returns its original result before any module check.
         const prior = s.processed[op.operationId];
+        // §11.12 SEC9-L7: an id another user already used → REJECTED DUPLICATE, nothing of their record revealed.
+        const by = s.processedBy?.[op.operationId];
+        if (prior && by && by !== user.id) {
+          results.push({ operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } });
+          continue;
+        }
         if (prior) {
           results.push({ ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' });
           continue;
@@ -459,8 +549,16 @@ export function createMockApi(deps: {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
-        const r = await applyOp(s, op, user.permissions);
-        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
+        // PHASE9 §10.3: corrections, leave, tasks and claims are served by the field-work part of the mock.
+        const r = isFieldEntity(op.entity)
+          ? await field.applyOp(op)
+          : op.entity in s.records
+            ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions, deviceTime)
+            : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
+        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') {
+          s.processed[op.operationId] = r;
+          (s.processedBy ??= {})[op.operationId] = user.id;
+        }
         results.push(r);
       }
       await save();
@@ -540,6 +638,65 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.issueTransition(id, input);
     },
+    // ---- PHASE9 ----
+    async trackingConfig() {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.trackingConfig();
+    },
+    async trackingConsent(body) {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return field.trackingConsent(body);
+    },
+    async notifications(params) {
+      online();
+      await wait();
+      return field.notifications(params);
+    },
+    async notificationCount() {
+      online();
+      return field.notificationCount();
+    },
+    async markNotificationsRead(body) {
+      online();
+      await wait();
+      return field.markRead(body);
+    },
+    async myPreferences() {
+      online();
+      return { language: mockLanguage };
+    },
+    async setMyLanguage(language) {
+      online();
+      mockLanguage = language;
+      return { language };
+    },
+    async registerPushToken(body) {
+      online();
+      return field.registerPushToken(body);
+    },
+    async deletePushToken(id) {
+      online();
+      await field.deletePushToken(id);
+    },
+    async presignUpload(body) {
+      online();
+      await wait();
+      return field.presignUpload(body);
+    },
+    async completeFile(id, sha256) {
+      online();
+      await wait();
+      return field.completeFile(id, sha256);
+    },
+    async getFile(id) {
+      online();
+      await wait();
+      return field.getFile(id);
+    },
     async syncPull(dataset, cursor) {
       online();
       await wait();
@@ -558,6 +715,13 @@ export function createMockApi(deps: {
         if (!viewPerms.some((k) => permissions.includes(k))) {
           throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: viewPerms[0] }, 403);
         }
+      }
+      if (isFieldDataset(dataset)) {
+        // PHASE9 §10.3 gates (contract defaults until the seed has them).
+        const gate = phase9GateSet(PHASE9_PULL_GATE[dataset]!);
+        const { permissions } = await currentUser();
+        if (!gate.some((k) => permissions.includes(k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: gate[0] }, 403);
+        return field.pull(dataset, cursor);
       }
       const s = await load();
       const scoped = await applyScope(s);

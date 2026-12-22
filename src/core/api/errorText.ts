@@ -1,4 +1,5 @@
 import { ApiError, detailNumber, detailString } from './types';
+import type { PushErrorDetails } from '../sync/types';
 import { approvalErrorReason } from '../approvals';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
 
@@ -12,6 +13,13 @@ export function isAccountStateError(e: unknown): e is ApiError & { code: Account
 }
 
 /** Error → i18n key + params (pure, testable). Unknown codes fall back to errors.UNKNOWN in the hook. */
+/** §11.12: the typed attendance-day fields of a refusal (SyncPushResult error.details), strings only. */
+export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails, 'date' | 'recordedDate' | 'recordedAt'> {
+  const d = (e.details && typeof e.details === 'object' ? e.details : {}) as PushErrorDetails;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return { date: str(d.date), recordedDate: str(d.recordedDate), recordedAt: str(d.recordedAt) };
+}
+
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   const retry = detailNumber(e, 'retryAfterSeconds');
@@ -37,6 +45,35 @@ export function describeError(e: unknown): ErrorText {
   // PHASE8 §11.1 / §11.5: planning refusals are CONFLICT / FORBIDDEN + details.reason, or VALIDATION_FAILED issue codes.
   const planning = planningErrorKey(e);
   if (planning) return planning;
+  // PHASE9 §11.1–§11.4: field-work refusals carry details.reason (any code: BLOCKED_BY_POLICY results, 403, 409).
+  const field = detailString(e, 'reason');
+  if (field && (FIELD_REASONS as readonly string[]).includes(field)) {
+    const distanceM = detailNumber(e, 'distanceM');
+    const radiusM = detailNumber(e, 'radiusM');
+    if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
+    if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
+    // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
+    const day = attendanceDayOf(e);
+    if (field === 'DATE_MISMATCH' && day.recordedDate) return { key: 'errors.field.DATE_MISMATCH_date', params: { date: day.recordedDate } };
+    if (field === 'DAY_CLOSED' && day.date) return { key: 'errors.field.DAY_CLOSED_date', params: { date: day.date } };
+    if (field === 'OUT_OF_RADIUS' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUT_OF_RADIUS_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
+    return { key: `errors.field.${field}` };
+  }
+  if (e.code === 'VALIDATION_FAILED') {
+    const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
+    if (hit?.code === 'MIN_DURATION') {
+      // Issue params { minutes, required }, or details { actualMinutes, minMinutes } (simulator run M1).
+      // Backend 115cb33: params { minMinutes, actualMinutes } (minutes / required kept for older builds).
+      const minutes = hit.params?.actualMinutes ?? hit.params?.minutes ?? detailNumber(e, 'actualMinutes');
+      const required = hit.params?.minMinutes ?? hit.params?.required ?? detailNumber(e, 'minMinutes');
+      if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
+    }
+    if (hit) return { key: `errors.field.${hit.code}` };
+  }
+  if (e.code === 'INSUFFICIENT_BALANCE') {
+    const available = detailNumber(e, 'available');
+    if (available !== null) return { key: 'errors.INSUFFICIENT_BALANCE_available', params: { available } };
+  }
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.
     if (detailString(e, 'reason') === 'LOCATION_DISCLOSURE') return { key: 'errors.FORBIDDEN_LOCATION_DISCLOSURE' };
@@ -50,11 +87,30 @@ export function describeError(e: unknown): ErrorText {
     // PHASE7 §11.7.4: details.missing names what the workflow transition needs (gps / comment).
     const missing = (e.details as { missing?: unknown } | undefined)?.missing;
     const list = Array.isArray(missing) ? missing : [];
-    if (list.includes('gps')) return { key: 'errors.EVIDENCE_REQUIRED_gps' };
-    if (list.includes('comment')) return { key: 'errors.EVIDENCE_REQUIRED_comment' };
+    // First known kind in the server's order (gps / comment / photo / signature / form / outcome).
+    const kind = list.find((k): k is (typeof EVIDENCE_KINDS)[number] => (EVIDENCE_KINDS as readonly unknown[]).includes(k));
+    if (kind) return { key: `errors.EVIDENCE_REQUIRED_${kind}` };
   }
   return { key: `errors.${e.code}` };
 }
+
+/** PHASE9 §11.1–§11.4 details.reason values with their own text (technical codes; texts in en / hi / mr). */
+export const FIELD_REASONS = [
+  'OFFLINE_NOT_ALLOWED', 'MOCK_LOCATION', 'OUTSIDE_GEOFENCE', 'OPEN_DAY_EXISTS', 'LEAVE_STARTED', 'OVERLAPPING_LEAVE', 'CORRECTION_PENDING',
+  'FILE_NOT_OWNED', 'FILE_EXISTS', 'HASH_MISMATCH',
+  // §11.6 visits, §11.7 tasks, §11.8 expenses (SELF_APPROVAL_FORBIDDEN keeps its approvals text, errors.approval.*)
+  'UNPLANNED_NOT_ALLOWED', 'ATTENDANCE_REQUIRED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
+  // §11.12 attendance check-in: the day of the recorded time ≠ payload.date / a past day the server already closed.
+  'DATE_MISMATCH', 'DAY_CLOSED',
+  // simulator re-test (1): phone check before a visit check-in — the day's attendance is already checked out.
+  'DAY_CHECKED_OUT',
+] as const;
+/** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
+export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;
+/** §11.6–§11.8 VALIDATION_FAILED issue codes of field work with their own text. */
+export const FIELD_ISSUE_CODES = ['MIN_DURATION', 'OPTION', 'EMPTY'] as const;
+/** EVIDENCE_REQUIRED details.missing entries with their own text (§11.6 visit completion, §11.7 task submit). */
+export const EVIDENCE_KINDS = ['gps', 'comment', 'photo', 'signature', 'form', 'outcome'] as const;
 
 /** Planning reasons the phone can meet (change requests, issues): CONFLICT / FORBIDDEN details.reason. */
 export const PLANNING_REASONS = [
@@ -97,13 +153,17 @@ export function policyFailures(e: unknown): PasswordRule[] {
 export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
 
 /**
- * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. Entries without a string path / code are skipped; any other
- * error (or a details shape that is not a list) gives []. Clients translate `code`, never the server's English text.
+ * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. `details` is the list itself (HTTP errors) or an object with
+ * `issues` (sync push results, simulator run M1). Entries without a string path / code are skipped; any other error (or
+ * another details shape) gives []. Clients translate `code`, never the server's English text.
  */
 export function validationIssues(e: unknown): ValidationIssue[] {
-  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED' || !Array.isArray(e.details)) return [];
+  if (!(e instanceof ApiError) || e.code !== 'VALIDATION_FAILED') return [];
+  const d = e.details;
+  const list = Array.isArray(d) ? d : d && typeof d === 'object' && Array.isArray((d as { issues?: unknown }).issues) ? ((d as { issues: unknown[] }).issues) : null;
+  if (!list) return [];
   const out: ValidationIssue[] = [];
-  for (const raw of e.details as unknown[]) {
+  for (const raw of list as unknown[]) {
     const i = raw as { path?: unknown; code?: unknown; params?: unknown } | null;
     if (!i || typeof i.path !== 'string' || typeof i.code !== 'string' || !i.code) continue;
     const params = i.params && typeof i.params === 'object' && !Array.isArray(i.params) ? (i.params as Record<string, unknown>) : undefined;

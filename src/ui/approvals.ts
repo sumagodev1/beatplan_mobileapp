@@ -1,7 +1,11 @@
 /** Approvals UI helpers (labels, approver reasons, notes of legacy offline decisions). */
 import type { TFunction } from 'i18next';
-import { actions } from '../core/app';
-import type { ApprovalDisplay, ApproverReason, LegacyDecisionNote } from '../core/approvals';
+import { approvalFactParts, hasFacts, readableApprovalTitle, type ApprovalDisplay, type ApprovalSummary, type ApproverReason, type FactsFormat, type LegacyDecisionNote } from '../core/approvals';
+import { useTranslation } from 'react-i18next';
+import { actions, repos } from '../core/app';
+import { MASTER_LIST } from '../core/masterLists';
+import { label as labelOf } from '../core/workflow/workflow';
+import { formatDate, formatDateTime, formatMoney } from '../i18n';
 import { useLocalQuery } from './hooks';
 
 /** Request / step / approver status label: known statuses are translated, an unknown (newer) one shows its code. */
@@ -55,6 +59,37 @@ export function useLegacyApprovalNotes(): { notes: LegacyDecisionNote[]; dismiss
 const CORE_ENTITY_KEYS = ['plan', 'plan_change', 'target', 'carry_forward'];
 
 export function approvalTransitionText(t: TFunction, d0: ApprovalDisplay): string {
-  const d = CORE_ENTITY_KEYS.includes(d0.entity) ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`) } : d0;
+  // Simulator run L1: no server label (the raw key came back) → the phone's own word for the core record type.
+  const raw = /^[a-z][a-z0-9_]*$/.test(d0.entity);
+  const d = CORE_ENTITY_KEYS.includes(d0.entity) || raw ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`, { defaultValue: d0.entity }) } : d0;
   return d.from && d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
+}
+
+/** Titles, amounts and leave type labels of approval requests in the user's language (masters on the phone). */
+export function useApprovalText() {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
+  const { data: masters } = useLocalQuery(async () => {
+    const lists = [MASTER_LIST.leaveType, MASTER_LIST.taskCategory, MASTER_LIST.visitPurpose] as const;
+    const rows = await Promise.all(lists.map((l) => repos.masters.list(l, { includeInactive: true })));
+    return new Map(lists.map((l, k) => [l as string, rows[k] ?? []]));
+  }, []);
+  const master = (list: string, code: string): string | null => {
+    const m = (masters?.get(list) ?? []).find((x) => x.code === code);
+    return m ? labelOf(m.labels, lang, code) : null;
+  };
+  const leaveType = (code: string) => master(MASTER_LIST.leaveType, code);
+  const fmt: FactsFormat = { date: (d) => formatDate(d, lang), dateTime: (d) => formatDateTime(d, lang), master, t: (k, o) => t(k, o) };
+  return {
+    leaveType,
+    /**
+     * The request's heading: the server's plain title when it sent facts (backend 115cb33); a title from an older
+     * server / cached copy is made readable (leave type label, org dates).
+     */
+    title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) =>
+      hasFacts(a.facts) ? fallbackTitle : readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType }),
+    /** Facts line ("Casual · 29/12/2026 · 1 day"); null = no facts. */
+    facts: (a: Pick<ApprovalSummary, 'facts'>) => (hasFacts(a.facts) ? approvalFactParts(a.facts, fmt).join(' · ') || null : null),
+    amount: (a: { value: number; currency: string } | null | undefined) => (a ? formatMoney(a.value, a.currency, lang) : null),
+  };
 }

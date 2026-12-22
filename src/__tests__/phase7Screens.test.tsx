@@ -399,7 +399,10 @@ describe('PHASE7 §11.7: visit workflow v2 on the phone', () => {
     render(<CustomerDetail />);
     expect(await screen.findByTestId('customer-profile')).toBeTruthy();
     await act(async () => fireEvent.press(await screen.findByTestId('customer-unplanned-visit')));
-    expect(create).toHaveBeenCalledWith('c-5');
+    // PHASE9 §6.3: with a visit_purpose list, an optional purpose is asked first (none chosen here).
+    const start = screen.queryByTestId('unplanned-purpose-start');
+    if (start) await act(async () => fireEvent.press(start));
+    expect(create).toHaveBeenCalledWith('c-5', null);
     expect(router.push).toHaveBeenCalledWith('/(app)/visit/v-new');
   });
 

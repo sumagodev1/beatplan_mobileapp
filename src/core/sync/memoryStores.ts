@@ -28,6 +28,9 @@ export class MemoryOutboxStore implements OutboxStore {
   async nextSeq() {
     return ++this.seq;
   }
+  async listUnsyncedFor(entityId: string) {
+    return [...this.rows.values()].filter((r) => r.entityId === entityId && r.status !== 'SYNCED').sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
+  }
   async resetInFlight() {
     let n = 0;
     for (const r of this.rows.values()) if (r.status === 'SYNCING') { r.status = 'QUEUED'; n++; }

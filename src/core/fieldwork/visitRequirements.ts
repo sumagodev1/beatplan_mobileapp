@@ -1,0 +1,100 @@
+/**
+ * Simulator run H3a — what completing a visit needs, read from the bootstrap's effective policy (`visit.*`) and the
+ * visit purpose's master metadata (which overrides the policy for that purpose, PHASE9 §6.2). The phone only WARNS
+ * before submitting; the server decides (server wins). A value missing from the bootstrap is not invented here.
+ */
+type Scalar = boolean | number | string;
+export type VisitPolicySection = Record<string, Scalar> | null | undefined;
+
+export type VisitRequirements = {
+  /** Minimum visit length in minutes (check-in → completion); null = none known. */
+  minDurationMin: number | null;
+  /** Photos needed (0 = none). */
+  photoMin: number;
+  signatureRequired: boolean;
+  /** BLOCK = the server refuses; FLAG = it completes with a flag (SHORT_DURATION / EVIDENCE_MISSING). */
+  shortDurationAction: 'BLOCK' | 'FLAG';
+  evidenceMissingAction: 'BLOCK' | 'FLAG';
+};
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+const action = (v: unknown): 'BLOCK' | 'FLAG' => (v === 'FLAG' ? 'FLAG' : 'BLOCK');
+
+export function visitRequirementsOf(policy: VisitPolicySection, purposeMetadata?: Record<string, unknown> | null): VisitRequirements {
+  const p = policy ?? {};
+  const m = purposeMetadata ?? {};
+  // Policy field name is `minDurationMin` (backend visit-rules); `minDurationMinutes` accepted too.
+  const minDur = num(m.minDurationMin) ?? num(p.minDurationMin) ?? num(p.minDurationMinutes);
+  const photoMin = num(m.photoMin) ?? (bool(p.photoRequired) ? 1 : 0);
+  return {
+    minDurationMin: minDur && minDur > 0 ? minDur : null,
+    photoMin: Math.floor(photoMin),
+    signatureRequired: bool(m.signatureRequired) ?? bool(p.signatureRequired) ?? false,
+    shortDurationAction: action(p.shortDurationAction),
+    evidenceMissingAction: action(p.evidenceMissingAction),
+  };
+}
+
+/** Backend 115cb33 `BootstrapVisitRules` (bootstrap `visitRules`): policy values + per-purpose overrides. */
+export type VisitPurposeRule = { code: string; photoMin: number | null; signatureRequired: boolean | null; minDurationMin: number | null; formRequired?: boolean; formKey?: string | null; outcomeRequired?: boolean };
+export type BootstrapVisitRules = {
+  minDurationMin: number;
+  shortDurationAction: 'BLOCK' | 'FLAG';
+  photoRequired: boolean;
+  signatureRequired: boolean;
+  evidenceMissingAction: 'BLOCK' | 'FLAG';
+  purposes: VisitPurposeRule[];
+};
+
+/**
+ * What Complete will ask for: the server's `visitRules` when the bootstrap has them (purpose rule by code; its null
+ * fields fall back to the policy values), else the older reading (policy `visit.*` + purpose master metadata).
+ */
+export function visitRequirementsFor(
+  rules: BootstrapVisitRules | null | undefined,
+  purposeCode: string | null,
+  fallback: { policy: VisitPolicySection; purposeMetadata?: Record<string, unknown> | null },
+): VisitRequirements {
+  if (!rules || typeof rules !== 'object') return visitRequirementsOf(fallback.policy, fallback.purposeMetadata);
+  const pr = purposeCode && Array.isArray(rules.purposes) ? rules.purposes.find((x) => x?.code === purposeCode) : undefined;
+  return visitRequirementsOf(
+    { minDurationMin: rules.minDurationMin, photoRequired: rules.photoRequired, signatureRequired: rules.signatureRequired, shortDurationAction: rules.shortDurationAction, evidenceMissingAction: rules.evidenceMissingAction },
+    pr ? { photoMin: pr.photoMin, signatureRequired: pr.signatureRequired, minDurationMin: pr.minDurationMin } : null,
+  );
+}
+
+export type CompletionWarning = { key: string; params?: Record<string, number>; blocking: boolean };
+
+/** Warnings for the Complete form: too short so far, photo / signature the phone has not attached. */
+export function completionWarnings(
+  req: VisitRequirements,
+  v: { checkInAt: string | null; now: number; photos: number; signature: boolean },
+): CompletionWarning[] {
+  const out: CompletionWarning[] = [];
+  if (req.minDurationMin !== null && v.checkInAt) {
+    const lasted = Math.max(0, Math.floor((v.now - Date.parse(v.checkInAt)) / 60_000));
+    if (Number.isFinite(lasted) && lasted < req.minDurationMin) {
+      out.push({ key: req.shortDurationAction === 'FLAG' ? 'visit.warn.shortFlag' : 'visit.warn.short', params: { minutes: lasted, required: req.minDurationMin }, blocking: req.shortDurationAction === 'BLOCK' });
+    }
+  }
+  const blockEvidence = req.evidenceMissingAction === 'BLOCK';
+  if (req.photoMin > v.photos) out.push({ key: blockEvidence ? 'visit.warn.photo' : 'visit.warn.photoFlag', params: { count: req.photoMin }, blocking: blockEvidence });
+  if (req.signatureRequired && !v.signature) out.push({ key: blockEvidence ? 'visit.warn.signature' : 'visit.warn.signatureFlag', blocking: blockEvidence });
+  return out;
+}
+
+/**
+ * Simulator re-test (1): attendance first — a visit entering IN_PROGRESS needs an open attendance day when policy
+ * `visit.requireAttendance` is true (the server refuses FORBIDDEN ATTENDANCE_REQUIRED otherwise; the server's default
+ * is true, so only an explicit `false` lets the phone skip it). DAY_CHECKED_OUT = the day is already closed (phone text).
+ */
+export function attendanceGate(
+  policy: VisitPolicySection,
+  day: { checkInAt: string | null; checkOutAt: string | null } | null | undefined,
+): 'ATTENDANCE_REQUIRED' | 'DAY_CHECKED_OUT' | null {
+  if (policy?.requireAttendance === false) return null;
+  if (!day?.checkInAt) return 'ATTENDANCE_REQUIRED';
+  if (day.checkOutAt) return 'DAY_CHECKED_OUT';
+  return null;
+}

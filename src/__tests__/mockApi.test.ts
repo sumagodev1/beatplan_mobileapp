@@ -37,6 +37,8 @@ describe('mock server (same contract as beatplan_back)', () => {
   });
   it('validates visit workflow transitions', async () => {
     const { api } = await mkAccepted();
+    // attendance first (backend 9a47ef3): an open attendance day before a visit check-in
+    expect((await api.syncPush([{ operationId: 'o-att', entity: 'attendance', entityId: 'att-open', op: 'CREATE', payload: { checkInAt: '2000-01-01T00:00:00.000Z' }, baseVersion: null, clientTime: '' }])).results[0]).toMatchObject({ status: 'ACCEPTED' });
     const bad = await api.syncPush([{ operationId: 'o2', entity: 'visit', entityId: 'v-2026-12-14-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED' }, baseVersion: 1, clientTime: '' }]);
     expect(bad.results[0]).toMatchObject({ status: 'REJECTED', error: { code: 'INVALID_TRANSITION' } });
     const ok = await api.syncPush([{ operationId: 'o3', entity: 'visit', entityId: 'v-2026-12-14-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS' }, baseVersion: 1, clientTime: '' }]);

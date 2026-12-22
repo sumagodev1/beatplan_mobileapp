@@ -89,6 +89,7 @@ describe('my targets (MobileTargets, §11.3)', () => {
     expect(visit).toMatchObject({ target: 350, unit: 'COUNT', typeLabels: { en: 'Visit' } });
     expect(visit.gap).toBe(350 - visit.actual!);
     expect(before.items[1]).toMatchObject({ target: 800000, unit: 'CURRENCY', planned: null, actual: 0, gap: 800000, achievementPct: 0 });
+    await push({ entity: 'attendance', entityId: 'att-open', op: 'CREATE', payload: { checkInAt: '2000-01-01T00:00:00.000Z' }, baseVersion: null }); // attendance first
     await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS', lat: 19.99, lng: 73.78 }, baseVersion: 1 });
     await push({ entity: 'visit', entityId: 'v-2026-12-16-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED', outcome: 'ORDER' }, baseVersion: 2 });
     const after = await api.myTargets('MONTH');

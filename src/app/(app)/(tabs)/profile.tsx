@@ -13,6 +13,7 @@ import { useErrorText } from '../../../ui/hooks';
 import { LOCK_POLICY } from '../../../core/security/lockPolicy';
 import { PositionCard } from '../../../ui/positionCard';
 import { CalendarCard } from '../../../ui/calendarCard';
+import { teamOf } from '../../../core/fieldwork/contract';
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
@@ -58,6 +59,15 @@ export default function Profile() {
       ) : null}
       <PositionCard hierarchy={positionSource?.hierarchy} asOf={positionSource?.hierarchyFetchedAt ?? null} />
       <CalendarCard />
+      {(() => {
+        // PHASE9 §10.2: bootstrap team block (manager on the phone). Older server → nothing shown.
+        const team = teamOf(boot);
+        return team?.hasTeam ? (
+          <Card testID="profile-team">
+            <ListRow icon="team" title={t('team.title')} value={t('team.counts', { direct: team.directCount, total: team.subtreeCount })} />
+          </Card>
+        ) : null;
+      })()}
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />

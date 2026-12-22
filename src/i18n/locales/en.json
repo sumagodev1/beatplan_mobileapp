@@ -127,7 +127,11 @@
     "alertsNone": "Sync centre, everything synced",
     "openVisit": "Open {{visit}}",
     "noNext": "Nothing left for today",
-    "onHold": "On hold: {{count}}"
+    "onHold": "On hold: {{count}}",
+    "visitsWaitingSync_one": "1 {{visit}} waiting to sync",
+    "visitsWaitingSync_other": "{{count}} {{visits}} waiting to sync",
+    "visitsRefused_one": "1 {{visit}} not accepted — open Sync",
+    "visitsRefused_other": "{{count}} {{visits}} not accepted — open Sync"
   },
   "attendance": {
     "title": "Attendance",
@@ -146,7 +150,12 @@
     "openSettings": "Open settings",
     "subtitle": "Mark the start and end of your working day.",
     "checkInLabel": "Check-in",
-    "checkOutLabel": "Check-out"
+    "checkOutLabel": "Check-out",
+    "clockAhead_one": "Your phone clock is 1 minute ahead of the server. The server time will be used.",
+    "clockAhead_other": "Your phone clock is {{count}} minutes ahead of the server. The server time will be used.",
+    "clockBehind_one": "Your phone clock is 1 minute behind the server. The server time will be used.",
+    "clockBehind_other": "Your phone clock is {{count}} minutes behind the server. The server time will be used.",
+    "clockFix": "Turn on automatic date and time in your phone Settings."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -216,7 +225,22 @@
     "teamVisitBody": "You can see it because it is in your team. Only the person it belongs to can check in or update it.",
     "locating": "Getting location…",
     "locationNeeded": "This step needs your location. Keep the phone where it can get a GPS signal.",
-    "continueWithoutLocation": "Continue without location"
+    "continueWithoutLocation": "Continue without location",
+    "purposeTitle": "Purpose of this {{visit}}",
+    "purposeHint": "Optional — choose why you are making this {{visit}}.",
+    "purpose": "Purpose",
+    "phaseWaiting": "{{status}} · waiting to sync",
+    "phaseRefused": "Not accepted — action needed",
+    "warn": {
+      "short": "The {{visit}} has lasted {{minutes}} min; the minimum is {{required}} min. Completing now will be refused.",
+      "shortFlag": "The {{visit}} has lasted {{minutes}} min; the minimum is {{required}} min. Completing now marks it as too short.",
+      "photo_one": "A photo is required. Completing without it will be refused.",
+      "photo_other": "{{count}} photos are required. Completing without them will be refused.",
+      "photoFlag_one": "A photo is expected. Completing without it marks the {{visit}} as evidence missing.",
+      "photoFlag_other": "{{count}} photos are expected. Completing without them marks the {{visit}} as evidence missing.",
+      "signature": "A signature is required. Completing without it will be refused.",
+      "signatureFlag": "A signature is expected. Completing without it marks the {{visit}} as evidence missing."
+    }
   },
   "customers": {
     "title": "{{customers}}",
@@ -334,7 +358,11 @@
       "customer": "{{customer}}",
       "visit": "{{visit}}",
       "attendance": "Attendance",
-      "approval": "Approval"
+      "approval": "Approval",
+      "attendance_correction": "Attendance correction",
+      "leave_request": "Leave request",
+      "task": "Task",
+      "expense_claim": "Expense claim"
     },
     "op": {
       "CREATE": "Created",
@@ -404,7 +432,38 @@
     "discardConfirmTitle": "Remove this change?",
     "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log. The change:",
     "discardConfirm": "Remove",
-    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own."
+    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
+    "correctionHelp": "Sending it again will not help. Ask for an attendance correction for that day, then remove this item from the phone.",
+    "correctionHelp_date": "Sending it again will not help. Ask for an attendance correction for {{date}}, then remove this item from the phone.",
+    "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
+    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
+    "field": {
+      "date": "Date",
+      "checkInAt": "Check-in",
+      "checkOutAt": "Check-out",
+      "completedAt": "Completed",
+      "status": "Status",
+      "outcome": "Outcome",
+      "notes": "Notes",
+      "comment": "Comment",
+      "name": "Name",
+      "phone": "Phone",
+      "email": "Email",
+      "address": "Address",
+      "plannedDate": "Planned date",
+      "missedReason": "Missed reason",
+      "checkOut": "Check-out",
+      "reason": "Reason",
+      "kind": "Type",
+      "fromDate": "From",
+      "toDate": "To",
+      "typeCode": "Type",
+      "title": "Title"
+    },
+    "dependencyRefused": "It waits for a change the server refused, so it cannot be sent. Remove that change (it goes together with this one and its photos).",
+    "discardWithDependents_one": "1 change that waits for it (with its photos) is removed too.",
+    "discardWithDependents_other": "{{count}} changes that wait for it (with their photos) are removed too."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -553,7 +612,45 @@
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
       "APPROVAL_PENDING": "This is already waiting for approval."
-    }
+    },
+    "CONSENT_REQUIRED": "Please agree to the use of your location first.",
+    "INSUFFICIENT_BALANCE": "Not enough leave balance for these days.",
+    "field": {
+      "OFFLINE_NOT_ALLOWED": "Your organization does not allow attendance to be marked offline, so this one cannot be sent. Remove it and mark your attendance again while online.",
+      "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
+      "OUTSIDE_GEOFENCE": "You are outside the allowed area for attendance.",
+      "OUTSIDE_GEOFENCE_m": "You are {{distance}} m away; attendance is allowed within {{radius}} m.",
+      "OPEN_DAY_EXISTS": "An earlier attendance day is still open. Check out of it or request a correction first.",
+      "OPEN_DAY_EXISTS_date": "Your attendance of {{date}} is still open. Check out of it or request a correction first.",
+      "LEAVE_STARTED": "This leave has already started and can no longer be cancelled here. Ask your manager.",
+      "OVERLAPPING_LEAVE": "You already have leave on some of these days.",
+      "CORRECTION_PENDING": "A correction for this day is already waiting for a decision.",
+      "FILE_NOT_OWNED": "This file belongs to someone else and cannot be used.",
+      "FILE_EXISTS": "A different file with this id is already stored.",
+      "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again.",
+      "UNPLANNED_NOT_ALLOWED": "Your organization does not allow an unplanned {{visit}}.",
+      "ATTENDANCE_REQUIRED": "Mark your attendance (check in) before starting a {{visit}}.",
+      "OUT_OF_RADIUS": "You are too far from the {{customer}} to check in.",
+      "OUT_OF_RADIUS_m": "You are {{distance}} m from the {{customer}}; check-in is allowed within {{radius}} m.",
+      "NOT_JOINABLE": "This {{visit}} cannot be joined now. Only an open {{visit}} of today or one in progress can be joined.",
+      "NOT_ASSIGNEE": "Only the person this task is assigned to can do this.",
+      "NOT_DRAFT": "This claim is no longer a draft and cannot be changed.",
+      "MIN_DURATION": "The {{visit}} is too short to complete.",
+      "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; the minimum is {{required}} min.",
+      "OPTION": "One of the chosen options is not available. Sync and choose again.",
+      "EMPTY": "Add at least one item before submitting.",
+      "DATE_MISMATCH": "The check-in time is on a different day than the attendance day. File an attendance correction for that day instead.",
+      "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the attendance day. File an attendance correction instead.",
+      "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
+      "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it.",
+      "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends."
+    },
+    "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
+    "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
+    "EVIDENCE_REQUIRED_signature": "A signature is needed. Ask the {{customer}} to sign and try again.",
+    "EVIDENCE_REQUIRED_form": "Fill in the {{visit}} form and try again.",
+    "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again.",
+    "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone."
   },
   "validation": {
     "required": "This field is required.",
@@ -990,7 +1087,43 @@
       "plan": "Plan",
       "plan_change": "Plan change",
       "target": "Target",
-      "carry_forward": "Carry-forward"
+      "carry_forward": "Carry-forward",
+      "leave_request": "Leave request",
+      "expense_claim": "Expense claim",
+      "attendance_correction": "Attendance correction",
+      "task": "Task",
+      "visit": "Visit",
+      "customer": "Outlet"
+    },
+    "field": {
+      "typeCode": "Leave type",
+      "fromDate": "From",
+      "toDate": "To",
+      "fromHalf": "From (half day)",
+      "toHalf": "To (half day)",
+      "days": "Days",
+      "reason": "Reason",
+      "plannedVisits": "Planned visits in this period",
+      "balanceAfter": "Balance after approval",
+      "balanceAvailable": "Balance available",
+      "totalAmount": "Total amount",
+      "currency": "Currency",
+      "claimNo": "Claim number",
+      "title": "Title",
+      "byType": "By type"
+    },
+    "facts": {
+      "range": "{{from}} – {{to}}",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "due": "Due {{when}}",
+      "kind": {
+        "MISSED_CHECK_IN": "Missed check-in",
+        "MISSED_CHECK_OUT": "Missed check-out",
+        "WRONG_TIME": "Wrong time",
+        "MARK_PRESENT": "Mark present",
+        "WORK_TYPE": "Work type"
+      }
     }
   },
   "calendar": {
@@ -1202,5 +1335,84 @@
     "actions": "Actions",
     "actionComment": "Comment (needed for some actions)",
     "toYou": "To you"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "markAll": "Mark all read",
+    "stale": "Could not refresh. Showing the notifications saved on this phone.",
+    "loadMore": "Load more",
+    "empty": "No notifications yet.",
+    "emptyOffline": "You are offline. Notifications you opened before will show here.",
+    "unread": "Unread",
+    "new": "New",
+    "urgent": "Urgent",
+    "unreadCount_one": "1 unread",
+    "unreadCount_other": "{{count}} unread"
+  },
+  "tracking": {
+    "summaryTitle": "Location tracking set by your organization",
+    "reasonText": "The text about the use of your location changed. Please read it again and agree to continue.",
+    "reasonPolicy": "Your organization changed the location tracking settings. Please review them and agree to continue.",
+    "version": "Version {{version}}",
+    "line": {
+      "mode": "Tracking: {{mode}}",
+      "interval": "Your location is recorded about every {{minutes}} minutes.",
+      "hours": "Only between {{start}} and {{end}}.",
+      "days": "Days: {{days}}.",
+      "window": "Only while you are checked in for work."
+    },
+    "mode": {
+      "DISABLED": "Off",
+      "CHECKIN_ONLY": "At check-in and check-out only",
+      "PERIODIC": "At regular intervals",
+      "LIVE": "Live",
+      "GEOFENCE": "When you reach or leave a place"
+    },
+    "days": {
+      "WORK_DAYS": "your working days",
+      "ALL_DAYS": "every day",
+      "MON_FRI": "Monday to Friday",
+      "MON_SAT": "Monday to Saturday"
+    }
+  },
+  "team": {
+    "title": "My team",
+    "counts": "{{direct}} direct · {{total}} in total"
+  },
+  "files": {
+    "pending_one": "1 photo or file waiting to upload",
+    "pending_other": "{{count}} photos or files waiting to upload",
+    "failed_one": "1 file could not be uploaded",
+    "failed_other": "{{count}} files could not be uploaded",
+    "missing_one": "1 file is no longer on this phone (evidence missing)",
+    "missing_other": "{{count}} files are no longer on this phone (evidence missing)",
+    "missingHelp": "These photos or documents were removed from this phone. Open the record and take them again, or tell your manager.",
+    "retakeVisit": "Open the {{visit}} to take it again",
+    "retryResult": "{{retried}} of {{total}} files sent for upload again.",
+    "retryFailed_one": "1 could not be retried: {{reason}}",
+    "retryFailed_other": "{{count}} could not be retried: {{reason}}",
+    "heldModule_one": "1 file is on hold: its module is switched off for your organization. It uploads by itself when the module is back on.",
+    "heldModule_other": "{{count}} files are on hold: their module is switched off for your organization. They upload by themselves when the module is back on."
+  },
+  "flags": {
+    "OUTSIDE_GEOFENCE": "Outside the work area",
+    "MOCK_LOCATION": "Fake location detected",
+    "LOW_ACCURACY": "Low GPS accuracy",
+    "CLOCK_SKEW": "Phone clock was wrong",
+    "OFFLINE": "Recorded offline",
+    "AUTO_CHECKOUT": "Checked out automatically",
+    "SELFIE_MISSING": "Selfie missing",
+    "EVIDENCE_PENDING_UPLOAD": "Photos still uploading",
+    "CORRECTED": "Corrected",
+    "NO_DEVICE_TIME": "Phone time not sent",
+    "AUTO_CHECKOUT_CAPPED": "Automatic check-out at shift end",
+    "OUT_OF_RADIUS": "Away from the customer location",
+    "NO_CUSTOMER_LOCATION": "Customer has no location",
+    "NO_ATTENDANCE": "No attendance that day",
+    "EVIDENCE_MISSING": "Evidence missing",
+    "UNPLANNED_PENDING_APPROVAL": "Unplanned — awaiting approval",
+    "UNPLANNED_REJECTED": "Unplanned — rejected",
+    "SHORT_DURATION": "Shorter than the minimum time",
+    "FOLLOW_UP_DATE_ADJUSTED": "Follow-up date moved to today"
   }
 }

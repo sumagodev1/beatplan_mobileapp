@@ -17,6 +17,11 @@ npm run android      # development build on the Android emulator
 ```
 Demo login: organization `DEMO`, mobile `9876543210`, OTP `123456` (or password `Demo@1234`).
 
+**Rebuild the development client once after pulling Phase 9.** Phase 9 added the native module `expo-file-system`
+(it deletes evidence files on logout / wipe). A development build made before Phase 9 cannot load the new JavaScript
+(it stops at start with a missing native module error), so run `npm run ios` / `npm run android` again (or make a new EAS
+development build) before `npx expo start --dev-client`. Metro alone is not enough.
+
 ### Against the real backend
 Start the backend first (no Docker needed): in `../beatplan_back` run `npm run db:embedded` in one terminal, then
 `npm run prisma:migrate && npm run prisma:seed && npm run dev`. Then:
@@ -33,14 +38,24 @@ app and its mock server use the server's own keys. Since Phase 6 it also copies 
 (`../beatplan_back/packages/form-engine/src/**` and `fixtures/*.json`, version 1.2.1) verbatim into
 `src/generated/form-engine/` and records a SHA-256 of every file in `src/generated/form-engine.manifest.json`; the
 drift test fails when the backend engine changed and `gen:api` was not re-run. Never edit the copy by hand (see
-`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–8.
+`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–9 (`.env.example` lists all three).
+For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be an address the phone can reach (e.g.
+`http://<mac-ip>:3000`), because photo / file upload links come from the server.
 
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 8 (2026-12-21, branch `phase-08-planning` `bbe5819`, merge pending): typecheck and lint
+Status at the end of Phase 9 (2026-12-22, branch `phase-09-fieldwork` `46c5097`, merge pending; full report
+`../docs/generated/PHASE9_TEST_REPORT.md`): typecheck clean, lint 0 errors, **1282 Jest** tests in 67 suites pass (run
+twice), coverage 87.0 % lines overall (sync 97.8 %, field-work plumbing 96.5 %), `contractDrift.test.ts` 82/82 against
+backend `80324c8` with no tolerance, `expo-doctor` 20/20. The mobile tester ran the Phase 9 cases on the iOS simulator
+against the real backend (attendance first, unplanned visit with a purpose, completion rules, evidence upload, refusals
+that can never succeed, notifications in three languages, approvals with facts, logout wipe) and the fixes were
+re-tested.
+
+End of Phase 8 (2026-12-21, branch `phase-08-planning` `bbe5819`): typecheck and lint
 clean, **1055 Jest** tests in 61 suites pass (run twice), including `contractDrift.test.ts` against backend `2c5ce05`
 with no tolerance (`src/core/api/generated.ts` carries the same openapi-sha256) and the Phase 8 pure, mock-server,
 outbox and screen tests (plans, targets, issues, plan approvals); `expo-doctor` 20/20. The mobile tester ran Phase 8 end
@@ -53,11 +68,13 @@ the duplicate-detection parity vectors shared with the backend, the Phase 7 outb
 20/20. The mobile tester ran the Phase 7 cases on the iOS simulator against the real backend (customers, duplicate
 resolution, My beats, profile correction, work calendar, Hindi / Marathi). (End of Phase 6: 723 Jest tests. End of
 Phase 5: 460. End of Phase 4: 416.)
-Eighteen Maestro flows are written (`e2e/flows/01…18`, including password login, forgot password, device revoked + wipe,
-biometric unlock and the Phase 8 flows 13–18: week plan badges, missed offline + app kill, targets, issues, plan change +
-manager decision, plan submit + approval; run with `npm run test:e2e`) but have not been run, because Maestro is not
-installed on the build Mac; the Phase 4 flows will be
-written when it is (see `../docs/GAPS.md`).
+Twenty-one Maestro flows are written (`e2e/flows/01…21`, including password login, forgot password, device revoked +
+wipe, biometric unlock, the Phase 8 flows 13–18: week plan badges, missed offline + app kill, targets, issues, plan
+change + manager decision, plan submit + approval, and the Phase 9 flows **19** tracking consent (versioned, Not now,
+review from Profile, not asked again after a restart), **20** notifications inbox (unread badge, open = read, mark all
+read, offline list) and **21** unplanned visit with a purpose; list in `e2e/README.md`; run with `npm run test:e2e`) but
+have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be written when it is (see
+`../docs/GAPS.md`).
 
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:
@@ -130,6 +147,28 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
   in the encrypted database.
 - The built-in mock server's tree mirrors the backend's DEMO seed, and the position summary is validated when it
   arrives.
+
+### Added in Phase 9 (field-work plumbing; the field screens come in Phase 10)
+Phase 9 built the field-work server and web screens. The phone got everything underneath, so Phase 10 only adds
+screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
+- **Tracking consent**: the location disclosure screen also shows what is tracked and asks for consent to the current
+  version from the server; review it later from Profile.
+- **Notifications** (drawer › Notifications): inbox with unread badge, mark read, saved list offline, text in the phone's
+  language; a notification opens the matching screen (plan submissions open the approvals inbox). The phone tells the
+  server the person's language so push / SMS use it; the push token is registered with the mock provider.
+- **Evidence files**: photos, signatures and documents are referenced in the record at once and uploaded after it
+  (presign → upload → complete), only to the address the server gives; they wait while a module is off; logout with
+  wipe deletes them from the phone.
+- **Sync of the new records**: attendance corrections, leave requests, tasks (incl. escalation) and expense claims travel
+  through the outbox; pulled tasks, claims and leave are stored on the phone. Every push carries the phone clock so the
+  server can correct a wrong clock.
+- **Attendance and visits**: check-in / out send accuracy and fake-GPS flags; a visit cannot be started before
+  attendance check-in (same rule as the server); unplanned visits ask for a purpose; the Complete form warns about the
+  purpose's photo / signature / duration rules from the server's `visitRules`; record flags show as readable labels.
+- **Refusals that can never succeed** (for example "check in to attendance first", "too far from the customer") show the
+  reason, hide Retry and can be removed together with the changes waiting on them; blocks that can be lifted stay
+  queued and are sent later.
+- **Approvals** show leave type, period, amount, purpose and due time in words and in the organization's date format.
 
 ### Added in Phase 8 (plans, targets, exceptions, issues)
 - **My week plan** (drawer › Plans, `src/app/(app)/plans.tsx`): the person's weekly and daily plans, available offline

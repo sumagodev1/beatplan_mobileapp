@@ -1,11 +1,13 @@
+import { FIELD_REASONS } from '../core/api/errorText';
 /**
  * Sync centre grouping and the "why on hold" message (pure, unit-tested; no React Native imports).
  * M-M1: work held until the organization turns a feature / the subscription back on is its own neutral group,
  * never an issue (red) and never in alert badges.
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
-import { CUSTOMER_LEFT_SCOPE, isHeldOp, type OutboxOperation } from '../core/sync/types';
+import { CUSTOMER_LEFT_SCOPE, isHeldOp, permanentForbidden, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
+export { alreadyOnServer, canDiscard, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
 export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'hold'];
@@ -39,7 +41,7 @@ export interface OpTitleDeps {
   entityLabel: string;
   date: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
-  /** Name of the record on the phone (customers), when the payload has none. */
+  /** Name of the record on the phone (customers; a visit's outlet), when the payload has none. */
   recordName?: string | null;
 }
 
@@ -53,6 +55,11 @@ export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | '
     const kept = op.lastErrorDetails?.name;
     if (d.recordName) return d.recordName;
     if (typeof kept === 'string' && kept) return kept;
+  }
+  // Simulator run L3: a visit card names its outlet, with what happened ("Shree Stores · Completed").
+  if (op.entity === 'visit' && d.recordName) {
+    const what = p.status ? d.statusLabel(p.status) : op.action ? d.opLabel : null;
+    return what ? `${d.recordName} · ${what}` : d.recordName;
   }
   if (op.entity === 'attendance') {
     return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });
@@ -92,6 +99,11 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   const info = forbiddenInfo(op);
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  // Simulator re-test (1): refused for a rule of the work itself (ATTENDANCE_REQUIRED …), not a permission.
+  if (permanentForbidden(op.lastErrorCode, op.lastErrorDetails)) {
+    const known = !!info.reason && (FIELD_REASONS as readonly string[]).includes(info.reason);
+    return { key: known ? `errors.field.${info.reason}` : 'errors.FORBIDDEN_permanent', code: info.reason ? `FORBIDDEN · ${info.reason}` : 'FORBIDDEN', disclosure: false };
+  }
   // PHASE7 §11.7.4: a transition with several permissions names them all (any one of them is enough).
   const keys = info.anyOf.length > 1 ? info.anyOf.join(' / ') : info.permission;
   return {

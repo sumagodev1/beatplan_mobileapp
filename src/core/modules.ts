@@ -9,7 +9,10 @@
 import type { PullDataset, SyncEntity } from './sync/types';
 
 /** Module keys the mobile app knows about (feature catalogue keys, beatplan_back/prisma/seed-catalogue.ts). */
-export type ModuleKey = 'visits' | 'attendance' | 'customers' | 'approvals' | 'beat_planning' | 'targets';
+export type ModuleKey =
+  | 'visits' | 'attendance' | 'customers' | 'approvals' | 'beat_planning' | 'targets'
+  // PHASE9_CONTRACT §0: field execution modules (catalogue keys, beatplan_back prisma/seed-catalogue.ts).
+  | 'tasks' | 'expenses' | 'gps_tracking' | 'notifications';
 
 /** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
 export type ModuleSet = readonly string[] | null | undefined;
@@ -29,13 +32,21 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   issues: 'beat_planning',
   issue: 'beat_planning',
   targets: 'targets',
+  // PHASE9 §2 / §10.2: the in-app notification list (own inbox) belongs to the notifications module.
+  notifications: 'notifications',
 };
 
-export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = { customer: 'customers', visit: 'visits', attendance: 'attendance' };
+export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = {
+  customer: 'customers', visit: 'visits', attendance: 'attendance',
+  // PHASE9 §10.3: corrections and leave belong to attendance, tasks to tasks, claims to expenses.
+  attendance_correction: 'attendance', leave_request: 'attendance', task: 'tasks', expense_claim: 'expenses',
+};
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
 export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = {
   customers: 'customers', visits: 'visits', attendance: 'attendance', beats: 'beat_planning', plans: 'beat_planning',
+  // PHASE9 §10.3.
+  tasks: 'tasks', expenses: 'expenses', leave: 'attendance',
 };
 
 /**

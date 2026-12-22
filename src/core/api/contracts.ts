@@ -1,5 +1,10 @@
+import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
-import type { PullDataset, PullResponse, PushRequestItem, PushResult } from '../sync/types';
+import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
+import type {
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
+  TrackingConsentRequest,
+} from '../fieldwork/contract';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
@@ -107,7 +112,8 @@ export type Bootstrap = {
   permissions: string[];
   /** Phase 1–3 tenant policy flags; Phase 4 `policy` (effective, per user) wins where it has the value. */
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
-  workflows: { visit: WorkflowDef };
+  /** PHASE9 §11.11: `task` / `expense_claim` only while those modules are on. */
+  workflows: { visit: WorkflowDef; task?: WorkflowDef; expense_claim?: WorkflowDef };
   // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
   // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
   channels: Channel[];
@@ -141,6 +147,15 @@ export type Bootstrap = {
   orgSettings?: BootstrapOrgSettings | null;
   /** PHASE7 §11.1 (BootstrapCalendar, null = no calendar): shifts, weekly offs, holidays ±1 year. Read via `parseCalendar`. */
   calendar?: BootstrapCalendar | null;
+  /**
+   * PHASE9 §11.5: the tracking config (same object as `GET /mobile/tracking/config`); null when module `gps_tracking`
+   * is off or the user lacks gate `mobile.tracking`. Read through `trackingOf` (runtime-validated).
+   */
+  tracking?: TrackingConfig | null;
+  /** PHASE9 §11.10 `BootstrapTeam` (reports-to chain, active people). Read through `teamOf` (runtime-validated). */
+  team?: TeamBlock | null;
+  /** Backend 115cb33 (simulator H3): visit Complete requirements; absent from older servers / cached bootstraps. */
+  visitRules?: BootstrapVisitRules;
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -242,7 +257,8 @@ export interface BeatplanApi {
   bootstrap(): Promise<Bootstrap>;
   /** idempotencyKey: one per logical acceptance (kept with the offline queue entry). */
   acceptLocationDisclosure(input: LocationDisclosureInput, idempotencyKey?: string): Promise<LocationDisclosureResult>;
-  syncPush(operations: PushRequestItem[]): Promise<{ results: PushResult[] }>;
+  /** PHASE9 §3.2: `meta.deviceTime` = the phone's clock when the batch is sent (server skew correction). */
+  syncPush(operations: PushRequestItem[], meta?: PushMeta): Promise<{ results: PushResult[] }>;
   syncPull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
   // ---- PHASE6_CONTRACT §11.4 / §11.6 ----
   publishedForm(key: string): Promise<PublishedForm>;
@@ -286,6 +302,31 @@ export interface BeatplanApi {
   commentIssue(id: string, input: IssueCommentInput): Promise<IssueDetail>;
   /** POST /mobile/issues/:id/transitions IssueTransitionRequest → IssueDetail (reopen / close of my resolved issue). */
   issueTransition(id: string, input: IssueTransitionInput): Promise<IssueDetail>;
+  // ---- PHASE9_CONTRACT §1 / §2 / §5.1 (online; shapes aligned with §11 as the backend modules land) ----
+  /** GET /mobile/tracking/config — TrackingConfig (module gps_tracking): mode, window, consent { required, version, hash }. */
+  trackingConfig(): Promise<TrackingConfig>;
+  /** POST /mobile/tracking/consent { disclosureVersion, policyHash } → consent state (400 STALE_VERSION when not current). */
+  trackingConsent(body: TrackingConsentRequest, idempotencyKey: string): Promise<TrackingConsent>;
+  /** GET /me/notifications?status&cursor&limit — own inbox, newest first (keyset paged). */
+  notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage>;
+  /** GET /me/notifications/count → { unread }. */
+  notificationCount(): Promise<number>;
+  /** POST /me/notifications/read { ids? (≤ 500) | all: true } → { updated }. */
+  markNotificationsRead(body: { ids?: string[]; all?: true }): Promise<{ updated: number }>;
+  /** POST /me/push-tokens { provider, token } (device from X-Device-Id) → { id }. */
+  registerPushToken(body: PushTokenRequest): Promise<{ id: string }>;
+  /** GET /me/preferences → { language } (null = organization default). Backend 9a47ef3 §11.14. */
+  myPreferences(): Promise<{ language: string | null }>;
+  /** PATCH /me/preferences { language } — the person's language for notifications (idempotent: a plain set). */
+  setMyLanguage(language: string | null): Promise<{ language: string | null }>;
+  /** DELETE /me/push-tokens/:id (sign-out; best effort). */
+  deletePushToken(id: string): Promise<void>;
+  /** POST /files/presign-upload (Idempotency-Key) → FileUploadTicket (fileId = the phone's id; re-presign resumes). */
+  presignUpload(body: FilePresignUploadRequest, idempotencyKey: string): Promise<FileUploadTicket>;
+  /** POST /files/:id/complete { sha256 } → FileMeta (READY | QUARANTINED | REJECTED …). */
+  completeFile(id: string, sha256: string): Promise<FileMetaLite>;
+  /** GET /files/:id (review H5: after a complete refused NOT_PENDING). */
+  getFile(id: string): Promise<FileMetaLite>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */

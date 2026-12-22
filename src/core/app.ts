@@ -33,12 +33,12 @@ import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbe
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { locationPermission, type Coords } from './location';
+import { locationPermission, positionEvidence, type Coords } from './location';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
-import { SqliteCursorStore, SqliteOutboxStore } from './db/sqliteStores';
+import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
-import { EMPTY_COUNTS, unsyncedTotal, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
+import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
@@ -55,7 +55,9 @@ import {
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone } from './orgTime';
-import { CUSTOMER_LEFT_SCOPE } from './sync/types';
+import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
+import { attendanceGate } from './fieldwork/visitRequirements';
+import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -65,6 +67,19 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
+import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
+import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
+import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
+import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
+import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
+import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
+import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
+import { clockOffsetMs } from './fieldwork/clock';
+import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
+import {
+  cancelOp, correctionOp, expenseActionOp, expenseDraftOp, leaveRequestOp, taskActionOp, taskProgressOp,
+  type CorrectionInput, type ExpenseDraftInput, type FieldOp, type LeaveInput, type TaskEvidence,
+} from './fieldwork/ops';
 
 export const uuid = () => Crypto.randomUUID();
 
@@ -127,6 +142,19 @@ type AppStore = {
   disclosureQueued: boolean;
   /** The server refused the disclosure version this phone sent (the text was updated): ask again with a notice. */
   disclosureTextUpdated: boolean;
+  // ---- Phase 9 ----
+  /** PHASE9 §5.1: the tracking config (null = module off / older server / not fetched yet). Consent queued offline counts as accepted. */
+  trackingConfig: TrackingConfig | null;
+  /** A tracking consent accepted offline, waiting to be sent. */
+  consentQueued: boolean;
+  /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
+  consentStale: boolean;
+  /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
+  notificationsUnread: number;
+  /** Phone clock − server clock (ms) at the last heartbeat (§3.2 skew warning); null = unknown. */
+  clockOffsetMs: number | null;
+  /** PHASE9 §1: local evidence files waiting / refused / missing (Sync centre). */
+  fileCounts: FileCounts;
 };
 
 export type AuthNoticeCode = AccountStateCode | 'ACCOUNT_LOCKED' | 'SESSION_EXPIRED' | 'SIGN_IN_INCOMPLETE';
@@ -175,6 +203,12 @@ export const useApp = create<AppStore>(() => ({
   disclosureDeferred: false,
   disclosureQueued: false,
   disclosureTextUpdated: false,
+  trackingConfig: null,
+  consentQueued: false,
+  consentStale: false,
+  notificationsUnread: 0,
+  clockOffsetMs: null,
+  fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
 }));
 
 // PHASE7 UI review M12 / L12: every date, time and distance on the phone follows the organization's localisation
@@ -346,12 +380,13 @@ export const engine = new SyncEngine({
   store: new SqliteOutboxStore(syncDb),
   cursors: new SqliteCursorStore(syncDb),
   applier: syncRepos.applier,
+  isFinalRefusal,
   uuid,
   transport: {
-    async push(ops) {
+    async push(ops, meta) {
       try {
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
-        return (await api.syncPush(ops)).results;
+        return (await api.syncPush(ops, meta)).results;
       } catch (e) {
         throw asTransportError(e);
       }
@@ -383,6 +418,62 @@ export const engine = new SyncEngine({
       out = await fn();
     });
     return out as T;
+  },
+});
+
+/**
+ * PHASE9 §1: evidence files follow their record (uploaded only once the record's ops reached the server). The PUT goes
+ * straight to the storage URL of the ticket (no auth header); mock tickets (`mock://`) need no bytes.
+ */
+/** Dataset that brings a record back after its refused op was removed (server wins). Corrections: local group only. */
+const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
+  customer: 'customers', visit: 'visits', attendance: 'attendance', task: 'tasks', expense_claim: 'expenses', leave_request: 'leave',
+};
+
+/**
+ * Simulator run M3: a wipe removes the evidence files on the phone too — every own file a local reference points to,
+ * plus the evidence folders. Never throws (logout / revoke must finish).
+ */
+async function wipeLocalEvidence(): Promise<void> {
+  let uris: string[] = [];
+  try {
+    uris = (await new SqliteFileRefStore(syncDb).listAll()).map((f) => f.localUri);
+  } catch {
+    // Database already gone / locked: the folders are still removed.
+  }
+  wipeEvidenceFiles(nativeFs, uris);
+}
+
+const fileTransport: FileTransport = {
+  presign: (body, key) => api.presignUpload(body, key),
+  complete: (id, sha256) => api.completeFile(id, sha256),
+  get: (id) => api.getFile(id),
+  async put(ticket, file) {
+    if (ticket.url.startsWith('mock://')) return;
+    let blob: Blob;
+    try {
+      blob = await (await fetch(file.localUri)).blob();
+    } catch {
+      throw new FileReadError();
+    }
+    // H2: a relative link (local storage driver) is resolved against the API host; the answer must prove the bytes
+    // were stored (never a dev-server page / manifest), else the queue retries.
+    let res: Response;
+    try {
+      res = await fetch(resolveUploadUrl(ticket.url, env.apiBaseUrl), { method: 'PUT', headers: ticket.headers, body: blob });
+    } catch {
+      throw new ApiError('NETWORK_ERROR', 'Upload failed (network)', true);
+    }
+    await verifyPutResponse(res);
+  },
+};
+export const fileQueue = new FileUploadQueue({
+  store: new SqliteFileRefStore(syncDb),
+  transport: fileTransport,
+  uuid,
+  // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
+  async parentSynced(ownerId) {
+    return (await engine.unsyncedOpsFor(ownerId)).length === 0;
   },
 });
 
@@ -457,6 +548,7 @@ async function refreshCounts() {
   try {
     const counts = await engine.counts();
     set({ counts });
+    set({ fileCounts: fileCounts(await new SqliteFileRefStore(syncDb).listAll()) });
   } catch {
     // keep the previous counts; the next local write or sync refreshes them
   }
@@ -572,8 +664,10 @@ export const actions = {
     if (signedIn) {
       await getDb();
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
+      await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
       await migrateLegacyApprovals();
       await loadTerminology();
+      await restoreFieldworkState();
       await refreshCounts();
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
@@ -595,7 +689,7 @@ export const actions = {
   /** The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync. */
   async foregroundTick() {
     if (!get().online || get().session !== 'signedIn') return;
-    await Promise.all([actions.heartbeat(), actions.syncNow()]);
+    await Promise.all([actions.heartbeat(), actions.syncNow(), actions.refreshUnreadCount()]);
   },
 
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
@@ -652,6 +746,7 @@ export const actions = {
     set({ syncing: true });
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
+    if (get().consentQueued && !engine.isRunning()) await actions.flushTrackingConsent();
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
@@ -666,6 +761,8 @@ export const actions = {
       }
       set(patch);
       if (report.pulled) await loadTerminology();
+      // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
+      if (!report.error) await fileQueue.run().catch(() => undefined);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
@@ -743,6 +840,7 @@ export const actions = {
             throw new PreviousUserDataError(unsynced);
           }
         }
+        await wipeLocalEvidence();
         await wipeDatabase();
       }
       const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
@@ -816,6 +914,10 @@ export const actions = {
       throw e;
     }
     void actions.heartbeat(true);
+    await actions.refreshTrackingConfig();
+    void actions.registerPushToken();
+    void actions.syncLanguage();
+    void actions.refreshUnreadCount();
     await actions.syncNow(true);
   },
 
@@ -825,6 +927,8 @@ export const actions = {
     if (s.needsProfileConfirm) return '/(app)/profile-confirm';
     // PHASE4_CONTRACT §7: prominent location disclosure before field work (shown once per sign-in; "Not now" allowed).
     if (needsLocationDisclosure(s.bootstrap) && !s.disclosureDeferred) return '/(app)/location-disclosure';
+    // PHASE9 §5.1: versioned consent (new disclosure version or tracking policy) — the same screen asks again.
+    if (needsTrackingConsent(s.trackingConfig) && !s.disclosureDeferred) return '/(app)/location-disclosure';
     if (s.biometricOfferPending) return '/(app)/biometric-setup';
     return '/(app)/(tabs)';
   },
@@ -834,6 +938,15 @@ export const actions = {
    * phone and sent before the next push (idempotent), so field work is never blocked by a missing connection.
    */
   async acceptLocationDisclosure(): Promise<'ACCEPTED' | 'QUEUED' | 'TEXT_UPDATED'> {
+    // PHASE9 §5.1: with the tracking module the versioned consent (disclosure version + policy hash) is what the user
+    // agrees to; the server records it in the same acceptance table as the Phase 4 disclosure (alias route).
+    // The Phase 4 acceptance still goes too while the bootstrap asks for it (older server / idempotent alias).
+    const phase4Needed = needsLocationDisclosure(get().bootstrap);
+    if (needsTrackingConsent(get().trackingConfig)) {
+      const r = await actions.acceptTrackingConsent();
+      if (r === 'STALE') return 'TEXT_UPDATED';
+      if (!phase4Needed) return r === 'QUEUED' ? 'QUEUED' : 'ACCEPTED';
+    }
     const idempotencyKey = uuid();
     const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap) };
     if (get().online) {
@@ -945,6 +1058,8 @@ export const actions = {
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
     }
+    // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
+    set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });
     const stored = await kv.getItem(KEYS.configVersion);
     const outcome = processHeartbeat(res, stored === null ? null : Number(stored));
     if (outcome.kind === 'REVOKED') {
@@ -972,6 +1087,10 @@ export const actions = {
       // The bootstrap's own authzVersion was stored by refreshBootstrap; the heartbeat's wins if they differ.
       if (typeof res.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(res.authzVersion));
     }
+    // PHASE9 §5.1: a tracking-policy change shows up as a new policy hash (no tenant-config bump is promised for it).
+    await actions.refreshTrackingConfig();
+    void actions.registerPushToken();
+    void actions.syncLanguage();
     return outcome;
   },
 
@@ -983,6 +1102,7 @@ export const actions = {
       engine.pause();
       // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
       await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+      if (wipe) await wipeLocalEvidence(); // M3: evidence bytes go with the data (read the references first)
       if (wipe) lockDatabaseUntilSignIn(); // nothing may re-create the DB until the next sign-in
       await clearLocalData(
         wipe,
@@ -1058,7 +1178,10 @@ export const actions = {
     newSessionEpoch();
     engine.pause();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
-    if (wipe) await wipeDatabase();
+    if (wipe) {
+      await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
+      await wipeDatabase();
+    }
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     set({ previousUserPending: null });
@@ -1074,10 +1197,18 @@ export const actions = {
     assertFieldAction('visit.execute');
     return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString() }, loc);
   },
-  /** `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS. */
-  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null) {
+  /**
+   * `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS.
+   * PHASE9 §11.6: `extras` (outcomes, form values, evidence file ids, follow-up, custom data) travel inside the same
+   * `complete` op, so an offline completion is atomic; file ids may name files not uploaded yet (§1).
+   */
+  async completeVisit(
+    visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}, files: readonly NewFileRef[] = [],
+  ) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString() }, loc);
+    const issues = completionExtrasIssues(extras);
+    if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
+    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, files);
   },
   /**
    * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
@@ -1107,7 +1238,8 @@ export const actions = {
    * PHASE7 §11.7.4: a visit added on the spot (no plan): local row + CREATE op with `payload.status` = the workflow's
    * unplanned entry state (seed UNPLANNED), in ONE transaction. Needs visit.unplanned.create. Returns the new visit id.
    */
-  async createUnplannedVisit(customerId: string): Promise<string> {
+  /** PHASE9 §6.3: `purposeCode` = master `visit_purpose` code chosen on the spot (optional). */
+  async createUnplannedVisit(customerId: string, purposeCode?: string | null): Promise<string> {
     assertFieldAction('visit.execute');
     const boot = get().bootstrap;
     if (!canCreateUnplannedVisit(boot)) throw new ApiError('FORBIDDEN', 'Your role does not allow unplanned visits', false, { permission: VISIT_UNPLANNED_PERMISSION });
@@ -1129,7 +1261,8 @@ export const actions = {
       const ops = await engine.listOperations();
       const customerCreate = ops.find((o) => o.entity === 'customer' && o.entityId === customerId && o.op === 'CREATE' && o.status !== 'SYNCED');
       await engine.enqueue({
-        entity: 'visit', entityId: visit.id, op: 'CREATE', payload: { customerId, plannedDate: visit.plannedDate, status: entry.code }, baseVersion: null,
+        entity: 'visit', entityId: visit.id, op: 'CREATE',
+        payload: visitCreateWire({ customerId, plannedDate: visit.plannedDate, status: entry.code, ...(purposeCode ? { purposeCode } : {}) }), baseVersion: null,
         dependsOn: customerCreate?.operationId ?? null,
       });
     });
@@ -1250,6 +1383,38 @@ export const actions = {
     return op;
   },
   /**
+   * §11.12: remove an op that can never be sent as it is — the day needs an attendance correction (DATE_MISMATCH /
+   * DAY_CLOSED), the server already has the record (DUPLICATE), or the customer left the user's scope. Kept in the
+   * local operation log with what it carried; the server copy (server wins) comes with the next pull.
+   */
+  async discardUnsendableOp(operationId: string) {
+    // Server wins: the server's copy is loaded right after, so this needs a connection (the Sync card says so).
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
+    const log = (o: OutboxOperation) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
+    // Simulator re-test (1): the changes that wait on this one (a completion after a refused check-in) go with it.
+    const dependents = await engine.dependentsOf(operationId);
+    const op = await engine.discard(operationId, (o) => canDiscard(o) && !leftScopeIssue(o), log);
+    if (op) {
+      const removed = [op];
+      for (const d of dependents) {
+        const gone = await engine.discard(d.operationId, () => true, log);
+        if (gone) removed.push(gone);
+      }
+      // …and the photos / files those changes carried (never uploaded; nothing would send them now).
+      const orphaned = new Set<string>();
+      for (const r of removed) if (!(await engine.unsyncedOpsFor(r.entityId)).length) orphaned.add(r.entityId);
+      const store = new SqliteFileRefStore(syncDb);
+      const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
+      for (const f of files) await store.remove(f.id);
+      if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => f.localUri), { folders: false });
+      for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+      for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
+    }
+    await afterLocalWrite();
+    if (op) void actions.syncNow();
+    return op;
+  },
+  /**
    * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
    * operationId (the server may remember a refusal under the old one). Refused while the customer is still away.
    */
@@ -1278,7 +1443,230 @@ export const actions = {
       return stored ? { schema: stored.schema, version: stored.version } : null;
     }
   },
-  async attendanceCheckIn(loc: { lat: number; lng: number } | null) {
+  // ---------- PHASE9: tracking consent (§5.1) ----------
+  /** Fetch the tracking config (module gps_tracking + tracked role); offline / errors keep the stored copy. */
+  async refreshTrackingConfig(): Promise<TrackingConfig | null> {
+    const boot = get().bootstrap;
+    if (get().session !== 'signedIn' || !boot) return null;
+    if (!isModuleEnabled(boot.modules, 'gps_tracking') || !canBeTracked(boot)) {
+      await applyTrackingConfig(null);
+      return null;
+    }
+    if (!get().online) return get().trackingConfig;
+    const epoch = sessionEpoch;
+    try {
+      const fetched = await api.trackingConfig();
+      if (epoch !== sessionEpoch) return null;
+      await applyTrackingConfig(fetched);
+    } catch (e) {
+      // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
+      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) await applyTrackingConfig(null).catch(() => undefined);
+    }
+    return get().trackingConfig;
+  },
+  /**
+   * The user agreed to the disclosure + tracking settings the screen showed (exactly the server's pair). Online → POST;
+   * STALE_VERSION (text or policy changed meanwhile) → re-read and ask again; offline → kept and sent before the next
+   * push (field work is not blocked by a missing connection, like the Phase 4 disclosure).
+   */
+  async acceptTrackingConsent(): Promise<'ACCEPTED' | 'QUEUED' | 'STALE' | 'NONE'> {
+    const config = get().trackingConfig;
+    if (!config) return 'NONE';
+    const body = consentBody(config, disclosureTextVersion(get().bootstrap));
+    const idempotencyKey = uuid();
+    if (get().online) {
+      try {
+        const consent = await api.trackingConsent(body, idempotencyKey);
+        await rememberConsent(body);
+        await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
+        await applyDisclosureAccepted(false);
+        set({ consentStale: false });
+        if ((await releaseForbiddenOps()) > 0) void actions.syncNow();
+        return 'ACCEPTED';
+      } catch (e) {
+        if (isStaleConsent(e)) {
+          set({ consentStale: true });
+          await actions.refreshTrackingConfig();
+          return 'STALE';
+        }
+        if (!(e instanceof ApiError) || !e.retryable) throw e;
+      }
+    }
+    await kv.setJSON(KEYS.pendingTrackingConsent, { ...body, idempotencyKey });
+    set({ consentQueued: true, consentStale: false });
+    await applyTrackingConfig(config);
+    await applyDisclosureAccepted(true);
+    return 'QUEUED';
+  },
+  async flushTrackingConsent(): Promise<void> {
+    const queued = await kv.getJSON<TrackingConsentRequest & { idempotencyKey: string }>(KEYS.pendingTrackingConsent);
+    if (!queued || !get().online || get().session !== 'signedIn') return;
+    const { idempotencyKey, ...body } = queued;
+    try {
+      await api.trackingConsent(body, idempotencyKey);
+      await kv.removeItem(KEYS.pendingTrackingConsent);
+      await rememberConsent(body);
+      set({ consentQueued: false });
+      await actions.refreshTrackingConfig();
+      if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
+    } catch (e) {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+        // The pair is not current any more: ask again (never retried forever), and say why.
+        await kv.removeItem(KEYS.pendingTrackingConsent);
+        set({ consentQueued: false, consentStale: isStaleConsent(e), disclosureDeferred: false });
+        await actions.refreshTrackingConfig();
+      }
+    }
+  },
+  async lastAcceptedConsent(): Promise<AcceptedConsent | null> {
+    return kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
+  },
+
+  // ---------- PHASE9: in-app notifications + push token (§2) ----------
+  async refreshUnreadCount(): Promise<number> {
+    const boot = get().bootstrap;
+    if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(boot?.modules, 'notifications')) return get().notificationsUnread;
+    try {
+      const unread = await api.notificationCount();
+      set({ notificationsUnread: unread });
+    } catch {
+      // keep the last count (offline / older server)
+    }
+    return get().notificationsUnread;
+  },
+  /** Cached list (offline) — the last fetched page(s). */
+  async cachedNotifications(): Promise<NotificationItem[]> {
+    return (await sessionVault.getJSON<NotificationItem[]>(KEYS.notificationsCache)) ?? [];
+  },
+  /** Online fetch; `cursor` null = first page (replaces the cache, server wins). */
+  /**
+   * `shown`: the list on screen when loading more (review L6: older pages stay on screen; only the newest
+   * NOTIFICATION_CACHE_MAX are kept offline).
+   */
+  async loadNotifications(cursor: string | null, shown?: readonly NotificationItem[]): Promise<{ items: NotificationItem[]; nextCursor: string | null }> {
+    const page = await api.notifications({ status: 'all', cursor, limit: 30 });
+    const base = cursor !== null && shown ? shown : await actions.cachedNotifications();
+    const merged = mergeNotifications(base, page.items, cursor === null);
+    await sessionVault.setJSON(KEYS.notificationsCache, merged.slice(0, NOTIFICATION_CACHE_MAX));
+    if (cursor === null) void actions.refreshUnreadCount();
+    return { items: merged, nextCursor: page.nextCursor };
+  },
+  /** Mark read (ids, or all when null). Optimistic locally; the server answer keeps the badge honest. Online only. */
+  async markNotificationsRead(ids: string[] | null): Promise<NotificationItem[]> {
+    const before = await actions.cachedNotifications();
+    const targets = ids ?? null;
+    if (targets && !targets.length) return before;
+    await api.markNotificationsRead(targets ? { ids: targets.slice(0, 500) } : { all: true });
+    const after = markReadLocally(before, targets, new Date().toISOString());
+    await sessionVault.setJSON(KEYS.notificationsCache, after);
+    set({ notificationsUnread: Math.max(0, targets ? get().notificationsUnread - (unreadOf(before) - unreadOf(after)) : 0) });
+    void actions.refreshUnreadCount();
+    return after;
+  },
+  notificationLink: linkOf,
+  /**
+   * Backend 9a47ef3 §11.14: the server sends notifications in the person's language. The phone's language goes to
+   * PATCH /me/preferences when it differs from what the server has: after sign-in (read first), on a language switch,
+   * and — when that happened offline — on the next heartbeat (the pending state is "not confirmed for this user and
+   * language"). A plain set, so sending it again is harmless.
+   */
+  async syncLanguage(): Promise<void> {
+    const userId = get().bootstrap?.user?.id;
+    if (!get().online || get().session !== 'signedIn' || !userId) return;
+    const language = (i18n.language || '').split('-')[0] || null;
+    if (!language) return;
+    try {
+      const known = await kv.getJSON<{ userId: string; language: string | null }>(KEYS.languageOnServer);
+      if (known?.userId === userId && known.language === language) return;
+      // First time for this user on this phone: the server may already have it (no write then).
+      const server = known?.userId === userId ? known.language : (await api.myPreferences()).language;
+      if (server !== language) await api.setMyLanguage(language);
+      await kv.setJSON(KEYS.languageOnServer, { userId, language });
+    } catch {
+      // offline / older server (404): tried again on the next heartbeat or language switch
+    }
+  },
+  /** Mock push provider until FCM / APNs keys and the dev-client build exist (GAPS). Idempotent per device + user. */
+  async registerPushToken(): Promise<void> {
+    const boot = get().bootstrap;
+    const userId = boot?.user?.id;
+    if (!get().online || get().session !== 'signedIn' || !userId || !isModuleEnabled(boot.modules, 'notifications')) return;
+    try {
+      const req = mockPushToken(await ensureDeviceId());
+      const stored = await kv.getJSON<StoredPushToken>(KEYS.pushTokenRegistration);
+      if (!pushTokenNeedsRegistration(stored, req.token, userId)) return;
+      const { id } = await api.registerPushToken(req);
+      await kv.setJSON(KEYS.pushTokenRegistration, { id, token: req.token, userId } satisfies StoredPushToken);
+    } catch {
+      // older server (404) / offline: tried again on the next heartbeat
+    }
+  },
+
+  // ---------- PHASE9: offline field operations (§3.4, §4, §7, §8; screens are Phase 10) ----------
+  /** Leave request (gate mobile.leave). Returns the new request id. */
+  async requestLeave(input: LeaveInput): Promise<string> {
+    if (!canUseLeave(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'leave.request.create' });
+    const id = uuid();
+    await queueFieldOp(leaveRequestOp(id, input));
+    return id;
+  },
+  async cancelLeave(id: string, comment?: string | null) {
+    const row = await repos.fieldRecords.get('leave_request', id);
+    await queueFieldOp(cancelOp('leave_request', id, row?.version ?? null, comment));
+  },
+  /** Attendance correction (gate mobile.attendance.correction). Returns the new request id. */
+  async requestCorrection(input: CorrectionInput): Promise<string> {
+    if (!canRequestCorrection(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'att.correction.request' });
+    const id = uuid();
+    await queueFieldOp(correctionOp(id, input, orgToday()));
+    return id;
+  },
+  async cancelCorrection(id: string) {
+    const row = await repos.fieldRecords.get('attendance_correction', id);
+    await queueFieldOp(cancelOp('attendance_correction', id, row?.version ?? null));
+  },
+  /** Task action (accept / start / submit …, gate mobile.task.execute); evidence files must be referenced first. */
+  async taskAction(id: string, action: string, evidence: TaskEvidence = {}, files: readonly NewFileRef[] = []) {
+    if (!canExecuteTasks(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'task.record.execute' });
+    const row = await repos.fieldRecords.get('task', id);
+    // The new evidence files are named by the op (review M9: refs written with it).
+    const ids = [...(evidence.evidenceFileIds ?? []), ...files.map((f) => f.id).filter((x) => !evidence.evidenceFileIds?.includes(x))];
+    await queueFieldOp(taskActionOp(id, action, row?.version ?? null, { ...evidence, ...(ids.length ? { evidenceFileIds: ids } : {}) }), files);
+  },
+  async taskProgress(id: string, note: string) {
+    const row = await repos.fieldRecords.get('task', id);
+    await queueFieldOp(taskProgressOp(id, row?.version ?? null, note));
+  },
+  /** Expense claim draft: CREATE the first time, UPDATE (whole draft) after. Returns the claim id. */
+  /** `files`: new receipts (parent expense_item; they wait for the claim op — review H6 / M9). */
+  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = []): Promise<string> {
+    if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
+    const claimId = id ?? uuid();
+    const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
+    const known = !!row || (await engine.unsyncedOpsFor(claimId)).length > 0;
+    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null), files);
+    return claimId;
+  },
+  async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {
+    const row = await repos.fieldRecords.get('expense_claim', id);
+    await queueFieldOp(expenseActionOp(id, action, row?.version ?? null, comment));
+  },
+  /** PHASE9 §1: refer to a local file (evidence) — the record may name its id at once; the upload follows the data. */
+  async addEvidenceFile(input: NewFileRef) {
+    const f = await fileQueue.add(input);
+    await refreshCounts();
+    return f;
+  },
+  async retryFile(id: string) {
+    await fileQueue.retry(id);
+    await refreshCounts();
+    if (get().online) void fileQueue.run({ force: true }).then(refreshCounts, () => undefined);
+  },
+  async evidenceFiles() {
+    return new SqliteFileRefStore(getDb).listAll();
+  },
+
+  async attendanceCheckIn(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     const date = todayStr();
     const existing = await repos.attendance.forDate(date);
@@ -1287,11 +1675,12 @@ export const actions = {
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: rec, baseVersion: null });
+      // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc) }, baseVersion: null });
     });
     await afterLocalWrite();
   },
-  async attendanceCheckOut(loc: { lat: number; lng: number } | null) {
+  async attendanceCheckOut(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     const a = await repos.attendance.forDate(todayStr());
     if (!a?.checkInAt || a.checkOutAt) return;
@@ -1303,7 +1692,7 @@ export const actions = {
       const ops = await engine.listOperations();
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
       // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
-      const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng };
+      const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
       await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
     });
     await afterLocalWrite();
@@ -1662,7 +2051,7 @@ function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
     : { checkOutAt: new Date().toISOString(), checkOutLat: loc.lat, checkOutLng: loc.lng };
 }
 
-async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null) {
+async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null, files: readonly NewFileRef[] = []) {
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
@@ -1670,6 +2059,11 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!isOwnVisit(v, boot.user.id)) throw new ApiError('FORBIDDEN', 'This visit belongs to someone else', false, { reason: 'NOT_OWN_VISIT' });
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
+  // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
+  if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
+    const gate = attendanceGate(boot.policy?.visit, await repos.attendance.forDate(todayStr()));
+    if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
+  }
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
   const tr = transitionFor(boot.workflows.visit, v.status, action);
   const missing: string[] = [];
@@ -1677,18 +2071,30 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (needsComment(tr) && !(patch.comment ?? patch.notes)) missing.push('comment');
   if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
   // §11.8.7 VisitActionPayload: the device position at the transition is `lat` / `lng` (any transition).
-  const payload = { ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng } : {}) };
+  // PHASE9 §6.3: accuracy / mock flag of that position (optional evidence).
+  // PHASE9 §11.6: only the server's VisitActionPayload fields go on the wire (phone-only times stay local).
+  const payload = visitActionWire({ ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}) });
   // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
   const local = {
     ...patch, status: to, ...(loc ? visitGpsPatch(to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
   };
-  delete (local as Record<string, unknown>).comment;
+  // §11.6 completion extras live in the visit's extended record (`data`), like the server's VisitRecord, so the phone
+  // shows them offline; the server's record replaces them on the next pull.
+  const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
+  const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
-    await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
+    if (Object.keys(extras).length) await repos.visits.setExtras(v.id, { ...(await repos.visits.extras(v.id)), ...extras });
+    const op: NewOperation = { entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version };
+    // Review M10: after today's attendance / the visit's own CREATE that are not on the server yet.
+    await engine.enqueue({ ...op, dependsOn: await dependencyOf(op, false) });
+    // Review M9: evidence refs in the same transaction; they wait for this visit's op.
+    for (const file of files) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? v.id });
   });
   await afterLocalWrite();
+  if (files.length) await refreshCounts();
 }
 
 export type BiometricLabels = { prompt: string; cancel: string; fallback: string };
@@ -1699,7 +2105,8 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions],
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions,
+    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -1732,7 +2139,13 @@ function resetSessionState(forgetOrg: boolean) {
     locked: false,
     disclosureDeferred: false,
     disclosureQueued: false,
-  disclosureTextUpdated: false,
+    disclosureTextUpdated: false,
+    trackingConfig: null,
+    consentQueued: false,
+    consentStale: false,
+    notificationsUnread: 0,
+    clockOffsetMs: null,
+    fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
     ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null, discoverBranding: null, country: null } : {}),
   });
 }
@@ -1754,6 +2167,12 @@ async function completeSignIn(tokens: Tokens) {
 }
 
 async function dropTokens(serverLogout: boolean) {
+  // PHASE9 §2: this phone stops receiving pushes for the user (best effort; the server also drops tokens of ended sessions).
+  if (serverLogout) {
+    const reg = await kv.getJSON<StoredPushToken>(KEYS.pushTokenRegistration).catch(() => null);
+    if (reg) void rawApi.deletePushToken(reg.id).catch(() => undefined);
+    await kv.removeItem(KEYS.pushTokenRegistration).catch(() => undefined);
+  }
   const rt = await secure.get(KEYS.refreshToken);
   if (serverLogout && rt) void rawApi.logout(rt).catch(() => undefined);
   accessToken = null;
@@ -1827,7 +2246,7 @@ async function refreshBootstrapNow(): Promise<boolean> {
     const boot = withLocalDisclosure(fetched, get().disclosureQueued);
     const prev = get().bootstrap;
     // Review M4: datasets the role may no longer read are forgotten now (rows with unsynced work stay).
-    for (const ds of Object.keys(SYNC_PULL_PERMISSIONS) as PullDataset[]) {
+    for (const ds of [...Object.keys(SYNC_PULL_PERMISSIONS), ...PHASE9_PULL_DATASETS] as PullDataset[]) {
       if (canPullDataset(prev, ds) && !canPullDataset(boot, ds)) await engine.forgetDataset(ds).catch(() => undefined);
     }
     const before = prev?.modules;
@@ -1843,6 +2262,8 @@ async function refreshBootstrapNow(): Promise<boolean> {
     const keep = (get().moduleNotice?.keys ?? []).filter((k) => Array.isArray(boot.modules) && !boot.modules.includes(k));
     const keys = active ? [...new Set([...keep, ...lost])] : [];
     set({ bootstrap: boot, moduleNotice: keys.length ? { keys } : null });
+    // §5.1 "also in bootstrap": a fresher tracking config than ours (module off → none).
+    await applyTrackingConfig(isModuleEnabled(boot.modules, 'gps_tracking') ? trackingOf(boot) ?? get().trackingConfig : null);
     // A module or the subscription came back: ops held for it (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED) are sent
     // now with their original operationId (the engine releases them at the start of the run).
     // Permissions granted back / disclosure accepted elsewhere: ops refused with FORBIDDEN go again (same operationId).
@@ -1976,3 +2397,105 @@ export function isOnline(connected: boolean | null, reachable: boolean | null, d
 }
 
 export { i18n };
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// PHASE9 helpers
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Restore the Phase 9 session state after a cold start (all local: works offline). */
+async function restoreFieldworkState() {
+  const [config, queued] = await Promise.all([
+    sessionVault.getJSON<TrackingConfig>(KEYS.trackingConfig).catch(() => null),
+    kv.getJSON<TrackingConsentRequest>(KEYS.pendingTrackingConsent).catch(() => null),
+  ]);
+  set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null });
+}
+
+/** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
+async function applyTrackingConfig(config: TrackingConfig | null) {
+  if (!config) {
+    set({ trackingConfig: null });
+    await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
+    return;
+  }
+  const queued = await kv.getJSON<TrackingConsentRequest>(KEYS.pendingTrackingConsent);
+  // An offline acceptance of an older pair is no acceptance of the new one: it is dropped and the screen asks again.
+  if (queued && !queuedConsentStillCurrent(queued, config)) {
+    await kv.removeItem(KEYS.pendingTrackingConsent);
+    set({ consentQueued: false, consentStale: true, disclosureDeferred: false });
+  }
+  const next = withLocalConsent(config, queuedConsentStillCurrent(queued, config) ? queued : null);
+  await sessionVault.setJSON(KEYS.trackingConfig, next).catch(() => undefined);
+  set({ trackingConfig: next });
+}
+
+async function rememberConsent(body: TrackingConsentRequest) {
+  await kv.setJSON(KEYS.lastTrackingConsent, { ...body, acceptedAt: Date.now() } satisfies AcceptedConsent);
+}
+
+/** A Phase 9 op + its local copy in ONE transaction (nothing half-written), then the usual after-write sync. */
+/**
+ * Review M10 (§10.3 order attendance → visit → task → expense_claim): the records an op refers to — `customerId` /
+ * `visitId` (also on expense items), a task's own visit / customer, the attendance day of a visit transition or of a
+ * correction. Returns the newest CREATE among them that is not on the server yet: the op is pushed after the record
+ * exists (a later edit of that record does not hold it back, so a refused edit never blocks other records).
+ */
+async function crossDependency(op: NewOperation): Promise<string | null> {
+  const p = (op.payload ?? {}) as Record<string, unknown>;
+  const refs = new Set<string>();
+  const add = (v: unknown) => {
+    if (typeof v === 'string' && v && v !== op.entityId) refs.add(v);
+  };
+  add(p.customerId);
+  add(p.visitId);
+  if (Array.isArray(p.items)) {
+    for (const i of p.items as Record<string, unknown>[]) {
+      add(i?.customerId);
+      add(i?.visitId);
+    }
+  }
+  if (op.entity === 'task') {
+    const task = (await repos.fieldRecords.get('task', op.entityId))?.record as Record<string, unknown> | undefined;
+    add(task?.visitId);
+    add(task?.customerId);
+  }
+  if (op.entity === 'visit') add((await repos.attendance.forDate(todayStr()))?.id);
+  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date))?.id);
+  let newest: OutboxOperation | null = null;
+  for (const id of refs) {
+    const create = (await engine.unsyncedOpsFor(id)).find((o) => o.op === 'CREATE');
+    if (create && (!newest || create.seq > newest.seq)) newest = create;
+  }
+  return newest?.operationId ?? null;
+}
+
+/**
+ * dependsOn of a new op: its own record's unsynced CREATE first (the record must exist), else the newest unsynced
+ * CREATE of a record it refers to, else (`ownPrevious`) its own record's previous unsynced op.
+ */
+async function dependencyOf(op: NewOperation, ownPrevious = true): Promise<string | null> {
+  const own = await engine.unsyncedOpsFor(op.entityId);
+  const create = own.find((o) => o.op === 'CREATE');
+  if (create) return create.operationId;
+  return (await crossDependency(op)) ?? (ownPrevious ? own[own.length - 1]?.operationId ?? null : null);
+}
+
+/**
+ * Review M9: the local copy, the op and the file references it names are written in ONE transaction (a crash never
+ * leaves an op naming a file the phone does not know, nor an orphan reference). Files wait for this op's record.
+ */
+async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    if (f.local) {
+      // The local copy keeps the server version it was based on (null until the server has the record).
+      const prev = await repos.fieldRecords.get(f.local.entity, f.local.id);
+      await repos.fieldRecords.put({ ...f.local, record: { ...(prev?.record ?? {}), ...f.local.record }, version: prev?.version ?? null });
+    }
+    await engine.enqueue({ ...f.op, dependsOn: await dependencyOf(f.op) });
+    for (const file of files) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? f.op.entityId });
+  });
+  await afterLocalWrite();
+  if (files.length) await refreshCounts();
+}

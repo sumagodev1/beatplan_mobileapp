@@ -7,7 +7,7 @@ import { canCreateUnplannedVisit } from '../../../core/authz';
 import { CUSTOMER_STATUS_LIST, isActiveCustomer } from '../../../core/customers/record';
 import { label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
 import { formatDateTime, formatDay } from '../../../i18n';
-import { Body, Card, CtaBar, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
+import { Body, Button, Card, Choice, CtaBar, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
@@ -16,10 +16,11 @@ import { FormRenderer } from '../../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, useCustomerCustomFields, useMasters, VerificationBadge } from '../../../ui/customers';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { MASTER_LIST } from '../../../core/masterLists';
+import { Sheet } from '../../../ui/forms/pickers';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
 const RECENT = 5;
-const LISTS = [...CUSTOMER_LISTS, MASTER_LIST.visitOutcome, CUSTOMER_STATUS_LIST];
+const LISTS = [...CUSTOMER_LISTS, MASTER_LIST.visitOutcome, MASTER_LIST.visitPurpose, CUSTOMER_STATUS_LIST];
 
 /**
  * MB-15 Customer details (PHASE7 §8): profile with the Phase 7 fields, contacts, verification badge, the beats it is
@@ -54,6 +55,9 @@ function CustomerDetail() {
   const errorText = useErrorText();
   const [unplannedBusy, setUnplannedBusy] = useState(false);
   const [unplannedErr, setUnplannedErr] = useState<string | null>(null);
+  // PHASE9 §6.3: optional purpose of an unplanned visit (master `visit_purpose`, tenant data; no list → no question).
+  const [purposeOpen, setPurposeOpen] = useState(false);
+  const [purpose, setPurpose] = useState<string | null>(null);
   const custom = useCustomerCustomFields();
   const q = useLocalQuery(async () => {
     const customer = await repos.customers.get(String(id));
@@ -90,12 +94,15 @@ function CustomerDetail() {
   }
 
   const unplannedEntry = wf ? unplannedEntryState(wf) : null;
-  const startUnplanned = () =>
+  const purposeOptions = masters.options(MASTER_LIST.visitPurpose);
+  const askPurpose = () => (purposeOptions.length ? setPurposeOpen(true) : startUnplanned(null));
+  const startUnplanned = (purposeCode: string | null) =>
     fieldAction(async () => {
+      setPurposeOpen(false);
       setUnplannedBusy(true);
       setUnplannedErr(null);
       try {
-        const visitId = await actions.createUnplannedVisit(c.id);
+        const visitId = await actions.createUnplannedVisit(c.id, purposeCode);
         router.push(`/(app)/visit/${visitId}`);
       } catch (e) {
         setUnplannedErr(errorText(e));
@@ -133,7 +140,7 @@ function CustomerDetail() {
   // beats) — the server accepts the visit CREATE for all of them, so no "assigned to me" check here.
   const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]);
   const footer = showUnplanned ? (
-    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={startUnplanned} />
+    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={askPurpose} />
   ) : undefined;
 
   return (
@@ -215,6 +222,16 @@ function CustomerDetail() {
           <FormRenderer schema={custom.schema} values={c.customData} masters={custom.masters} reviewMode testIDPrefix="customer-custom-view" />
         </>
       ) : null}
+      <Sheet
+        visible={purposeOpen}
+        testID="unplanned-purpose-sheet"
+        title={t('visit.purposeTitle')}
+        onClose={() => setPurposeOpen(false)}
+        footer={<Button testID="unplanned-purpose-start" icon="location" title={t('visit.startUnplanned')} onPress={() => startUnplanned(purpose)} />}
+      >
+        <Body muted>{t('visit.purposeHint')}</Body>
+        <Choice label={t('visit.purpose')} testIDPrefix="unplanned-purpose" value={purpose} onChange={(v) => setPurpose(v === purpose ? null : v)} options={purposeOptions} />
+      </Sheet>
     </Screen>
   );
 }

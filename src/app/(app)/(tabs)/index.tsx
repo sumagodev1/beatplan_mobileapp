@@ -59,7 +59,8 @@ export default function Home() {
 
   const visits = data?.visits ?? [];
   // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
-  const { done } = dayProgress(boot?.workflows.visit, visits);
+  // H3: a visit closed on the phone counts as done only once the server took it (waiting / refused are not done).
+  const { done, waiting, refused } = dayProgress(boot?.workflows.visit, visits);
   const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
@@ -73,7 +74,15 @@ export default function Home() {
   const issues = counts.conflicts + issueTotal(counts);
   const name = boot?.user.name ?? '';
 
-  const heroTitle = next ? (next.customerName ?? '—') : visits.length ? t('home.allDone') : t('beat.empty');
+  const heroTitle = next
+    ? (next.customerName ?? '—')
+    : refused
+      ? t('home.visitsRefused', { count: refused })
+      : waiting
+        ? t('home.visitsWaitingSync', { count: waiting })
+        : visits.length
+          ? t('home.allDone')
+          : t('beat.empty');
   const heroCaption = next ? t('home.nextVisit') : t('home.todayVisits');
   const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? t('home.visitsProgress', { done, total: visits.length }) : null].filter(Boolean).join(', ');
 

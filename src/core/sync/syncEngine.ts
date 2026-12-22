@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { isHeldOp, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentForbidden, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   CursorStore,
   LocalApplier,
@@ -42,6 +42,12 @@ export type SyncEngineDeps = {
    */
   onModuleDisabled?: (moduleKey: string) => void;
   /**
+   * Simulator re-test (1): a FAILED op no resend or fix on the phone can turn into an acceptance; ops depending on it
+   * are marked DEPENDENCY_REFUSED instead of waiting silently. Default: permanent FORBIDDEN reasons only (refusals with
+   * their own way out — duplicate sheet, evidence to add — keep their dependents waiting).
+   */
+  isFinalRefusal?: (op: OutboxOperation) => boolean;
+  /**
    * The server said SUBSCRIPTION_EXPIRED (push result or pull 403) before the bootstrap knew: the app marks the
    * subscription inactive until the next bootstrap refresh says otherwise (no session end).
    */
@@ -69,7 +75,30 @@ export type SyncEngineDeps = {
    * `fn` must not open a transaction of its own.
    */
   transaction?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /**
+   * PHASE9 §10.2: datasets an older server may not know yet (Phase 9 `tasks`, `expenses`, `leave`). A pull of one of
+   * them answered 400 VALIDATION_FAILED whose issues name the `dataset` parameter (review M8: any other validation
+   * error, e.g. a bad cursor, fails the run as usual) is skipped for this run (listed in skippedDatasets) instead of
+   * failing the whole sync. Default: the Phase 9 datasets.
+   */
+  optionalDatasets?: readonly PullDataset[];
 };
+
+/** Every dataset the phone pulls, in order (masters / terminology first: other records refer to them). */
+export const DEFAULT_DATASETS: readonly PullDataset[] = ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans', ...PHASE9_PULL_DATASETS];
+/**
+ * "This server does not have the dataset": 400 VALIDATION_FAILED with an issue on the `dataset` query parameter
+ * (details = the issue list, or `{ issues }`). Review M8: nothing else is read as an older server.
+ */
+export function isUnknownDataset(code: string, details: unknown): boolean {
+  if (code !== 'VALIDATION_FAILED') return false;
+  const list = Array.isArray(details) ? details : (details as { issues?: unknown } | null | undefined)?.issues;
+  if (!Array.isArray(list)) return false;
+  return list.some((i) => {
+    const path = (i as { path?: unknown } | null)?.path;
+    return path === 'dataset' || path === 'query.dataset' || (Array.isArray(path) && path[path.length - 1] === 'dataset');
+  });
+}
 
 /** PHASE7_CONTRACT §4: the server suspects a duplicate customer (error details carry { candidates }). */
 export const DUPLICATE_SUSPECTED = 'DUPLICATE_SUSPECTED';
@@ -263,8 +292,51 @@ export class SyncEngine {
     return report;
   }
 
+  /**
+   * Simulator re-test (1), before each push: a policy block kept by an older build for a permanent FORBIDDEN reason
+   * becomes the refusal it is; an op marked DEPENDENCY_REFUSED whose dependency is queued again (Retry) waits again.
+   */
+  private async settleRefusals() {
+    const all = await this.deps.store.listAll();
+    const byId = new Map(all.map((o) => [o.operationId, o]));
+    const t = this.now();
+    let changed = false;
+    for (const o of all) {
+      if (o.status === 'BLOCKED_BY_POLICY' && permanentForbidden(o.lastErrorCode, o.lastErrorDetails)) {
+        await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
+        changed = true;
+      } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
+        const dep = byId.get(o.dependsOn);
+        if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
+          await this.deps.store.update(o.operationId, { status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t });
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.emit();
+  }
+
+  /** Ops that wait (directly or through a chain) on `operationId` and were not sent: removed together with it. */
+  async dependentsOf(operationId: string): Promise<OutboxOperation[]> {
+    const all = await this.deps.store.listAll();
+    const out: OutboxOperation[] = [];
+    const ids = new Set([operationId]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const o of all) {
+        if (o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId) && o.status !== 'SYNCED' && o.status !== 'SYNCING') {
+          ids.add(o.operationId);
+          out.push(o);
+          grew = true;
+        }
+      }
+    }
+    return out;
+  }
+
   private async pushAll(report: SyncReport, force: boolean) {
     // Loop batches until nothing pushable remains (bounded to avoid infinite loops).
+    await this.settleRefusals();
     for (let guard = 0; guard < 100; guard++) {
       const queued = await this.deps.store.listQueued();
       const t = this.now();
@@ -302,6 +374,17 @@ export class SyncEngine {
             this.emit();
             continue;
           }
+          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentForbidden(o.lastErrorCode, o.lastErrorDetails)))(dep);
+          if (final || (dep.status === 'SYNCED' && dep.resolution === 'DISCARDED')) {
+            // Simulator re-test (1): the change this one builds on was refused / removed — never stuck QUEUED silently.
+            await this.deps.store.update(op.operationId, {
+              status: 'FAILED', lastErrorCode: DEPENDENCY_REFUSED, lastErrorMessage: 'The change this one waits for was refused',
+              lastErrorDetails: { dependsOn: op.dependsOn, refusedCode: dep.lastErrorCode ?? null }, updatedAt: t,
+            });
+            report.failed++;
+            this.emit();
+            continue;
+          }
           if (dep.status !== 'SYNCED') continue;
         }
         // Keep per-entity order: never push a later op for an entity while an earlier one is not done.
@@ -331,6 +414,8 @@ export class SyncEngine {
             baseVersion: o.baseVersion,
             clientTime: o.clientTime,
           })),
+          // PHASE9 §3.2: the phone's clock at send time; the server corrects clientTime by the measured skew.
+          { deviceTime: new Date(this.now()).toISOString() },
         );
       } catch (e) {
         // Whole batch failed (offline / server down): back to QUEUED with backoff. Nothing lost.
@@ -411,6 +496,14 @@ export class SyncEngine {
         report.failed++;
         return;
       case 'BLOCKED_BY_POLICY': {
+        // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
+        if (permanentForbidden(r.error?.code, r.error?.details)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+          });
+          report.failed++;
+          return;
+        }
         // Not failed and never dropped: the server did NOT record the op (PHASE3_CONTRACT §4), so the phone keeps it
         // with the same operationId. MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED are "on hold" until a bootstrap
         // refresh turns the module / subscription back on (releaseHeld); other policy blocks wait for a manual retry.
@@ -468,6 +561,12 @@ export class SyncEngine {
     return this.deps.store.listAll();
   }
 
+  /** Ops of one record not on the server yet, oldest first (indexed when the store supports it — review L8). */
+  async unsyncedOpsFor(entityId: string): Promise<OutboxOperation[]> {
+    if (this.deps.store.listUnsyncedFor) return this.deps.store.listUnsyncedFor(entityId);
+    return (await this.deps.store.listAll()).filter((o) => o.entityId === entityId && o.status !== 'SYNCED');
+  }
+
   private async scheduleRetry(op: OutboxOperation, code: string, message?: string) {
     const attempts = op.attempts + 1;
     await this.deps.store.update(op.operationId, {
@@ -508,7 +607,8 @@ export class SyncEngine {
   }
 
   private async pullAll(report: SyncReport) {
-    const datasets = this.deps.datasets ?? ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans'];
+    const datasets = this.deps.datasets ?? DEFAULT_DATASETS;
+    const optional = new Set<PullDataset>(this.deps.optionalDatasets ?? PHASE9_PULL_DATASETS);
     for (const ds of datasets) {
       const moduleKey = DATASET_MODULE[ds];
       // Disabled module: its data is not pulled at all (the server would answer 403 MODULE_NOT_ENABLED).
@@ -546,6 +646,11 @@ export class SyncEngine {
           // 403 FORBIDDEN for the dataset (PHASE4: the role may not read it any more): skip it, forget what was
           // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
           // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
+          // PHASE9: an older server does not know a Phase 9 dataset yet: skip it, keep the rest of the run.
+          if (optional.has(ds) && isUnknownDataset(code, err.details)) {
+            (report.skippedDatasets ??= []).push(ds);
+            break;
+          }
           if (code === 'FORBIDDEN' && !this.deps.isSessionForbidden?.(err.details)) {
             (report.skippedDatasets ??= []).push(ds);
             await this.forgetDataset(ds);
@@ -583,6 +688,11 @@ export class SyncEngine {
     await this.deps.applier.resetDataset(ds);
     await this.deps.cursors.set(ds, null);
     this.emit();
+  }
+
+  /** The next pull of `ds` starts from the beginning (a full pull: the server's copy of every record comes again). */
+  async refetchDataset(ds: PullDataset): Promise<void> {
+    await this.deps.cursors.set(ds, null);
   }
 
   /** User taps "Retry" on a FAILED / BLOCKED item. */

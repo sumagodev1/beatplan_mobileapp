@@ -49,15 +49,32 @@ function formatScalar(v: unknown, info: FieldInfo | undefined, lang: string, t: 
   return v;
 }
 
-/** Rows in form order (fields the schema knows first), then the remaining keys alphabetically. */
-export function recordSummary(data: Record<string, unknown>, rawSchema: unknown, lang: string, t: TFunction): SummaryRow[] {
+/** Extra knowledge of the caller (simulator run L1): rows to leave out, labels / values it can say better. */
+export type SummaryOptions = {
+  hide?: (key: string, value: unknown) => boolean;
+  label?: (key: string) => string | null;
+  value?: (key: string, value: unknown) => string | null;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Technical rows nobody can read: ids (keys ending in Id / Ids, or a UUID value). */
+export function isIdRow(key: string, value: unknown): boolean {
+  if (key === 'id' || /(Id|Ids|_id)$/.test(key)) return true;
+  return typeof value === 'string' && UUID.test(value);
+}
+
+/** Rows in form order (fields the schema knows first), then the remaining keys alphabetically; id rows left out. */
+export function recordSummary(data: Record<string, unknown>, rawSchema: unknown, lang: string, t: TFunction, opts: SummaryOptions = {}): SummaryRow[] {
   const info = fieldInfoFromRaw(rawSchema, lang);
-  const known = [...info.keys()].filter((k) => k in data);
-  const rest = Object.keys(data).filter((k) => !info.has(k)).sort();
+  const shown = (k: string) => !isIdRow(k, data[k]) && !opts.hide?.(k, data[k]);
+  const known = [...info.keys()].filter((k) => k in data && shown(k));
+  const rest = Object.keys(data).filter((k) => !info.has(k) && shown(k)).sort();
   return [...known, ...rest].map((key) => {
     const v = data[key];
     const fi = info.get(key);
-    const label = fi?.label ?? humanizeKey(key);
+    const label = fi?.label ?? opts.label?.(key) ?? humanizeKey(key);
+    const own = v === null || v === undefined ? null : opts.value?.(key, v);
+    if (own) return { key, label, value: own, empty: false };
     if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return { key, label, value: t('forms.noValue'), empty: true };
     let value: string | null;
     if (Array.isArray(v)) {

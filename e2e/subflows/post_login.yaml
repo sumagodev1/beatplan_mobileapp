@@ -1,9 +1,10 @@
 appId: ${APP_ID}
-# After any sign-in: one-time profile confirmation (MB-05) and biometric offer (MB-04, only when enrolled).
+# After any sign-in: one-time profile confirmation (MB-05), location disclosure / Phase 9 tracking consent (agreed so
+# field actions work in later flows; 19_tracking_consent covers the screen itself) and biometric offer (MB-04).
 ---
 - extendedWaitUntil:
     visible:
-      id: "(home-screen|profile-confirm-screen|biometric-setup-screen)"
+      id: "(home-screen|profile-confirm-screen|location-disclosure-screen|biometric-setup-screen)"
     timeout: 15000
 - runFlow:
     when:
@@ -12,6 +13,13 @@ appId: ${APP_ID}
     commands:
       - tapOn:
           id: "confirm-profile"
+- runFlow:
+    when:
+      visible:
+        id: "location-disclosure-screen"
+    commands:
+      - tapOn:
+          id: "disclosure-accept"
 - runFlow:
     when:
       visible:

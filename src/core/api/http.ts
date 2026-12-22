@@ -64,6 +64,11 @@ export function createHttpClient(ctx: HttpContext) {
       'X-App-Platform': ctx.platform,
       'X-App-Version': ctx.appVersion,
       'X-App-Build': String(ctx.buildNumber),
+      // Simulator run M2: API answers (tokens, personal data) must never land in the OS HTTP cache (iOS NSURLCache,
+      // Android OkHttp). React Native / Expo expose no call to clear that cache, so nothing is let into it: every API
+      // request says no-store (request directive, RFC 9111 §5.2.1.5) and fetch skips the cache (`cache: 'no-store'`).
+      'Cache-Control': 'no-store',
+      Pragma: 'no-cache',
     };
     const org = ctx.getOrgCode();
     if (org) headers['X-Organization-Code'] = org;
@@ -85,6 +90,7 @@ export function createHttpClient(ctx: HttpContext) {
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
+        cache: 'no-store',
       });
     } catch (e) {
       const aborted = (e as Error)?.name === 'AbortError';

@@ -59,7 +59,7 @@ export const demoNavigation: Navigation = seedMobileNavigation();
 export const demoEffectivePolicy: EffectivePolicy = {
   gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
   attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
-  visit: { radiusM: 200, allowUnplanned: true },
+  visit: { radiusM: 200, allowUnplanned: true, requireAttendance: true, minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK' },
   beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
   customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true, duplicateRadiusM: 200, duplicateNameThreshold: 0.8 },
@@ -82,8 +82,12 @@ export const demoTenantPolicy = {
 /** Tenant branding seed (PHASE3_CONTRACT §5). logoUrl null → the app shows its own brand mark. */
 export const demoBranding: Branding = { primaryColor: '#0F5C57', secondaryColor: '#1FB59A', logoUrl: null, appName: null };
 export const DEMO_COUNTRY = 'IN';
-/** Module keys the demo organization's plan enables (backend STARTER plan modules). */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'approvals', 'targets'] as const;
+/**
+ * Module keys the demo organization's plan enables. Phase 9: the backend GROWTH plan modules (Starter + GPS, targets,
+ * tasks, expenses, approvals) so the field-execution plumbing (tracking consent, tasks / expenses / leave datasets) is
+ * exercised in mock mode (DECISIONS 2026-12-21 "Mock demo org on the Growth modules").
+ */
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
@@ -185,6 +189,15 @@ export const demoBootstrap: Bootstrap = {
         { from: 'RESCHEDULE_REQUESTED', to: 'CANCELLED', action: 'cancel', reasonRequired: true, labels: { en: 'Cancel', hi: 'रद्द करें', mr: 'रद्द करा' } },
       ],
     },
+  },
+  // backend 115cb33 BootstrapVisitRules (same values as policy visit.*; SURVEY needs a photo)
+  visitRules: {
+    minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK',
+    purposes: [
+      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      { code: 'COLLECTION', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      { code: 'SURVEY', photoMin: 1, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+    ],
   },
 };
 

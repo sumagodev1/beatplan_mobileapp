@@ -75,12 +75,13 @@ function Beat() {
   const all = useMemo(() => data ?? [], [data]);
   // Workflow state categories (tenant data): DONE = done (green tick, counted); CANCELLED (missed, cancelled) = closed —
   // shown with its own state, neither done nor pending; everything else is pending.
-  const phase = (status: string) => visitPhase(wf, status);
+  // H3: closed on the phone but not taken by the server yet → waiting / refused, never done.
+  const phase = (v: { status: string; syncStatus?: string | null }) => visitPhase(wf, v.status, v.syncStatus);
   const doneCount = dayProgress(wf, all).done;
   const needle = q.trim().toLowerCase();
   const shown = all
     .map((v, index) => ({ v, index }))
-    .filter(({ v }) => (filter === 'all' ? true : filter === 'done' ? phase(v.status) === 'done' : phase(v.status) === 'open'))
+    .filter(({ v }) => (filter === 'all' ? true : filter === 'done' ? phase(v) === 'done' : ['open', 'waiting', 'refused'].includes(phase(v))))
     .filter(({ v }) => !needle || `${v.customerName ?? ''} ${v.customerAddress ?? ''}`.toLowerCase().includes(needle));
 
   const header = (
@@ -187,24 +188,29 @@ function Beat() {
             // An unplanned visit has no stop (sequence null): no made-up number.
             const seqN = item.sequence;
             const seq = seqN !== null ? t('beat.sequence', { n: seqN }) : null;
-            const status = label(st?.labels, i18n.language, item.status);
+            const ph = phase(item);
+            const stateText = label(st?.labels, i18n.language, item.status);
+            const status = ph === 'waiting' ? t('visit.phaseWaiting', { status: stateText }) : ph === 'refused' ? t('visit.phaseRefused') : stateText;
             // Screen readers hear the whole card at once: stop, customer, workflow status and sync state.
             const planItem = pq?.byVisit.get(item.id) ?? null;
             const history = planItem ? historyText(planItem) : null;
             const badge = planItem ? sourceBadge(planItem) : null;
             const a11y = [seq, item.customerName ?? '—', status, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
-            const ph = phase(item.status);
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View
                     testID={`visit-mark-${index}-${ph}`}
-                    style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: ph === 'done' ? theme.successBg : ph === 'closed' ? theme.dangerBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: ph === 'done' ? theme.successBg : ph === 'closed' || ph === 'refused' ? theme.dangerBg : ph === 'waiting' ? theme.infoBg : theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}
                   >
                     {ph === 'done' ? (
                       <Icon name="check" size={20} color={theme.success} />
                     ) : ph === 'closed' ? (
                       <Icon name="close" size={20} color={theme.danger} />
+                    ) : ph === 'refused' ? (
+                      <Icon name="warning" size={20} color={theme.danger} />
+                    ) : ph === 'waiting' ? (
+                      <Icon name="cloudUpload" size={20} color={theme.info} />
                     ) : seqN !== null ? (
                       <Text style={{ color: theme.primaryText, fontWeight: '800', fontSize: font.md }}>{seqN}</Text>
                     ) : (
@@ -224,7 +230,7 @@ function Beat() {
                 </Row>
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
                   {seq ? <Pill label={seq} /> : null}
-                  <Pill label={status} tone={st ? TONE[st.category] : 'neutral'} />
+                  <Pill label={status} tone={ph === 'refused' ? 'danger' : ph === 'waiting' ? 'info' : st ? TONE[st.category] : 'neutral'} />
                   {planItem ? <PlanSourceBadge item={planItem} testID={`visit-source-${index}`} /> : null}
                   <SyncBadge status={item.syncStatus} />
                 </Row>

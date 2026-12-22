@@ -1,0 +1,88 @@
+appId: ${APP_ID}
+name: Phase 9 §5.1 — versioned tracking consent after sign-in (what is tracked, Not now, review from Profile, agree; not asked again after a restart)
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible:
+        id: "lang-en"
+    commands:
+      - tapOn:
+          id: "lang-en"
+- tapOn:
+    id: "org-code-input"
+- inputText: "DEMO"
+- tapOn:
+    id: "org-code-continue"
+- tapOn:
+    id: "mobile-input"
+- inputText: "9876543210"
+- tapOn:
+    id: "send-otp"
+- tapOn:
+    id: "otp-input"
+- inputText: "123456"
+- runFlow:
+    when:
+      visible:
+        id: "profile-confirm-screen"
+    commands:
+      - tapOn:
+          id: "confirm-profile"
+# The consent screen: the server's tracking policy in plain words, with the disclosure version.
+- extendedWaitUntil:
+    visible:
+      id: "location-disclosure-screen"
+    timeout: 15000
+- assertVisible:
+    id: "tracking-summary"
+- assertVisible:
+    id: "tracking-mode"
+- assertVisible:
+    id: "tracking-hours"
+- assertVisible:
+    id: "tracking-days"
+- assertVisible:
+    id: "tracking-version"
+- scrollUntilVisible:
+    element:
+      id: "disclosure-not-now"
+- tapOn:
+    id: "disclosure-not-now"
+- runFlow:
+    when:
+      visible:
+        id: "biometric-setup-screen"
+    commands:
+      - tapOn:
+          id: "biometric-not-now"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+# Asked again from Profile; agreeing records the exact version + policy hash.
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-location-disclosure"
+- assertVisible:
+    id: "tracking-summary"
+- scrollUntilVisible:
+    element:
+      id: "disclosure-accept"
+- tapOn:
+    id: "disclosure-accept"
+- assertNotVisible:
+    id: "location-disclosure-screen"
+# Restart: the accepted pair is current, the screen is not shown again.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "(home-screen|unlock-screen)"
+    timeout: 15000
+- assertNotVisible:
+    id: "location-disclosure-screen"

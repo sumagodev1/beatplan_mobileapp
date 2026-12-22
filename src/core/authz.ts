@@ -121,8 +121,38 @@ function gateSet(gate: GateKey | undefined): readonly string[] {
 
 /** Permissions (any of) the server checks for a push of this op. */
 export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): readonly string[] {
+  const p9 = PHASE9_PUSH_GATE[op.entity];
+  if (p9) return gateSet(pushGates[`${op.entity}/${op.op}`]).length ? gateSet(pushGates[`${op.entity}/${op.op}`]) : phase9GateSet(p9);
   return SYNC_PUSH_PERMISSIONS[op.entity as SyncEntity]?.[op.op as SyncOpKind] ?? [];
 }
+
+// PHASE9_CONTRACT §10.5 (review M11): the mobile gates come from the generated seed only — no hand-copied sets. A gate
+// the seed does not have is an EMPTY set, i.e. denied once the permissions are known (never silently granted).
+export const PHASE9_GATE_KEYS = [
+  'mobile.attendance.correction', 'mobile.leave', 'mobile.tasks', 'mobile.task.execute', 'mobile.expenses', 'mobile.expense.submit', 'mobile.tracking',
+] as const;
+export type Phase9Gate = (typeof PHASE9_GATE_KEYS)[number];
+/** Any-of permission set of a Phase 9 gate (seed; [] when missing → denied). */
+export function phase9GateSet(gate: Phase9Gate): readonly string[] {
+  return (PERMISSION_GATES as Readonly<Record<string, readonly string[] | undefined>>)[gate] ?? [];
+}
+
+/** §10.3: push entity → gate (every op kind), pull dataset → gate. */
+export const PHASE9_PUSH_GATE: Readonly<Record<string, Phase9Gate>> = {
+  attendance_correction: 'mobile.attendance.correction',
+  leave_request: 'mobile.leave',
+  task: 'mobile.task.execute',
+  expense_claim: 'mobile.expense.submit',
+};
+export const PHASE9_PULL_GATE: Readonly<Record<string, Phase9Gate>> = { tasks: 'mobile.tasks', expenses: 'mobile.expenses', leave: 'mobile.leave' };
+
+export const canRequestCorrection = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.attendance.correction'));
+export const canUseLeave = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.leave'));
+export const canViewTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.tasks'));
+export const canExecuteTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.task.execute'));
+export const canViewExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expenses'));
+export const canSubmitExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expense.submit'));
+export const canBeTracked = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.tracking'));
 
 /**
  * Approvals (PHASE6_CONTRACT §6/§8). The inbox needs `approval.inbox.view`, a decision `approval.request.act`
@@ -176,7 +206,8 @@ export function canSubmitOwnPlan(a: AuthzLike): boolean {
 
 /** May the bootstrap read this pull dataset? (no gate → yes; empty gate → no; unknown permission set → yes) */
 export function canPullDataset(a: AuthzLike, dataset: string): boolean {
-  const set = SYNC_PULL_PERMISSIONS[dataset];
+  const p9 = PHASE9_PULL_GATE[dataset];
+  const set = SYNC_PULL_PERMISSIONS[dataset] ?? (p9 ? phase9GateSet(p9) : undefined);
   return set ? gateAllows(a, set) : true; // masters / terminology have no gate (mobile access only)
 }
 

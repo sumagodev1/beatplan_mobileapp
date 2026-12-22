@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
 import { describeError } from '../core/api/errorText';
+import { formatDate } from '../i18n';
 import type { FieldErrors } from '../validation/schemas';
 
 /** Loads local data and reloads whenever local data changes (dataVersion) — offline-first. */
@@ -29,10 +30,12 @@ export function useLocalQuery<T>(load: () => Promise<T>, deps: unknown[] = []) {
 }
 
 export function useErrorText() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   return (e: unknown) => {
     const { key, params } = describeError(e);
-    const text = t(key, params);
+    // Simulator run L2: calendar days the server names (DAY_CLOSED, OPEN_DAY_EXISTS …) in the organization's format.
+    const shown = params ? Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v, i18n.language) : v])) : params;
+    const text = t(key, shown);
     return text === key ? t('errors.UNKNOWN') : text;
   };
 }

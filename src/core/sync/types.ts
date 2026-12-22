@@ -3,7 +3,14 @@
  * Approval decisions are NOT sync entities (F.7: approvals require online, PHASE6_CONTRACT §11.6). Outbox rows with
  * entity `approval` left by builds before 2026-12-16 are taken out at start (src/core/approvals.ts legacy notes).
  */
-export type SyncEntity = 'customer' | 'visit' | 'attendance';
+export type SyncEntity = 'customer' | 'visit' | 'attendance' | Phase9SyncEntity;
+/**
+ * PHASE9_CONTRACT §10.3: new push entities. The phone stores and queues them now (screens are Phase 10); the server's
+ * per-op validation answers REJECTED / VALIDATION_FAILED for an entity it does not know yet (older server), which the
+ * Sync centre shows like any refused op — nothing is dropped.
+ */
+export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim';
+export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim'];
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
 /** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */
@@ -82,7 +89,13 @@ export type PushResult = {
  * `beats` (PHASE7 §5): assigned beats with their customer sequence, read-only. `plans` (PHASE8 §3): my weekly / daily
  * plans with their items, read-only (delta + tombstones).
  */
-export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans';
+export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 'terminology' | 'beats' | 'plans' | Phase9PullDataset;
+/**
+ * PHASE9_CONTRACT §10.3: new pull datasets (`tasks` assigned to me, own `expenses` claims, `leave` = own requests +
+ * balances + own corrections). Kept as generic field records (core/fieldwork/records.ts); unknown records are kept.
+ */
+export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave';
+export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave'];
 
 export type PullChange = {
   entity: string;
@@ -99,8 +112,15 @@ export type PullResponse = {
   resetRequired: boolean;
 };
 
+/**
+ * PHASE9_CONTRACT §3.2: the push body carries the phone's clock when it SENT the batch (`deviceTime`); the server
+ * computes the skew (deviceTime − server receive time) and corrects each op's `clientTime` with it (bounded,
+ * CLOCK_SKEW flag beyond tolerance). Older servers ignore the field (the envelope is not strict).
+ */
+export type PushMeta = { deviceTime: string };
+
 export interface SyncTransport {
-  push(operations: PushRequestItem[]): Promise<PushResult[]>;
+  push(operations: PushRequestItem[], meta?: PushMeta): Promise<PushResult[]>;
   pull(dataset: PullDataset, cursor: string | null): Promise<PullResponse>;
 }
 
@@ -121,6 +141,8 @@ export interface OutboxStore {
    * the user re-sends a refused op with a changed payload (the server remembers the refusal under the old id).
    */
   rekey(oldId: string, newId: string): Promise<void>;
+  /** Review L8: ops of one record not on the server yet (status ≠ SYNCED), by seq — indexed (entity_id, seq). */
+  listUnsyncedFor?(entityId: string): Promise<OutboxOperation[]>;
 }
 
 /** Applies server data to local tables. */
@@ -135,6 +157,8 @@ export interface LocalApplier {
   afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */
   applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
+  /** Optional: drop the local copy of a record without unsynced work (it comes again with a full pull). */
+  forgetRecord?(entity: string, id: string): Promise<void>;
 }
 
 export interface CursorStore {
@@ -205,6 +229,19 @@ export type PushErrorDetails = {
   anyOf?: string[];
   /** PHASE7 review H1 / UI review M15: DUPLICATE_SUSPECTED — how many matches are outside the caller's scope (redacted). */
   hiddenMatches?: number;
+  /** PHASE9 §11.3: CONFLICT OPEN_DAY_EXISTS — the attendance day still open. */
+  dayId?: string;
+  /** PHASE9 §11.3 OPEN_DAY_EXISTS / §11.12 DAY_CLOSED: the attendance day concerned. */
+  date?: string;
+  /** PHASE9 §11.12 DATE_MISMATCH: the organization-local day of the recorded (server-corrected) check-in time. */
+  recordedDate?: string;
+  /** PHASE9 §11.12 DATE_MISMATCH / DAY_CLOSED: the recorded (server-corrected) check-in time. */
+  recordedAt?: string;
+  /** PHASE9 §11.3: BLOCKED_BY_POLICY OUTSIDE_GEOFENCE — how far from the anchor, and its radius (metres). */
+  distanceM?: number;
+  radiusM?: number;
+  /** Backend 9a47ef3: REJECTED FORBIDDEN that a resend can never turn into an acceptance (see permanentForbidden). */
+  permanent?: boolean;
 };
 
 /**
@@ -212,3 +249,22 @@ export type PushErrorDetails = {
  * removes the customer and turns the op into an issue (FAILED, this code + `details.reason`) instead of dropping it.
  */
 export const CUSTOMER_LEFT_SCOPE = { code: 'SCOPE_VIOLATION', reason: 'CUSTOMER_LEFT_SCOPE' } as const;
+
+/**
+ * Simulator re-test (1): FORBIDDEN details.reason values that refuse the op AS RECORDED (time, place, owner, the day's
+ * attendance) — a resend meets the same rule. The engine stores them as refused (FAILED), not as a policy block that
+ * waits for a Retry, so the card offers "Remove from phone" and the ops after them stop waiting silently.
+ */
+export const PERMANENT_FORBIDDEN_REASONS: ReadonlySet<string> = new Set([
+  'ATTENDANCE_REQUIRED', 'DAY_CHECKED_OUT', 'NOT_OWN_VISIT', 'UNPLANNED_NOT_ALLOWED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
+  'OUTSIDE_GEOFENCE', 'MOCK_LOCATION', 'OFFLINE_NOT_ALLOWED',
+]);
+export function permanentForbidden(code: string | null | undefined, details: unknown): boolean {
+  if (code !== 'FORBIDDEN' || !details || typeof details !== 'object') return false;
+  const d = details as Record<string, unknown>;
+  // Backend 9a47ef3: REJECTED + details.permanent true; the reason list stays for older servers (BLOCKED_BY_POLICY).
+  if (d.permanent === true) return true;
+  return typeof d.reason === 'string' && PERMANENT_FORBIDDEN_REASONS.has(d.reason) && typeof d.permission !== 'string';
+}
+/** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */
+export const DEPENDENCY_REFUSED = 'DEPENDENCY_REFUSED';
