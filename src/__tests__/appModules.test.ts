@@ -108,7 +108,8 @@ describe('bootstrap modules', () => {
     await AsyncStorage.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['attendance']));
     const report = await actions.syncNow(true);
     // PHASE9 §10.3: `leave` belongs to the attendance module too.
-    expect(report?.skippedDatasets).toEqual(['attendance', 'leave']);
+    // PHASE10 §11.2: `entity_records` needs dynamic_entities, which the demo organization does not have.
+    expect(report?.skippedDatasets).toEqual(['attendance', 'leave', 'entity_records']);
     await new Promise((r) => setTimeout(r, 0));
     const s = useApp.getState();
     expect(s.session).toBe('signedIn');

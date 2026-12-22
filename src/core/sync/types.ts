@@ -9,8 +9,10 @@ export type SyncEntity = 'customer' | 'visit' | 'attendance' | Phase9SyncEntity;
  * per-op validation answers REJECTED / VALIDATION_FAILED for an entity it does not know yet (older server), which the
  * Sync centre shows like any refused op — nothing is dropped.
  */
-export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim';
-export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim'];
+export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim' | Phase10SyncEntity;
+/** PHASE10 §11.2: offline custom records and form submissions (module `dynamic_entities`), kept as field records. */
+export type Phase10SyncEntity = 'entity_record' | 'form_submission';
+export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim', 'entity_record', 'form_submission'];
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
 /** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */
@@ -94,8 +96,9 @@ export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 't
  * PHASE9_CONTRACT §10.3: new pull datasets (`tasks` assigned to me, own `expenses` claims, `leave` = own requests +
  * balances + own corrections). Kept as generic field records (core/fieldwork/records.ts); unknown records are kept.
  */
-export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave';
-export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave'];
+export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave' | 'entity_records';
+/** + PHASE10 §11.2 `entity_records` (own records of `mobileOffline` entities). */
+export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave', 'entity_records'];
 
 export type PullChange = {
   entity: string;

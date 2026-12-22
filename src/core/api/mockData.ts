@@ -484,7 +484,7 @@ export function demoPlans(today: string, week: readonly string[]): WorkPlanDetai
       itemType: 'VISIT', userId: 'u-1', userName: 'Rahul Patil', customerCode: `CUST-${String(c).padStart(4, '0')}`, customerName: names[c - 1]![0] ?? null,
       customerLat: null, customerLng: null, beatId: null, beatCode: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null,
       priorityCode: null, expectedOutcome: null, taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED',
-      originItemId: null, sourceItemId: null, state: 'PLANNED', visitId: null, visitStatus: null, origin: null, version: 1, ...p,
+      originItemId: null, originIssueId: null, sourceItemId: null, state: 'PLANNED', visitId: null, visitStatus: null, origin: null, version: 1, ...p,
     };
   };
   const weekDayItems = [1, 2, 3, 4, 5].map((n) => item({

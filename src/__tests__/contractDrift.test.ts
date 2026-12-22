@@ -135,6 +135,7 @@ const bootstrap: Required<Bootstrap> = {
   tracking: null,
   team: { hasTeam: false, directCount: 0, subtreeCount: 0 },
   visitRules: { minDurationMin: 0, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK', purposes: [] },
+  forms: [{ key: '', version: 1, purpose: '', updatedAt: '' }],
 };
 const purposeRule: Required<BootstrapVisitRules['purposes'][number]> = { code: '', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
@@ -730,7 +731,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
     const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
-    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true, tasks: true, expenses: true, leave: true };
+    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true, tasks: true, expenses: true, leave: true, entity_records: true };
     // PHASE9 ratchet: datasets the phone already knows that the spec does not list yet (contract §10.3) — see the
     // PHASE9 block below. Everything else must be exactly the server's.
     expect([...datasets].sort()).toEqual(sorted(phone).filter((k) => !PHASE9_PENDING.datasets.includes(k)));
@@ -767,7 +768,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const item: Required<PlanItemWire> = {
     id: '', planId: '', itemType: 'VISIT', userId: null, userName: null, customerId: null, customerCode: null, customerName: null, customerLat: null, customerLng: null,
     beatId: null, beatCode: null, date: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null, expectedOutcome: null,
-    taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED', originItemId: null, sourceItemId: null, state: 'PLANNED',
+    taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED', originItemId: null, originIssueId: null, sourceItemId: null, state: 'PLANNED',
     visitId: null, visitStatus: null, origin, version: 1,
   };
   const action: Required<PlanActionWire> = { action: '', to: '', labels: {}, reasonRequired: false };

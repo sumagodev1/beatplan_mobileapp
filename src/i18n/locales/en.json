@@ -1176,7 +1176,9 @@
       "CARRY_FORWARD": "Carried forward",
       "PENDING": "Pending",
       "REASSIGNED": "Reassigned",
-      "RESCHEDULED": "Rescheduled"
+      "RESCHEDULED": "Rescheduled",
+      "TASK": "For a task",
+      "ISSUE": "For an open issue"
     },
     "history": {
       "carried": "Carried from {{day}}",

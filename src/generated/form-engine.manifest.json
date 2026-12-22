@@ -16,5 +16,6 @@
   "fixtures/14-context.json": "0f2ced814fcac70bc74d5c4f90b7c4a9ff497d1228ee93b34ff18c69ae241524",
   "fixtures/15-checklist-scoring.json": "542ba763dbafbd47117110eb33532cbc39444eaf624b7499e7e60767da923462",
   "fixtures/16-operator-and-issue-coverage.json": "583dc0a39ee1f02fb49299ef9e1ff8821e49bc30c086a03129115d5bf7035219",
-  "fixtures/17-bounds-order.json": "1d2ccb53e5828d4b193052bb2fec5fb062ae93e621aaa7b873f0569bd545a21d"
+  "fixtures/17-bounds-order.json": "1d2ccb53e5828d4b193052bb2fec5fb062ae93e621aaa7b873f0569bd545a21d",
+  "fixtures/18-mobile-media.json": "8e3cffe4b70f9599317354c7846d783fd080a4058fec3583d176f6fad7a202a5"
 }

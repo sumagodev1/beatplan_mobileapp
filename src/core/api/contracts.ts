@@ -160,6 +160,8 @@ export type Bootstrap = {
   team?: TeamBlock | null;
   /** Backend 115cb33 (simulator H3): visit Complete requirements; absent from older servers / cached bootstraps. */
   visitRules?: BootstrapVisitRules;
+  /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
+  forms?: BootstrapForm[];
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -353,3 +355,5 @@ export interface BeatplanApi {
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
 export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };
 
+/** PHASE10 §11.2 bootstrap form entry. */
+export type BootstrapForm = { key: string; version: number; purpose: string; updatedAt: string };

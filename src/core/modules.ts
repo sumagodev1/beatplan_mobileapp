@@ -42,6 +42,8 @@ export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = {
   customer: 'customers', visit: 'visits', attendance: 'attendance',
   // PHASE9 §10.3: corrections and leave belong to attendance, tasks to tasks, claims to expenses.
   attendance_correction: 'attendance', leave_request: 'attendance', task: 'tasks', expense_claim: 'expenses',
+  // PHASE10 §11.2.
+  entity_record: 'dynamic_entities', form_submission: 'dynamic_entities',
 };
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
@@ -49,6 +51,8 @@ export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = {
   customers: 'customers', visits: 'visits', attendance: 'attendance', beats: 'beat_planning', plans: 'beat_planning',
   // PHASE9 §10.3.
   tasks: 'tasks', expenses: 'expenses', leave: 'attendance',
+  // PHASE10 §11.2.
+  entity_records: 'dynamic_entities',
 };
 
 /**

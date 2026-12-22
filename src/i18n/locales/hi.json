@@ -1176,7 +1176,9 @@
       "CARRY_FORWARD": "आगे लाया गया",
       "PENDING": "लंबित",
       "REASSIGNED": "पुनः सौंपा गया",
-      "RESCHEDULED": "पुनर्निर्धारित"
+      "RESCHEDULED": "पुनर्निर्धारित",
+      "TASK": "कार्य के लिए",
+      "ISSUE": "खुली समस्या के लिए"
     },
     "history": {
       "carried": "{{day}} से आगे लाया गया",

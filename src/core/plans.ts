@@ -16,7 +16,7 @@ import { z } from 'zod';
 import type { Labels } from './api/contracts';
 
 /** Where a plan item came from (`PlanItem.source`, §11.1). */
-export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE'] as const;
+export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE', 'TASK', 'ISSUE'] as const;
 export type PlanItemSource = (typeof PLAN_ITEM_SOURCES)[number];
 /** What happened to the item (`PlanItem.state`, §11.4). */
 export const PLAN_ITEM_STATES = ['PLANNED', 'EXECUTED', 'MISSED', 'PENDING', 'CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED'] as const;
@@ -58,7 +58,7 @@ export type PlanItemWire = {
   beatId: string | null; beatCode: string | null; date: string | null; endDate: string | null; sequence: number | null;
   timeFrom: string | null; timeTo: string | null; purposeCode: string | null; priorityCode: string | null; expectedOutcome: string | null;
   taskRef: string | null; targetRef: string | null; metricCode: string | null; value: number | null; title: string | null;
-  source: PlanItemSource; originItemId: string | null; sourceItemId: string | null; state: PlanItemState;
+  source: PlanItemSource; originItemId: string | null; originIssueId: string | null; sourceItemId: string | null; state: PlanItemState;
   visitId: string | null; visitStatus: string | null; origin: PlanItemOriginWire | null; version: number;
 };
 /** `PlanAction` (always [] on the phone's own plans). */
@@ -196,6 +196,8 @@ const itemSchema = z
      */
     state: z.preprocess((v) => (v === undefined || v === null ? 'PLANNED' : v), z.enum([...PLAN_ITEM_STATES, UNKNOWN_ITEM_STATE]).catch(UNKNOWN_ITEM_STATE)),
     originItemId: optStr,
+    /** PHASE10 §11.4: the plannable issue this visit item came from. */
+    originIssueId: optStr,
     sourceItemId: optStr,
     origin: originSchema.nullish().catch(null),
     visitId: optStr,
@@ -223,6 +225,7 @@ const itemSchema = z
     source: i.source as PlanItemSource,
     state: i.state as ItemState,
     originItemId: i.originItemId,
+    originIssueId: i.originIssueId,
     /** The weekly plan item a daily plan item was copied from (links a day item to the week's follow-ups). */
     sourceItemId: i.sourceItemId,
     origin: i.origin ?? null,
@@ -374,6 +377,9 @@ export function sourceBadge(i: Pick<PlanItem, 'source'>): { key: string; tone: '
   if (i.source === 'PENDING') return { key: 'plan.source.PENDING', tone: 'info' };
   if (i.source === 'REASSIGNED') return { key: 'plan.source.REASSIGNED', tone: 'primary' };
   if (i.source === 'RESCHEDULED') return { key: 'plan.source.RESCHEDULED', tone: 'info' };
+  // PHASE10 §11.4: visits planned for an open task / plannable issue.
+  if (i.source === 'TASK') return { key: 'plan.source.TASK', tone: 'primary' };
+  if (i.source === 'ISSUE') return { key: 'plan.source.ISSUE', tone: 'warning' };
   return null;
 }
 

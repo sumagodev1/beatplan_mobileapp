@@ -143,6 +143,8 @@ export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): 
 // the seed does not have is an EMPTY set, i.e. denied once the permissions are known (never silently granted).
 export const PHASE9_GATE_KEYS = [
   'mobile.attendance.correction', 'mobile.leave', 'mobile.tasks', 'mobile.task.execute', 'mobile.expenses', 'mobile.expense.submit', 'mobile.tracking',
+  // PHASE10 §11.2.
+  'mobile.records', 'mobile.forms',
 ] as const;
 export type Phase9Gate = (typeof PHASE9_GATE_KEYS)[number];
 /** Any-of permission set of a Phase 9 gate (seed; [] when missing → denied). */
@@ -156,8 +158,10 @@ export const PHASE9_PUSH_GATE: Readonly<Record<string, Phase9Gate>> = {
   leave_request: 'mobile.leave',
   task: 'mobile.task.execute',
   expense_claim: 'mobile.expense.submit',
+  entity_record: 'mobile.records',
+  form_submission: 'mobile.forms',
 };
-export const PHASE9_PULL_GATE: Readonly<Record<string, Phase9Gate>> = { tasks: 'mobile.tasks', expenses: 'mobile.expenses', leave: 'mobile.leave' };
+export const PHASE9_PULL_GATE: Readonly<Record<string, Phase9Gate>> = { tasks: 'mobile.tasks', expenses: 'mobile.expenses', leave: 'mobile.leave', entity_records: 'mobile.records' };
 
 export const canRequestCorrection = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.attendance.correction'));
 export const canUseLeave = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.leave'));
@@ -165,6 +169,8 @@ export const canViewTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobil
 export const canExecuteTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.task.execute'));
 export const canViewExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expenses'));
 export const canSubmitExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expense.submit'));
+export const canUseRecords = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.records'));
+export const canFillForms = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.forms'));
 export const canBeTracked = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.tracking'));
 
 /**
