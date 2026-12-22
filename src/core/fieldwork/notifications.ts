@@ -8,6 +8,9 @@
 import type { NotificationItem, PushTokenRequest } from './contract';
 
 /** Merge a fetched page into the list: newest first, one row per id (the newer copy wins), read state kept. */
+/** Review L6: how many notifications are kept offline (the list on screen keeps every page loaded). */
+export const NOTIFICATION_CACHE_MAX = 200;
+
 export function mergeNotifications(current: readonly NotificationItem[], page: readonly NotificationItem[], replace: boolean): NotificationItem[] {
   const byId = new Map<string, NotificationItem>();
   for (const n of replace ? [] : current) byId.set(n.id, n);

@@ -5,7 +5,7 @@
  * form. en / hi / mr.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import i18n, { setTenantTerminology } from '../i18n';
+import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, repos, useApp } from '../core/app';
 import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings, demoPlans } from '../core/api/mockData';
@@ -24,6 +24,7 @@ import PlanChangeScreen from '../app/(app)/plan-change';
 import IssueScreen from '../app/(app)/issues/[id]';
 import HomeScreen from '../app/(app)/(tabs)/index';
 import PlansScreen from '../app/(app)/plans';
+import LocationDisclosureScreen from '../app/(app)/location-disclosure';
 import { parseIssueDetail, type IssueDetail } from '../core/issues';
 
 jest.mock('expo-router', () => {
@@ -589,5 +590,27 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
     expect(api.planTransition).toHaveBeenCalledWith('w-next', { action: 'submit', version: 2 }, 'op-9');
     expect(apply).toHaveBeenCalledWith('plans', [expect.objectContaining({ id: 'w-next', record })]);
     expect(useApp.getState().dataVersion).toBe(before + 1);
+  });
+});
+
+describe('PHASE9 review L10: tracking hours on the consent screen', () => {
+  it('start / end follow the organization 12 / 24 h clock', async () => {
+    jest.spyOn(actions, 'lastAcceptedConsent').mockResolvedValue(null);
+    setOrgFormat({ ...demoOrgSettings, timeFormat: 'hh:mm A' });
+    useApp.setState({
+      trackingConfig: {
+        mode: 'PERIODIC', periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: null, trackingStart: '09:00', trackingEnd: '19:00',
+        workWindowOnly: false, mockLocationAction: null, active: true, inactiveReason: null, uploadEveryMinutes: 15, batchMaxSamples: 100, serverTime: null,
+        consent: { required: true, disclosureVersion: 'v1', policyHash: 'h', accepted: false, acceptedAt: null },
+      },
+    });
+    try {
+      render(<LocationDisclosureScreen />);
+      const line = await screen.findByTestId('tracking-hours');
+      expect(line.props.children).toMatch(/9:00\s?AM/i);
+      expect(line.props.children).toMatch(/7:00\s?PM/i);
+    } finally {
+      setOrgFormat(demoOrgSettings);
+    }
   });
 });

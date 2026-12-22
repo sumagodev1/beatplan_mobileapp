@@ -71,7 +71,8 @@ export type SyncEngineDeps = {
   transaction?: <T>(fn: () => Promise<T>) => Promise<T>;
   /**
    * PHASE9 §10.2: datasets an older server may not know yet (Phase 9 `tasks`, `expenses`, `leave`). A pull of one of
-   * them answered 400 VALIDATION_FAILED / 404 NOT_FOUND is skipped for this run (listed in skippedDatasets) instead of
+   * them answered 400 VALIDATION_FAILED whose issues name the `dataset` parameter (review M8: any other validation
+   * error, e.g. a bad cursor, fails the run as usual) is skipped for this run (listed in skippedDatasets) instead of
    * failing the whole sync. Default: the Phase 9 datasets.
    */
   optionalDatasets?: readonly PullDataset[];
@@ -79,8 +80,19 @@ export type SyncEngineDeps = {
 
 /** Every dataset the phone pulls, in order (masters / terminology first: other records refer to them). */
 export const DEFAULT_DATASETS: readonly PullDataset[] = ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans', ...PHASE9_PULL_DATASETS];
-/** Pull errors that mean "this server does not have the dataset" (an optional dataset is then skipped). */
-const UNKNOWN_DATASET_CODES = new Set(['VALIDATION_FAILED', 'NOT_FOUND']);
+/**
+ * "This server does not have the dataset": 400 VALIDATION_FAILED with an issue on the `dataset` query parameter
+ * (details = the issue list, or `{ issues }`). Review M8: nothing else is read as an older server.
+ */
+export function isUnknownDataset(code: string, details: unknown): boolean {
+  if (code !== 'VALIDATION_FAILED') return false;
+  const list = Array.isArray(details) ? details : (details as { issues?: unknown } | null | undefined)?.issues;
+  if (!Array.isArray(list)) return false;
+  return list.some((i) => {
+    const path = (i as { path?: unknown } | null)?.path;
+    return path === 'dataset' || path === 'query.dataset' || (Array.isArray(path) && path[path.length - 1] === 'dataset');
+  });
+}
 
 /** PHASE7_CONTRACT §4: the server suspects a duplicate customer (error details carry { candidates }). */
 export const DUPLICATE_SUSPECTED = 'DUPLICATE_SUSPECTED';
@@ -481,6 +493,12 @@ export class SyncEngine {
     return this.deps.store.listAll();
   }
 
+  /** Ops of one record not on the server yet, oldest first (indexed when the store supports it — review L8). */
+  async unsyncedOpsFor(entityId: string): Promise<OutboxOperation[]> {
+    if (this.deps.store.listUnsyncedFor) return this.deps.store.listUnsyncedFor(entityId);
+    return (await this.deps.store.listAll()).filter((o) => o.entityId === entityId && o.status !== 'SYNCED');
+  }
+
   private async scheduleRetry(op: OutboxOperation, code: string, message?: string) {
     const attempts = op.attempts + 1;
     await this.deps.store.update(op.operationId, {
@@ -561,7 +579,7 @@ export class SyncEngine {
           // downloaded (rows with unsynced work stay) and start from scratch if it is given back. A FORBIDDEN about
           // the app itself (portal.mobile.access) is not about this dataset: stop the run, keep everything.
           // PHASE9: an older server does not know a Phase 9 dataset yet: skip it, keep the rest of the run.
-          if (optional.has(ds) && UNKNOWN_DATASET_CODES.has(code)) {
+          if (optional.has(ds) && isUnknownDataset(code, err.details)) {
             (report.skippedDatasets ??= []).push(ds);
             break;
           }

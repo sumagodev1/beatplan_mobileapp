@@ -35,7 +35,7 @@ import { masterRecord } from '../core/db/repositories';
 import { FIELD_EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS, ORG_ADMIN_PERMISSIONS, demoNavigation } from '../core/api/mockData';
 import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
 import {
-  CAPABILITIES, CAPABILITY_GATE, FIELD_CHANGE_POLICY, ISSUE_PERMISSIONS, MOBILE_ACCESS_PERMISSION, PHASE9_GATE_DEFAULTS, PHASE9_PULL_GATE, PHASE9_PUSH_GATE,
+  CAPABILITIES, CAPABILITY_GATE, FIELD_CHANGE_POLICY, ISSUE_PERMISSIONS, MOBILE_ACCESS_PERMISSION, PHASE9_GATE_KEYS, PHASE9_PULL_GATE, phase9GateSet, PHASE9_PUSH_GATE,
   PLAN_CHANGE_PERMISSIONS, PLAN_VIEW_PERMISSIONS,
   SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS, TARGET_VIEW_PERMISSIONS,
 } from '../core/authz';
@@ -1018,6 +1018,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(sorted(meta).filter((k) => !keysOf('FileMeta').includes(k))).toEqual([]);
     expect(keysOf('FileCompleteRequest')).toEqual(['sha256']);
     expect(spec().paths['/api/v1/files/{id}/complete']?.post).toBeDefined();
+    expect(spec().paths['/api/v1/files/{id}']?.get).toBeDefined();
   });
 
   it('§11.3 / §11.4 offline payloads: correction + leave CREATE bodies are the server create bodies', () => {
@@ -1053,12 +1054,10 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(PHASE9_PENDING).toEqual({ datasets: [], entities: [], paths: [], errorCodes: [], bootstrapFields: [], pushRequestFields: [] });
   });
 
-  it('§11.3–§11.5 gates: the seeded Phase 9 gates equal the phone defaults; push / pull gates map the same way', () => {
+  it('§11.3–§11.5 gates (review M11): every Phase 9 gate is seeded and read from the seed only; push / pull gates map the same way', () => {
     const gates = AUTHZ_SEED.gates as Readonly<Record<string, readonly string[]>>;
-    for (const g of Object.keys(PHASE9_GATE_DEFAULTS) as (keyof typeof PHASE9_GATE_DEFAULTS)[]) {
-      if (gates[g]) expect([g, [...gates[g]!].sort()]).toEqual([g, [...PHASE9_GATE_DEFAULTS[g]].sort()]);
-    }
-    expect(['mobile.leave', 'mobile.attendance.correction', 'mobile.tracking'].filter((g) => !gates[g])).toEqual([]);
+    expect(PHASE9_GATE_KEYS.filter((g) => !gates[g]?.length)).toEqual([]);
+    for (const g of PHASE9_GATE_KEYS) expect(phase9GateSet(g)).toBe(gates[g]);
     const push = AUTHZ_SEED.syncPushGates as Readonly<Record<string, string>>;
     for (const [key, gate] of Object.entries(push)) {
       const entity = key.split('/')[0]!;
@@ -1165,11 +1164,9 @@ d('PHASE9 §11.6–§11.11 ↔ docs/openapi.json + authz-seed.json', () => {
     if (codes.length) expect(['EVIDENCE_REQUIRED', 'CONFLICT', 'INVALID_TRANSITION', 'FORBIDDEN', 'VALIDATION_FAILED'].filter((c) => !codes.includes(c))).toEqual([]);
   });
 
-  it('§11.7 / §11.8 gates: tasks / expenses gates seeded and equal to the phone defaults; pull + push gates mapped', () => {
+  it('§11.7 / §11.8 gates: tasks / expenses gates seeded (non-empty); pull + push gates mapped', () => {
     const gates = AUTHZ_SEED.gates as Readonly<Record<string, readonly string[]>>;
-    for (const g of ['mobile.tasks', 'mobile.task.execute', 'mobile.expenses', 'mobile.expense.submit'] as (keyof typeof PHASE9_GATE_DEFAULTS)[]) {
-      expect([g, [...(gates[g] ?? [])].sort()]).toEqual([g, [...PHASE9_GATE_DEFAULTS[g]].sort()]);
-    }
+    expect((['mobile.tasks', 'mobile.task.execute', 'mobile.expenses', 'mobile.expense.submit'] as const).filter((g) => !gates[g]?.length)).toEqual([]);
     const pull = AUTHZ_SEED.syncPullGates as Readonly<Record<string, string>>;
     expect([pull.tasks, pull.expenses]).toEqual([PHASE9_PULL_GATE.tasks, PHASE9_PULL_GATE.expenses]);
     const push = AUTHZ_SEED.syncPushGates as Readonly<Record<string, string>>;

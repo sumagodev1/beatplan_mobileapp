@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
@@ -118,7 +118,11 @@ export function MenuButton({ tone = 'hero' }: { tone?: 'hero' | 'surface' }) {
   const theme = useTheme();
   const syncBadge = useDrawerSyncBadge();
   // PHASE9 §10.2: unread notifications (drawer row) add to the menu button badge.
-  const unread = useApp((s) => (resolveNavigation(s.bootstrap).drawer.some((e) => e.key === 'notifications') ? s.notificationsUnread : 0));
+  // Review L9: the navigation is resolved once per bootstrap, not inside a selector on every store change.
+  const bootstrap = useApp((s) => s.bootstrap);
+  const notificationsInDrawer = useMemo(() => resolveNavigation(bootstrap).drawer.some((e) => e.key === 'notifications'), [bootstrap]);
+  const unreadCount = useApp((s) => s.notificationsUnread);
+  const unread = notificationsInDrawer ? unreadCount : 0;
   const badge = syncBadge + unread;
   if (!drawer) return null;
   const label = [t('drawer.open'), syncBadge ? t('tabs.badge', { count: syncBadge }) : null, unread ? t('notifications.unreadCount', { count: unread }) : null].filter(Boolean).join(', ');
@@ -132,7 +136,8 @@ export function MenuButton({ tone = 'hero' }: { tone?: 'hero' | 'surface' }) {
 
 /** Sync attention count when Sync is a drawer row (not a tab); 0 otherwise. Work on hold is not counted. */
 export function useDrawerSyncBadge(): number {
-  const syncInDrawer = useApp((s) => resolveNavigation(s.bootstrap).drawer.some((e) => e.key === 'sync'));
+  const bootstrap = useApp((s) => s.bootstrap);
+  const syncInDrawer = useMemo(() => resolveNavigation(bootstrap).drawer.some((e) => e.key === 'sync'), [bootstrap]);
   const attention = useApp((s) => attentionTotal(s.counts));
   return syncInDrawer ? attention : 0;
 }

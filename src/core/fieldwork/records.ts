@@ -16,6 +16,8 @@ type R = Record<string, unknown>;
 
 /** Local group of attendance corrections (not a pull dataset). */
 export const LOCAL_CORRECTIONS = 'corrections';
+/** Review L7: a push result of an entity this build does not know — kept under a group no dataset reset clears. */
+export const LOCAL_UNKNOWN = 'unknown';
 
 /** Push entity → the pull dataset that brings it back (records of one dataset are reset together). */
 export const FIELD_ENTITY_DATASET: Record<string, string> = {
@@ -62,7 +64,7 @@ export function fieldRowOfServerRecord(entity: SyncEntity | string, record: R, f
   return {
     entity,
     id,
-    dataset: FIELD_ENTITY_DATASET[entity] ?? 'leave',
+    dataset: FIELD_ENTITY_DATASET[entity] ?? LOCAL_UNKNOWN,
     version: typeof record.version === 'number' ? record.version : null,
     record,
   };

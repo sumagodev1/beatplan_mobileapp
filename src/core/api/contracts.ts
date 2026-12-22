@@ -318,6 +318,8 @@ export interface BeatplanApi {
   presignUpload(body: FilePresignUploadRequest, idempotencyKey: string): Promise<FileUploadTicket>;
   /** POST /files/:id/complete { sha256 } → FileMeta (READY | QUARANTINED | REJECTED …). */
   completeFile(id: string, sha256: string): Promise<FileMetaLite>;
+  /** GET /files/:id (review H5: after a complete refused NOT_PENDING). */
+  getFile(id: string): Promise<FileMetaLite>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */

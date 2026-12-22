@@ -132,6 +132,8 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS idx_files_status ON files(status, created_at);
    CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent_type, parent_id);
    DELETE FROM sync_cursors WHERE dataset IN ('visits', 'attendance');`,
+  // Phase 9 review H6: the sync record a file waits for (a claim for its item receipts …); NULL = its parent id.
+  `ALTER TABLE files ADD COLUMN owner_entity_id TEXT;`,
 ];
 
 async function getKey(): Promise<string> {

@@ -4,7 +4,7 @@ import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFi
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, PHASE9_GATES, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
+import { LOCATION_DISCLOSURE_REASON, phase9GateSet, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
@@ -608,6 +608,11 @@ export function createMockApi(deps: {
       await wait();
       return field.completeFile(id, sha256);
     },
+    async getFile(id) {
+      online();
+      await wait();
+      return field.getFile(id);
+    },
     async syncPull(dataset, cursor) {
       online();
       await wait();
@@ -629,7 +634,7 @@ export function createMockApi(deps: {
       }
       if (isFieldDataset(dataset)) {
         // PHASE9 §10.3 gates (contract defaults until the seed has them).
-        const gate = PHASE9_GATES[PHASE9_PULL_GATE[dataset]!];
+        const gate = phase9GateSet(PHASE9_PULL_GATE[dataset]!);
         const { permissions } = await currentUser();
         if (!gate.some((k) => permissions.includes(k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: gate[0] }, 403);
         return field.pull(dataset, cursor);

@@ -32,6 +32,19 @@ type State = {
 };
 
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+
+/**
+ * §11.1 presign: is the file's parent visible to the caller? Only the parents this mock keeps are checked (the visit
+ * / attendance mocks live elsewhere): own task / claim / leave / correction rows, and items of own claims.
+ */
+function parentVisible(s: State, userId: string, parent: { type: string; id: string }): boolean {
+  const own = (r: Rec | undefined) => !!r && !r._deleted && r._user === userId;
+  if (parent.type === 'expense_item') {
+    return Object.values(s.records.expense_claim).some((c) => own(c) && Array.isArray(c.items) && (c.items as { id?: string }[]).some((i) => i.id === parent.id));
+  }
+  const entity = parent.type as FieldEntity;
+  return s.records[entity] ? own(s.records[entity][parent.id]) : true;
+}
 const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
   tasks: ['task'],
   expenses: ['expense_claim'],
@@ -320,6 +333,8 @@ export function createMockFieldwork(deps: {
       const prev = s.files[id];
       if (prev && prev.userId !== u.id) throw new ApiError('FORBIDDEN', 'File belongs to someone else', false, { reason: 'FILE_NOT_OWNED' }, 403);
       if (prev && prev.status === 'READY' && prev.sha256 !== body.sha256) throw new ApiError('CONFLICT', 'File exists', false, { reason: 'FILE_EXISTS' }, 409);
+      // §11.1: the parent must be visible to the caller (404 while its record has not reached the server).
+      if (!prev && body.parent && !parentVisible(s, u.id, body.parent)) throw new ApiError('NOT_FOUND', 'Parent record not found', false, { parent: body.parent.type }, 404);
       s.files[id] = prev ?? { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD' };
       await save();
       return { fileId: id, method: 'PUT', url: `mock://files/blob/${id}`, headers: { 'Content-Type': body.mime }, expiresAt: new Date(deps.now() + 600_000).toISOString(), maxBytes: 20 * 1024 * 1024, status: s.files[id]!.status };
@@ -329,9 +344,18 @@ export function createMockFieldwork(deps: {
       const f = s.files[id];
       if (!f) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
       if (f.sha256 !== sha256) throw new ApiError('CONFLICT', 'Hash mismatch', false, { reason: 'HASH_MISMATCH' }, 409);
+      // §11.1: only a pending upload is completed (a second complete after a crash is refused, like the server).
+      if (f.status !== 'PENDING_UPLOAD') throw new ApiError('CONFLICT', 'File is not pending', false, { reason: 'NOT_PENDING', status: f.status }, 409);
       f.status = 'READY';
       await save();
       return { id, purpose: f.purpose, status: 'READY', flags: [] };
+    },
+    async getFile(id: string): Promise<FileMetaLite> {
+      const s = await load();
+      const f = s.files[id];
+      const u = await deps.user();
+      if (!f || f.userId !== u.id) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
+      return { id, purpose: f.purpose, status: f.status, flags: [] };
     },
 
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */

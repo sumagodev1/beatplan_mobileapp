@@ -141,6 +141,8 @@ export interface OutboxStore {
    * the user re-sends a refused op with a changed payload (the server remembers the refusal under the old id).
    */
   rekey(oldId: string, newId: string): Promise<void>;
+  /** Review L8: ops of one record not on the server yet (status ≠ SYNCED), by seq — indexed (entity_id, seq). */
+  listUnsyncedFor?(entityId: string): Promise<OutboxOperation[]>;
 }
 
 /** Applies server data to local tables. */

@@ -73,6 +73,10 @@ export class SqliteOutboxStore implements OutboxStore {
     const db = await this.db();
     await db.runAsync('DELETE FROM outbox WHERE operation_id = ?', [id]);
   }
+  async listUnsyncedFor(entityId: string) {
+    const db = await this.db();
+    return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE entity_id = ? AND status <> 'SYNCED' ORDER BY seq", [entityId])).map(fromRow);
+  }
   async listQueued() {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE status = 'QUEUED' ORDER BY seq")).map(fromRow);
@@ -125,7 +129,7 @@ export class SqliteCursorStore implements CursorStore {
 // ---------------------------------------------------------------------------------------------------------------
 
 const FILE_COLS: Record<keyof LocalFileRef, string> = {
-  id: 'id', purpose: 'purpose', parentType: 'parent_type', parentId: 'parent_id', localUri: 'local_uri', mime: 'mime',
+  id: 'id', purpose: 'purpose', parentType: 'parent_type', parentId: 'parent_id', ownerEntityId: 'owner_entity_id', localUri: 'local_uri', mime: 'mime',
   sizeBytes: 'size_bytes', sha256: 'sha256', fileName: 'file_name', capturedAt: 'captured_at', lat: 'lat', lng: 'lng',
   status: 'status', attempts: 'attempts', lastError: 'last_error', nextAttemptAt: 'next_attempt_at', serverStatus: 'server_status',
   createdAt: 'created_at', updatedAt: 'updated_at',

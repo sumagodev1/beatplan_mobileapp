@@ -125,5 +125,6 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       fileUploadTicketSchema.parse(await http.request<unknown>('/files/presign-upload', { method: 'POST', body, idempotencyKey })),
     completeFile: async (id, sha256) =>
       fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { sha256 } })),
+    getFile: async (id) => fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}`)),
   };
 }

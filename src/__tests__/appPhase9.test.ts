@@ -4,7 +4,7 @@
  * queued offline with its operation id and sent on the next sync.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, engine, repos, useApp } from '../core/app';
+import { actions, api, engine, fileQueue, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
@@ -132,6 +132,18 @@ describe('PHASE9 §2 notifications + push token', () => {
     expect(useApp.getState().notificationsUnread).toBe(0);
   });
 
+  it('review L6: "load more" keeps every page on screen; only the newest 200 are cached offline', async () => {
+    await signIn();
+    const item = (i: number) => ({ id: `n-${String(i).padStart(3, '0')}`, eventKey: 'x', title: 't', body: 'b', link: null, createdAt: new Date(Date.UTC(2026, 0, 1) + (500 - i) * 60_000).toISOString(), readAt: null });
+    const shown = Array.from({ length: 200 }, (_, i) => item(i));
+    jest.spyOn(api, 'notifications').mockResolvedValue({ items: Array.from({ length: 30 }, (_, i) => item(200 + i)) as never, nextCursor: 'c3' });
+    const page = await actions.loadNotifications('c2', shown as never);
+    expect(page.items).toHaveLength(230);
+    expect(page.nextCursor).toBe('c3');
+    const write = (mockDb.runAsync.mock.calls as unknown as [string, string[]][]).filter(([sql, args]) => sql.includes('session_vault') && args?.[0] === KEYS.notificationsCache).pop();
+    expect(JSON.parse(write![1][1]!)).toHaveLength(200);
+  });
+
   it('mock push token is registered once per device + user', async () => {
     await signIn();
     await actions.registerPushToken();
@@ -201,5 +213,88 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     const enqueue = jest.spyOn(engine, 'enqueue');
     await expect(actions.completeVisit('v-9', 'ORDER', null, null, { photoFileIds: Array(11).fill('f') })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     expect(enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, files wait for their owner record', () => {
+  const receipt = (id: string, parentId: string) => ({
+    id, purpose: 'EXPENSE_RECEIPT' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: 'expense_item', parentId,
+  });
+  function trackTx() {
+    let inTx = false;
+    mockDb.withTransactionAsync.mockImplementation(async (fn: () => Promise<void>) => {
+      inTx = true;
+      try {
+        await fn();
+      } finally {
+        inTx = false;
+      }
+    });
+    const added: { id: string; ownerEntityId: string | null; inTx: boolean }[] = [];
+    jest.spyOn(fileQueue, 'add').mockImplementation(async (f) => (added.push({ id: f.id, ownerEntityId: f.ownerEntityId ?? null, inTx }), f as never));
+    return added;
+  }
+  const unsynced = (map: Record<string, { op: string; operationId: string; seq: number }[]>) =>
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (map[id] ?? []) as never);
+
+  it('an expense draft with a visit created offline waits for that visit CREATE; receipts are written in the same transaction and wait for the claim', async () => {
+    await signIn();
+    const added = trackTx();
+    unsynced({ 'v-new': [{ op: 'CREATE', operationId: 'op-visit', seq: 4 }, { op: 'ACTION', operationId: 'op-visit-2', seq: 6 }] });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const id = await actions.saveExpenseDraft(null, {
+      periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [{ id: 'item-1', typeCode: 'TA', date: '2026-12-01', amount: 40, visitId: 'v-new', receiptFileIds: ['r-1'] }],
+    }, [receipt('r-1', 'item-1')]);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'expense_claim', entityId: id, op: 'CREATE', dependsOn: 'op-visit' });
+    expect(added).toEqual([{ id: 'r-1', ownerEntityId: id, inTx: true }]);
+  });
+
+  it('own unsynced CREATE comes first; a task action waits for its visit; nothing pending → no dependency', async () => {
+    await signIn();
+    trackTx();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    unsynced({ 'claim-1': [{ op: 'CREATE', operationId: 'op-claim', seq: 2 }], 'v-2': [{ op: 'CREATE', operationId: 'op-v2', seq: 3 }] });
+    await actions.expenseAction('claim-1', 'submit');
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entityId: 'claim-1', dependsOn: 'op-claim' });
+    jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue({ entity: 'task', id: 't-1', dataset: 'tasks', version: 2, record: { id: 't-1', visitId: 'v-2' } } as never);
+    await actions.taskAction('t-1', 'start');
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'task', entityId: 't-1', dependsOn: 'op-v2' });
+    unsynced({});
+    await actions.taskAction('t-1', 'submit', { comment: 'ok' }, [{ ...receipt('e-1', 't-1'), purpose: 'TASK_EVIDENCE', parentType: 'task' }]);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ dependsOn: null, payload: { comment: 'ok', evidenceFileIds: ['e-1'] } });
+  });
+
+  it('a visit check-in waits for today\'s attendance check-in that is not on the server yet', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    trackTx();
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({
+      id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+      checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
+    } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'att-1' } as never);
+    unsynced({ 'att-1': [{ op: 'CREATE', operationId: 'op-att', seq: 1 }] });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.checkInVisit('v-7', { lat: 1, lng: 2 });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'visit', action: 'check_in', dependsOn: 'op-att' });
+  });
+
+  it('completeVisit writes its new photo refs in the op transaction; they wait for the visit', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    const added = trackTx();
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({
+      id: 'v-8', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null,
+      checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 2, userId: me,
+    } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    unsynced({});
+    await actions.completeVisit('v-8', 'ORDER', null, null, { photoFileIds: ['p-1'] }, [{ ...receipt('p-1', 'v-8'), purpose: 'VISIT_PHOTO', parentType: 'visit' }]);
+    expect(added).toEqual([{ id: 'p-1', ownerEntityId: 'v-8', inTx: true }]);
   });
 });

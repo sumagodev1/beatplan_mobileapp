@@ -10,6 +10,7 @@ import { spacing } from '../../ui/theme';
 import { needsLocationDisclosure } from '../../core/authz';
 import { takePendingFieldAction } from '../../ui/permissionGate';
 import { consentReason, needsTrackingConsent, trackingSummary, type ConsentReason } from '../../core/fieldwork/tracking';
+import { formatClock } from '../../i18n';
 
 /**
  * Prominent location disclosure (PHASE4_CONTRACT §7; Google Play "prominent disclosure" / App Store purpose text).
@@ -23,7 +24,7 @@ import { consentReason, needsTrackingConsent, trackingSummary, type ConsentReaso
  * the server sent them). A new text or a changed tracking policy asks again, with a notice saying which changed.
  */
 export default function LocationDisclosure() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { from } = useLocalSearchParams<{ from?: string }>();
   const online = useApp((s) => s.online);
   // Already agreed (opened from Profile): read-only review, nothing to accept.
@@ -126,6 +127,8 @@ export default function LocationDisclosure() {
                 ...l.params,
                 mode: l.key === 'mode' ? t(`tracking.mode.${tracking.mode}`, { defaultValue: tracking.mode }) : undefined,
                 days: l.key === 'days' && tracking.trackingDays ? t(`tracking.days.${tracking.trackingDays}`, { defaultValue: tracking.trackingDays }) : undefined,
+                // Review L10: start / end in the organization's 12 / 24 h clock.
+                ...(l.key === 'hours' ? { start: formatClock(String(l.params.start), i18n.language), end: formatClock(String(l.params.end), i18n.language) } : {}),
               })}
             </Body>
           ))}

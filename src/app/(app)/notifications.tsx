@@ -74,7 +74,7 @@ function Notifications() {
     if (!next || moreBusy || !online) return;
     setMoreBusy(true);
     try {
-      const p = await actions.loadNotifications(next);
+      const p = await actions.loadNotifications(next, items ?? []);
       setItems(p.items);
       setNext(p.nextCursor);
     } catch (e) {
@@ -82,7 +82,7 @@ function Notifications() {
     } finally {
       setMoreBusy(false);
     }
-  }, [next, moreBusy, online]);
+  }, [next, moreBusy, online, items]);
 
   async function open(n: NotificationItem) {
     setActionError(null);

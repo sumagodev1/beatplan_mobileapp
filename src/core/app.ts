@@ -38,7 +38,7 @@ import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
-import { EMPTY_COUNTS, unsyncedTotal, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
+import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
@@ -69,7 +69,7 @@ import type { MyWeekSummary } from './weekSummary';
 import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
 import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
-import { linkOf, markReadLocally, mergeNotifications, mockPushToken, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
+import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
 import { FileReadError, FileUploadQueue, fileCounts, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
 import {
@@ -423,6 +423,7 @@ export const engine = new SyncEngine({
 const fileTransport: FileTransport = {
   presign: (body, key) => api.presignUpload(body, key),
   complete: (id, sha256) => api.completeFile(id, sha256),
+  get: (id) => api.getFile(id),
   async put(ticket, file) {
     if (ticket.url.startsWith('mock://')) return;
     let blob: Blob;
@@ -439,9 +440,9 @@ export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
-  async parentSynced(parentId) {
-    const ops = await engine.listOperations();
-    return !ops.some((o) => o.entityId === parentId && o.status !== 'SYNCED');
+  // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
+  async parentSynced(ownerId) {
+    return (await engine.unsyncedOpsFor(ownerId)).length === 0;
   },
 });
 
@@ -1163,11 +1164,13 @@ export const actions = {
    * PHASE9 §11.6: `extras` (outcomes, form values, evidence file ids, follow-up, custom data) travel inside the same
    * `complete` op, so an offline completion is atomic; file ids may name files not uploaded yet (§1).
    */
-  async completeVisit(visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}) {
+  async completeVisit(
+    visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}, files: readonly NewFileRef[] = [],
+  ) {
     assertFieldAction('visit.execute');
     const issues = completionExtrasIssues(extras);
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc);
+    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, files);
   },
   /**
    * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
@@ -1466,10 +1469,15 @@ export const actions = {
     return (await sessionVault.getJSON<NotificationItem[]>(KEYS.notificationsCache)) ?? [];
   },
   /** Online fetch; `cursor` null = first page (replaces the cache, server wins). */
-  async loadNotifications(cursor: string | null): Promise<{ items: NotificationItem[]; nextCursor: string | null }> {
+  /**
+   * `shown`: the list on screen when loading more (review L6: older pages stay on screen; only the newest
+   * NOTIFICATION_CACHE_MAX are kept offline).
+   */
+  async loadNotifications(cursor: string | null, shown?: readonly NotificationItem[]): Promise<{ items: NotificationItem[]; nextCursor: string | null }> {
     const page = await api.notifications({ status: 'all', cursor, limit: 30 });
-    const merged = mergeNotifications(await actions.cachedNotifications(), page.items, cursor === null).slice(0, 200);
-    await sessionVault.setJSON(KEYS.notificationsCache, merged);
+    const base = cursor !== null && shown ? shown : await actions.cachedNotifications();
+    const merged = mergeNotifications(base, page.items, cursor === null);
+    await sessionVault.setJSON(KEYS.notificationsCache, merged.slice(0, NOTIFICATION_CACHE_MAX));
     if (cursor === null) void actions.refreshUnreadCount();
     return { items: merged, nextCursor: page.nextCursor };
   },
@@ -1526,23 +1534,25 @@ export const actions = {
     await queueFieldOp(cancelOp('attendance_correction', id, row?.version ?? null));
   },
   /** Task action (accept / start / submit …, gate mobile.task.execute); evidence files must be referenced first. */
-  async taskAction(id: string, action: string, evidence: TaskEvidence = {}) {
+  async taskAction(id: string, action: string, evidence: TaskEvidence = {}, files: readonly NewFileRef[] = []) {
     if (!canExecuteTasks(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'task.record.execute' });
     const row = await repos.fieldRecords.get('task', id);
-    await queueFieldOp(taskActionOp(id, action, row?.version ?? null, evidence));
+    // The new evidence files are named by the op (review M9: refs written with it).
+    const ids = [...(evidence.evidenceFileIds ?? []), ...files.map((f) => f.id).filter((x) => !evidence.evidenceFileIds?.includes(x))];
+    await queueFieldOp(taskActionOp(id, action, row?.version ?? null, { ...evidence, ...(ids.length ? { evidenceFileIds: ids } : {}) }), files);
   },
   async taskProgress(id: string, note: string) {
     const row = await repos.fieldRecords.get('task', id);
     await queueFieldOp(taskProgressOp(id, row?.version ?? null, note));
   },
   /** Expense claim draft: CREATE the first time, UPDATE (whole draft) after. Returns the claim id. */
-  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput): Promise<string> {
+  /** `files`: new receipts (parent expense_item; they wait for the claim op — review H6 / M9). */
+  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = []): Promise<string> {
     if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
     const claimId = id ?? uuid();
     const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
-    const ops = await engine.listOperations();
-    const known = !!row || ops.some((o) => o.entity === 'expense_claim' && o.entityId === claimId);
-    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null));
+    const known = !!row || (await engine.unsyncedOpsFor(claimId)).length > 0;
+    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null), files);
     return claimId;
   },
   async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {
@@ -1949,7 +1959,7 @@ function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
     : { checkOutAt: new Date().toISOString(), checkOutLat: loc.lat, checkOutLng: loc.lng };
 }
 
-async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null) {
+async function transitionVisit(visitId: string, action: string, patch: Record<string, unknown>, loc: Coords | null = null, files: readonly NewFileRef[] = []) {
   const boot = get().bootstrap;
   const v = await repos.visits.get(visitId);
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
@@ -1980,9 +1990,14 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   await db.withTransactionAsync(async () => {
     await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
     if (Object.keys(extras).length) await repos.visits.setExtras(v.id, { ...(await repos.visits.extras(v.id)), ...extras });
-    await engine.enqueue({ entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version });
+    const op: NewOperation = { entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version };
+    // Review M10: after today's attendance / the visit's own CREATE that are not on the server yet.
+    await engine.enqueue({ ...op, dependsOn: await dependencyOf(op, false) });
+    // Review M9: evidence refs in the same transaction; they wait for this visit's op.
+    for (const file of files) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? v.id });
   });
   await afterLocalWrite();
+  if (files.length) await refreshCounts();
 }
 
 export type BiometricLabels = { prompt: string; cancel: string; fallback: string };
@@ -2323,7 +2338,52 @@ async function rememberConsent(body: TrackingConsentRequest) {
 }
 
 /** A Phase 9 op + its local copy in ONE transaction (nothing half-written), then the usual after-write sync. */
-async function queueFieldOp(f: FieldOp) {
+/**
+ * Review M10 (§10.3 order attendance → visit → task → expense_claim): the records an op refers to — `customerId` /
+ * `visitId` (also on expense items), a task's own visit / customer, the attendance day of a visit transition or of a
+ * correction. Returns the newest CREATE among them that is not on the server yet: the op is pushed after the record
+ * exists (a later edit of that record does not hold it back, so a refused edit never blocks other records).
+ */
+async function crossDependency(op: NewOperation): Promise<string | null> {
+  const p = (op.payload ?? {}) as Record<string, unknown>;
+  const refs = new Set<string>();
+  const add = (v: unknown) => {
+    if (typeof v === 'string' && v && v !== op.entityId) refs.add(v);
+  };
+  add(p.customerId);
+  add(p.visitId);
+  if (Array.isArray(p.items)) for (const i of p.items as Record<string, unknown>[]) (add(i?.customerId), add(i?.visitId));
+  if (op.entity === 'task') {
+    const task = (await repos.fieldRecords.get('task', op.entityId))?.record as Record<string, unknown> | undefined;
+    add(task?.visitId);
+    add(task?.customerId);
+  }
+  if (op.entity === 'visit') add((await repos.attendance.forDate(todayStr()))?.id);
+  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date))?.id);
+  let newest: OutboxOperation | null = null;
+  for (const id of refs) {
+    const create = (await engine.unsyncedOpsFor(id)).find((o) => o.op === 'CREATE');
+    if (create && (!newest || create.seq > newest.seq)) newest = create;
+  }
+  return newest?.operationId ?? null;
+}
+
+/**
+ * dependsOn of a new op: its own record's unsynced CREATE first (the record must exist), else the newest unsynced
+ * CREATE of a record it refers to, else (`ownPrevious`) its own record's previous unsynced op.
+ */
+async function dependencyOf(op: NewOperation, ownPrevious = true): Promise<string | null> {
+  const own = await engine.unsyncedOpsFor(op.entityId);
+  const create = own.find((o) => o.op === 'CREATE');
+  if (create) return create.operationId;
+  return (await crossDependency(op)) ?? (ownPrevious ? own[own.length - 1]?.operationId ?? null : null);
+}
+
+/**
+ * Review M9: the local copy, the op and the file references it names are written in ONE transaction (a crash never
+ * leaves an op naming a file the phone does not know, nor an orphan reference). Files wait for this op's record.
+ */
+async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     if (f.local) {
@@ -2331,10 +2391,9 @@ async function queueFieldOp(f: FieldOp) {
       const prev = await repos.fieldRecords.get(f.local.entity, f.local.id);
       await repos.fieldRecords.put({ ...f.local, record: { ...(prev?.record ?? {}), ...f.local.record }, version: prev?.version ?? null });
     }
-    const ops = await engine.listOperations();
-    // Same record: wait for its earlier op that is not on the server yet (CREATE before cancel / submit).
-    const prev = ops.filter((o) => o.entityId === f.op.entityId && o.status !== 'SYNCED').sort((a, b) => b.seq - a.seq)[0];
-    await engine.enqueue({ ...f.op, dependsOn: prev?.operationId ?? null });
+    await engine.enqueue({ ...f.op, dependsOn: await dependencyOf(f.op) });
+    for (const file of files) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? f.op.entityId });
   });
   await afterLocalWrite();
+  if (files.length) await refreshCounts();
 }

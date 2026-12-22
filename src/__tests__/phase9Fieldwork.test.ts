@@ -2,7 +2,7 @@
  * PHASE9_CONTRACT mobile wiring (§1 files, §2 notifications / push, §3.2 clock, §5.1 consent, §10.2 / §10.3 sync):
  * pure helpers, the sync engine (deviceTime, optional datasets), the file upload queue and the mock server.
  */
-import { SyncEngine, TransportError } from '../core/sync/syncEngine';
+import { isUnknownDataset, SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { LocalApplier, PullResponse, PushMeta, PushRequestItem, SyncTransport } from '../core/sync/types';
 import { ApiError } from '../core/api/types';
@@ -15,7 +15,8 @@ import { linkOf, markReadLocally, mergeNotifications, mockPushToken, pushTokenNe
 import { cancelOp, correctionOp, expenseActionOp, expenseDraftOp, FieldOpError, leaveRequestOp, taskActionOp } from '../core/fieldwork/ops';
 import { planFieldChange, fieldRowOfServerRecord } from '../core/fieldwork/records';
 import { consentBody, consentReason, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, trackingSummary, withLocalConsent } from '../core/fieldwork/tracking';
-import { canBeTracked, canExecuteTasks, canPullDataset, canUseLeave, pushPermissionsFor } from '../core/authz';
+import { AUTHZ_SEED } from '../core/api/authzSeed.generated';
+import { canBeTracked, canExecuteTasks, canPullDataset, canUseLeave, gateAllows, PHASE9_GATE_KEYS, phase9GateSet, pushPermissionsFor } from '../core/authz';
 import { ENTITY_MODULE, DATASET_MODULE } from '../core/modules';
 import { resolveNavigation } from '../ui/navItems';
 
@@ -26,6 +27,14 @@ const config = (over: Partial<TrackingConfig> = {}): TrackingConfig =>
     consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false, acceptedAt: null }, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: null,
     ...over,
   })!;
+
+describe('review M11: Phase 9 gates from the seed only', () => {
+  it('every gate set is the generated seed\'s; an empty set denies once permissions are known', () => {
+    for (const g of PHASE9_GATE_KEYS) expect(phase9GateSet(g)).toEqual((AUTHZ_SEED.gates as Record<string, readonly string[]>)[g]);
+    expect(gateAllows({ permissions: ['anything'], authzVersion: 1 }, [])).toBe(false);
+    expect(canUseLeave({ permissions: ['visit.execute'], authzVersion: 1 })).toBe(false);
+  });
+});
 
 describe('§5.1 tracking consent helpers', () => {
   it('asks when required and not accepted; never without a config (older server)', () => {
@@ -121,6 +130,8 @@ describe('§10.3 Phase 9 records + ops', () => {
     expect(planFieldChange('tasks', { entity: 'task', id: 't1', deleted: true } as never, false)).toEqual({ kind: 'delete', entity: 'task', id: 't1' });
     expect(planFieldChange('leave', { entity: 'leave_balance_v2', id: 'b', record: { id: 'b', version: 3 } } as never, false)).toMatchObject({ kind: 'upsert', row: { entity: 'leave_balance_v2', dataset: 'leave', version: 3 } });
     expect(fieldRowOfServerRecord('expense_claim', { id: 'e1', version: 4 }, 'x')).toMatchObject({ dataset: 'expenses', version: 4 });
+    // Review L7: an unknown entity is never filed under a pull dataset (a reset of that dataset would wipe it).
+    expect(fieldRowOfServerRecord('future_thing', { id: 'z1' }, 'x').dataset).toBe('unknown');
   });
   it('op builders: operation per action, validation before queueing', () => {
     const leave = leaveRequestOp('l1', { typeCode: 'CL', fromDate: '2026-12-22', toDate: '2026-12-23', reason: 'Trip' });
@@ -183,7 +194,7 @@ describe('sync engine: deviceTime + optional Phase 9 datasets', () => {
         return [];
       },
       async pull(ds: string): Promise<PullResponse> {
-        if (ds === 'tasks') throw new TransportError('VALIDATION_FAILED', 'dataset: unknown');
+        if (ds === 'tasks') throw new TransportError('VALIDATION_FAILED', 'dataset: unknown', false, [{ path: 'dataset', code: 'INVALID' }] as never);
         pulled.push(ds);
         return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
       },
@@ -197,10 +208,31 @@ describe('sync engine: deviceTime + optional Phase 9 datasets', () => {
     expect(report.skippedDatasets).toContain('tasks');
     expect(pulled).toEqual(['customers', 'leave']);
   });
+  it('review M8: any other validation error of an optional dataset (bad cursor) is NOT read as an older server', async () => {
+    expect(isUnknownDataset('VALIDATION_FAILED', [{ path: 'cursor', code: 'INVALID' }])).toBe(false);
+    expect(isUnknownDataset('NOT_FOUND', undefined)).toBe(false);
+    expect(isUnknownDataset('VALIDATION_FAILED', { issues: [{ path: 'dataset', code: 'INVALID' }] })).toBe(true);
+    const transport: SyncTransport = {
+      async push() {
+        return [];
+      },
+      async pull(ds: string): Promise<PullResponse> {
+        if (ds === 'tasks') throw new TransportError('VALIDATION_FAILED', 'cursor', false, [{ path: 'cursor', code: 'INVALID' }] as never);
+        return { changes: [], nextCursor: 'c', hasMore: false, resetRequired: false };
+      },
+    };
+    const engine = new SyncEngine({
+      store: new MemoryOutboxStore(), transport, applier, cursors: new MemoryCursorStore(), uuid: () => 'x', jitter: () => 1,
+      datasets: ['tasks'], optionalDatasets: ['tasks'],
+    });
+    const report = await engine.syncNow();
+    expect(report.error).toBe('VALIDATION_FAILED');
+    expect(report.skippedDatasets ?? []).not.toContain('tasks');
+  });
 });
 
 describe('§1 file upload queue (files after data, never deleted)', () => {
-  function setup(transport: Partial<FileTransport> = {}, parentSynced = async () => true) {
+  function setup(transport: Partial<FileTransport> = {}, parentSynced: (id: string) => Promise<boolean> = async () => true) {
     const store = new MemoryFileRefStore();
     const calls: string[] = [];
     const t: FileTransport = {
@@ -214,6 +246,10 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
       async complete(id) {
         calls.push(`complete:${id}`);
         return { id, purpose: 'TASK_EVIDENCE', status: 'READY', flags: [] };
+      },
+      async get(id) {
+        calls.push(`get:${id}`);
+        return { status: 'READY' };
       },
       ...transport,
     };
@@ -255,6 +291,47 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect((await refused.store.get('f1'))?.status).toBe('FAILED');
     await refused.q.retry('f1');
     expect((await refused.store.get('f1'))?.status).toBe('PENDING_UPLOAD');
+  });
+  it('review H5: a READY ticket (app died after complete) → UPLOADED without PUT / complete', async () => {
+    const { store, q, calls } = setup({
+      async presign(body) {
+        calls.push(`presign:${body.fileId}`);
+        return { fileId: body.fileId!, method: 'PUT', url: 'mock://x', headers: {}, expiresAt: '', maxBytes: 1e9, status: 'READY' };
+      },
+    });
+    await q.add(file('f1'));
+    expect((await q.run()).uploaded).toBe(1);
+    expect(calls).toEqual(['presign:f1']);
+    expect((await store.get('f1'))?.status).toBe('UPLOADED');
+  });
+  it('review H5: complete refused CONFLICT NOT_PENDING → success when GET /files/:id says READY; FAILED otherwise', async () => {
+    const notPending = async () => { throw new ApiError('CONFLICT', 'not pending', false, { reason: 'NOT_PENDING' }); };
+    const ok = setup({ complete: notPending });
+    await ok.q.add(file('f1'));
+    expect((await ok.q.run()).uploaded).toBe(1);
+    expect(ok.calls).toEqual(['presign:f1', 'put:f1', 'get:f1']);
+    expect((await ok.store.get('f1'))?.status).toBe('UPLOADED');
+    const bad = setup({ complete: notPending, async get() { return { status: 'QUARANTINED' }; } });
+    await bad.q.add(file('f1'));
+    expect((await bad.q.run()).failed).toBe(1);
+    expect((await bad.store.get('f1'))?.status).toBe('FAILED');
+  });
+  it('review H6: waits on the owner record (claim) when the parent is a child (expense item); NOT_FOUND while unsynced = waiting', async () => {
+    const seen: string[] = [];
+    let ownerSynced = false;
+    const { store, q } = setup({}, async (id: string) => (seen.push(id), ownerSynced));
+    await q.add({ ...file('r1', 'item-1'), parentType: 'expense_item', ownerEntityId: 'claim-1' });
+    expect((await q.run()).waiting).toBe(1);
+    expect(seen).toEqual(['claim-1']);
+    // Synced as far as the phone knows, but the server does not see the parent yet → back to waiting, never FAILED.
+    let synced = true;
+    const racing = setup({ async presign() { synced = false; throw new ApiError('NOT_FOUND', 'parent', false); } }, async () => synced);
+    await racing.q.add({ ...file('r2', 'item-2'), parentType: 'expense_item', ownerEntityId: 'claim-2' });
+    expect((await racing.q.run()).waiting).toBe(1);
+    expect((await racing.store.get('r2'))).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 0 });
+    ownerSynced = true;
+    expect((await q.run()).uploaded).toBe(1);
+    expect((await store.get('r1'))?.status).toBe('UPLOADED');
   });
   it('app killed mid-upload → UPLOADING goes back to the queue', async () => {
     const store = new MemoryFileRefStore();
@@ -361,6 +438,17 @@ describe('mock server (Phase 9 shapes)', () => {
     expect((await m.presignUpload(body)).fileId).toBe('f1');
     await expect(m.completeFile('f1', 'b'.repeat(64))).rejects.toMatchObject({ code: 'CONFLICT' });
     expect((await m.completeFile('f1', 'a'.repeat(64))).status).toBe('READY');
+    // Review H5: like the server — a READY file answers a ticket with status READY, a second complete is NOT_PENDING.
+    expect((await m.presignUpload(body)).status).toBe('READY');
+    await expect(m.completeFile('f1', 'a'.repeat(64))).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'NOT_PENDING' } });
+    expect((await m.getFile('f1')).status).toBe('READY');
+  });
+  it('files: a parent the caller cannot see yet → 404 NOT_FOUND (the queue waits for its record)', async () => {
+    const { m } = mock();
+    const body = { fileId: 'r1', purpose: 'EXPENSE_RECEIPT' as const, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parent: { type: 'expense_item', id: 'item-x' } };
+    await expect(m.presignUpload(body)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await m.applyOp({ operationId: 'c1', entity: 'expense_claim', entityId: 'claim-x', op: 'CREATE', payload: { periodFrom: '2026-12-01', periodTo: '2026-12-01', items: [{ id: 'item-x', typeCode: 'TA', date: '2026-12-01', amount: 1 }] }, baseVersion: null } as never);
+    expect((await m.presignUpload(body)).status).toBe('PENDING_UPLOAD');
   });
 });
 

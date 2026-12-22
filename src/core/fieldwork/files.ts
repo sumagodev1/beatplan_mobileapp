@@ -21,6 +21,11 @@ export type LocalFileRef = {
   purpose: FilePurpose;
   parentType: string | null;
   parentId: string | null;
+  /**
+   * Review H6: the sync record (op entity id) the upload waits for — the parent may be a child of it (an expense item
+   * of a claim, an attendance day of a correction …). Null = wait on `parentId` (same record).
+   */
+  ownerEntityId: string | null;
   localUri: string;
   mime: string;
   sizeBytes: number;
@@ -53,6 +58,8 @@ export interface FileTransport {
   /** PUT the local bytes to the ticket URL. Throws FileReadError when the local file cannot be read. */
   put(ticket: FileUploadTicket, file: LocalFileRef): Promise<void>;
   complete(id: string, sha256: string): Promise<{ status: string }>;
+  /** GET /files/:id — the server's status of a file (review H5: a complete refused NOT_PENDING is checked here). */
+  get(id: string): Promise<{ status: string }>;
 }
 
 /** The local file is not readable any more (deleted from the cache / storage). */
@@ -63,15 +70,18 @@ export class FileReadError extends Error {
   }
 }
 
+/** The record a file waits for before it is uploaded ("files after data"). */
+export const ownerOf = (f: Pick<LocalFileRef, 'ownerEntityId' | 'parentId'>) => f.ownerEntityId ?? f.parentId;
+
 /** Server refusals a re-send cannot fix (the file is kept and shown; the user re-captures in Phase 10 screens). */
 const PERMANENT = new Set(['VALIDATION_FAILED', 'CONFLICT', 'FORBIDDEN', 'STORAGE_LIMIT_EXCEEDED', 'NOT_FOUND']);
 
 export type NewFileRef = Pick<LocalFileRef, 'id' | 'purpose' | 'localUri' | 'mime' | 'sizeBytes' | 'sha256'> &
-  Partial<Pick<LocalFileRef, 'parentType' | 'parentId' | 'fileName' | 'capturedAt' | 'lat' | 'lng'>>;
+  Partial<Pick<LocalFileRef, 'parentType' | 'parentId' | 'ownerEntityId' | 'fileName' | 'capturedAt' | 'lat' | 'lng'>>;
 
 export function newFileRef(input: NewFileRef, now: number): LocalFileRef {
   return {
-    parentType: null, parentId: null, fileName: null, capturedAt: null, lat: null, lng: null,
+    parentType: null, parentId: null, ownerEntityId: null, fileName: null, capturedAt: null, lat: null, lng: null,
     ...input,
     status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null, createdAt: now, updatedAt: now,
   };
@@ -163,15 +173,16 @@ export class FileUploadQueue {
     const all = (await this.deps.store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD').sort((a, b) => a.createdAt - b.createdAt);
     for (const f of all) {
       if (!force && f.nextAttemptAt > t) continue;
-      if (f.parentId && !(await this.deps.parentSynced(f.parentId))) {
+      const owner = ownerOf(f);
+      if (owner && !(await this.deps.parentSynced(owner))) {
         report.waiting++;
         continue;
       }
       await this.deps.store.update(f.id, { status: 'UPLOADING', updatedAt: this.now() });
       try {
         const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
-        await this.deps.transport.put(ticket, f);
-        const done = await this.deps.transport.complete(f.id, f.sha256);
+        // Review H5: the same id is already READY with this hash (the app died after complete): nothing to send.
+        const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f);
         if (done.status === 'READY' || done.status === 'PENDING_UPLOAD') {
           // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
@@ -188,6 +199,12 @@ export class FileUploadQueue {
         }
         const code = (e as { code?: string }).code ?? 'NETWORK_ERROR';
         const retryable = (e as { retryable?: boolean }).retryable;
+        // Review H6: the parent is not visible because its record has not reached the server yet → waiting, not FAILED.
+        if (code === 'NOT_FOUND' && owner && !(await this.deps.parentSynced(owner))) {
+          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', lastError: null, updatedAt: this.now() });
+          report.waiting++;
+          continue;
+        }
         if (PERMANENT.has(code) && retryable !== true) {
           await this.deps.store.update(f.id, { status: 'FAILED', attempts: f.attempts + 1, lastError: code, updatedAt: this.now() });
           report.failed++;
@@ -204,6 +221,21 @@ export class FileUploadQueue {
       }
     }
     return report;
+  }
+
+  /** PUT + complete; a complete refused CONFLICT NOT_PENDING means an earlier run finished it: the server's status counts. */
+  private async putAndComplete(ticket: FileUploadTicket, f: LocalFileRef): Promise<{ status: string }> {
+    await this.deps.transport.put(ticket, f);
+    try {
+      return await this.deps.transport.complete(f.id, f.sha256);
+    } catch (e) {
+      const err = e as { code?: string; details?: { reason?: unknown } };
+      if (err.code === 'CONFLICT' && err.details?.reason === 'NOT_PENDING') {
+        const meta = await this.deps.transport.get(f.id);
+        if (meta.status === 'READY') return meta;
+      }
+      throw e;
+    }
   }
 }
 
