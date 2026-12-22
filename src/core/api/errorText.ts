@@ -1,4 +1,5 @@
 import { ApiError, detailNumber, detailString } from './types';
+import type { PushErrorDetails } from '../sync/types';
 import { approvalErrorReason } from '../approvals';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
 
@@ -12,6 +13,13 @@ export function isAccountStateError(e: unknown): e is ApiError & { code: Account
 }
 
 /** Error → i18n key + params (pure, testable). Unknown codes fall back to errors.UNKNOWN in the hook. */
+/** §11.12: the typed attendance-day fields of a refusal (SyncPushResult error.details), strings only. */
+export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails, 'date' | 'recordedDate' | 'recordedAt'> {
+  const d = (e.details && typeof e.details === 'object' ? e.details : {}) as PushErrorDetails;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return { date: str(d.date), recordedDate: str(d.recordedDate), recordedAt: str(d.recordedAt) };
+}
+
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   const retry = detailNumber(e, 'retryAfterSeconds');
@@ -45,8 +53,9 @@ export function describeError(e: unknown): ErrorText {
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
     // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
-    if (field === 'DATE_MISMATCH' && detailString(e, 'recordedDate')) return { key: 'errors.field.DATE_MISMATCH_date', params: { date: detailString(e, 'recordedDate') } };
-    if (field === 'DAY_CLOSED' && detailString(e, 'date')) return { key: 'errors.field.DAY_CLOSED_date', params: { date: detailString(e, 'date') } };
+    const day = attendanceDayOf(e);
+    if (field === 'DATE_MISMATCH' && day.recordedDate) return { key: 'errors.field.DATE_MISMATCH_date', params: { date: day.recordedDate } };
+    if (field === 'DAY_CLOSED' && day.date) return { key: 'errors.field.DAY_CLOSED_date', params: { date: day.date } };
     if (field === 'OUT_OF_RADIUS' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUT_OF_RADIUS_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     return { key: `errors.field.${field}` };
   }

@@ -4,7 +4,7 @@
  * off (MODULE_NOT_ENABLED), readable record flags, deviceTime always sent, `productive` never computed or sent.
  */
 import { ApiError } from '../core/api/types';
-import { describeError, FIELD_REASONS } from '../core/api/errorText';
+import { attendanceDayOf, describeError, FIELD_REASONS } from '../core/api/errorText';
 import { createMockApi } from '../core/api/mockApi';
 import { createMockFieldwork } from '../core/api/mockFieldwork';
 import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
@@ -32,6 +32,11 @@ describe('error texts: DATE_MISMATCH / DAY_CLOSED tell the user to file a correc
     expect(describeError(new ApiError('VALIDATION_FAILED', '', false, { reason: 'DATE_MISMATCH' }))).toEqual({ key: 'errors.field.DATE_MISMATCH' });
     expect(describeError(new ApiError('INVALID_TRANSITION', '', false, { reason: 'DAY_CLOSED', dayId: 'd1', date: '2026-12-19' }))).toEqual({ key: 'errors.field.DAY_CLOSED_date', params: { date: '2026-12-19' } });
     expect(describeError(new ApiError('INVALID_TRANSITION', '', false, { reason: 'DAY_CLOSED' }))).toEqual({ key: 'errors.field.DAY_CLOSED' });
+  });
+  it('typed details (cf7d310): date / recordedDate / recordedAt read as strings only', () => {
+    expect(attendanceDayOf({ details: { date: '2026-12-19', recordedDate: '2026-12-20', recordedAt: '2026-12-20T04:00:00.000Z' } })).toEqual({ date: '2026-12-19', recordedDate: '2026-12-20', recordedAt: '2026-12-20T04:00:00.000Z' });
+    expect(attendanceDayOf({ details: { date: 5, recordedDate: '' } })).toEqual({ date: undefined, recordedDate: undefined, recordedAt: undefined });
+    expect(attendanceDayOf({ details: null })).toEqual({ date: undefined, recordedDate: undefined, recordedAt: undefined });
   });
   it('every new text exists in en / hi / mr and says "correction"', () => {
     for (const loc of [en, hi, mr] as unknown as Record<string, Record<string, Record<string, string>>>[]) {

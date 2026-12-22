@@ -229,7 +229,12 @@ export type PushErrorDetails = {
   hiddenMatches?: number;
   /** PHASE9 §11.3: CONFLICT OPEN_DAY_EXISTS — the attendance day still open. */
   dayId?: string;
+  /** PHASE9 §11.3 OPEN_DAY_EXISTS / §11.12 DAY_CLOSED: the attendance day concerned. */
   date?: string;
+  /** PHASE9 §11.12 DATE_MISMATCH: the organization-local day of the recorded (server-corrected) check-in time. */
+  recordedDate?: string;
+  /** PHASE9 §11.12 DATE_MISMATCH / DAY_CLOSED: the recorded (server-corrected) check-in time. */
+  recordedAt?: string;
   /** PHASE9 §11.3: BLOCKED_BY_POLICY OUTSIDE_GEOFENCE — how far from the anchor, and its radius (metres). */
   distanceM?: number;
   radiusM?: number;

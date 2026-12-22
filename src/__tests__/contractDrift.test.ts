@@ -201,7 +201,7 @@ const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, conf
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
 const pushErrorDetails: Required<PushErrorDetails> = {
-  permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', distanceM: 0, radiusM: 0,
+  permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', recordedDate: '', recordedAt: '', distanceM: 0, radiusM: 0,
 };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };

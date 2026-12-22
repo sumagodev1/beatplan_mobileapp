@@ -1,5 +1,5 @@
 /** Refused sync ops the user cannot fix by retrying (Sync centre › Issues): what they need instead. */
-import { CORRECTION_REASONS } from '../api/errorText';
+import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
 import { CUSTOMER_LEFT_SCOPE, type OutboxOperation } from './types';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
@@ -15,7 +15,7 @@ export function correctionNeeded(op: Pick<OutboxOperation, 'status' | 'lastError
   const reason = d.reason;
   if (typeof reason !== 'string' || !(CORRECTION_REASONS as readonly string[]).includes(reason)) return null;
   const p = (op.payload ?? {}) as Record<string, unknown>;
-  const date = typeof d.date === 'string' ? d.date : typeof p.date === 'string' ? p.date : null;
+  const date = attendanceDayOf({ details: op.lastErrorDetails }).date ?? (typeof p.date === 'string' ? p.date : null);
   return { reason: reason as CorrectionReason, date };
 }
 

@@ -246,14 +246,14 @@ export function createMockApi(deps: {
         if (recordedDate !== payload.date) {
           return {
             operationId: op.operationId, status: 'REJECTED',
-            error: { code: 'VALIDATION_FAILED', message: 'payload.date: does not match the recorded check-in time', details: { reason: 'DATE_MISMATCH', recordedDate, recordedAt, issues: [{ path: 'date', code: 'DATE_MISMATCH' }] } as Record<string, unknown> },
+            error: { code: 'VALIDATION_FAILED', message: 'payload.date: does not match the recorded check-in time', details: { reason: 'DATE_MISMATCH', recordedDate, recordedAt, issues: [{ path: 'date', code: 'DATE_MISMATCH' }] } },
           };
         }
         const closed = Object.values(table).find((r) => r.date === payload.date && SERVER_CLOSED_SOURCES.includes(String(r.source)));
         if (closed && payload.date < deps.today()) {
           return {
             operationId: op.operationId, status: 'REJECTED',
-            error: { code: 'INVALID_TRANSITION', message: 'This day is already closed. Request an attendance correction instead.', details: { reason: 'DAY_CLOSED', dayId: closed.id, date: payload.date, recordedAt } as Record<string, unknown> },
+            error: { code: 'INVALID_TRANSITION', message: 'This day is already closed. Request an attendance correction instead.', details: { reason: 'DAY_CLOSED', dayId: closed.id, date: payload.date, recordedAt } },
           };
         }
         // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
