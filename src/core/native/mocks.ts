@@ -6,7 +6,7 @@
  */
 import type {
   BackgroundConfig, BackgroundLocationAdapter, BackgroundSample, BackgroundStatus, CameraAdapter, CaptureOptions, DeviceCapability,
-  DeviceFacts, DeviceInfoAdapter, DocumentAdapter, GeoFix, ImageProcessor, LocationAdapter, MediaAsset, NativeAdapters,
+  DeviceFacts, DeviceInfoAdapter, DocumentAdapter, FileStoreAdapter, GeoFix, ImageProcessor, LocationAdapter, MediaAsset, NativeAdapters,
   PermissionAdapter, PermissionStatus, ProcessOptions, PushAdapter, PushData, PushOpen, PushToken, SignatureAdapter,
 } from './types';
 import { DevicePermissionError } from './types';
@@ -187,6 +187,27 @@ export class MockSignature implements SignatureAdapter {
   }
 }
 
+/** In-memory evidence store: deterministic uri / hash, size from the asset (Jest + simulated device). */
+export class MockFileStore implements FileStoreAdapter {
+  readonly stored = new Map<string, MediaAsset>();
+  failNext = false;
+  async persist(asset: MediaAsset, id: string, ext: string) {
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error('STORAGE_FULL');
+    }
+    const uri = `file:///mock/documents/evidence/${id}.${ext}`;
+    this.stored.set(uri, asset);
+    return { uri, sizeBytes: asset.sizeBytes ?? 1024 };
+  }
+  async sha256(uri: string) {
+    // FNV-1a over the uri, repeated to 64 hex chars: stable per file, never a real digest.
+    let h = 0x811c9dc5;
+    for (let i = 0; i < uri.length; i += 1) h = Math.imul(h ^ uri.charCodeAt(i), 0x01000193) >>> 0;
+    return h.toString(16).padStart(8, '0').repeat(8);
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 export class MockPush implements PushAdapter {
   private received = emitter<PushData>();
@@ -257,6 +278,7 @@ export type MockAdapters = NativeAdapters & {
   images: MockImageProcessor;
   documents: MockDocuments;
   signature: MockSignature;
+  files: MockFileStore;
   push: MockPush;
   device: MockDevice;
 };
@@ -272,6 +294,7 @@ export function createMockAdapters(opts: { files?: MockFileResolver; autoTimer?:
     images: new MockImageProcessor(),
     documents: new MockDocuments(),
     signature: new MockSignature(opts.files),
+    files: new MockFileStore(),
     push: new MockPush(permissions),
     device: new MockDevice(),
   };

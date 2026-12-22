@@ -11,7 +11,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { env } from '../../config/env';
 import { createMockAdapters, MockBackgroundLocation, MockCamera, MockPermissions, MockPush, type MockFileResolver } from './mocks';
-import type { CameraAdapter, NativeAdapters } from './types';
+import type { CameraAdapter, FileStoreAdapter, NativeAdapters } from './types';
 
 /** Native modules the real adapters need (the Android-only intent launcher is checked on Android only). */
 export const REQUIRED_NATIVE_MODULES = [
@@ -39,6 +39,16 @@ export function setMockFileResolver(r: MockFileResolver) {
   if (current?.kind === 'mock') current = null;
 }
 
+/** expo-file-system / expo-crypto ship with every build (not part of REQUIRED_NATIVE_MODULES). */
+function realFiles(): FileStoreAdapter {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (require('./expo/files') as typeof import('./expo/files')).expoFiles;
+}
+/** A simulated device still keeps its captures as real files, so the upload queue can send them on a simulator. */
+function withRealFiles(a: NativeAdapters): NativeAdapters {
+  return { ...a, files: realFiles() };
+}
+
 function build(): NativeAdapters {
   if (override) return override;
   if (isJest) {
@@ -47,13 +57,13 @@ function build(): NativeAdapters {
   }
   if (env.apiMode === 'mock' && simulatedDevice) {
     selectionReason = 'simulated';
-    return createMockAdapters({ files: mockFiles, autoTimer: true });
+    return withRealFiles(createMockAdapters({ files: mockFiles, autoTimer: true }));
   }
   const missing = missingNativeModules();
   if (missing.length) {
     console.warn(`[native] this build lacks ${missing.join(', ')} — using simulated adapters. Rebuild the dev client (npm run ios).`);
     selectionReason = 'missing-modules';
-    return createMockAdapters({ files: mockFiles, autoTimer: true });
+    return withRealFiles(createMockAdapters({ files: mockFiles, autoTimer: true }));
   }
   selectionReason = 'real';
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -77,7 +87,7 @@ function build(): NativeAdapters {
   const push = env.push === 'mock' || (env.push === 'expo' && !useExpoToken) ? new MockPush(permissions) : x.createExpoPush({ expoProjectId: env.easProjectId, useExpoToken });
   return {
     kind: 'real', permissions, location: x.expoLocation, background, camera, images: x.expoImages, documents: x.expoDocuments,
-    signature: x.expoSignature, push, device,
+    signature: x.expoSignature, files: realFiles(), push, device,
   };
 }
 

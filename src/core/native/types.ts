@@ -138,6 +138,16 @@ export interface SignatureAdapter {
   capture(target: unknown): Promise<MediaAsset>;
 }
 
+/**
+ * PHASE10 N.9: the app's own copy of a captured file. `persist` copies the (processed) capture into
+ * `<documents>/evidence/<id>.<ext>` — the picker / camera cache may be cleared by the OS before the upload runs — and
+ * returns its size; `sha256` hashes the stored bytes (hex, lower case) for presign / complete.
+ */
+export interface FileStoreAdapter {
+  persist(asset: MediaAsset, id: string, ext: string): Promise<{ uri: string; sizeBytes: number }>;
+  sha256(uri: string): Promise<string>;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Push (§2.4, §5)
 // ---------------------------------------------------------------------------------------------------------------
@@ -186,6 +196,7 @@ export type NativeAdapters = {
   images: ImageProcessor;
   documents: DocumentAdapter;
   signature: SignatureAdapter;
+  files: FileStoreAdapter;
   push: PushAdapter;
   device: DeviceInfoAdapter;
 };
