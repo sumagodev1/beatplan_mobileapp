@@ -52,6 +52,23 @@ export interface FileRefStore {
   listAll(): Promise<LocalFileRef[]>;
   /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD (presign resumes, server idempotent). */
   resetInFlight(): Promise<number>;
+  /** Simulator re-test (1): the reference of a file whose change was removed from the phone (never uploaded). */
+  remove?(id: string): Promise<void>;
+}
+
+/**
+ * Not-uploaded files a set of removed ops referred to (any string in their payloads equal to a file id, e.g. the
+ * completion's photo ids), or that wait on a record with no unsent change left (nothing would ever carry them).
+ */
+export function filesOfRemovedOps(files: readonly LocalFileRef[], payloads: readonly unknown[], orphanedOwners: ReadonlySet<string>): LocalFileRef[] {
+  const ids = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') ids.add(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  payloads.forEach(walk);
+  return files.filter((f) => f.status !== 'UPLOADED' && (ids.has(f.id) || orphanedOwners.has(ownerOf(f) ?? '')));
 }
 
 export interface FileTransport {
@@ -275,6 +292,9 @@ export class MemoryFileRefStore implements FileRefStore {
   }
   async listAll() {
     return [...this.rows.values()].map((r) => ({ ...r }));
+  }
+  async remove(id: string) {
+    this.rows.delete(id);
   }
   async resetInFlight() {
     let n = 0;

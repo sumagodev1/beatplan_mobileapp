@@ -9,6 +9,7 @@ import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
 import { needsTrackingConsent } from '../core/fieldwork/tracking';
+import type { OutboxOperation } from '../core/sync/types';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -288,7 +289,7 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
       checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
     } as never);
     jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
-    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'att-1' } as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'att-1', checkInAt: '2026-12-22T03:30:00.000Z', checkOutAt: null } as never);
     unsynced({ 'att-1': [{ op: 'CREATE', operationId: 'op-att', seq: 1 }] });
     const enqueue = jest.spyOn(engine, 'enqueue');
     await actions.checkInVisit('v-7', { lat: 1, lng: 2 });
@@ -329,5 +330,47 @@ describe('simulator run M3: logout wipe removes the evidence files', () => {
     mockFsCalls.length = 0;
     await actions.logout(false);
     expect(mockFsCalls).toEqual([]);
+  });
+});
+
+describe('simulator re-test (1): attendance first and removing a refused check-in with what waits on it', () => {
+  const visit = (me: string) => ({
+    id: 'v-9', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+    checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
+  });
+  it('no check-in for the day / the day checked out → refused on the phone with the reason, nothing queued', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit(useApp.getState().bootstrap!.user.id) as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    await expect(actions.checkInVisit('v-9', { lat: 1, lng: 2 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'ATTENDANCE_REQUIRED' } });
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a', checkInAt: '2026-12-22T03:00:00Z', checkOutAt: '2026-12-22T12:00:00Z' } as never);
+    await expect(actions.checkInVisit('v-9', { lat: 1, lng: 2 })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'DAY_CHECKED_OUT' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  it('Remove takes the refused check-in, the completion waiting on it and the completion photos', async () => {
+    await signIn();
+    const base = { entity: 'visit', entityId: 'v-9', op: 'ACTION', baseVersion: 1, attempts: 1, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null };
+    const ci = { ...base, operationId: 'op-ci', seq: 1, action: 'check_in', payload: {}, dependsOn: null, status: 'FAILED', lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'ATTENDANCE_REQUIRED' } } as unknown as OutboxOperation;
+    const done = { ...base, operationId: 'op-done', seq: 2, action: 'complete', payload: { status: 'COMPLETED', photoFileIds: ['ph-1'] }, dependsOn: 'op-ci', status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'op-ci' } } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'dependentsOf').mockResolvedValue([done]);
+    const discarded: string[] = [];
+    jest.spyOn(engine, 'discard').mockImplementation(async (id, allowed) => {
+      const o = id === 'op-ci' ? ci : done;
+      if (!allowed(o)) return null;
+      discarded.push(id);
+      return o;
+    });
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    jest.spyOn(engine, 'refetchDataset').mockResolvedValue(undefined as never);
+    const file = { id: 'ph-1', parentId: 'v-9', ownerEntityId: null, status: 'PENDING_UPLOAD', localUri: 'file:///app/Documents/evidence/ph-1.jpg' };
+    mockDb.getAllAsync.mockImplementation((async (sql: string) => (sql.includes('FROM files') ? [{ ...file, local_uri: file.localUri, parent_id: 'v-9' }] : [])) as never);
+    mockFsCalls.length = 0;
+    await actions.discardUnsendableOp('op-ci');
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(discarded).toEqual(['op-ci', 'op-done']);
+    expect(mockDb.runAsync).toHaveBeenCalledWith('DELETE FROM files WHERE id = ?', ['ph-1']);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/ph-1.jpg']);
   });
 });

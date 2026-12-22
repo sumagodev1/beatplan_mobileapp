@@ -4,7 +4,7 @@
  * never an issue (red) and never in alert badges.
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
-import { CUSTOMER_LEFT_SCOPE, isHeldOp, type OutboxOperation } from '../core/sync/types';
+import { CUSTOMER_LEFT_SCOPE, isHeldOp, permanentForbidden, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
 export { alreadyOnServer, canDiscard, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
 
@@ -98,6 +98,8 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   const info = forbiddenInfo(op);
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  // Simulator re-test (1): refused for a rule of the work itself (ATTENDANCE_REQUIRED …), not a permission.
+  if (info.reason && !info.permission && permanentForbidden(op.lastErrorCode, op.lastErrorDetails)) return { key: `errors.field.${info.reason}`, code: `FORBIDDEN · ${info.reason}`, disclosure: false };
   // PHASE7 §11.7.4: a transition with several permissions names them all (any one of them is enough).
   const keys = info.anyOf.length > 1 ? info.anyOf.join(' / ') : info.permission;
   return {

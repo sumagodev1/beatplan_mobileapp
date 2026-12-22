@@ -83,3 +83,18 @@ export function completionWarnings(
   if (req.signatureRequired && !v.signature) out.push({ key: blockEvidence ? 'visit.warn.signature' : 'visit.warn.signatureFlag', blocking: blockEvidence });
   return out;
 }
+
+/**
+ * Simulator re-test (1): attendance first — a visit entering IN_PROGRESS needs an open attendance day when policy
+ * `visit.requireAttendance` is true (the server refuses FORBIDDEN ATTENDANCE_REQUIRED otherwise; the server's default
+ * is true, so only an explicit `false` lets the phone skip it). DAY_CHECKED_OUT = the day is already closed (phone text).
+ */
+export function attendanceGate(
+  policy: VisitPolicySection,
+  day: { checkInAt: string | null; checkOutAt: string | null } | null | undefined,
+): 'ATTENDANCE_REQUIRED' | 'DAY_CHECKED_OUT' | null {
+  if (policy?.requireAttendance === false) return null;
+  if (!day?.checkInAt) return 'ATTENDANCE_REQUIRED';
+  if (day.checkOutAt) return 'DAY_CHECKED_OUT';
+  return null;
+}

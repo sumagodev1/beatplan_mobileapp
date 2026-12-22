@@ -102,6 +102,8 @@ export const FIELD_REASONS = [
   'UNPLANNED_NOT_ALLOWED', 'ATTENDANCE_REQUIRED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
   // §11.12 attendance check-in: the day of the recorded time ≠ payload.date / a past day the server already closed.
   'DATE_MISMATCH', 'DAY_CLOSED',
+  // simulator re-test (1): phone check before a visit check-in — the day's attendance is already checked out.
+  'DAY_CHECKED_OUT',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

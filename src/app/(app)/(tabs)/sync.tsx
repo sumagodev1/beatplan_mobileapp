@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp } from '../../../core/app';
-import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
+import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
 import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
@@ -134,11 +134,29 @@ export default function SyncCentre() {
           recordName={names.data?.get(op.entityId) ?? null}
           waiting={waitsForEarlierChange(op, ops)}
           laterEdits={laterEditsOf(op, ops)}
+          dependents={dependentsCount(op, ops)}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
       ))}
     </Screen>
   );
+}
+
+/** Simulator re-test (1): unsent changes that wait (through dependsOn) on this one — removed together with it. */
+function dependentsCount(op: OutboxOperation, ops: readonly OutboxOperation[]): number {
+  const ids = new Set([op.operationId]);
+  let n = 0;
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of ops) {
+      if (o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId) && o.status !== 'SYNCED') {
+        ids.add(o.operationId);
+        n++;
+        grew = true;
+      }
+    }
+  }
+  return n;
 }
 
 /** Review M1: unsent later changes of the same local record (discarded if the user picks "use existing"). */
@@ -170,7 +188,7 @@ function payloadSummary(payload: Record<string, unknown>, t: (k: string, o?: Rec
     .join('\n');
 }
 
-function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -214,7 +232,7 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
   const online = useApp((s) => s.online);
   const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op));
   const confirmDiscardUnsendable = () =>
-    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardUnsendableBody')}\n\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))}`, [
+    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardUnsendableOp(op.operationId).catch(() => Alert.alert(t('sync.discardConfirmTitle'), t('sync.discardNeedsConnection'))) },
     ]);
@@ -305,6 +323,11 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
         <>
           <Body testID="op-already-on-server">{t('sync.alreadyOnServer')}</Body>
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+        </>
+      ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_REFUSED ? (
+        <>
+          <Body testID="op-dependency-refused">{t('sync.dependencyRefused')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: DEPENDENCY_REFUSED })}</Body>
         </>
       ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_MISSING ? (
         <>

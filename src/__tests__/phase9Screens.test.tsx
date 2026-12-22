@@ -5,7 +5,7 @@
  * the screen's states, and that dark mode paints the dark surfaces.
  */
 import { Alert, StyleSheet } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import i18n, { formatDate, formatDateTime, setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, engine, repos, useApp } from '../core/app';
@@ -245,6 +245,36 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
     expect(await screen.findByTestId('discard-op-offline')).toBeTruthy();
     expect(screen.getByTestId('discard-op').props.accessibilityState?.disabled).toBe(true);
+  });
+
+  it('simulator re-test: each refused card on its own — attendance refusal readable, waiting completion blocked, MIN_DURATION; none offers Retry', async () => {
+    const base = { entity: 'visit', entityId: 'v-1', op: 'ACTION', baseVersion: 1, attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null, status: 'FAILED' };
+    const ops = [
+      { ...base, operationId: 'op-ci', seq: 1, action: 'check_in', payload: { status: 'IN_PROGRESS' }, dependsOn: null, lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'ATTENDANCE_REQUIRED' } },
+      { ...base, operationId: 'op-done', seq: 2, action: 'complete', payload: { status: 'COMPLETED' }, dependsOn: 'op-ci', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'op-ci' } },
+      { ...base, operationId: 'op-short', seq: 3, entityId: 'v-2', action: 'complete', payload: { status: 'COMPLETED' }, dependsOn: null, lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: 2, actualMinutes: 1 } }] } },
+    ] as unknown as Awaited<ReturnType<typeof engine.listOperations>>;
+    jest.spyOn(engine, 'listOperations').mockResolvedValue(ops);
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(null);
+    const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    const cards = await screen.findAllByTestId('op-FAILED');
+    expect(cards).toHaveLength(3);
+    const att = cards.find((c) => within(c).queryByText(tr('errors.field.ATTENDANCE_REQUIRED')))!;
+    const dep = cards.find((c) => within(c).queryByTestId('op-dependency-refused'))!;
+    const short = cards.find((c) => within(c).queryByText(tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 })))!;
+    expect(att && dep && short).toBeTruthy();
+    for (const c of [att, dep, short]) {
+      expect(within(c).queryByTestId('retry-op')).toBeNull();
+      expect(within(c).getByTestId('discard-op')).toBeTruthy();
+    }
+    expect(within(att).queryByText(tr('errors.FORBIDDEN'))).toBeNull();
+    await act(async () => fireEvent.press(within(att).getByTestId('discard-op')));
+    expect(alert.mock.calls[0]![1]).toContain(tr('sync.discardWithDependents', { count: 1 }));
+    expect(discard).toHaveBeenCalledWith('op-ci');
+    expectNoRawKeys();
   });
 
   it('simulator run L4: notification times follow the organization 24 h setting', async () => {

@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { isHeldOp, MODULE_NOT_ENABLED, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentForbidden, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   CursorStore,
   LocalApplier,
@@ -41,6 +41,12 @@ export type SyncEngineDeps = {
    * the app hides the module and tells the user (no session end).
    */
   onModuleDisabled?: (moduleKey: string) => void;
+  /**
+   * Simulator re-test (1): a FAILED op no resend or fix on the phone can turn into an acceptance; ops depending on it
+   * are marked DEPENDENCY_REFUSED instead of waiting silently. Default: permanent FORBIDDEN reasons only (refusals with
+   * their own way out — duplicate sheet, evidence to add — keep their dependents waiting).
+   */
+  isFinalRefusal?: (op: OutboxOperation) => boolean;
   /**
    * The server said SUBSCRIPTION_EXPIRED (push result or pull 403) before the bootstrap knew: the app marks the
    * subscription inactive until the next bootstrap refresh says otherwise (no session end).
@@ -286,8 +292,51 @@ export class SyncEngine {
     return report;
   }
 
+  /**
+   * Simulator re-test (1), before each push: a policy block kept by an older build for a permanent FORBIDDEN reason
+   * becomes the refusal it is; an op marked DEPENDENCY_REFUSED whose dependency is queued again (Retry) waits again.
+   */
+  private async settleRefusals() {
+    const all = await this.deps.store.listAll();
+    const byId = new Map(all.map((o) => [o.operationId, o]));
+    const t = this.now();
+    let changed = false;
+    for (const o of all) {
+      if (o.status === 'BLOCKED_BY_POLICY' && permanentForbidden(o.lastErrorCode, o.lastErrorDetails)) {
+        await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
+        changed = true;
+      } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
+        const dep = byId.get(o.dependsOn);
+        if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
+          await this.deps.store.update(o.operationId, { status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t });
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.emit();
+  }
+
+  /** Ops that wait (directly or through a chain) on `operationId` and were not sent: removed together with it. */
+  async dependentsOf(operationId: string): Promise<OutboxOperation[]> {
+    const all = await this.deps.store.listAll();
+    const out: OutboxOperation[] = [];
+    const ids = new Set([operationId]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const o of all) {
+        if (o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId) && o.status !== 'SYNCED' && o.status !== 'SYNCING') {
+          ids.add(o.operationId);
+          out.push(o);
+          grew = true;
+        }
+      }
+    }
+    return out;
+  }
+
   private async pushAll(report: SyncReport, force: boolean) {
     // Loop batches until nothing pushable remains (bounded to avoid infinite loops).
+    await this.settleRefusals();
     for (let guard = 0; guard < 100; guard++) {
       const queued = await this.deps.store.listQueued();
       const t = this.now();
@@ -320,6 +369,17 @@ export class SyncEngine {
             // Review M2: a missing dependency is NOT satisfied (the op could overtake its CREATE): visible issue.
             await this.deps.store.update(op.operationId, {
               status: 'FAILED', lastErrorCode: DEPENDENCY_MISSING, lastErrorMessage: 'The change this one waits for is not on this phone', lastErrorDetails: { dependsOn: op.dependsOn }, updatedAt: t,
+            });
+            report.failed++;
+            this.emit();
+            continue;
+          }
+          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentForbidden(o.lastErrorCode, o.lastErrorDetails)))(dep);
+          if (final || (dep.status === 'SYNCED' && dep.resolution === 'DISCARDED')) {
+            // Simulator re-test (1): the change this one builds on was refused / removed — never stuck QUEUED silently.
+            await this.deps.store.update(op.operationId, {
+              status: 'FAILED', lastErrorCode: DEPENDENCY_REFUSED, lastErrorMessage: 'The change this one waits for was refused',
+              lastErrorDetails: { dependsOn: op.dependsOn, refusedCode: dep.lastErrorCode ?? null }, updatedAt: t,
             });
             report.failed++;
             this.emit();
@@ -436,6 +496,14 @@ export class SyncEngine {
         report.failed++;
         return;
       case 'BLOCKED_BY_POLICY': {
+        // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
+        if (permanentForbidden(r.error?.code, r.error?.details)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+          });
+          report.failed++;
+          return;
+        }
         // Not failed and never dropped: the server did NOT record the op (PHASE3_CONTRACT §4), so the phone keeps it
         // with the same operationId. MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED are "on hold" until a bootstrap
         // refresh turns the module / subscription back on (releaseHeld); other policy blocks wait for a manual retry.

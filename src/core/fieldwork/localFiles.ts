@@ -37,7 +37,8 @@ export function isOwnFile(uri: string, roots: readonly string[]): boolean {
  * Remove the evidence folders and the referenced own files. Never throws (logout must finish); returns how many
  * deletions failed, for the caller's log.
  */
-export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[]): number {
+/** `folders: false` deletes only the listed own files (one removed change), not the whole evidence folders. */
+export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[], opts: { folders?: boolean } = {}): number {
   let failed = 0;
   const attempt = (fn: () => void) => {
     try {
@@ -51,7 +52,9 @@ export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[]): nu
     roots = fs.roots();
   });
   for (const uri of new Set(localUris)) if (isOwnFile(uri, roots)) attempt(() => fs.deleteFile(uri));
-  attempt(() => fs.deleteDirectory('document', EVIDENCE_DIR));
-  attempt(() => fs.deleteDirectory('cache', EVIDENCE_DIR));
+  if (opts.folders !== false) {
+    attempt(() => fs.deleteDirectory('document', EVIDENCE_DIR));
+    attempt(() => fs.deleteDirectory('cache', EVIDENCE_DIR));
+  }
   return failed;
 }

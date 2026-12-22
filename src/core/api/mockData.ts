@@ -59,7 +59,7 @@ export const demoNavigation: Navigation = seedMobileNavigation();
 export const demoEffectivePolicy: EffectivePolicy = {
   gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
   attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
-  visit: { radiusM: 200, allowUnplanned: true, minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK' },
+  visit: { radiusM: 200, allowUnplanned: true, requireAttendance: true, minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK' },
   beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
   customer: { onboardingNeedsVerification: true, fuzzyNameMatch: true, duplicateRadiusM: 200, duplicateNameThreshold: 0.8 },

@@ -169,6 +169,10 @@ export class SqliteFileRefStore implements FileRefStore {
     const d = await this.db();
     return (await d.getAllAsync<Record<string, unknown>>('SELECT * FROM files ORDER BY created_at')).map(fileFromRow);
   }
+  async remove(id: string) {
+    const d = await this.db();
+    await d.runAsync('DELETE FROM files WHERE id = ?', [id]);
+  }
   async resetInFlight() {
     const d = await this.db();
     const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD' WHERE status = 'UPLOADING'");

@@ -247,3 +247,20 @@ export type PushErrorDetails = {
  * removes the customer and turns the op into an issue (FAILED, this code + `details.reason`) instead of dropping it.
  */
 export const CUSTOMER_LEFT_SCOPE = { code: 'SCOPE_VIOLATION', reason: 'CUSTOMER_LEFT_SCOPE' } as const;
+
+/**
+ * Simulator re-test (1): FORBIDDEN details.reason values that refuse the op AS RECORDED (time, place, owner, the day's
+ * attendance) — a resend meets the same rule. The engine stores them as refused (FAILED), not as a policy block that
+ * waits for a Retry, so the card offers "Remove from phone" and the ops after them stop waiting silently.
+ */
+export const PERMANENT_FORBIDDEN_REASONS: ReadonlySet<string> = new Set([
+  'ATTENDANCE_REQUIRED', 'DAY_CHECKED_OUT', 'NOT_OWN_VISIT', 'UNPLANNED_NOT_ALLOWED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
+  'OUTSIDE_GEOFENCE', 'MOCK_LOCATION', 'OFFLINE_NOT_ALLOWED',
+]);
+export function permanentForbidden(code: string | null | undefined, details: unknown): boolean {
+  if (code !== 'FORBIDDEN' || !details || typeof details !== 'object') return false;
+  const d = details as Record<string, unknown>;
+  return typeof d.reason === 'string' && PERMANENT_FORBIDDEN_REASONS.has(d.reason) && typeof d.permission !== 'string';
+}
+/** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */
+export const DEPENDENCY_REFUSED = 'DEPENDENCY_REFUSED';

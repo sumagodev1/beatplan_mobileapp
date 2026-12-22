@@ -56,6 +56,7 @@ import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone } from './orgTime';
 import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
+import { attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
@@ -66,7 +67,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard, leftScopeIssue } from './sync/refusals';
+import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
 import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
@@ -74,7 +75,7 @@ import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingCo
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
+import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, correctionOp, expenseActionOp, expenseDraftOp, leaveRequestOp, taskActionOp, taskProgressOp,
   type CorrectionInput, type ExpenseDraftInput, type FieldOp, type LeaveInput, type TaskEvidence,
@@ -379,6 +380,7 @@ export const engine = new SyncEngine({
   store: new SqliteOutboxStore(syncDb),
   cursors: new SqliteCursorStore(syncDb),
   applier: syncRepos.applier,
+  isFinalRefusal,
   uuid,
   transport: {
     async push(ops, meta) {
@@ -1386,15 +1388,25 @@ export const actions = {
   async discardUnsendableOp(operationId: string) {
     // Server wins: the server's copy is loaded right after, so this needs a connection (the Sync card says so).
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
-    const op = await engine.discard(
-      operationId,
-      (o) => canDiscard(o) && !leftScopeIssue(o),
-      (o) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null }),
-    );
+    const log = (o: OutboxOperation) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
+    // Simulator re-test (1): the changes that wait on this one (a completion after a refused check-in) go with it.
+    const dependents = await engine.dependentsOf(operationId);
+    const op = await engine.discard(operationId, (o) => canDiscard(o) && !leftScopeIssue(o), log);
     if (op) {
-      await syncRepos.applier.forgetRecord?.(op.entity, op.entityId);
-      const ds = DISCARD_REFETCH[op.entity];
-      if (ds) await engine.refetchDataset(ds);
+      const removed = [op];
+      for (const d of dependents) {
+        const gone = await engine.discard(d.operationId, () => true, log);
+        if (gone) removed.push(gone);
+      }
+      // …and the photos / files those changes carried (never uploaded; nothing would send them now).
+      const orphaned = new Set<string>();
+      for (const r of removed) if (!(await engine.unsyncedOpsFor(r.entityId)).length) orphaned.add(r.entityId);
+      const store = new SqliteFileRefStore(syncDb);
+      const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
+      for (const f of files) await store.remove(f.id);
+      if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => f.localUri), { folders: false });
+      for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+      for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
     }
     await afterLocalWrite();
     if (op) void actions.syncNow();
@@ -2023,6 +2035,11 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!isOwnVisit(v, boot.user.id)) throw new ApiError('FORBIDDEN', 'This visit belongs to someone else', false, { reason: 'NOT_OWN_VISIT' });
   const to = nextStateFor(boot.workflows.visit, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
+  // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
+  if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
+    const gate = attendanceGate(boot.policy?.visit, await repos.attendance.forDate(todayStr()));
+    if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
+  }
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
   const tr = transitionFor(boot.workflows.visit, v.status, action);
   const missing: string[] = [];

@@ -460,7 +460,10 @@
       "toDate": "To",
       "typeCode": "Type",
       "title": "Title"
-    }
+    },
+    "dependencyRefused": "It waits for a change the server refused, so it cannot be sent. Remove that change (it goes together with this one and its photos).",
+    "discardWithDependents_one": "1 change that waits for it (with its photos) is removed too.",
+    "discardWithDependents_other": "{{count}} changes that wait for it (with their photos) are removed too."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -639,7 +642,8 @@
       "DATE_MISMATCH": "The check-in time is on a different day than the attendance day. File an attendance correction for that day instead.",
       "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the attendance day. File an attendance correction instead.",
       "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
-      "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it."
+      "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it.",
+      "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
