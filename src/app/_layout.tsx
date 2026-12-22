@@ -12,6 +12,13 @@ import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
+// PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
+import '../core/tracking/task';
+import { setMockFileResolver } from '../core/native/registry';
+import { assetMockFiles } from '../core/native/mockAssets';
+
+// Simulated camera / signature (Developer tools, simulator) use the bundled test files.
+setMockFileResolver(assetMockFiles);
 
 // Keep the native splash until the JS boot screen (identical artwork) is on screen — no white flash.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);

@@ -78,6 +78,13 @@ export const KEYS = {
   languageOnServer: 'prefs.languageOnServer',
   /** Last fetched in-app notifications (session vault: readable offline). */
   notificationsCache: 'notify.cache',
+  // ---- PHASE10 ----
+  /** Capabilities that were usable on the last check (§2.7 "revoked" = was usable, now not). Device-level, not personal. */
+  permissionsLastUsable: 'device.permissions.lastUsable',
+  /** Rationale shown at least once per capability (§2.7). */
+  permissionsRationaleSeen: 'device.permissions.rationaleSeen',
+  /** Developer tools (mock mode): "Simulated device" on. */
+  devSimulatedDevice: 'dev.simulatedDevice',
   // secure
   accessToken: 'auth_access_token',
   refreshToken: 'auth_refresh_token',

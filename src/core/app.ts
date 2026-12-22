@@ -33,7 +33,9 @@ import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbe
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { locationPermission, positionEvidence, type Coords } from './location';
+import { positionEvidence, type Coords } from './location';
+import { native, setSimulatedDevice } from './native/registry';
+import { devicePermissionReport } from './native/report';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
@@ -594,6 +596,8 @@ export const actions = {
     }
     await ensureDeviceId();
     const devOffline = (await kv.getItem(KEYS.devOffline)) === '1';
+    // PHASE10 §2.1: Developer tools "Simulated device" (mock mode only) survives a restart.
+    if (env.apiMode === 'mock' && (await kv.getItem(KEYS.devSimulatedDevice)) === '1') setSimulatedDevice(true);
     const net = await NetInfo.fetch();
     set({ devOffline, online: isOnline(net.isConnected, net.isInternetReachable, devOffline) });
 
@@ -819,7 +823,8 @@ export const actions = {
       await api.registerDevice({
         deviceId: id,
         platform: Platform.OS,
-        model: String(Platform.constants && 'Model' in Platform.constants ? (Platform.constants as { Model?: string }).Model : Platform.OS),
+        // PHASE10 §2.1 (closes GAPS "iOS device model"): the marketing model name from expo-device.
+        model: native().device.facts().model ?? String(Platform.constants && 'Model' in Platform.constants ? (Platform.constants as { Model?: string }).Model : Platform.OS),
         osVersion: String(Platform.Version),
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
@@ -1053,7 +1058,7 @@ export const actions = {
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
         osVersion: String(Platform.Version),
-        locationPermission: await locationPermission().catch(() => undefined),
+        ...(await devicePermissionReport()),
       });
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time

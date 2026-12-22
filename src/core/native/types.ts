@@ -1,0 +1,191 @@
+/**
+ * PHASE10 §2.1 — every native capability behind a TypeScript interface with a mock. Screens and core code talk to
+ * these interfaces only (through `registry.ts`); no screen imports an `expo-*` native module directly. Jest, mock mode
+ * and the simulator work without licences, store accounts or real hardware.
+ */
+
+// ---------------------------------------------------------------------------------------------------------------
+// Permissions (§2.7)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Capabilities the Permission centre lists (one row each). */
+export const CAPABILITY_KEYS = ['location', 'backgroundLocation', 'camera', 'photos', 'notifications', 'batteryOptimization'] as const;
+export type DeviceCapability = (typeof CAPABILITY_KEYS)[number];
+
+/**
+ * Normalised OS permission state.
+ * - `undetermined`: never asked (rationale → OS prompt).
+ * - `denied`: refused but the OS lets us ask again.
+ * - `blocked`: refused for good (only the settings app can change it).
+ * - `limited`: iOS selected photos only (continue + "select more").
+ * - `reduced`: location granted but approximate (continue with a flag + open settings).
+ * - `granted`: allowed.
+ * - `unavailable`: the device has no such capability (no camera, not Android for battery …).
+ * `revoked` is not an OS state: the permission centre derives it (was granted, now not — §2.7).
+ */
+export type PermissionState = 'granted' | 'undetermined' | 'denied' | 'blocked' | 'limited' | 'reduced' | 'unavailable';
+
+export type PermissionStatus = {
+  state: PermissionState;
+  canAskAgain: boolean;
+  /** Location only: while using the app / always / none. */
+  scope?: 'whenInUse' | 'always' | 'none';
+  /** iOS / Android 12+: precise (true) or approximate (false) location. */
+  precise?: boolean;
+};
+
+export interface PermissionAdapter {
+  status(cap: DeviceCapability): Promise<PermissionStatus>;
+  /** Shows the OS prompt (only call after the rationale). For battery optimisation: opens the system list. */
+  request(cap: DeviceCapability): Promise<PermissionStatus>;
+  /** Opens this app's page in the system settings (or the battery-optimisation list on Android). */
+  openSettings(cap?: DeviceCapability): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Location (§2.2)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A position with its evidence (PHASE9 §3.3): accuracy, mock-provider flag, approximate (iOS reduced accuracy). */
+export type GeoFix = {
+  lat: number;
+  lng: number;
+  accuracyM: number | null;
+  isMock?: boolean;
+  /** true when the OS gave only an approximate position (the server flags LOW_ACCURACY by policy). */
+  approximate?: boolean;
+  capturedAt: string;
+  speed?: number | null;
+  heading?: number | null;
+};
+
+export interface LocationAdapter {
+  /** A position: the last known one (≤ maxAgeMs) when `fresh` is false, else a new fix. null = no permission / no fix in time. */
+  current(opts: { ask: boolean; fresh?: boolean; timeoutMs?: number; maxAgeMs?: number; high?: boolean }): Promise<GeoFix | null>;
+}
+
+/** §2.2 Background tracking configuration (from `GET /mobile/tracking/config` + policy). */
+export type BackgroundConfig = {
+  mode: 'PERIODIC' | 'LIVE' | 'GEOFENCE';
+  /** Seconds between samples (PERIODIC: periodicMinutes·60, LIVE: liveSeconds). */
+  intervalSec: number;
+  distanceFilterM: number;
+  notificationTitle: string;
+  notificationBody: string;
+};
+
+export type BackgroundSample = {
+  t: string;
+  lat: number;
+  lng: number;
+  acc: number | null;
+  speed: number | null;
+  heading: number | null;
+  isMock: boolean;
+  battery: number | null;
+  provider: 'expo' | 'licensed' | 'mock';
+};
+
+export type BackgroundStatus = { running: boolean; provider: BackgroundSample['provider']; lastError?: string | null };
+
+export interface BackgroundLocationAdapter {
+  readonly provider: BackgroundSample['provider'];
+  start(config: BackgroundConfig): Promise<void>;
+  stop(): Promise<void>;
+  status(): Promise<BackgroundStatus>;
+  /** Samples delivered by the OS task (or the mock timer). Returns an unsubscribe function. */
+  onSamples(cb: (samples: BackgroundSample[]) => void | Promise<void>): () => void;
+  /** Errors reported by the background task (e.g. permission revoked while working). */
+  onError(cb: (code: string) => void): () => void;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Camera, images, documents, signature (§2.3)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A picked / captured file in app-reachable storage, before it becomes evidence. */
+export type MediaAsset = { uri: string; mime: string; width?: number; height?: number; sizeBytes?: number | null; name?: string | null };
+
+export type CaptureSource = 'camera' | 'library';
+export type CaptureOptions = { source: CaptureSource; facing?: 'front' | 'back' };
+
+/** Raised when the OS permission is missing; the UI shows the device-permission-denied state. */
+export class DevicePermissionError extends Error {
+  constructor(public readonly capability: DeviceCapability, public readonly state: PermissionState) {
+    super(`${capability}: ${state}`);
+    this.name = 'DevicePermissionError';
+  }
+}
+
+export interface CameraAdapter {
+  /** null = the person cancelled. Throws DevicePermissionError when the permission is missing. */
+  capture(opts: CaptureOptions): Promise<MediaAsset | null>;
+}
+
+export type ProcessOptions = { maxEdge: number; quality: number };
+export interface ImageProcessor {
+  /** Resize so the long edge ≤ maxEdge, re-encode as JPEG (drops EXIF, D-5). */
+  process(asset: MediaAsset, opts: ProcessOptions): Promise<MediaAsset>;
+}
+
+export interface DocumentAdapter {
+  /** null = cancelled. `types`: mime filters (e.g. ['application/pdf', 'image/*']). */
+  pick(types?: readonly string[]): Promise<MediaAsset | null>;
+}
+
+/** Strokes → PNG. `target` is the view ref of the drawing pad (real) — the mock ignores it. */
+export interface SignatureAdapter {
+  capture(target: unknown): Promise<MediaAsset>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Push (§2.4, §5)
+// ---------------------------------------------------------------------------------------------------------------
+
+export type PushProviderName = 'FCM' | 'APNS' | 'EXPO' | 'MOCK';
+export type PushToken = { provider: PushProviderName; token: string };
+/** The data block of a push (§5): ids only. */
+export type PushData = Record<string, unknown>;
+export type PushOpen = { data: PushData; actionId?: string | null };
+
+export interface PushAdapter {
+  /** null when the permission is missing or no token can be had (e.g. simulator without APNs). */
+  getToken(): Promise<PushToken | null>;
+  /** Android channels (`urgent`, `default`) with localised names. */
+  ensureChannels(names: { urgent: string; default: string }): Promise<void>;
+  /** A notification arrived while the app is in front (shown in-app, not as a system banner). */
+  onReceive(cb: (data: PushData) => void): () => void;
+  /** The person opened a notification (background / foreground). */
+  onOpen(cb: (open: PushOpen) => void): () => void;
+  /** The notification that cold-started the app, if any (taken once). */
+  initialOpen(): Promise<PushOpen | null>;
+  setBadge(count: number): Promise<void>;
+  /** A local notification (e.g. "Location is off — tracking paused"). */
+  notifyLocal(title: string, body: string, data?: PushData): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Device info (§2.1)
+// ---------------------------------------------------------------------------------------------------------------
+
+export type DeviceFacts = { model: string | null; osName: string | null; osVersion: string | null; isDevice: boolean };
+export interface DeviceInfoAdapter {
+  facts(): DeviceFacts;
+  /** 0–100, null when unknown. */
+  batteryPct(): Promise<number | null>;
+  powerSave(): Promise<boolean>;
+}
+
+/** The whole set the registry hands out. */
+export type NativeAdapters = {
+  kind: 'real' | 'mock';
+  permissions: PermissionAdapter;
+  location: LocationAdapter;
+  background: BackgroundLocationAdapter;
+  camera: CameraAdapter;
+  images: ImageProcessor;
+  documents: DocumentAdapter;
+  signature: SignatureAdapter;
+  push: PushAdapter;
+  device: DeviceInfoAdapter;
+};

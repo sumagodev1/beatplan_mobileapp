@@ -1,0 +1,7 @@
+{
+  "NSLocationWhenInUseUsageDescription": "Beatplan तुमच्या कामाच्या वेळेत हजेरी आणि ग्राहक भेटींची खात्री करण्यासाठी तुमचे स्थान वापरते.",
+  "NSLocationAlwaysAndWhenInUseUsageDescription": "तुमची संस्था फील्ड काम ट्रॅक करते आणि तुम्ही संमती दिली असेल तेव्हा Beatplan फक्त कामाच्या वेळेत पार्श्वभूमीत तुमचे स्थान नोंदवते.",
+  "NSCameraUsageDescription": "Beatplan हजेरी सेल्फी, भेटीचे फोटो, पावत्या आणि कोड स्कॅन करण्यासाठी कॅमेरा वापरते.",
+  "NSPhotoLibraryUsageDescription": "Beatplan तुम्ही निवडलेले फोटो भेटीचा पुरावा किंवा पावती म्हणून जोडू देते.",
+  "NSFaceIDUsageDescription": "Beatplan ॲप लवकर उघडण्यासाठी आणि तुमचा कामाचा डेटा सुरक्षित ठेवण्यासाठी Face ID वापरते."
+}

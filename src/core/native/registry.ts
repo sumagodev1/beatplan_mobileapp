@@ -1,0 +1,101 @@
+/**
+ * PHASE10 §2.1 — picks the native adapters once (and again when Developer tools › "Simulated device" changes).
+ *
+ * Mocks when: running under Jest; mock API mode with "Simulated device" on; or the installed build lacks a native
+ * module (an older dev client — a dev warning, never a crash). Otherwise the Expo adapters, with:
+ * - background location by `EXPO_PUBLIC_BG_LOCATION` (expo | licensed | mock, D-1);
+ * - push by `EXPO_PUBLIC_PUSH` (mock | expo | fcm-apns, D-2; expo without an EAS project id → mock);
+ * - the camera on a simulator (no camera hardware) → the bundled test photo; the photo library stays real.
+ */
+import { requireOptionalNativeModule } from 'expo';
+import { Platform } from 'react-native';
+import { env } from '../../config/env';
+import { createMockAdapters, MockBackgroundLocation, MockCamera, MockPermissions, MockPush, type MockFileResolver } from './mocks';
+import type { CameraAdapter, NativeAdapters } from './types';
+
+/** Native modules the real adapters need (the Android-only intent launcher is checked on Android only). */
+export const REQUIRED_NATIVE_MODULES = [
+  'ExpoLocation', 'ExpoCamera', 'ExponentImagePicker', 'ExpoImageManipulator', 'ExpoDocumentPicker', 'ExpoPushTokenManager',
+  'ExpoNotificationsEmitter', 'ExpoDevice', 'ExpoBattery', 'ExpoTaskManager',
+] as const;
+
+export function missingNativeModules(has: (name: string) => boolean = (n) => !!requireOptionalNativeModule(n), platform: string = Platform.OS): string[] {
+  const list: string[] = [...REQUIRED_NATIVE_MODULES, ...(platform === 'android' ? ['ExpoIntentLauncher'] : [])];
+  return list.filter((n) => !has(n));
+}
+
+let simulatedDevice = false;
+let current: NativeAdapters | null = null;
+let override: NativeAdapters | null = null;
+let mockFiles: MockFileResolver | undefined;
+/** Why the mocks were chosen (shown in Developer tools). */
+export let selectionReason: 'test' | 'simulated' | 'missing-modules' | 'real' = 'real';
+
+const isJest = typeof process !== 'undefined' && !!process.env.JEST_WORKER_ID;
+
+/** The app sets the bundled-file resolver (expo-asset) before the first use; tests keep the fixed strings. */
+export function setMockFileResolver(r: MockFileResolver) {
+  mockFiles = r;
+  if (current?.kind === 'mock') current = null;
+}
+
+function build(): NativeAdapters {
+  if (override) return override;
+  if (isJest) {
+    selectionReason = 'test';
+    return createMockAdapters({ files: mockFiles });
+  }
+  if (env.apiMode === 'mock' && simulatedDevice) {
+    selectionReason = 'simulated';
+    return createMockAdapters({ files: mockFiles, autoTimer: true });
+  }
+  const missing = missingNativeModules();
+  if (missing.length) {
+    console.warn(`[native] this build lacks ${missing.join(', ')} — using simulated adapters. Rebuild the dev client (npm run ios).`);
+    selectionReason = 'missing-modules';
+    return createMockAdapters({ files: mockFiles, autoTimer: true });
+  }
+  selectionReason = 'real';
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const x = require('./expo') as typeof import('./expo');
+  const device = x.expoDevice;
+  const permissions = x.expoPermissions;
+  const simCamera = new MockCamera(permissions, mockFiles);
+  const camera: CameraAdapter = device.facts().isDevice
+    ? x.expoCamera
+    : { capture: (o) => (o.source === 'camera' ? simCamera.capture(o) : x.expoCamera.capture(o)) };
+  const background =
+    env.bgLocation === 'licensed'
+      ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+        (require('./licensedSdk') as typeof import('./licensedSdk')).licensedSdkLocation
+      : env.bgLocation === 'mock'
+        ? new MockBackgroundLocation(new MockPermissions(), true)
+        : // eslint-disable-next-line @typescript-eslint/no-require-imports
+          (require('./expo/backgroundLocation') as typeof import('./expo/backgroundLocation')).expoBackgroundLocation;
+  const useExpoToken = env.push === 'expo' && !!env.easProjectId;
+  if (env.push === 'expo' && !env.easProjectId) console.warn('[native] EXPO_PUBLIC_PUSH=expo without EAS_PROJECT_ID — push provider forced to MOCK.');
+  const push = env.push === 'mock' || (env.push === 'expo' && !useExpoToken) ? new MockPush(permissions) : x.createExpoPush({ expoProjectId: env.easProjectId, useExpoToken });
+  return {
+    kind: 'real', permissions, location: x.expoLocation, background, camera, images: x.expoImages, documents: x.expoDocuments,
+    signature: x.expoSignature, push, device,
+  };
+}
+
+/** The active adapters. */
+export function native(): NativeAdapters {
+  current ??= build();
+  return current;
+}
+
+/** Developer tools (mock mode): switch the whole device layer to the simulated one. */
+export function setSimulatedDevice(on: boolean) {
+  simulatedDevice = on;
+  current = null;
+}
+export const isSimulatedDevice = () => simulatedDevice;
+
+/** Tests: force an adapter set (null = back to normal selection). */
+export function setNativeAdapters(a: NativeAdapters | null) {
+  override = a;
+  current = null;
+}
