@@ -370,21 +370,46 @@ function StatOnHero({ value, label: text, alert, testID }: { value: number; labe
  * PHASE9 §1: evidence files kept on this phone — waiting to upload after their record, refused, or no longer readable
  * on the phone ("evidence missing"). Files are never deleted before the server has them; "Retry" sends again.
  */
+/** Result of "Retry" on failed files (UI review M17): every file is tried; failures are counted, never thrown. */
+type RetryResult = { total: number; retried: number; failed: number; reason: string | null };
+
 function FilesCard() {
   const { t } = useTranslation();
+  const errorText = useErrorText();
   const counts = useApp((s) => s.fileCounts);
   const online = useApp((s) => s.online);
   const [busy, setBusy] = useState(false);
-  if (!counts.pending && !counts.failed && !counts.missing) return null;
+  const [result, setResult] = useState<RetryResult | null>(null);
+  // Evidence no longer on the phone: which records it belongs to, so the person knows where to take it again.
+  const missing = useLocalQuery(
+    async () => (counts.missing ? (await actions.evidenceFiles()).filter((f) => f.status === 'LOCAL_MISSING') : []),
+    [counts.missing],
+  );
+  if (!counts.pending && !counts.failed && !counts.missing && !result) return null;
   async function retryAll() {
     setBusy(true);
+    const r: RetryResult = { total: 0, retried: 0, failed: 0, reason: null };
     try {
-      const files = await actions.evidenceFiles();
-      for (const f of files) if (f.status === 'FAILED') await actions.retryFile(f.id);
+      const files = (await actions.evidenceFiles()).filter((f) => f.status === 'FAILED');
+      r.total = files.length;
+      for (const f of files) {
+        try {
+          await actions.retryFile(f.id);
+          r.retried++;
+        } catch (e) {
+          r.failed++;
+          r.reason ??= errorText(e);
+        }
+      }
+    } catch (e) {
+      r.reason = errorText(e);
+      r.failed = Math.max(r.failed, 1);
     } finally {
+      setResult(r);
       setBusy(false);
     }
   }
+  const visitIds = [...new Set((missing.data ?? []).filter((f) => f.parentType === 'visit' && f.parentId).map((f) => f.parentId!))];
   return (
     <Card testID="sync-files">
       <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
@@ -393,8 +418,17 @@ function FilesCard() {
           {counts.pending ? <Body testID="sync-files-pending">{t('files.pending', { count: counts.pending })}</Body> : null}
           {counts.failed ? <Body testID="sync-files-failed">{t('files.failed', { count: counts.failed })}</Body> : null}
           {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
+          {counts.missing ? <Body muted testID="sync-files-missing-help">{t('files.missingHelp')}</Body> : null}
+          {result ? (
+            <Body testID="sync-files-retry-result">
+              {[t('files.retryResult', { retried: result.retried, total: result.total }), result.failed ? t('files.retryFailed', { count: result.failed, reason: result.reason ?? '' }) : null].filter(Boolean).join(' ')}
+            </Body>
+          ) : null}
         </View>
       </Row>
+      {visitIds.map((id) => (
+        <Button key={id} testID={`sync-files-open-visit-${id}`} variant="secondary" icon="visit" title={t('files.retakeVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
+      ))}
       {counts.failed ? <Button testID="sync-files-retry" variant="secondary" icon="refresh" title={t('common.retry')} disabled={!online} loading={busy} onPress={() => void retryAll()} /> : null}
     </Card>
   );

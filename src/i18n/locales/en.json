@@ -150,7 +150,8 @@
     "clockAhead_one": "Your phone clock is 1 minute ahead of the server. The server time will be used.",
     "clockAhead_other": "Your phone clock is {{count}} minutes ahead of the server. The server time will be used.",
     "clockBehind_one": "Your phone clock is 1 minute behind the server. The server time will be used.",
-    "clockBehind_other": "Your phone clock is {{count}} minutes behind the server. The server time will be used."
+    "clockBehind_other": "Your phone clock is {{count}} minutes behind the server. The server time will be used.",
+    "clockFix": "Turn on automatic date and time in your phone Settings."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -1295,6 +1296,11 @@
     "failed_one": "1 file could not be uploaded",
     "failed_other": "{{count}} files could not be uploaded",
     "missing_one": "1 file is no longer on this phone (evidence missing)",
-    "missing_other": "{{count}} files are no longer on this phone (evidence missing)"
+    "missing_other": "{{count}} files are no longer on this phone (evidence missing)",
+    "missingHelp": "These photos or documents were removed from this phone. Open the record and take them again, or tell your manager.",
+    "retakeVisit": "Open the {{visit}} to take it again",
+    "retryResult": "{{retried}} of {{total}} files sent for upload again.",
+    "retryFailed_one": "1 could not be retried: {{reason}}",
+    "retryFailed_other": "{{count}} could not be retried: {{reason}}"
   }
 }

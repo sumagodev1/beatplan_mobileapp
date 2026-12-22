@@ -181,15 +181,20 @@ function TimeTile({ label, value }: { label: string; value: string }) {
  */
 function ClockSkewNotice() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const offset = useApp((s) => s.clockOffsetMs);
   const tolerance = useApp((s) => clockToleranceMin(policyValue(s.bootstrap, 'attendance.clockSkewToleranceMin')));
   const minutes = clockSkewMinutes(offset, tolerance);
   if (minutes === null) return null;
   return (
-    <Card testID="attendance-clock-skew">
+    <Card testID="attendance-clock-skew" style={{ borderWidth: 1, borderColor: theme.warning }}>
       <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
-        <IconChip name="clock" size={36} />
-        <Body style={{ flex: 1 }}>{t(minutes > 0 ? 'attendance.clockAhead' : 'attendance.clockBehind', { count: Math.abs(minutes) })}</Body>
+        <IconChip name="clock" size={36} tone="warning" />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Body>{t(minutes > 0 ? 'attendance.clockAhead' : 'attendance.clockBehind', { count: Math.abs(minutes) })}</Body>
+          {/* UI review L8: how to fix it. */}
+          <Body muted testID="attendance-clock-fix">{t('attendance.clockFix')}</Body>
+        </View>
       </Row>
     </Card>
   );

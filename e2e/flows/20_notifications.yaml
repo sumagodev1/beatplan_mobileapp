@@ -1,0 +1,59 @@
+appId: ${APP_ID}
+name: Phase 9 §2 — notifications inbox (unread badge, open one = read, mark all read, offline shows the saved list)
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "drawer-open"
+- assertVisible:
+    id: "drawer-item-notifications-badge"
+- tapOn:
+    id: "drawer-item-notifications"
+- extendedWaitUntil:
+    visible:
+      id: "notifications-screen"
+    timeout: 10000
+- assertVisible: "New task assigned"
+- assertVisible: "Missed visit recorded"
+# Opening one marks it read (no link on this one: stays on the list).
+- tapOn: "Missed visit recorded"
+- assertVisible:
+    id: "notifications-read-all"
+- tapOn:
+    id: "notifications-read-all"
+- assertNotVisible:
+    id: "notifications-read-all"
+- assertNotVisible: "New"
+# Offline: the saved list stays readable, with the offline banner.
+- tapOn:
+    id: "notifications-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-notifications"
+- assertVisible:
+    id: "offline-banner"
+- assertVisible: "New task assigned"
+- tapOn:
+    id: "notifications-back"
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"

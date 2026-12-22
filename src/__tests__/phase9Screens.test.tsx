@@ -1,0 +1,231 @@
+/**
+ * PHASE9 UI review M18: render tests of every Phase 9 mobile screen / card in en / hi / mr and in light / dark mode —
+ * tracking consent summary, notifications list, Sync files card (M17 retry + evidence missing), clock-skew notice (L8),
+ * unplanned visit purpose sheet, profile team row. Each case checks the texts come from the locale (no raw keys),
+ * the screen's states, and that dark mode paints the dark surfaces.
+ */
+import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import i18n, { setTenantTerminology } from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
+import { actions, engine, repos, useApp } from '../core/app';
+import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings } from '../core/api/mockData';
+import type { Bootstrap } from '../core/api/contracts';
+import type { NotificationItem, TrackingConfig } from '../core/fieldwork/contract';
+import type { LocalFileRef } from '../core/fieldwork/files';
+import type { MasterValue } from '../core/db/models';
+import { customerFromServer } from '../core/customers/record';
+import { orgDayOf, orgTimeZone } from '../core/orgTime';
+import { buildTheme } from '../ui/theme';
+import LocationDisclosure from '../app/(app)/location-disclosure';
+import Notifications from '../app/(app)/notifications';
+import SyncCentre from '../app/(app)/(tabs)/sync';
+import Attendance from '../app/(app)/attendance';
+import CustomerDetail from '../app/(app)/customer/[id]';
+import Profile from '../app/(app)/(tabs)/profile';
+
+let mockScheme: 'light' | 'dark' = 'light';
+jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return {
+    router: mockRouter,
+    useRouter: () => mockRouter,
+    useLocalSearchParams: jest.fn(() => ({})),
+    useFocusEffect: jest.fn(),
+  };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({
+  locationPermission: jest.fn(async () => 'granted'),
+  getLocation: jest.fn(async () => null),
+  getFix: jest.fn(async () => ({ lat: 19.99, lng: 73.78, accuracyM: 150, capturedAt: '2026-12-16T05:00:00.000Z' })),
+}));
+
+
+const { useLocalSearchParams, router } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock; router: { push: jest.Mock } };
+const TODAY = orgDayOf(orgTimeZone(demoBootstrap));
+const customers = demoCustomers().map((c) => ({ ...customerFromServer(c), syncStatus: 'SYNCED' as const }));
+const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }));
+const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({ ...demoBootstrap, orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] }, calendar: demoCalendar(TODAY), ...over });
+
+const tracking: TrackingConfig = {
+  mode: 'PERIODIC', periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
+  workWindowOnly: true, mockLocationAction: null, active: true, inactiveReason: null, uploadEveryMinutes: 15, batchMaxSamples: 100, serverTime: null,
+  consent: { required: true, disclosureVersion: 'v2', policyHash: 'h', accepted: false, acceptedAt: null },
+};
+const note = (id: string, readAt: string | null): NotificationItem => ({
+  id, eventCode: 'task.assigned', eventLabels: null, templateKey: 't', title: `Title ${id}`, body: `Body ${id}`, link: null, urgent: false, mandatory: false,
+  readAt, createdAt: '2026-12-21T09:00:00.000Z',
+});
+const fileRef = (id: string, status: LocalFileRef['status'], parentType = 'visit', parentId = 'v-1'): LocalFileRef => ({
+  id, purpose: 'VISIT_PHOTO', parentType, parentId, ownerEntityId: null, localUri: `file:///${id}`, mime: 'image/jpeg', sizeBytes: 1, sha256: 'a',
+  fileName: null, capturedAt: null, lat: null, lng: null, status, attempts: 1, lastError: null, nextAttemptAt: 0, serverStatus: null, createdAt: 1, updatedAt: 1,
+});
+
+/** No raw i18n key ("files.missingHelp") and no empty interpolation ("{{") on screen. */
+function expectNoRawKeys() {
+  const texts = screen.UNSAFE_root.findAll((n) => typeof n.props.children === 'string').map((n) => n.props.children as string);
+  expect(texts.filter((s) => /^[a-z]+(\.[A-Za-z_]+)+$/.test(s) || s.includes('{{'))).toEqual([]);
+}
+const bg = (testID: string) => StyleSheet.flatten(screen.getByTestId(testID).props.style)?.backgroundColor;
+
+beforeAll(() => warmUpReactNative(), 30_000);
+
+const CASES = (['en', 'hi', 'mr'] as const).flatMap((lng) => (['light', 'dark'] as const).map((scheme) => [lng, scheme] as const));
+
+describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
+  const tr = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { lng, ...opts });
+  const surface = buildTheme(scheme, null).surface;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+    mockScheme = scheme;
+    setTenantTerminology({});
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    useLocalSearchParams.mockReturnValue({});
+    useApp.setState({
+      session: 'signedIn', online: true, bootstrap: boot(), me: null, counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0, held: 0 },
+      trackingConfig: null, notificationsUnread: 0, fileCounts: { pending: 0, failed: 0, missing: 0 }, clockOffsetMs: 0,
+    });
+    jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => masterRows(list));
+  });
+  afterAll(() => {
+    mockScheme = 'light';
+  });
+
+  it('consent: tracking summary (mode, interval, hours, days, window, version), agree / not now', async () => {
+    jest.spyOn(actions, 'lastAcceptedConsent').mockResolvedValue(null);
+    useApp.setState({ trackingConfig: tracking, bootstrap: boot({ mustAcceptLocationDisclosure: true }) });
+    render(<LocationDisclosure />);
+    expect(await screen.findByTestId('tracking-summary')).toBeTruthy();
+    for (const k of ['mode', 'interval', 'hours', 'days', 'window']) expect(screen.getByTestId(`tracking-${k}`)).toBeTruthy();
+    expect(screen.getByText(tr('tracking.version', { version: 'v2' }))).toBeTruthy();
+    expect(screen.getByText(tr('disclosure.accept'))).toBeTruthy();
+    expect(bg('tracking-summary')).toBe(surface);
+    expectNoRawKeys();
+  });
+
+  it('notifications: list with unread marks, mark all read; offline shows the cached list with mark-all disabled', async () => {
+    jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [note('n1', null), note('n2', '2026-12-21T10:00:00.000Z')], nextCursor: 'c2' });
+    const markAll = jest.spyOn(actions, 'markNotificationsRead').mockResolvedValue([note('n1', 'x'), note('n2', 'y')]);
+    useApp.setState({ notificationsUnread: 1 });
+    const { unmount } = render(<Notifications />);
+    expect(await screen.findByTestId('notification-n1')).toBeTruthy();
+    expect(screen.getByTestId('notification-n1-new')).toBeTruthy();
+    expect(screen.queryByTestId('notification-n2-new')).toBeNull();
+    expect(screen.getByText(tr('notifications.markAll'))).toBeTruthy();
+    expect(screen.getByTestId('notifications-more')).toBeTruthy();
+    expectNoRawKeys();
+    await act(async () => fireEvent.press(screen.getByTestId('notifications-read-all')));
+    expect(markAll).toHaveBeenCalledWith(null);
+    unmount();
+    jest.spyOn(actions, 'cachedNotifications').mockResolvedValue([note('n3', null)]);
+    useApp.setState({ online: false, notificationsUnread: 1 });
+    render(<Notifications />);
+    expect(await screen.findByTestId('notification-n3')).toBeTruthy();
+    expect(screen.getByTestId('notifications-read-all').props.accessibilityState?.disabled).toBe(true);
+  });
+
+  it('notifications: empty state', async () => {
+    jest.spyOn(actions, 'loadNotifications').mockResolvedValue({ items: [], nextCursor: null });
+    render(<Notifications />);
+    expect(await screen.findByText(tr('notifications.empty'))).toBeTruthy();
+  });
+
+  it('Sync files card (M17): retry goes through every failed file and reports failures; evidence missing explains the next step', async () => {
+    useApp.setState({ fileCounts: { pending: 1, failed: 2, missing: 1 } });
+    jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([fileRef('f1', 'FAILED'), fileRef('f2', 'FAILED'), fileRef('m1', 'LOCAL_MISSING', 'visit', 'v-9'), fileRef('p1', 'PENDING_UPLOAD')]);
+    const retry = jest.spyOn(actions, 'retryFile').mockImplementation(async (id: string) => {
+      if (id === 'f1') throw new Error('disk');
+    });
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('sync-files')).toBeTruthy();
+    expect(screen.getByText(tr('files.missingHelp'))).toBeTruthy();
+    expect(await screen.findByTestId('sync-files-open-visit-v-9')).toBeTruthy();
+    expect(bg('sync-files')).toBe(surface);
+    await act(async () => fireEvent.press(screen.getByTestId('sync-files-retry')));
+    expect(retry.mock.calls.map((c) => c[0])).toEqual(['f1', 'f2']);
+    const result = screen.getByTestId('sync-files-retry-result').props.children as string;
+    expect(result).toContain(tr('files.retryResult', { retried: 1, total: 2 }));
+    expect(result).toContain(tr('files.retryFailed', { count: 1, reason: tr('errors.UNKNOWN') }));
+    fireEvent.press(screen.getByTestId('sync-files-open-visit-v-9'));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/visit/[id]', params: { id: 'v-9' } });
+    expectNoRawKeys();
+  });
+
+  it('clock-skew notice (L8): warning with how to fix it; hidden when the clock is right', async () => {
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    useApp.setState({ clockOffsetMs: 12 * 60_000 });
+    const { unmount } = render(<Attendance />);
+    expect(await screen.findByTestId('attendance-clock-skew')).toBeTruthy();
+    expect(screen.getByText(tr('attendance.clockFix'))).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByTestId('attendance-clock-skew').props.style)?.borderColor).toBe(buildTheme(scheme, null).warning);
+    expectNoRawKeys();
+    unmount();
+    useApp.setState({ clockOffsetMs: 0 });
+    render(<Attendance />);
+    await act(async () => undefined);
+    expect(screen.queryByTestId('attendance-clock-skew')).toBeNull();
+  });
+
+  it('unplanned visit purpose sheet: purposes from the master in this language', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'c-5' });
+    jest.spyOn(repos.customers, 'get').mockImplementation(async (id: string) => customers.find((c) => c.id === id) ?? null);
+    jest.spyOn(repos.beats, 'forCustomer').mockResolvedValue([]);
+    jest.spyOn(repos.visits, 'forCustomer').mockResolvedValue([]);
+    jest.spyOn(actions, 'customerCustomFields').mockResolvedValue(null);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-profile')).toBeTruthy();
+    await act(async () => fireEvent.press(await screen.findByTestId('customer-unplanned-visit')));
+    expect(await screen.findByTestId('unplanned-purpose-start')).toBeTruthy();
+    const order = demoMasters.find((m) => m.listKey === 'visit_purpose' && m.code === 'ORDER')!;
+    expect(screen.getByText((order.labels as Record<string, string>)[lng]!)).toBeTruthy();
+    expectNoRawKeys();
+  });
+
+  it('profile team row: counts for a manager; hidden without a team', async () => {
+    useApp.setState({ bootstrap: { ...boot(), team: { hasTeam: true, directCount: 3, subtreeCount: 7 } } });
+    const { unmount } = render(<Profile />);
+    expect(await screen.findByTestId('profile-team')).toBeTruthy();
+    expect(screen.getByText(tr('team.counts', { direct: 3, total: 7 }))).toBeTruthy();
+    expect(bg('profile-team')).toBe(surface);
+    expectNoRawKeys();
+    unmount();
+    useApp.setState({ bootstrap: { ...boot(), team: { hasTeam: false, directCount: 0, subtreeCount: 0 } } });
+    render(<Profile />);
+    expect(await screen.findByTestId('calendar-card')).toBeTruthy();
+    expect(screen.queryByTestId('profile-team')).toBeNull();
+  });
+});
