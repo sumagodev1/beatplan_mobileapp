@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp } from '../../../core/app';
 import { isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, conflictValue, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, conflictValue, correctionNeeded, customerLeftScope, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -182,6 +182,14 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
     ]);
+  // §11.12: refusals a retry never fixes — the day needs an attendance correction, or the server already has it.
+  const correction = correctionNeeded(op);
+  const onServer = alreadyOnServer(op);
+  const confirmDiscardUnsendable = () =>
+    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardUnsendableBody')}\n\n${payloadSummary(op.payload)}`, [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardUnsendableOp(op.operationId) },
+    ]);
   // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
   const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
@@ -257,6 +265,21 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
             </Row>
           ) : null}
         </>
+      ) : correction ? (
+        <>
+          <Body testID="op-correction-needed">{errorText(op.lastErrorCode ?? '', op.lastErrorDetails)}</Body>
+          <Body testID="op-correction-help" muted>
+            {correction.date ? t('sync.correctionHelp_date', { date: correction.date }) : t('sync.correctionHelp')}
+          </Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: correction.reason })}</Body>
+          <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" onPress={confirmDiscardUnsendable} />
+        </>
+      ) : onServer ? (
+        <>
+          <Body testID="op-already-on-server">{t('sync.alreadyOnServer')}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+          <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" onPress={confirmDiscardUnsendable} />
+        </>
       ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_MISSING ? (
         <>
           <Body testID="op-dependency-missing">{t('sync.dependencyMissing')}</Body>
@@ -278,7 +301,7 @@ function OpCard({ op, recordName, waiting, laterEdits, errorText }: { op: Outbox
           ) : null}
         </>
       ) : null}
-      {(op.status === 'FAILED' && !duplicate && !leftScope && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !leftScope && !correction && !onServer && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {op.status === 'CONFLICT' ? (
@@ -419,6 +442,7 @@ function FilesCard() {
           {counts.failed ? <Body testID="sync-files-failed">{t('files.failed', { count: counts.failed })}</Body> : null}
           {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
           {counts.missing ? <Body muted testID="sync-files-missing-help">{t('files.missingHelp')}</Body> : null}
+          {counts.held ? <Body muted testID="sync-files-held">{t('files.heldModule', { count: counts.held })}</Body> : null}
           {result ? (
             <Body testID="sync-files-retry-result">
               {[t('files.retryResult', { retried: result.retried, total: result.total }), result.failed ? t('files.retryFailed', { count: result.failed, reason: result.reason ?? '' }) : null].filter(Boolean).join(' ')}

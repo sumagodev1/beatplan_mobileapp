@@ -416,7 +416,11 @@
     "discardConfirmTitle": "Remove this change?",
     "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log. The change:",
     "discardConfirm": "Remove",
-    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own."
+    "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
+    "correctionHelp": "Sending it again will not help. Ask for an attendance correction for that day, then remove this item from the phone.",
+    "correctionHelp_date": "Sending it again will not help. Ask for an attendance correction for {{date}}, then remove this item from the phone.",
+    "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
+    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log. The change:"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -591,7 +595,11 @@
       "MIN_DURATION": "The {{visit}} is too short to complete.",
       "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; it can be completed after {{required}} min.",
       "OPTION": "One of the chosen options is not available. Sync and choose again.",
-      "EMPTY": "Add at least one item before submitting."
+      "EMPTY": "Add at least one item before submitting.",
+      "DATE_MISMATCH": "The check-in time is on a different day than the attendance day. File an attendance correction for that day instead.",
+      "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the attendance day. File an attendance correction instead.",
+      "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
+      "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
@@ -1301,6 +1309,29 @@
     "retakeVisit": "Open the {{visit}} to take it again",
     "retryResult": "{{retried}} of {{total}} files sent for upload again.",
     "retryFailed_one": "1 could not be retried: {{reason}}",
-    "retryFailed_other": "{{count}} could not be retried: {{reason}}"
+    "retryFailed_other": "{{count}} could not be retried: {{reason}}",
+    "heldModule_one": "1 file is on hold: its module is switched off for your organization. It uploads by itself when the module is back on.",
+    "heldModule_other": "{{count}} files are on hold: their module is switched off for your organization. They upload by themselves when the module is back on."
+  },
+  "flags": {
+    "OUTSIDE_GEOFENCE": "Outside the work area",
+    "MOCK_LOCATION": "Fake location detected",
+    "LOW_ACCURACY": "Low GPS accuracy",
+    "CLOCK_SKEW": "Phone clock was wrong",
+    "OFFLINE": "Recorded offline",
+    "AUTO_CHECKOUT": "Checked out automatically",
+    "SELFIE_MISSING": "Selfie missing",
+    "EVIDENCE_PENDING_UPLOAD": "Photos still uploading",
+    "CORRECTED": "Corrected",
+    "NO_DEVICE_TIME": "Phone time not sent",
+    "AUTO_CHECKOUT_CAPPED": "Automatic check-out at shift end",
+    "OUT_OF_RADIUS": "Away from the customer location",
+    "NO_CUSTOMER_LOCATION": "Customer has no location",
+    "NO_ATTENDANCE": "No attendance that day",
+    "EVIDENCE_MISSING": "Evidence missing",
+    "UNPLANNED_PENDING_APPROVAL": "Unplanned — awaiting approval",
+    "UNPLANNED_REJECTED": "Unplanned — rejected",
+    "SHORT_DURATION": "Shorter than the minimum time",
+    "FOLLOW_UP_DATE_ADJUSTED": "Follow-up date moved to today"
   }
 }

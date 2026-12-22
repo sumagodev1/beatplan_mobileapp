@@ -45,6 +45,11 @@ function parentVisible(s: State, userId: string, parent: { type: string; id: str
   const entity = parent.type as FieldEntity;
   return s.records[entity] ? own(s.records[entity][parent.id]) : true;
 }
+/** §11.12 SEC9-L9 (files.service assertModule): module of each file parent type; core records (customers …) have none. */
+const FILE_PARENT_MODULE: Record<string, string> = {
+  attendance: 'attendance', attendance_correction: 'attendance', leave_request: 'attendance', visit: 'visits', task: 'tasks',
+  expense_claim: 'expenses', expense_item: 'expenses',
+};
 const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
   tasks: ['task'],
   expenses: ['expense_claim'],
@@ -333,6 +338,9 @@ export function createMockFieldwork(deps: {
       const prev = s.files[id];
       if (prev && prev.userId !== u.id) throw new ApiError('FORBIDDEN', 'File belongs to someone else', false, { reason: 'FILE_NOT_OWNED' }, 403);
       if (prev && prev.status === 'READY' && prev.sha256 !== body.sha256) throw new ApiError('CONFLICT', 'File exists', false, { reason: 'FILE_EXISTS' }, 409);
+      // §11.12 SEC9-L9: the parent's module must be on (403 MODULE_NOT_ENABLED; the phone holds the file).
+      const parentModule = body.parent ? FILE_PARENT_MODULE[body.parent.type] : undefined;
+      if (parentModule) await requireModule(parentModule);
       // §11.1: the parent must be visible to the caller (404 while its record has not reached the server).
       if (!prev && body.parent && !parentVisible(s, u.id, body.parent)) throw new ApiError('NOT_FOUND', 'Parent record not found', false, { parent: body.parent.type }, 404);
       s.files[id] = prev ?? { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD' };

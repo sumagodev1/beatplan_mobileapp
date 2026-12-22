@@ -13,6 +13,8 @@ import { ModuleGate } from '../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../ui/permissionGate';
 import { attendanceOfflineAllowed, policyValue } from '../../core/authz';
 import { clockSkewMinutes, clockToleranceMin } from '../../core/fieldwork/clock';
+import { flagsOf } from '../../core/fieldwork/flags';
+import { RecordFlags } from '../../ui/recordFlags';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -39,6 +41,8 @@ function AttendanceScreen() {
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const { data: att, loading, error: loadError, reload } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
+  // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
+  const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus]);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
@@ -116,6 +120,7 @@ function AttendanceScreen() {
           <TimeTile label={t('attendance.checkOutLabel')} value={att?.checkOutAt ? formatTime(att.checkOutAt, i18n.language) : '—'} />
         </Row>
       </View>
+      <RecordFlags flags={flags ?? []} testID="attendance-flags" />
       {perm === 'undetermined' ? (
         <Card>
           <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>

@@ -44,6 +44,9 @@ export function describeError(e: unknown): ErrorText {
     const radiusM = detailNumber(e, 'radiusM');
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
+    // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
+    if (field === 'DATE_MISMATCH' && detailString(e, 'recordedDate')) return { key: 'errors.field.DATE_MISMATCH_date', params: { date: detailString(e, 'recordedDate') } };
+    if (field === 'DAY_CLOSED' && detailString(e, 'date')) return { key: 'errors.field.DAY_CLOSED_date', params: { date: detailString(e, 'date') } };
     if (field === 'OUT_OF_RADIUS' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUT_OF_RADIUS_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     return { key: `errors.field.${field}` };
   }
@@ -86,7 +89,11 @@ export const FIELD_REASONS = [
   'FILE_NOT_OWNED', 'FILE_EXISTS', 'HASH_MISMATCH',
   // §11.6 visits, §11.7 tasks, §11.8 expenses (SELF_APPROVAL_FORBIDDEN keeps its approvals text, errors.approval.*)
   'UNPLANNED_NOT_ALLOWED', 'ATTENDANCE_REQUIRED', 'OUT_OF_RADIUS', 'NOT_JOINABLE', 'NOT_ASSIGNEE', 'NOT_DRAFT',
+  // §11.12 attendance check-in: the day of the recorded time ≠ payload.date / a past day the server already closed.
+  'DATE_MISMATCH', 'DAY_CLOSED',
 ] as const;
+/** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
+export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;
 /** §11.6–§11.8 VALIDATION_FAILED issue codes of field work with their own text. */
 export const FIELD_ISSUE_CODES = ['MIN_DURATION', 'OPTION', 'EMPTY'] as const;
 /** EVIDENCE_REQUIRED details.missing entries with their own text (§11.6 visit completion, §11.7 task submit). */

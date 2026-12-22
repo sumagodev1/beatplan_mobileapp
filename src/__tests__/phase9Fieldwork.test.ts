@@ -275,7 +275,7 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     await q.add(file('f1'));
     expect((await q.run()).missing).toBe(1);
     expect((await store.get('f1'))?.status).toBe('LOCAL_MISSING');
-    expect(fileCounts(await store.listAll())).toEqual({ pending: 0, failed: 0, missing: 1 });
+    expect(fileCounts(await store.listAll())).toEqual({ pending: 0, failed: 0, missing: 1, held: 0 });
   });
   it('offline → stays pending with backoff; permanent refusal → FAILED; retry puts it back', async () => {
     const offline = setup({ async presign() { throw new ApiError('NETWORK_ERROR', 'offline', true); } });

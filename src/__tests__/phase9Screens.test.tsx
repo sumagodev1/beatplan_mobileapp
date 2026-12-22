@@ -4,7 +4,7 @@
  * unplanned visit purpose sheet, profile team row. Each case checks the texts come from the locale (no raw keys),
  * the screen's states, and that dark mode paints the dark surfaces.
  */
-import { StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -116,7 +116,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     useLocalSearchParams.mockReturnValue({});
     useApp.setState({
       session: 'signedIn', online: true, bootstrap: boot(), me: null, counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0, held: 0 },
-      trackingConfig: null, notificationsUnread: 0, fileCounts: { pending: 0, failed: 0, missing: 0 }, clockOffsetMs: 0,
+      trackingConfig: null, notificationsUnread: 0, fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 }, clockOffsetMs: 0,
     });
     jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => masterRows(list));
   });
@@ -164,7 +164,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
   });
 
   it('Sync files card (M17): retry goes through every failed file and reports failures; evidence missing explains the next step', async () => {
-    useApp.setState({ fileCounts: { pending: 1, failed: 2, missing: 1 } });
+    useApp.setState({ fileCounts: { pending: 1, failed: 2, missing: 1, held: 0 } });
     jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([fileRef('f1', 'FAILED'), fileRef('f2', 'FAILED'), fileRef('m1', 'LOCAL_MISSING', 'visit', 'v-9'), fileRef('p1', 'PENDING_UPLOAD')]);
     const retry = jest.spyOn(actions, 'retryFile').mockImplementation(async (id: string) => {
       if (id === 'f1') throw new Error('disk');
@@ -182,6 +182,47 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     fireEvent.press(screen.getByTestId('sync-files-open-visit-v-9'));
     expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/visit/[id]', params: { id: 'v-9' } });
     expectNoRawKeys();
+  });
+
+  it('§11.12 Sync issues: DAY_CLOSED / DATE_MISMATCH say to file a correction, DUPLICATE says the server has it; remove, no retry', async () => {
+    const base = { seq: 1, entity: 'attendance', op: 'CREATE', action: null, baseVersion: null, dependsOn: null, status: 'FAILED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-20T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null } as const;
+    const ops = [
+      { ...base, operationId: 'o1', entityId: 'a1', payload: { date: '2026-12-19' }, lastErrorCode: 'INVALID_TRANSITION', lastErrorDetails: { reason: 'DAY_CLOSED', dayId: 'd', date: '2026-12-19' } },
+      { ...base, operationId: 'o2', seq: 2, entityId: 'a2', payload: { date: '2026-12-20' }, lastErrorCode: 'DUPLICATE', lastErrorDetails: null },
+    ] as unknown as Awaited<ReturnType<typeof engine.listOperations>>;
+    jest.spyOn(engine, 'listOperations').mockResolvedValue(ops);
+    const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    expect(await screen.findByText(tr('errors.field.DAY_CLOSED_date', { date: '2026-12-19' }))).toBeTruthy();
+    expect(screen.getByText(tr('sync.correctionHelp_date', { date: '2026-12-19' }))).toBeTruthy();
+    expect(screen.getByText(tr('sync.alreadyOnServer'))).toBeTruthy();
+    expect(screen.queryByTestId('retry-op')).toBeNull();
+    expect(screen.getAllByTestId('discard-op')).toHaveLength(2);
+    await act(async () => fireEvent.press(screen.getAllByTestId('discard-op')[0]!));
+    expect(alert).toHaveBeenCalled();
+    expect(discard).toHaveBeenCalledWith('o1');
+    expectNoRawKeys();
+  });
+
+  it('§11.12 files on hold while their module is off: neutral text, not an error', async () => {
+    useApp.setState({ fileCounts: { pending: 2, failed: 0, missing: 0, held: 2 } });
+    jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([]);
+    render(<SyncCentre />);
+    expect(await screen.findByText(tr('files.heldModule', { count: 2 }))).toBeTruthy();
+    expect(screen.queryByTestId('sync-files-retry')).toBeNull();
+    expectNoRawKeys();
+  });
+
+  it('§11.12 attendance flags as readable labels (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED; unknown by code)', async () => {
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a1', date: TODAY, checkInAt: '2026-12-22T04:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ flags: ['CLOCK_SKEW', 'NO_DEVICE_TIME', 'AUTO_CHECKOUT_CAPPED', 'NEW_SERVER_FLAG'] });
+    render(<Attendance />);
+    expect(await screen.findByTestId('attendance-flags')).toBeTruthy();
+    for (const f of ['CLOCK_SKEW', 'NO_DEVICE_TIME', 'AUTO_CHECKOUT_CAPPED']) expect(screen.getByText(tr(`flags.${f}`))).toBeTruthy();
+    expect(screen.getByText('NEW_SERVER_FLAG')).toBeTruthy();
+    expect(bg('flag-CLOCK_SKEW')).toBe(buildTheme(scheme, null).warningBg);
   });
 
   it('clock-skew notice (L8): warning with how to fix it; hidden when the clock is right', async () => {

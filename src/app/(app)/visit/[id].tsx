@@ -22,6 +22,8 @@ import { LocatingNotice, useLocate } from '../../../ui/locate';
 import { isOwnVisit } from '../../../core/visitProgress';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
+import { flagsOf } from '../../../core/fieldwork/flags';
+import { RecordFlags } from '../../../ui/recordFlags';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -68,7 +70,9 @@ function VisitScreen() {
       visit && planItem && MOVED_AWAY_STATES.has(planItem.state)
         ? followUpOf(planItem, (await repos.plans.overlapping(visit.plannedDate, addDays(visit.plannedDate, FOLLOW_UP_DAYS))).flatMap((p) => p.items))
         : null;
-    return { visit, customer, outcomes, reasons, planItem, followUp };
+    // §11.12: server flags (EVIDENCE_MISSING / SHORT_DURATION under a FLAG policy, FOLLOW_UP_DATE_ADJUSTED …) — shown only.
+    const flags = visit ? flagsOf(await repos.visits.extras(visit.id)) : [];
+    return { visit, customer, outcomes, reasons, planItem, followUp, flags };
   }, [id, plansOn]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
@@ -234,6 +238,7 @@ function VisitScreen() {
           </Row>
         ) : null}
         <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
+        <RecordFlags flags={data?.flags ?? []} testID="visit-flags" />
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>

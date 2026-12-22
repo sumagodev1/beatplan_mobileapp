@@ -35,8 +35,18 @@ type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
   processed: Record<string, PushResult>;
+  /** §11.12 SEC9-L7: who sent each processed operation id (another user's id → REJECTED DUPLICATE). */
+  processedBy?: Record<string, string>;
   seededFor?: string;
 };
+
+/** Device-local calendar day of an ISO time (the mock's organization time zone is the phone's). */
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** §11.12: attendance rows the server closed itself (day close / calendar / approved leave): changed only by a correction. */
+const SERVER_CLOSED_SOURCES = ['JOB', 'CALENDAR', 'LEAVE'];
 
 export type MockPolicyOverride = Partial<Pick<PlatformVersionPolicy, 'minimumSupportedBuild' | 'latestBuild' | 'maintenanceMode' | 'blockedBuilds'>>;
 
@@ -175,7 +185,12 @@ export function createMockApi(deps: {
     return demoBeats().some((b) => b.customerIds.includes(String(customerId)));
   };
 
-  async function applyOp(s: ServerState, op: PushRequestItem & { entity: keyof ServerState['records'] }, permissions: readonly string[] = []): Promise<PushResult> {
+  async function applyOp(
+    s: ServerState,
+    op: PushRequestItem & { entity: keyof ServerState['records'] },
+    permissions: readonly string[] = [],
+    deviceTime: string | null = null,
+  ): Promise<PushResult> {
     const prior = s.processed[op.operationId];
     if (prior) return { ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' };
 
@@ -223,6 +238,27 @@ export function createMockApi(deps: {
     }
     if (op.op === 'CREATE') {
       if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
+      // §11.12 (mirrors attendance.service H1): the attendance day must be the local day of the recorded check-in, and a
+      // past day the server already closed is never replaced — both need an attendance correction.
+      if (op.entity === 'attendance' && typeof payload.date === 'string') {
+        const recordedAt = typeof payload.checkInAt === 'string' ? payload.checkInAt : new Date(deps.now?.() ?? Date.now()).toISOString();
+        const recordedDate = localDay(recordedAt);
+        if (recordedDate !== payload.date) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'VALIDATION_FAILED', message: 'payload.date: does not match the recorded check-in time', details: { reason: 'DATE_MISMATCH', recordedDate, recordedAt, issues: [{ path: 'date', code: 'DATE_MISMATCH' }] } as Record<string, unknown> },
+          };
+        }
+        const closed = Object.values(table).find((r) => r.date === payload.date && SERVER_CLOSED_SOURCES.includes(String(r.source)));
+        if (closed && payload.date < deps.today()) {
+          return {
+            operationId: op.operationId, status: 'REJECTED',
+            error: { code: 'INVALID_TRANSITION', message: 'This day is already closed. Request an attendance correction instead.', details: { reason: 'DAY_CLOSED', dayId: closed.id, date: payload.date, recordedAt } as Record<string, unknown> },
+          };
+        }
+        // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
+        if (!deviceTime) payload.flags = ['NO_DEVICE_TIME'];
+      }
       // PHASE7 §11.7.4 (mirrors sync-push.service applyVisit): the start state is the first OPEN state, or another OPEN
       // state no transition leads to (UNPLANNED) — that one needs visit.unplanned.create.
       if (op.entity === 'visit') {
@@ -437,8 +473,9 @@ export function createMockApi(deps: {
       if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
       return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
-    async syncPush(operations, _meta) {
-      void _meta; // deviceTime: the mock stamps server time itself (no skew correction to show).
+    async syncPush(operations, meta) {
+      // deviceTime: the mock stamps server time itself (no skew correction to show); without it attendance is flagged.
+      const deviceTime = meta?.deviceTime ?? null;
       online();
       await wait();
       await guardMobileRoute();
@@ -452,6 +489,12 @@ export function createMockApi(deps: {
       for (const op of operations) {
         // Decision (b): an already-processed operationId returns its original result before any module check.
         const prior = s.processed[op.operationId];
+        // §11.12 SEC9-L7: an id another user already used → REJECTED DUPLICATE, nothing of their record revealed.
+        const by = s.processedBy?.[op.operationId];
+        if (prior && by && by !== user.id) {
+          results.push({ operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } });
+          continue;
+        }
         if (prior) {
           results.push({ ...prior, status: 'DUPLICATE_ALREADY_PROCESSED' });
           continue;
@@ -481,9 +524,12 @@ export function createMockApi(deps: {
         const r = isFieldEntity(op.entity)
           ? await field.applyOp(op)
           : op.entity in s.records
-            ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions)
+            ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions, deviceTime)
             : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
-        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') s.processed[op.operationId] = r;
+        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') {
+          s.processed[op.operationId] = r;
+          (s.processedBy ??= {})[op.operationId] = user.id;
+        }
         results.push(r);
       }
       await save();

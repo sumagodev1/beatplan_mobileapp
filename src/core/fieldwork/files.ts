@@ -5,6 +5,7 @@
  *   PENDING_UPLOAD ─(parent record synced)→ presign → PUT → complete → UPLOADED
  *        ↑  network / 5xx: back to PENDING_UPLOAD with backoff (same file id: presign of a pending file resumes)
  *        └─ refused (QUARANTINED / REJECTED / HASH_MISMATCH / NOT_ALLOWED / TOO_LARGE / FILE_NOT_OWNED): FAILED, kept
+ *        └─ 403 MODULE_NOT_ENABLED (§11.12 SEC9-L9: the parent's module is off): held in PENDING_UPLOAD, tried again later
  *   the local file is gone (cleared by the OS / user): LOCAL_MISSING, kept — the record shows "evidence missing"
  *
  * Rules: nothing is ever deleted here (the server's `filesPending` job flags records EVIDENCE_MISSING after
@@ -115,11 +116,19 @@ export function evidenceStateOf(f: Pick<LocalFileRef, 'status'>): EvidenceState 
   }
 }
 
-export type FileCounts = { pending: number; failed: number; missing: number };
-export function fileCounts(files: readonly Pick<LocalFileRef, 'status'>[]): FileCounts {
-  const c: FileCounts = { pending: 0, failed: 0, missing: 0 };
+/** §11.12 SEC9-L9: the server refuses files of a record whose module the organization switched off. Not an error of the user. */
+export const FILE_MODULE_OFF = 'MODULE_NOT_ENABLED';
+export function isHeldFile(f: Pick<LocalFileRef, 'status' | 'lastError'>): boolean {
+  return f.status === 'PENDING_UPLOAD' && f.lastError === FILE_MODULE_OFF;
+}
+
+/** `held` is the part of `pending` waiting for a module to be switched back on. */
+export type FileCounts = { pending: number; failed: number; missing: number; held: number };
+export function fileCounts(files: readonly Pick<LocalFileRef, 'status' | 'lastError'>[]): FileCounts {
+  const c: FileCounts = { pending: 0, failed: 0, missing: 0, held: 0 };
   for (const f of files) {
     const s = evidenceStateOf(f);
+    if (isHeldFile(f)) c.held++;
     if (s === 'pending') c.pending++;
     else if (s === 'failed') c.failed++;
     else if (s === 'missing') c.missing++;
@@ -202,6 +211,17 @@ export class FileUploadQueue {
         // Review H6: the parent is not visible because its record has not reached the server yet → waiting, not FAILED.
         if (code === 'NOT_FOUND' && owner && !(await this.deps.parentSynced(owner))) {
           await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', lastError: null, updatedAt: this.now() });
+          report.waiting++;
+          continue;
+        }
+        // §11.12 SEC9-L9: the module of the parent record is off → held (kept, never FAILED); tried again with backoff,
+        // so it goes once the organization switches the module back on. Counted as waiting, not as an error.
+        if (code === FILE_MODULE_OFF) {
+          const attempts = f.attempts + 1;
+          await this.deps.store.update(f.id, {
+            status: 'PENDING_UPLOAD', attempts, lastError: code,
+            nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }), updatedAt: this.now(),
+          });
           report.waiting++;
           continue;
         }

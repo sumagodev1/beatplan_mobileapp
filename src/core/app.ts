@@ -66,6 +66,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
+import { canDiscard } from './sync/refusals';
 import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave } from './authz';
 import { trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
@@ -204,7 +205,7 @@ export const useApp = create<AppStore>(() => ({
   consentStale: false,
   notificationsUnread: 0,
   clockOffsetMs: null,
-  fileCounts: { pending: 0, failed: 0, missing: 0 },
+  fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
 }));
 
 // PHASE7 UI review M12 / L12: every date, time and distance on the phone follows the organization's localisation
@@ -1345,6 +1346,20 @@ export const actions = {
     return op;
   },
   /**
+   * §11.12: remove an op that can never be sent as it is — the day needs an attendance correction (DATE_MISMATCH /
+   * DAY_CLOSED), the server already has the record (DUPLICATE), or the customer left the user's scope. Kept in the
+   * local operation log with what it carried; the server copy (server wins) comes with the next pull.
+   */
+  async discardUnsendableOp(operationId: string) {
+    const op = await engine.discard(
+      operationId,
+      (o) => canDiscard(o),
+      (o) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null }),
+    );
+    await afterLocalWrite();
+    return op;
+  },
+  /**
    * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
    * operationId (the server may remember a refusal under the old one). Refused while the customer is still away.
    */
@@ -2048,7 +2063,7 @@ function resetSessionState(forgetOrg: boolean) {
     consentStale: false,
     notificationsUnread: 0,
     clockOffsetMs: null,
-    fileCounts: { pending: 0, failed: 0, missing: 0 },
+    fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
     ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null, discoverBranding: null, country: null } : {}),
   });
 }
@@ -2352,7 +2367,12 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
   };
   add(p.customerId);
   add(p.visitId);
-  if (Array.isArray(p.items)) for (const i of p.items as Record<string, unknown>[]) (add(i?.customerId), add(i?.visitId));
+  if (Array.isArray(p.items)) {
+    for (const i of p.items as Record<string, unknown>[]) {
+      add(i?.customerId);
+      add(i?.visitId);
+    }
+  }
   if (op.entity === 'task') {
     const task = (await repos.fieldRecords.get('task', op.entityId))?.record as Record<string, unknown> | undefined;
     add(task?.visitId);
