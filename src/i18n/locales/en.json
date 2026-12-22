@@ -529,7 +529,14 @@
     "approvalsReset": "Reset demo approvals",
     "publishConfig": "Publish a form / master change",
     "devCustomerInScope": "Customer {{id}} in my scope",
-    "devCustomerActive": "Customer {{id}} active"
+    "devCustomerActive": "Customer {{id}} active",
+    "devDevice": "Simulated device",
+    "devDeviceHint": "Camera, location, push and background tracking answer from test data.",
+    "devDeviceKind": "Native layer: {{kind}} ({{reason}})",
+    "devPermState": "{{capability}}: {{state}}",
+    "devCameraCancel": "Next photo: cancelled",
+    "devPushOpen": "Simulate opening a notification",
+    "devBgSamples": "Emit 5 background samples"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -1414,5 +1421,66 @@
     "UNPLANNED_REJECTED": "Unplanned — rejected",
     "SHORT_DURATION": "Shorter than the minimum time",
     "FOLLOW_UP_DATE_ADJUSTED": "Follow-up date moved to today"
+  },
+  "perm": {
+    "title": "Permissions",
+    "subtitle": "What this phone allows Beatplan to use",
+    "cap": {
+      "location": "Location",
+      "backgroundLocation": "Background tracking",
+      "camera": "Camera",
+      "photos": "Photos",
+      "notifications": "Notifications",
+      "batteryOptimization": "Battery optimisation"
+    },
+    "why": {
+      "location": "Needed to check in, verify {{visit}} places and add {{customers}} with their location.",
+      "backgroundPeriodic": "Your organization records your location during working hours, every {{minutes}} min, while your day is open.",
+      "backgroundLive": "Your organization shows your live location to your manager during working hours, while your day is open.",
+      "backgroundGeofence": "Your organization records when you enter or leave work areas during working hours.",
+      "camera": "Used for attendance selfies, {{visit}} photos, receipts and scanning codes.",
+      "photos": "Lets you attach photos you choose as evidence or receipts.",
+      "notifications": "Approvals, tasks and reminders reach you even when the app is closed.",
+      "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day."
+    },
+    "state": {
+      "granted": "Allowed",
+      "undetermined": "Not asked yet",
+      "denied": "Not allowed",
+      "blocked": "Blocked in settings",
+      "limited": "Selected photos only",
+      "reduced": "Approximate only",
+      "unavailable": "Not available",
+      "revoked": "Turned off",
+      "always": "Allowed all the time",
+      "whenInUse": "While using the app",
+      "batteryOn": "Optimised — may stop tracking",
+      "batteryOff": "Not optimised"
+    },
+    "action": {
+      "allow": "Allow",
+      "settings": "Open settings",
+      "selectMore": "Select more photos",
+      "none": "Nothing needed",
+      "notNow": "Not now",
+      "continue": "Continue"
+    },
+    "rationaleTitle": "Allow {{capability}}?",
+    "rationaleNext": "Your phone will ask you next.",
+    "settingsTitle": "{{capability}} is off",
+    "settingsBody": "Turn it on in your phone's settings for Beatplan, then come back.",
+    "androidAlways": "On the next screen choose \"Allow all the time\".",
+    "preciseOff": "Precise location is off. Your organization may flag check-ins with low accuracy.",
+    "limitedNote": "Beatplan can see only the photos you selected.",
+    "revokedBanner": "{{capability}} was turned off. Some work cannot be recorded until you turn it on again.",
+    "trackingPaused": "Location is off — tracking paused",
+    "trackingPausedBody": "Turn location back on to continue your work day.",
+    "foregroundOnly": "Tracking works only while the app is open (\"Always\" is not allowed).",
+    "batterySteps": "Open the battery settings, find Beatplan and choose \"Don't optimise\" (or \"Unrestricted\").",
+    "iosLowPower": "Low Power Mode can delay background location. Turn it off on working days if tracking stops.",
+    "homeWarning": "Some permissions need attention",
+    "deviceDeniedTitle": "{{capability}} is needed here",
+    "openCentre": "Permission centre",
+    "checked": "Checked {{time}}"
   }
 }

@@ -12,6 +12,7 @@ import { Icon } from '../../../ui/icons';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
 import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
+import { PermissionWarningCard } from '../../../ui/devicePermission';
 import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
@@ -119,6 +120,7 @@ export default function Home() {
       </Row>
       {boot?.tenant.name ? <Body muted style={{ marginTop: -spacing.xs }}>{boot.tenant.name}</Body> : null}
       <ModuleNoticeBanner />
+      <PermissionWarningCard />
 
       {gate?.kind === 'RECOMMENDED_UPDATE' ? (
         <Card testID="recommended-update-banner">

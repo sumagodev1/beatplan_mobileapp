@@ -46,6 +46,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   issues: { key: 'issues', href: '/(app)/issues', icon: 'issue', labelKey: 'issues.title', testID: 'tab-issues', module: 'beat_planning', anyOf: ISSUE_PERMISSIONS },
   // PHASE9 §2 / §10.2: my own inbox (own data — no permission key), module `notifications`.
   notifications: { key: 'notifications', href: '/(app)/notifications', icon: 'bell', labelKey: 'notifications.title', testID: 'tab-notifications', module: 'notifications' },
+  // PHASE10 §1.4 / §2.7: own device — no permission key (always reachable from Profile too).
+  permissions: { key: 'permissions', href: '/(app)/permissions', icon: 'shield', labelKey: 'perm.title', testID: 'tab-permissions' },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */

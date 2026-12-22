@@ -70,6 +70,21 @@ const ICONS = {
   issue: { ios: 'exclamationmark.bubble.fill', android: 'report' },
   chat: { ios: 'bubble.left.and.bubble.right.fill', android: 'forum' },
   edit: { ios: 'pencil', android: 'edit' },
+  // ---- PHASE10 ----
+  camera: { ios: 'camera.fill', android: 'photo_camera' },
+  photo: { ios: 'photo.on.rectangle', android: 'photo_library' },
+  battery: { ios: 'battery.75', android: 'battery_5_bar' },
+  document: { ios: 'doc.fill', android: 'description' },
+  signature: { ios: 'signature', android: 'draw' },
+  qr: { ios: 'qrcode.viewfinder', android: 'qr_code_scanner' },
+  task: { ios: 'checkmark.square.fill', android: 'task_alt' },
+  receipt: { ios: 'receipt', android: 'receipt_long' },
+  leave: { ios: 'sun.max.fill', android: 'beach_access' },
+  trash: { ios: 'trash', android: 'delete' },
+  settings: { ios: 'gearshape.fill', android: 'settings' },
+  map: { ios: 'map', android: 'map' },
+  records: { ios: 'tray.full.fill', android: 'inventory_2' },
+  form: { ios: 'list.bullet.rectangle', android: 'feed' },
 } as const satisfies Record<string, { ios: string; android: string }>;
 
 export type IconName = keyof typeof ICONS;

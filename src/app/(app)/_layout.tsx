@@ -1,6 +1,26 @@
+import { useEffect } from 'react';
+import { AppState } from 'react-native';
 import { Redirect, Stack, useSegments } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useApp } from '../../core/app';
+import { actions, useApp } from '../../core/app';
+import { refreshPermissions, usePermissions } from '../../core/native/permissionStore';
+
+/** PHASE10 §2.7: re-check device permissions on every return to the front; a change is reported by the heartbeat. */
+function usePermissionWatch(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const check = async () => {
+      const before = usePermissions.getState().revoked.length;
+      await refreshPermissions().catch(() => undefined);
+      if (usePermissions.getState().revoked.length !== before) void actions.heartbeat(true);
+    };
+    void check();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void check();
+    });
+    return () => sub.remove();
+  }, [active]);
+}
 
 export default function AppLayout() {
   const { t } = useTranslation();
@@ -8,6 +28,7 @@ export default function AppLayout() {
   const locked = useApp((s) => s.locked);
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
   const segments = useSegments() as string[];
+  usePermissionWatch(session === 'signedIn' && !locked);
   if (session === 'signedOut') return <Redirect href="/(auth)/org-code" />;
   // Nothing behind the lock is rendered (no flash of tenant data).
   if (locked) return <Redirect href="/unlock" />;
@@ -32,6 +53,7 @@ export default function AppLayout() {
       <Stack.Screen name="issues/index" options={{ title: t('issues.title'), headerShown: false }} />
       <Stack.Screen name="issues/[id]" options={{ title: t('issues.detailTitle'), headerShown: false }} />
       <Stack.Screen name="notifications" options={{ title: t('notifications.title'), headerShown: false }} />
+      <Stack.Screen name="permissions" options={{ title: t('perm.title'), headerShown: false }} />
     </Stack>
   );
 }

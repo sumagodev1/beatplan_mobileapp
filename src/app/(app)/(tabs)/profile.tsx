@@ -130,6 +130,9 @@ export default function Profile() {
           onPress={() => router.push('/language')}
         />
         <Divider />
+        {/* PHASE10 §2.7: the Permission centre is always reachable from Profile. */}
+        <ListRow testID="profile-permissions" icon="shield" title={t('perm.openCentre')} onPress={() => router.push('/(app)/permissions')} />
+        <Divider />
         <ListRow
           testID="app-version"
           icon="info"
