@@ -1,5 +1,6 @@
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
+import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
 import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
@@ -350,6 +351,15 @@ export interface BeatplanApi {
   attendanceHistory(month: string): Promise<AttendanceDay[]>;
   /** GET /mobile/attendance/corrections → my latest 100. */
   myCorrections(): Promise<CorrectionRow[]>;
+  // ---- PHASE10 N.10 (§11.2; shapes in core/records/reads.ts) ----
+  /** GET /entities → published entities the caller may see (definition schema, `can`, workflow). */
+  publishedEntities(): Promise<PublishedEntity[]>;
+  /** GET /entities/:key/records (online search; the phone's own records are in the entity_records dataset). */
+  entityRecords(key: string, q?: { search?: string | null; limit?: number }): Promise<EntityRecordView[]>;
+  /** GET /entities/:key/records/:id (a record not stored on the phone, opened from an online search). */
+  entityRecord(key: string, id: string): Promise<EntityRecordView>;
+  /** GET /entities/:key/records/:id/workflow → state + available transitions for the caller. */
+  recordWorkflow(key: string, id: string): Promise<RecordWorkflow>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */

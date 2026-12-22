@@ -26,6 +26,11 @@ const systemRolePermissions = (key: string): string[] => {
   return [...role.permissionKeys];
 };
 export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE');
+/**
+ * PHASE10 §11.2: the demo tenant grants its field role the Asset entity and standalone forms (an Org Admin choice in
+ * the studio, like the backend asset-entity e2e) — the seeded system role itself has none.
+ */
+export const DEMO_FIELD_GRANTS = ['entity.asset.view', 'entity.asset.create', 'entity.asset.update', 'form.submission.create'] as const;
 export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
 export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 
@@ -44,7 +49,7 @@ export function mockScopesByPermission(permissions: readonly string[], dataScope
 }
 
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: [...FIELD_EMPLOYEE_PERMISSIONS], dataScope: 'OWN' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: [...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS], dataScope: 'OWN' },
   { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
   { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
@@ -87,7 +92,7 @@ export const DEMO_COUNTRY = 'IN';
  * tasks, expenses, approvals) so the field-execution plumbing (tracking consent, tasks / expenses / leave datasets) is
  * exercised in mock mode (DECISIONS 2026-12-21 "Mock demo org on the Growth modules").
  */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals'] as const;
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals', 'dynamic_entities'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
@@ -151,17 +156,19 @@ export const demoBootstrap: Bootstrap = {
     subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
-  permissions: [...FIELD_EMPLOYEE_PERMISSIONS],
+  permissions: [...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   channels: ['MOBILE'],
   dataScope: 'OWN',
-  scopesByPermission: mockScopesByPermission(FIELD_EMPLOYEE_PERMISSIONS, 'OWN'),
+  scopesByPermission: mockScopesByPermission([...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS], 'OWN'),
   roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }],
   authzVersion: 1,
   policy: demoEffectivePolicy,
   mustAcceptLocationDisclosure: false,
   locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
+  // PHASE10 §11.2: published standalone forms (demo: mockEntities.ts MOCK_SURVEY_FORM).
+  forms: [{ key: 'site_survey', version: 1, purpose: 'custom', updatedAt: '2026-12-01T00:00:00.000Z' }],
   hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
   workflows: {
     visit: {

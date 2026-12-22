@@ -19,13 +19,15 @@ import {
   type MyExpensePolicy,
 } from '../fieldwork/reads';
 import type { PurposeRule } from '../media/capture';
+import { evaluate, migrate } from '../forms/engine';
+import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM } from './mockEntities';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
 /** Dev tools: the mock "Org Admin" changes the tracking policy (new policy hash → consent asked again). */
 export const MOCK_TRACKING_REVISION_KEY = 'mock-tracking-revision-v1';
 
 type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _user: string };
-type FieldEntity = 'task' | 'expense_claim' | 'leave_request' | 'leave_balance' | 'attendance_correction';
+type FieldEntity = 'task' | 'expense_claim' | 'leave_request' | 'leave_balance' | 'attendance_correction' | 'entity_record' | 'form_submission';
 type State = {
   seq: number;
   seededFor: string[];
@@ -73,6 +75,8 @@ const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
   expenses: ['expense_claim'],
   // §11.4: leave requests only (balances: GET /mobile/leave; corrections: GET /mobile/attendance/corrections).
   leave: ['leave_request'],
+  // PHASE10 §11.2: own records of mobileOffline entities.
+  entity_records: ['entity_record'],
 };
 /** Demo status labels (tenant workflow data in the real server). */
 const STATUS: Record<string, { labels: Record<string, string>; category: string }> = {
@@ -160,7 +164,10 @@ export function createMockFieldwork(deps: {
       const raw = await deps.kv.getItem(MOCK_FIELDWORK_KEY);
       state = raw
         ? (JSON.parse(raw) as State)
-        : { seq: 0, seededFor: [], records: { task: {}, expense_claim: {}, leave_request: {}, leave_balance: {}, attendance_correction: {} }, consents: {}, notifications: {}, pushTokens: {}, files: {} };
+        : { seq: 0, seededFor: [], records: { task: {}, expense_claim: {}, leave_request: {}, leave_balance: {}, attendance_correction: {}, entity_record: {}, form_submission: {} }, consents: {}, notifications: {}, pushTokens: {}, files: {} };
+      // PHASE10: tables added after a stored demo state was written.
+      state.records.entity_record ??= {};
+      state.records.form_submission ??= {};
     }
     const u = await deps.user();
     if (!state.seededFor.includes(u.id)) {
@@ -184,6 +191,68 @@ export function createMockFieldwork(deps: {
     void _user;
     return rest;
   };
+
+  /** PHASE10 §11.2 entity_record / form_submission push (Asset demo entity, standalone forms). */
+  async function applyRecordOp(
+    s: State, userId: string, op: PushRequestItem, table: Record<string, Rec>, existing: Rec | undefined,
+    reject: (code: string, message: string, details?: Record<string, unknown>) => PushResult, done: (r: Rec) => Promise<PushResult>,
+  ): Promise<PushResult> {
+    const p = op.payload as Record<string, unknown>;
+    const ent = MOCK_ASSET_ENTITY;
+    const issuesOf = (data: Record<string, unknown>) =>
+      evaluate(migrate(ent.definition.schema), data, { today: deps.today() }).errors.map((e) => ({ path: e.path, code: e.code, ...(e.params ? { params: e.params } : {}) }));
+    const conflict = (r: Rec, reason?: string): PushResult => ({ operationId: op.operationId, status: 'CONFLICT', serverVersion: r.version, serverRecord: strip(r), error: { code: 'CONFLICT', message: 'Record changed on server', ...(reason ? { details: { reason } } : {}) } });
+    if (op.entity === 'form_submission') {
+      if (op.op !== 'CREATE') return reject('VALIDATION_FAILED', 'Submissions are create-only');
+      if (existing) return done(existing);
+      if (p.formKey !== MOCK_SURVEY_FORM.key) return reject('CONFLICT', 'Form not active', { reason: 'STALE_VERSION', permanent: true });
+      const values = (p.values ?? {}) as Record<string, unknown>;
+      const issues = evaluate(migrate(MOCK_SURVEY_FORM.schema), values, { today: deps.today() }).errors.map((e) => ({ path: e.path, code: e.code }));
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid values', { issues });
+      put(s, 'form_submission', { id: op.entityId, _user: userId, version: 1, formKey: p.formKey, formVersion: MOCK_SURVEY_FORM.version, entityKey: null, recordId: null, customerId: null, values, submittedBy: userId, createdAt: new Date(deps.now()).toISOString() });
+      return done(table[op.entityId]!);
+    }
+    const iso = new Date(deps.now()).toISOString();
+    if (op.op === 'DELETE') return reject('VALIDATION_FAILED', 'Records are deleted on the web');
+    if (op.op === 'CREATE') {
+      if (existing) return reject('DUPLICATE', 'Record already exists');
+      if (p.entityKey !== ent.key) return reject('NOT_FOUND', 'Unknown entity');
+      const data = (p.data ?? {}) as Record<string, unknown>;
+      const issues = issuesOf(data);
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid record', { issues });
+      const calc = evaluate(migrate(ent.definition.schema), data, { today: deps.today() }).calculated;
+      const full = { ...data, ...calc };
+      const initial = ent.workflow.states.find((x) => x.initial)?.code ?? null;
+      put(s, 'entity_record', { id: op.entityId, _user: userId, entityKey: ent.key, entityVersion: ent.version, title: fillTitle(ent.definition.titleTemplate, full), data: full, nodeId: null, ownerUserId: userId, workflowKey: ent.workflow.key, workflowVersion: 1, stateKey: initial, pendingApprovalRequestId: null, lockedFields: [], version: 1, createdBy: userId, createdAt: iso, updatedAt: iso });
+      return done(table[op.entityId]!);
+    }
+    if (!existing || existing._deleted) return reject('NOT_FOUND', 'Record not found');
+    if (op.baseVersion !== existing.version || existing.pendingApprovalRequestId) return conflict(existing, existing.pendingApprovalRequestId ? 'PENDING_APPROVAL' : undefined);
+    if (existing.stateKey && ent.workflow.states.find((x) => x.code === existing.stateKey && 'terminal' in x && x.terminal)) return reject('CONFLICT', 'Record locked', { reason: 'RECORD_LOCKED', permanent: true });
+    const bump = (patch: Record<string, unknown>) => {
+      put(s, 'entity_record', { ...existing, ...patch, version: existing.version + 1, updatedAt: iso });
+      return done(table[op.entityId]!);
+    };
+    if (op.op === 'UPDATE') {
+      const merged = { ...(existing.data as Record<string, unknown>) };
+      for (const [k, v] of Object.entries((p.data ?? {}) as Record<string, unknown>)) {
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      }
+      const issues = issuesOf(merged);
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid record', { issues });
+      const full = { ...merged, ...evaluate(migrate(ent.definition.schema), merged, { today: deps.today() }).calculated };
+      return bump({ data: full, title: fillTitle(ent.definition.titleTemplate, full) });
+    }
+    const key = String(p.transitionKey ?? '');
+    const tr = ent.workflow.transitions.find((t) => t.action === key && t.from === existing.stateKey);
+    if (!tr) return reject('INVALID_TRANSITION', 'Not from this state', { reason: 'NOT_FROM_STATE', permanent: true });
+    const data = existing.data as Record<string, unknown>;
+    if (key === MOCK_ASSET_APPROVAL.action && Number(data[MOCK_ASSET_APPROVAL.field] ?? 0) > MOCK_ASSET_APPROVAL.above) {
+      return bump({ pendingApprovalRequestId: `00000000-0000-4000-9300-${String(s.seq + 1).padStart(12, '0')}` });
+    }
+    return bump({ stateKey: tr.to });
+  }
   const withStatus = (code: string) => ({ status: code, statusLabels: STATUS[code]?.labels ?? L(code, code, code), statusCategory: STATUS[code]?.category ?? 'OPEN' });
 
   function seed(s: State, userId: string) {
@@ -461,6 +530,42 @@ export function createMockFieldwork(deps: {
       };
     },
 
+    // ---- PHASE10 §11.2 custom records + form submissions (mock server) ----
+    async publishedEntities() {
+      return [MOCK_ASSET_ENTITY];
+    },
+    async entityRecords(key: string, q: { search?: string | null } = {}) {
+      const s = await load();
+      const u = await deps.user();
+      const needle = (q.search ?? '').trim().toLowerCase();
+      return Object.values(s.records.entity_record)
+        .filter((r) => r.entityKey === key && !r._deleted && (r._user === u.id || needle))
+        .filter((r) => !needle || JSON.stringify(r.data).toLowerCase().includes(needle) || String(r.title).toLowerCase().includes(needle))
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .map(strip);
+    },
+    async entityRecord(key: string, id: string) {
+      const s = await load();
+      const r = s.records.entity_record[id];
+      if (!r || r._deleted || r.entityKey !== key) throw new ApiError('NOT_FOUND', 'Record not found', false, undefined, 404);
+      return strip(r);
+    },
+    async recordWorkflow(key: string, id: string) {
+      const s = await load();
+      const r = s.records.entity_record[id];
+      if (!r || r.entityKey !== key) throw new ApiError('NOT_FOUND', 'Record not found', false, undefined, 404);
+      const wf = MOCK_ASSET_ENTITY.workflow;
+      const st = wf.states.find((x) => x.code === r.stateKey) ?? null;
+      return {
+        workflowKey: wf.key, workflowVersion: wf.version, state: st ? { code: st.code, labels: st.labels, category: st.category, color: null } : null,
+        pendingApprovalRequestId: r.pendingApprovalRequestId ?? null,
+        available: r.pendingApprovalRequestId ? [] : wf.transitions.filter((t) => t.from === r.stateKey && t.action !== 'approve')
+          .map((t) => ({ action: t.action, to: t.to, labels: t.labels, evidence: {}, reasonRequired: false, needsApproval: t.action === MOCK_ASSET_APPROVAL.action && Number((r.data as Record<string, unknown>)?.[MOCK_ASSET_APPROVAL.field] ?? 0) > MOCK_ASSET_APPROVAL.above })),
+        history: [],
+      };
+    },
+    mockForms: () => [MOCK_SURVEY_FORM],
+
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
     async pull(dataset: string, cursor: string | null): Promise<PullResponse> {
       const entities = DATASET_ENTITIES[dataset];
@@ -491,6 +596,7 @@ export function createMockFieldwork(deps: {
         await save();
         return accepted(r);
       };
+      if (entity === 'entity_record' || entity === 'form_submission') return applyRecordOp(s, u.id, op, table, existing, reject, done);
       if (op.op === 'CREATE') {
         if (existing) return reject('DUPLICATE', 'Record already exists');
         if (entity === 'leave_request') {

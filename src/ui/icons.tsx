@@ -77,6 +77,8 @@ const ICONS = {
   document: { ios: 'doc.fill', android: 'description' },
   signature: { ios: 'signature', android: 'draw' },
   qr: { ios: 'qrcode.viewfinder', android: 'qr_code_scanner' },
+  flash: { ios: 'flashlight.on.fill', android: 'flashlight_on' },
+  pin: { ios: 'mappin.and.ellipse', android: 'pin_drop' },
   task: { ios: 'checkmark.square.fill', android: 'task_alt' },
   receipt: { ios: 'receipt', android: 'receipt_long' },
   leave: { ios: 'sun.max.fill', android: 'beach_access' },

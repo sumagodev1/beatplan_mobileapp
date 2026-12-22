@@ -72,8 +72,9 @@ import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
 import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
-import { canBeTracked, canExecuteTasks, canRequestCorrection, canSubmitExpenses, canUseLeave, canViewExpenses } from './authz';
+import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
+import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
   type LeavePreview, type LeavePreviewQuery,
@@ -86,8 +87,8 @@ import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATIO
 import { clockOffsetMs } from './fieldwork/clock';
 import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
 import {
-  cancelOp, correctionOp, expenseActionOp, expenseDraftOp, leaveRequestOp, taskActionOp, taskProgressOp,
-  type CorrectionInput, type ExpenseDraftInput, type FieldOp, type LeaveInput, type TaskEvidence,
+  cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
+  leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
 } from './fieldwork/ops';
 
 export const uuid = () => Crypto.randomUUID();
@@ -1702,6 +1703,83 @@ export const actions = {
   daySummary: (date: string) => cachedRead(`daySummary:${date}`, true, () => api.daySummary(date), (r) => parseWith(daySummarySchema, r)),
   attendanceHistory: (month: string) => cachedRead(`attendanceHistory:${month}`, true, () => api.attendanceHistory(month), (r) => (Array.isArray(r) ? parseAttendanceHistory(r) : null)),
   myCorrections: () => cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (r) => (Array.isArray(r) ? parseCorrections(r) : null)),
+  // ---------- PHASE10 N.10: custom records, standalone forms, drafts (§11.2, §3.3) ----------
+  /** Published entities (`GET /entities`), last good copy offline. */
+  entities: () => cachedRead('entities', canUseRecords(get().bootstrap), () => api.publishedEntities(), parsePublishedEntities),
+  /** Online search of an entity's records (other people's records are online only, §11.2). */
+  async searchEntityRecords(key: string, search: string | null): Promise<EntityRecordView[]> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
+    return api.entityRecords(key, { search, limit: 30 });
+  },
+  /** A record from the server (opened from a search; not kept on the phone). */
+  async entityRecord(key: string, id: string): Promise<EntityRecordView> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
+    return api.entityRecord(key, id);
+  },
+  /** A record's workflow for the caller (state + available transitions); online only. */
+  async recordWorkflow(key: string, id: string): Promise<RecordWorkflow> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
+    return api.recordWorkflow(key, id);
+  },
+  /** CREATE (offline): the record id is made here; files (FORM_FILE) go after the record. Returns the id. */
+  async createEntityRecord(entityKey: string, data: Record<string, unknown>, files: readonly NewFileRef[] = []): Promise<string> {
+    if (!canUseRecords(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: `entity.${entityKey}.create` });
+    const id = uuid();
+    await queueFieldOp(entityRecordCreateOp(id, entityKey, data, new Date().toISOString()), filesFor(files, data, 'entity_record', id));
+    await actions.discardDraft(draftKey('record', entityKey, 'new'));
+    return id;
+  },
+  /** UPDATE of the changed keys against the stored version (a pending approval / newer server copy → CONFLICT, kept visible). */
+  async updateEntityRecord(id: string, data: Record<string, unknown>, files: readonly NewFileRef[] = []): Promise<boolean> {
+    const row = await repos.fieldRecords.get('entity_record', id);
+    if (!row) throw new ApiError('NOT_FOUND', 'Record not on this phone', false);
+    const before = (row.record.data as Record<string, unknown> | undefined) ?? {};
+    const changed = changedKeys(before, data);
+    if (!Object.keys(changed).length) return false;
+    await queueFieldOp(entityRecordUpdateOp(id, row.version, changed, row.record), filesFor(files, changed, 'entity_record', id));
+    await actions.discardDraft(draftKey('record', String(row.record.entityKey ?? ''), id));
+    return true;
+  },
+  async transitionEntityRecord(id: string, transitionKey: string, comment?: string | null) {
+    const row = await repos.fieldRecords.get('entity_record', id);
+    await queueFieldOp(entityRecordTransitionOp(id, row?.version ?? null, transitionKey, comment));
+  },
+  /** Published form by key: the stored copy unless the bootstrap lists a newer version (then refetched online). */
+  async formFor(key: string): Promise<PublishedFormView | null> {
+    const listed = get().bootstrap?.forms?.find((f) => f.key === key) ?? null;
+    const stored = await repos.forms.get(key).catch(() => null);
+    const fresh = stored && (!listed || stored.version >= listed.version);
+    if (stored && (fresh || !get().online)) return parseWith(publishedFormSchema, { ...stored, key, labels: stored.labels ?? {} });
+    if (!get().online) return null;
+    try {
+      const form = await api.publishedForm(key);
+      await repos.forms.put(form, get().bootstrap?.tenant.configVersion ?? null);
+      return parseWith(publishedFormSchema, form);
+    } catch {
+      return stored ? parseWith(publishedFormSchema, { ...stored, key, labels: stored.labels ?? {} }) : null;
+    }
+  },
+  /** Standalone / entity form submission (offline CREATE). Returns the submission id. */
+  async submitForm(formKey: string, formVersion: number | null, values: Record<string, unknown>, context: FormContext = {}, files: readonly NewFileRef[] = []): Promise<string> {
+    if (!canFillForms(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'form.submission.create' });
+    const id = uuid();
+    await queueFieldOp(formSubmissionOp(id, formKey, formVersion, values, context, new Date().toISOString()), filesFor(files, values, 'form_submission', id));
+    await actions.discardDraft(draftKey('form', formKey, context.recordId ?? context.customerId ?? 'new'));
+    return id;
+  },
+  /** Draft of a form being filled (values + captured files), in the encrypted DB; survives an app kill (§3.3). */
+  async saveDraft(key: string, values: Record<string, unknown>, files: readonly NewFileRef[]) {
+    await repos.fieldRecords.put({ entity: DRAFT_ENTITY, id: key, dataset: DRAFT_ENTITY, version: null, record: { values, files: [...files], savedAt: Date.now() } });
+  },
+  async loadDraft(key: string): Promise<{ values: Record<string, unknown>; files: NewFileRef[]; savedAt: number } | null> {
+    const row = await repos.fieldRecords.get(DRAFT_ENTITY, key).catch(() => null);
+    if (!row) return null;
+    const r = row.record as { values?: Record<string, unknown>; files?: NewFileRef[]; savedAt?: number };
+    return { values: r.values ?? {}, files: Array.isArray(r.files) ? r.files : [], savedAt: r.savedAt ?? 0 };
+  },
+  async discardDraft(key: string) {
+    await repos.fieldRecords.remove(DRAFT_ENTITY, key).catch(() => undefined);
+  },
   /** Field records of an entity with their local sync state (waiting / failed / conflict stay visible). */
   async fieldRecordsWithSync(entity: string): Promise<{ row: FieldRecordRow; sync: LocalSyncInfo | null }[]> {
     const [rows, ops] = await Promise.all([repos.fieldRecords.list(entity), engine.listOperations()]);
@@ -2602,4 +2680,23 @@ async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
   });
   await afterLocalWrite();
   if (files.length) await refreshCounts();
+}
+
+// ---- PHASE10 N.10 helpers ----
+/** Local entity of form drafts (never synced, never pulled; wiped with the database). */
+const DRAFT_ENTITY = 'form_draft';
+/** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
+export function draftKey(kind: 'record' | 'form', key: string, id: string): string {
+  return `${kind}:${key}:${id}`;
+}
+/** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */
+function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>, parentType: string, parentId: string): NewFileRef[] {
+  const used = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') used.add(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v as Record<string, unknown>).forEach(walk);
+  };
+  walk(values);
+  return files.filter((f) => used.has(f.id)).map((f) => ({ ...f, purpose: f.purpose, parentType: f.parentType ?? parentType, parentId: f.parentId ?? parentId }));
 }

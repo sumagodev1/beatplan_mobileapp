@@ -132,9 +132,12 @@ describe('FormRenderer — every Phase 6 type', () => {
       expect(screen.getByTestId(`form-${k}`)).toBeTruthy();
     }
     expect(screen.queryByTestId('form-serial')).toBeNull(); // visibleIf false
-    expect(screen.getByTestId('form-pic-unsupported')).toBeTruthy();
-    expect(screen.getByText(/Update the app, or fill it on the web/)).toBeTruthy();
-    expect(unsupportedFields(schema).map((f) => f.key)).toEqual(['pic']);
+    // PHASE10 §3.2: photo renders on the phone now (without a FormFiles context it says files are added elsewhere).
+    expect(screen.getByTestId('form-pic')).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.notHere'))).toBeTruthy();
+    expect(unsupportedFields(schema)).toEqual([]);
+    // Only a type unknown to this build is unsupported (forward compatibility).
+    expect(unsupportedFields({ ...schema, fields: [...(schema.fields ?? []), { key: 'holo', type: 'hologram' } as never] }).map((f) => f.key)).toEqual(['holo']);
   });
 
   it('text, numbers, calculated, date/time, checkbox, rating, chips', () => {
@@ -203,9 +206,9 @@ describe('FormRenderer — every Phase 6 type', () => {
 });
 
 describe.each([
-  ['hi', 'आउटलेट विवरण', 'यह फ़ील्ड आवश्यक है।', 'कम से कम 1 होना चाहिए।', 'इस फ़ोन पर'],
-  ['mr', 'आउटलेट तपशील', 'हे फील्ड आवश्यक आहे.', 'किमान 1 असावे.', 'ॲप अपडेट करा'],
-])('FormRenderer in %s', (lang, section, required, min, unsupported) => {
+  ['hi', 'आउटलेट विवरण', 'यह फ़ील्ड आवश्यक है।', 'कम से कम 1 होना चाहिए।'],
+  ['mr', 'आउटलेट तपशील', 'हे फील्ड आवश्यक आहे.', 'किमान 1 असावे.'],
+])('FormRenderer in %s', (lang, section, required, min) => {
   it('labels, terminology and errors are translated', async () => {
     await act(async () => {
       await i18n.changeLanguage(lang);
@@ -214,7 +217,7 @@ describe.each([
     expect(screen.getByText(section)).toBeTruthy();
     expect(screen.getAllByText(required).length).toBeGreaterThan(0);
     expect(screen.getByText(min)).toBeTruthy();
-    expect(screen.getByText(new RegExp(unsupported === 'इस फ़ोन पर' ? 'वेब पर भरें' : unsupported))).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.notHere'))).toBeTruthy();
   });
 });
 

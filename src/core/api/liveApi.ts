@@ -8,6 +8,7 @@ import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } fr
 import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan } from '../plans';
 import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
+import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
 import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
@@ -146,5 +147,11 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     daySummary: async (date) => daySummarySchema.parse(await http.request<unknown>('/mobile/attendance/day-summary', { query: { date } })),
     attendanceHistory: async (month) => parseAttendanceHistory(await http.request<unknown>('/mobile/attendance/history', { query: { month } })),
     myCorrections: async () => parseCorrections(await http.request<unknown>('/mobile/attendance/corrections')),
+    // ---- PHASE10 N.10 ----
+    publishedEntities: async () => parsePublishedEntities(await http.request<unknown>('/entities')) ?? [],
+    entityRecords: async (key, q = {}) =>
+      parseEntityRecords(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records`, { query: { ...(q.search ? { search: q.search } : {}), limit: q.limit ?? 30 } })),
+    entityRecord: async (key, id) => entityRecordSchema.parse(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records/${encodeURIComponent(id)}`)),
+    recordWorkflow: async (key, id) => recordWorkflowSchema.parse(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records/${encodeURIComponent(id)}/workflow`)),
   };
 }

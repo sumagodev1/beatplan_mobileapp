@@ -4,7 +4,8 @@ import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFi
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
-import { LOCATION_DISCLOSURE_REASON, phase9GateSet, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
+import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
+import { holdsKey, LOCATION_DISCLOSURE_REASON, phase9GateSet, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
@@ -472,7 +473,7 @@ export function createMockApi(deps: {
       const modules = subscriptionActive ? demoBootstrap.modules.filter((m) => !disabled.includes(m)) : [];
       // PHASE4_CONTRACT §8: the server sends only the items the caller may see (permission any-of + enabled module).
       const visible = (items: NavItem[]) =>
-        items.filter((i) => (!i.permissionKeys?.length || i.permissionKeys.some((k) => u.permissions.includes(k))) && isModuleEnabled(modules, i.moduleKey));
+        items.filter((i) => (!i.permissionKeys?.length || i.permissionKeys.some((k) => holdsKey(u.permissions, k))) && isModuleEnabled(modules, i.moduleKey));
       // PHASE9 §10.1 / §5.1: bootstrap `team` and `tracking` (not in the generated Bootstrap type until §11 lands).
       const extras = await field.bootstrapExtras(u.id);
       const boot = {
@@ -542,7 +543,7 @@ export function createMockApi(deps: {
         // PHASE4_CONTRACT §7: permission, then the location disclosure (field actions). Not recorded either: the phone
         // keeps the op and sends it again (same operationId) once allowed.
         const needed = pushPermissionsFor(op);
-        if (!needed.some((k) => user.permissions.includes(k))) {
+        if (!needed.some((k) => holdsKey(user.permissions, k))) {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Missing permission', details: { permission: needed[0] } } });
           continue;
         }
@@ -568,6 +569,9 @@ export function createMockApi(deps: {
     async publishedForm(key) {
       online();
       await wait();
+      // PHASE10: the demo standalone form lives with the mock records.
+      const own = field.mockForms().find((f) => f.key === key);
+      if (own) return own;
       return approvals.publishedForm(key);
     },
     async approvalsInbox({ box, cursor, limit }) {
@@ -729,6 +733,27 @@ export function createMockApi(deps: {
       await wait();
       return field.corrections();
     },
+    // ---- PHASE10 N.10 ----
+    async publishedEntities() {
+      online();
+      await wait();
+      return parsePublishedEntities(await field.publishedEntities()) ?? [];
+    },
+    async entityRecords(key, q) {
+      online();
+      await wait();
+      return parseEntityRecords(await field.entityRecords(key, q ?? {}));
+    },
+    async entityRecord(key, id) {
+      online();
+      await wait();
+      return entityRecordSchema.parse(await field.entityRecord(key, id));
+    },
+    async recordWorkflow(key, id) {
+      online();
+      await wait();
+      return recordWorkflowSchema.parse(await field.recordWorkflow(key, id));
+    },
     async attendanceHistory(month) {
       online();
       await wait();
@@ -778,7 +803,7 @@ export function createMockApi(deps: {
         // PHASE9 §10.3 gates (contract defaults until the seed has them).
         const gate = phase9GateSet(PHASE9_PULL_GATE[dataset]!);
         const { permissions } = await currentUser();
-        if (!gate.some((k) => permissions.includes(k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: gate[0] }, 403);
+        if (!gate.some((k) => holdsKey(permissions, k))) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: gate[0] }, 403);
         return field.pull(dataset, cursor);
       }
       const s = await load();

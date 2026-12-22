@@ -69,3 +69,20 @@ export function zonedInstant(date: string, hhmm: string, timeZone: string): stri
     return new Date(guess).toISOString();
   }
 }
+
+/** ISO instant → `{ date: YYYY-MM-DD, time: HH:MM }` on the organization's clock (inverse of zonedInstant). */
+export function zonedParts(iso: string, timeZone: string): { date: string; time: string } | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        .formatToParts(new Date(ms))
+        .map((x) => [x.type, x.value]),
+    );
+    return { date: `${p.year}-${p.month}-${p.day}`, time: `${String(Number(p.hour) % 24).padStart(2, '0')}:${p.minute}` };
+  } catch {
+    const d = new Date(ms).toISOString();
+    return { date: d.slice(0, 10), time: d.slice(11, 16) };
+  }
+}

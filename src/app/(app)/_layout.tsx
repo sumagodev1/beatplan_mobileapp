@@ -66,6 +66,10 @@ export default function AppLayout() {
       <Stack.Screen name="leave/index" options={{ headerShown: false }} />
       <Stack.Screen name="records/index" options={{ headerShown: false }} />
       <Stack.Screen name="forms/index" options={{ headerShown: false }} />
+      <Stack.Screen name="forms/[key]" options={{ headerShown: false }} />
+      <Stack.Screen name="records/[entity]/index" options={{ headerShown: false }} />
+      <Stack.Screen name="records/[entity]/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="records/[entity]/edit" options={{ headerShown: false }} />
       <Stack.Screen name="team/exceptions" options={{ headerShown: false }} />
       <Stack.Screen name="team/tasks" options={{ headerShown: false }} />
       <Stack.Screen name="map" options={{ headerShown: false }} />

@@ -19,7 +19,8 @@
     "clearSearch": "Clear search",
     "seeAll": "See all",
     "edit": "Edit",
-    "comingSoon": "This screen arrives with the next update."
+    "comingSoon": "This screen arrives with the next update.",
+    "done": "Done"
   },
   "language": {
     "title": "Choose your language",
@@ -974,6 +975,41 @@
       "hourN": "Hour {{value}}",
       "minuteN": "{{value}} minutes",
       "set": "Set"
+    },
+    "title": "Forms",
+    "none": "No forms have been published to you yet.",
+    "notDownloaded": "This form is not on your phone yet. Connect to the internet to download it.",
+    "offlineNoCopy": "You are offline and this form is not saved on your phone.",
+    "submit": "Submit",
+    "sent": "Form submitted.",
+    "sentOffline": "Saved on your phone. It will be sent when you are online.",
+    "draft": {
+      "restored": "We restored your unsaved entries.",
+      "discard": "Discard draft"
+    },
+    "media": {
+      "notHere": "Files can be added when you fill this form.",
+      "uploaded": "Uploaded"
+    },
+    "geo": {
+      "capture": "Capture location",
+      "again": "Capture again",
+      "failed": "Could not get your location. Move to an open area and try again.",
+      "rough": "Location is accurate to {{acc}} m (needed: {{max}} m).",
+      "useAnyway": "Use anyway",
+      "value": "{{lat}}, {{lng}} (±{{acc}} m)"
+    },
+    "repeat": {
+      "add": "Add row",
+      "row": "Row {{n}}",
+      "up": "Move up"
+    },
+    "lookup": {
+      "choose": "Choose",
+      "none": "Nothing found.",
+      "notOnPhone": "Selected record",
+      "offline": "Offline: only records on your phone are shown.",
+      "searchAll": "Search all records"
     }
   },
   "approvals": {
@@ -1677,7 +1713,46 @@
     }
   },
   "records": {
-    "title": "Records"
+    "title": "Records",
+    "untitled": "Untitled",
+    "loadFailed": "Could not load records.",
+    "offlineNoCopy": "You are offline and this is not saved on your phone yet.",
+    "noEntities": "No record types have been shared with you.",
+    "onPhone_one": "{{count}} on this phone",
+    "onPhone_other": "{{count}} on this phone",
+    "worksOffline": "Works offline",
+    "onlineOnly": "Needs internet",
+    "notPublished": "This record type is no longer available to you.",
+    "searchOffline": "Offline: showing your records on this phone.",
+    "searchAll": "Search all",
+    "results_one": "{{count}} result",
+    "results_other": "{{count}} results",
+    "showMine": "Show mine",
+    "noResults": "No matching records.",
+    "mine": "My records",
+    "emptyMine": "You have no {{name}} on this phone yet.",
+    "new": "New {{name}}",
+    "editTitle": "Edit {{name}}",
+    "pendingApproval": "Waiting for approval",
+    "pendingNote": "This record is waiting for approval and cannot be changed now.",
+    "onlineCopy": "Opened from the server; not saved on this phone.",
+    "notOnPhone": "This record is not on your phone. Connect to the internet to open it.",
+    "actionTransition": "Status change",
+    "cannotShow": "This record cannot be shown on this app version.",
+    "actions": "Actions",
+    "offlineActions": "Offline: the action is saved and checked by the server when you sync.",
+    "comment": "Comment",
+    "reasonNeeded": "Please write a reason.",
+    "needsApproval": "Your manager will need to approve this.",
+    "waitForSync": "Wait until your last change is synced.",
+    "edit": "Edit",
+    "notAllowed": "You are not allowed to do this.",
+    "needsNetwork": "This record type needs internet. Connect and try again.",
+    "fixErrors_one": "Fix {{count}} field to continue.",
+    "fixErrors_other": "Fix {{count}} fields to continue.",
+    "save": "Save",
+    "saveOffline": "Save on phone",
+    "savedOnPhone": "You are offline. It will be saved on your phone and sent later."
   },
   "formsHub": {
     "title": "Forms"
@@ -1823,5 +1898,23 @@
       "order": "Check-out must be after check-in.",
       "invalid": "Check this request and try again."
     }
+  },
+  "qr": {
+    "scan": "Scan code",
+    "hint": "Point the camera at the barcode or QR code.",
+    "needsCamera": "Allow camera access to scan codes.",
+    "simulate": "Simulate a scan",
+    "simulatedNote": "This device has no camera scanner; a test code will be used.",
+    "torchOn": "Turn on torch",
+    "torchOff": "Turn off torch"
+  },
+  "signature": {
+    "sign": "Sign",
+    "again": "Sign again",
+    "remove": "Remove signature",
+    "clear": "Clear",
+    "done": "Done",
+    "hint": "Sign inside the box with your finger.",
+    "pad": "Signature pad"
   }
 }
