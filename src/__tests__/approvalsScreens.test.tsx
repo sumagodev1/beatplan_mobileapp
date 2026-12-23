@@ -296,6 +296,26 @@ describe('approval detail', () => {
     expect(await screen.findByText(tr(key))).toBeTruthy();
     expect(screen.queryByText(new RegExp(code))).toBeNull();
   });
+  it('P10-I18N1: a system comment this build does not know is left out; what a person wrote always shows, even like a code', async () => {
+    const base = detail.history[0]!;
+    const d = {
+      ...detail,
+      history: [
+        { ...base, id: 'h7', action: 'CANCEL', actor: null, comment: 'SOME_NEW_REASON' },
+        { ...base, id: 'h8', action: 'COMMENT', actor: { id: 'u-2', name: 'Sneha Joshi' }, comment: 'PRICE_LIST' },
+        { ...base, id: 'h9', action: 'CANCEL', actor: null, comment: 'Plan was replaced' },
+      ],
+    } as typeof detail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    const history = await screen.findByTestId('approval-history');
+    // the step itself stays in the history, without the code
+    expect(within(history).getAllByText(new RegExp(tr('approvals.system')))).toHaveLength(2);
+    expect(screen.queryByText(/SOME_NEW_REASON/)).toBeNull();
+    expect(within(history).getByText(tr('approvals.comment', { text: 'PRICE_LIST' }))).toBeTruthy();
+    expect(within(history).getByText(tr('approvals.comment', { text: 'Plan was replaced' }))).toBeTruthy();
+  });
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);
     expect(await screen.findByTestId('approval-summary')).toHaveTextContent(/Rahul Patil/);
