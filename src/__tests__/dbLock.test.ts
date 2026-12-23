@@ -3,6 +3,7 @@ jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: jest.fn(async () => ({
     execAsync: jest.fn(async () => undefined),
     getFirstAsync: jest.fn(async () => ({ user_version: 99 })),
+    getAllAsync: jest.fn(async () => [{ name: 'outbox' }]),
     withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
     closeAsync: jest.fn(async () => undefined),
   })),
