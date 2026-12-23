@@ -351,7 +351,7 @@ describe('Phase 8 review fixes on screens', () => {
   it('plan change: a draft week says so (UI review L12)', async () => {
     jest.spyOn(repos.plans, 'overlapping').mockResolvedValue(plans.map((p) => ({ ...p, locked: false, lockedReason: null })));
     render(<PlanChangeScreen />);
-    expect(await screen.findByText('Your plan is still a draft: your manager edits it.')).toBeTruthy();
+    expect(await screen.findByText('Your plan is still a draft: your Manager edits it.')).toBeTruthy();
   });
   it('plan change: customers come from the limited repository search, never the whole list (client review M15)', async () => {
     const list = jest.spyOn(repos.customers, 'list');
@@ -595,7 +595,7 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
     expect(screen.getByTestId(`upcoming-plan-day-w-next-${nextStart}`)).toBeTruthy();
     expect(screen.getByTestId(`upcoming-plan-day-w-next-${addDays(nextStart, 1)}`)).toBeTruthy();
     fireEvent.press(screen.getByTestId('upcoming-plan-send-w-next'));
-    expect(await screen.findByText('Sent to your manager for approval.')).toBeTruthy();
+    expect(await screen.findByText('Sent to your Manager for Approval.')).toBeTruthy();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: 'w-next', version: 2 }), 'id-1');
   });
   it('without plan.record.submit there is no send button', async () => {
@@ -625,7 +625,7 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
     expect(await screen.findByTestId('upcoming-plan-waiting-w-next')).toBeTruthy();
     expect(screen.queryByTestId('upcoming-plan-send-w-next')).toBeNull();
     expect(screen.getByText('Change request rejected')).toBeTruthy();
-    expect(screen.getByText("Manager's note: Keep Navkar")).toBeTruthy();
+    expect(screen.getByText("Note from your Manager: Keep Navkar")).toBeTruthy();
     await setLang('hi');
     expect(await screen.findByText('बदलाव अनुरोध अस्वीकार हुआ')).toBeTruthy();
   });

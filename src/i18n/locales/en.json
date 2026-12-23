@@ -72,7 +72,7 @@
     "methodOtp": "OTP on mobile",
     "methodPassword": "Password",
     "passwordTitle": "Sign in with password",
-    "identifierLabel": "Mobile, employee code or e-mail",
+    "identifierLabel": "Mobile, {{employee}} code or e-mail",
     "identifierPlaceholder": "e.g. 9876543210 or EMP-0001",
     "passwordLabel": "Password",
     "showPassword": "Show password",
@@ -107,12 +107,12 @@
     "profile": "Profile",
     "badge": "{{count}} waiting to sync",
     "position": "tab {{n}} of {{total}}",
-    "approvals": "Approvals",
+    "approvals": "{{approval}}",
     "team": "{{team}}"
   },
   "home": {
     "greeting": "Hello, {{name}}",
-    "attendance": "Attendance",
+    "attendance": "{{attendance}}",
     "notCheckedIn": "Not checked in",
     "checkedInAt": "Checked in at {{time}}",
     "checkedOutAt": "Checked out at {{time}}",
@@ -121,7 +121,7 @@
     "pendingSync": "Waiting to sync",
     "startNext": "Start next {{visit}}",
     "allDone": "All {{visits}} for today are done 🎉",
-    "openAttendance": "Mark attendance",
+    "openAttendance": "Mark {{attendance}}",
     "goodMorning": "Good morning,",
     "goodAfternoon": "Good afternoon,",
     "goodEvening": "Good evening,",
@@ -142,17 +142,17 @@
     "visitsRefused_other": "{{count}} {{visits}} not accepted — open Sync"
   },
   "attendance": {
-    "title": "Attendance",
+    "title": "{{attendance}}",
     "checkIn": "Check in",
     "checkOut": "Check out",
-    "done": "Attendance for today is complete.",
-    "locationRationaleTitle": "Location is used for attendance",
-    "locationRationale": "Beatplan records your location only when you check in or out and during working hours, to confirm attendance and {{visits}}.",
+    "done": "{{attendance}} for today is complete.",
+    "locationRationaleTitle": "Location is used for {{attendance}}",
+    "locationRationale": "Beatplan records your location only when you check in or out and during working hours, to confirm {{attendance}} and {{visits}}.",
     "allowLocation": "Allow location",
-    "locationDenied": "Location permission was denied. Attendance will be saved without location.",
-    "offlineNotAllowed": "Your organization requires internet for attendance.",
+    "locationDenied": "Location permission was denied. {{attendance}} will be saved without location.",
+    "offlineNotAllowed": "Your organization requires internet for {{attendance}}.",
     "savedOffline": "Saved on phone. It will upload when you are online.",
-    "locationUnavailable": "Could not get your location. Attendance is saved without location.",
+    "locationUnavailable": "Could not get your location. {{attendance}} is saved without location.",
     "locationOffTitle": "Location access is off",
     "locationOffBody": "Turn on location for Beatplan in your phone settings so check-ins can include your location.",
     "openSettings": "Open settings",
@@ -191,7 +191,7 @@
     "spanWeek": "This week",
     "noBeatsToday": "No {{beat}} assigned for today.",
     "noBeatsWeek": "No {{beat}} assigned this week.",
-    "readOnly": "The sequence is set by your manager.",
+    "readOnly": "The sequence is set by your {{manager}}.",
     "customerCount": "{{customers}}: {{count}}",
     "customerNotOnPhone": "Not on this phone yet — sync to see it",
     "holiday": "Today is a holiday: {{name}}",
@@ -235,7 +235,7 @@
     "sheetClose": "Close",
     "remarkRequired": "Remark (required for this reason)",
     "remarkOptional": "Remark (optional)",
-    "missedOfflineNote": "Saved on this phone and sent when you are online; your manager is told.",
+    "missedOfflineNote": "Saved on this phone and sent when you are online; your {{manager}} is told.",
     "teamVisit": "{{visit}} of a {{team}} member",
     "teamVisitBody": "You can see it because it is in your {{team}}. Only the person the {{visit}} belongs to can check in or update it.",
     "locating": "Getting location…",
@@ -277,7 +277,7 @@
       "denied": "Location access is off for this app.",
       "unavailable": "Your location could not be found.",
       "blockBody": "Your organization checks that you are within {{radius}} m of the {{customer}}. Turn on location and try again.",
-      "flagBody": "Your organization checks that you are within {{radius}} m of the {{customer}}. Without a location this check-in will be marked \"no location\" for your manager.",
+      "flagBody": "Your organization checks that you are within {{radius}} m of the {{customer}}. Without a location this check-in will be marked \"no location\" for your {{manager}}.",
       "retry": "Try again",
       "settings": "Open settings",
       "continue": "Check in without location"
@@ -363,7 +363,7 @@
       "createAnyway": "Create a new one",
       "createConfirm": "Create with this reason",
       "reason": "Why is it a different {{customer}}?",
-      "reasonHelp": "Your manager can review this choice.",
+      "reasonHelp": "Your {{manager}} can review this choice.",
       "noReasons": "Reasons have not been downloaded yet. Sync now and try again.",
       "away": "{{distance}} away",
       "match": {
@@ -372,7 +372,7 @@
         "code": "Same code",
         "name": "Similar name nearby"
       },
-      "hidden": "A similar {{customer}} exists that you can't see — ask your manager, or create with a reason.",
+      "hidden": "A similar {{customer}} exists that you can't see — ask your {{manager}}, or create with a reason.",
       "hiddenTitle": "Not visible to you",
       "laterEditsWarning_one": "You made 1 later change to this {{customer}} on this phone. Using the existing one discards it — it will not be sent.",
       "laterEditsWarning_other": "You made {{count}} later changes to this {{customer}} on this phone. Using the existing one discards them — they will not be sent.",
@@ -400,9 +400,9 @@
     "entity": {
       "customer": "{{customer}}",
       "visit": "{{visit}}",
-      "attendance": "Attendance",
-      "approval": "Approval",
-      "attendance_correction": "Attendance correction",
+      "attendance": "{{attendance}}",
+      "approval": "{{approval}}",
+      "attendance_correction": "{{attendance}} correction",
       "leave_request": "{{leave}} request",
       "task": "{{task}}",
       "expense_claim": "{{claim}}",
@@ -480,15 +480,15 @@
       "send": "Add and send again",
       "sendWithLocation": "Add my location and send again"
     },
-    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your manager if it is still needed.",
+    "customerLeftScope": "This {{customer}} is no longer in your list (moved to someone else, to another area, or removed), so this change was not sent. It is kept here — ask your {{manager}} if it is still needed.",
     "customerBackInScope": "This {{customer}} is back in your list. You can send this change again.",
     "discard": "Remove from phone",
     "discardConfirmTitle": "Remove this change?",
     "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log.",
     "discardConfirm": "Remove",
     "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
-    "correctionHelp": "Sending it again will not help. Ask for an attendance correction for that day, then remove this item from the phone.",
-    "correctionHelp_date": "Sending it again will not help. Ask for an attendance correction for {{date}}, then remove this item from the phone.",
+    "correctionHelp": "Sending it again will not help. Ask for a correction of that day's {{attendance}}, then remove this item from the phone.",
+    "correctionHelp_date": "Sending it again will not help. Ask for a correction of the {{attendance}} of {{date}}, then remove this item from the phone.",
     "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
     "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log.",
     "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
@@ -548,7 +548,7 @@
     "appVersion": "App version",
     "build": "Build",
     "organization": "Organization",
-    "employeeCode": "Employee code",
+    "employeeCode": "{{employee}} code",
     "checkUpdates": "Check for updates",
     "upToDate": "You are on the latest version.",
     "logout": "Log out",
@@ -589,7 +589,7 @@
     "devPermissionToggle": "Permission {{permission}}",
     "devResetDisclosure": "Ask for location agreement again",
     "approvalElsewhere": "Another approver decides a request",
-    "approvalsReset": "Reset demo approvals",
+    "approvalsReset": "Reset demo {{approval}} requests",
     "publishConfig": "Publish a form / master change",
     "devCustomerInScope": "{{customer}} {{id}} in my scope",
     "devCustomerActive": "{{customer}} {{id}} active",
@@ -651,7 +651,7 @@
       "ALREADY_DECIDED": "Someone already decided this request. You are now seeing its current state.",
       "REQUEST_CHANGED": "This request moved to another step while you were looking at it. Check it again before deciding.",
       "OPERATION_ID_REUSED": "This decision could not be matched to the request. Please try again.",
-      "NO_APPROVER": "Nobody can approve this right now. Ask your administrator to check the approval rule.",
+      "NO_APPROVER": "Nobody can approve this right now. Ask your administrator to check the {{approval}} rule.",
       "NOT_APPROVER": "This request is not waiting for your decision any more.",
       "NOT_APPROVER_OUT_OF_SCOPE": "This record is no longer in the area you look after, so you cannot decide it.",
       "SELF_APPROVAL_FORBIDDEN": "You cannot decide your own request.",
@@ -665,14 +665,14 @@
     "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator.",
     "EXCEEDS_PARENT": "This is more than the share above allows.",
     "planning": {
-      "PLAN_EDITABLE": "This plan is still a draft. Ask your manager to change it directly.",
+      "PLAN_EDITABLE": "This plan is still a draft. Ask your {{manager}} to change it directly.",
       "PLAN_CLOSED": "This plan can no longer change.",
       "SAME_DAY_CHANGE_BLOCKED": "Your organization does not allow changes to today's plan.",
-      "CHANGE_PENDING": "A change request for this plan is already waiting for approval.",
+      "CHANGE_PENDING": "A change request for this plan is already waiting for {{approval}}.",
       "PLAN_CHANGED": "The plan changed since you made this request. Check it again.",
       "VERSION_CONFLICT": "Someone changed this in the meantime. Sync and try again.",
       "POLICY_FIELD_CHANGES_OFF": "Your organization does not allow plan change requests from the field.",
-      "NO_MANAGER": "You have no reporting manager to send this to. Ask your administrator.",
+      "NO_MANAGER": "You have no reporting {{manager}} to send this to. Ask your administrator.",
       "EMPTY_CHANGE": "Choose at least one change.",
       "PAST_DAY": "A day in the past cannot be changed.",
       "ITEM_EXECUTED": "A {{visit}} that is already done cannot be removed.",
@@ -682,25 +682,25 @@
       "PLAN_VERSION_UNKNOWN": "Your plan on this phone is not up to date. It is syncing now; try again in a moment.",
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
-      "APPROVAL_PENDING": "This is already waiting for approval."
+      "APPROVAL_PENDING": "This is already waiting for {{approval}}."
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough {{leave}} balance for these days.",
     "field": {
-      "OFFLINE_NOT_ALLOWED": "Your organization does not allow attendance to be marked offline, so this one cannot be sent. Remove it and mark your attendance again while online.",
+      "OFFLINE_NOT_ALLOWED": "Your organization does not allow {{attendance}} to be marked offline, so this one cannot be sent. Remove it and mark your {{attendance}} again while online.",
       "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
-      "OUTSIDE_GEOFENCE": "You are outside the allowed area for attendance.",
-      "OUTSIDE_GEOFENCE_m": "You are {{distance}} m away; attendance is allowed within {{radius}} m.",
-      "OPEN_DAY_EXISTS": "An earlier attendance day is still open. Check out of it or request a correction first.",
-      "OPEN_DAY_EXISTS_date": "Your attendance of {{date}} is still open. Check out of it or request a correction first.",
-      "LEAVE_STARTED": "This {{leave}} has already started and can no longer be cancelled here. Ask your manager.",
+      "OUTSIDE_GEOFENCE": "You are outside the allowed area for {{attendance}}.",
+      "OUTSIDE_GEOFENCE_m": "You are {{distance}} m away; {{attendance}} is allowed within {{radius}} m.",
+      "OPEN_DAY_EXISTS": "An earlier {{attendance}} day is still open. Check out of it or request a correction first.",
+      "OPEN_DAY_EXISTS_date": "Your {{attendance}} of {{date}} is still open. Check out of it or request a correction first.",
+      "LEAVE_STARTED": "This {{leave}} has already started and can no longer be cancelled here. Ask your {{manager}}.",
       "OVERLAPPING_LEAVE": "You already have {{leave}} on some of these days.",
       "CORRECTION_PENDING": "A correction for this day is already waiting for a decision.",
       "FILE_NOT_OWNED": "This file belongs to someone else and cannot be used.",
       "FILE_EXISTS": "A different file with this id is already stored.",
       "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again.",
       "UNPLANNED_NOT_ALLOWED": "Your organization does not allow an unplanned {{visit}}.",
-      "ATTENDANCE_REQUIRED": "Mark your attendance (check in) before starting a {{visit}}.",
+      "ATTENDANCE_REQUIRED": "Mark your {{attendance}} (check in) before starting a {{visit}}.",
       "OUT_OF_RADIUS": "You are too far from the {{customer}} to check in.",
       "OUT_OF_RADIUS_m": "You are {{distance}} m from the {{customer}}; check-in is allowed within {{radius}} m.",
       "NOT_JOINABLE": "This {{visit}} cannot be joined now. Only an open {{visit}} of today or one in progress can be joined.",
@@ -710,10 +710,10 @@
       "MIN_DURATION_n": "The {{visit}} lasted {{minutes}} min; the minimum is {{required}} min.",
       "OPTION": "One of the chosen options is not available. Sync and choose again.",
       "EMPTY": "Add at least one item before submitting.",
-      "DATE_MISMATCH": "The check-in time is on a different day than the attendance day. File an attendance correction for that day instead.",
-      "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the attendance day. File an attendance correction instead.",
-      "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
-      "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it.",
+      "DATE_MISMATCH": "The check-in time is on a different day than the {{attendance}} day. File a correction for that day instead.",
+      "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the {{attendance}} day. File a correction instead.",
+      "DAY_CLOSED": "This {{attendance}} day is already closed. File a correction to change it.",
+      "DAY_CLOSED_date": "{{attendance}} of {{date}} is already closed. File a correction to change it.",
       "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends.",
       "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}.",
       "NO_FIX": "This check-in needs your location. Turn on location and check in again.",
@@ -735,7 +735,7 @@
     "phone": "Enter a valid 10-digit phone number.",
     "maxLength": "Must be at most {{max}} characters.",
     "notesRequiredForOther": "Please add notes when choosing \"Other\".",
-    "identifier": "Enter your mobile number, employee code or e-mail.",
+    "identifier": "Enter your mobile number, {{employee}} code or e-mail.",
     "passwordRequired": "Enter your password.",
     "passwordPolicy": "The password does not meet all the rules below.",
     "passwordMismatch": "The passwords do not match.",
@@ -764,7 +764,11 @@
     "team": "Team",
     "record": "Record",
     "tasks": "Tasks",
-    "claims": "Claims"
+    "claims": "Claims",
+    "attendance": "Attendance",
+    "manager": "Manager",
+    "employee": "Employee",
+    "approval": "Approval"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
@@ -780,7 +784,7 @@
     "contactAdmin": "If you think this is a mistake, contact your administrator.",
     "ACCOUNT_INACTIVE": {
       "title": "Account not active",
-      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your manager or administrator.",
+      "body": "Your account is inactive or suspended, so you cannot sign in. Please contact your {{manager}} or administrator.",
       "bodyDeactivated": "Your account has been deactivated. Contact your administrator."
     },
     "ACCOUNT_LOCKED": {
@@ -848,7 +852,7 @@
     "correctionNote": "What should it be?",
     "field": {
       "mobile": "Mobile number",
-      "employeeCode": "Employee code",
+      "employeeCode": "{{employee}} code",
       "departmentCode": "Department",
       "designationCode": "Designation",
       "gradeCode": "Grade",
@@ -856,7 +860,7 @@
       "joiningDate": "Joining date",
       "team": "{{team}}",
       "territory": "Main {{territory}}",
-      "manager": "Manager"
+      "manager": "{{manager}}"
     }
   },
   "biometric": {
@@ -897,7 +901,7 @@
   },
   "modules": {
     "visits": "{{visits}}",
-    "attendance": "Attendance",
+    "attendance": "{{attendance}}",
     "customers": "{{customers}}",
     "beat_planning": "{{beat}}",
     "notEnabledTitle": "This feature is off for your organization",
@@ -905,7 +909,7 @@
     "goHome": "Go to Home",
     "disabledNotice": "Your organization turned off: {{modules}}. Work you saved stays on this phone.",
     "dismiss": "Dismiss notice",
-    "approvals": "Approvals",
+    "approvals": "{{approval}}",
     "targets": "Targets"
   },
   "subscription": {
@@ -1081,14 +1085,14 @@
     }
   },
   "approvals": {
-    "title": "Approvals",
-    "detailTitle": "Approval request",
+    "title": "{{approval}}",
+    "detailTitle": "{{approval}} request",
     "subtitle": "{{count}} waiting for you",
     "boxMine": "For me ({{count}})",
     "boxDelegated": "Delegated to me ({{count}})",
-    "emptyMine": "Nothing is waiting for your approval.",
+    "emptyMine": "Nothing is waiting for your {{approval}}.",
     "emptyDelegated": "No requests are delegated to you.",
-    "offlineEmpty": "You are offline. Approvals appear here after the phone is online once.",
+    "offlineEmpty": "You are offline. {{approval}} requests appear here after the phone is online once.",
     "offlineCached": "You are offline. Showing what was last downloaded.",
     "notOnPhone": "This request is not on this phone. Open it again when you are online.",
     "openHint": "Opens the request",
@@ -1099,7 +1103,7 @@
     "stepN": "Step {{n}}",
     "record": "Details",
     "recordOffline": "Details are downloaded when you open this request online.",
-    "steps": "Approval steps",
+    "steps": "{{approval}} steps",
     "history": "History",
     "modeAll": "Everyone must approve",
     "modeAny": "Any one approver",
@@ -1109,7 +1113,7 @@
     "commentOptional": "Comment (optional)",
     "reasonRequired": "Enter a reason.",
     "reasonTooLong": "Keep the reason under {{max}} characters.",
-    "cannotAct": "Your role can see approvals but not decide them.",
+    "cannotAct": "Your role can see {{approval}} requests but not decide them.",
     "notYourTurn": "This request is not waiting for your decision right now.",
     "alreadyDecided": "Decided: {{status}}.",
     "conflictDecided": "Someone else already decided this request: {{status}}. Your decision was not applied.",
@@ -1120,7 +1124,7 @@
       "RETURN": "Return for changes"
     },
     "confirm": {
-      "APPROVE": "Confirm approval",
+      "APPROVE": "Confirm {{approval}}",
       "REJECT": "Confirm rejection",
       "RETURN": "Confirm return"
     },
@@ -1165,7 +1169,7 @@
     },
     "legacy": {
       "title": "Decisions not sent ({{count}})",
-      "body": "These decisions were saved offline by an earlier version of the app and were not sent. Approvals now need a connection: open each request and decide again.",
+      "body": "These decisions were saved offline by an earlier version of the app and were not sent. {{approval}} now needs a connection: open each request and decide again.",
       "item": "{{action}} · {{title}} · {{when}}",
       "one": "Your earlier offline decision ({{action}}, {{when}}) was not sent. Check the request and decide again.",
       "dismiss": "Got it"
@@ -1173,7 +1177,7 @@
     "approverReason": {
       "LEVELS_UP": "Reporting line, {{levels}} level(s) up — {{node}}",
       "ROLE_AT_ANCESTOR": "{{role}} at {{node}}",
-      "USERS": "Named in the approval rule",
+      "USERS": "Named in the {{approval}} rule",
       "FALLBACK_ORG_ADMIN": "Fallback approver (nobody else could approve)",
       "DELEGATED": "Delegate",
       "ESCALATED": "Escalated to {{to}}",
@@ -1183,7 +1187,7 @@
     "rerouteCause": {
       "DEACTIVATED": "approver deactivated",
       "TRANSFERRED": "approver moved",
-      "NODE_REMOVED": "position removed"
+      "NODE_REMOVED": "{{position}} removed"
     },
     "escalateTo": {
       "NEXT_LEVEL": "the next level",
@@ -1194,7 +1198,7 @@
     "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
     "moreOnWeb": "Details on the web",
     "actionsLabel": "Your decision",
-    "recordSnapshot": "Shown as submitted for approval. The record may have changed since.",
+    "recordSnapshot": "Shown as submitted for {{approval}}. The record may have changed since.",
     "recordHidden": "You can follow this request, but the record details are not shown to you.",
     "pendingLocked": "Your earlier decision got no answer yet. Send it again — the decision and reason cannot be changed until the server answers.",
     "retrySame": "Send again",
@@ -1208,7 +1212,7 @@
       "carry_forward": "Carry-forward",
       "leave_request": "{{leave}} request",
       "expense_claim": "{{claim}}",
-      "attendance_correction": "Attendance correction",
+      "attendance_correction": "{{attendance}} correction",
       "task": "{{task}}",
       "visit": "{{visit}}",
       "customer": "{{customer}}"
@@ -1222,7 +1226,7 @@
       "days": "Days",
       "reason": "Reason",
       "plannedVisits": "Planned {{visits}} in this period",
-      "balanceAfter": "Balance after approval",
+      "balanceAfter": "Balance after {{approval}}",
       "balanceAvailable": "Balance available",
       "totalAmount": "Total amount",
       "currency": "Currency",
@@ -1246,9 +1250,9 @@
     "boxRequested": "My requests",
     "boxDecided": "Decided by me",
     "empty": {
-      "mine": "Nothing is waiting for your approval.",
+      "mine": "Nothing is waiting for your {{approval}}.",
       "delegated": "No requests are delegated to you.",
-      "requested": "You have not sent any request for approval.",
+      "requested": "You have not sent any request for {{approval}}.",
       "decided": "You have not decided any request yet."
     },
     "bulk": {
@@ -1282,13 +1286,13 @@
       "pickPerson": "Choose a person"
     },
     "delegations": {
-      "title": "Delegate my approvals",
+      "title": "Delegate my {{approval}} requests",
       "short": "Delegate",
-      "explain": "While you are away, the person you choose decides your approvals for these dates.",
+      "explain": "While you are away, the person you choose decides your {{approval}} requests for these dates.",
       "save": "Save",
-      "saved": "Your approvals are delegated for these dates.",
+      "saved": "Your {{approval}} requests are delegated for these dates.",
       "mine": "My delegations",
-      "empty": "You have not delegated your approvals.",
+      "empty": "You have not delegated your {{approval}} requests.",
       "status": {
         "ACTIVE": "Active",
         "SCHEDULED": "Scheduled",
@@ -1319,7 +1323,7 @@
     "viewWeek": "My plan",
     "weekTitle": "My plan — this week",
     "emptyWeek": "No plan for this week on this phone yet. Pull down to sync.",
-    "readOnly": "Your plan is set by your manager. Ask for a change if something must move.",
+    "readOnly": "Your plan is set by your {{manager}}. Ask for a change if something must move.",
     "today": "Today",
     "published": "Published",
     "notPublished": "Not published yet",
@@ -1370,23 +1374,23 @@
       "reasonPlaceholder": "Why is this change needed?",
       "summary_one": "1 change",
       "summary_other": "{{count}} changes",
-      "submit": "Send for approval",
+      "submit": "Send for {{approval}}",
       "sentTitle": "Request sent",
-      "sentBody": "Your manager will review it. Once approved, your plan updates on the next sync.",
+      "sentBody": "Your {{manager}} will review it. After {{approval}}, your plan updates on the next sync.",
       "done": "Done",
       "noChanges": "Choose at least one change.",
       "pastDate": "A day in the past cannot be chosen.",
       "outsidePlan": "That day is outside this plan.",
       "appliedTitle": "Change applied",
       "appliedBody": "Your plan was updated. It will refresh on the next sync.",
-      "draft": "Your plan is still a draft: your manager edits it.",
+      "draft": "Your plan is still a draft: your {{manager}} edits it.",
       "closed": "This week's plan is closed and can no longer change.",
       "last": {
-        "PENDING": "Change request waiting for approval",
+        "PENDING": "Change request waiting for {{approval}}",
         "APPROVED": "Change request approved",
         "REJECTED": "Change request rejected",
         "CANCELLED": "Change request cancelled",
-        "note": "Manager's note: {{note}}"
+        "note": "Note from your {{manager}}: {{note}}"
       }
     },
     "state": {
@@ -1437,10 +1441,10 @@
     "upcoming": {
       "title": "My next plans",
       "range": "{{from}} – {{to}}",
-      "waiting": "Waiting for approval",
+      "waiting": "Waiting for {{approval}}",
       "noStops": "No stops yet",
-      "send": "Send for approval",
-      "sent": "Sent to your manager for approval.",
+      "send": "Send for {{approval}}",
+      "sent": "Sent to your {{manager}} for {{approval}}.",
       "needsOnline": "Connect to the internet to send the plan."
     }
   },
@@ -1456,7 +1460,7 @@
     "empty": "No targets set for this period.",
     "period": "{{from}} – {{to}}",
     "asOf": "Shown as of {{time}} (not updated while offline).",
-    "readOnly": "Targets are set by your manager.",
+    "readOnly": "Targets are set by your {{manager}}.",
     "periodKind": "Period",
     "month": "This month",
     "week": "This week",
@@ -1475,7 +1479,7 @@
     "to": "To {{name}}",
     "raiseTitle": "Raise an issue",
     "send": "Send",
-    "routedToManager": "It goes to your manager.",
+    "routedToManager": "It goes to your {{manager}}.",
     "titleField": "What is the issue?",
     "description": "Details (optional)",
     "detailTitle": "Issue",
@@ -1645,7 +1649,7 @@
       "timeline": "Timeline",
       "createTask": "Create {{task}}",
       "markAbsent": "Mark absent",
-      "attendance": "Attendance",
+      "attendance": "{{attendance}}",
       "inOut": "In {{in}} · Out {{out}}",
       "selfie": "Check-in selfie on file",
       "visits": "{{visits}} ({{count}})",
@@ -1701,7 +1705,7 @@
     "failed_other": "{{count}} files could not be uploaded",
     "missing_one": "1 file is no longer on this phone (evidence missing)",
     "missing_other": "{{count}} files are no longer on this phone (evidence missing)",
-    "missingHelp": "These photos or documents were removed from this phone. Open the record and take them again, or tell your manager.",
+    "missingHelp": "These photos or documents were removed from this phone. Open the record and take them again, or tell your {{manager}}.",
     "retakeVisit": "Open the {{visit}} to take it again",
     "retryResult": "{{retried}} of {{total}} files sent for upload again.",
     "retryFailed_one": "1 could not be retried: {{reason}}",
@@ -1757,9 +1761,9 @@
     "AUTO_CHECKOUT_CAPPED": "Automatic check-out at shift end",
     "OUT_OF_RADIUS": "Away from the {{customer}} location",
     "NO_CUSTOMER_LOCATION": "{{customer}} has no location",
-    "NO_ATTENDANCE": "No attendance that day",
+    "NO_ATTENDANCE": "No {{attendance}} that day",
     "EVIDENCE_MISSING": "Evidence missing",
-    "UNPLANNED_PENDING_APPROVAL": "Unplanned — awaiting approval",
+    "UNPLANNED_PENDING_APPROVAL": "Unplanned — awaiting {{approval}}",
     "UNPLANNED_REJECTED": "Unplanned — rejected",
     "SHORT_DURATION": "Shorter than the minimum time",
     "FOLLOW_UP_DATE_ADJUSTED": "Follow-up date moved to today",
@@ -1781,11 +1785,11 @@
     "why": {
       "location": "Needed to check in, verify {{visit}} places and add {{customers}} with their location.",
       "backgroundPeriodic": "Your organization records your location during working hours, every {{minutes}} min, while your day is open.",
-      "backgroundLive": "Your organization shows your live location to your manager during working hours, while your day is open.",
+      "backgroundLive": "Your organization shows your live location to your {{manager}} during working hours, while your day is open.",
       "backgroundGeofence": "Your organization records when you enter or leave work areas during working hours.",
-      "camera": "Used for attendance selfies, {{visit}} photos, receipts and scanning codes.",
+      "camera": "Used for {{attendance}} selfies, {{visit}} photos, receipts and scanning codes.",
       "photos": "Lets you attach photos you choose as evidence or receipts.",
-      "notifications": "Approvals, {{tasks}} and reminders reach you even when the app is closed.",
+      "notifications": "{{approval}} requests, {{tasks}} and reminders reach you even when the app is closed.",
       "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day."
     },
     "state": {
@@ -1917,7 +1921,7 @@
     "confirm": {
       "submit": {
         "title": "Submit this {{claim}}?",
-        "body": "Total {{total}}. It goes for approval; you cannot edit it after."
+        "body": "Total {{total}}. It goes for {{approval}}; you cannot edit it after."
       },
       "withdraw": {
         "title": "Withdraw this {{claim}}?",
@@ -1972,7 +1976,7 @@
     "days_other": "{{n}} days",
     "cancel": "Cancel request",
     "cancelTitle": "Cancel this request?",
-    "cancelBody": "{{from}} – {{to}}. Your manager is told.",
+    "cancelBody": "{{from}} – {{to}}. Your {{manager}} is told.",
     "cancelConfirm": "Cancel request",
     "action": {
       "cancel": "Cancel"
@@ -1994,7 +1998,7 @@
     "previewOffline": "About {{n}} calendar days. Working days are counted when it is sent.",
     "previewDays": "Working days",
     "previewAvailable": "Available now",
-    "previewAfter": "Left after approval",
+    "previewAfter": "Left after {{approval}}",
     "insufficient": "Not enough balance for these days.",
     "overlapping": "You already have {{leave}} on some of these days.",
     "plannedVisits_one": "{{count}} planned {{visit}} falls in these days.",
@@ -2033,8 +2037,8 @@
     "emptyMine": "You have no {{name}} on this phone yet.",
     "new": "New {{name}}",
     "editTitle": "Edit {{name}}",
-    "pendingApproval": "Waiting for approval",
-    "pendingNote": "This record is waiting for approval and cannot be changed now.",
+    "pendingApproval": "Waiting for {{approval}}",
+    "pendingNote": "This record is waiting for {{approval}} and cannot be changed now.",
     "onlineCopy": "Opened from the server; not saved on this phone.",
     "notOnPhone": "This record is not on your phone. Connect to the internet to open it.",
     "actionTransition": "Status change",
@@ -2043,7 +2047,7 @@
     "offlineActions": "Offline: the action is saved and checked by the server when you sync.",
     "comment": "Comment",
     "reasonNeeded": "Please write a reason.",
-    "needsApproval": "Your manager will need to approve this.",
+    "needsApproval": "This needs {{approval}} from your {{manager}}.",
     "waitForSync": "Wait until your last change is synced.",
     "edit": "Edit",
     "notAllowed": "You are not allowed to do this.",
@@ -2082,7 +2086,7 @@
     "carried_one": "Carried forward {{count}} time",
     "carried_other": "Carried forward {{count}} times",
     "escalated": "Escalated (level {{level}})",
-    "waitingApproval": "Waiting for approval",
+    "waitingApproval": "Waiting for {{approval}}",
     "detail": "Exception",
     "reason": "Reason: {{reason}}",
     "owner": "Handled by {{name}}",
@@ -2104,7 +2108,7 @@
       "WEEKLY_OFF": "Weekly off",
       "HOLIDAY": "Holiday",
       "NOT_WORKING_DAY": "Not a working day",
-      "ESCALATED": "Sent to a higher manager",
+      "ESCALATED": "Sent to a higher {{manager}}",
       "VISIT_COMPLETED": "The {{visit}} was completed",
       "VISIT_COMPLETED_AFTER_MOVE": "The {{visit}} was completed after it was moved",
       "OTHER": "Other reason"
@@ -2174,13 +2178,13 @@
     "empty": "Nothing done on this phone in the last 30 days.",
     "row": "{{entity}} · {{what}}",
     "entity": {
-      "attendance": "Attendance",
+      "attendance": "{{attendance}}",
       "visit": "{{visit}}",
       "customer": "{{customer}}",
       "task": "{{task}}",
       "expense_claim": "{{claim}}",
       "leave_request": "{{leave}}",
-      "attendance_correction": "Attendance correction",
+      "attendance_correction": "{{attendance}} correction",
       "entity_record": "Record",
       "form_submission": "Form",
       "OTHER": "Change"
@@ -2305,13 +2309,13 @@
     "note": "Counted by the server from what has synced."
   },
   "attHistory": {
-    "title": "Attendance history",
+    "title": "{{attendance}} history",
     "tabs": "Show",
     "days": "Days",
     "corrections": "Corrections",
     "prev": "Previous",
     "next": "Next",
-    "empty": "No attendance in this month.",
+    "empty": "No {{attendance}} in this month.",
     "offlineEmpty": "History shows when you are online.",
     "inOut": "In {{in}} · Out {{out}}",
     "noCheckIn": "No check-in",
@@ -2414,7 +2418,7 @@
   },
   "push": {
     "channel": {
-      "urgent": "Urgent (approvals, security)",
+      "urgent": "Urgent ({{approval}}, security)",
       "default": "General"
     },
     "toast": {
@@ -2424,7 +2428,7 @@
     },
     "rationale": {
       "title": "Turn on notifications?",
-      "body": "Get approvals, {{tasks}} and reminders on time, even when the app is closed.",
+      "body": "Get {{approval}} requests, {{tasks}} and reminders on time, even when the app is closed.",
       "allow": "Allow",
       "later": "Not now"
     }

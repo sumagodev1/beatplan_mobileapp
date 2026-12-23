@@ -84,10 +84,27 @@ describe('tenant terminology', () => {
 
 describe('P10-I18N: words the user sees', () => {
   // The organization renames these nouns ("Outlet", "Doctor"): a sentence must use {{customer}}, {{visit}} … instead.
+  // Not checked: term.* (the defaults) and disclosure.* (consent text, versioned: it must stay as agreed).
+  const texts = (dict: Tree) => Object.entries(flatten(dict)).filter(([k]) => !/^(term|disclosure)\./.test(k)).map(([k, v]) => [k, v.replace(/{{\w+}}/g, '')] as const);
   it('English texts have no hard-coded business noun', () => {
-    const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories)s?\b/i;
-    const bad = Object.entries(EN).filter(([k, v]) => !k.startsWith('term.') && noun.test(v.replace(/{{\w+}}/g, ''))).map(([k]) => k);
+    const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories|attendance|manager|employee|approval)s?\b/i;
+    const bad = texts(en).filter(([, v]) => noun.test(v)).map(([k]) => k);
     expect(bad).toEqual([]);
+  });
+  it('Hindi and Marathi texts use the attendance / manager / employee / approval terms too', () => {
+    const left = (dict: Tree, noun: RegExp) => texts(dict).filter(([, v]) => noun.test(v)).map(([k]) => k);
+    expect(left(hi, /उपस्थिति|हाज़िरी|मैनेजर|प्रबंधक|कर्मचारी|अनुमोदन(?!कर्ता)/)).toEqual([]);
+    expect(left(mr, /(?<!गैर)हजेरी|उपस्थिती|व्यवस्थापक|मॅनेजर|कर्मचारी|मंजुरी|मंजुऱ्या/)).toEqual([]);
+  });
+  it('an organization can rename attendance, manager, employee and approval', async () => {
+    setTenantTerminology({ attendance: { en: 'Duty', hi: 'ड्यूटी' }, manager: { en: 'Area head' }, employee: { en: 'Staff' }, approval: { en: 'Sign-off' } });
+    expect([i18n.t('attendance.title'), i18n.t('profile.employeeCode'), i18n.t('plan.upcoming.sent')]).toEqual(['Duty', 'Staff code', 'Sent to your Area head for Sign-off.']);
+    await i18n.changeLanguage('hi');
+    expect(i18n.t('attendance.title')).toBe('ड्यूटी');
+    setTenantTerminology({});
+    await i18n.changeLanguage('mr');
+    expect(i18n.t('plan.upcoming.sent')).toBe('मंजुरी साठी तुमच्या व्यवस्थापक यांच्याकडे पाठवले.');
+    await i18n.changeLanguage('en');
   });
   it('digits are Latin in every language', () => {
     for (const d of [hi, mr]) expect(Object.entries(flatten(d as Tree)).filter(([, v]) => /[०-९]/.test(v))).toEqual([]);

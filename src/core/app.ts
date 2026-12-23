@@ -1921,7 +1921,7 @@ export const actions = {
   },
   /** After a language switch: texts the system holds outside the app (channel names, the tracking notification). */
   async refreshSystemTexts(): Promise<void> {
-    await native().push.ensureChannels({ urgent: i18n.t('push.channel.urgent'), default: i18n.t('push.channel.default') }).catch(() => undefined);
+    await native().push.ensureChannels(channelNames()).catch(() => undefined);
     if (get().session === 'signedIn') await actions.syncTracking().catch(() => undefined);
   },
   /** Mock push provider until FCM / APNs keys and the dev-client build exist (GAPS). Idempotent per device + user. */
@@ -1931,7 +1931,7 @@ export const actions = {
     if (!get().online || get().session !== 'signedIn' || !userId || !isModuleEnabled(boot.modules, 'notifications')) return;
     try {
       const adapter = native().push;
-      await adapter.ensureChannels({ urgent: i18n.t('push.channel.urgent'), default: i18n.t('push.channel.default') }).catch(() => undefined);
+      await adapter.ensureChannels(channelNames()).catch(() => undefined);
       // PHASE10 §2.4: the device token from the adapter; the mock provider (simulator, Jest, no keys) has a stable one.
       const real = await adapter.getToken().catch(() => null);
       const req: PushTokenRequest | null = real ?? (native().kind === 'mock' || env.push === 'mock' ? mockPushToken(await ensureDeviceId()) : null);
@@ -3088,9 +3088,15 @@ function assertFieldAction(cap: Capability) {
   if (needsLocationDisclosure(boot)) throw new ApiError('FORBIDDEN', 'Location disclosure not accepted', false, { reason: LOCATION_DISCLOSURE_REASON });
 }
 
+/** Android channel names as the user reads them (language + the organization's word for approval). */
+const channelNames = () => ({ urgent: i18n.t('push.channel.urgent'), default: i18n.t('push.channel.default') });
+
 async function loadTerminology() {
   try {
+    const before = channelNames().urgent;
     setTenantTerminology(await repos.terminology.all());
+    // P10-I18N6: the organization renamed a term used in a channel name → rename the channel too.
+    if (get().session === 'signedIn' && channelNames().urgent !== before) await native().push.ensureChannels(channelNames()).catch(() => undefined);
   } catch {
     /* DB not ready yet */
   }

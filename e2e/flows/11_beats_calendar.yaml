@@ -16,7 +16,7 @@ name: Phase 7 — My beats (today / this week, expand stops) and the work calend
     id: "beat-toggle-b-1"
 - assertVisible:
     id: "beat-stop-c-1"
-- assertVisible: "The sequence is set by your manager."
+- assertVisible: "The sequence is set by your Manager."
 - tapOn:
     id: "drawer-open"
 - tapOn:
