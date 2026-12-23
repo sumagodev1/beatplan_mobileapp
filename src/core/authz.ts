@@ -324,17 +324,25 @@ export function forbiddenInfo(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
  * bootstrap now allows them: the disclosure was accepted, or the missing permission was granted.
  * A FORBIDDEN without a known permission is left for the user's manual Retry.
  */
+export const FIELD_WORK_NOT_STARTED_REASON = 'FIELD_WORK_NOT_STARTED';
 export function releasableForbiddenOps<
   T extends Pick<OutboxOperation, 'operationId' | 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
 >(
   ops: readonly T[],
   a: AuthzLike,
+  ctx: { fieldWorkConfirmedOn?: ReadonlySet<string> } = {},
 ): T[] {
+  const started = ctx.fieldWorkConfirmedOn ?? new Set<string>();
   return ops.filter((op) => {
     if (op.status !== 'BLOCKED_BY_POLICY' && op.status !== 'FAILED') return false;
     const info = forbiddenInfo(op);
     if (!info) return false;
     if (info.reason === LOCATION_DISCLOSURE_REASON) return !needsLocationDisclosure(a);
+    // Review M11: lifted once the day's "Start field work" is accepted (details.dayId; any confirmed day when absent).
+    if (info.reason === FIELD_WORK_NOT_STARTED_REASON) {
+      const dayId = typeof (op.lastErrorDetails as Record<string, unknown> | null)?.dayId === 'string' ? ((op.lastErrorDetails as Record<string, unknown>).dayId as string) : null;
+      return dayId ? started.has(dayId) : started.size > 0;
+    }
     // details.permission is the first key of the server's any-of set: holding ANY key of that set is enough.
     if (info.permission) return permissionsKnown(a) && hasAnyPermission(a, [info.permission, ...pushPermissionsFor(op)]);
     return false;

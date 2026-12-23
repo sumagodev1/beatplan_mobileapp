@@ -675,7 +675,8 @@
       "DATE_MISMATCH_date": "The check-in was recorded on {{date}}, not on the attendance day. File an attendance correction instead.",
       "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
       "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it.",
-      "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends."
+      "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends.",
+      "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",

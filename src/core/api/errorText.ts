@@ -104,6 +104,8 @@ export const FIELD_REASONS = [
   'DATE_MISMATCH', 'DAY_CLOSED',
   // simulator re-test (1): phone check before a visit check-in — the day's attendance is already checked out.
   'DAY_CHECKED_OUT',
+  // PHASE10 §11.8 / review M11: the day's "Start field work" is missing (lifted once it is accepted).
+  'FIELD_WORK_NOT_STARTED',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

@@ -92,9 +92,12 @@ export function completionWarnings(
 export function attendanceGate(
   policy: VisitPolicySection,
   day: { checkInAt: string | null; checkOutAt: string | null } | null | undefined,
-): 'ATTENDANCE_REQUIRED' | 'DAY_CHECKED_OUT' | null {
+  fieldWork: { step: boolean; startedAt: string | null } = { step: false, startedAt: null },
+): 'ATTENDANCE_REQUIRED' | 'DAY_CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | null {
   if (policy?.requireAttendance === false) return null;
   if (!day?.checkInAt) return 'ATTENDANCE_REQUIRED';
   if (day.checkOutAt) return 'DAY_CHECKED_OUT';
+  // Review M11 / PHASE10 §11.8: with the "Start field work" step on, the day must also have field work started.
+  if (fieldWork.step && !fieldWork.startedAt) return 'FIELD_WORK_NOT_STARTED';
   return null;
 }

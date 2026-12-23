@@ -99,6 +99,8 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   const info = forbiddenInfo(op);
   if (!info) return null;
   if (info.reason === LOCATION_DISCLOSURE_REASON) return { key: 'sync.forbiddenDisclosure', code: `FORBIDDEN · ${info.reason}`, disclosure: true };
+  // Review M11: held until today's "Start field work" is accepted, then sent automatically.
+  if (info.reason === 'FIELD_WORK_NOT_STARTED') return { key: 'errors.field.FIELD_WORK_NOT_STARTED', code: `FORBIDDEN · ${info.reason}`, disclosure: false };
   // Simulator re-test (1): refused for a rule of the work itself (ATTENDANCE_REQUIRED …), not a permission.
   if (permanentForbidden(op.lastErrorCode, op.lastErrorDetails)) {
     const known = !!info.reason && (FIELD_REASONS as readonly string[]).includes(info.reason);

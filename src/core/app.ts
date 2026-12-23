@@ -928,6 +928,9 @@ export const actions = {
       }
       set(patch);
       if (report.pulled) await loadTerminology();
+      // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
+      // go as the same operations in the next run (never in the same batch as the start).
+      if (!report.error && (await releaseForbiddenOps()) > 0) setTimeout(() => void actions.syncNow(), 0);
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await fileQueue.run().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
@@ -2188,7 +2191,7 @@ export const actions = {
       await repos.attendance.setExtras(a.id, { ...extras, fieldWorkStartedAt: new Date().toISOString() });
       const ops = await engine.listOperations();
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
-      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: 'start_field_work', payload: { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) }, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: START_FIELD_WORK, payload: { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) }, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
     });
     await afterLocalWrite();
     await actions.syncTracking();
@@ -2642,7 +2645,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
   if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
-    const gate = attendanceGate(boot.policy?.visit, await repos.attendance.forDate(todayStr()));
+    const day = await repos.attendance.forDate(todayStr());
+    const started = day ? (await repos.attendance.extras(day.id)).fieldWorkStartedAt : null;
+    const gate = attendanceGate(boot.policy?.visit, day, { step: startFieldWorkStep(boot), startedAt: typeof started === 'string' ? started : null });
     if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
   }
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
@@ -2948,10 +2953,20 @@ async function applyDisclosureAccepted(queued: boolean) {
   if (await releaseForbiddenOps()) await afterLocalWrite();
 }
 
+/**
+ * Review M11: attendance days whose "Start field work" the server has accepted (its op is SYNCED). A visit op refused
+ * FIELD_WORK_NOT_STARTED is then sent again as the SAME operation (same id and recorded time); PHASE10 §11.8: the
+ * server accepts it (flagged) once field work has started at all.
+ */
+function fieldWorkConfirmedDays(ops: readonly OutboxOperation[]): Set<string> {
+  return new Set(ops.filter((o) => o.entity === 'attendance' && o.op === 'ACTION' && o.action === START_FIELD_WORK && o.status === 'SYNCED').map((o) => o.entityId));
+}
+
 /** Re-queue ops refused with FORBIDDEN that the current bootstrap now allows. Returns how many. */
 async function releaseForbiddenOps(): Promise<number> {
   try {
-    const ops = releasableForbiddenOps(await engine.listOperations(), get().bootstrap);
+    const all = await engine.listOperations();
+    const ops = releasableForbiddenOps(all, get().bootstrap, { fieldWorkConfirmedOn: fieldWorkConfirmedDays(all) });
     for (const op of ops) await engine.retry(op.operationId);
     return ops.length;
   } catch {
@@ -3030,11 +3045,13 @@ async function rememberConsent(body: TrackingConsentRequest) {
  * correction. Returns the newest CREATE among them that is not on the server yet: the op is pushed after the record
  * exists (a later edit of that record does not hold it back, so a refused edit never blocks other records).
  */
+const START_FIELD_WORK = 'start_field_work';
 const UUID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function crossDependency(op: NewOperation): Promise<string | null> {
   const p = (op.payload ?? {}) as Record<string, unknown>;
   const refs = new Set<string>();
+  const candidates: OutboxOperation[] = [];
   const add = (v: unknown) => {
     if (typeof v === 'string' && v && v !== op.entityId) refs.add(v);
   };
@@ -3056,9 +3073,17 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     add(task?.visitId);
     add(task?.customerId);
   }
-  if (op.entity === 'visit') add((await repos.attendance.forDate(todayStr()))?.id);
+  if (op.entity === 'visit') {
+    const dayId = (await repos.attendance.forDate(todayStr()))?.id;
+    add(dayId);
+    // Review M11: a visit waits for today's "Start field work" that has not reached the server yet (never in the
+    // same batch: the engine sends a child only after its parent is SYNCED).
+    const start = dayId ? (await engine.unsyncedOpsFor(dayId)).filter((o) => o.op === 'ACTION' && o.action === START_FIELD_WORK).at(-1) : undefined;
+    if (start) candidates.push(start);
+  }
   if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date))?.id);
   let newest: OutboxOperation | null = null;
+  for (const c of candidates) if (!newest || c.seq > newest.seq) newest = c;
   for (const id of refs) {
     const create = (await engine.unsyncedOpsFor(id)).find((o) => o.op === 'CREATE');
     if (create && (!newest || create.seq > newest.seq)) newest = create;
