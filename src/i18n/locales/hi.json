@@ -307,7 +307,12 @@
     "cancelCompleteTitle": "भरी हुई जानकारी हटाएँ?",
     "cancelCompleteBody": "इस {{visit}} का परिणाम, टिप्पणी, फ़ॉर्म के जवाब, फ़ॉलो-अप और फ़ोटो इस फ़ोन से हटा दिए जाएँगे।",
     "keepEditing": "भरना जारी रखें",
-    "discardCompletion": "हटाएँ"
+    "discardCompletion": "हटाएँ",
+    "radius": {
+      "flagTitle": "{{customer}} से दूर",
+      "flagBody": "आप फिर भी चेक-इन कर सकते हैं; {{visit}} पर लोकेशन से दूर होने का निशान लगेगा।",
+      "checkInAnyway": "फिर भी चेक-इन करें"
+    }
   },
   "customers": {
     "title": "{{customers}}",

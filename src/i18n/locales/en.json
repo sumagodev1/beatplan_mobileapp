@@ -307,7 +307,12 @@
     "cancelCompleteTitle": "Discard what you filled?",
     "cancelCompleteBody": "The outcome, notes, form answers, follow-up and photos of this {{visit}} will be removed from this phone.",
     "keepEditing": "Keep editing",
-    "discardCompletion": "Discard"
+    "discardCompletion": "Discard",
+    "radius": {
+      "flagTitle": "Away from the {{customer}}",
+      "flagBody": "You can still check in; the {{visit}} will be marked as away from the location.",
+      "checkInAnyway": "Check in anyway"
+    }
   },
   "customers": {
     "title": "{{customers}}",

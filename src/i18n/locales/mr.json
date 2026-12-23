@@ -307,7 +307,12 @@
     "cancelCompleteTitle": "भरलेली माहिती काढून टाकायची?",
     "cancelCompleteBody": "या {{visit}} चा निकाल, टिप्पणी, फॉर्मची उत्तरे, फॉलो-अप आणि फोटो या फोनवरून काढले जातील.",
     "keepEditing": "भरणे सुरू ठेवा",
-    "discardCompletion": "काढून टाका"
+    "discardCompletion": "काढून टाका",
+    "radius": {
+      "flagTitle": "{{customer}} पासून दूर",
+      "flagBody": "तरीही चेक-इन करता येईल; {{visit}} वर लोकेशनपासून दूर असल्याची नोंद होईल.",
+      "checkInAnyway": "तरीही चेक-इन करा"
+    }
   },
   "customers": {
     "title": "{{customers}}",

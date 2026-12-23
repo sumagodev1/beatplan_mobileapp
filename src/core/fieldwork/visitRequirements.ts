@@ -3,6 +3,7 @@
  * visit purpose's master metadata (which overrides the policy for that purpose, PHASE9 §6.2). The phone only WARNS
  * before submitting; the server decides (server wins). A value missing from the bootstrap is not invented here.
  */
+import { distanceM } from '../customers/duplicates';
 type Scalar = boolean | number | string;
 export type VisitPolicySection = Record<string, Scalar> | null | undefined;
 
@@ -139,5 +140,14 @@ export function radiusRuleOf(
   if (radiusM === null || radiusM <= 0) return null;
   if (typeof customer?.lat !== 'number' || typeof customer?.lng !== 'number') return null;
   return { radiusM, action: policy?.outOfRadiusAction === 'BLOCK' ? 'BLOCK' : 'FLAG' };
+}
+/**
+ * Sim run 2 M1: the server's radius verdict (visit-rules radiusResult): the distance to the customer, rounded to whole
+ * metres, inside when ≤ the radius. The server does not widen it by the fix's accuracy, so neither does the phone.
+ */
+export function radiusVerdict(rule: RadiusRule, here: { lat: number; lng: number }, customer: { lat?: number | null; lng?: number | null } | null | undefined): { inside: boolean; distanceM: number } | null {
+  if (typeof customer?.lat !== 'number' || typeof customer?.lng !== 'number') return null;
+  const d = Math.round(distanceM(here, { lat: customer.lat, lng: customer.lng }));
+  return { inside: d <= rule.radiusM, distanceM: d };
 }
 export type NoFixReason = 'PERMISSION_DENIED' | 'UNAVAILABLE' | 'SKIPPED';

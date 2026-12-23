@@ -25,7 +25,7 @@ import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, radiusRuleOf, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, radiusVerdict, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
 import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
 import { EMPTY_FOLLOW_UP, followUpKinds, followUpResult, followUpWire, requestedFollowUp, type FollowUpDraft } from '../../../core/fieldwork/followUp';
 import { FollowUpResultLine, FollowUpSection } from '../../../ui/visitFollowUp';
@@ -250,6 +250,18 @@ function VisitScreen() {
     if (!loc && rule) {
       const reason: NoFixReason = (await locationPermission().catch(() => 'undetermined')) === 'granted' ? 'UNAVAILABLE' : 'PERMISSION_DENIED';
       setNoFix({ rule, reason });
+      return;
+    }
+    // Sim run 2 M1: the server's radius rule, on the phone at once (both positions are known). BLOCK: no check-in, the
+    // distance and the limit said; FLAG: asked first (the server flags it).
+    const verdict = loc && rule ? radiusVerdict(rule, loc, data?.customer) : null;
+    if (verdict && !verdict.inside) {
+      const text = t('errors.field.OUT_OF_RADIUS_m', { distance: verdict.distanceM, radius: Math.round(rule!.radiusM) });
+      if (rule!.action === 'BLOCK') return setErr(text);
+      Alert.alert(t('visit.radius.flagTitle'), `${text} ${t('visit.radius.flagBody')}`, [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('visit.radius.checkInAnyway'), onPress: () => void run(async () => actions.checkInVisit(visit!.id, loc)) },
+      ]);
       return;
     }
     await run(async () => actions.checkInVisit(visit!.id, loc));

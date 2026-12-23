@@ -568,6 +568,28 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
       await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, null, 'UNAVAILABLE'));
     });
 
+    it('sim run 2 M1: BLOCK + a position outside the radius → refused at once with distance and limit; FLAG → asked first', async () => {
+      const { loc, checkIn } = setup('BLOCK', 'granted');
+      loc.getLocation.mockResolvedValue({ lat: 19.08, lng: 72.87, accuracyM: 8 }); // ~1.1 km north of the outlet
+      const first = render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      expect(await screen.findByTestId('visit-error')).toHaveTextContent(i18n.t('errors.field.OUT_OF_RADIUS_m', { distance: 1112, radius: 200 }));
+      expect(checkIn).not.toHaveBeenCalled();
+      first.unmount();
+
+      setup('FLAG', 'granted');
+      loc.getLocation.mockResolvedValue({ lat: 19.08, lng: 72.87, accuracyM: 8 });
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      await waitFor(() => expect(alert).toHaveBeenCalled());
+      expect(checkIn).not.toHaveBeenCalled();
+      await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, expect.objectContaining({ lat: 19.08 })));
+    });
+
     it('a position → straight check-in; a customer without coordinates → no radius rule (no question)', async () => {
       const { loc, checkIn } = setup('BLOCK', 'granted');
       loc.getLocation.mockResolvedValueOnce({ lat: 19.07, lng: 72.87, accuracyM: 8 });
