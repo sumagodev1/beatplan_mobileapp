@@ -2379,5 +2379,10 @@
     "samples_other": "{{count}} location positions",
     "drafts_one": "{{count}} saved draft",
     "drafts_other": "{{count}} saved drafts"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "body": "This link does not open anything in the app. It may be old or for another version.",
+    "home": "Go to home"
   }
 }

@@ -7,6 +7,8 @@ import { Linking } from 'react-native';
 import i18n from '../i18n';
 import { actions, useApp } from '../core/app';
 import UpdateRequired from '../app/update-required';
+import NotFound from '../app/+not-found';
+import { router } from 'expo-router';
 import { warmUpReactNative } from '../testing/warmUp';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() }, useFocusEffect: jest.fn() }));
@@ -46,4 +48,13 @@ it('a blocked build says so and opens the server\'s store address', async () => 
   expect(screen.getByText(i18n.t('gate.blockedBody'))).toBeTruthy();
   fireEvent.press(screen.getByTestId('update-now'));
   expect(open).toHaveBeenCalledWith('https://store.example.invalid/beatplan');
+});
+
+describe('simulator low: unknown link', () => {
+  it('shows a page in the person\'s language with a way home (not "Unmatched Route")', async () => {
+    render(<NotFound />);
+    expect(screen.getByText(i18n.t('notFound.body'))).toBeTruthy();
+    fireEvent.press(screen.getByText(i18n.t('notFound.home')));
+    expect(router.replace).toHaveBeenCalledWith('/');
+  });
 });
