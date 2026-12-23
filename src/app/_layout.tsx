@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Stack, router, useSegments, type Href } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
+import { applyStatusBar } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
@@ -30,6 +30,9 @@ export default function RootLayout() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // Simulator M6: one imperative owner of the status bar (a declarative <StatusBar> here would reset every
+    // screen's choice whenever the root re-renders); screens set theirs on focus.
+    applyStatusBar('auto');
     SplashScreen.hide();
     (async () => {
       try {
@@ -48,7 +51,6 @@ export default function RootLayout() {
   return (
     <I18nextProvider i18n={i18n}>
       <SafeAreaProvider>
-        <StatusBar style="auto" />
         {ready && LIVE_API_BLOCKED_ON_WEB ? (
           <WebLiveBlocked />
         ) : ready ? (

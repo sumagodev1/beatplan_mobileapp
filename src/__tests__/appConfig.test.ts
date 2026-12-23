@@ -38,6 +38,8 @@ describe('app.config (§2.6, §6)', () => {
       expect(typeof plist[k]).toBe('string');
     }
     expect(plist.UIBackgroundModes).toEqual(['location', 'remote-notification', 'fetch']);
+    // Simulator M6: the per-screen status-bar style (StatusBar.setStyle) only takes effect with this off.
+    expect(plist.UIViewControllerBasedStatusBarAppearance).toBe(false);
     const pm = dev.ios!.privacyManifests!;
     expect(pm.NSPrivacyTracking).toBe(false);
     expect(pm.NSPrivacyAccessedAPITypes!.map((a) => [a.NSPrivacyAccessedAPIType, a.NSPrivacyAccessedAPITypeReasons[0]])).toEqual([

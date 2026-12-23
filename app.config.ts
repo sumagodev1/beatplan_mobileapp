@@ -62,6 +62,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       NSPhotoLibraryUsageDescription: USAGE.photos,
       UIBackgroundModes: ['location', 'remote-notification', 'fetch'],
       ITSAppUsesNonExemptEncryption: false,
+      // Simulator M6: the app sets the status-bar text colour per focused screen (light on the dark brand header).
+      // iOS honours that only when the app, not each view controller, owns the status bar.
+      UIViewControllerBasedStatusBarAppearance: false,
     },
     // PHASE10 §2.6 privacy manifest (App Store): required-reason APIs and collected data, no tracking.
     privacyManifests: {
