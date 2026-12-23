@@ -1,0 +1,76 @@
+appId: ${APP_ID}
+name: PHASE10 §4 — approvals: comment, delegate, cancel my request, bulk approve
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login_manager.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "approvals"
+- extendedWaitUntil:
+    visible:
+      id: "approvals-screen"
+    timeout: 10000
+- tapOn:
+    id: "approval-apr-1002"
+- tapOn:
+    id: "approval-comment"
+- tapOn:
+    id: "approval-other-comment"
+- inputText: "Need the quote"
+- tapOn:
+    id: "approval-other-send"
+- extendedWaitUntil:
+    visible:
+      id: "approval-other-done"
+    timeout: 10000
+- tapOn:
+    id: "approval-back"
+- tapOn:
+    id: "approvals-box-requested"
+- tapOn:
+    id: "approval-apr-1005"
+- tapOn:
+    id: "approval-cancel-request"
+- tapOn:
+    id: "approval-other-send"
+- extendedWaitUntil:
+    visible:
+      id: "approval-other-done"
+    timeout: 10000
+- tapOn:
+    id: "approval-back"
+- tapOn:
+    id: "approvals-box-mine"
+- tapOn:
+    id: "approvals-select"
+- tapOn:
+    id: "approval-apr-1001"
+- tapOn:
+    id: "approval-apr-1004"
+- tapOn:
+    id: "approvals-bulk-approve"
+- extendedWaitUntil:
+    visible:
+      id: "approvals-bulk-result"
+    timeout: 10000
+- tapOn:
+    id: "approvals-delegations"
+- extendedWaitUntil:
+    visible:
+      id: "delegations-screen"
+    timeout: 10000
+- tapOn:
+    id: "delegations-person"
+- tapOn:
+    id: "delegations-people-u-5"
+- tapOn:
+    id: "delegations-reason"
+- inputText: "Holiday"
+- tapOn:
+    id: "delegations-save"
+- extendedWaitUntil:
+    visible:
+      id: "delegations-saved"
+    timeout: 10000

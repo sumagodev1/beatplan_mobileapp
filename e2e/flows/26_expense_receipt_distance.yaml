@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: PHASE10 #15 — expense claim with receipt and distance (offline, then synced)
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "expenses"
+- extendedWaitUntil:
+    visible:
+      id: "expenses-screen"
+    timeout: 10000
+- tapOn:
+    id: "expenses-new"
+- extendedWaitUntil:
+    visible:
+      id: "claim-screen"
+    timeout: 10000
+- tapOn:
+    id: "claim-add-item"
+- extendedWaitUntil:
+    visible:
+      id: "claim-item-sheet"
+    timeout: 10000
+- tapOn:
+    id: "claim-item-km"
+- inputText: "12"
+- tapOn:
+    id: "claim-item-description"
+- inputText: "Market visit"
+- tapOn:
+    id: "claim-item-receipts-add-camera"
+- tapOn:
+    id: "claim-item-done"
+- assertVisible:
+    id: "claim-total"
+- tapOn:
+    id: "claim-save"
+- assertVisible:
+    id: "claim-sync"

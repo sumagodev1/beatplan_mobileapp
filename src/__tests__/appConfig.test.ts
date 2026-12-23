@@ -98,6 +98,37 @@ describe('app.config (§2.6, §6)', () => {
   });
 });
 
+describe('eas.json (§6)', () => {
+  type Profile = { developmentClient?: boolean; distribution?: string; channel?: string; extends?: string; autoIncrement?: boolean; env?: Record<string, string>; ios?: Record<string, unknown>; android?: Record<string, unknown> };
+  const eas = require('../../eas.json') as { cli: { appVersionSource: string }; build: Record<string, Profile>; submit: { production: { ios?: Record<string, string>; android?: Record<string, string> } } };
+  const b = eas.build;
+
+  it('development: dev client, mock API / push, expo background location; simulator variant', () => {
+    expect(b.development).toEqual(expect.objectContaining({ developmentClient: true, distribution: 'internal', channel: 'development' }));
+    expect(b.development!.env).toEqual({ APP_ENV: 'development', EXPO_PUBLIC_API_MODE: 'mock', EXPO_PUBLIC_BG_LOCATION: 'expo', EXPO_PUBLIC_PUSH: 'mock' });
+    expect(b['development-simulator']).toEqual({ extends: 'development', ios: { simulator: true } });
+  });
+
+  it('preview: internal apk, live staging placeholder URL, native push', () => {
+    expect(b.preview).toEqual(expect.objectContaining({ distribution: 'internal', channel: 'preview', android: { buildType: 'apk' } }));
+    expect(b.preview!.env).toEqual(expect.objectContaining({ APP_ENV: 'staging', EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns' }));
+    expect(b.preview!.env!.EXPO_PUBLIC_API_BASE_URL).toMatch(/^https:\/\/.*\.invalid\//);
+  });
+
+  it('production: app bundle, build number only from version.json (no auto increment), placeholders for submit', () => {
+    expect(eas.cli.appVersionSource).toBe('local');
+    expect(b.production).toEqual(expect.objectContaining({ channel: 'production', autoIncrement: false, android: { buildType: 'app-bundle' } }));
+    expect(b.production!.env).toEqual(expect.objectContaining({ APP_ENV: 'production', EXPO_PUBLIC_API_MODE: 'live' }));
+    // The real production URL is set by the owner in EAS env (app.config throws without an https URL).
+    expect(b.production!.env!.EXPO_PUBLIC_API_BASE_URL).toBeUndefined();
+    expect(Object.values({ ...eas.submit.production.ios, ...eas.submit.production.android }).filter((v) => v !== 'internal').every((v) => v.startsWith('OWNER_SETS_'))).toBe(true);
+  });
+
+  it('no secrets in eas.json', () => {
+    expect(JSON.stringify(eas)).not.toMatch(/(api[_-]?key|secret|password|private[_-]?key|BEGIN |token)/i);
+  });
+});
+
 describe('withNoHttpCache plugin', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const plugin = require('../../plugins/withNoHttpCache') as { patchSwift: (s: string) => string; patchKotlin: (s: string) => string; MARK: string };

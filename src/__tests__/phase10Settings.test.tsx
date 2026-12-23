@@ -195,6 +195,25 @@ describe('push in the app', () => {
     expect(useApp.getState().pushNav).toEqual({ pathname: '/(app)/expenses/[id]', params: { id: 'c-1' } });
   });
 
+  it('push listeners follow the native layer: a swapped adapter (Developer tools) still opens, the old one is dropped', async () => {
+    const open = jest.spyOn(actions, 'pushOpened').mockResolvedValue({ kind: 'IGNORED' } as never);
+    jest.spyOn(api, 'notification').mockResolvedValue(undefined as never);
+    const data = { v: 1, kind: 'notification', notificationId: null, eventCode: 'DEV_SAMPLE', route: 'notifications', params: {} };
+    await actions.startPush();
+    await actions.startPush();
+    (adapters.push as MockPush).simulateOpen(data);
+    expect(open).toHaveBeenCalledTimes(1);
+    const old = adapters;
+    adapters = createMockAdapters({});
+    setNativeAdapters(adapters);
+    await actions.startPush();
+    (old.push as MockPush).simulateOpen(data);
+    expect(open).toHaveBeenCalledTimes(1);
+    (adapters.push as MockPush).simulateOpen(data);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![0]).toEqual(data);
+  });
+
   it('push token: the adapter token is registered (mock provider) once per user', async () => {
     (adapters.permissions as MockPermissions).set('notifications', { state: 'granted', canAskAgain: true });
     const reg = jest.spyOn(api, 'registerPushToken').mockResolvedValue({ id: 'pt-1' });

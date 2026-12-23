@@ -1,0 +1,41 @@
+appId: ${APP_ID}
+name: PHASE10 #11/#12 — selfie check-in (policy) then start field work
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "attendance"
+- extendedWaitUntil:
+    visible:
+      id: "attendance-screen"
+    timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: "attendance-selfie-note"
+    commands:
+      - assertVisible:
+          id: "attendance-selfie-note"
+- tapOn:
+    id: "attendance-check-in"
+- extendedWaitUntil:
+    visible:
+      id: "attendance-saved-msg"
+    timeout: 10000
+- tapOn:
+    id: "attendance-back"
+- tapOn:
+    id: "home-field-start"
+- extendedWaitUntil:
+    visible:
+      id: "field-start-ready"
+    timeout: 10000
+- tapOn:
+    id: "field-start-go"
+- extendedWaitUntil:
+    visible:
+      id: "field-start-started"
+    timeout: 10000

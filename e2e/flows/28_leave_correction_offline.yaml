@@ -1,0 +1,48 @@
+appId: ${APP_ID}
+name: PHASE10 #16/#17 — leave request and attendance correction offline
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/toggle_offline.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "leave"
+- tapOn:
+    id: "leave-apply"
+- extendedWaitUntil:
+    visible:
+      id: "leave-new-screen"
+    timeout: 10000
+- assertVisible:
+    id: "leave-offline"
+- tapOn:
+    id: "leave-reason"
+- inputText: "Family function"
+- tapOn:
+    id: "leave-submit"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "attendance"
+- tapOn:
+    id: "attendance-link-correction"
+- extendedWaitUntil:
+    visible:
+      id: "correction-new-screen"
+    timeout: 10000
+- assertVisible:
+    id: "correction-offline"
+- tapOn:
+    id: "correction-remark"
+- inputText: "Forgot to check out"
+- tapOn:
+    id: "correction-submit"
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "all-synced"
+    timeout: 20000

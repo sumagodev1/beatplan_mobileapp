@@ -1,0 +1,44 @@
+appId: ${APP_ID}
+name: PHASE10 #20 — add a customer with a shop photo offline; photo uploads after the customer
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-customers"
+- tapOn:
+    id: "add-customer"
+- tapOn:
+    id: "customer-name"
+- inputText: "Om Sai Stores"
+- tapOn:
+    id: "customer-phone"
+- inputText: "9822010001"
+- tapOn:
+    id: "category-A"
+- tapOn:
+    id: "contact-add"
+- tapOn:
+    id: "contact-name-0"
+- inputText: "Om"
+- tapOn:
+    id: "customer-photos-add-camera"
+- assertVisible:
+    id: "customer-photos-file-0"
+- tapOn:
+    id: "customer-save"
+- tapOn:
+    id: "tab-sync"
+- assertVisible:
+    id: "sync-files"
+- assertVisible:
+    id: "sync-file-.*-state"
+    index: 0
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "all-synced"
+    timeout: 30000

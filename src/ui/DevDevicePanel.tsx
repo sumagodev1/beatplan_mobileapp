@@ -13,6 +13,7 @@ import type { MockAdapters } from '../core/native/mocks';
 import type { DeviceCapability, PermissionStatus } from '../core/native/types';
 import { refreshPermissions } from '../core/native/permissionStore';
 import { Body, Button, Card, Row } from './components';
+import { actions } from '../core/app';
 
 const CYCLE: PermissionStatus[] = [
   { state: 'granted', canAskAgain: true, scope: 'whenInUse', precise: true },
@@ -71,7 +72,7 @@ export function DevDevicePanel() {
             <Button key={c} testID={`sim-perm-${c}`} variant="secondary" title={t('profile.devPermState', { capability: t(`perm.cap.${c}`), state: states[c] ?? '…' })} onPress={() => void cycle(c)} />
           ))}
           <Button testID="sim-camera-cancel" variant="secondary" title={t('profile.devCameraCancel')} onPress={() => mock.camera.cancelNext()} />
-          <Button testID="sim-push-open" variant="secondary" title={t('profile.devPushOpen')} onPress={() => mock.push.simulateOpen({ v: 1, route: 'notifications', params: {} })} />
+          <Button testID="sim-push-open" variant="secondary" title={t('profile.devPushOpen')} onPress={() => void actions.startPush().then(() => mock.push.simulateOpen({ v: 1, kind: 'notification', notificationId: null, eventCode: 'DEV_SAMPLE', route: 'notifications', params: {} }))} />
           <Button testID="sim-bg-samples" variant="secondary" title={t('profile.devBgSamples')} onPress={() => void mock.background.emitSamples(5)} />
         </View>
       ) : null}

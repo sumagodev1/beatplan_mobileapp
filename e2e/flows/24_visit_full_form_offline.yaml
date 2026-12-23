@@ -1,0 +1,45 @@
+appId: ${APP_ID}
+name: PHASE10 §3 — visit with the full form (all field types) offline, app killed, resumed, synced once
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-0"
+- tapOn:
+    id: "visit-check-in"
+- tapOn:
+    id: "visit-complete"
+- tapOn:
+    id: "outcome-ORDER"
+# Every field type of the DEMO visit form (§3.4); the renderer keeps the draft across a kill
+- assertVisible:
+    id: "visit-photos"
+- tapOn:
+    id: "visit-photos-add-camera"
+- tapOn:
+    id: "visit-signature-sign"
+- tapOn:
+    id: "visit-signature-pad-done"
+- tapOn:
+    id: "visit-submit"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-sync"
+- assertVisible:
+    id: "sync-tab-queue-count"
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "all-synced"
+    timeout: 20000

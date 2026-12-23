@@ -1,0 +1,49 @@
+appId: ${APP_ID}
+name: PHASE10 §2.2 — background tracking with mock samples → batch sent → check-out stops
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "attendance"
+- tapOn:
+    id: "attendance-check-in"
+- tapOn:
+    id: "attendance-back"
+- tapOn:
+    id: "home-field-start"
+- extendedWaitUntil:
+    visible:
+      id: "field-start-ready"
+    timeout: 10000
+- tapOn:
+    id: "field-start-go"
+- runFlow: ../subflows/dev_tools.yaml
+- tapOn:
+    id: "toggle-simulated-device"
+- tapOn:
+    id: "sim-bg-samples"
+- tapOn:
+    id: "dev-tools-back"
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "sync-gps"
+    timeout: 10000
+- assertVisible:
+    id: "sync-gps-state"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "attendance"
+- tapOn:
+    id: "attendance-check-out"
+- tapOn:
+    id: "attendance-back"
+- tapOn:
+    id: "tab-sync"
+- assertVisible:
+    id: "sync-gps-reason"

@@ -68,13 +68,33 @@ the duplicate-detection parity vectors shared with the backend, the Phase 7 outb
 20/20. The mobile tester ran the Phase 7 cases on the iOS simulator against the real backend (customers, duplicate
 resolution, My beats, profile correction, work calendar, Hindi / Marathi). (End of Phase 6: 723 Jest tests. End of
 Phase 5: 460. End of Phase 4: 416.)
-Twenty-one Maestro flows are written (`e2e/flows/01…21`, including password login, forgot password, device revoked +
+Phase 10 (branch `phase-10-mobile`): see `../PROGRESS.md` for the current numbers; Maestro flows 22–35 were added and
+02 / 08 extended (evidence, file rows, wipe of GPS buffer and files). Twenty-one Maestro flows were written by Phase 9 (`e2e/flows/01…21`, including password login, forgot password, device revoked +
 wipe, biometric unlock, the Phase 8 flows 13–18: week plan badges, missed offline + app kill, targets, issues, plan
 change + manager decision, plan submit + approval, and the Phase 9 flows **19** tracking consent (versioned, Not now,
 review from Profile, not asked again after a restart), **20** notifications inbox (unread badge, open = read, mark all
 read, offline list) and **21** unplanned visit with a purpose; list in `e2e/README.md`; run with `npm run test:e2e`) but
 have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be written when it is (see
 `../docs/GAPS.md`).
+
+## Builds (EAS, Phase 10)
+Profiles in `eas.json` (no secrets; only public env):
+
+| Profile | What it is | API | Push | Script |
+|---|---|---|---|---|
+| `development` | dev client, internal | mock | mock | `npm run build:dev:android` |
+| `development-simulator` | same, iOS simulator build | mock | mock | `npm run build:dev:ios` |
+| `preview` | internal APK / ad-hoc iOS, staging | live (`EXPO_PUBLIC_API_BASE_URL` placeholder — set the real one in EAS env) | FCM / APNs | `npm run build:preview` |
+| `production` | store builds (Android app bundle), build number only from `version.json` | live (https required, set in EAS env) | FCM / APNs | `npm run build:prod` |
+
+Owner inputs (EAS secrets / env, never in git): `EAS_PROJECT_ID` (Expo push tokens; absent → push stays MOCK),
+`GOOGLE_SERVICES_JSON` / `GOOGLE_SERVICE_INFO_PLIST` (EAS file secrets; absent → nothing is added),
+`EXPO_PUBLIC_API_BASE_URL` for preview / production, and `submit.production` (`ascAppId`,
+`serviceAccountKeyPath` are `OWNER_SETS_…` placeholders). `app.config.ts` refuses a production build without an
+`https://` API. No OTA updates (`updates.enabled: false`): force update stays build-number based. Store texts for the
+background-location declaration and App Store review: [`docs/STORE_DISCLOSURES.md`](docs/STORE_DISCLOSURES.md).
+The build scripts are not run in CI (they need an Expo account); CI runs typecheck, lint, Jest (including the
+`app.config` / `eas.json` snapshot tests in `src/__tests__/appConfig.test.ts`) and `expo-doctor`.
 
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:
@@ -203,6 +223,28 @@ screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
   Issues. Unplanned visits start from customer detail; visit actions send the position.
 - A module switched off by the organization shows "off for your organization", never "subscription not active".
 
+### Added in Phase 10 (complete mobile app)
+- **Native layer** (`src/core/native/`): location, background location, camera, image processing, documents,
+  signature, files, push and device info behind interfaces, each with a mock (Jest, simulator without hardware,
+  Developer tools "Simulated device"). **Permission centre** with rationale, settings path and "revoked" warnings.
+- **Field work**: start field work after check-in (selfie by policy), background tracking with a GPS buffer sent in
+  batches (≤ 500, idempotent), own day map / list; tasks, expenses (receipts, distance), leave, attendance corrections;
+  visit evidence (photos, signature, documents); customer shop photos; every file listed in the Sync centre with its
+  state and Retry.
+- **Forms and records**: the dynamic form renderer covers all field types; custom entity records and form submissions
+  work offline through the outbox (drafts survive a kill).
+- **Manager** (online, hidden without a team): team live with filters, a person's day (attendance, visits, tasks,
+  exceptions) with join / leave a joint visit, team map (list until the map key is provided) and timeline, exceptions
+  with actions and replanning after an absence, team tasks (create, reassign, return, close, comment), approvals boxes
+  (for me, delegated, my requests with Cancel, decided by me), comment / delegate, bulk approve or reject (≤ 50, one
+  kind), delegating my approvals for a date range.
+- **Push and deep links**: every notification of the server catalogue opens its screen (or the inbox), after a
+  session, lock and gate check and a server re-check of the notification; a push for another person on the phone
+  opens nothing; silent hints refresh permissions, configuration, the team and approvals; in-app toast in the
+  foreground; app badge = unread count; notification permission asked from a Home card after sign-in.
+- **Settings**: theme (phone / light / dark), language, notification channels per event (mandatory ones locked),
+  quiet hours, privacy, device info.
+
 ### Added in Phase 6 (forms, masters, terminology, approvals)
 - **Form renderer** driven by the organization's published forms and the same form engine as the server and the web
   (`src/ui/forms/FormRenderer.tsx`, engine through `src/core/forms/engine.ts`): text, long text, number, decimal,
@@ -227,7 +269,7 @@ screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
   each shown only when the person's permissions and the plan's modules allow it (menu from the server).
 - **Drawer** (tap the avatar on the Home header): Profile, Attendance, Language, Security (biometric unlock, shown when the phone supports it), Check for updates,
   About, developer tools (mock mode only), Log out (warns if data is not synced yet).
-- The bell on Home opens the Sync centre until notifications arrive in a later phase.
+- The bell on Home opens the notifications inbox; Settings is in the drawer.
 
 ## Theme
 Default look is **deep teal** (brand `#0F5C57`, hero `#0A3C39`, mint `#EBF7F6`, page `#F2F6F6`, text `#0F1F1E`), the same

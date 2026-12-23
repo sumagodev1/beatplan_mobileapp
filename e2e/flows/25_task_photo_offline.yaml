@@ -1,0 +1,47 @@
+appId: ${APP_ID}
+name: PHASE10 #14 — task accept → start → submit with photo offline
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "tasks"
+- extendedWaitUntil:
+    visible:
+      id: "tasks-screen"
+    timeout: 10000
+- tapOn:
+    id: "task-.*-status"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: "task-screen"
+    timeout: 10000
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "task-action-accept"
+- tapOn:
+    id: "task-action-send"
+- tapOn:
+    id: "task-action-start"
+- tapOn:
+    id: "task-action-send"
+- tapOn:
+    id: "task-action-submit"
+- extendedWaitUntil:
+    visible:
+      id: "task-action-sheet"
+    timeout: 10000
+- tapOn:
+    id: "task-action-photos-add-camera"
+- tapOn:
+    id: "task-action-send"
+- assertVisible:
+    id: "task-sync"
+- runFlow: ../subflows/toggle_offline.yaml
+- extendedWaitUntil:
+    visible:
+      id: "task-status"
+    timeout: 10000

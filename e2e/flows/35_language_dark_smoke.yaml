@@ -1,0 +1,75 @@
+appId: ${APP_ID}
+name: PHASE10 — en / hi / mr + dark smoke across the new screens
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- setOrientation: PORTRAIT
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "language"
+- tapOn:
+    id: "lang-hi"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "tasks"
+- extendedWaitUntil:
+    visible:
+      id: "tasks-screen"
+    timeout: 10000
+- tapOn:
+    id: "tasks-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "expenses"
+- extendedWaitUntil:
+    visible:
+      id: "expenses-screen"
+    timeout: 10000
+- tapOn:
+    id: "expenses-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "settings"
+- extendedWaitUntil:
+    visible:
+      id: "settings-screen"
+    timeout: 10000
+- tapOn:
+    id: "settings-theme-dark"
+- tapOn:
+    id: "settings-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "language"
+- tapOn:
+    id: "lang-mr"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "leave"
+- extendedWaitUntil:
+    visible:
+      id: "leave-screen"
+    timeout: 10000
+- tapOn:
+    id: "leave-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "settings"
+- tapOn:
+    id: "settings-theme-system"
+- tapOn:
+    id: "settings-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "language"
+- tapOn:
+    id: "lang-en"

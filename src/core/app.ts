@@ -38,6 +38,7 @@ import { clearLocalData, type WipeKeys } from './security/wipe';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
+import type { PushAdapter } from './native/types';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore, SqliteSampleStore } from './db/sqliteStores';
@@ -614,7 +615,8 @@ async function afterLocalWrite() {
   if (get().online) void actions.syncNow();
 }
 
-let pushStarted = false;
+let pushSource: PushAdapter | null = null;
+let pushOff: (() => void) | null = null;
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 const THEME_PREFS: readonly ThemePreference[] = ['system', 'light', 'dark'];
@@ -1731,12 +1733,20 @@ export const actions = {
   clearPushNav: () => set({ pushNav: null }),
   /** Subscribes to the push adapter once per run (opens, foreground receipts, the push that cold-started the app). */
   async startPush(): Promise<void> {
-    if (pushStarted) return;
-    pushStarted = true;
     const push = native().push;
+    // Once per adapter: Developer tools "Simulated device" swaps the native layer, so listeners follow the new one.
+    if (pushSource === push) return;
+    pushOff?.();
+    pushSource = push;
     const offOpen = push.onOpen((o) => void actions.pushOpened(o.data));
     const offReceive = push.onReceive((d) => void actions.pushReceived(d));
-    disposers.push(offOpen, offReceive, () => (pushStarted = false));
+    pushOff = () => {
+      offOpen();
+      offReceive();
+      pushSource = null;
+      pushOff = null;
+    };
+    disposers.push(() => pushOff?.());
     const first = await push.initialOpen().catch(() => null);
     if (first) await actions.pushOpened(first.data);
   },

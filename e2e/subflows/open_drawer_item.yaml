@@ -1,0 +1,7 @@
+appId: ${APP_ID}
+# env ITEM = drawer item key (tasks, expenses, leave, team, approvals, records, settings, permissions …)
+---
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-${ITEM}"

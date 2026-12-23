@@ -1,0 +1,13 @@
+appId: ${APP_ID}
+# Developer tools → toggle offline (mock mode only); call again to go back online.
+---
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
+- tapOn:
+    id: "toggle-offline"
+- tapOn:
+    id: "dev-tools-back"

@@ -1,0 +1,9 @@
+appId: ${APP_ID}
+# Opens Developer tools (mock mode only).
+---
+- tapOn:
+    id: "drawer-open"
+- tapOn:
+    id: "drawer-item-profile"
+- tapOn:
+    id: "profile-dev-tools"
