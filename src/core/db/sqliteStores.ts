@@ -46,6 +46,9 @@ function toDb(key: keyof OutboxOperation, value: unknown): string | number | nul
   return value as string | number;
 }
 
+/** SYNCED ops kept as history (Activity, USE_EXISTING look-ups); unsynced ops are never limited. */
+export const SYNCED_HISTORY = 500;
+
 export class SqliteOutboxStore implements OutboxStore {
   constructor(private readonly db: () => Promise<SQLiteDatabase>) {}
 
@@ -83,9 +86,34 @@ export class SqliteOutboxStore implements OutboxStore {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE status = 'QUEUED' ORDER BY seq")).map(fromRow);
   }
+  /**
+   * Review H7: EVERY op not on the server yet (no limit — nothing unsynced may disappear from counts, dependencies,
+   * the Sync centre or the logout warning), plus the newest SYNCED ops as history. Newest first.
+   */
   async listAll() {
     const db = await this.db();
-    return (await db.getAllAsync<Row>('SELECT * FROM outbox ORDER BY seq DESC LIMIT 500')).map(fromRow);
+    return (
+      await db.getAllAsync<Row>(
+        `SELECT * FROM outbox WHERE status <> 'SYNCED'
+         UNION ALL SELECT * FROM (SELECT * FROM outbox WHERE status = 'SYNCED' ORDER BY seq DESC LIMIT ?)
+         ORDER BY seq DESC`,
+        [SYNCED_HISTORY],
+      )
+    ).map(fromRow);
+  }
+  /**
+   * Review H7: deletes SYNCED ops older than `before` beyond the newest `keep`, except those an unsynced op still
+   * depends on. Never touches an op that is not SYNCED. Returns how many were removed.
+   */
+  async pruneSynced(before: number, keep = SYNCED_HISTORY) {
+    const db = await this.db();
+    const r = await db.runAsync(
+      `DELETE FROM outbox WHERE status = 'SYNCED' AND updated_at < ?
+         AND operation_id NOT IN (SELECT depends_on FROM outbox WHERE status <> 'SYNCED' AND depends_on IS NOT NULL)
+         AND operation_id NOT IN (SELECT operation_id FROM outbox WHERE status = 'SYNCED' ORDER BY seq DESC LIMIT ?)`,
+      [before, keep],
+    );
+    return r.changes;
   }
   async nextSeq() {
     const db = await this.db();

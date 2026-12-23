@@ -144,6 +144,9 @@ const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 
  *  - Only one sync runs at a time (single flight).
  */
 const noop = () => undefined;
+/** Review H7: SYNCED ops younger than this are kept (history), older ones pruned beyond the newest 500. */
+export const SYNCED_KEEP_MS = 7 * 86_400_000;
+
 const pausedReport = (): SyncReport => ({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
 
 export class SyncEngine {
@@ -281,6 +284,8 @@ export class SyncEngine {
       await this.releaseHeld();
       await this.pushAll(report, opts.force ?? false);
       if (opts.pull !== false) await this.pullAll(report);
+      // Review H7: old SYNCED history goes (7 days, beyond the newest 500, nothing depends on it).
+      await this.deps.store.pruneSynced?.(this.now() - SYNCED_KEEP_MS).catch(() => 0);
     } catch (e) {
       const err = e as TransportError;
       report.error = err.code ?? 'UNKNOWN';
@@ -306,7 +311,8 @@ export class SyncEngine {
         await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
         changed = true;
       } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
-        const dep = byId.get(o.dependsOn);
+        // An old SYNCED dependency may be outside the history window of listAll (review H7): read it directly.
+        const dep = byId.get(o.dependsOn) ?? (await this.deps.store.get(o.dependsOn));
         if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
           await this.deps.store.update(o.operationId, { status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t });
           changed = true;

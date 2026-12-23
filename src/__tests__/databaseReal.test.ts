@@ -104,3 +104,35 @@ describe('database (real SQLite)', () => {
     expect(await outbox.nextSeq()).toBe(1);
   });
 });
+
+describe('outbox beyond 500 rows (review H7)', () => {
+  const insert = async (id: string, seq: number, status: string, updatedAt: number, dependsOn: string | null = null) =>
+    (await getDb()).runAsync(
+      "INSERT INTO outbox (operation_id, seq, entity, entity_id, op, payload, status, depends_on, client_time, created_at, updated_at) VALUES (?, ?, 'visit', ?, 'UPDATE', '{}', ?, ?, 'x', 1, ?)",
+      [id, seq, `v-${seq}`, status, dependsOn, updatedAt],
+    );
+
+  it('an old FAILED / CONFLICT op stays listed behind 700 newer SYNCED ones; history is capped at 500', async () => {
+    await wipeDatabase();
+    await insert('old-failed', 1, 'FAILED', 1);
+    await insert('old-conflict', 2, 'CONFLICT', 1);
+    for (let i = 0; i < 700; i++) await insert(`s-${i}`, 10 + i, 'SYNCED', 2);
+    const all = await new SqliteOutboxStore(getDb).listAll();
+    expect(all.map((o) => o.operationId)).toEqual(expect.arrayContaining(['old-failed', 'old-conflict']));
+    expect(all.filter((o) => o.status === 'SYNCED')).toHaveLength(500);
+    expect(all[0]!.seq).toBeGreaterThan(all[1]!.seq);
+  });
+
+  it('prune removes only old SYNCED rows beyond the newest kept, never unsynced ones or a dependency still needed', async () => {
+    await wipeDatabase();
+    await insert('dep', 1, 'SYNCED', 1);
+    await insert('child', 2, 'QUEUED', 1, 'dep');
+    await insert('failed', 3, 'FAILED', 1);
+    for (let i = 0; i < 20; i++) await insert(`s-${i}`, 10 + i, 'SYNCED', i < 15 ? 1 : 10_000);
+    const store = new SqliteOutboxStore(getDb);
+    const removed = await store.pruneSynced(5_000, 3);
+    const left = (await (await getDb()).getAllAsync<{ operation_id: string }>('SELECT operation_id FROM outbox ORDER BY seq')).map((r) => r.operation_id);
+    expect(left).toEqual(['dep', 'child', 'failed', 's-15', 's-16', 's-17', 's-18', 's-19']);
+    expect(removed).toBe(15);
+  });
+});

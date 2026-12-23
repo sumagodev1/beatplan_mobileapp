@@ -146,6 +146,8 @@ export interface OutboxStore {
   rekey(oldId: string, newId: string): Promise<void>;
   /** Review L8: ops of one record not on the server yet (status ≠ SYNCED), by seq — indexed (entity_id, seq). */
   listUnsyncedFor?(entityId: string): Promise<OutboxOperation[]>;
+  /** Review H7: drop old SYNCED history nothing refers to (never an unsynced op). */
+  pruneSynced?(before: number, keep?: number): Promise<number>;
 }
 
 /** Applies server data to local tables. */
