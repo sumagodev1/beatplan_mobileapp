@@ -55,6 +55,7 @@ import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplanned
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
+  approvalCountSchema,
   actionBody, approvalErrorReason, inboxBoxOf, parseInboxPage, decisionFailure, historyShowsDecision, migrateLegacyDecisions, pendingDecisionKey, REASON_MAX, reasonError, summaryOf,
   type ApprovalAction, type ApprovalActionResult, type ApprovalOtherAction, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
   type PendingDecision, type PendingDecisions,
@@ -2654,6 +2655,8 @@ export const actions = {
     }
   },
 
+  /** §11.10.3: how many requests wait for my decision (Home card; review 2 no. 14: one small call, not the inbox). */
+  approvalCount: () => cachedRead('approvalCount', canViewApprovals(get().bootstrap), () => api.approvalCount(), (r) => parseOr(approvalCountSchema, r)),
   /** PHASE10 §4: my own requests (`requested`) or the ones I decided (`decided`), any status; last copy offline. */
   approvalsBox: (box: 'requested' | 'decided') =>
     cachedRead(`approvalsBox:${box}`, canViewApprovals(get().bootstrap), async () => (await api.approvalsInbox({ box, limit: 100, status: null })).items, (r) => (Array.isArray(r) ? parseInboxPage(r).items : null)),

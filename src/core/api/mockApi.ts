@@ -672,6 +672,11 @@ export function createMockApi(deps: {
       if (own) return own;
       return approvals.publishedForm(key);
     },
+    async approvalCount() {
+      online();
+      await wait();
+      return approvals.count();
+    },
     async approvalsInbox({ box, cursor, limit, status }) {
       online();
       await wait();
