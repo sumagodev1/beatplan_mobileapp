@@ -710,17 +710,15 @@ describe('PHASE9 §3.3: breaks on the open day', () => {
     expect(await actions.dayBreaks()).toMatchObject({ onBreakSince: '2026-12-22T09:00:00.000Z', minutes: 12, pending: true });
   });
 
-  it('a check-out for an auto-closed day: CONFLICT → server day kept (offline); refusal → removed (online)', async () => {
+  it('a check-out for an auto-closed day: CONFLICT → server day kept (offline); other ops never cleared this way', async () => {
     await ready();
     const conflict = { operationId: 'op-out', entity: 'attendance', entityId: 'att-b', op: 'UPDATE', status: 'CONFLICT', seq: 3, payload: { checkOut: true }, serverRecord: { id: 'att-b', checkOutAt: '2026-12-22T16:30:00.000Z', autoCheckedOut: true, version: 3 } };
     const list = jest.spyOn(engine, 'listOperations').mockResolvedValue([conflict] as never);
     const resolve = jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
     await actions.clearClosedDayOp('op-out');
     expect(resolve).toHaveBeenCalledWith('op-out', 'KEEP_SERVER');
-    list.mockResolvedValue([{ ...conflict, status: 'FAILED', serverRecord: null, lastErrorCode: 'INVALID_TRANSITION', lastErrorMessage: 'Already checked out' }] as never);
+    // a refusal is closed on its own (review 2 #3: never with what waits on it) — see review2Attendance.test.ts
     const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null as never);
-    await actions.clearClosedDayOp('op-out');
-    expect(discard).toHaveBeenCalledWith('op-out');
     // any other op is never cleared this way
     list.mockResolvedValue([{ ...conflict, entity: 'visit' }] as never);
     discard.mockClear();

@@ -56,7 +56,8 @@ function AttendanceScreen() {
   const dayDeps = [att?.id, att?.version, att?.syncStatus, att?.checkOutAt];
   const { data: breaks } = useLocalQuery(async () => (breaksOn && att?.checkInAt ? actions.dayBreaks() : null), [breaksOn, ...dayDeps, att?.checkInAt]);
   // A check-out / break sent for a day the server had already closed: said plainly, with a way to clear it.
-  const { data: closedOps } = useLocalQuery(async () => (att?.id ? (await engine.listOperations()).filter((o) => o.entityId === att.id && closedDayOp(o)) : []), dayDeps);
+  // Review 2 #2: any of my days (also an earlier one after today's check-in), not only the working day.
+  const { data: closedOps } = useLocalQuery(async () => (await engine.listOperations()).filter((o) => !!closedDayOp(o)), dayDeps);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */

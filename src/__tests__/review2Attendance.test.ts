@@ -90,3 +90,69 @@ describe('#1 a manager phone holds the team attendance', () => {
     expect(await (await getDb()).getFirstAsync("SELECT cursor FROM sync_cursors WHERE dataset = 'attendance'")).toEqual({ cursor: 'n' });
   });
 });
+
+describe('#2 the next check-in never waits for an old check-out that cannot be sent', () => {
+  const closedServer = (id: string, daysAgo: number) => ({ id, date: back(daysAgo), checkOutAt: `${back(daysAgo)}T16:30:00.000Z`, autoCheckedOut: true, version: 3 });
+
+  it('two waiting check-outs: the check-in waits for the newest', async () => {
+    await offlineCheckOut(3);
+    const b = await offlineCheckOut(1);
+    await actions.attendanceCheckIn(null);
+    expect((await ops()).find((o) => o.op === 'CREATE')!.dependsOn).toBe(b.operationId);
+  });
+
+  it.each([
+    ['refused for good (OFFLINE_NOT_ALLOWED)', 'FAILED', 'FORBIDDEN', { reason: 'OFFLINE_NOT_ALLOWED', permanent: true }],
+    ['refused NOT_FOUND', 'FAILED', 'NOT_FOUND', null],
+    ['day closed by the server (CONFLICT)', 'CONFLICT', 'CONFLICT', null],
+  ])('earlier check-out %s: the check-in does not wait and is sent', async (_name, status, code, details) => {
+    const a = await offlineCheckOut(1);
+    await setOp(a.operationId, status, code, 'refused', status === 'CONFLICT' ? closedServer('old-1', 1) : null, details);
+    await actions.attendanceCheckIn(null);
+    const ci = (await ops()).find((o) => o.op === 'CREATE')!;
+    expect(ci.dependsOn).toBeNull();
+    const push = jest.spyOn(api, 'syncPush');
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    expect(push.mock.calls.flatMap((c) => c[0].map((o) => o.operationId))).toContain(ci.operationId);
+    expect((await ops()).find((o) => o.operationId === ci.operationId)!.status).toBe('SYNCED');
+  });
+
+  it('an earlier check-out still waiting (retryable) is still waited for', async () => {
+    const a = await offlineCheckOut(1);
+    await setOp(a.operationId, 'FAILED', 'NETWORK_ERROR', 'offline');
+    await actions.attendanceCheckIn(null);
+    expect((await ops()).find((o) => o.op === 'CREATE')!.dependsOn).toBe(a.operationId);
+  });
+
+  it('upgraded phones: a check-in an older build made wait (DEPENDENCY_REFUSED / QUEUED) is released and sent', async () => {
+    const a = await offlineCheckOut(1);
+    await setOp(a.operationId, 'FAILED', 'NOT_FOUND', 'gone');
+    await repos.attendance.upsert(day({ id: 'today', userId: me(), date: back(0), checkInAt: `${back(0)}T04:00:00.000Z`, version: null }));
+    const ci = await engine.enqueue({ entity: 'attendance', entityId: 'today', op: 'CREATE', payload: { id: 'today', date: back(0), checkInAt: `${back(0)}T04:00:00.000Z` }, baseVersion: null, dependsOn: a.operationId });
+    await setOp(ci.operationId, 'FAILED', 'DEPENDENCY_REFUSED', 'waits', null, { dependsOn: a.operationId });
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    const after = (await ops()).find((o) => o.operationId === ci.operationId)!;
+    expect(after).toMatchObject({ status: 'SYNCED', dependsOn: null });
+  });
+});
+
+describe('#3 Clear of a closed day takes only that change', () => {
+  it('refused "Already checked out", then today\'s check-in, then Clear: the check-in stays and is sent', async () => {
+    const a = await offlineCheckOut(1);
+    await actions.attendanceCheckIn(null);
+    await setOp(a.operationId, 'FAILED', 'INVALID_TRANSITION', 'Already checked out');
+    const ci = (await ops()).find((o) => o.op === 'CREATE')!;
+    await actions.clearClosedDayOp(a.operationId);
+    const all = await ops();
+    expect(all.find((o) => o.operationId === a.operationId)).toMatchObject({ status: 'SYNCED', resolution: 'SERVER_WON' });
+    expect(all.find((o) => o.operationId === ci.operationId)).toMatchObject({ resolution: null });
+    expect(all.find((o) => o.operationId === ci.operationId)!.status).not.toBe('SYNCED');
+    expect((await repos.attendance.forDate(back(0), me()))?.id).toBe(ci.entityId);
+    // offline: nothing needed a connection
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    expect((await ops()).find((o) => o.operationId === ci.operationId)!.status).toBe('SYNCED');
+  });
+});

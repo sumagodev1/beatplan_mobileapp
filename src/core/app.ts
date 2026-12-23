@@ -76,7 +76,7 @@ import type { DayPlanCreateBody, PlanEditBody } from './ownPlan';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { BREAK_END, BREAK_START, breakState, closedDayOp, isBreakOp, trackBreaks, type BreakState } from './fieldwork/breaks';
+import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
@@ -453,8 +453,9 @@ export const repos = createRepositories(getDb, { today: () => orgToday(), plansW
 /** The sync engine's own view of the database: every access is checked against the session epoch. */
 const syncRepos = createRepositories(syncDb, { today: () => orgToday(), plansWindowDays });
 
+const outboxStore = new SqliteOutboxStore(syncDb);
 export const engine = new SyncEngine({
-  store: new SqliteOutboxStore(syncDb),
+  store: outboxStore,
   cursors: new SqliteCursorStore(syncDb),
   applier: syncRepos.applier,
   isFinalRefusal,
@@ -980,6 +981,7 @@ export const actions = {
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
     try {
+      await releaseStuckCheckIns().catch(() => 0);
       const report = await engine.syncNow({ force });
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
@@ -2337,7 +2339,9 @@ export const actions = {
     if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     const id = existing?.id ?? uuid();
     // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
-    const earlierOut = (await engine.listOperations()).filter((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.entityId !== id && o.status !== 'SYNCED').at(-1);
+    // Review 2 #2: only the newest one the server can still take (never a refused / closed-day one: it would hold the
+    // check-in for ever).
+    const earlierOut = earlierCheckOut(await engine.listOperations(), id);
     const rec = { id, userId: get().bootstrap?.user.id ?? null, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -2416,7 +2420,15 @@ export const actions = {
     const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
     if (!op || !closedDayOp(op)) return null;
     if (op.status === 'CONFLICT') return actions.resolveConflict(operationId, 'KEEP_SERVER');
-    return actions.discardUnsendableOp(operationId);
+    // Review 2 #3: only this change is closed (server won); what waits on it (the next day's check-in, its visits) is
+    // never taken with it — it goes on its own. Works offline; the server's day comes with the next pull.
+    await outboxStore.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: Date.now() });
+    await syncRepos.opLog.add('CLOSED_DAY_CLEARED', op, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: op.lastErrorCode ?? null, details: op.lastErrorDetails ?? null });
+    await releaseStuckCheckIns();
+    if (get().online) await engine.refetchDataset('attendance').catch(() => undefined);
+    await afterLocalWrite();
+    if (get().online) void actions.syncNow();
+    return null;
   },
   /**
    * P10-S1: the attendance day the actions work on — the latest day still open (a night shift, a day left open past
@@ -3589,6 +3601,21 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/**
+ * Review 2 #2: a check-in an older build made wait for an earlier check-out that can never be sent (refused for good,
+ * removed, or a day the server already closed) goes on its own; a DEPENDENCY_REFUSED one is queued again.
+ */
+async function releaseStuckCheckIns(): Promise<number> {
+  const all = await engine.listOperations();
+  const byId = new Map(all.map((o) => [o.operationId, o]));
+  const stuck = stuckCheckIns(all, (id) => byId.get(id));
+  for (const o of stuck) {
+    await outboxStore.update(o.operationId, o.status === 'FAILED'
+      ? { dependsOn: null, status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: Date.now() }
+      : { dependsOn: null, updatedAt: Date.now() });
+  }
+  return stuck.length;
 }
 /** A copy without one key (the person's id is the server's, never sent). */
 function omitKey<T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> {
