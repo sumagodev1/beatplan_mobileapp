@@ -6,7 +6,6 @@ import { actions, useApp, useOrgToday } from '../../../core/app';
 import { countsOf, visitCountsText } from '../../../ui/visitCounts';
 import { hasAnyPermission } from '../../../core/authz';
 import { TRACKING_STATUSES, type LivePosition } from '../../../core/team/reads';
-import { formatTime } from '../../../i18n';
 import { Body, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader } from '../../../ui/components';
 import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
 import { hasPosition, type MapPoint, type MapTone } from '../../../core/map/provider';
@@ -14,7 +13,7 @@ import { MapSwitch, PlaceMap, useMapMode } from '../../../ui/map/PlaceMap';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
-import { AttendancePill, goBackOr, TrackingPill, usePolling } from '../../../ui/team';
+import { AttendancePill, goBackOr, TrackingPill, usePolling, useSeenText } from '../../../ui/team';
 import { spacing, useTheme } from '../../../ui/theme';
 
 /**
@@ -39,6 +38,7 @@ function TeamMap() {
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const today = useOrgToday();
+  const seen = useSeenText();
   const canTimeline = useApp((s) => hasAnyPermission(s.bootstrap, ['gps.timeline.view']));
   const view = useCachedRead(() => actions.liveTracking(), []);
   usePolling(view.reload);
@@ -47,7 +47,7 @@ function TeamMap() {
   const map = useMapMode(placed.length, 'map');
   const points: MapPoint[] = placed.map((p) => ({
     id: p.userId, lat: p.lat!, lng: p.lng!, title: p.userName, tone: STATUS_TONE[p.status],
-    detail: [t(`team.track.${p.status}`, { defaultValue: p.status }), p.recordedAt ? t('team.lastSeen', { time: formatTime(p.recordedAt, i18n.language) }) : null, p.currentVisit ? t('team.map.atCustomer', { name: p.currentVisit.customerName }) : null].filter(Boolean).join(' · '),
+    detail: [t(`team.track.${p.status}`, { defaultValue: p.status }), p.recordedAt ? seen.lastSeen(p.recordedAt) : null, p.currentVisit ? t('team.map.atCustomer', { name: p.currentVisit.customerName }) : null].filter(Boolean).join(' · '),
   }));
   const openDay = (userId: string) => router.push({ pathname: '/(app)/team/timeline/[userId]', params: { userId, date: today, name: rows.find((p) => p.userId === userId)?.userName ?? '' } });
   const header = <ScreenHeader title={t('team.map.title')} subtitle={map.supported ? null : t('team.map.listMode')} onBack={() => goBackOr()} backTestID="team-map-back" />;
@@ -93,8 +93,9 @@ function TeamMap() {
 /** Pin colour = the colour of the status pill in the list. */
 const STATUS_TONE: Record<LivePosition['status'], MapTone> = { LIVE: 'success', STALE: 'warning', OFFLINE: 'danger', GPS_OFF: 'danger', NOT_TRACKING: 'neutral' };
 
-function PositionCard({ p, onPress, lang }: { p: LivePosition; onPress?: () => void; lang: string }) {
+function PositionCard({ p, onPress }: { p: LivePosition; onPress?: () => void; lang: string }) {
   const { t, i18n } = useTranslation();
+  const seen = useSeenText();
   return (
     <Card testID={`team-map-${p.userId}`} onPress={onPress}>
       <Body style={{ fontWeight: '700' }}>{p.userName}</Body>
@@ -102,10 +103,10 @@ function PositionCard({ p, onPress, lang }: { p: LivePosition; onPress?: () => v
         <TrackingPill status={p.status} testID={`team-map-${p.userId}-status`} />
         <AttendancePill state={p.attendanceState} />
         {p.batteryPct != null ? <Pill icon="battery" label={t('team.battery', { pct: p.batteryPct })} tone={p.batteryPct < 20 ? 'danger' : 'neutral'} /> : null}
-        {p.isMock ? <Pill icon="warning" label={t('team.mockLocation')} tone="danger" /> : null}
+        {p.isMock ? <Pill icon="warning" label={seen.mock(p.recordedAt)} tone="danger" /> : null}
       </Row>
       {p.notTrackingReason ? <Body muted>{t(`team.notTracking.${p.notTrackingReason}`, { defaultValue: p.notTrackingReason })}</Body> : null}
-      {p.recordedAt ? <Body muted>{t('team.lastSeen', { time: formatTime(p.recordedAt, lang) })}</Body> : null}
+      {p.recordedAt ? <Body muted testID={`team-map-${p.userId}-seen`}>{seen.lastSeen(p.recordedAt)}</Body> : null}
       {p.currentVisit ? <Body>{t('team.map.atCustomer', { name: p.currentVisit.customerName })}</Body> : null}
       <Body muted>{t('team.visitsDone', { counts: visitCountsText(t, countsOf(p.visits), i18n.language) })}</Body>
     </Card>

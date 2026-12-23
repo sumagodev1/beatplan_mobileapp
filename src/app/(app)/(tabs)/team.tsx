@@ -10,7 +10,7 @@ import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Scree
 import { AsOfNotice, ListCutNotice, useCachedRead } from '../../../ui/fieldwork';
 import { useErrorText } from '../../../ui/hooks';
 import { isNavScreenAllowed } from '../../../ui/navItems';
-import { AttendancePill, TeamGate, TrackingPill, usePolling } from '../../../ui/team';
+import { AttendancePill, TeamGate, TrackingPill, usePolling, useSeenText } from '../../../ui/team';
 import { spacing, useTheme } from '../../../ui/theme';
 import { hasAnyPermission } from '../../../core/authz';
 import { isModuleEnabled } from '../../../core/modules';
@@ -103,6 +103,7 @@ function TeamLive() {
 
 function PersonCard({ p }: { p: TeamPerson }) {
   const { t, i18n } = useTranslation();
+  const seen = useSeenText();
   const facts = [
     p.visits ? t('team.visitsDone', { counts: visitCountsText(t, countsOf(p.visits), i18n.language) }) : null,
     p.visits?.inProgress ? t('team.inProgress', { count: p.visits.inProgress }) : null,
@@ -122,14 +123,14 @@ function PersonCard({ p }: { p: TeamPerson }) {
         {p.attendance?.lateMinutes ? <Pill label={t('team.late', { count: p.attendance.lateMinutes })} tone="warning" /> : null}
         {p.tracking ? <TrackingPill status={p.tracking.status} testID={`team-person-${p.userId}-track`} /> : null}
         {p.tracking?.batteryPct != null ? <Pill icon="battery" label={t('team.battery', { pct: p.tracking.batteryPct })} tone={p.tracking.batteryPct < 20 ? 'danger' : 'neutral'} /> : null}
-        {p.flags.includes('MOCK_LOCATION') ? <Pill icon="warning" label={t('team.mockLocation')} tone="danger" /> : null}
+        {p.flags.includes('MOCK_LOCATION') ? <Pill icon="warning" label={seen.mock(p.tracking?.lastSeenAt)} tone="danger" /> : null}
       </Row>
       {facts.length ? <Body testID={`team-person-${p.userId}-visits`}>{facts.join(' · ')}</Body> : null}
       <Row style={{ flexWrap: 'wrap' }}>
         {p.tasks?.overdue ? <Pill testID={`team-person-${p.userId}-overdue`} icon="checklist" label={t('team.overdue', { count: p.tasks.overdue })} tone="danger" /> : null}
         {p.exceptions?.open ? <Pill testID={`team-person-${p.userId}-exceptions`} icon="issue" label={t('team.exceptions', { count: p.exceptions.open })} tone="warning" /> : null}
       </Row>
-      {p.tracking?.lastSeenAt ? <Body muted>{t('team.lastSeen', { time: formatTime(p.tracking.lastSeenAt, i18n.language) })}</Body> : null}
+      {p.tracking?.lastSeenAt ? <Body muted testID={`team-person-${p.userId}-seen`}>{seen.lastSeen(p.tracking.lastSeenAt)}</Body> : null}
     </Card>
   );
 }

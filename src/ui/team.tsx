@@ -7,7 +7,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp, uuid } from '../core/app';
+import { actions, useApp, useOrgToday, uuid } from '../core/app';
+import { orgDayOf, orgTimeZone } from '../core/orgTime';
+import { formatDate, formatTime } from '../i18n';
 import type { ModuleKey } from '../core/modules';
 import type { TeamPerson } from '../core/team/reads';
 import { isCode } from '../core/codes';
@@ -76,6 +78,22 @@ export function AttendancePill({ state, testID }: { state: string; testID?: stri
   return <Pill testID={testID} icon="attendance" label={t(`team.att.${state}`, { defaultValue: state })} tone={ATT_TONE[state as keyof typeof ATT_TONE] ?? 'neutral'} />;
 }
 const TRACK_TONE = { LIVE: 'success', STALE: 'warning', OFFLINE: 'danger', GPS_OFF: 'danger', NOT_TRACKING: 'neutral' } as const;
+/**
+ * Simulator round 5 (yesterday after midnight): "Last seen 18:57" / "Fake location" of a position from an earlier
+ * organization day say that day ("Last seen 23/12/2026, 18:57"), never only a time that reads as today.
+ */
+export function useSeenText() {
+  const { t, i18n } = useTranslation();
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const today = useOrgToday();
+  const earlier = (iso: string | null | undefined) => !!iso && !Number.isNaN(Date.parse(iso)) && orgDayOf(zone, new Date(iso)) < today;
+  return {
+    lastSeen: (iso: string) =>
+      earlier(iso) ? t('team.lastSeenOn', { date: formatDate(orgDayOf(zone, new Date(iso)), i18n.language), time: formatTime(iso, i18n.language) }) : t('team.lastSeen', { time: formatTime(iso, i18n.language) }),
+    mock: (iso: string | null | undefined) => (earlier(iso) ? t('team.mockLocationOn', { date: formatDate(orgDayOf(zone, new Date(iso!)), i18n.language) }) : t('team.mockLocation')),
+  };
+}
+
 export function TrackingPill({ status, testID }: { status: string; testID?: string }) {
   const { t } = useTranslation();
   return <Pill testID={testID} icon="location" label={t(`team.track.${status}`, { defaultValue: status })} tone={TRACK_TONE[status as keyof typeof TRACK_TONE] ?? 'neutral'} />;
