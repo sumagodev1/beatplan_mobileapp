@@ -5,6 +5,7 @@
 import * as SQLite from 'expo-sqlite';
 import { getDb, transactionActive, userTables, wipeDatabase } from '../core/db/database';
 import { SqliteOutboxStore, SqliteSampleStore } from '../core/db/sqliteStores';
+import { createRepositories } from '../core/db/repositories';
 import type { BackgroundSample } from '../core/native/types';
 import type { FakeSQLiteDatabase, NodeSqliteModule } from '../testing/nodeSqlite';
 
@@ -134,5 +135,31 @@ describe('outbox beyond 500 rows (review H7)', () => {
     const left = (await (await getDb()).getAllAsync<{ operation_id: string }>('SELECT operation_id FROM outbox ORDER BY seq')).map((r) => r.operation_id);
     expect(left).toEqual(['dep', 'child', 'failed', 's-15', 's-16', 's-17', 's-18', 's-19']);
     expect(removed).toBe(15);
+  });
+});
+
+describe('entity_records resetRequired (offline availability / view permission changed)', () => {
+  it('a reset drops the pulled copies but every record with unsynced local work survives (queued, failed, conflict) and drafts stay', async () => {
+    await wipeDatabase();
+    const d = await getDb();
+    const rec = (id: string, dataset = 'entity_records', entity = 'entity_record') =>
+      d.runAsync('INSERT INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?, ?, ?, 1, ?, 1)', [entity, id, dataset, JSON.stringify({ id, data: { n: id } })]);
+    const op = (opId: string, entityId: string, status: string) =>
+      d.runAsync("INSERT INTO outbox (operation_id, seq, entity, entity_id, op, payload, status, client_time, created_at, updated_at) VALUES (?, ?, 'entity_record', ?, 'UPDATE', '{}', ?, 'x', 1, 1)", [opId, Math.floor(Math.random() * 1e6), entityId, status]);
+    await rec('r-queued');
+    await rec('r-failed');
+    await rec('r-conflict');
+    await rec('r-synced');
+    await rec('r-pulled');
+    await rec('record:asset:r-pulled', 'form_draft', 'form_draft');
+    await op('o1', 'r-queued', 'QUEUED');
+    await op('o2', 'r-failed', 'FAILED');
+    await op('o3', 'r-conflict', 'CONFLICT');
+    await op('o4', 'r-synced', 'SYNCED');
+    const repos = createRepositories(getDb);
+    await repos.applier.resetDataset('entity_records' as never);
+    const left = await d.getAllAsync<{ id: string; dataset: string }>('SELECT id, dataset FROM field_records ORDER BY id');
+    expect(left.map((r) => r.id)).toEqual(['r-conflict', 'r-failed', 'r-queued', 'record:asset:r-pulled']);
+    expect((await d.getAllAsync('SELECT * FROM outbox')).length).toBe(4); // the ops themselves are untouched
   });
 });
