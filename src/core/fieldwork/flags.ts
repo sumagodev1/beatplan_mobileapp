@@ -1,7 +1,7 @@
 /**
  * PHASE9 §3.3 / §6.3 / §11.12: record flags the server raises on attendance days and visits. The phone only SHOWS them
  * (readable label per code, i18n `flags.<CODE>`); it never raises a flag or infers a status / productive from them
- * (server wins). Unknown codes (a newer server) are shown by their code.
+ * (server wins). Unknown codes (a newer server) read "Marked for review" (`flags.OTHER`), never the raw code.
  */
 export const RECORD_FLAGS = [
   // attendance (§3.3) + §11.12
@@ -10,6 +10,8 @@ export const RECORD_FLAGS = [
   // visits (§6.3) + §11.12 policies FLAG (evidence / short duration) and follow-up date moved
   'OUT_OF_RADIUS', 'NO_CUSTOMER_LOCATION', 'NO_ATTENDANCE', 'EVIDENCE_MISSING', 'UNPLANNED_PENDING_APPROVAL', 'UNPLANNED_REJECTED',
   'SHORT_DURATION', 'FOLLOW_UP_DATE_ADJUSTED',
+  // PHASE10 §11.8: check-in without a position; a visit recorded before "Start field work"
+  'NO_FIX', 'BEFORE_FIELD_WORK',
 ] as const;
 export type RecordFlag = (typeof RECORD_FLAGS)[number];
 

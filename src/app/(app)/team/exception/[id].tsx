@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -11,10 +11,8 @@ import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, Scree
 import { AsOfNotice, useCachedRead } from '../../../../ui/fieldwork';
 import { formatDateValue, Sheet } from '../../../../ui/forms/pickers';
 import { useErrorText } from '../../../../ui/hooks';
-import { DateButton, goBackOr, PersonPicker, TeamGate, useOpKey } from '../../../../ui/team';
+import { DateButton, goBackOr, PersonPicker, TeamGate, useOpKey, useReasonLabel } from '../../../../ui/team';
 import { spacing, useTheme } from '../../../../ui/theme';
-import { useMasters } from '../../../../ui/customers';
-import { MASTER_LIST } from '../../../../core/masterLists';
 
 /**
  * Exception detail (PHASE10 §4 screen 39): facts, carry-forward chain and action history; actions the server offers
@@ -40,12 +38,9 @@ function ExceptionScreen() {
   const [choice, setChoice] = useState<ExceptionOption | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  // Simulator low (raw LEAVE / CARRY_FORWARD): the organization's reason label, else the phone's word, else the code.
-  const reasons = useMasters(useMemo(() => [MASTER_LIST.missedReason], []));
-  const reasonLabel = (code: string) => {
-    const org = reasons.labelOf(MASTER_LIST.missedReason, code);
-    return org && org !== code ? org : t(`teamExceptions.reasonCode.${code}`, { defaultValue: code });
-  };
+  // Simulator low (raw LEAVE / CARRY_FORWARD): the organization's reason label, else the phone's word, never the code.
+  const reasonLabel = useReasonLabel();
+  const actionText = (a: string) => t(`teamExceptions.action.${a}`, { defaultValue: t('teamExceptions.action.OTHER') });
   const header = <ScreenHeader title={t('teamExceptions.detail')} onBack={() => goBackOr()} backTestID="exception-back" />;
   let body;
   if (view.loading && !view.data) body = <Loading variant="list" count={3} />;
@@ -85,8 +80,8 @@ function ExceptionScreen() {
             <SectionLabel text={t('teamExceptions.chain')} />
             {x.chain.map((c) => (
               <Card key={c.id}>
-                <Body>{t('teamExceptions.chainLine', { from: formatDateValue(c.originalDate, i18n.language), to: formatDateValue(c.newDate, i18n.language), who: c.newUserName ?? '' })}</Body>
-                <Body muted>{c.decision}</Body>
+                <Body>{t('teamExceptions.chainLine', { from: formatDateValue(c.originalDate, i18n.language), to: formatDateValue(c.newDate, i18n.language), who: c.newUserName ?? t('common.notAvailable') })}</Body>
+                <Body muted>{actionText(c.decision)}</Body>
               </Card>
             ))}
           </View>
@@ -95,10 +90,10 @@ function ExceptionScreen() {
         {!x.actions.length ? <Body muted>{t('teamExceptions.noHistory')}</Body> : null}
         {x.actions.map((a) => (
           <Card key={a.id || a.at}>
-            <Body style={{ fontWeight: '700' }}>{labelOf(x.availableActions.find((o) => o.action === a.action)?.labels, i18n.language, t(`teamExceptions.action.${a.action}`, { defaultValue: a.action }))}</Body>
+            <Body style={{ fontWeight: '700' }}>{labelOf(x.availableActions.find((o) => o.action === a.action)?.labels, i18n.language, actionText(a.action))}</Body>
             <Body muted>{[a.actorName, formatDateTime(a.at, i18n.language)].filter(Boolean).join(' · ')}</Body>
             {a.newDate ? <Body muted>{formatDateValue(a.newDate, i18n.language)}</Body> : null}
-            {a.reason ? <Body muted>{a.reason}</Body> : null}
+            {a.reason ? <Body muted>{reasonLabel(a.reason)}</Body> : null}
           </Card>
         ))}
       </ScrollView>

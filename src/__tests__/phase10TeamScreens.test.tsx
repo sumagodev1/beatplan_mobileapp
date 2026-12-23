@@ -210,7 +210,7 @@ describe('manager behaviour', () => {
     render(<MemberDay />);
     expect(await screen.findByTestId('member-visit-v1-joining', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByTestId('member-visit-v1-join')).toBeNull();
-    expect(screen.getByText('This visit can no longer be joined.')).toBeTruthy();
+    expect(screen.getByText('This Visit can no longer be joined.')).toBeTruthy();
   });
   it('member day: 404 → no longer available; actions hidden without permission / module', async () => {
     jest.spyOn(actions, 'memberDay').mockResolvedValue(failed('NOT_FOUND') as never);
@@ -255,6 +255,21 @@ describe('manager behaviour', () => {
     expect(screen.queryByText('CARRY_FORWARD')).toBeNull();
     expect(approvalTransitionText(i18n.t, { entity: 'Leave', action: 'Submit', from: 'Submitted', to: 'Submitted' } as never)).toBe(i18n.t('approvals.whatShort', { entity: 'Leave', action: 'Submit' }));
     expect(approvalTransitionText(i18n.t, { entity: 'Leave', action: 'Approve', from: 'Submitted', to: 'Approved' } as never)).toContain('Submitted → Approved');
+  });
+  it('P10-I18N1: system reasons, task history and unknown flags read as words, never as codes', async () => {
+    const closed = exceptionDetailSchema.parse({ ...EXC, status: 'ACTIONED', reasonCode: 'NEW_SYSTEM_REASON', availableActions: [], actions: [{ id: 'a-1', action: 'FOLLOW_UP', newDate: null, newUserId: null, reason: 'VISIT_COMPLETED_AFTER_MOVE', remark: null, actorName: 'Meena', at: `${TODAY}T08:00:00Z` }] });
+    jest.spyOn(actions, 'teamException').mockResolvedValue(cached(closed) as never);
+    const { unmount } = render(<ExceptionDetail />);
+    expect(await screen.findByText(i18n.t('teamExceptions.reasonCode.VISIT_COMPLETED_AFTER_MOVE'), {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText(i18n.t('teamExceptions.action.FOLLOW_UP'))).toBeTruthy();
+    expect(screen.queryByText(/[A-Z]{3,}_[A-Z]{2,}/)).toBeNull();
+    unmount();
+    const hist = (id: string, kind: string) => ({ ...TASK.history[0], id, kind, action: null, comment: null });
+    jest.spyOn(actions, 'teamTask').mockResolvedValue(cached({ ...TASK, history: [hist('h1', 'REASSIGNED'), hist('h2', 'SOMETHING_NEW')] }) as never);
+    useLocalSearchParams.mockReturnValue({ id: 'tk-1' });
+    render(<TeamTask />);
+    expect(await screen.findByText(new RegExp(i18n.t('teamTasks.kind.REASSIGNED')), {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/REASSIGNED|SOMETHING_NEW/)).toBeNull();
   });
   it('exception offline: actions disabled, reading still works', async () => {
     useApp.setState({ online: false });

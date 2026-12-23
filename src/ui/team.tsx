@@ -10,6 +10,9 @@ import { useTranslation } from 'react-i18next';
 import { actions, useApp, uuid } from '../core/app';
 import type { ModuleKey } from '../core/modules';
 import type { TeamPerson } from '../core/team/reads';
+import { isCode } from '../core/codes';
+import { MASTER_LIST } from '../core/masterLists';
+import { useMasters } from './customers';
 import { DatePickerSheet, formatDateValue, Sheet } from './forms/pickers';
 import { Body, Button, Empty, Loading, Pill, TextField } from './components';
 import { ListCutNotice, useCachedRead } from './fieldwork';
@@ -77,6 +80,22 @@ export function TrackingPill({ status, testID }: { status: string; testID?: stri
   const { t } = useTranslation();
   return <Pill testID={testID} icon="location" label={t(`team.track.${status}`, { defaultValue: status })} tone={TRACK_TONE[status as keyof typeof TRACK_TONE] ?? 'neutral'} />;
 }
+
+/**
+ * A reason of an exception / replanning event: the organization's reason label, else the phone's word for a system
+ * reason (LEAVE, NO_CHECK_IN …), else free text as written. An unknown code is never shown raw.
+ */
+export function useReasonLabel(): (reason: string) => string {
+  const { t, i18n } = useTranslation();
+  const masters = useMasters(REASON_LISTS);
+  return (reason) => {
+    const org = masters.labelOf(MASTER_LIST.missedReason, reason);
+    if (org && org !== reason) return org;
+    if (i18n.exists(`teamExceptions.reasonCode.${reason}`)) return t(`teamExceptions.reasonCode.${reason}`);
+    return isCode(reason) ? t('teamExceptions.reasonCode.OTHER') : reason;
+  };
+}
+const REASON_LISTS = [MASTER_LIST.missedReason];
 
 /** A labelled field that opens the month calendar. */
 export function DateButton({ label, value, onChange, today, min, testID, error }: {

@@ -6,14 +6,17 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
+import { ApiError } from '../core/api/types';
 import { formatCount, formatDateTime } from '../i18n';
 import { Body, Button, Card, Pill, Row } from './components';
+import { useErrorText } from './hooks';
 import { spacing } from './theme';
 
 const REASON_KEYS = ['NO_CONFIG', 'MODE_DISABLED', 'CONSENT_REQUIRED', 'NOT_CHECKED_IN', 'CHECKED_OUT', 'FIELD_WORK_NOT_STARTED', 'NOT_TRACKING_DAY', 'OUTSIDE_HOURS', 'PERMISSION', 'LOGGED_OUT'] as const;
 
 export function TrackingStatusCard({ testID, showSend = false }: { testID: string; showSend?: boolean }) {
   const { t, i18n } = useTranslation();
+  const errorText = useErrorText();
   const tracker = useApp((s) => s.tracker);
   const online = useApp((s) => s.online);
   const reason = tracker.reason && (REASON_KEYS as readonly string[]).includes(tracker.reason) ? tracker.reason : null;
@@ -29,7 +32,7 @@ export function TrackingStatusCard({ testID, showSend = false }: { testID: strin
         <Body muted testID={`${testID}-waiting`}>{t('tracking.waiting', { count: tracker.waiting, n: formatCount(tracker.waiting, i18n.language) })}</Body>
         {tracker.lastSentAt ? <Body muted testID={`${testID}-last`}>{t('tracking.lastSent', { time: formatDateTime(tracker.lastSentAt, i18n.language) })}</Body> : null}
         {tracker.droppedTotal ? <Body muted testID={`${testID}-dropped`}>{t('tracking.dropped', { count: tracker.droppedTotal })}</Body> : null}
-        {tracker.uploadError ? <Body muted testID={`${testID}-upload-paused`}>{t('tracking.uploadPaused', { reason: tracker.uploadError })}</Body> : null}
+        {tracker.uploadError ? <Body muted testID={`${testID}-upload-paused`}>{t('tracking.uploadPaused', { reason: errorText(new ApiError(tracker.uploadError as never, '', false)) })}</Body> : null}
       </View>
       {showSend && tracker.waiting > 0 ? <Button testID={`${testID}-send`} variant="secondary" icon="cloudUpload" title={t('tracking.sendNow')} disabled={!online} onPress={() => void actions.uploadGps(true)} /> : null}
     </Card>

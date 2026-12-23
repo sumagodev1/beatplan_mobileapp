@@ -130,7 +130,7 @@ function Claim() {
       setClaimId(id);
       return id;
     } catch (e) {
-      setFormError(e instanceof FieldOpError ? t(`expenses.err.${e.code}`, { path: e.path }) : errorText(e));
+      setFormError(e instanceof FieldOpError ? t(`expenses.err.${e.code}`) : errorText(e));
       return null;
     } finally {
       setBusy(null);

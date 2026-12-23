@@ -3,6 +3,9 @@ import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp } from '../../../core/app';
+import { isCode } from '../../../core/codes';
+import { MASTER_LIST } from '../../../core/masterLists';
+import { fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
 import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
@@ -14,12 +17,12 @@ import { parseSchema } from '../../../ui/forms/formSession';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDate, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../../../i18n';
-import { label, stateOf } from '../../../core/workflow/workflow';
+import { actionLabel as transitionLabel, label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
 import { candidatesFromDetails } from '../../../core/customers/duplicates';
-import { DuplicateSheet, type DuplicateChoice } from '../../../ui/customers';
+import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/customers';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -172,30 +175,40 @@ function laterEditsOf(op: OutboxOperation, ops: readonly OutboxOperation[]): num
 
 /**
  * What a change carried, for the "remove from phone" confirmation (simulator run L2): readable field names
- * (sync.field.*), dates / times in the organization's format; ids, coordinates and nested data are left out.
+ * (sync.field.*), dates / times in the organization's format, codes by their label; ids, coordinates, nested data and
+ * technical fields without a name are left out.
  */
 const SUMMARY_SKIP = /(Id|Ids|Lat|Lng)$|^(id|lat|lng|accuracyM|isMock|version|duplicateOverride|customData)$/;
-function payloadSummary(payload: Record<string, unknown>, t: (k: string, o?: Record<string, unknown>) => string, lang: string, has: (k: string) => boolean): string {
+function payloadSummary(payload: Record<string, unknown>, t: (k: string, o?: Record<string, unknown>) => string, lang: string, has: (k: string) => boolean, codeLabel: (field: string, code: string) => string | null): string {
   return Object.entries(payload)
-    .filter(([k, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'object' && !SUMMARY_SKIP.test(k))
+    .filter(([k, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'object' && !SUMMARY_SKIP.test(k) && has(`sync.field.${k}`))
     .slice(0, 8)
     .map(([k, v]) => {
-      const name = has(`sync.field.${k}`) ? t(`sync.field.${k}`) : k;
+      const name = t(`sync.field.${k}`);
       const text = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
         ? formatDate(v, lang)
         : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)
           ? formatDateTime(v, lang)
           : typeof v === 'boolean'
             ? t(v ? 'common.yes' : 'common.no')
-            : String(v).slice(0, 60);
-      return `${name}: ${text}`;
+            : codeLabel(k, String(v));
+      return text ? `${name}: ${text.slice(0, 60)}` : null;
     })
+    .filter(Boolean)
     .join('\n');
 }
+
+/** Payload fields that hold a master code → the list with its labels. */
+const CODE_FIELDS: Record<string, string> = {
+  missedReason: MASTER_LIST.missedReason, outcome: MASTER_LIST.visitOutcome, workTypeCode: MASTER_LIST.workType, typeCode: MASTER_LIST.leaveType,
+};
+const CODE_LISTS = [...Object.values(CODE_FIELDS), MASTER_LIST.attendanceCorrectionReason];
 
 function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const taskWf = useApp((s) => s.bootstrap?.workflows.task);
+  const claimWf = useApp((s) => s.bootstrap?.workflows.expense_claim);
   const modules = useApp((s) => s.bootstrap?.modules);
   const subscriptionActive = useApp((s) => isSubscriptionActive(s.bootstrap));
   const moduleName = useModuleName();
@@ -225,8 +238,18 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   // M3: the customer left the user's scope — Retry only once it is back on the phone; otherwise remove it (confirmed).
   const leftScope = op.status === 'FAILED' && customerLeftScope(op);
   const customerBack = leftScope && recordName !== null;
+  const masters = useMasters(CODE_LISTS);
+  /** A payload value as words: status / kind / master labels; a code without one is left out (null), typed text stays. */
+  const codeLabel = (field: string, v: string): string | null => {
+    if (field === 'status') return statusLabel(v);
+    if (field === 'kind') return i18n.exists(`correction.kind.${v}`) ? t(`correction.kind.${v}`) : null;
+    const list = op.entity === 'attendance_correction' && field === 'reasonCode' ? MASTER_LIST.attendanceCorrectionReason : CODE_FIELDS[field];
+    if (!list) return isCode(v) ? null : v;
+    const l = masters.labelOf(list, v);
+    return l && l !== v ? l : null;
+  };
   // Simulator low: "The change:" is followed by what the change was — its fields, else the card's title.
-  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k)) || title}`;
+  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k), codeLabel) || title}`;
   const confirmDiscard = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardConfirmBody'), changeText()].join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -267,6 +290,9 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   // Action codes (check_in, complete…): translated label, else the label of the state the transition leads to.
   const actionLabel = (action: string): string => {
     if (i18n.exists(`sync.action.${action}`)) return t(`sync.action.${action}`);
+    const flow = op.entity === 'visit' ? wf : op.entity === 'task' ? taskWf : op.entity === 'expense_claim' ? claimWf : undefined;
+    const named = flow ? transitionLabel(flow, action, i18n.language) : null;
+    if (named) return named;
     const to = op.entity === 'visit' && wf ? wf.transitions.find((tr) => tr.action === action)?.to : undefined;
     return to ? statusLabel(to) : t('sync.op.ACTION');
   };
@@ -567,7 +593,8 @@ function FilesCard() {
             <Pill testID={`sync-file-${f.id}-state`} label={t(`files.state.${f.status}`)} tone={f.status === 'FAILED' || f.status === 'LOCAL_MISSING' ? 'danger' : f.status === 'UPLOADING' ? 'info' : 'neutral'} />
           </Row>
           <Body muted>{[formatFileSize(f.sizeBytes, i18n.language), f.capturedAt ? formatDateTime(f.capturedAt, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
-          {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { code: f.lastError })}</Body> : null}
+          {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { reason: t(fileReasonKey(f.lastError, (k) => i18n.exists(k))) })}</Body> : null}
+          {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-code`} style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: f.lastError })}</Body> : null}
           {f.status === 'FAILED' ? <Button testID={`sync-file-${f.id}-retry`} variant="ghost" icon="refresh" title={t('common.retry')} disabled={!online} loading={rowBusy === f.id} onPress={() => void retryOne(f.id)} /> : null}
           {rowError?.id === f.id ? <Body testID={`sync-file-${f.id}-retry-error`} style={{ color: theme.danger }}>{rowError.text}</Body> : null}
         </View>

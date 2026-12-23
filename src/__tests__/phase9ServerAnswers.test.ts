@@ -112,7 +112,7 @@ describe('record flags: readable labels, shown only', () => {
     for (const f of ['SHORT_DURATION', 'EVIDENCE_MISSING', 'FOLLOW_UP_DATE_ADJUSTED', 'CLOCK_SKEW', 'AUTO_CHECKOUT_CAPPED', 'NO_DEVICE_TIME']) expect(isKnownFlag(f)).toBe(true);
     for (const loc of [en, hi, mr] as { flags: Record<string, string> }[]) {
       for (const f of RECORD_FLAGS) expect(loc.flags[f]).toBeTruthy();
-      expect(Object.keys(loc.flags).sort()).toEqual([...RECORD_FLAGS].sort());
+      expect(Object.keys(loc.flags).sort()).toEqual([...RECORD_FLAGS, 'OTHER'].sort());
     }
   });
   it('flagsOf: strings only, unique, server order', () => {

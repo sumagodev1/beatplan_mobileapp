@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { FlatList, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions } from '../../core/app';
+import { actions, useApp } from '../../core/app';
 import type { ActivityRow } from '../../core/fieldwork/views';
+import { actionLabel } from '../../core/workflow/workflow';
 import { formatDateTime } from '../../i18n';
 import { Body, Card, Empty, ErrorView, IconChip, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../ui/components';
 import { useLocalQuery } from '../../ui/hooks';
@@ -22,9 +23,15 @@ const ENTITY_ICON: Record<string, IconName> = {
 export default function ActivityRoute() {
   const { t, i18n } = useTranslation();
   const { data, loading, error, reload } = useLocalQuery(() => actions.activity(), []);
+  const workflows = useApp((s) => s.bootstrap?.workflows);
   const title = (r: ActivityRow) => {
-    const what = r.action ? t(`activity.action.${r.action}`, { defaultValue: r.action }) : t(`activity.op.${r.op}`, { defaultValue: r.op });
-    return t('activity.row', { entity: t(`activity.entity.${r.entity}`, { defaultValue: r.entity }), what });
+    // Attendance: CREATE is the check-in, UPDATE the check-out. A tenant's own action: its workflow label; never a raw code.
+    const action = r.action ?? (r.entity === 'attendance' ? ({ CREATE: 'check_in', UPDATE: 'check_out' } as Record<string, string>)[r.op] : undefined);
+    const wf = workflows?.[r.entity as keyof typeof workflows];
+    const what = action
+      ? i18n.exists(`activity.action.${action}`) ? t(`activity.action.${action}`) : ((wf ? actionLabel(wf, action, i18n.language) : null) ?? t('activity.op.ACTION'))
+      : t(`activity.op.${r.op}`, { defaultValue: t('activity.op.ACTION') });
+    return t('activity.row', { entity: t(`activity.entity.${r.entity}`, { defaultValue: t('activity.entity.OTHER') }), what });
   };
 
   let body;

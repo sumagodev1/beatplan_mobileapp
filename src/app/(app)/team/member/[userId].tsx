@@ -12,6 +12,7 @@ import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, Scree
 import { AsOfNotice, StatusPill, useCachedRead } from '../../../../ui/fieldwork';
 import { useErrorText, useLocalQuery } from '../../../../ui/hooks';
 import { LocatingNotice, useLocate } from '../../../../ui/locate';
+import { RecordFlags } from '../../../../ui/recordFlags';
 import { AttendancePill, goBackOr, TeamGate, usePolling } from '../../../../ui/team';
 import { spacing, useTheme } from '../../../../ui/theme';
 
@@ -106,10 +107,8 @@ function MemberDay() {
             <SectionLabel text={t('team.day.attendance')} />
             <Row style={{ flexWrap: 'wrap' }}>
               <AttendancePill state={d.attendance.state} testID="member-att-state" />
-              {d.attendance.flags.map((f) => (
-                <Pill key={f} icon="flag" label={t(`flags.${f}`, { defaultValue: f })} tone="warning" />
-              ))}
             </Row>
+            <RecordFlags flags={d.attendance.flags} testID="member-att-flags" />
             {d.attendance.checkInAt ? <Body>{t('team.day.inOut', { in: formatTime(d.attendance.checkInAt, i18n.language), out: d.attendance.checkOutAt ? formatTime(d.attendance.checkOutAt, i18n.language) : '—' })}</Body> : null}
             {d.attendance.selfieFileId ? <Body muted testID="member-selfie">{t('team.day.selfie')}</Body> : null}
           </Card>
@@ -130,11 +129,7 @@ function MemberDay() {
                   </Row>
                   {/* Simulator low: a visit with no check-out time (older server copies of completed visits) shows the check-in only, not "Out —". */}
                   {v.checkInAt ? <Body muted>{v.checkOutAt ? t('team.day.inOut', { in: formatTime(v.checkInAt, i18n.language), out: formatTime(v.checkOutAt, i18n.language) }) : t('team.day.inOnly', { in: formatTime(v.checkInAt, i18n.language) })}</Body> : null}
-                  {v.flags.length ? (
-                    <Row style={{ flexWrap: 'wrap' }}>
-                      {v.flags.map((f) => <Pill key={f} icon="flag" label={t(`flags.${f}`, { defaultValue: f })} tone="warning" />)}
-                    </Row>
-                  ) : null}
+                  <RecordFlags flags={v.flags} testID={`member-visit-${v.visitId}-flags`} />
                   {waiting ? <Pill testID={`member-visit-${v.visitId}-joining`} icon="pending" tone="info" label={t('team.day.joinWaiting')} /> : null}
                   {refused ? <Body testID={`member-visit-${v.visitId}-refused`} style={{ color: theme.danger }}>{op.reason === 'NOT_JOINABLE' ? t('team.day.notJoinable') : t('team.day.joinRefused')}</Body> : null}
                   {onPhone.data?.has(v.visitId) ? (
@@ -157,7 +152,7 @@ function MemberDay() {
               <Card key={x.id} testID={`member-task-${x.id}`} onPress={() => router.push({ pathname: '/(app)/team/task/[id]', params: { id: x.id } })}>
                 <Body style={{ fontWeight: '700' }}>{x.title}</Body>
                 <Row style={{ flexWrap: 'wrap' }}>
-                  <StatusPill code={x.statusCode} />
+                  <StatusPill code={x.statusCode} labels={boot?.workflows?.task?.states?.find((s) => s.code === x.statusCode)?.labels} />
                   {x.overdue ? <Pill label={t('tasks.overdue')} tone="danger" /> : null}
                 </Row>
               </Card>

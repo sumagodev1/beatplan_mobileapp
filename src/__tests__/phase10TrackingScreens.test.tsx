@@ -191,7 +191,7 @@ describe('field work + tracking', () => {
     render(<MapScreen />);
     expect(await screen.findByTestId('map-sample-2')).toBeTruthy();
     expect(screen.getByTestId('map-sample-1')).toBeTruthy();
-    expect(screen.getByText(/simulated/)).toBeTruthy();
+    expect(screen.getByText(/fake location/)).toBeTruthy();
     expect(screen.getByTestId('map-tracking-send')).toBeTruthy();
   });
 
@@ -204,7 +204,7 @@ describe('field work + tracking', () => {
     expect(await store.count()).toBe(3);
     expect(useApp.getState().tracker).toMatchObject({ waiting: 3, droppedTotal: 0, uploadError: 'CONSENT_REQUIRED' });
     render(<MapScreen />);
-    expect(await screen.findByTestId('map-tracking-upload-paused')).toHaveTextContent(/CONSENT_REQUIRED/);
+    expect(await screen.findByTestId('map-tracking-upload-paused')).toHaveTextContent(/Please agree to the use of your location first/);
     expect(screen.queryByTestId('map-tracking-dropped')).toBeNull();
     jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
     await act(async () => {

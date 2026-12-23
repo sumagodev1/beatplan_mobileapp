@@ -271,7 +271,7 @@ describe('Home rationale card', () => {
 describe('logout warning (review M1)', () => {
   it.each([
     [{ ops: 0, files: 2, samples: 0, drafts: 0 }, /2 photos or files/],
-    [{ ops: 0, files: 0, samples: 40, drafts: 0 }, /40 location positions/],
+    [{ ops: 0, files: 0, samples: 40, drafts: 0 }, /40 locations/],
     [{ ops: 0, files: 0, samples: 0, drafts: 1 }, /1 saved draft/],
     [{ ops: 3, files: 1, samples: 0, drafts: 0 }, /3 changes, 1 photo or file/],
   ])('%o pending → names it and offers Sync now / Log out anyway', async (work, text) => {

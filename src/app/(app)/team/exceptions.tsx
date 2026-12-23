@@ -56,7 +56,7 @@ function Exceptions() {
             <SectionLabel text={t('teamExceptions.events', { count: open.length })} />
             {open.map((e) => (
               <Card key={e.id} testID={`exceptions-event-${e.id}`} onPress={() => router.push({ pathname: '/(app)/team/replanning/[id]', params: { id: e.id } })}>
-                <Body style={{ fontWeight: '700' }}>{t('teamExceptions.eventTitle', { name: e.userName ?? '' })}</Body>
+                <Body style={{ fontWeight: '700' }}>{t('teamExceptions.eventTitle', { name: e.userName ?? t('common.notAvailable') })}</Body>
                 <Body muted>{`${formatDateValue(e.fromDate, i18n.language)} – ${formatDateValue(e.toDate, i18n.language)} · ${t('teamExceptions.openCount', { count: e.openCount })}`}</Body>
               </Card>
             ))}

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../../core/app';
 import { hasAnyPermission } from '../../../../core/authz';
 import type { TeamTaskDetail } from '../../../../core/team/reads';
-import { label as labelOf } from '../../../../core/workflow/workflow';
+import { actionLabel, label as labelOf } from '../../../../core/workflow/workflow';
 import { formatDateTime } from '../../../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../../ui/components';
 import { AsOfNotice, StatusPill, useCachedRead } from '../../../../ui/fieldwork';
@@ -33,6 +33,7 @@ function TeamTask() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const errorText = useErrorText();
+  const taskWf = useApp((s) => s.bootstrap?.workflows?.task);
   const online = useApp((s) => s.online);
   const canReassign = useApp((s) => hasAnyPermission(s.bootstrap, ['task.record.create']));
   const { id = '' } = useLocalSearchParams<{ id: string }>();
@@ -60,6 +61,10 @@ function TeamTask() {
     }
   }
 
+  // The action's own label (task workflow), else what kind of entry it is — never the raw action / kind.
+  const historyText = (h: { kind: string; action: string | null; fromState: string | null }) =>
+    (h.kind !== 'COMMENT' && h.action && taskWf ? actionLabel(taskWf, h.action, i18n.language, h.fromState ?? undefined) : null) ??
+    t(`teamTasks.kind.${h.kind}`, { defaultValue: t('teamTasks.kind.OTHER') });
   const header = <ScreenHeader title={t('teamTasks.detail')} onBack={() => goBackOr()} backTestID="team-task-back" />;
   let body;
   if (view.loading && !view.data) body = <Loading variant="list" count={3} />;
@@ -100,7 +105,7 @@ function TeamTask() {
         {!x.history.length ? <Body muted>{t('teamTasks.noHistory')}</Body> : null}
         {x.history.map((h) => (
           <Card key={h.id || h.at}>
-            <Body style={{ fontWeight: '700' }}>{h.kind === 'COMMENT' ? t('teamTasks.comment') : h.action ? labelOf(undefined, i18n.language, h.action) : h.kind}</Body>
+            <Body style={{ fontWeight: '700' }}>{historyText(h)}</Body>
             {h.comment ? <Body>{h.comment}</Body> : null}
             <Body muted>{[h.actorName, h.at ? formatDateTime(h.at, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
           </Card>

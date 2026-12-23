@@ -384,13 +384,15 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
-  it('§11.12 attendance flags as readable labels (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED; unknown by code)', async () => {
+  it('§11.12 attendance flags as readable labels (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED; unknown as a general word)', async () => {
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a1', date: TODAY, checkInAt: '2026-12-22T04:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
     jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ flags: ['CLOCK_SKEW', 'NO_DEVICE_TIME', 'AUTO_CHECKOUT_CAPPED', 'NEW_SERVER_FLAG'] });
     render(<Attendance />);
     expect(await screen.findByTestId('attendance-flags')).toBeTruthy();
     for (const f of ['CLOCK_SKEW', 'NO_DEVICE_TIME', 'AUTO_CHECKOUT_CAPPED']) expect(screen.getByText(tr(`flags.${f}`))).toBeTruthy();
-    expect(screen.getByText('NEW_SERVER_FLAG')).toBeTruthy();
+    // P10-I18N1: a code this build does not know reads as a word; the raw code is never on screen.
+    expect(screen.getByText(tr('flags.OTHER'))).toBeTruthy();
+    expect(screen.queryByText('NEW_SERVER_FLAG')).toBeNull();
     expect(bg('flag-CLOCK_SKEW')).toBe(buildTheme(scheme, null).warningBg);
   });
 

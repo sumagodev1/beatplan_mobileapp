@@ -8,7 +8,7 @@ import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, Scree
 import { AsOfNotice, useCachedRead } from '../../../../ui/fieldwork';
 import { formatDateValue } from '../../../../ui/forms/pickers';
 import { useErrorText } from '../../../../ui/hooks';
-import { goBackOr, TeamGate, useOpKey } from '../../../../ui/team';
+import { goBackOr, TeamGate, useOpKey, useReasonLabel } from '../../../../ui/team';
 import { spacing, useTheme } from '../../../../ui/theme';
 import { ExceptionCard } from '../exceptions';
 
@@ -29,6 +29,7 @@ function Replanning() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const errorText = useErrorText();
+  const reasonLabel = useReasonLabel();
   const online = useApp((s) => s.online);
   const canManage = useApp((s) => hasAnyPermission(s.bootstrap, ['replan.record.manage']));
   const canAct = useApp((s) => hasAnyPermission(s.bootstrap, ['exception.record.action']));
@@ -97,7 +98,7 @@ function Replanning() {
             <Body style={{ fontWeight: '700' }}>{`${formatDateValue(ev.fromDate, i18n.language)} – ${formatDateValue(ev.toDate, i18n.language)}`}</Body>
             <Pill testID="replanning-status" label={t(`replanning.status.${ev.status}`, { defaultValue: ev.status })} tone={isOpen ? 'warning' : 'neutral'} />
           </Row>
-          {ev.reason ? <Body muted>{ev.reason}</Body> : null}
+          {ev.reason ? <Body muted>{reasonLabel(ev.reason)}</Body> : null}
           <Body>{t('replanning.counts', { open: ev.openCount, total: ev.affectedCount })}</Body>
         </Card>
         {!online && isOpen ? <Body muted testID="replanning-offline">{t('team.onlineOnly')}</Body> : null}
@@ -111,7 +112,7 @@ function Replanning() {
                 {/* Simulator M5: each suggestion names its outlet (server name, else the affected item's). */}
                 <Body style={{ fontWeight: '700' }}>{s.customerName ?? ev.affected.find((a) => a.id === s.exceptionId)?.customerName ?? t('common.notAvailable')}</Body>
                 <Body>{t('replanning.suggestion', { name: s.userName, date: formatDateValue(s.date, i18n.language) })}</Body>
-                <Body muted>{t(`replanning.basis.${s.basis}`, { defaultValue: s.basis })}</Body>
+                <Body muted>{t(`replanning.basis.${s.basis}`, { defaultValue: t('replanning.basis.OTHER') })}</Body>
               </Card>
             ))}
             <Button testID="replanning-apply" icon="check" title={t('replanning.apply')} loading={busy === 'apply'} disabled={!online || !!busy} onPress={() => void apply()} />
