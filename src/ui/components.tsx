@@ -24,8 +24,13 @@ import { useFocusStatusBar } from './statusBar';
  * rounded top corners that overlaps the header.
  * `padded={false}` + `scroll={false}` hands the full sheet to a list (FlatList screens).
  */
-export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef }: {
+export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef, offline }: {
   children: ReactNode; scroll?: boolean; edges?: Edge[]; testID?: string; footer?: ReactNode; header?: ReactNode; padded?: boolean;
+  /**
+   * What the offline banner says on a screen whose work is not queued (online-only steps): the default promises that the
+   * work syncs automatically, which would contradict the screen (simulator part 2).
+   */
+  offline?: { text: string; testID: string };
   /** Lets a screen bring a section into view (simulator M11: the Complete form opening below the fold). */
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
@@ -73,7 +78,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
           style={{ flex: 1, marginTop: -radius.sheet, backgroundColor: footer ? t.surface : t.sheet, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: 'hidden' }}
         >
           <View style={{ flex: 1, backgroundColor: t.sheet }}>
-            <OfflineBanner />
+            <OfflineBanner text={offline?.text} testID={offline?.testID} />
             {content}
           </View>
         </SafeAreaView>
@@ -83,7 +88,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: footer ? t.surface : t.bg }} edges={bottomEdges} testID={testID}>
       <View style={{ flex: 1, backgroundColor: t.bg }}>
-        <OfflineBanner />
+        <OfflineBanner text={offline?.text} testID={offline?.testID} />
         {content}
       </View>
     </SafeAreaView>
@@ -247,15 +252,15 @@ export function SearchBar({ value, onChangeText, placeholder, label, testID, onF
   );
 }
 
-export function OfflineBanner() {
+export function OfflineBanner({ text, testID = 'offline-banner' }: { text?: string; testID?: string } = {}) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   const online = useApp((s) => s.online);
   if (online) return null;
   return (
-    <View accessibilityRole="alert" testID="offline-banner" style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+    <View accessibilityRole="alert" testID={testID} style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
       <Icon name="offline" size={18} color={t.warning} />
-      <Text style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{tr('network.offline')}</Text>
+      <Text style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{text ?? tr('network.offline')}</Text>
     </View>
   );
 }

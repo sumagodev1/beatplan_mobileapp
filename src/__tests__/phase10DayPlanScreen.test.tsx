@@ -181,7 +181,10 @@ describe('new plan', () => {
     useApp.setState({ online: false });
     const create = jest.spyOn(actions, 'createOwnDayPlan');
     const view = render(<DayPlanRoute />);
-    expect(await screen.findByTestId('day-plan-offline')).toBeTruthy();
+    expect(await screen.findByTestId('day-plan-offline')).toHaveTextContent(t('fieldScreens.plan.offline'));
+    // simulator part 2: one offline message, never also "will sync automatically" (nothing here is queued)
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    expect(screen.queryByText(t('network.offline'))).toBeNull();
     await addShop();
     await screen.findByTestId('day-plan-line-0');
     fireEvent.press(screen.getByTestId('day-plan-send'));

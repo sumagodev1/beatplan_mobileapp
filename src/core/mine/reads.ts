@@ -39,6 +39,8 @@ export const mySubmissionSchema = z.object({
   id: z.string().min(1), formKey: z.string().min(1), formVersion: z.number().nullable().catch(null), operationId: nStr,
   data: values.catch({}), createdAt: z.string().catch(''), clientTime: nStr,
   formLabels: z.record(z.string(), z.string()).nullable().catch(null),
+  /** The {{customer}} it was filled for (server `customerId`; on the phone the form's context). */
+  customerId: nStr.default(null),
 });
 export type MySubmission = z.infer<typeof mySubmissionSchema>;
 export type MySubmissionPage = { items: MySubmission[]; nextCursor: string | null };

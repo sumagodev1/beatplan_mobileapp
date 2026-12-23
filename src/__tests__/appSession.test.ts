@@ -176,6 +176,28 @@ describe('heartbeat configuration version', () => {
   });
 });
 
+describe('simulator part 2: an update no longer required', () => {
+  it('what waited (changes, files, comments, points) goes at once, not with the next timer round', async () => {
+    await signIn();
+    const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null);
+    useApp.setState({ gate: { kind: 'FORCE_UPDATE', reason: 'BELOW_MINIMUM', storeUrl: '', latestVersionName: '' } as never });
+    await actions.checkGate();
+    expect(useApp.getState().gate?.kind).toBe('OK');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    // a check that finds nothing changed starts nothing
+    await actions.checkGate();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    // offline: the reconnect sync does it
+    useApp.setState({ gate: { kind: 'MAINTENANCE' } as never, online: false });
+    await actions.checkGate().catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    sync.mockRestore();
+  });
+});
+
 describe('biometric lock', () => {
   it('enabling requires a successful scan; unlock clears the lock; fallback signs out keeping data', async () => {
     await signIn();

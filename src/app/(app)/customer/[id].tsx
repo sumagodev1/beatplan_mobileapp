@@ -97,7 +97,13 @@ function CustomerDetail() {
 
   const unplannedEntry = wf ? unplannedEntryState(wf) : null;
   const purposeOptions = masters.options(MASTER_LIST.visitPurpose);
-  const askPurpose = () => (purposeOptions.length ? setPurposeOpen(true) : startUnplanned(null));
+  // Simulator part 2: until the purposes are read from the phone the button waits — a tap must never skip the question.
+  const purposesReady = !!masters.data || !!masters.error;
+  const askPurpose = () => {
+    if (!purposesReady) return;
+    if (purposeOptions.length) setPurposeOpen(true);
+    else startUnplanned(null);
+  };
   const startUnplanned = (purposeCode: string | null) =>
     fieldAction(async () => {
       setPurposeOpen(false);
@@ -142,7 +148,7 @@ function CustomerDetail() {
   // beats) — the server accepts the visit CREATE for all of them, so no "assigned to me" check here.
   const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]);
   const footer = showUnplanned ? (
-    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={askPurpose} />
+    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy || !purposesReady} onPress={askPurpose} />
   ) : undefined;
 
   return (

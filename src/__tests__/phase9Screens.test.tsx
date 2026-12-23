@@ -5,7 +5,7 @@
  * the screen's states, and that dark mode paints the dark surfaces.
  */
 import { Alert, StyleSheet } from 'react-native';
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { formatDate, formatDateTime, formatDay, formatTime, setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, engine, repos, useApp } from '../core/app';
@@ -471,6 +471,32 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     const order = demoMasters.find((m) => m.listKey === 'visit_purpose' && m.code === 'ORDER')!;
     expect(screen.getByText((order.labels as Record<string, string>)[lng]!)).toBeTruthy();
     expectNoRawKeys();
+  });
+
+  it('simulator part 2: an unplanned visit tapped before the purposes are read waits, then asks', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'c-5' });
+    jest.spyOn(repos.customers, 'get').mockImplementation(async (id: string) => customers.find((c) => c.id === id) ?? null);
+    jest.spyOn(repos.beats, 'forCustomer').mockResolvedValue([]);
+    jest.spyOn(repos.visits, 'forCustomer').mockResolvedValue([]);
+    jest.spyOn(actions, 'customerCustomFields').mockResolvedValue(null);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    jest.mocked(repos.masters.list).mockImplementation(async (list: string) => {
+      if (list === 'visit_purpose') await gate;
+      return masterRows(list);
+    });
+    const create = jest.spyOn(actions, 'createUnplannedVisit').mockResolvedValue('v-new');
+    render(<CustomerDetail />);
+    expect(await screen.findByTestId('customer-profile')).toBeTruthy();
+    await act(async () => fireEvent.press(await screen.findByTestId('customer-unplanned-visit')));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('unplanned-purpose-start')).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('customer-unplanned-visit')).toBeEnabled());
+    await act(async () => fireEvent.press(screen.getByTestId('customer-unplanned-visit')));
+    expect(await screen.findByTestId('unplanned-purpose-start')).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('profile team row: counts for a manager; hidden without a team', async () => {

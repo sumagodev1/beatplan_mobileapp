@@ -45,13 +45,17 @@ const MR_PEOPLE: readonly string[] = ['manager', 'employee'];
  * Sim run 2 L7, P10-I18N9: `{{<key>_obl}}` = the term as it stands before a postposition ("रजेसाठी", "दावे के").
  * Marathi writes the postposition on the word, so the string has no space: "{{leave_obl}}साठी". Hindi keeps its space.
  * The oblique form is known for the default term (`term_obl.<key>`), also as the last word of a longer one ("खर्च दावा" →
- * "खर्च दाव्या"). Any other name of the organization stays as written, in Marathi followed by a space: "Time off साठी".
+ * "खर्च दाव्या"). Any other name of the organization stays as written: in Marathi joined to a Devanagari word ("आउटलेटचे"),
+ * after a space for a Latin one ("Time off साठी").
  */
+const DEVANAGARI_END = /[\u0900-\u097F]$/;
 function obliqueTerm(key: string, term: string, lang: string): string {
   const base = i18n.t(`term.${key}`, { lng: lang });
   if (term === base || term.endsWith(` ${base}`)) return term.slice(0, term.length - base.length) + i18n.t(`term_obl.${key}`, { lng: lang });
   if (lang !== 'mr') return term;
-  return MR_PEOPLE.includes(key) ? `${term} यां` : `${term} `;
+  if (MR_PEOPLE.includes(key)) return `${term} यां`;
+  // Simulator part 2: a Devanagari name takes the postposition on the word ("आउटलेटचे"); a Latin one keeps a space.
+  return DEVANAGARI_END.test(term) ? term : `${term} `;
 }
 
 function applyTerminology(lang: string) {

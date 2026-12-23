@@ -380,6 +380,7 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
     <Screen
       testID="day-plan-screen"
       header={header}
+      offline={{ text: t('fieldScreens.plan.offline'), testID: 'day-plan-offline' }}
       footer={
         <View style={{ gap: spacing.sm }}>
           {canSend ? <Button testID="day-plan-send" title={t('fieldScreens.plan.send')} loading={busy === 'send'} disabled={!online || busy !== null} onPress={() => void run('send')} /> : null}
@@ -387,7 +388,6 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
         </View>
       }
     >
-      {!online ? <InfoNotice testID="day-plan-offline" title={t('fieldScreens.plan.offline')} /> : null}
       {draft?.lines ? <InfoNotice testID="day-plan-restored" title={t('forms.draft.restored')} /> : null}
       <Refusal failure={failure} date={date} onFresh={() => void fresh()} />
       {plan ? (

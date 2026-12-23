@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp } from '../../core/app';
+import { actions, repos, useApp } from '../../core/app';
 import { canFillForms } from '../../core/authz';
 import type { LocalSyncInfo } from '../../core/fieldwork/views';
 import type { MySubmission, SubmissionRow } from '../../core/mine/reads';
@@ -66,7 +66,13 @@ function Submissions() {
       }
       forms[key] = known.get(key) ?? null;
     }
-    return { list, forms };
+    // Simulator part 2: each one names its {{customer}} — from this phone, so it works offline too.
+    const customers: Record<string, string> = {};
+    for (const cid of new Set(list.map((x) => x.item.customerId).filter((x): x is string => !!x))) {
+      const c = await repos.customers.get(cid).catch(() => null);
+      if (c) customers[cid] = c.name;
+    }
+    return { list, forms, customers };
   }, [server.map((s) => s.id).join('|'), q.fetchedAt]);
 
   const nameOf = (s: MySubmission) =>
@@ -117,15 +123,18 @@ function Submissions() {
           const name = nameOf(x.item);
           const when = x.item.createdAt ? formatDateTime(x.item.createdAt, i18n.language) : '';
           const state = x.sync?.status ? t(`status.${x.sync.status}`) : t('fieldScreens.forms.sent');
+          const customer = x.item.customerId ? (rows.data?.customers[x.item.customerId] ?? null) : null;
+          // Simulator part 2 (xxl): the state sits under the text, so the name and date keep the card's width.
           return (
-            <Card testID={`submission-${x.item.id}`} accessibilityLabel={[name, when, state].filter(Boolean).join(', ')} onPress={() => setOpen(x)}>
-              <Row>
+            <Card testID={`submission-${x.item.id}`} accessibilityLabel={[name, customer, when, state].filter(Boolean).join(', ')} onPress={() => setOpen(x)}>
+              <Row style={{ alignItems: 'flex-start' }}>
                 <IconChip name="document" tone="primary" size={40} />
                 <View style={{ flex: 1, gap: spacing.xs }}>
                   <Body>{name}</Body>
+                  {customer ? <Body testID={`submission-customer-${x.item.id}`}>{customer}</Body> : null}
                   <Body muted>{when}</Body>
+                  {x.sync?.status ? null : <View style={{ alignSelf: 'flex-start' }}><Pill tone="success" icon="check" label={state} /></View>}
                 </View>
-                {x.sync?.status ? null : <Pill tone="success" icon="check" label={state} />}
               </Row>
               <RecordSyncState sync={x.sync} testID={`submission-sync-${x.item.id}`} />
             </Card>

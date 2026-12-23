@@ -26,11 +26,11 @@ test('a platform Intl that ignores -u-nu-latn still gives Latin digits on dates 
   expect(formatCount(1234, 'mr')).not.toMatch(/[०-९]/);
 });
 
-test('रजेसाठी with the default term; the organization\'s own term keeps a space', async () => {
+test('रजेसाठी with the default term; the organization\'s own Devanagari term is joined too (simulator part 2)', async () => {
   await i18n.changeLanguage('mr');
   expect(i18n.t('leave.apply')).toBe('रजेसाठी अर्ज करा');
   setTenantTerminology({ leave: { en: 'Time off', mr: 'सुट्टी' } } as never);
-  expect(i18n.t('leave.apply')).toBe('सुट्टी साठी अर्ज करा');
+  expect(i18n.t('leave.apply')).toBe('सुट्टीसाठी अर्ज करा');
 });
 
 describe('P10-I18N9: terms before a postposition', () => {
@@ -45,10 +45,13 @@ describe('P10-I18N9: terms before a postposition', () => {
       'दाव्याचा क्रमांक', 'तुमच्या टीममध्ये अजून कोणी नाही.', 'ही रजा सुरू झाली आहे आणि आता येथे रद्द करता येणार नाही. तुमच्या व्यवस्थापकांशी बोला.', 'हजेरीसाठी लोकेशनचा वापर',
     ]);
   });
-  it('renamed terms stay as written: a space, "यां" for people; also when only the English name was changed', async () => {
+  it('renamed terms stay as written: joined in Devanagari, else a space, "यां" for people; also when only the English name was changed', async () => {
     setTenantTerminology({ customer: { en: 'Outlet', mr: 'आउटलेट' }, manager: { en: 'Area head' }, approval: { en: 'Sign-off' }, leave: { en: 'Time off' } });
     await i18n.changeLanguage('mr');
-    expect(i18n.t('customers.photos')).toBe('आउटलेट चे फोटो');
+    expect(i18n.t('customers.photos')).toBe('आउटलेटचे फोटो'); // simulator part 2: no stray space after a Devanagari name
+    setTenantTerminology({ customer: { en: 'Outlet' } });
+    expect(i18n.t('customers.photos')).toBe('Outlet चे फोटो');
+    setTenantTerminology({ customer: { en: 'Outlet', mr: 'आउटलेट' }, manager: { en: 'Area head' }, approval: { en: 'Sign-off' }, leave: { en: 'Time off' } });
     expect(i18n.t('plan.upcoming.sent')).toBe('Sign-off साठी तुमच्या Area head यांकडे पाठवले.');
     expect(i18n.t('leave.apply')).toBe('Time off साठी अर्ज करा');
   });

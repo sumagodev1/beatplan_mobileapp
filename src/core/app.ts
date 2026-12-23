@@ -988,7 +988,11 @@ export const actions = {
       const dismissed = Number((await kv.getItem(KEYS.dismissedRecommendedBuild)) ?? 0);
       if (dismissed >= decision.latestBuild) decision = { kind: 'OK' };
     }
+    const was = get().gate;
     set({ gate: decision, gateChecked: true });
+    // Simulator part 2: when an update is no longer required (or maintenance ends) what waited — changes, files,
+    // comments, points — goes at once, not with the next round of the timer.
+    if (gateBlocks(was) && !gateBlocks(decision) && get().session === 'signedIn' && get().online) setTimeout(() => void actions.syncNow().catch(() => undefined), 0);
     return decision;
   },
 

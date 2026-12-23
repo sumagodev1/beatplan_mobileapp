@@ -12,7 +12,7 @@ import { demoBootstrap } from '../core/api/mockData';
 import { MOCK_SURVEY_FORM } from '../core/api/mockEntities';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
-import { mergeSubmissions, type QueuedComment } from '../core/mine/reads';
+import { localSubmission, mergeSubmissions, type QueuedComment } from '../core/mine/reads';
 import { TaskComments, WaitingComments } from '../ui/taskComments';
 import FormSubmissions from '../app/(app)/form-submissions';
 
@@ -163,6 +163,18 @@ describe('my submissions', () => {
     expect(screen.getAllByTestId('submission-s1')).toHaveLength(1);
     fireEvent.press(screen.getByTestId('submission-s1'));
     expect(await screen.findByText('note s1')).toBeTruthy();
+  });
+
+  it('simulator part 2: each names its {{customer}} (from this phone, offline too); one without a customer names none', async () => {
+    jest.spyOn(repos.customers, 'get').mockImplementation(async (id: string) => (id === 'c-1' ? ({ id, name: 'Shree Kirana' } as never) : null));
+    local = [{ item: localSubmission({ formKey: 'site_survey', values: { notes: 'n' }, customerId: 'c-1', createdAt: '2026-12-22T05:00:00Z' }, 'p1'), sync: waiting }];
+    jest.spyOn(actions, 'mySubmissions').mockResolvedValue(page([sub('s1', 21, { customerId: 'c-1' }), sub('s2', 20, { customerId: 'c-gone' }), sub('s3', 19)]));
+    render(<FormSubmissions />);
+    expect(await screen.findByTestId('submission-customer-s1')).toHaveTextContent('Shree Kirana');
+    expect(screen.getByTestId('submission-customer-p1')).toHaveTextContent('Shree Kirana');
+    expect(screen.getByTestId('submission-s1').props.accessibilityLabel).toContain('Shree Kirana');
+    expect(screen.queryByTestId('submission-customer-s2')).toBeNull();
+    expect(screen.queryByTestId('submission-customer-s3')).toBeNull();
   });
 
   it('earlier pages', async () => {
