@@ -81,3 +81,22 @@ export async function migrateStoredFileUris(db: Pick<SQLiteDatabase, 'withTransa
   return n;
 }
 
+
+/**
+ * Sim run 2 M5: files an earlier build marked "no longer on this phone" (LOCAL_MISSING) because it read them through an
+ * old container path. When the file IS in the evidence folder now (`present`: its file names), it goes back to the
+ * upload queue (fresh attempts). Returns how many were released.
+ */
+export async function releaseFoundFiles(db: Pick<SQLiteDatabase, 'getAllAsync' | 'runAsync'>, present: ReadonlySet<string>, now: number): Promise<number> {
+  if (!present.size) return 0;
+  const rows = await db.getAllAsync<{ id: string; local_uri: string }>("SELECT id, local_uri FROM files WHERE status = 'LOCAL_MISSING'");
+  let n = 0;
+  for (const r of rows) {
+    const stored = toStoredUri(r.local_uri);
+    const name = stored.startsWith(`${OWN_SCHEME}${EVIDENCE_DIR}/`) ? stored.slice(`${OWN_SCHEME}${EVIDENCE_DIR}/`.length) : null;
+    if (!name || !present.has(name)) continue;
+    await db.runAsync("UPDATE files SET status = 'PENDING_UPLOAD', local_uri = ?, attempts = 0, last_error = NULL, next_attempt_at = 0, updated_at = ? WHERE id = ?", [stored, now, r.id]);
+    n++;
+  }
+  return n;
+}

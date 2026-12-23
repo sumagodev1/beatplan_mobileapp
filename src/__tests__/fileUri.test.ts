@@ -1,6 +1,6 @@
 /** Review H8: evidence references survive the app container moving (iOS update), in the DB and in drafts. */
 import { getDb, wipeDatabase } from '../core/db/database';
-import { migrateStoredFileUris, needsMigration, resolveUri, setDocumentRootForTests, toStoredUri } from '../core/fieldwork/fileUri';
+import { migrateStoredFileUris, needsMigration, releaseFoundFiles, resolveUri, setDocumentRootForTests, toStoredUri } from '../core/fieldwork/fileUri';
 import { captureMedia } from '../core/media/capture';
 import { createMockAdapters } from '../core/native/mocks';
 
@@ -58,5 +58,24 @@ describe('upgrade of stored references (real SQLite)', () => {
     expect(rec).toEqual({ ...draft, files: [{ id: 'd1', localUri: 'bp-doc://evidence/d1.jpg' }, { id: 'd2', localUri: 'mock://d2' }] });
     expect(resolveUri(rows[0]!.local_uri)).toBe(`${NEW}evidence/a.jpg`);
     expect(await migrateStoredFileUris(db, 'form_draft')).toBe(0);
+  });
+});
+
+describe('sim run 2 M5: a file the old build called missing, but which is on the phone', () => {
+  it('goes back to the upload queue; one really gone stays missing', async () => {
+    setDocumentRootForTests(() => NEW);
+    await getDb();
+    await wipeDatabase();
+    const db = await getDb();
+    const ins = (id: string, uri: string) =>
+      db.runAsync("INSERT INTO files (id, purpose, local_uri, mime, size_bytes, sha256, status, attempts, last_error, created_at, updated_at) VALUES (?, 'VISIT_PHOTO', ?, 'image/jpeg', 1, 'x', 'LOCAL_MISSING', 3, 'LOCAL_MISSING', 1, 1)", [id, uri]);
+    await ins('a', `${OLD}evidence/a.jpg`); // old absolute path, the file is in the new container
+    await ins('b', 'bp-doc://evidence/b.jpg'); // really gone
+    expect(await releaseFoundFiles(db, new Set(['a.jpg']), 9)).toBe(1);
+    const rows = await db.getAllAsync<{ id: string; status: string; attempts: number; last_error: string | null; local_uri: string }>('SELECT id, status, attempts, last_error, local_uri FROM files ORDER BY id');
+    expect(rows).toEqual([
+      { id: 'a', status: 'PENDING_UPLOAD', attempts: 0, last_error: null, local_uri: 'bp-doc://evidence/a.jpg' },
+      { id: 'b', status: 'LOCAL_MISSING', attempts: 3, last_error: 'LOCAL_MISSING', local_uri: 'bp-doc://evidence/b.jpg' },
+    ]);
   });
 });

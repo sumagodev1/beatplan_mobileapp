@@ -79,14 +79,14 @@ import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput }
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
-import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
+import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { UPLOAD_AT, type GpsBuffer, type SampleStore, type StoredSample } from './tracking/buffer';
-import { migrateStoredFileUris, resolveUri } from './fieldwork/fileUri';
+import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
@@ -607,6 +607,15 @@ export const fileQueue = new FileUploadQueue({
  * whose delete failed) are removed at start, before any screen can be capturing. Files still waiting to upload or
  * referenced by a draft are kept.
  */
+/** File names in the evidence folder of the documents directory (none when it cannot be read). */
+function evidenceNamesOnPhone(): Set<string> {
+  try {
+    return new Set((nativeFs.listDirectory?.('document', EVIDENCE_DIR) ?? []).map((u) => u.slice(u.lastIndexOf('/') + 1)));
+  } catch {
+    return new Set();
+  }
+}
+
 export async function sweepOrphanEvidence(): Promise<number> {
   const keep: string[] = [];
   try {
@@ -899,6 +908,8 @@ export const actions = {
       await loadTerminology();
       await restoreFieldworkState();
       await migrateStoredFileUris(await getDb(), DRAFT_ENTITY).catch(() => undefined);
+      // Sim run 2 M5: files an older build lost through an old container path, but present now, upload again.
+      await releaseFoundFiles(await getDb(), evidenceNamesOnPhone(), Date.now()).catch(() => 0);
       await sweepOrphanEvidence().catch(() => 0);
       await refreshCounts();
       void actions.heartbeat(true);
