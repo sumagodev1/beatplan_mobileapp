@@ -243,6 +243,30 @@ describe('states and behaviour', () => {
     render(<Tasks />);
     expect(screen.queryByTestId('tasks-screen')).toBeNull();
   });
+  it('simulator round 3: a decided correction opens its day (the summary of that day, never a later one)', async () => {
+    const read = jest.spyOn(actions, 'daySummary');
+    useLocalSearchParams.mockReturnValue({ date: '2026-12-19' });
+    render(<DaySummary />);
+    expect(await screen.findByTestId('day-visits-planned')).toBeTruthy();
+    expect(read).toHaveBeenCalledWith('2026-12-19');
+    expect(screen.getByText(/due that day/)).toBeTruthy();
+    read.mockClear();
+    useLocalSearchParams.mockReturnValue({ date: '2999-01-01' });
+    render(<DaySummary />);
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(read.mock.calls.every((c) => c[0] !== '2999-01-01')).toBe(true);
+  });
+  it('simulator round 3: the decision reason is on the leave list and on the claim', async () => {
+    jest.spyOn(actions, 'fieldRecordsWithSync').mockImplementation(async (entity: string) =>
+      entity === 'leave_request' ? [{ row: row('leave_request', { ...LEAVE.requests[0]!, status: 'REJECTED', statusLabels: L('Rejected'), decidedByName: 'Asha Rao', decisionComment: 'Audit week' }), sync: null }] : [],
+    );
+    render(<Leave />);
+    expect(await screen.findByTestId('leave-request-l1-decision')).toHaveTextContent('Asha Rao: Audit week');
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: row('expense_claim', { ...CLAIM, status: 'REJECTED', decidedByName: 'Asha Rao', decisionComment: 'No receipt' }), sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c1' });
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-decision')).toHaveTextContent('Asha Rao: No receipt');
+  });
   it('day summary offline without a copy → offline empty state', async () => {
     useApp.setState({ online: false });
     jest.spyOn(actions, 'daySummary').mockResolvedValue(offline as never);

@@ -10,6 +10,7 @@ import type { FormSchema, FormValues, MasterOption } from '../../core/forms/type
 import type { FilePurpose } from '../../core/fieldwork/contract';
 import type { NewFileRef } from '../../core/fieldwork/files';
 import { masterKeysOf } from './FormRenderer';
+import { localize } from './formText';
 import type { FormFilesValue } from './mediaFields';
 
 export const AUTOSAVE_MS = 2000;
@@ -30,6 +31,12 @@ export function useSchemaMasters(schema: FormSchema | null) {
     };
   }, [keys]);
   return masters;
+}
+
+/** A form field's label in the language (the key when it has none); null when the schema has no such field. */
+export function fieldLabelOf(schema: FormSchema | null | undefined, key: string, lang: string): string | null {
+  const f = schema?.fields?.find((x) => x.key === key);
+  return f ? localize(f.labels, lang) || f.key : null;
 }
 
 export function parseSchema(raw: unknown): FormSchema | null {

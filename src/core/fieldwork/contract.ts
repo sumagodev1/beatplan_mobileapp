@@ -244,6 +244,9 @@ export const expenseClaimSchema = z.object({
   approvedAmount: numOrNull,
   itemCount: z.number().catch(0),
   violationCount: z.number().catch(0),
+  // Simulator round 3: the decision's reason (a rejected or returned claim says why). Asked of the backend; null until sent.
+  decidedByName: strOrNull,
+  decisionComment: strOrNull,
   version: z.number().catch(0),
 });
 export type ExpenseClaimRecord = z.infer<typeof expenseClaimSchema>;
@@ -260,6 +263,9 @@ export const leaveRequestSchema = z.object({
   status: z.string().catch(''),
   statusLabels: labels.nullable().catch(null),
   reason: strOrNull,
+  // Simulator round 3: the decision's reason (a rejection says why) — on the list, not only in the notification.
+  decidedByName: strOrNull,
+  decisionComment: strOrNull,
   version: z.number().catch(0),
 });
 export type LeaveRequestRecord = z.infer<typeof leaveRequestSchema>;

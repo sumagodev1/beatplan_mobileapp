@@ -4,7 +4,7 @@
  * left-scope issues (remove from phone / retry when back), M4 "waiting for the server" badge, L1/L2 contacts, L3
  * terminology, L5 beat labels, mobile tester: the visit action sheet's dismiss says "Close" (en / hi / mr).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -219,6 +219,49 @@ describe('M3: Sync — a customer that left the scope', () => {
     fireEvent.press(await screen.findByTestId('retry-left-scope'));
     expect(retry).toHaveBeenCalledWith('op-ls');
     expect(screen.queryByTestId('retry-op')).toBeNull();
+  });
+});
+
+describe('simulator round 3: Sync — one issue per customer that left the list; the field names of a conflict; changes closed', () => {
+  const lost = (id: string, seq: number, payload: Record<string, unknown>): OutboxOperation => ({
+    operationId: id, seq, entity: 'customer', entityId: 'c-1', op: 'UPDATE', payload, baseVersion: 2,
+    status: 'FAILED', attempts: 1, lastErrorCode: CUSTOMER_LEFT_SCOPE.code, lastErrorDetails: { reason: CUSTOMER_LEFT_SCOPE.reason, name: 'Laxmi Traders' },
+    nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+  });
+  it('three edits of a lost customer: one card, the issue count is 1, Retry sends all three in order', async () => {
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([lost('e2', 5, { phone: '9' }), lost('e1', 4, { address: 'Shop 5' }), lost('e3', 6, { city: 'Nashik' })]);
+    const retry = jest.spyOn(actions, 'retryLeftScopeOp').mockResolvedValue(null);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-failed'));
+    expect(await screen.findAllByTestId('op-customer-left-scope')).toHaveLength(1);
+    expect(screen.getByTestId('sync-stat-failed')).toHaveTextContent(/1/);
+    expect(screen.getByTestId('op-customer-left-scope-more')).toHaveTextContent(/^3 changes of this customer wait together/i);
+    fireEvent.press(screen.getByTestId('retry-left-scope'));
+    await waitFor(() => expect(retry.mock.calls.map((c) => c[0])).toEqual(['e1', 'e2', 'e3']));
+  });
+
+  it('an address conflict names the field', async () => {
+    const c: OutboxOperation = {
+      operationId: 'op-c', seq: 1, entity: 'customer', entityId: 'c-1', op: 'UPDATE', payload: { address: 'Shop 5' }, baseVersion: 2, status: 'CONFLICT', attempts: 1,
+      serverRecord: { id: 'c-1', address: 'Shop 7', version: 3 }, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+    };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([c]);
+    render(<SyncCentre />);
+    fireEvent.press(await screen.findByTestId('sync-tab-conflicts'));
+    const line = await screen.findByTestId('conflict-field-address');
+    expect(line).toHaveTextContent(/Address/);
+    expect(line).toHaveTextContent(/Shop 7/);
+    expect(line).toHaveTextContent(/Shop 5/);
+  });
+
+  it('changes closed after Keep server copy are said once, with an OK', async () => {
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    act(() => useApp.setState({ closedObsolete: 1 }));
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('sync-obsolete-notice')).toHaveTextContent(/1 waiting change was closed/);
+    fireEvent.press(screen.getByTestId('sync-obsolete-ok'));
+    expect(useApp.getState().closedObsolete).toBe(0);
+    await waitFor(() => expect(screen.queryByTestId('sync-obsolete')).toBeNull());
   });
 });
 

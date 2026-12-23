@@ -482,7 +482,18 @@ export function historyShowsDecision(
  * Simulator run L1: a request title as the server built it ("Rahul Patil · CASUAL · 2026-12-29–2026-12-29") made
  * readable — calendar days in the organization's format, a leave type code replaced by its master label.
  */
-export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null }): string {
+/** Simulator round 3: Monday of an ISO week ("2027-W04" → "2027-01-25"); null for anything else. */
+export function isoWeekMonday(week: string): string | null {
+  const m = /^(\d{4})-W(\d{2})$/.exec(week);
+  if (!m) return null;
+  const n = Number(m[2]);
+  if (n < 1 || n > 53) return null;
+  const jan4 = Date.UTC(Number(m[1]), 0, 4);
+  const dow = (new Date(jan4).getUTCDay() + 6) % 7; // Monday 0
+  return new Date(jan4 - dow * 86_400_000 + (n - 1) * 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null; week?: (monday: string) => string }): string {
   // Sim run 2 L8: a code without a master on this phone is still not shown raw ("CASUAL" → "Casual"); a one-day range
   // is one day ("2026-12-30–2026-12-30" → "30/12/2026").
   const word = (code: string) => code.toLowerCase().replace(/_/g, ' ').replace(/^\p{L}/u, (c) => c.toUpperCase());
@@ -490,7 +501,12 @@ export function readableApprovalTitle(title: string, entityKey: string, f: { dat
   return parts
     .join(' · ')
     .replace(/(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/g, (all, a: string, b: string) => (a === b ? a : all))
-    .replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
+    .replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d))
+    // Simulator round 3: a week plan's ISO week ("2027-W04") reads as the week of its Monday.
+    .replace(/\b\d{4}-W\d{2}\b/g, (w) => {
+      const monday = isoWeekMonday(w);
+      return monday ? (f.week ? f.week(monday) : f.date(monday)) : w;
+    });
 }
 
 export type ApprovalFacts = NonNullable<ApprovalSummary['facts']>;

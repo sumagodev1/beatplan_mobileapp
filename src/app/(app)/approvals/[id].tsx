@@ -314,7 +314,7 @@ function ApprovalDetailScreen() {
           {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
           {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
         </Row>
-        {approvalText.facts(s) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s)}</Body> : null}
+        {approvalText.facts(s, title) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s, title)}</Body> : null}
         {s.amount ? <Body testID="approval-amount" style={{ fontWeight: '700' }}>{approvalText.amount(s.amount)}</Body> : null}
         <Body testID="approval-what">{approvalTransitionText(t, approvalDisplay(s, i18n.language))}</Body>
         {approvalDisplay(s, i18n.language).rule ? <Body muted testID="approval-rule">{t('approvals.rule', { rule: approvalDisplay(s, i18n.language).rule })}</Body> : null}

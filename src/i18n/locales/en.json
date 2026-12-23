@@ -580,7 +580,9 @@
     },
     "obsoleteClosed_one": "1 waiting change was closed",
     "obsoleteClosed_other": "{{count}} waiting changes were closed",
-    "obsoleteClosedBody": "You kept the server's copy, and they no longer fit it (for example the end of a break that the server does not have). Nothing else was lost."
+    "obsoleteClosedBody": "You kept the server's copy, and they no longer fit it (for example the end of a break that the server does not have). Nothing else was lost.",
+    "sameCustomerEdits_one": "{{count}} change of this {{customer}} waits",
+    "sameCustomerEdits_other": "{{count}} changes of this {{customer}} wait together: “Retry” and “Remove from phone” apply to all of them."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -1332,7 +1334,8 @@
         "WRONG_TIME": "Wrong time",
         "MARK_PRESENT": "Mark present",
         "WORK_TYPE": "Work type"
-      }
+      },
+      "weekOf": "week of {{date}}"
     },
     "boxRequested": "My requests",
     "boxDecided": "Decided by me",
@@ -2525,7 +2528,9 @@
     "asOf": "Shown as of {{time}} — will refresh when online.",
     "waitingAction": "{{action}} · waiting to sync",
     "onlyOnPhone": "Saved on this phone only",
-    "seeSyncCentre": "Open Sync to retry or resolve it."
+    "seeSyncCentre": "Open Sync to retry or resolve it.",
+    "refusedFields_one": "Check this field: {{fields}}",
+    "refusedFields_other": "Check these fields: {{fields}}"
   },
   "media": {
     "count": "{{count}} of {{max}}",

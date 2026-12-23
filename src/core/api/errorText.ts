@@ -181,6 +181,20 @@ function namedFieldIssue(i: ValidationIssue): string | null {
   return null;
 }
 
+/**
+ * Simulator round 3: the fields a VALIDATION_FAILED names, by their label (`label(key)` → null for unknown keys), in
+ * the server's order, each once. The path's first segment after `payload.` / `data.` / `customData.` is the field key.
+ */
+export function refusedFieldLabels(e: unknown, label: (key: string) => string | null): string[] {
+  const out: string[] = [];
+  for (const i of validationIssues(e)) {
+    const key = i.path.replace(/^payload\./, '').replace(/^(data|customData)\./, '').split('.')[0] ?? '';
+    const l = key ? label(key) : null;
+    if (l && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
 /** One field-level problem of a 400 VALIDATION_FAILED (PHASE6_CONTRACT §11.8.5: details are always this list). */
 export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
 

@@ -3,8 +3,8 @@
  * submissions" with the forms still on this phone.
  */
 import { View } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import i18n from '../i18n';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import i18n, { formatDate, formatDateTime } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -175,6 +175,19 @@ describe('my submissions', () => {
     expect(screen.getByTestId('submission-s1').props.accessibilityLabel).toContain('Shree Kirana');
     expect(screen.queryByTestId('submission-customer-s2')).toBeNull();
     expect(screen.queryByTestId('submission-customer-s3')).toBeNull();
+  });
+
+  it('simulator round 3: the server names the {{customer}} the phone does not have; date and time are separate pieces', async () => {
+    jest.spyOn(repos.customers, 'get').mockResolvedValue(null);
+    jest.spyOn(actions, 'mySubmissions').mockResolvedValue(page([sub('s1', 21, { customerId: 'c-far', customerName: 'Laxmi Traders' })]));
+    render(<FormSubmissions />);
+    expect(await screen.findByTestId('submission-customer-s1')).toHaveTextContent('Laxmi Traders');
+    const when = screen.getByTestId('submission-when-s1');
+    // the date is one piece that shrinks to fit its line (never "21/12/202" + "6"), the time another
+    const date = within(when).getByText(formatDate('2026-12-21T05:00:00Z', 'en'));
+    expect(date.props.numberOfLines).toBe(1);
+    expect(date.props.adjustsFontSizeToFit).toBe(true);
+    expect(when.props.accessibilityLabel).toBe(formatDateTime('2026-12-21T05:00:00Z', 'en'));
   });
 
   it('earlier pages', async () => {

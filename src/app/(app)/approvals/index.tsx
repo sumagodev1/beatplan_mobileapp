@@ -176,12 +176,14 @@ function ApprovalsInbox() {
           const from = delegatedFrom(item);
           const isSel = selected.some((x) => x.id === item.id);
           const otherKind = selecting && !!kind && item.entityKey !== kind;
+          const heading = text.title(item, approvalTitle(item, i18n.language));
+          const facts = text.facts(item, heading);
           return (
             <Card
               testID={`approval-${item.id}`}
               selected={selecting ? isSel : undefined}
               onPress={selecting ? (otherKind ? undefined : () => toggle(item)) : () => router.push({ pathname: '/(app)/approvals/[id]', params: { id: item.id } })}
-              accessibilityLabel={`${text.title(item, approvalTitle(item, i18n.language))}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
+              accessibilityLabel={`${heading}, ${approvalTransitionText(t, approvalDisplay(item, i18n.language))}, ${item.requester.name}`}
               accessibilityHint={selecting ? t('approvals.bulk.toggleHint') : t('approvals.openHint')}
             >
               <Row>
@@ -190,8 +192,8 @@ function ApprovalsInbox() {
                 {from ? <Pill icon="person" label={t('approvals.delegatedFrom', { name: from.name })} tone="info" /> : null}
                 {selecting && isSel ? <Pill testID={`approval-${item.id}-selected`} icon="check" label={t('approvals.bulk.selected')} tone="primary" /> : null}
               </Row>
-              <Body style={{ fontWeight: '700' }}>{text.title(item, approvalTitle(item, i18n.language))}</Body>
-              {text.facts(item) ? <Body testID={`approval-${item.id}-facts`}>{text.facts(item)}</Body> : null}
+              <Body style={{ fontWeight: '700' }}>{heading}</Body>
+              {facts ? <Body testID={`approval-${item.id}-facts`}>{facts}</Body> : null}
               {item.amount ? <Body testID={`approval-${item.id}-amount`} style={{ fontWeight: '700' }}>{text.amount(item.amount)}</Body> : null}
               <Body testID={`approval-${item.id}-what`} muted>{approvalTransitionText(t, approvalDisplay(item, i18n.language))}</Body>
               <Body muted>{t('approvals.requestedBy', { name: item.requester.name || t('common.notAvailable'), when: formatDateTime(item.createdAt, i18n.language) })}</Body>

@@ -41,6 +41,8 @@ export const mySubmissionSchema = z.object({
   formLabels: z.record(z.string(), z.string()).nullable().catch(null),
   /** The {{customer}} it was filled for (server `customerId`; on the phone the form's context). */
   customerId: nStr.default(null),
+  /** Backend c18625c: the {{customer}}'s name as the server has it (visit form submissions too); null on older servers. */
+  customerName: nStr.default(null),
 });
 export type MySubmission = z.infer<typeof mySubmissionSchema>;
 export type MySubmissionPage = { items: MySubmission[]; nextCursor: string | null };

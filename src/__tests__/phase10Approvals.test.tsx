@@ -4,7 +4,7 @@
  * app actions and screens (en / hi / mr).
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import i18n from '../i18n';
+import i18n, { formatDate } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, BULK_APPROVAL_MAX, bulkOperationId, engine, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -219,6 +219,23 @@ describe('screens', () => {
     expect(box).toHaveBeenCalledWith('requested');
     fireEvent.press(screen.getByTestId('approvals-box-decided'));
     expect(await screen.findByText(i18n.t('approvals.empty.decided'), {}, T)).toBeTruthy();
+  });
+
+  it('simulator round 3: a week plan reads as its week; a claim number shows once', async () => {
+    await setLang('en');
+    const noFacts = { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([
+      { ...summary, id: 'apr-w', entityKey: 'plan', title: 'Rahul Patil · 2027-W04', facts: noFacts, box: 'mine' },
+      { ...summary, id: 'apr-c', entityKey: 'expense_claim', title: 'Rahul Patil · CLM-2026-00008', facts: { ...noFacts, number: 'CLM-2026-00008', from: '2026-12-01', to: '2026-12-31' }, box: 'mine' },
+    ]);
+    render(<ApprovalsInbox />);
+    const week = await screen.findByTestId('approval-apr-w', {}, T);
+    expect(week).toHaveTextContent(new RegExp(`Rahul Patil · week of ${formatDate('2027-01-25', 'en').replace(/\//g, '\\/')}`));
+    expect(week).not.toHaveTextContent(/2027-W04/);
+    const claim = screen.getByTestId('approval-apr-c');
+    expect(claim).toHaveTextContent(/CLM-2026-00008/);
+    expect(claim).not.toHaveTextContent(/CLM-2026-00008.*CLM-2026-00008/);
+    expect(screen.getByTestId('approval-apr-c-facts')).not.toHaveTextContent(/CLM/);
   });
 
   it('requested box offline with nothing stored → offline empty', async () => {

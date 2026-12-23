@@ -89,9 +89,14 @@ export function useApprovalText() {
      */
     // Sim run 2 L8: with facts the server's title still carried raw values ("CASUAL · 2026-12-30–2026-12-30"), so it
     // is made readable in every case.
-    title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) => readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType }),
-    /** Facts line ("Casual · 29/12/2026 · 1 day"); null = no facts. */
-    facts: (a: Pick<ApprovalSummary, 'facts'>) => (hasFacts(a.facts) ? approvalFactParts(a.facts, fmt).join(' · ') || null : null),
+    title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) =>
+      readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType, week: (monday) => t('approvals.facts.weekOf', { date: formatDate(monday, lang) }) }),
+    /**
+     * Facts line ("Casual · 29/12/2026 · 1 day"); null = no facts. `shownTitle`: what the heading already says (simulator
+     * round 3: the claim number was shown twice) — parts in it are left out.
+     */
+    facts: (a: Pick<ApprovalSummary, 'facts'>, shownTitle?: string) =>
+      hasFacts(a.facts) ? approvalFactParts(a.facts, fmt).filter((p) => !shownTitle || !shownTitle.includes(p)).join(' · ') || null : null,
     amount: (a: { value: number; currency: string } | null | undefined) => (a ? formatMoney(a.value, a.currency, lang) : null),
   };
 }

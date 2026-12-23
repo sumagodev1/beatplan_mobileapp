@@ -1,14 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
-import { FlatList, RefreshControl, View } from 'react-native';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../core/app';
 import { canFillForms } from '../../core/authz';
 import type { LocalSyncInfo } from '../../core/fieldwork/views';
 import type { MySubmission, SubmissionRow } from '../../core/mine/reads';
 import type { PublishedFormView } from '../../core/records/reads';
-import { formatDateTime } from '../../i18n';
-import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader } from '../../ui/components';
+import { formatDate, formatDateTime, formatTime, keepTogether } from '../../i18n';
+import { BODY_LINE_HEIGHT, Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader } from '../../ui/components';
 import { AsOfNotice, RecordSyncState, useCachedRead } from '../../ui/fieldwork';
 import { parseSchema, useSchemaMasters } from '../../ui/forms/formSession';
 import { FormRenderer } from '../../ui/forms/FormRenderer';
@@ -17,7 +17,7 @@ import { Sheet } from '../../ui/forms/pickers';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
-import { spacing, useTheme } from '../../ui/theme';
+import { font, spacing, useTheme } from '../../ui/theme';
 
 /**
  * My submissions (PHASE10 §11.9.3): the forms I sent, newest first, with the ones still on this phone (waiting, refused)
@@ -123,7 +123,7 @@ function Submissions() {
           const name = nameOf(x.item);
           const when = x.item.createdAt ? formatDateTime(x.item.createdAt, i18n.language) : '';
           const state = x.sync?.status ? t(`status.${x.sync.status}`) : t('fieldScreens.forms.sent');
-          const customer = x.item.customerId ? (rows.data?.customers[x.item.customerId] ?? null) : null;
+          const customer = (x.item.customerId ? rows.data?.customers[x.item.customerId] : undefined) || x.item.customerName || null;
           // Simulator part 2 (xxl): the state sits under the text, so the name and date keep the card's width.
           return (
             <Card testID={`submission-${x.item.id}`} accessibilityLabel={[name, customer, when, state].filter(Boolean).join(', ')} onPress={() => setOpen(x)}>
@@ -132,7 +132,7 @@ function Submissions() {
                 <View style={{ flex: 1, gap: spacing.xs }}>
                   <Body>{name}</Body>
                   {customer ? <Body testID={`submission-customer-${x.item.id}`}>{customer}</Body> : null}
-                  <Body muted>{when}</Body>
+                  {x.item.createdAt ? <When iso={x.item.createdAt} testID={`submission-when-${x.item.id}`} /> : null}
                   {x.sync?.status ? null : <View style={{ alignSelf: 'flex-start' }}><Pill tone="success" icon="check" label={state} /></View>}
                 </View>
               </Row>
@@ -162,5 +162,21 @@ function SubmissionSheet({ row, name, form, onClose }: { row: Item; name: string
       {form && item.formVersion !== null && form.version !== item.formVersion ? <Body muted testID="submission-other-version">{t('fieldScreens.forms.otherVersion')}</Body> : null}
       {schema ? <FormRenderer schema={schema} values={item.data} masters={masters} reviewMode testIDPrefix="submission" /> : <Body testID="submission-no-form">{t('fieldScreens.forms.noForm')}</Body>}
     </Sheet>
+  );
+}
+
+/**
+ * Simulator round 3: the date and the time of a submission, each kept whole — at the largest text size the year broke
+ * ("23/12/202" / "6"): the date shrinks to fit its line instead, the time wraps below it as one piece.
+ */
+function When({ iso, testID }: { iso: string; testID: string }) {
+  const { i18n } = useTranslation();
+  const theme = useTheme();
+  const style = { fontSize: font.md, color: theme.textMuted, lineHeight: BODY_LINE_HEIGHT };
+  return (
+    <View testID={testID} accessible accessibilityLabel={formatDateTime(iso, i18n.language)} style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm }}>
+      <Text style={[style, { flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatDate(iso, i18n.language)}</Text>
+      <Text style={style}>{keepTogether(formatTime(iso, i18n.language))}</Text>
+    </View>
   );
 }

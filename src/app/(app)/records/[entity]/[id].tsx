@@ -10,7 +10,7 @@ import { Body, Button, Card, ErrorView, Loading, Row, Screen, ScreenHeader, Sect
 import { InlineError } from '../../../../ui/authComponents';
 import { RecordSyncState, StatusPill } from '../../../../ui/fieldwork';
 import { FormRenderer } from '../../../../ui/forms/FormRenderer';
-import { parseSchema, useSchemaMasters } from '../../../../ui/forms/formSession';
+import { fieldLabelOf, parseSchema, useSchemaMasters } from '../../../../ui/forms/formSession';
 import { useErrorText, useLocalQuery } from '../../../../ui/hooks';
 import { ModuleGate } from '../../../../ui/moduleGate';
 import { AllowedGate } from '../../../../ui/permissionGate';
@@ -114,7 +114,7 @@ function RecordDetail() {
           </Row>
           {pending ? <Body muted testID="record-pending-note">{t('records.pendingNote')}</Body> : null}
           {!onPhone ? <Body muted testID="record-online-only">{t('records.onlineCopy')}</Body> : null}
-          <RecordSyncState sync={local.data?.sync ?? null} testID="record-sync" actionLabel={(a) => (a === 'transition' ? t('records.actionTransition') : a)} />
+          <RecordSyncState sync={local.data?.sync ?? null} testID="record-sync" fieldLabel={(k) => fieldLabelOf(schema, k, i18n.language)} actionLabel={(a) => (a === 'transition' ? t('records.actionTransition') : a)} />
         </Card>
         {schema ? <FormRenderer schema={schema} values={record.data} onChange={() => undefined} reviewMode masters={masters} testIDPrefix="record-field" autoNumberField={ent.entity.definition.autoNumber?.field} /> : <Body muted>{t('records.cannotShow')}</Body>}
         {transitions.length ? (

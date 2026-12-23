@@ -123,6 +123,9 @@ function Leave() {
                   {r.days ? ` · ${t('leave.days', { count: r.days, n: formatDecimal(r.days, i18n.language) })}` : ''}
                 </Body>
                 {r.reason ? <Body muted>{r.reason}</Body> : null}
+                {r.decisionComment ? (
+                  <Body muted testID={`leave-request-${r.id}-decision`}>{r.decidedByName ? t('correction.decision', { name: r.decidedByName, comment: r.decisionComment }) : r.decisionComment}</Body>
+                ) : null}
                 <RecordSyncState sync={sync} actionLabel={(a) => t(`leave.action.${a}`, { defaultValue: a })} testID={`leave-request-${r.id}-sync`} />
                 {cancellable ? (
                   <Button testID={`leave-cancel-${r.id}`} variant="ghost" title={t('leave.cancel')} loading={cancelling === r.id} onPress={() => cancel(r)} />

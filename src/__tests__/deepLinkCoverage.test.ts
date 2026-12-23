@@ -64,7 +64,8 @@ describe('deep-link coverage (§5)', () => {
     const decided = (route: string, params: Record<string, string>) => linkOf({ route, params: { requestId: 'apr-1', ...params } }, 'APPROVAL_DECIDED', 'approval.decided');
     expect(decided('leave', { id: 'l1' })).toEqual({ pathname: '/(app)/leave' });
     expect(decided('expenses', { id: 'e1' })).toEqual({ pathname: '/(app)/expenses/[id]', params: { id: 'e1' } });
-    expect(decided('attendance', { date: '2027-01-04' })).toEqual({ pathname: '/(app)/attendance' });
+    // simulator round 3: a decided correction opens its day
+    expect(decided('attendance', { date: '2027-01-04' })).toEqual({ pathname: '/(app)/attendance/day', params: { date: '2027-01-04' } });
     expect(decided('plans', { id: 'p1', date: '2027-01-04' })).toEqual({ pathname: '/(app)/plans', params: { week: '2027-01-04', plan: 'p1' } });
     expect(decided('visit', { id: 'v1' })).toEqual({ pathname: '/(app)/visit/[id]', params: { id: 'v1' } });
     expect(decided('tasks', { id: 't1' })).toEqual({ pathname: '/(app)/tasks/[id]', params: { id: 't1' } });

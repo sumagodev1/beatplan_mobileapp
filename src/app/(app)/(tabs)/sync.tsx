@@ -8,7 +8,7 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, canDiscard, collapseLeftScope, conflictValue, customerConflictLines, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -64,7 +64,10 @@ export default function SyncCentre() {
     const byId = new Map((await repos.customers.byIds([...new Set(customerOf.values())])).map((c) => [c.id, c.name] as const));
     return new Map([...customerOf].flatMap(([rec, cid]) => (byId.has(cid) ? [[rec, byId.get(cid)!] as const] : [])));
   }, [recordKeys]);
-  const lists = groupOperations(ops);
+  const grouped = groupOperations(ops);
+  // Simulator round 3: one issue per customer that left the list, whatever the number of its waiting edits.
+  const leftScopeGroups = collapseLeftScope(grouped.failed);
+  const lists = { ...grouped, failed: leftScopeGroups.shown };
   const shown = lists[tab];
   // Derived from the same list shown below so the summary and the list can never disagree.
   // PHASE10 §11.9.3: task comments have their own queue; they are unsent work too.
@@ -165,6 +168,7 @@ export default function SyncCentre() {
           recordName={names.data?.get(op.entityId) ?? null}
           waiting={waitsForEarlierChange(op, ops)}
           laterEdits={laterEditsOf(op, ops)}
+          sameCustomer={leftScopeGroups.also.get(op.operationId) ?? []}
           dependents={dependentsCount(op, ops)}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
@@ -227,7 +231,7 @@ const CODE_FIELDS: Record<string, string> = {
 };
 const CODE_LISTS = [...Object.values(CODE_FIELDS), MASTER_LIST.attendanceCorrectionReason];
 
-function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCustomer = [], errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const taskWf = useApp((s) => s.bootstrap?.workflows.task);
@@ -272,11 +276,18 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
     return l && l !== v ? l : null;
   };
   // Simulator low: "The change:" is followed by what the change was — its fields, else the card's title.
-  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k), codeLabel) || title}`;
+  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(Object.assign({}, op.payload, ...sameCustomer.map((o) => o.payload)), t, i18n.language, (k) => i18n.exists(k), codeLabel) || title}`;
   const confirmDiscard = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardConfirmBody'), changeText()].join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
+      {
+        text: t('sync.discardConfirm'),
+        style: 'destructive',
+        onPress: () =>
+          void (async () => {
+            for (const o of [op, ...sameCustomer]) await actions.discardLeftScopeOp(o.operationId);
+          })(),
+      },
     ]);
   // §11.12: refusals a retry never fixes — the day needs an attendance correction, or the server already has it.
   const correction = correctionNeeded(op);
@@ -306,7 +317,14 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
     return { ent, schema: parseSchema(ent?.definition.schema) };
   }, [op.operationId]);
   const entityName = recordInfo.data?.ent ? label(recordInfo.data.ent.labels, i18n.language, recordInfo.data.ent.key) : t(`sync.entity.${op.entity}`, { defaultValue: t('sync.entity.record') });
-  const recordLines = op.entity === 'entity_record' && op.status === 'CONFLICT' ? recordConflictLines(p, server, recordInfo.data?.schema ?? null, i18n.language) : null;
+  const recordLines =
+    op.status !== 'CONFLICT'
+      ? null
+      : op.entity === 'entity_record'
+        ? recordConflictLines(p, server, recordInfo.data?.schema ?? null, i18n.language)
+        : op.entity === 'customer'
+          ? customerConflictLines(p, server, (k) => t(k))
+          : null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
   const statusLabel = (code: unknown): string => {
     if (code === undefined || code === null || code === '') return '';
@@ -371,11 +389,22 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
       ) : customerLeftScope(op) ? (
         <>
           <Body testID="op-customer-left-scope">{t(customerBack ? 'sync.customerBackInScope' : 'sync.customerLeftScope')}</Body>
+          {sameCustomer.length ? <Body testID="op-customer-left-scope-more" muted>{t('sync.sameCustomerEdits', { count: sameCustomer.length + 1 })}</Body> : null}
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           {leftScope ? (
             <Row>
               {customerBack ? (
-                <Button testID="retry-left-scope" title={t('common.retry')} variant="secondary" style={{ flex: 1 }} onPress={() => void actions.retryLeftScopeOp(op.operationId)} />
+                <Button
+                  testID="retry-left-scope"
+                  title={t('common.retry')}
+                  variant="secondary"
+                  style={{ flex: 1 }}
+                  onPress={() =>
+                    void (async () => {
+                      for (const o of [op, ...sameCustomer]) await actions.retryLeftScopeOp(o.operationId);
+                    })()
+                  }
+                />
               ) : null}
               <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" style={{ flex: 1 }} onPress={confirmDiscard} />
             </Row>

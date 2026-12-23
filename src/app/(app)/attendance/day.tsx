@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../../core/app';
@@ -30,8 +30,11 @@ function DaySummaryScreen() {
   const theme = useTheme();
   const errorText = useErrorText();
   const today = useOrgToday();
+  // Simulator round 3: opened for a day (a decided correction): that day; never one after today.
+  const { date } = useLocalSearchParams<{ date?: string }>();
+  const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today ? date : today;
   const online = useApp((s) => s.online);
-  const { data, fetchedAt, error, loading, reload } = useCachedRead(() => actions.daySummary(today), [today]);
+  const { data, fetchedAt, error, loading, reload } = useCachedRead(() => actions.daySummary(day), [day]);
   const n = (v: number) => formatCount(v, i18n.language);
   const hours = (m: number) => t('daySummary.hoursMinutes', { h: n(Math.floor(m / 60)), m: n(m % 60) });
 
@@ -39,7 +42,7 @@ function DaySummaryScreen() {
   if (loading && !data) body = <Loading variant="dashboard" />;
   else if (!data && !online) body = <Empty icon="offline" message={t('daySummary.offlineEmpty')} />;
   else if (!data && error) body = <ErrorView message={errorText(error)} onRetry={() => void reload()} />;
-  else if (!data) body = <Empty icon="checklist" message={t('daySummary.empty')} />;
+  else if (!data) body = <Empty icon="checklist" message={t(day === today ? 'daySummary.empty' : 'daySummary.emptyDay')} />;
   else {
     body = (
       <>
@@ -66,14 +69,14 @@ function DaySummaryScreen() {
         </View>
         {data.tasks ? (
           <Card testID="day-tasks">
-            <Fact label={t('daySummary.tasksDue')} value={n(data.tasks.due)} />
+            <Fact label={t(day === today ? 'daySummary.tasksDue' : 'daySummary.tasksDueDay')} value={n(data.tasks.due)} />
             <Fact label={t('daySummary.tasksDone')} value={n(data.tasks.done)} />
             <Fact label={t('daySummary.tasksOverdue')} value={n(data.tasks.overdue)} />
           </Card>
         ) : null}
         <Card>
           <Fact label={t('daySummary.openExceptions')} value={n(data.openExceptions)} testID="day-exceptions" />
-          {data.draftExpenseAmount != null ? <Fact label={t('daySummary.draftExpenses')} value={formatMoney(data.draftExpenseAmount, null, i18n.language)} testID="day-expenses" /> : null}
+          {data.draftExpenseAmount != null ? <Fact label={t(day === today ? 'daySummary.draftExpenses' : 'daySummary.draftExpensesDay')} value={formatMoney(data.draftExpenseAmount, null, i18n.language)} testID="day-expenses" /> : null}
         </Card>
         <AsOfNotice testID="day-as-of" fetchedAt={fetchedAt} error={error} />
       </>
@@ -85,7 +88,7 @@ function DaySummaryScreen() {
       testID="day-summary-screen"
       scroll={false}
       padded={false}
-      header={<ScreenHeader title={t('daySummary.title')} subtitle={formatDate(today, i18n.language)} onBack={() => (router.canGoBack() ? router.back() : goHome())} backTestID="day-back" />}
+      header={<ScreenHeader title={t('daySummary.title')} subtitle={formatDate(day, i18n.language)} onBack={() => (router.canGoBack() ? router.back() : goHome())} backTestID="day-back" />}
     >
       <ScrollView
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}

@@ -9,7 +9,9 @@ import { InlineError } from '../../../../ui/authComponents';
 import { Body, Button, ErrorView, Loading, Screen, ScreenHeader } from '../../../../ui/components';
 import { InfoNotice, ModuleGate } from '../../../../ui/moduleGate';
 import { FormRenderer } from '../../../../ui/forms/FormRenderer';
-import { formErrors, parseSchema, useFormSession, useSchemaMasters } from '../../../../ui/forms/formSession';
+import { fieldLabelOf, formErrors, parseSchema, useFormSession, useSchemaMasters } from '../../../../ui/forms/formSession';
+import { refusedFieldLabels } from '../../../../core/api/errorText';
+import { ApiError } from '../../../../core/api/types';
 import { FormFilesProvider } from '../../../../ui/forms/mediaFields';
 import { useErrorText, useLocalQuery } from '../../../../ui/hooks';
 import { AllowedGate } from '../../../../ui/permissionGate';
@@ -34,7 +36,7 @@ export default function RecordEditRoute() {
 }
 
 function RecordEdit() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { entity: key = '', id } = useLocalSearchParams<{ entity: string; id?: string }>();
   const online = useApp((s) => s.online);
   const today = useOrgToday();
@@ -51,6 +53,11 @@ function RecordEdit() {
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Simulator round 3: a record the server refused for its fields opens with those fields marked and named.
+  const refusedSync = existing.data?.sync;
+  const refused = refusedSync?.status === 'FAILED' && refusedSync.lastErrorCode === 'VALIDATION_FAILED' ? refusedSync : null;
+  const refusedFields = refused ? refusedFieldLabels(new ApiError('VALIDATION_FAILED', '', false, refused.lastErrorDetails ?? undefined), (k) => fieldLabelOf(schema, k, i18n.language)) : [];
+  const refusedNote = refusedFields.length ? t('field.refusedFields', { count: refusedFields.length, fields: refusedFields.join(', ') }) : null;
 
   const back = () => (router.canGoBack() ? router.back() : router.replace({ pathname: '/(app)/records/[entity]', params: { entity: key } }));
   const title = id ? t('records.editTitle', { name: text.name }) : t('records.new', { name: text.name });
@@ -113,9 +120,10 @@ function RecordEdit() {
             <Button testID="record-draft-discard" variant="ghost" title={t('forms.draft.discard')} onPress={() => void discard()} />
           </View>
         ) : null}
+        {refusedNote && !err ? <InlineError testID="record-edit-refused" message={refusedNote} /> : null}
         {!online ? <Body muted testID="record-edit-offline">{t('records.savedOnPhone')}</Body> : null}
         <FormFilesProvider value={session.fileCtx}>
-          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? null }} autoNumberField={ent.entity.definition.autoNumber?.field} />
+          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors || !!refused} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? null }} autoNumberField={ent.entity.definition.autoNumber?.field} />
         </FormFilesProvider>
       </View>
     </Screen>

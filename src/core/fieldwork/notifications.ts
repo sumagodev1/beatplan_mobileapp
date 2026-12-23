@@ -131,6 +131,10 @@ export function linkOf(link: NotificationItem['link'], eventCode?: string | null
     if (entity) return { pathname: '/(app)/records/[entity]', params: { entity } };
     return { pathname: r.list };
   }
+  // Simulator round 3: a decided attendance correction (or any attendance link with a day) opens that day.
+  if ((key === 'attendance' || key === 'attendance-correction' || key === 'corrections') && /^\d{4}-\d{2}-\d{2}$/.test(params.date ?? '')) {
+    return { pathname: '/(app)/attendance/day', params: { date: params.date! } };
+  }
   // My plans: the week of the link's day (`date`, backend f7bdeee: a rejected / cancelled plan is shown there with its
   // reason) or one of my weekly plans (`id`).
   if (key === 'plans' || key === 'my-plan') {

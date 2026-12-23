@@ -208,6 +208,9 @@ function Claim() {
             {status ? <StatusPill code={status} labels={claim.statusLabels} category={claim.statusCategory} testID="claim-status" /> : null}
             {claim.violationCount ? <Pill tone="warning" icon="warning" label={t('expenses.violations', { count: claim.violationCount })} /> : null}
           </Row>
+          {claim.decisionComment ? (
+            <Body muted testID="claim-decision">{claim.decidedByName ? t('correction.decision', { name: claim.decidedByName, comment: claim.decisionComment }) : claim.decisionComment}</Body>
+          ) : null}
           {claim.approvedAmount != null ? <Fact label={t('expenses.approved')} value={formatMoney(claim.approvedAmount, currency, i18n.language)} /> : null}
           <RecordSyncState sync={sync} actionLabel={(a) => t(`expenses.action.${a}`, { defaultValue: a })} testID="claim-sync" />
           {/* Code review 3 B2: a refused submit is not pending — the claim is editable and is submitted again. */}

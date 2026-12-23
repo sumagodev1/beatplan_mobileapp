@@ -27,6 +27,25 @@ export function syncTabCounts(lists: Record<SyncTab, readonly unknown[]>, files:
   };
 }
 
+/**
+ * Simulator round 3: a customer that left the user's list with several edits waiting is ONE issue (it was one card per
+ * edit). The oldest edit stands for the customer; `also` = its later edits, retried or removed with it.
+ */
+export function collapseLeftScope(failed: readonly OutboxOperation[]): { shown: OutboxOperation[]; also: Map<string, OutboxOperation[]> } {
+  const head = new Map<string, OutboxOperation>();
+  const also = new Map<string, OutboxOperation[]>();
+  const shown: OutboxOperation[] = [];
+  for (const o of [...failed].sort((a, b) => a.seq - b.seq)) {
+    if (o.entity !== 'customer' || !customerLeftScope(o)) continue;
+    const h = head.get(o.entityId);
+    if (h) also.set(h.operationId, [...(also.get(h.operationId) ?? []), o]);
+    else head.set(o.entityId, o);
+  }
+  const extra = new Set([...also.values()].flat().map((o) => o.operationId));
+  for (const o of failed) if (!extra.has(o.operationId)) shown.push(o);
+  return { shown, also };
+}
+
 export function groupOperations(ops: readonly OutboxOperation[]): Record<SyncTab, OutboxOperation[]> {
   return {
     queue: ops.filter((o) => o.status === 'QUEUED' || o.status === 'SYNCING'),
@@ -194,6 +213,40 @@ export function conflictValue(
     if (keys.length) return keys.map((k) => (record[k] === null || record[k] === undefined || record[k] === '' ? '—' : String(record[k]))).join(' · ');
   }
   return record.notes ? String(record.notes) : statusLabel(record.status);
+}
+
+/**
+ * Simulator round 3: a customer conflict names each field my change touched, with both values (it showed the values
+ * only). Wire name → the customer screen's label key; the position (lat / lng / accuracy / time) is one line. Fields
+ * without a known label (and contacts / extra fields, compared on the customer screen) are left out; no line → null.
+ */
+const CUSTOMER_FIELD_LABEL: Record<string, string> = {
+  name: 'customers.name', phone: 'customers.phone', email: 'customers.email', taxId: 'customers.taxId', category: 'customers.category',
+  type: 'customers.type', customerClass: 'customers.class', priority: 'customers.priority', visitFrequency: 'customers.frequency',
+  visitEveryDays: 'customers.everyDays', address: 'customers.address', city: 'customers.city', pinCode: 'customers.pincode', pincode: 'customers.pincode',
+  lat: 'customers.location', lng: 'customers.location', locationAccuracyM: 'customers.location', locationCapturedAt: 'customers.location',
+};
+export function customerConflictLines(
+  payload: Record<string, unknown>,
+  server: Record<string, unknown> | null,
+  t: (key: string) => string,
+  empty = '—',
+): RecordConflictLine[] | null {
+  const show = (v: unknown) => (v === null || v === undefined || v === '' ? empty : typeof v === 'object' ? empty : String(v));
+  const lines: RecordConflictLine[] = [];
+  for (const key of Object.keys(payload)) {
+    const labelKey = CUSTOMER_FIELD_LABEL[key];
+    if (!labelKey || lines.some((l) => l.key === labelKey)) continue;
+    if (labelKey === 'customers.location') {
+      const at = (r: Record<string, unknown> | null) => (r && typeof r.lat === 'number' && typeof r.lng === 'number' ? `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}` : empty);
+      lines.push({ key: labelKey, label: t(labelKey), mine: at(payload), server: at(server) });
+      continue;
+    }
+    // the server record may use the local name (pincode) or the wire name (pinCode)
+    const sv = server ? (server[key] ?? (key === 'pinCode' ? server.pincode : undefined)) : undefined;
+    lines.push({ key: labelKey, label: t(labelKey), mine: show(payload[key]), server: show(sv) });
+  }
+  return lines.length ? lines.map((l) => ({ ...l, key: l.key.replace('customers.', '') })) : null;
 }
 
 /**

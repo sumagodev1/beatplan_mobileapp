@@ -10,6 +10,7 @@ import { Alert, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
+import { refusedFieldLabels } from '../core/api/errorText';
 import type { Labels } from '../core/api/contracts';
 import type { NewFileRef } from '../core/fieldwork/files';
 import type { LocalSyncInfo } from '../core/fieldwork/views';
@@ -82,10 +83,12 @@ export function StatusPill({ code, labels, category, testID }: { code: string; l
  * What the phone still holds for a record: "Waiting to sync" (with the queued action), "Failed" / "Conflict" with the
  * server's reason. Nothing is hidden: the Sync centre has the full card (retry / discard / keep mine).
  */
-export function RecordSyncState({ sync, actionLabel, testID }: { sync: LocalSyncInfo | null; actionLabel?: (action: string) => string; testID: string }) {
+export function RecordSyncState({ sync, actionLabel, fieldLabel, testID }: { sync: LocalSyncInfo | null; actionLabel?: (action: string) => string; fieldLabel?: (key: string) => string | null; testID: string }) {
   const { t } = useTranslation();
   const errorText = useErrorText();
   if (!sync?.status) return null;
+  // Simulator round 3: a refused record names its fields at once (not only after Save is tapped).
+  const fields = fieldLabel && sync.lastErrorCode ? refusedFieldLabels(new ApiError(sync.lastErrorCode as never, '', false, sync.lastErrorDetails ?? undefined), fieldLabel) : [];
   const bad = sync.status === 'FAILED' || sync.status === 'CONFLICT' || sync.status === 'BLOCKED_BY_POLICY';
   const what = sync.pendingAction ? (actionLabel?.(sync.pendingAction) ?? sync.pendingAction) : null;
   return (
@@ -98,6 +101,7 @@ export function RecordSyncState({ sync, actionLabel, testID }: { sync: LocalSync
       {bad && sync.lastErrorCode ? (
         <Body testID={`${testID}-reason`}>{errorText(new ApiError(sync.lastErrorCode as never, '', false, sync.lastErrorDetails ?? undefined))}</Body>
       ) : null}
+      {fields.length ? <Body testID={`${testID}-fields`}>{t('field.refusedFields', { count: fields.length, fields: fields.join(', ') })}</Body> : null}
       {bad ? <Body muted>{t('field.seeSyncCentre')}</Body> : null}
     </View>
   );

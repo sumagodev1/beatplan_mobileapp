@@ -258,6 +258,22 @@ describe('records + forms: states and behaviour', () => {
     expect(save).toHaveBeenCalledTimes(2); // clean now: nothing more to save
   });
 
+  it('simulator round 3: a refused record names its fields at once, on the detail and in the editor (marked without Save)', async () => {
+    const refused = {
+      status: 'FAILED', pendingAction: null, localOnly: false, lastErrorCode: 'VALIDATION_FAILED', count: 1, waitingAction: null, refusedAction: null,
+      lastErrorDetails: { issues: [{ path: 'data.name', code: 'REQUIRED' }, { path: 'data.serial', code: 'PATTERN' }] },
+    };
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: row({ ...REC, data: { ...REC.data, name: '' } }), sync: refused } as never);
+    useLocalSearchParams.mockReturnValue({ entity: 'asset', id: 'r1' });
+    const v = render(<RecordDetail />);
+    expect(await screen.findByTestId('record-sync-fields')).toHaveTextContent('Check these fields: Name, Serial');
+    v.unmount();
+    render(<RecordEdit />);
+    expect(await screen.findByTestId('record-edit-refused')).toHaveTextContent('Check these fields: Name, Serial');
+    // the empty required name is marked before any Save
+    expect(screen.getByText(i18n.t('forms.error.required', { defaultValue: 'This field is required' }), { exact: false })).toBeTruthy();
+  });
+
   it('edit: offline for a works-offline entity; an online-only entity needs network', async () => {
     useLocalSearchParams.mockReturnValue({ entity: 'asset', id: 'r1' });
     useApp.setState({ online: false });
