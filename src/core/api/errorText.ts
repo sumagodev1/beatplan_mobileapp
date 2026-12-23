@@ -20,6 +20,9 @@ export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails
   return { date: str(d.date), recordedDate: str(d.recordedDate), recordedAt: str(d.recordedAt) };
 }
 
+/** Security audit 3 A2: the day events a check-out may not be earlier than, each with its own sentence. */
+const BEFORE_LAST_EVENT_KINDS = ['BREAK_START', 'BREAK_END', 'FIELD_WORK_STARTED'] as const;
+
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   const retry = detailNumber(e, 'retryAfterSeconds');
@@ -61,6 +64,14 @@ export function describeError(e: unknown): ErrorText {
     return { key: `errors.field.${field}` };
   }
   if (e.code === 'VALIDATION_FAILED') {
+    // Security audit 3 A2 (backend 3c1c93c): a check-out earlier than an event the server already recorded for the day
+    // (issue clientTime BEFORE_LAST_EVENT { lastEventAt, lastEventKind, checkOutAt }): both times and what the event was.
+    const early = validationIssues(e).find((i) => i.code === 'BEFORE_LAST_EVENT');
+    if (early) {
+      const kind = typeof early.params?.lastEventKind === 'string' ? early.params.lastEventKind : '';
+      const known = (BEFORE_LAST_EVENT_KINDS as readonly string[]).includes(kind);
+      return { key: known ? `errors.field.BEFORE_LAST_EVENT_${kind}` : 'errors.field.BEFORE_LAST_EVENT', params: { eventAt: early.params?.lastEventAt, checkOutAt: early.params?.checkOutAt } };
+    }
     const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
     if (hit?.code === 'MIN_DURATION') {
       // Issue params { minutes, required }, or details { actualMinutes, minMinutes } (simulator run M1).

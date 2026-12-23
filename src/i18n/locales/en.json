@@ -776,7 +776,11 @@
       "BREAKS_OFF": "Your organization does not track breaks, so a break cannot be recorded.",
       "ALREADY_ON_BREAK": "You are already on a break.",
       "NOT_ON_BREAK": "You are not on a break, so there is no break to end.",
-      "BREAK_DAY_NOT_OPEN": "This break could not be recorded: the {{attendance}} day was not open on the server (not checked in, or already checked out)."
+      "BREAK_DAY_NOT_OPEN": "This break could not be recorded: the {{attendance}} day was not open on the server (not checked in, or already checked out).",
+      "BEFORE_LAST_EVENT": "Your check-out ({{checkOutAt}}) is earlier than something already recorded for this day ({{eventAt}}). Check out again, or request a correction.",
+      "BEFORE_LAST_EVENT_BREAK_START": "Your check-out ({{checkOutAt}}) is earlier than the break you started at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
+      "BEFORE_LAST_EVENT_BREAK_END": "Your check-out ({{checkOutAt}}) is earlier than the end of your break at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
+      "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",

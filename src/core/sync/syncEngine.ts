@@ -131,6 +131,8 @@ export class TransportError extends Error {
 
 /** Statuses of an earlier op of the same record that make later ops of that record wait. */
 const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CONFLICT']);
+/** Security audit 3 V1: entities whose conflict answer leaves the record out exactly when the caller may not read it now. */
+const NOT_READABLE_WITHOUT_RECORD = new Set<string>(['customer', 'visit', 'attendance']);
 
 const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'DEVICE_REVOKED', 'UNAUTHENTICATED']);
 
@@ -550,6 +552,16 @@ export class SyncEngine {
             status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error?.code ?? 'CONFLICT', lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
           });
           report.failed++;
+          return;
+        }
+        // Security audit 3 V1 (backend a0aae49): a conflict on a customer / visit / attendance day comes WITHOUT the record
+        // when the person may no longer read it (left their scope). Nothing to choose from and nothing they can change:
+        // settled quietly (server wins); the pull's tombstone or reset takes the phone's copy.
+        if (!r.serverRecord && NOT_READABLE_WITHOUT_RECORD.has(op.entity)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'SYNCED', resolution: 'SERVER_WON', attempts: op.attempts + 1, lastErrorCode: 'CONFLICT', lastErrorMessage: r.error?.message ?? null, lastErrorDetails: null, updatedAt: t,
+          });
+          await this.deps.applier.forgetRecord?.(op.entity, op.entityId);
           return;
         }
         await this.deps.store.update(op.operationId, {
