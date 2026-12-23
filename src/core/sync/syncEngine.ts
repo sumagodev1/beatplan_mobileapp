@@ -373,7 +373,7 @@ export class SyncEngine {
       let heldNow = 0;
       for (const op of queued) {
         const prev = earliestOpen.get(op.entityId);
-        if (prev && prev.seq < op.seq) {
+        if (prev && prev.seq < op.seq && prev.dependsOn !== op.operationId) {
           // Behind an op on hold: hold this one too (same reason, not sent, released together, in order).
           if (isHeldOp(prev)) {
             await this.deps.store.update(op.operationId, {
@@ -567,6 +567,11 @@ export class SyncEngine {
   private async rebaseFollowers(op: OutboxOperation, serverVersion: number | undefined) {
     if (serverVersion === undefined) return;
     const queued = await this.deps.store.listQueued();
+    const waiting = queued.find((f) => f.entityId === op.entityId && f.dependsOn === op.operationId);
+    if (waiting) {
+      await this.deps.store.update(waiting.operationId, { baseVersion: serverVersion });
+      return;
+    }
     for (const f of queued) {
       if (f.entityId === op.entityId && f.seq > op.seq) {
         await this.deps.store.update(f.operationId, { baseVersion: serverVersion });
@@ -762,9 +767,17 @@ export class SyncEngine {
     if (!op || op.status !== 'CONFLICT') return null;
     const server = op.serverRecord ?? null;
     const serverVersion = typeof server?.version === 'number' ? server.version : null;
+    // Sim run 2 M4: later offline edits of the same record (they waited behind this conflict) are not each a new
+    // conflict: one answer settles the record. They now build on the server version (Discard) or on my re-sent change
+    // (Keep mine), and the phone keeps showing them on top of the server's copy.
+    const followers = (await this.deps.store.listAll()).filter((o) => o.entityId === op.entityId && o.seq > op.seq && WAITS_FOR.has(o.status) && o.status !== 'CONFLICT');
     if (choice === 'KEEP_SERVER') {
-      if (server) await this.deps.applier.applyServerRecord(op.entity, server);
+      if (server) {
+        const mine = followers.filter((f) => f.op === 'UPDATE').reduce<Record<string, unknown>>((r, f) => ({ ...r, ...f.payload }), {});
+        await this.deps.applier.applyServerRecord(op.entity, followers.length ? { ...server, ...mine, id: server.id, version: server.version } : server);
+      }
       await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: this.now() });
+      if (followers[0] && serverVersion !== null) await this.deps.store.update(followers[0].operationId, { baseVersion: serverVersion, updatedAt: this.now() });
       this.emit();
       return null;
     }
@@ -784,6 +797,9 @@ export class SyncEngine {
     for (const o of await this.deps.store.listAll()) {
       if (o.dependsOn === operationId && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: next.operationId, updatedAt: this.now() });
     }
+    // M4: the next edit of the record goes after the re-sent change (it is rebased on its result when accepted).
+    const first = followers[0] ? await this.deps.store.get(followers[0].operationId) : null;
+    if (first && (!first.dependsOn || first.dependsOn === next.operationId)) await this.deps.store.update(first.operationId, { dependsOn: next.operationId, updatedAt: this.now() });
     this.emit();
     return next;
   }

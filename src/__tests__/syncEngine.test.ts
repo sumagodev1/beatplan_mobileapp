@@ -284,3 +284,36 @@ describe('backoffDelayMs', () => {
     expect(backoffDelayMs(3, { jitter: () => 0 })).toBe(4_000);
   });
 });
+
+describe('sim run 2 M4: several offline edits of one record behind a conflict', () => {
+  const three = async (engine: SyncEngine, server: ReturnType<typeof fakeServer>) => {
+    server.versions.set('c1', 5); // someone else changed it: the server is at 5, my edits start from 4
+    const a = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { name: 'A' }, baseVersion: 4 });
+    const b = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { phone: '1' }, baseVersion: 4 });
+    const c = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { city: 'Pune' }, baseVersion: 4 });
+    await engine.syncNow();
+    return { a, b, c };
+  };
+
+  it('keep mine once: the re-sent change goes first, the later edits follow on its result — one question, not three', async () => {
+    const { engine, server, store } = setup();
+    const { a } = await three(engine, server);
+    expect((await store.listAll()).filter((o) => o.status === 'CONFLICT').map((o) => o.operationId)).toEqual([a.operationId]);
+    const next = await engine.resolveConflict(a.operationId, 'KEEP_MINE');
+    await engine.syncNow();
+    const open = (await store.listAll()).filter((o) => o.status !== 'SYNCED');
+    expect(open).toEqual([]);
+    expect(server.applied.map((o) => o.payload)).toEqual([{ name: 'A' }, { phone: '1' }, { city: 'Pune' }]);
+    expect(server.applied[0]!.operationId).toBe(next!.operationId);
+  });
+
+  it('discard once: the server copy plus my newer edits on the phone; the later edits go through on the server version', async () => {
+    const { engine, server, store, applier } = setup();
+    const { a } = await three(engine, server);
+    await engine.resolveConflict(a.operationId, 'KEEP_SERVER');
+    expect(applier.serverApplied.at(-1)).toEqual({ id: 'c1', version: 5, notes: 'server', phone: '1', city: 'Pune' });
+    await engine.syncNow();
+    expect((await store.listAll()).filter((o) => o.status !== 'SYNCED')).toEqual([]);
+    expect(server.applied.map((o) => o.payload)).toEqual([{ phone: '1' }, { city: 'Pune' }]);
+  });
+});
