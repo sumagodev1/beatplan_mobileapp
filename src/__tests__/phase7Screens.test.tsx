@@ -257,6 +257,21 @@ describe('Sync centre: server duplicate', () => {
     expect(resolve).toHaveBeenCalledWith('op-dup', { kind: 'USE_EXISTING', existingId: 'c-1' });
   });
 
+  it('sim run 2 M2: two failed files and no operation → no "Everything is synced"; Issues counts them', async () => {
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    jest.spyOn(actions, 'queuedComments').mockResolvedValue([] as never);
+    jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([]);
+    useApp.setState({ fileCounts: { pending: 0, failed: 2, missing: 0, held: 0 } });
+    try {
+      render(<SyncCentre />);
+      expect(await screen.findByTestId('sync-files-failed')).toBeTruthy();
+      expect(screen.queryByTestId('all-synced')).toBeNull();
+      expect(screen.getByTestId('sync-stat-failed')).toHaveTextContent(/2/);
+    } finally {
+      useApp.setState({ fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 } });
+    }
+  });
+
   it('UI review M15: a redacted candidate (outOfScope) says so — never "null" — and create-with-reason sends only visible ids', async () => {
     const redacted: OutboxOperation = {
       ...op,

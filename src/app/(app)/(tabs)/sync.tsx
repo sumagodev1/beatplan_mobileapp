@@ -8,7 +8,7 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -69,13 +69,15 @@ export default function SyncCentre() {
   // PHASE10 §11.9.3: task comments have their own queue; they are unsent work too.
   const comments = useLocalQuery(() => actions.queuedComments());
   const droppedDrafts = useApp((s) => s.droppedDrafts);
-  const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => lists[k].length === 0);
+  const fileCounts = useApp((s) => s.fileCounts);
+  const counts = syncTabCounts(lists, fileCounts);
+  const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => counts[k] === 0);
 
   const header = (
     <ScreenHeader menu title={t('sync.title')} subtitle={lastSyncAt ? t('sync.lastSync', { time: formatDateTime(lastSyncAt, i18n.language) }) : t('sync.never')}>
       <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
         {TABS.map((k) => (
-          <StatOnHero key={k} testID={`sync-stat-${k}`} value={lists[k].length} label={t(`sync.tab.${k}`)} alert={ALERT_TABS.has(k) && lists[k].length > 0} />
+          <StatOnHero key={k} testID={`sync-stat-${k}`} value={counts[k]} label={t(`sync.tab.${k}`)} alert={ALERT_TABS.has(k) && counts[k] > 0} />
         ))}
       </Row>
     </ScreenHeader>
@@ -96,7 +98,7 @@ export default function SyncCentre() {
       <View accessibilityRole="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, backgroundColor: theme.surface, borderRadius: radius.lg, padding: spacing.xs, ...shadow(theme) }}>
         {TABS.map((k) => {
           const selected = tab === k;
-          const count = lists[k].length;
+          const count = counts[k];
           const name = t(`sync.tab.${k}`);
           // Red only for what the user can act on; queue and on-hold are neutral.
           const alert = count > 0 && ALERT_TABS.has(k);

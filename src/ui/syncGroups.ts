@@ -14,6 +14,19 @@ export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'h
 /** Tabs whose count is an alert (red). Queue and On hold are neutral. */
 export const ALERT_TABS: ReadonlySet<SyncTab> = new Set<SyncTab>(['conflicts', 'failed']);
 
+/**
+ * Sim run 2 M2: the Sync centre's counts include files — waiting files are queued work, refused / missing files are
+ * issues — so "Everything is synced" never shows above a file that did not reach the server.
+ */
+export function syncTabCounts(lists: Record<SyncTab, readonly unknown[]>, files: { pending: number; failed: number; missing: number; held: number }): Record<SyncTab, number> {
+  return {
+    queue: lists.queue.length + Math.max(0, files.pending - files.held), // `held` is part of `pending`
+    conflicts: lists.conflicts.length,
+    failed: lists.failed.length + files.failed + files.missing,
+    hold: lists.hold.length + files.held,
+  };
+}
+
 export function groupOperations(ops: readonly OutboxOperation[]): Record<SyncTab, OutboxOperation[]> {
   return {
     queue: ops.filter((o) => o.status === 'QUEUED' || o.status === 'SYNCING'),
