@@ -1740,6 +1740,7 @@ export const actions = {
       for (const f of files) await store.remove(f.id);
       if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
       for (const r of removed) await forgetFollowUp(r);
+      for (const r of removed) await keepFormAnswers(r, new Set(files.map((f) => f.id)));
       for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
       for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
     }
@@ -2525,6 +2526,8 @@ export const actions = {
     await engine.resolveConflict(operationId, choice);
     // Review 2 #5: the server's copy won over a completion that asked for a follow-up: it was never asked.
     if (closed) await forgetFollowUp(closed);
+    // Review 2 #12: …and the answers of its form are back in the form's draft.
+    if (closed) await keepFormAnswers(closed, new Set());
     // Review LOW 9: the server's copy won, so the photos / files only that change carried would upload with no record
     // using them. They go (row + local copy) unless the server's copy, another waiting change or a draft names them.
     if (closed) {
@@ -3616,6 +3619,20 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/**
+ * Review 2 #12: a completion that will not be sent (removed after a refusal, or the server's copy kept) gives its form
+ * answers back to the form's draft, so the person can fix them and complete again. Values that name a file removed
+ * with it are left out; a draft already there (edited since) is never overwritten.
+ */
+async function keepFormAnswers(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>, removedFiles: ReadonlySet<string>) {
+  const form = (op.payload as { form?: { formKey?: unknown; values?: unknown } }).form;
+  if (op.entity !== 'visit' || !form || typeof form.formKey !== 'string' || !form.values || typeof form.values !== 'object') return;
+  const key = visitFormDraftKey(op.entityId, form.formKey);
+  if (await actions.loadDraft(key).catch(() => null)) return;
+  const names = (v: unknown): boolean => (typeof v === 'string' ? removedFiles.has(v) : Array.isArray(v) ? v.some(names) : false);
+  const values = Object.fromEntries(Object.entries(form.values as Record<string, unknown>).filter(([, v]) => !names(v)));
+  if (Object.keys(values).length) await actions.saveDraft(key, values, []).catch(() => undefined);
 }
 /** Review 2 #5: a completion that asked for a follow-up was replaced by the server's copy / removed: no request left. */
 async function forgetFollowUp(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>) {

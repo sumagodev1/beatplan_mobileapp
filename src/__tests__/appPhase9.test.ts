@@ -831,6 +831,29 @@ describe('simulator re-test (1): attendance first and removing a refused check-i
     expect(mockDb.runAsync).toHaveBeenCalledWith('DELETE FROM files WHERE id = ?', ['ph-1']);
     expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/ph-1.jpg']);
   });
+  it('review 2 #12: a removed refused completion gives its form answers back to the draft (not those naming removed files; never over a newer draft)', async () => {
+    await signIn();
+    const done = {
+      entity: 'visit', entityId: 'v-4', op: 'ACTION', baseVersion: 1, attempts: 1, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      operationId: 'op-c', seq: 1, action: 'complete', dependsOn: null, status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: null,
+      payload: { status: 'COMPLETED', form: { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1200, shelfPhoto: 'ff-1' } } },
+    } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'dependentsOf').mockResolvedValue([]);
+    jest.spyOn(engine, 'discard').mockResolvedValue(done);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    jest.spyOn(engine, 'refetchDataset').mockResolvedValue(undefined as never);
+    const file = { id: 'ff-1', parentId: 'v-4', ownerEntityId: null, status: 'PENDING_UPLOAD', localUri: 'file:///app/Documents/evidence/ff-1.jpg' };
+    mockDb.getAllAsync.mockImplementation((async (sql: string) => (sql.includes('FROM files') ? [{ ...file, local_uri: file.localUri, parent_id: 'v-4' }] : [])) as never);
+    const load = jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    await actions.discardUnsendableOp('op-c');
+    expect(save).toHaveBeenCalledWith('visit:form:v-4:visit_order', { orderValue: 1200 }, []);
+    save.mockClear();
+    load.mockResolvedValue({ values: { orderValue: 5 }, files: [], savedAt: 2, base: null });
+    await actions.discardUnsendableOp('op-c');
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 describe('backend 9a47ef3 §11.14: the person language goes to the server', () => {
