@@ -85,6 +85,17 @@ Status at the end of Phase 10 (2026-12-23): **2736 Jest** tests in 132 suites pa
 app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TEST_REPORT.md` (round 1) and
 `../docs/generated/PHASE10_TEST_REPORT2.md` (round 2 and later).
 
+**Known limits (code review H1):**
+- A check-in refused because its id could not be used (an older build sent the id of the server's row of the day) is
+  sent again once under a new id — only on the same organization day. After midnight the server refuses it as a closed
+  day (`DAY_CLOSED`); the Sync centre then asks for an attendance correction with the phone's times.
+- Location points of a day whose check-in is not on the server stay on the phone while that check-in waits, or while a
+  correction for the day is possible or pending — at most the server's retention (`rawRetentionDays`, default 90 days)
+  and the buffer cap (20 000 points). Points of a day whose correction is rejected or cancelled are sent and dropped by
+  the server.
+- A day marked present by a correction without times takes no check-in from the phone (`MARKED_BY_CORRECTION`): the
+  phone's times go into a correction request instead.
+
 **Not proven:** the 35 Maestro flows (`e2e/flows/`) are written but have never been run, because Maestro is not installed
 on the build Mac. Real camera, QR scan, GPS, push through Apple or Google, battery use, small phones, Android and a full
 day of background tracking were not tested on a device.

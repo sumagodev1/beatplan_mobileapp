@@ -174,11 +174,13 @@ describe('location samples (real SQLite)', () => {
     expect(await unsent()).toEqual([s(2).t]);
   });
 
-  it('simulator round 4 H1: `before` keeps the points of a check-in not accepted yet out of count / oldest', async () => {
-    await store.append([0, 1, 2, 3].map(s));
-    expect(await store.count(s(2).t)).toBe(2);
-    expect((await store.oldest(10, s(2).t)).map((x) => x.t)).toEqual([s(0).t, s(1).t]);
-    expect(await store.count()).toBe(4);
+  it('code review H1 #6: held day ranges (closed and open-ended) keep their points out of count / oldest', async () => {
+    await store.append([0, 1, 2, 3, 4, 5].map(s));
+    const held = [{ from: s(1).t, until: s(2).t }, { from: s(4).t, until: null }];
+    expect(await store.count(held)).toBe(3);
+    expect((await store.oldest(10, held)).map((x) => x.t)).toEqual([s(0).t, s(2).t, s(3).t]);
+    expect(await store.count([])).toBe(6);
+    expect(await store.count()).toBe(6);
   });
 
   it('over the cap: the oldest unsent go first, never those of the batch on its way nor sent ones', async () => {

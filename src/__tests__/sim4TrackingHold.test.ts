@@ -1,16 +1,19 @@
 /**
  * Simulator round 4 H1.4 — the phone said "sent" while the server stored 0 of 5 points (sent before the check-in was
  * accepted: the server counts them `dropped.outsideWorkWindow`). Points recorded from a check-in still on the phone
- * wait for it (with a limit, HOLD_MAX_MS); "accepted" is said only of an answer that stored points; the TASK_ERROR the
+ * wait for it (per day, up to the server's retention — code review H1 #6); "accepted" is said only of an answer that stored points; the TASK_ERROR the
  * tracker once held was iOS's CLError 0 (location unknown) read as "no code".
  */
 import type { BackgroundSample } from '../core/native/types';
-import { GpsBuffer, HOLD_MAX_MS, MemorySampleStore, sendableBefore, UPLOAD_EVERY_MS, type BatchAnswer, type BatchWire } from '../core/tracking/buffer';
+import { activeHolds, GpsBuffer, MAX_HELD_DAYS, MemorySampleStore, UPLOAD_EVERY_MS, type BatchAnswer, type BatchWire, type HeldDay } from '../core/tracking/buffer';
 import { taskErrorCode } from '../core/tracking/samples';
 
 const T0 = Date.parse('2026-12-22T04:00:00Z');
 const sample = (min: number): BackgroundSample => ({ t: new Date(T0 + min * 60_000).toISOString(), lat: 19.99, lng: 73.78 + min / 1e4, acc: 10, speed: null, heading: null, isMock: false, battery: 80, provider: 'mock' });
 const CHECK_IN = new Date(T0 + 10 * 60_000).toISOString();
+const DAY_MS = 86_400_000;
+/** Code review H1 #6: one held day from the check-in, open-ended, kept up to the retention (here 2 days). */
+const hold = (from = CHECK_IN, extra: Partial<HeldDay> = {}): HeldDay => ({ date: from.slice(0, 10), from, until: null, reason: 'CHECK_IN', expiresAt: Date.parse(from) + 2 * DAY_MS, ...extra });
 function mk() {
   const store = new MemorySampleStore();
   let now = T0 + 60 * 60_000;
@@ -30,7 +33,7 @@ describe('points wait for the check-in to be accepted', () => {
   it('held points are not sent (nor counted as due); earlier ones go; once the check-in is accepted all go', async () => {
     const { buf, store, sent, answer } = mk();
     await buf.add([5, 8, 12, 15, 20].map(sample));
-    await buf.setHold(CHECK_IN);
+    await buf.setHolds([hold()]);
     expect(await buf.counts()).toMatchObject({ waiting: 5, held: 3 });
     expect(await buf.due()).toBe(true); // the two before the check-in
     await buf.upload(answer((b) => b.samples.length), 'mock');
@@ -39,40 +42,63 @@ describe('points wait for the check-in to be accepted', () => {
     // nothing else is due while the rest waits, even long after
     expect(await buf.due()).toBe(false);
     // the check-in is accepted: the hold ends, the 3 points go
-    await buf.setHold(null);
+    await buf.setHolds([]);
     expect(await buf.due()).toBe(true);
     await buf.upload(answer((b) => b.samples.length), 'mock');
     expect(sent.map(times)[1]).toEqual([sample(12).t, sample(15).t, sample(20).t]);
     expect(await buf.counts()).toMatchObject({ waiting: 0, held: 0 });
   });
 
-  it('the hold never lasts for ever: after HOLD_MAX_MS the points go (the server decides)', async () => {
-    const { buf, sent, answer, tick } = mk();
+  it('a hold ends by itself at its expiry (the check-in time + the server retention): the points go then', async () => {
+    const { buf, sent, answer, tick, at } = mk();
     await buf.add([12, 15].map(sample));
-    await buf.setHold(CHECK_IN);
+    await buf.setHolds([hold()]);
     expect(await buf.due()).toBe(false);
-    tick(HOLD_MAX_MS - 1);
+    const expires = Date.parse(CHECK_IN) + 2 * DAY_MS;
+    tick(expires - at() - 1);
     expect(await buf.due()).toBe(false);
+    expect(activeHolds({ holds: [hold()] }, expires - 1)).toHaveLength(1);
+    expect(activeHolds({ holds: [hold()] }, expires)).toHaveLength(0);
     tick(1);
-    expect(sendableBefore({ hold: { from: CHECK_IN, since: 0 } }, HOLD_MAX_MS - 1)).toBe(CHECK_IN);
-    expect(sendableBefore({ hold: { from: CHECK_IN, since: 0 } }, HOLD_MAX_MS)).toBeUndefined();
     expect(await buf.due()).toBe(true);
     await buf.upload(answer(() => 0), 'mock');
     expect(sent).toHaveLength(1);
-    // the same hold again does not restart its clock
-    await buf.setHold(CHECK_IN);
     expect((await buf.counts()).held).toBe(0);
+  });
+
+  it('per day: a later day accepted sends its points while the earlier day (closed range) stays held', async () => {
+    const { buf, sent, answer } = mk();
+    await buf.add([5, 12, 15, 40, 45].map(sample));
+    const out = new Date(T0 + 30 * 60_000).toISOString();
+    await buf.setHolds([hold(CHECK_IN, { until: out, reason: 'CORRECTION' })]);
+    expect(await buf.counts()).toMatchObject({ waiting: 5, held: 2, heldForCorrection: 2 });
+    await buf.upload(answer((b) => b.samples.length), 'mock');
+    expect(sent.map(times)).toEqual([[sample(5).t, sample(40).t, sample(45).t]]);
+    expect(await buf.counts()).toMatchObject({ waiting: 2, held: 2, heldForCorrection: 2 });
+  });
+
+  it('bounded: at most MAX_HELD_DAYS days (the newest), and the holds survive a restart (kept with the buffer state)', async () => {
+    const { buf, store } = mk();
+    const days = Array.from({ length: MAX_HELD_DAYS + 5 }, (_, i) => hold(new Date(T0 - i * DAY_MS).toISOString(), { expiresAt: T0 + 10 * DAY_MS }));
+    await buf.setHolds(days);
+    const kept = (await store.getState()).holds!;
+    expect(kept).toHaveLength(MAX_HELD_DAYS);
+    expect(kept.at(-1)!.from).toBe(days[0]!.from);
+    // a new buffer over the same store (app killed and started again) holds the same days
+    const again = new GpsBuffer(store, { uuid: () => 'x', now: () => T0 });
+    await again.add([sample(0)]);
+    expect((await again.counts()).held).toBe(1);
   });
 
   it('a flush at the end of tracking stays asked for while points are held (they go once the hold ends)', async () => {
     const { buf, store, sent, answer } = mk();
     await buf.add([5, 12].map(sample));
-    await buf.setHold(CHECK_IN);
+    await buf.setHolds([hold()]);
     await buf.requestFlush();
     await buf.upload(answer((b) => b.samples.length), 'mock');
     expect(sent).toHaveLength(1);
     expect((await store.getState()).flush).toBe(true);
-    await buf.setHold(null);
+    await buf.setHolds([]);
     expect(await buf.due()).toBe(true);
     await buf.upload(answer((b) => b.samples.length), 'mock');
     expect((await store.getState()).flush).toBe(false);

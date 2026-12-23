@@ -5,7 +5,8 @@
  * day; an older build's same-id check-in refused DUPLICATE recovers under a new id with its check-out and breaks in
  * order; a real check-in on the server ends in a clear final state (no loop); points wait for the accepted check-in.
  */
-import { actions, api, engine, repos, todayStr, trackingHoldFrom, useApp } from '../core/app';
+import { actions, api, engine, repos, todayStr, useApp } from '../core/app';
+import { trackingHolds } from '../core/tracking/holds';
 import { getDb } from '../core/db/database';
 import type { Attendance } from '../core/db/models';
 import { stopApp } from '../testing/stopApp';
@@ -282,13 +283,14 @@ describe('H1.4 points wait for the accepted check-in', () => {
   it('the hold is the time of a check-in not accepted yet; none once it is accepted or refused for good', async () => {
     await actions.attendanceCheckIn(null);
     const ci = (await ops()).find((o) => o.op === 'CREATE')!;
-    expect(trackingHoldFrom(await ops())).toBe(ci.payload.checkInAt);
+    const from = (o: readonly OutboxOperation[]) => trackingHolds(o, [], 90, Date.now()).map((h) => h.from);
+    expect(from(await ops())).toEqual([ci.payload.checkInAt]);
     useApp.setState({ online: true });
     await actions.syncNow(true);
-    expect(trackingHoldFrom(await ops())).toBeNull();
+    expect(from(await ops())).toEqual([]);
     const refused = { ...ci, status: 'FAILED', lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'ALREADY_CHECKED_IN' } } as OutboxOperation;
-    expect(trackingHoldFrom([refused])).toBeNull();
-    expect(trackingHoldFrom([{ ...refused, lastErrorDetails: null }])).toBe(ci.payload.checkInAt);
+    expect(from([refused])).toEqual([]);
+    expect(from([{ ...refused, lastErrorDetails: null }])).toEqual([ci.payload.checkInAt]);
   });
 });
 
@@ -323,10 +325,22 @@ describe('mock server mirrors the server (attendance.service checkIn, phase-10-b
     const { push } = await mock({ done: { id: 'done', date: D, source: 'MOBILE', checkInAt: at, version: 1, _seq: 1 } });
     expect(await push('x')).toMatchObject({ status: 'REJECTED', error: { code: 'DUPLICATE', details: { reason: 'ALREADY_CHECKED_IN', date: D, dayId: 'done' } } });
   });
-  it('an id that is not an own placeholder of that date: DUPLICATE without details', async () => {
-    const { push } = await mock({ gone: { ...ph, id: 'gone', _deleted: true } });
+  it('code review H1 #4: the id of an own placeholder just removed (leave cancelled): revived in place, version up', async () => {
+    const { api2, push } = await mock({ gone: { ...ph, id: 'gone', _deleted: true } });
     const r = await push('gone');
+    expect(r).toMatchObject({ status: 'ACCEPTED', serverVersion: 3, serverRecord: { id: 'gone', checkInAt: at } });
+    expect((r.serverRecord as Record<string, unknown>).leaveTypeCode).toBeUndefined();
+    const pulled = await api2.syncPull('attendance', null);
+    expect(pulled.changes.find((c: { id: string }) => c.id === 'gone')).toMatchObject({ deleted: false });
+  });
+  it('an id that is not an own placeholder of that date (another date): DUPLICATE without details', async () => {
+    const { push } = await mock({ other: { ...ph, id: 'other', date: '2026-12-20' } });
+    const r = await push('other');
     expect(r).toMatchObject({ status: 'REJECTED', error: { code: 'DUPLICATE' } });
     expect(r.error!.details).toBeUndefined();
+  });
+  it.each([['its own id', 'corr'], ['a new id', 'fresh']])('code review H1 #5: a day marked by a correction without times, %s: DUPLICATE MARKED_BY_CORRECTION', async (_n, id) => {
+    const { push } = await mock({ corr: { id: 'corr', date: D, source: 'CORRECTION', statusCode: 'PRESENT', checkInAt: null, version: 1, _seq: 1 } });
+    expect(await push(id)).toMatchObject({ status: 'REJECTED', error: { code: 'DUPLICATE', details: { reason: 'MARKED_BY_CORRECTION', date: D, dayId: 'corr' } } });
   });
 });
