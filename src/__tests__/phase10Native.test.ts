@@ -317,6 +317,11 @@ describe('real adapters — specifics', () => {
     // Review LOW 12: Android is time-driven (a person standing still still sends positions); iOS keeps the filter.
     const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' };
     expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, distanceInterval: 0 });
+    // Simulator round 3 T1: the OS holds positions at most a minute (they are lost when updates stop); the policy
+    // interval stays the density of points
+    for (const os of ['ios', 'android']) expect(realBg.expoTaskOptions(periodic, os)).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: realBg.MAX_HOLD_MS });
+    expect(realBg.MAX_HOLD_MS).toBe(60_000);
+    expect(realBg.expoTaskOptions({ ...periodic, mode: 'LIVE', intervalSec: 20 }, 'ios').deferredUpdatesInterval).toBe(20_000);
     expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ distanceInterval: 50 });
     expect(realBg.expoTaskOptions({ ...periodic, mode: 'GEOFENCE' }, 'android')).toMatchObject({ distanceInterval: 50 });
     ExpoLocation.hasStartedLocationUpdatesAsync!.mockResolvedValueOnce(true);

@@ -56,7 +56,9 @@ const codeOf = (e: unknown) => {
 /** One OS delivery with no app listening: store (window rules), then send if due. */
 export async function deliverHeadless(samples: readonly BackgroundSample[]): Promise<HeadlessOutcome | null> {
   const now = deps?.now() ?? Date.now();
-  await persistSamples(samples, now);
+  const r = await persistSamples(samples, now);
+  // Simulator round 3 T2: the tracking hours ended while the app was not running — everything waiting goes now.
+  if (r.windowEnded) await trackingBuffer().requestFlush().catch(() => undefined);
   // Stored first; a failed send never throws back to the hub (which would keep the points in memory a second time).
   return deps ? uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
 }

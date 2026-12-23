@@ -49,6 +49,13 @@ export type SyncEngineDeps = {
    */
   isFinalRefusal?: (op: OutboxOperation) => boolean;
   /**
+   * Simulator round 3 T3: after "Keep server copy", the later waiting changes of the record that make no sense against
+   * the server's copy as it is now (a break end without its break). Returns their operation ids, oldest first; they are
+   * closed quietly (resolution OBSOLETE) and reported to `onObsolete` so the phone can say so.
+   */
+  obsoleteAfterServerWin?: (server: Record<string, unknown>, followers: readonly OutboxOperation[]) => readonly string[];
+  onObsolete?: (ops: readonly OutboxOperation[]) => void;
+  /**
    * The server said SUBSCRIPTION_EXPIRED (push result or pull 403) before the bootstrap knew: the app marks the
    * subscription inactive until the next bootstrap refresh says otherwise (no session end).
    */
@@ -869,13 +876,21 @@ export class SyncEngine {
         .filter((o) => o.entityId === op.entityId && o.seq > op.seq && WAITS_FOR.has(o.status) && o.status !== 'CONFLICT')
         .sort((a, b) => a.seq - b.seq);
       if (choice === 'KEEP_SERVER') {
+        // T3: the later changes are judged against the server's copy as it is now: those that no longer make sense
+        // close quietly; every other one builds on the server's version (a refusal of one never makes the next a
+        // second conflict).
+        const gone = new Set(server ? (this.deps.obsoleteAfterServerWin?.(server, followers) ?? []) : []);
+        const live = followers.filter((f) => !gone.has(f.operationId));
+        const closed = followers.filter((f) => gone.has(f.operationId));
         if (server) {
           let shown: Record<string, unknown> = { ...server };
-          for (const f of followers) shown = overlay(shown, localChangeOf(f));
+          for (const f of live) shown = overlay(shown, localChangeOf(f));
           await this.deps.applier.applyServerRecord(op.entity, { ...shown, id: server.id, version: server.version });
         }
         await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: t });
-        if (followers[0] && serverVersion !== null) await this.deps.store.update(followers[0].operationId, { baseVersion: serverVersion, updatedAt: t });
+        for (const f of closed) await this.deps.store.update(f.operationId, { status: 'SYNCED', resolution: 'OBSOLETE', updatedAt: t });
+        if (serverVersion !== null) for (const f of live) if (f.baseVersion !== null) await this.deps.store.update(f.operationId, { baseVersion: serverVersion, updatedAt: t });
+        if (closed.length) this.deps.onObsolete?.(closed);
         return null;
       }
       const newId = this.deps.uuid();

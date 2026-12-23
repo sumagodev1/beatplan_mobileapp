@@ -70,6 +70,7 @@ export default function SyncCentre() {
   // PHASE10 §11.9.3: task comments have their own queue; they are unsent work too.
   const comments = useLocalQuery(() => actions.queuedComments());
   const droppedDrafts = useApp((s) => s.droppedDrafts);
+  const closedObsolete = useApp((s) => s.closedObsolete);
   const fileCounts = useApp((s) => s.fileCounts);
   const counts = syncTabCounts(lists, fileCounts);
   const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => counts[k] === 0);
@@ -136,6 +137,12 @@ export default function SyncCentre() {
         <Card testID="sync-drafts-dropped">
           <InfoNotice testID="sync-drafts-dropped-notice" title={t('sync.draftsDropped', { count: droppedDrafts })} body={t('sync.draftsDroppedBody')} />
           <Button testID="sync-drafts-dropped-ok" variant="ghost" title={t('sync.draftsDroppedOk')} onPress={() => useApp.setState({ droppedDrafts: 0 })} />
+        </Card>
+      ) : null}
+      {closedObsolete > 0 ? (
+        <Card testID="sync-obsolete">
+          <InfoNotice testID="sync-obsolete-notice" title={t('sync.obsoleteClosed', { count: closedObsolete })} body={t('sync.obsoleteClosedBody')} />
+          <Button testID="sync-obsolete-ok" variant="ghost" title={t('sync.draftsDroppedOk')} onPress={() => useApp.setState({ closedObsolete: 0 })} />
         </Card>
       ) : null}
       {gpsOn ? <TrackingStatusCard testID="sync-gps" showSend /> : null}

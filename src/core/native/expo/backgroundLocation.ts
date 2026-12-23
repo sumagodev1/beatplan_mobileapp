@@ -13,6 +13,15 @@ import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 let lastError: string | null = null;
 
 /**
+ * Simulator round 3 T1: the longest time the OS holds positions before the app gets them. expo-location keeps held
+ * positions in memory and clears them when updates stop (check-out) or the app ends, so a hold of the policy interval
+ * (15 min) lost up to 15 minutes of the route. The policy interval stays the density of points (Android `timeInterval`;
+ * iOS records by distance) and the sending rhythm (core/tracking/buffer.ts); the hold is at most a minute. Cost: the app
+ * is woken at most once a minute while points come in (moving), never while the phone stands still.
+ */
+export const MAX_HOLD_MS = 60_000;
+
+/**
  * Review LOW 12: Android delivers only when BOTH the time and the distance condition hold, so a person standing at a
  * shop for an hour would send nothing and look offline. Android uses the time alone (distance 0) for PERIODIC / LIVE.
  *
@@ -28,7 +37,7 @@ export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.
     accuracy: config.mode === 'LIVE' ? Location.Accuracy.High : Location.Accuracy.Balanced,
     timeInterval: ms,
     distanceInterval: os === 'android' && config.mode !== 'GEOFENCE' ? 0 : config.distanceFilterM,
-    deferredUpdatesInterval: ms,
+    deferredUpdatesInterval: Math.min(ms, MAX_HOLD_MS),
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     activityType: Location.ActivityType.Other,

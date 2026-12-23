@@ -40,7 +40,7 @@ import { clearLocalData, type WipeKeys } from './security/wipe';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
-import type { PushAdapter } from './native/types';
+import type { BackgroundSample, PushAdapter } from './native/types';
 import type { Attendance, Customer, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
@@ -78,7 +78,7 @@ import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
+import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
@@ -136,6 +136,8 @@ type AppStore = {
   syncing: boolean;
   /** Review 2 #20: drafts removed after a sync because their visit / plan closed (the Sync screen says so). */
   droppedDrafts: number;
+  /** Simulator round 3 T3: waiting changes closed because they no longer fit the server's copy the person kept. */
+  closedObsolete: number;
   lastSyncAt: number | null;
   lastReport: SyncReport | null;
   counts: SyncCounts;
@@ -236,6 +238,7 @@ export const useApp = create<AppStore>(() => ({
   bootstrap: null,
   syncing: false,
   droppedDrafts: 0,
+  closedObsolete: 0,
   lastSyncAt: null,
   lastReport: null,
   counts: EMPTY_COUNTS,
@@ -471,6 +474,9 @@ export const engine = new SyncEngine({
   applier: syncRepos.applier,
   // Security audit 3 A2: a check-out refused as too early is replaced by the next one: what waits on it keeps waiting.
   isFinalRefusal: (o) => isFinalRefusal(o) && !earlyCheckOut(o),
+  // Simulator round 3 T3: after "Keep server copy" a break action that no longer fits the server's day closes quietly.
+  obsoleteAfterServerWin: (server, followers) => obsoleteBreakFollowers(server, followers),
+  onObsolete: (ops) => set((s) => ({ closedObsolete: s.closedObsolete + ops.length })),
   uuid,
   transport: {
     async push(ops, meta) {
@@ -2449,6 +2455,8 @@ export const actions = {
     const { day: a } = await actions.workingDay();
     if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
     if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
+    // Simulator round 3 T1: the route ends where the day ends (the OS may still hold the last minute of points).
+    await recordTrackingPoint(loc);
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -3139,6 +3147,7 @@ function resetSessionState(forgetOrg: boolean) {
     ...(lastBranding ? { discoverBranding: lastBranding } : {}),
     lastSyncAt: null,
     droppedDrafts: 0,
+  closedObsolete: 0,
     needsProfileConfirm: false,
     profileConfirmQueued: false,
     biometric: { ...get().biometric, enabled: false },
@@ -3768,6 +3777,8 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
   const { day: a } = await actions.workingDay();
   if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
   if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
+  // Simulator round 3 T1: where the break starts / ends is on the route too.
+  await recordTrackingPoint(loc);
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     const ops = await engine.listOperations();
@@ -3876,11 +3887,33 @@ async function refreshGpsCounts() {
   const c = await gpsBuffer().counts().catch(() => null);
   if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null } }));
 }
+/**
+ * Simulator round 3 T1: a point of the route taken now (check-out, break, stop of tracking), stored like an OS delivery
+ * — only while tracking runs and inside its window (`persistSamples`). Without a position given, the phone's last known
+ * one (≤ 2 min old) is used, never a new fix that would keep the person waiting.
+ */
+let lastEndPointAt = 0;
+async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void> {
+  try {
+    if (!get().tracker.running) return;
+    const fix: Coords | null = loc ?? (await native().location.current({ ask: false, fresh: false, maxAgeMs: 120_000, timeoutMs: 3000 }).then((f) => (f ? { lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, isMock: f.isMock } : null), () => null));
+    if (!fix) return;
+    const sample: BackgroundSample = { t: new Date().toISOString(), lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider };
+    const r = await persistSamples([sample]);
+    if (r.stored) lastEndPointAt = Date.now();
+  } catch {
+    // a point less on the map; never blocks the check-out or the break
+  }
+}
 async function stopTracker(reason: string) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
   try {
     const bg = native().background;
-    if ((await bg.status()).running) await bg.stop();
+    if ((await bg.status()).running) {
+      // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
+      if (reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
+      await bg.stop();
+    }
   } catch {
     // nothing running / module missing
   }
@@ -3889,6 +3922,11 @@ async function stopTracker(reason: string) {
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  // Simulator round 3 T2: tracking ended — what waits goes now, in batches until none is left (later if offline).
+  if (reason !== 'LOGGED_OUT') {
+    await gpsBuffer().requestFlush().catch(() => undefined);
+    void actions.uploadGps().catch(() => undefined);
+  }
 }
 function clearWindowTimer() {
   if (windowTimer) clearTimeout(windowTimer);

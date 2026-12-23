@@ -203,6 +203,74 @@ describe('field work + tracking', () => {
     expect(await store.count()).toBe(0);
   });
 
+  it('simulator round 3 T1/T2: tracking ends (check-out): the last position is taken first and everything waiting goes at once', async () => {
+    let clock = Date.parse('2026-12-23T04:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    extras = { fieldWorkStartedAt: new Date(clock - 60_000).toISOString() };
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
+    const emit = async () => {
+      await act(async () => {
+        await mocks.background.emitSamples(1, new Date(clock));
+      });
+      await act(async () => new Promise((r) => setTimeout(r, 0)));
+    };
+    await emit();
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
+    clock += 60_000;
+    await emit();
+    clock += 60_000;
+    await emit();
+    expect(await store.count()).toBe(2); // not due yet: the 15 minutes run
+    mocks.location.fixes = [{ lat: 19.5, lng: 73.5, accuracyM: 8, isMock: false, capturedAt: new Date(clock).toISOString() }];
+    const stop = jest.spyOn(mocks.background, 'stop');
+    jest.mocked(repos.attendance.forDate).mockResolvedValue({ ...DAY, checkOutAt: new Date(clock).toISOString(), syncStatus: 'SYNCED' } as never);
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(stop).toHaveBeenCalled();
+    // the end of the route is where the day ended, and nothing waits for the next 15 minutes
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
+    const last = batch.mock.calls[1]![0].samples;
+    expect(last).toHaveLength(3);
+    expect(last.at(-1)).toMatchObject({ lat: 19.5, lng: 73.5, accuracyM: 8 });
+    expect(await store.count()).toBe(0);
+  });
+
+  it('simulator round 3 T2: tracking ended offline: what waits goes as soon as the phone is online, not 15 minutes later', async () => {
+    let clock = Date.parse('2026-12-23T04:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    extras = { fieldWorkStartedAt: new Date(clock - 60_000).toISOString() };
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
+    await act(async () => {
+      await mocks.background.emitSamples(1, new Date(clock));
+    });
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
+    clock += 60_000;
+    useApp.setState({ online: false });
+    await act(async () => {
+      await mocks.background.emitSamples(4, new Date(clock));
+    });
+    jest.mocked(repos.attendance.forDate).mockResolvedValue({ ...DAY, checkOutAt: new Date(clock).toISOString(), syncStatus: 'SYNCED' } as never);
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+    clock += 60_000;
+    useApp.setState({ online: true });
+    await act(async () => {
+      await actions.uploadGps(); // the reconnect sync: not forced, yet due
+    });
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(await store.count()).toBe(0);
+  });
+
   it.each([['dispose', () => actions.dispose()], ['sign-out', () => actions.logout()]])('P10-MS22: a syncTracking() still under way at %s does not set the timer again', async (_n, end) => {
     // only the date is fixed (the next edge is hours away); the timers are real
     jest.useFakeTimers({ now: new Date('2026-12-22T06:00:00Z'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'] });

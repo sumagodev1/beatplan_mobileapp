@@ -577,7 +577,10 @@
       "in": "Check-in {{time}}",
       "out": "Check-out {{time}}",
       "notOut": "not checked out"
-    }
+    },
+    "obsoleteClosed_one": "1 waiting change was closed",
+    "obsoleteClosed_other": "{{count}} waiting changes were closed",
+    "obsoleteClosedBody": "You kept the server's copy, and they no longer fit it (for example the end of a break that the server does not have). Nothing else was lost."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -2568,7 +2571,10 @@
     "offlineEmpty": "The day summary shows when you are online.",
     "note": "Counted by the server from what has synced.",
     "plannedDone": "Planned done",
-    "unplannedDone": "Unplanned ({{n}} done)"
+    "unplannedDone": "Unplanned ({{n}} done)",
+    "tasksDueDay": "{{tasks}} due that day",
+    "draftExpensesDay": "Expenses in draft for that day",
+    "emptyDay": "Nothing recorded for that day."
   },
   "attHistory": {
     "title": "{{attendance}} history",

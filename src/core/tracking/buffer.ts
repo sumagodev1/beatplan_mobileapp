@@ -55,6 +55,11 @@ export type BufferState = {
   retryAt?: number | null;
   /** Failed uploads in a row (the pause doubles: 2, 4, 8, 15 minutes). */
   failures?: number;
+  /**
+   * Simulator round 3 T2: tracking ended (check-out, end of tracking hours, stop): everything waiting goes now, in
+   * batches until none is left — also from the background and after a restart; cleared when the buffer is empty.
+   */
+  flush?: boolean;
 };
 export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
 /** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
@@ -153,13 +158,23 @@ export class GpsBuffer {
   /**
    * Should an upload run now? PHASE10 §2.2: at 200 waiting points or 15 minutes after the last upload (the first point
    * of a day goes at once) — except during the pause after a failed upload (P10-S8).
+   * Simulator round 3 T2: also when the oldest waiting point is 15 minutes old (the OS handed over a held batch just
+   * after an upload: those points do not wait another round), and when tracking ended (`flush`).
    */
   async due(): Promise<boolean> {
     const [waiting, st] = await Promise.all([this.store.count(), this.store.getState()]);
     if (!waiting) return false;
     const now = this.deps.now();
     if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
-    return waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= UPLOAD_EVERY_MS;
+    if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= UPLOAD_EVERY_MS) return true;
+    const oldest = Date.parse((await this.store.oldest(1))[0]?.t ?? '');
+    return Number.isFinite(oldest) && now - oldest >= UPLOAD_EVERY_MS;
+  }
+
+  /** Simulator round 3 T2: tracking ended — send everything waiting at the next chance (see `flush`). */
+  async requestFlush(): Promise<void> {
+    if (!(await this.store.count())) return;
+    await this.withState(async (st) => ({ next: { ...st, flush: true }, out: null }));
   }
 
   /** Back online (or the person tapped Send now): the pause after a failed upload ends. */
@@ -190,7 +205,11 @@ export class GpsBuffer {
         const f: InFlight = { batchId: this.deps.uuid(), ids: next.map((s) => s.id), dropped: st.droppedPending };
         return { next: { ...st, inFlight: f, droppedPending: 0 }, out: f };
       });
-      if (!flight) break;
+      if (!flight) {
+        // Nothing left: a flush asked for at the end of tracking is done.
+        await this.withState(async (st) => (st.flush ? { next: { ...st, flush: false }, out: null } : { out: null }));
+        break;
+      }
       const rows = await this.store.byIds(flight.ids);
       const body: BatchWire = {
         batchId: flight.batchId,

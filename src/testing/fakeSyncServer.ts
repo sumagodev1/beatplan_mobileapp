@@ -35,8 +35,14 @@ export class FakeServer {
     }
     if (!rec) return { operationId: id, status: 'REJECTED', error: { code: 'NOT_FOUND', message: 'no record' } };
     if (op.baseVersion !== rec.version) return { operationId: id, status: 'CONFLICT', serverVersion: rec.version, serverRecord: { ...rec }, error: { code: 'CONFLICT', message: 'changed' } };
+    // Like the server: a break action must fit the day as it is (INVALID_TRANSITION, a refusal that never succeeds).
+    if (op.action === 'break_start' || op.action === 'break_end') {
+      const reason = rec.checkOutAt ? 'BREAK_DAY_NOT_OPEN' : op.action === 'break_start' ? (rec.onBreakSince ? 'ALREADY_ON_BREAK' : null) : rec.onBreakSince ? null : 'NOT_ON_BREAK';
+      if (reason) return { operationId: id, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: reason, details: { reason } } };
+    }
     if (op.op === 'UPDATE') {
-      if (op.entity === 'attendance' && op.payload.checkOut) Object.assign(rec, { checkOutAt: op.clientTime, checkOutLat: op.payload.checkOutLat ?? null });
+      // a check-out during a break ends it
+      if (op.entity === 'attendance' && op.payload.checkOut) Object.assign(rec, { checkOutAt: op.clientTime, checkOutLat: op.payload.checkOutLat ?? null, onBreakSince: null });
       else {
         // Like the server: a record's `data` is merged per field (null clears a field).
         const { data, ...rest } = op.payload as Record<string, unknown>;

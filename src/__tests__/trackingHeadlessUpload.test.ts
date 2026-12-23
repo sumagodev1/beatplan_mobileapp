@@ -176,6 +176,41 @@ describe('P10-S8: background upload with the app not running', () => {
     expect(server.points).toBe(2);
   });
 
+  it('simulator round 3 T2: points the OS held go at once when they are 15 minutes old, even just after an upload', async () => {
+    await deliver();
+    clock += UPLOAD_EVERY_MS;
+    await deliver(); // the 15 minutes: one point goes
+    expect(server.calls).toHaveLength(2);
+    clock += 40_000;
+    // the OS hands over what it held: the oldest is more than 15 minutes old
+    await deliverSamples(Array.from({ length: 103 }, (_, i) => point(clock - 16 * 60_000 + i * 9_000)));
+    expect(server.points).toBe(105);
+    // a fresh point right after does not go on its own
+    clock += 30_000;
+    await deliver();
+    expect(server.points).toBe(105);
+  });
+
+  it('simulator round 3 T2: tracking hours end with the app not running: everything waiting goes now, in batches until none is left', async () => {
+    await saveTrackingWindow({ active: true, until: clock + 5 * 60_000, userId: 'u-1' });
+    await deliver();
+    clock += 60_000;
+    await store.append(Array.from({ length: 150 }, (_, i) => point(clock + i)));
+    expect(await tryNow()).toBe('NOT_DUE'); // under 200, 1 minute after the last upload
+    clock += 5 * 60_000; // 6 minutes after the last upload: still not due by the clock
+    await store.append(Array.from({ length: 1000 }, (_, i) => point(clock - 1000 + i))); // the OS hands over what it held
+    await deliverSamples([point(clock)]); // after the end: not stored; the window closes
+    expect(await loadTrackingWindow()).toMatchObject({ active: false });
+    expect(server.points).toBe(1001); // the budget: 2 batches per delivery
+    // 150 wait: under 200 and just after an upload — yet they go, with no new delivery and no 15 minutes
+    expect(await tryNow()).toBe('SENT');
+    expect(server.points).toBe(1151);
+    expect(await store.count()).toBe(0);
+    // done: a later stray point waits for the normal rules again
+    await store.append([point(clock + 1)]);
+    expect(await tryNow()).toBe('NOT_DUE');
+  });
+
   it('another person signed in, or nobody: nothing is sent', async () => {
     await deliver();
     expect(server.points).toBe(1);

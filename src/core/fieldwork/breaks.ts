@@ -46,6 +46,30 @@ export function isBreakOp(op: Pick<OutboxOperation, 'entity' | 'op' | 'action'>)
   return op.entity === 'attendance' && op.op === 'ACTION' && (op.action === BREAK_START || op.action === BREAK_END);
 }
 
+/**
+ * Simulator round 3 T3: after "Keep server copy" on an attendance day, the waiting break actions that no longer fit the
+ * server's day as it is now — a break end with no break open, a break start while one is open or after the day closed.
+ * They are closed quietly (the person is told); a check-out still goes (its own rules are the server's), and it ends an
+ * open break. Other records and other changes: nothing.
+ */
+export function obsoleteBreakFollowers(server: Record<string, unknown>, followers: readonly Pick<OutboxOperation, 'operationId' | 'entity' | 'op' | 'action' | 'payload'>[]): string[] {
+  let on = typeof server.onBreakSince === 'string' && !!server.onBreakSince;
+  let closed = typeof server.checkOutAt === 'string' && !!server.checkOutAt;
+  const out: string[] = [];
+  for (const f of followers) {
+    if (f.entity !== 'attendance') continue;
+    if (isBreakOp(f)) {
+      const fits = f.action === BREAK_START ? !on && !closed : on && !closed;
+      if (!fits) out.push(f.operationId);
+      else on = f.action === BREAK_START;
+    } else if (f.op === 'UPDATE' && (f.payload as { checkOut?: unknown } | null)?.checkOut === true) {
+      on = false;
+      closed = true;
+    }
+  }
+  return out;
+}
+
 /** Still counts: not closed by a resolution and not refused for good. */
 function live(op: BreakOp): boolean {
   if (op.resolution) return false;

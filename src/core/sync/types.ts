@@ -31,7 +31,8 @@ export type PushResultStatus =
  * suspected duplicate the user replaced with an existing customer, PHASE7 §4), DISCARDED (the user removed an op that
  * can never be sent from the phone — e.g. its customer left their scope; kept, with its payload, in the local log).
  */
-export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | null;
+/** OBSOLETE (simulator round 3 T3): a later change that no longer fits the server's copy kept by the person. */
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | 'OBSOLETE' | null;
 
 export type OutboxOperation = {
   operationId: string;
