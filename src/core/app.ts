@@ -316,7 +316,20 @@ const SYNC_STOP_TIMEOUT_MS = 5_000;
 /** Blocking codes from the HTTP client / sync engine. DEVICE_REVOKED is handled by the API interceptor (it needs details.wipe). */
 function blockFromServer(code: string, details?: Record<string, unknown>) {
   if (code === 'FORCE_UPDATE_REQUIRED') {
-    set({ gate: { kind: 'FORCE_UPDATE', reason: 'SERVER_REJECTED', storeUrl: '', latestVersionName: '' } });
+    // Simulator M3: the server's details (ForceUpdateDetails) say why and where; else keep what the phone already knew.
+    const prev = get().gate?.kind === 'FORCE_UPDATE' ? (get().gate as Extract<GateDecision, { kind: 'FORCE_UPDATE' }>) : null;
+    const d = details ?? {};
+    const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const reason = d.reason === 'BLOCKED_BUILD' || d.reason === 'BELOW_MINIMUM' ? d.reason : prev?.reason ?? 'SERVER_REJECTED';
+    set({ gate: { kind: 'FORCE_UPDATE', reason, storeUrl: str(d.storeUrl) ?? prev?.storeUrl ?? '', latestVersionName: str(d.latestVersionName) ?? prev?.latestVersionName ?? '' } });
+    if (!str(d.storeUrl) && !prev?.storeUrl) {
+      // the last app-config this phone saw names the store
+      void kv.getJSON<CachedPolicy>(KEYS.versionPolicy).then((c) => {
+        const url = c?.policy?.storeUrl;
+        const g = get().gate;
+        if (typeof url === 'string' && url && g?.kind === 'FORCE_UPDATE' && !g.storeUrl) set({ gate: { ...g, storeUrl: url } });
+      }).catch(() => undefined);
+    }
   } else if (code === 'MAINTENANCE_BLOCKED') {
     set({ gate: { kind: 'MAINTENANCE' } });
   } else if (code === 'UNAUTHENTICATED' && get().session === 'signedIn') {
@@ -342,7 +355,7 @@ function onApiError(e: unknown, method?: string) {
     const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
     void actions.handleDeviceRevoked(wipe);
   } else if (e.code === 'FORCE_UPDATE_REQUIRED' || e.code === 'MAINTENANCE_BLOCKED') {
-    blockFromServer(e.code);
+    blockFromServer(e.code, (e.details ?? undefined) as Record<string, unknown> | undefined);
   } else if (isMobileAccessForbidden(e.code, e.details) && get().session === 'signedIn') {
     // Review M5: the role lost the mobile access permission (it may keep the MOBILE channel): every /mobile/* route
     // answers 403, so nothing would ever sync. End the session like CHANNEL_NOT_ALLOWED; unsynced work stays encrypted.

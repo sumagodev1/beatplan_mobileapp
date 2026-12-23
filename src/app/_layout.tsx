@@ -107,6 +107,8 @@ function Gatekeeper() {
     else if (notice && top !== 'account-state' && top !== undefined) router.replace('/account-state');
     else if (session === 'signedIn' && locked && top !== 'unlock' && top !== undefined) router.replace('/unlock');
     else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
+    // Simulator M2: the block was lifted (foreground re-check, retry): leave the gate screen.
+    else if (!gateBlocks(gate) && (top === 'update-required' || top === 'maintenance')) router.replace('/');
   }, [gate, session, top, locked, notice]);
 
   return (

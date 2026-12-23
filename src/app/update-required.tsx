@@ -1,15 +1,11 @@
 import { router } from 'expo-router';
-import { Linking, Platform } from 'react-native';
+import { useState } from 'react';
+import { Linking } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { unsyncedTotal } from '../core/sync/types';
 import { env } from '../config/env';
 import { Body, Button, Card, Screen, Title } from '../ui/components';
-
-const FALLBACK_STORE = Platform.select({
-  ios: 'https://apps.apple.com/app/id0000000000',
-  default: 'market://details?id=com.sumago.beatplan',
-});
 
 /** Hard block. No back navigation, no dismiss. Unsynced data stays safe in the encrypted DB. */
 export default function UpdateRequired() {
@@ -17,6 +13,17 @@ export default function UpdateRequired() {
   const gate = useApp((s) => s.gate);
   const pending = useApp((s) => unsyncedTotal(s.counts));
   const info = gate?.kind === 'FORCE_UPDATE' ? gate : null;
+  const [checking, setChecking] = useState(false);
+  // Simulator M2: "Check again" asks the server; the gatekeeper leaves this screen when the block is lifted (also on
+  // every return to the foreground).
+  const recheck = async () => {
+    setChecking(true);
+    try {
+      await actions.checkGate();
+    } finally {
+      setChecking(false);
+    }
+  };
   const body =
     info?.reason === 'BLOCKED_BUILD'
       ? t('gate.blockedBody')
@@ -32,7 +39,13 @@ export default function UpdateRequired() {
           <Body>{t('gate.pendingWarning', { count: pending })}</Body>
         </Card>
       ) : null}
-      <Button testID="update-now" title={t('gate.updateNow')} onPress={() => Linking.openURL(info?.storeUrl || FALLBACK_STORE!)} />
+      {/* Simulator M3: only the store address the server gave (no address of our own). */}
+      {info?.storeUrl ? (
+        <Button testID="update-now" title={t('gate.updateNow')} onPress={() => void Linking.openURL(info.storeUrl)} />
+      ) : (
+        <Body testID="update-store-unknown" muted>{t('gate.storeUnknown')}</Body>
+      )}
+      <Button testID="update-recheck" variant="secondary" icon="refresh" title={t('gate.checkAgain')} loading={checking} onPress={() => void recheck()} />
       <Body muted>{t('gate.currentBuild', { version: env.appVersion, build: env.buildNumber })}</Body>
       {env.apiMode === 'mock' ? (
         // Dev-only escape hatch for the mock server; never rendered against the live backend.

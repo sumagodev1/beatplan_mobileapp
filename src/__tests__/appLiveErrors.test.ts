@@ -269,6 +269,12 @@ describe('server gates during a session (live HTTP client)', () => {
     expect(database.wipeDatabase).not.toHaveBeenCalled();
   });
 
+  it('simulator M3: a 426 keeps the server\'s store address and reason (BLOCKED_BUILD), nothing hard-coded', async () => {
+    mockRoutes.set('/auth/me', err(426, 'FORCE_UPDATE_REQUIRED', { reason: 'BLOCKED_BUILD', storeUrl: 'https://store.example.invalid/x', latestVersionName: '1.4.0', minimumSupportedBuild: 2 }));
+    await expect(api.me()).rejects.toMatchObject({ code: 'FORCE_UPDATE_REQUIRED' });
+    expect(useApp.getState().gate).toEqual({ kind: 'FORCE_UPDATE', reason: 'BLOCKED_BUILD', storeUrl: 'https://store.example.invalid/x', latestVersionName: '1.4.0' });
+  });
+
   it('MAINTENANCE_BLOCKED opens the maintenance gate', async () => {
     mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: { en: 'Back soon' } }));
     await expect(api.me()).rejects.toMatchObject({ code: 'MAINTENANCE_BLOCKED' });

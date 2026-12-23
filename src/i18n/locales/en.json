@@ -48,7 +48,9 @@
     "later": "Later",
     "currentBuild": "Version {{version}} (build {{build}})",
     "webLiveTitle": "Use the Beatplan phone app",
-    "webLiveBody": "For security, the field app cannot sign in to your organization from a web browser. Please install Beatplan on your Android or iPhone."
+    "webLiveBody": "For security, the field app cannot sign in to your organization from a web browser. Please install Beatplan on your Android or iPhone.",
+    "storeUnknown": "Update the app from your app store, or ask your administrator for the update.",
+    "checkAgain": "Check again"
   },
   "auth": {
     "orgTitle": "Organization code",
