@@ -27,7 +27,8 @@ const THUMB = 96;
 /** A picture that fails sooner than this after its list came is broken, not expired: no new list is asked for. */
 const RELOAD_AFTER_MS = 30_000;
 
-const expired = (p: CustomerPhoto) => linksExpired([p], Date.now());
+/** `expiresAt` is a server time: a phone clock that runs ahead must not call a fresh link expired. */
+const expired = (p: CustomerPhoto) => linksExpired([p], Date.now() - (useApp.getState().clockOffsetMs ?? 0));
 const olderThan = (at: number, ms: number) => Date.now() - at > ms;
 
 type PhotoState = { key: string; photos: CustomerPhoto[] | null; error: unknown; at: number };
@@ -75,13 +76,15 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
     setBroken(new Set());
     void q.load();
   };
-  // The key of a broken picture is its link: a new link is a new chance.
+  // The key of a broken picture is its link: a new link is a new chance. A list that just came is not asked for again
+  // (review 2 no. 9): with a wrong clock every new link would look expired, and request and error would never end.
+  const mayRefresh = () => q.online && olderThan(q.at, RELOAD_AFTER_MS);
   const onError = (p: CustomerPhoto) => {
-    if (q.online && (expired(p) || olderThan(q.at, RELOAD_AFTER_MS))) refreshLinks();
+    if (mayRefresh()) refreshLinks();
     else setBroken((s) => new Set(s).add(p.downloadUrl));
   };
   const show = (p: CustomerPhoto) => {
-    if (q.online && expired(p)) refreshLinks();
+    if ((expired(p) || broken.has(p.downloadUrl)) && mayRefresh()) refreshLinks();
     setOpenId(p.fileId);
   };
   const a11y = (p: CustomerPhoto, n: number) =>
