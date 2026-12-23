@@ -732,6 +732,7 @@
       "LEAVE_STARTED": "This {{leave}} has already started and can no longer be cancelled here. Ask your {{manager}}.",
       "OVERLAPPING_LEAVE": "You already have {{leave}} on some of these days.",
       "CORRECTION_PENDING": "A correction for this day is already waiting for a decision.",
+      "FILE_NOT_ALLOWED": "This photo or file cannot be attached here.",
       "FILE_NOT_OWNED": "This file belongs to someone else and cannot be used.",
       "FILE_EXISTS": "A different file with this id is already stored.",
       "HASH_MISMATCH": "The uploaded file does not match the one on this phone. Tap Retry to send it again.",

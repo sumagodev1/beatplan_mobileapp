@@ -17,6 +17,9 @@ import type { FieldRecordRow } from '../core/fieldwork/records';
 import type { LocalSyncInfo } from '../core/fieldwork/views';
 import Tasks from '../app/(app)/tasks/index';
 import TaskDetail from '../app/(app)/tasks/[id]';
+import SyncCentre from '../app/(app)/(tabs)/sync';
+import { syncInfoOf } from '../core/fieldwork/views';
+import type { OutboxOperation } from '../core/sync/types';
 import Leave from '../app/(app)/leave/index';
 import LeaveNew from '../app/(app)/leave/new';
 import Expenses from '../app/(app)/expenses/index';
@@ -150,6 +153,49 @@ describe.each(MATRIX)('%s / %s', (lang, scheme) => {
     if (params) useLocalSearchParams.mockReturnValue(params);
     render(el());
     expect(await screen.findByTestId(testID)).toBeTruthy();
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+});
+
+describe('§11.9.8: a refused task action names the field, in both forms of error.details', () => {
+  const COMMENT = [{ path: 'comment', code: 'REQUIRED' }];
+  const FILE = [{ path: 'fileIds', code: 'NOT_ALLOWED', params: { parentType: 'task' } }];
+  const CASES = ['en', 'hi', 'mr'].flatMap((lang) => [
+    [lang, 'comment, object', { issues: COMMENT }, 'errors.EVIDENCE_REQUIRED_comment'],
+    [lang, 'comment, bare list (older server / stored refusal)', COMMENT, 'errors.EVIDENCE_REQUIRED_comment'],
+    [lang, 'file, object', { issues: FILE }, 'errors.field.FILE_NOT_ALLOWED'],
+    [lang, 'file, bare list', FILE, 'errors.field.FILE_NOT_ALLOWED'],
+  ] as [string, string, unknown, string][]);
+  afterEach(() => act(async () => void (await i18n.changeLanguage('en'))));
+
+  it.each(CASES)('%s, %s: Sync card, task list and task screen say it', async (lang, _form, details, key) => {
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    const op = {
+      operationId: 'o1', seq: 1, entity: 'task', entityId: 't1', op: 'ACTION', action: 'submit', payload: {}, baseVersion: 2, dependsOn: null, status: 'FAILED', attempts: 1,
+      nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: 'x', lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: details,
+    } as unknown as OutboxOperation;
+    const text = i18n.t(key);
+    expect(text).not.toBe(i18n.t('errors.VALIDATION_FAILED'));
+
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    const card = render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(rawKeysOnScreen()).toEqual([]);
+    card.unmount();
+
+    const held = { row: row('task', TASK), sync: syncInfoOf([op]) };
+    jest.spyOn(actions, 'fieldRecordsWithSync').mockResolvedValue([held] as never);
+    const list = render(<Tasks />);
+    expect(await screen.findByTestId('task-t1-sync-reason')).toHaveTextContent(text);
+    list.unmount();
+
+    useLocalSearchParams.mockReturnValue({ id: 't1' });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue(held as never);
+    render(<TaskDetail />);
+    expect(await screen.findByTestId('task-sync-reason')).toHaveTextContent(text);
     expect(rawKeysOnScreen()).toEqual([]);
   });
 });
