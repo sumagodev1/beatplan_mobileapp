@@ -8,6 +8,7 @@
  *  - F: after Discard the phone shows the server's copy with every later queued change re-applied as it was queued.
  */
 import { getDb, wipeDatabase } from '../core/db/database';
+import { obsoleteBreakFollowers } from '../core/fieldwork/breaks';
 import { SqliteCursorStore, SqliteOutboxStore } from '../core/db/sqliteStores';
 import { createRepositories } from '../core/db/repositories';
 import { SyncEngine } from '../core/sync/syncEngine';
@@ -38,6 +39,8 @@ async function setup(opts: { crashOnInsert?: () => boolean; pull?: SyncTransport
   const transport: SyncTransport = { push: async (ops) => server.push(ops), pull: opts.pull ?? (async () => ({ changes: [], nextCursor: 'x', hasMore: false, resetRequired: false })) };
   const engine = new SyncEngine({
     store, transport, cursors: new SqliteCursorStore(getDb), applier: repos.applier, uuid: () => `op-${++n}`, jitter: () => 0,
+    // as the app wires it (simulator round 3 T3)
+    obsoleteAfterServerWin: (srv, followers) => obsoleteBreakFollowers(srv, followers),
     transaction: async <T,>(fn: () => Promise<T>) => {
       let out: T | undefined;
       await db.withTransactionAsync(async () => {
@@ -127,7 +130,7 @@ describe('A: one answer settles a record with three and more later edits, in the
 
   it('attendance: break start, break end, check-out and the next day\'s check-in behind a conflict — nothing stays stuck', async () => {
     for (const choice of ['KEEP_MINE', 'KEEP_SERVER'] as const) {
-      const { repos, server, engine, settle, open, db } = await setup();
+      const { repos, server, engine, settle, open, db, store } = await setup();
       const d1 = { id: 'd1', userId: 'u1', date: '2026-12-22', checkInAt: '2026-12-22T09:00:00.000Z', checkOutAt: null, version: 1 };
       server.recs.set('d1', { ...d1 } as SRec);
       await repos.applier.applyServerRecord('attendance', d1);
@@ -139,7 +142,6 @@ describe('A: one answer settles a record with three and more later edits, in the
         localChange: { checkOutAt: '2026-12-22T18:00:00.000Z', checkOutLat: 18.5, checkOutLng: 73.8 },
       });
       await engine.enqueue({ entity: 'attendance', entityId: 'd2', op: 'CREATE', payload: { date: '2026-12-23', checkInAt: '2026-12-23T09:00:00.000Z' }, baseVersion: null, dependsOn: out.operationId, clientTime: '2026-12-23T09:00:00.000Z' });
-      void end;
       if (choice === 'KEEP_SERVER') {
         await engine.syncNow({ force: true, pull: false });
         const c = (await open()).find((o) => o.status === 'CONFLICT')!;
@@ -151,7 +153,10 @@ describe('A: one answer settles a record with three and more later edits, in the
       }
       expect(await settle(choice)).toBe(choice === 'KEEP_MINE' ? 1 : 0);
       expect(await open()).toEqual([]);
-      expect(server.log).toEqual([...(choice === 'KEEP_MINE' ? ['d1:break_start'] : []), 'd1:break_end', `d1:${JSON.stringify({ checkOut: true, checkOutLat: 18.5 })}`, 'd2:CREATE']);
+      // Simulator round 3 T3: Keep server copy (no break on the server's day) closes the break end quietly — never a
+      // refusal — and the check-out follows without a second question.
+      expect(server.log).toEqual([...(choice === 'KEEP_MINE' ? ['d1:break_start', 'd1:break_end'] : []), `d1:${JSON.stringify({ checkOut: true, checkOutLat: 18.5 })}`, 'd2:CREATE']);
+      expect((await store.listAll()).find((o) => o.operationId === end.operationId)?.resolution).toBe(choice === 'KEEP_SERVER' ? 'OBSOLETE' : null);
       // the check-out keeps the moment it was made
       expect(server.recs.get('d1')!.checkOutAt).toBe('2026-12-22T18:00:00.000Z');
     }

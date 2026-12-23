@@ -175,7 +175,8 @@ describe('GPS buffer', () => {
     await buf.add([sample(1)]);
     expect(await buf.due()).toBe(true); // never sent
     await buf.upload(ok, 'mock');
-    await buf.add([sample(2)]);
+    tick(60_000);
+    await buf.add([sample(3660)]); // a fresh point (05:01, now) (simulator round 3 T2: a point waiting 15 minutes is due by its age)
     expect(await buf.due()).toBe(false);
     tick(UPLOAD_EVERY_MS);
     expect(await buf.due()).toBe(true);
