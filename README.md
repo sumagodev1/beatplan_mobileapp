@@ -31,12 +31,18 @@ EXPO_PUBLIC_API_MODE=live EXPO_PUBLIC_API_BASE_URL=http://<mac-ip>:3000/api/v1 n
 Environment variables (`.env.example`, copy to `.env.local`): `APP_ENV`, `EXPO_PUBLIC_API_MODE` (`mock` = built-in mock
 server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`. They are read when Metro bundles, so switching only needs a Metro restart.
 
-Made-up evidence never goes to a real server (P10-MS22, `src/core/native/registry.ts`). With `EXPO_PUBLIC_API_MODE=live`:
+Made-up evidence never goes to a real server (P10-MS22, `src/core/native/registry.ts`). With `EXPO_PUBLIC_API_MODE=live`
+the first two rows are allowed only when **both** hold (`src/core/native/simulationPolicy.ts`): a development build
+(`__DEV__`), and an API host that is this computer: `localhost`, `127.0.0.1`, `[::1]`, or `10.0.2.2` on an Android
+emulator. So selfies and visit photos can be tested on a simulator with `EXPO_PUBLIC_API_BASE_URL=http://localhost:3000/api/v1`,
+not with `http://<mac-ip>:3000`. Such photos are named `simulated-photo.jpg` (the file contract has no other field for it)
+and such positions carry `isMock: true` (a policy that blocks mock locations acts on them). Everywhere else, staging and
+release builds included:
 
-| Switch / device | Against a live API |
+| Switch / device | Against any other live API |
 |---|---|
 | `EXPO_PUBLIC_BG_LOCATION=mock` | refused: tracking is "not available", with the reason on Home, the tracking card, the Permission centre and in the Metro / device log; no other provider takes over |
-| Camera on a simulator | refused (it would send the bundled test photo): "This device has no camera"; the photo library works. A selfie, which only the camera may take, needs a phone or the mock API |
+| Camera on a simulator | refused (it would send the bundled test photo): "This device has no camera"; the photo library works. A selfie, which only the camera may take, needs a phone there |
 | Developer tools › "Simulated device" | not offered and has no effect; a build without the native modules stops with a clear message |
 | `EXPO_PUBLIC_PUSH=mock`, or `expo` without `EAS_PROJECT_ID` | allowed: the token is not evidence and is registered openly as provider `MOCK` (the server sends such pushes to its own mock) |
 | Foreground location | no switch: always the phone's own position (a simulator gives the position set in the simulator) |

@@ -88,7 +88,8 @@ export class MockBackgroundLocation implements BackgroundLocationAdapter {
   private errors = emitter<string>();
   private step = 0;
   config: BackgroundConfig | null = null;
-  constructor(private readonly perms: MockPermissions, private readonly autoTimer = false) {}
+  /** `flagged`: samples say `isMock` (they go to a live development server, P10-MS22). */
+  constructor(private readonly perms: MockPermissions, private readonly autoTimer = false, private readonly flagged = false) {}
 
   async start(config: BackgroundConfig) {
     const st = await this.perms.status('location');
@@ -118,7 +119,7 @@ export class MockBackgroundLocation implements BackgroundLocationAdapter {
       this.step += 1;
       out.push({
         t: new Date(at.getTime() + i * 1000).toISOString(), lat: MOCK_FIX.lat + this.step * 0.0002, lng: MOCK_FIX.lng + this.step * 0.0001,
-        acc: 15, speed: 1.2, heading: 45, isMock: false, battery: 80, provider: 'mock',
+        acc: 15, speed: 1.2, heading: 45, isMock: this.flagged, battery: 80, provider: 'mock',
       });
     }
     this.samples.emit(out);

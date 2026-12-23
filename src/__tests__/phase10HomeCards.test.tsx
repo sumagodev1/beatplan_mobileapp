@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
-import { actions, repos, useApp } from '../core/app';
+import { actions, IDLE_TRACKER, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
@@ -41,7 +41,7 @@ jest.mock('../core/security/biometric', () => ({ getBiometricCapability: jest.fn
 jest.mock('../config/env', () => ({ env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 } }));
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 
-const { router } = jest.requireMock('expo-router') as { router: { navigate: jest.Mock } };
+const { router } = jest.requireMock('expo-router') as { router: { navigate: jest.Mock; push: jest.Mock } };
 const PERMS = [
   'task.record.view', 'task.record.execute', 'exp.claim.view', 'exp.claim.submit', 'leave.request.create', 'leave.request.view', 'att.record.view', 'gps.live.view',
   'approval.inbox.view', 'portal.mobile.access', 'visit.record.view',
@@ -85,6 +85,33 @@ beforeEach(() => {
   jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ id: 'a1', status: 'PENDING', box: 'mine' }, { id: 'a2', status: 'APPROVED', box: 'mine' }] as never);
 });
 afterAll(() => i18n.changeLanguage('en'));
+
+describe('tracking is off', () => {
+  afterEach(() => useApp.setState({ tracker: IDLE_TRACKER }));
+  it.each(['en', 'hi', 'mr'])('P10-MS22 (%s): simulated positions refused: Home says why and opens the Permission centre', async (lang) => {
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    useApp.setState({ tracker: { ...IDLE_TRACKER, reason: 'SIMULATION_REFUSED' } });
+    render(<HomeScreen />);
+    const card = await screen.findByTestId('home-tracking-off');
+    const text = i18n.t('tracking.reason.SIMULATION_REFUSED');
+    expect(card).toHaveTextContent(text);
+    expect(card.props.accessibilityLabel).toBe(text);
+    expect(rawKeysOnScreen()).toEqual([]);
+    fireEvent.press(card);
+    expect(router.push).toHaveBeenCalledWith('/(app)/permissions');
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+  it('an ordinary reason (not checked in) shows no warning', async () => {
+    useApp.setState({ tracker: { ...IDLE_TRACKER, reason: 'NOT_CHECKED_IN' } });
+    render(<HomeScreen />);
+    expect(await screen.findByTestId('home-tasks-overdue')).toBeTruthy();
+    expect(screen.queryByTestId('home-tracking-off')).toBeNull();
+  });
+});
 
 describe('which cards show', () => {
   it('module, permission and team decide', () => {

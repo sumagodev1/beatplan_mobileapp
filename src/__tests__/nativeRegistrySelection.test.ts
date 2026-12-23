@@ -2,8 +2,10 @@
  * Which device layer an installed app really gets (native/registry.ts). Jest itself always gets the simulated one, so
  * each case loads the registry as the app does: without JEST_WORKER_ID, with its own env and native modules.
  */
-type Env = { apiMode: 'mock' | 'live'; bgLocation: 'expo' | 'licensed' | 'mock'; push: 'mock' | 'expo' | 'fcm-apns'; easProjectId: string | null };
-const mockEnv: Env = { apiMode: 'live', bgLocation: 'expo', push: 'fcm-apns', easProjectId: null };
+type Env = { apiMode: 'mock' | 'live'; bgLocation: 'expo' | 'licensed' | 'mock'; push: 'mock' | 'expo' | 'fcm-apns'; easProjectId: string | null; apiBaseUrl: string };
+const STAGING = 'https://staging-api.example.com/api/v1';
+const LOCAL = 'http://localhost:3000/api/v1';
+const mockEnv: Env = { apiBaseUrl: STAGING, apiMode: 'live', bgLocation: 'expo', push: 'fcm-apns', easProjectId: null };
 let mockMissing: string[] = [];
 let mockIsDevice = true;
 const mockCapture = jest.fn(async () => ({ uri: 'file:///real.jpg' }));
@@ -20,7 +22,7 @@ jest.mock('../core/native/expo/files', () => ({ expoFiles: { real: 'files' } }))
 
 type Registry = typeof import('../core/native/registry');
 function load(env: Partial<Env> = {}): Registry {
-  Object.assign(mockEnv, { apiMode: 'live', bgLocation: 'expo', push: 'fcm-apns', easProjectId: null }, env);
+  Object.assign(mockEnv, { apiBaseUrl: STAGING, apiMode: 'live', bgLocation: 'expo', push: 'fcm-apns', easProjectId: null }, env);
   const worker = process.env.JEST_WORKER_ID;
   let r!: Registry;
   delete process.env.JEST_WORKER_ID;
@@ -137,4 +139,37 @@ it('P10-MS22: a simulator with a live API: no test photo as evidence; the librar
   await phone.camera.capture({ source: 'camera' });
   expect(mockCapture).toHaveBeenCalledTimes(2);
   await expect(phone.permissions.status('camera')).resolves.toMatchObject({ state: 'granted' });
+});
+
+describe('P10-MS22: our own development server on this computer', () => {
+  const setDev = (v: boolean) => ((globalThis as { __DEV__?: boolean }).__DEV__ = v);
+  afterEach(() => setDev(true));
+
+  it('development build + this computer: simulated camera and positions work, marked as simulated', async () => {
+    mockIsDevice = false;
+    const n = load({ apiBaseUrl: LOCAL, bgLocation: 'mock' }).native();
+    await expect(n.camera.capture({ source: 'camera' })).resolves.toMatchObject({ mime: 'image/jpeg', name: 'simulated-photo.jpg' });
+    await expect(n.camera.capture({ source: 'library' })).resolves.toEqual({ uri: 'file:///real.jpg' });
+    await expect(n.permissions.status('camera')).resolves.toMatchObject({ state: 'granted' });
+    const bg = n.background as import('../core/native/mocks').MockBackgroundLocation;
+    expect(n.background.unavailable).toBeUndefined();
+    await bg.start({ intervalSec: 3600 } as never);
+    const [sample] = await bg.emitSamples(1);
+    await bg.stop(); // before the checks: a failed one must not leave the timer running
+    expect(sample).toMatchObject({ isMock: true, provider: 'mock' });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a release build with localhost', LOCAL, false],
+    ['staging', STAGING, true],
+    ['a LAN address', 'http://192.168.1.20:3000/api/v1', true],
+    ['a look-alike host', 'http://localhost.example.com/api/v1', true],
+  ])('%s: both stay refused', async (_n, apiBaseUrl, dev) => {
+    mockIsDevice = false;
+    setDev(dev);
+    const n = load({ apiBaseUrl, bgLocation: 'mock' }).native();
+    await expect(n.camera.capture({ source: 'camera' })).rejects.toMatchObject({ capability: 'camera', state: 'unavailable' });
+    expect(n.background.unavailable).toBe('SIMULATION_REFUSED');
+  });
 });
