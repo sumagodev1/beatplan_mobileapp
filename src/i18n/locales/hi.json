@@ -2103,6 +2103,30 @@
       "start": "पहला बिंदु",
       "latest": "नवीनतम बिंदु",
       "openPerson": "यह दिन खोलें"
+    },
+    "customer": {
+      "photosOffline": "सर्वर की फ़ोटो देखने के लिए इंटरनेट चाहिए।",
+      "photosNone": "अभी कोई फ़ोटो नहीं है।",
+      "photoLabel": "{{name}} की फ़ोटो {{n}}, {{when}}। बड़ा करके खोलें।",
+      "photoWaiting": "फ़ोटो अपलोड होना बाकी है",
+      "photoFailed": "फ़ोटो अपलोड नहीं हो सकी",
+      "activity": "गतिविधि",
+      "activityNone": "यहाँ अभी तक कुछ नहीं हुआ है।",
+      "activityOffline": "गतिविधि इस फ़ोन पर सेव नहीं है। देखने के लिए इंटरनेट से जुड़ें।",
+      "activityHidden": "आप इस {{customer}} की गतिविधि नहीं देख सकते।",
+      "activityMore": "पुरानी गतिविधि दिखाएँ",
+      "kind": {
+        "VISIT": "{{visit}}",
+        "TASK": "{{task}}",
+        "NOTE": "नोट",
+        "ISSUE": "समस्या",
+        "VERIFICATION": "सत्यापन",
+        "OTHER": "अपडेट"
+      },
+      "check": {
+        "VERIFIED": "जानकारी सत्यापित हुई",
+        "REJECTED": "जानकारी स्वीकार नहीं हुई"
+      }
     }
   },
   "teamExceptions": {

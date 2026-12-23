@@ -2103,6 +2103,30 @@
       "start": "First point",
       "latest": "Latest point",
       "openPerson": "Open this day"
+    },
+    "customer": {
+      "photosOffline": "Photos from the server need a connection.",
+      "photosNone": "No photos yet.",
+      "photoLabel": "Photo {{n}} of {{name}}, {{when}}. Opens it larger.",
+      "photoWaiting": "Photo waiting to upload",
+      "photoFailed": "Photo could not be uploaded",
+      "activity": "Activity",
+      "activityNone": "Nothing has happened here yet.",
+      "activityOffline": "Activity is not saved on this phone. Connect to load it.",
+      "activityHidden": "You cannot see the activity of this {{customer}}.",
+      "activityMore": "Show earlier activity",
+      "kind": {
+        "VISIT": "{{visit}}",
+        "TASK": "{{task}}",
+        "NOTE": "Note",
+        "ISSUE": "Issue",
+        "VERIFICATION": "Verification",
+        "OTHER": "Update"
+      },
+      "check": {
+        "VERIFIED": "Details verified",
+        "REJECTED": "Details not accepted"
+      }
     }
   },
   "teamExceptions": {

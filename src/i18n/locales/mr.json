@@ -2103,6 +2103,30 @@
       "start": "पहिला बिंदू",
       "latest": "शेवटचा बिंदू",
       "openPerson": "हा दिवस उघडा"
+    },
+    "customer": {
+      "photosOffline": "सर्व्हरवरील फोटो पाहण्यासाठी इंटरनेट हवे.",
+      "photosNone": "अजून फोटो नाहीत.",
+      "photoLabel": "{{name}} चा फोटो {{n}}, {{when}}. मोठा करून उघडा.",
+      "photoWaiting": "फोटो अपलोड होणे बाकी आहे",
+      "photoFailed": "फोटो अपलोड होऊ शकला नाही",
+      "activity": "घडामोडी",
+      "activityNone": "येथे अजून काही घडले नाही.",
+      "activityOffline": "घडामोडी या फोनवर सेव्ह नाहीत. पाहण्यासाठी इंटरनेटशी जोडा.",
+      "activityHidden": "तुम्ही या {{customer}} च्या घडामोडी पाहू शकत नाही.",
+      "activityMore": "आधीच्या घडामोडी दाखवा",
+      "kind": {
+        "VISIT": "{{visit}}",
+        "TASK": "{{task}}",
+        "NOTE": "नोंद",
+        "ISSUE": "समस्या",
+        "VERIFICATION": "पडताळणी",
+        "OTHER": "अपडेट"
+      },
+      "check": {
+        "VERIFIED": "माहिती पडताळली",
+        "REJECTED": "माहिती स्वीकारली नाही"
+      }
     }
   },
   "teamExceptions": {

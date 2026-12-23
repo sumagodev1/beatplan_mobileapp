@@ -2,6 +2,8 @@
  * App composition root: wires storage, API (mock or live), sync engine and stores.
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
+import { COMMENT_QUEUE, CommentQueue } from './mine/commentQueue';
+import { customerTimelineSchema, localSubmission, mergeSubmissions, mySubmissionPageSchema, type CustomerPhoto, type MySubmission, type QueuedComment, type SubmissionRow } from './mine/reads';
 import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
 import type { ApprovalBulkBody, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamTaskCreateBody, TeamTaskQuery, TeamTaskTransitionBody } from './team/api';
 import NetInfo from '@react-native-community/netinfo';
@@ -75,7 +77,7 @@ import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
 import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
-import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
+import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
@@ -498,8 +500,24 @@ const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
   customer: 'customers', visit: 'visits', attendance: 'attendance', task: 'tasks', expense_claim: 'expenses', leave_request: 'leave',
 };
 
+/** PHASE10 §11.9.3: task comments waiting on the phone (their route takes them one by one, not through sync push). */
+const commentQueue = new CommentQueue({
+  list: () => repos.fieldRecords.list(COMMENT_QUEUE),
+  put: (row) => repos.fieldRecords.put(row),
+  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id),
+  send: (taskId, body, key) => api.taskComment(taskId, body, key),
+  uuid,
+  now: Date.now,
+});
+async function sendComments() {
+  const epoch = sessionEpoch;
+  const live = () => epoch === sessionEpoch && get().session === 'signedIn' && get().online;
+  // The kept thread gets the sent comment too, so it stays visible offline.
+  for (const taskId of await commentQueue.flush(live)) await actions.taskThread(taskId).catch(() => undefined);
+}
+
 async function pendingWorkOnPhone(): Promise<PendingWork> {
-  const [ops, files, samples, drafts] = await Promise.all([
+  const [ops, files, samples, drafts, comments] = await Promise.all([
     engine.counts().then(unsyncedTotal).catch(() => 0),
     new SqliteFileRefStore(getDb)
       .listAll()
@@ -510,8 +528,10 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
       .catch(() => 0),
     gpsStore().count().catch(() => 0),
     repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length).catch(() => 0),
+    commentQueue.unsent().then((c) => c.length).catch(() => 0),
   ]);
-  return { ops, files, samples, drafts };
+  // A comment still on the phone is a change that a logout would lose, like a queued one.
+  return { ops: ops + comments, files, samples, drafts };
 }
 
 /**
@@ -969,6 +989,8 @@ export const actions = {
       if (!report.error && (await releaseForbiddenOps()) > 0) setTimeout(() => void actions.syncNow(), 0);
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await fileQueue.run().catch(() => undefined);
+      // PHASE10 §11.9.3: comments after the changes of their tasks.
+      if (!report.error) await sendComments().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
       if (!report.error) await actions.uploadGps().catch(() => undefined);
       // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
@@ -2089,6 +2111,55 @@ export const actions = {
   reassignTeamTask: (id: string, body: { version: number; userId: string; reason: string }, key: string) => online(() => api.reassignTeamTask(id, body, key)),
   teamTaskTransition: (id: string, body: TeamTaskTransitionBody, key: string) => online(() => api.teamTaskTransition(id, body, key)),
   teamTaskComment: (id: string, body: string, key: string) => online(() => api.teamTaskComment(id, { body }, key)),
+  // ---------- PHASE10 §11.9: customer page, task thread, my form submissions ----------
+  /** Pictures with short-lived links: online only, handed to the open screen and never kept. */
+  customerPhotos: (id: string): Promise<CustomerPhoto[]> => online(() => api.customerPhotos(id)),
+  /** Pictures of this customer still waiting to upload from this phone. */
+  async waitingCustomerPhotos(id: string): Promise<{ id: string; uri: string; failed: boolean }[]> {
+    return (await new SqliteFileRefStore(getDb).listAll())
+      .filter((f) => f.parentType === 'customer' && f.parentId === id && f.status !== 'UPLOADED' && f.status !== 'LOCAL_MISSING' && f.mime.startsWith('image/'))
+      .map((f) => ({ id: f.id, uri: resolveUri(f.localUri), failed: f.status === 'FAILED' }));
+  },
+  /** First page kept for offline; older pages are read when asked for. */
+  customerTimeline: (id: string) =>
+    cachedRead(`customerTimeline:${id}`, canViewCustomerActivity(get().bootstrap), () => api.customerTimeline(id), (r) => parseOr(customerTimelineSchema, r)),
+  moreCustomerTimeline: (id: string, cursor: string) => online(() => api.customerTimeline(id, cursor)),
+  /** A task I see with its comments. Comments this phone sent before the answer are in it: their local copies go. */
+  async taskThread(id: string) {
+    const sent = (await commentQueue.all().catch(() => [])).filter((c) => c.taskId === id && c.state === 'SENT').map((c) => c.id);
+    const res = await cachedRead(`taskThread:${id}`, canViewTasks(get().bootstrap), () => api.taskThread(id), (r) => parseOr(teamTaskDetailSchema, r));
+    if (res.cached && !res.error && sent.length) await commentQueue.forgetSent(sent).catch(() => undefined);
+    return res;
+  },
+  async queuedComments(taskId?: string): Promise<QueuedComment[]> {
+    const all = await commentQueue.all();
+    return taskId ? all.filter((c) => c.taskId === taskId) : all.filter((c) => c.state !== 'SENT');
+  },
+  /** Saved on the phone first, sent with the next sync (at once when online). */
+  async addTaskComment(taskId: string, body: string) {
+    if (!canViewTasks(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false);
+    if (!body.trim()) return;
+    await commentQueue.add(taskId, body.trim());
+    await afterLocalWrite();
+  },
+  async retryTaskComment(id: string) {
+    await commentQueue.retry(id);
+    await afterLocalWrite();
+  },
+  async discardTaskComment(id: string) {
+    await commentQueue.discard(id);
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
+  },
+  /** First page kept for offline; the ones on this phone are merged in by `submissionRows`. */
+  mySubmissions: () => cachedRead('mySubmissions', canFillForms(get().bootstrap), () => api.mySubmissions(), (r) => parseOr(mySubmissionPageSchema, r)),
+  moreSubmissions: (cursor: string) => online(() => api.mySubmissions(cursor)),
+  async submissionRows(server: readonly MySubmission[]): Promise<SubmissionRow<LocalSyncInfo>[]> {
+    const local = (await actions.fieldRecordsWithSync('form_submission')).flatMap(({ row, sync }) => {
+      const item = localSubmission(row.record, row.id);
+      return item ? [{ item, sync }] : [];
+    });
+    return mergeSubmissions(server, local);
+  },
   approvalsBulk: (body: ApprovalBulkBody, key: string) => online(() => api.approvalsBulk(body, key)),
   approvalDelegations: () => cachedRead('delegations', canViewApprovals(get().bootstrap), () => api.approvalDelegations(), (r) => (Array.isArray(r) ? (r as Delegation[]) : null)),
   createDelegation: (body: DelegationBody, key: string) => online(() => api.createDelegation(body, key)),

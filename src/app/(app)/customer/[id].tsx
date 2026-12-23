@@ -13,6 +13,7 @@ import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { FormRenderer } from '../../../ui/forms/FormRenderer';
+import { CustomerActivity, CustomerPhotos } from '../../../ui/customerExtras';
 import { CUSTOMER_LISTS, useCustomerCustomFields, useMasters, VerificationBadge } from '../../../ui/customers';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { MASTER_LIST } from '../../../core/masterLists';
@@ -24,7 +25,8 @@ const LISTS = [...CUSTOMER_LISTS, MASTER_LIST.visitOutcome, MASTER_LIST.visitPur
 
 /**
  * MB-15 Customer details (PHASE7 §8): profile with the Phase 7 fields, contacts, verification badge, the beats it is
- * on, and Customer 360 lite — upcoming and recent visits stored on this phone. Fully offline (local data only).
+ * on, and Customer 360 lite — upcoming and recent visits stored on this phone, all offline. PHASE10 §11.9.2 adds the
+ * photos (online) and, with `customer.record.view`, the activity list from the server (last copy offline).
  */
 export default function CustomerDetailRoute() {
   const { t } = useTranslation();
@@ -174,6 +176,8 @@ function CustomerDetail() {
         )}
       </Card>
 
+      <CustomerPhotos customerId={c.id} name={c.name} />
+
       <SectionLabel text={t('customers.section.contacts')} />
       {c.contacts.length ? (
         <Card testID="customer-contacts">
@@ -215,6 +219,8 @@ function CustomerDetail() {
       <SectionLabel text={t('customers.recent')} />
       {recent.length ? recent.map(visitRow) : <Empty icon="history" message={t('customers.noRecent')} />}
       <Body muted>{t('customers.visitsOnPhone')}</Body>
+
+      <CustomerActivity customerId={c.id} />
 
       {hasCustom && custom.status === 'ready' ? (
         <>

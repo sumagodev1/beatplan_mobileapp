@@ -1,5 +1,6 @@
 import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
+import { createLiveMineApi } from '../mine/api';
 import { createLiveTeamApi } from '../team/api';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
@@ -16,6 +17,7 @@ import { fileMetaSchema, fileUploadTicketSchema, notificationItemSchema, notific
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
   return {
     ...createLiveTeamApi(http),
+    ...createLiveMineApi(http),
     async appConfig() {
       const raw = await http.request<unknown>('/app-config', { auth: false });
       const policy = parsePolicy(raw);

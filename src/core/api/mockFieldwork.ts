@@ -639,6 +639,12 @@ export function createMockFieldwork(deps: {
       };
     },
     mockForms: () => [MOCK_SURVEY_FORM],
+    /** My live records of one kind (PHASE10 §11.9: task thread, my submissions). */
+    async ownRecords(entity: 'task' | 'form_submission'): Promise<Rec[]> {
+      const s = await load();
+      const u = await deps.user();
+      return Object.values(s.records[entity]).filter((r) => r._user === u.id && !r._deleted);
+    },
 
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
     async pull(dataset: string, cursor: string | null): Promise<PullResponse> {
