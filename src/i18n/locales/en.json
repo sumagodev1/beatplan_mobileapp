@@ -323,7 +323,16 @@
       "title": "Not completed — more is needed",
       "body": "The server did not complete this {{visit}}. Add what is missing and send it again; what you entered is kept.",
       "open": "Add and send again",
-      "formNote": "Add what is missing. Submit sends this {{visit}} again."
+      "formNote": "Add what is missing. Submit sends this {{visit}} again.",
+      "endsNow": "The {{visit}} will end now.",
+      "withdraw": "Put the {{visit}} back in progress",
+      "withdrawTitle": "Put the {{visit}} back in progress?",
+      "withdrawBody": "The completion the server refused will not be sent. Everything you entered stays on this phone: outcome, notes, photos, signature, documents, form answers and follow-up. It all comes back when you complete again. You can then complete later, mark as missed or take another step.",
+      "withdrawConfirm": "Put back in progress",
+      "withdrawFailed": "This could not be done. Try again.",
+      "cancelTitle": "Stop for now?",
+      "cancelBody": "Nothing is sent. What you changed here is not kept, but the refused completion stays on this phone with everything entered before. Open it again with “Add and send again”.",
+      "cancelConfirm": "Stop"
     }
   },
   "customers": {
@@ -519,7 +528,9 @@
         "form": "Form needed",
         "other": "More details needed ({{code}})",
         "outcome": "Outcome needed",
-        "minimum_time": "The {{visit}} was shorter than the minimum time"
+        "minimum_time": "The {{visit}} was shorter than the minimum time",
+        "form_values": "Some form answers were not accepted — check them",
+        "outcome_value": "The outcome was not accepted — choose it again"
       },
       "commentLabel": "Comment",
       "commentRequired": "Enter a comment.",

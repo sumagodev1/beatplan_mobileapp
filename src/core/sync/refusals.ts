@@ -172,13 +172,24 @@ export function completionRefusal(
   const evidence = evidenceMissing(op);
   if (evidence) return evidenceResolvable(evidence) ? null : { missing: evidence, minutes: null };
   if (op.lastErrorCode !== 'VALIDATION_FAILED') return null;
-  const issues = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
-  const hit = Array.isArray(issues) ? (issues as { code?: unknown; params?: Record<string, unknown> }[]).find((i) => i?.code === 'MIN_DURATION') : undefined;
-  if (!hit) return null;
-  const p = hit.params ?? {};
+  const raw = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
+  const issues = Array.isArray(raw) ? (raw as { code?: unknown; path?: unknown; params?: Record<string, unknown> }[]) : [];
+  // Review 3bcfab4 #6: answers of the purpose's form (`payload.form…`) or an outcome (`payload.outcome[s]`) the server
+  // did not take are fixed on the visit too; any other issue keeps the general card.
+  const kindOf = (i: (typeof issues)[number]): string | null => {
+    if (i?.code === 'MIN_DURATION') return 'minimum_time';
+    const path = typeof i?.path === 'string' ? i.path : '';
+    if (/^(payload\.)?form(\.|$)/.test(path)) return 'form_values';
+    if (/^(payload\.)?outcomes?(\.|\[|$)/.test(path)) return 'outcome_value';
+    return null;
+  };
+  const kinds = issues.map(kindOf);
+  if (!kinds.length || kinds.some((k) => k === null)) return null;
+  const hit = issues.find((i) => i?.code === 'MIN_DURATION');
+  const p = hit?.params ?? {};
   const lasted = typeof p.actualMinutes === 'number' ? p.actualMinutes : typeof p.minutes === 'number' ? p.minutes : null;
   const required = typeof p.minMinutes === 'number' ? p.minMinutes : typeof p.required === 'number' ? p.required : null;
-  return { missing: ['minimum_time'], minutes: lasted !== null && required !== null ? { lasted: Math.floor(lasted), required } : null };
+  return { missing: [...new Set(kinds as string[])], minutes: hit && lasted !== null && required !== null ? { lasted: Math.floor(lasted), required } : null };
 }
 
 /** §11.8.7: the op's customer left the user's list (the pull tombstoned it); the change was kept, not sent. */

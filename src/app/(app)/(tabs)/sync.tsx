@@ -666,7 +666,7 @@ function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }
 function CompletionFix({ op, refusal }: { op: OutboxOperation; refusal: NonNullable<ReturnType<typeof completionRefusal>> }) {
   const { t } = useTranslation();
   const kinds = refusal.missing;
-  const code = op.lastErrorCode === EVIDENCE_REQUIRED ? (kinds.length ? `${EVIDENCE_REQUIRED} · ${kinds.join(', ')}` : EVIDENCE_REQUIRED) : `${op.lastErrorCode ?? ''} · MIN_DURATION`;
+  const code = kinds.length ? `${op.lastErrorCode ?? ''} · ${kinds.join(', ')}` : (op.lastErrorCode ?? '');
   return (
     <>
       <Body testID="op-completion-fix">{t('sync.completionFix.help')}</Body>
@@ -676,6 +676,8 @@ function CompletionFix({ op, refusal }: { op: OutboxOperation; refusal: NonNulla
         </Body>
       ))}
       {kinds.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
+      {/* Review 3bcfab4 (accepted): after a minimum-time refusal the visit ends when it is sent again. */}
+      {kinds.includes('minimum_time') ? <Body testID="op-completion-ends-now">{t('visit.fix.endsNow')}</Body> : null}
       <Body testID="op-completion-fix-kept" muted>{t('sync.completionFix.kept')}</Body>
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code })}</Body>
       <Button testID="op-completion-open" icon="visit" title={t('sync.completionFix.open')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id: op.entityId } })} />

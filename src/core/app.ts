@@ -51,7 +51,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { initialState, needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
+import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
@@ -90,7 +90,7 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import type { BatchAnswer, GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
@@ -1596,11 +1596,23 @@ export const actions = {
    * signature, the purpose's form, an outcome, the minimum time), or null. `missing` = the server's items
    * (`minimum_time` for a too-short visit); `minutes` = lasted / required when the server said.
    */
-  async refusedCompletion(visitId: string): Promise<{ operationId: string; missing: string[]; minutes: { lasted: number; required: number } | null; gps: boolean } | null> {
+  /**
+   * The visit's completion refused for something the person adds on the visit, or null. `place`: sending it again takes
+   * a NEW position (review 3bcfab4 #1: only when the GPS position was what was missing, or after a minimum-time refusal —
+   * new time and new place together); otherwise the position recorded with the completion goes again unchanged and
+   * nothing is located. `gps`: that new position is required. `at`: the completion's recorded time — the time the
+   * server measures the minimum at, unless `retimed` (after a minimum-time refusal it ends now).
+   */
+  async refusedCompletion(visitId: string): Promise<{
+    operationId: string; missing: string[]; minutes: { lasted: number; required: number } | null; gps: boolean; place: boolean; at: string; retimed: boolean;
+  } | null> {
     const wf = get().bootstrap?.workflows.visit;
     for (const op of (await engine.unsyncedOpsFor(visitId)).filter((o) => o.entity === 'visit')) {
       const r = completionRefusal(op, isCompletionOp(wf, op));
-      if (r) return { operationId: op.operationId, ...r, gps: r.missing.includes('gps') || needsGps(completionTransition(wf, op)) };
+      if (!r) continue;
+      const retimed = r.missing.includes('minimum_time');
+      const place = retimed || r.missing.includes('gps');
+      return { operationId: op.operationId, ...r, gps: place && (r.missing.includes('gps') || needsGps(completionTransition(wf, op))), place, at: op.clientTime, retimed };
     }
     return null;
   },
@@ -1626,7 +1638,9 @@ export const actions = {
     ].filter((f): f is NonNullable<typeof f> => !!f);
     const fu = p.followUp;
     const followUp = fu ? { kind: fu.kind, date: fu.date, note: fu.note ?? '', purposeCode: fu.purposeCode ?? null, taskCategoryCode: fu.taskCategoryCode ?? null } : null;
-    await actions.saveDraft(draftKey('visit', 'complete', op.entityId), { choice: p.outcome ?? null, notes: p.notes ?? '', ...(followUp ? { followUp } : {}) }, files as NewFileRef[]);
+    // review 3bcfab4 #5: a reason typed for the transition went as `comment` when no notes were sent
+    const typed = typeof p.notes === 'string' && p.notes ? p.notes : typeof (p as { comment?: unknown }).comment === 'string' ? (p as { comment: string }).comment : '';
+    await actions.saveDraft(draftKey('visit', 'complete', op.entityId), { choice: p.outcome ?? null, notes: typed, ...(followUp ? { followUp } : {}) }, files as NewFileRef[]);
     if (p.form && typeof p.form.formKey === 'string' && p.form.values && typeof p.form.values === 'object') {
       const named = new Set<string>();
       const walk = (v: unknown): void => (typeof v === 'string' ? void named.add(v) : Array.isArray(v) ? v.forEach(walk) : undefined);
@@ -1634,6 +1648,57 @@ export const actions = {
       const formFiles = [...named].map((id) => stored.get(id)).filter((f): f is LocalFileRef => !!f).map(newFileRefOf);
       await actions.saveDraft(visitFormDraftKey(op.entityId, p.form.formKey), p.form.values, formFiles);
     }
+    return true;
+  },
+  /**
+   * Review 3bcfab4 #3: "Put the visit back in progress" — a refused completion the person cannot fix now (a signature
+   * needed and the customer gone) is taken back, confirmed on the visit. Everything it carried goes into the visit's
+   * drafts first (outcome, notes, follow-up, photos, signature, documents, form answers); then, in ONE transaction, the
+   * op is closed (DISCARDED, logged), the visit's copy goes back to the state it completed from, the upload rows of
+   * its files go (the files the drafts name stay on the phone, the others are deleted) and the visits are pulled again
+   * whole (the server's copy). Offline too. An app stopped after the drafts and before the transaction finds the op
+   * still refused and the same drafts — doing it again is safe. False when there is no such refusal.
+   */
+  async withdrawRefusedCompletion(operationId: string): Promise<boolean> {
+    assertFieldAction('visit.execute');
+    const wf = get().bootstrap?.workflows.visit;
+    const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    if (!op || !completionRefusal(op, isCompletionOp(wf, op))) return false;
+    const v = await repos.visits.get(op.entityId);
+    if (!v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
+    if (!(await actions.reopenRefusedCompletion(operationId))) return false;
+    const formKey = (op.payload as { form?: { formKey?: unknown } }).form?.formKey;
+    const drafts = await Promise.all([
+      actions.loadDraft(draftKey('visit', 'complete', v.id)),
+      typeof formKey === 'string' ? actions.loadDraft(visitFormDraftKey(v.id, formKey)) : Promise.resolve(null),
+    ]);
+    const kept = new Set(drafts.flatMap((d) => (d?.files ?? []).map((f) => f.id)));
+    const tr = completionTransition(wf, op);
+    const back = tr && wf && stateOf(wf, tr.from) ? tr.from : (wf?.states.find((x) => x.category === 'IN_PROGRESS')?.code ?? v.status);
+    const store = new SqliteFileRefStore(syncDb);
+    const wiped: LocalFileRef[] = [];
+    // what waited on the completion (a later step of the same visit) cannot go without it
+    const dependents = await engine.dependentsOf(operationId);
+    const closed = await engine.discard(operationId, (o) => o.status === 'FAILED', async (o) => {
+      await syncRepos.opLog.add('WITHDRAWN_COMPLETION', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
+      const cur = (await repos.visits.get(v.id)) ?? v;
+      await repos.visits.upsert({ ...cur, status: back, outcome: null, completedAt: null, checkOutAt: null, checkOutLat: null, checkOutLng: null });
+      const COMPLETION_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'formSubmissionId', FOLLOW_UP_REQUESTED_KEY];
+      const extras = await repos.visits.extras(v.id);
+      await repos.visits.setExtras(v.id, Object.fromEntries(Object.entries(extras).filter(([k]) => !COMPLETION_KEYS.includes(k))));
+      for (const f of filesOfRemovedOps(await store.listAll(), [o.payload], new Set())) {
+        await store.remove(f.id);
+        if (!kept.has(f.id)) wiped.push(f);
+      }
+      const ds = DISCARD_REFETCH.visit;
+      if (ds) await engine.refetchDataset(ds);
+    });
+    if (!closed) return false;
+    for (const d of dependents) {
+      await engine.discard(d.operationId, () => true, (x) => syncRepos.opLog.add('WITHDRAWN_COMPLETION', x, { userId: get().bootstrap?.user.id ?? null, dependsOn: operationId }));
+    }
+    if (wiped.length) wipeEvidenceFiles(nativeFs, wiped.map((f) => resolveUri(f.localUri)), { folders: false });
+    await afterLocalWrite();
     return true;
   },
   /**
@@ -1657,30 +1722,40 @@ export const actions = {
     const v = await repos.visits.get(old.entityId);
     if (!v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
     const tr = completionTransition(wf, old);
+    const again = refusal.missing.includes('minimum_time');
+    // Review 3bcfab4 #1: the position is evidence of where the person was WHEN the visit ended. It goes again as
+    // recorded (lat, lng, accuracy, fake-location flag) — no new position — unless the position was what was missing,
+    // or the visit ends now (minimum time): then a new one, or none at all (as a completion without GPS), never the
+    // old place with the new time.
+    const place = again || refusal.missing.includes('gps');
+    const here = place ? loc : null;
+    const oldPayload = old.payload as Record<string, unknown>;
+    const recorded = place ? {} : Object.fromEntries((['lat', 'lng', 'accuracyM', 'isMock'] as const).filter((k) => oldPayload[k] !== undefined && oldPayload[k] !== null).map((k) => [k, oldPayload[k]]));
     const missing: string[] = [];
-    if (needsGps(tr) && !loc) missing.push('gps');
+    if (place && (needsGps(tr) || refusal.missing.includes('gps')) && !here) missing.push('gps');
     if (needsComment(tr) && !notes?.trim()) missing.push('comment');
     if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
     const to = String((old.payload as { status?: unknown }).status ?? v.status);
-    const again = refusal.missing.includes('minimum_time');
     const now = new Date().toISOString();
     const named = extras.form ? formFilesOfVisit(filesFor(formFiles, extras.form.values, 'visit', v.id), v.id) : [];
     const payload = visitActionWire({
       ...extras, status: to, outcome, notes,
       ...(needsComment(tr) && notes?.trim() ? { comment: notes.trim() } : {}),
-      ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}),
+      ...recorded,
+      ...(here ? { lat: here.lat, lng: here.lng, ...positionEvidence(here) } : {}),
     });
     const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
     const shown: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.map((k) => [k, extras[k] ?? null]));
     shown[FOLLOW_UP_REQUESTED_KEY] = extras.followUp ? { ...extras.followUp, at: now } : undefined;
-    const local = { outcome, notes, ...(again || !v.completedAt ? { completedAt: now } : {}), ...(loc ? visitGpsPatch(to, loc) : {}) };
+    const placeOf = here ? visitGpsPatch(to, here) : place ? { checkOutAt: null, checkOutLat: null, checkOutLng: null } : {};
+    const local = { outcome, notes, ...(again || !v.completedAt ? { completedAt: now } : {}), ...placeOf };
     // Files of the refused completion that are not in this one: never uploaded now.
     const keep = new Set([...(extras.photoFileIds ?? []), ...(extras.signatureFileId ? [extras.signatureFileId] : []), ...(extras.documentFileIds ?? []), ...named.map((f) => f.id)]);
     const store = new SqliteFileRefStore(syncDb);
     const before = await store.listAll();
     const dropped = filesOfRemovedOps(before, [old.payload], new Set()).filter((f) => !keep.has(f.id));
     const known = new Set(before.map((f) => f.id));
-    await engine.resubmitWithPayload(operationId, payload as Record<string, unknown>, {
+    const sent = await engine.resubmitWithPayload(operationId, payload as Record<string, unknown>, {
       replace: true,
       ...(again ? { clientTime: now } : {}),
       localChange: { ...local, ...Object.fromEntries(Object.entries(shown).map(([k, x]) => [k, x === undefined ? null : x])) },
@@ -1691,6 +1766,8 @@ export const actions = {
         for (const file of [...files, ...named]) if (!known.has(file.id)) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? v.id });
       },
     });
+    // Review 3bcfab4 #4: nothing was queued (sent meanwhile, or no longer refused): said, and nothing is cleaned up.
+    if (!sent) throw new ApiError('NOT_FOUND', 'This completion is no longer waiting to be sent again', false);
     if (dropped.length) wipeEvidenceFiles(nativeFs, dropped.map((f) => resolveUri(f.localUri)), { folders: false });
     if (extras.form) {
       await actions.discardDraft(visitFormDraftKey(v.id, extras.form.formKey)).catch(() => undefined);
@@ -2311,7 +2388,9 @@ export const actions = {
     // Simulator round 5 H3 audit: a claim made on this phone shows what the server's copy will say — the workflow's
     // first state (so Submit is offered offline) and the policy's currency (list and Home totals) — until it comes.
     if (op.local && !(typeof row?.record.status === 'string' && row.record.status)) {
-      const first = initialState(get().bootstrap?.workflows.expense_claim ?? { states: [], transitions: [] } as unknown as WorkflowDef);
+      // review 3bcfab4 #9: the server's rule (expenses.service: the state marked initial, else the first)
+      const states = (get().bootstrap?.workflows.expense_claim?.states ?? []) as (WorkflowDef['states'][number] & { initial?: boolean })[];
+      const first = states.find((x) => x.initial === true) ?? states[0];
       const currency = typeof row?.record.currency === 'string' && row.record.currency ? row.record.currency : await storedExpenseCurrency(draft.periodTo);
       op.local.record = {
         ...op.local.record,
@@ -2806,8 +2885,9 @@ export const actions = {
       // for the OS task (it may run without the app).
       // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
       const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
-      const from = begun ? Date.parse(begun) : NaN;
-      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from: Number.isFinite(from) ? from : null });
+      // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
+      const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
+      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
       await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
       if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
       trackerKey = JSON.stringify(cfg);

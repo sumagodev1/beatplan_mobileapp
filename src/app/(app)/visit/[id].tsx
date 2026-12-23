@@ -157,7 +157,10 @@ function VisitScreen() {
   const openComplete = () => {
     setCompleteOpenedAt(Date.now());
     setMode('complete');
+    // Review 3bcfab4 #3: a completion put back in progress left all it carried in the draft — Complete brings it back.
+    void actions.loadDraft(draftKey('visit', 'complete', id)).then((d) => d && restoreDraft.current?.(d), () => undefined);
   };
+  const restoreDraft = useRef<((d: NonNullable<Awaited<ReturnType<typeof actions.loadDraft>>>) => void) | null>(null);
   /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
@@ -208,6 +211,9 @@ function VisitScreen() {
     setDraftLoaded(true);
   }, []);
   useEffect(() => {
+    restoreDraft.current = applyDraft;
+  }, [applyDraft]);
+  useEffect(() => {
     let alive = true;
     void actions.loadDraft(dKey).then(
       (d) => alive && applyDraft(d),
@@ -222,6 +228,29 @@ function VisitScreen() {
     if (!data?.fix) return;
     setErr(null);
     if (await actions.reopenRefusedCompletion(data.fix.operationId).catch(() => false)) applyDraft(await actions.loadDraft(dKey).catch(() => null));
+  };
+
+  /**
+   * Review 3bcfab4 #3: the refused completion cannot be fixed now (a signature and the customer gone): taken back,
+   * confirmed — everything entered stays in the visit's drafts; Missed and the other steps work again.
+   */
+  const confirmWithdraw = () => {
+    const fix = data?.fix;
+    if (!fix) return;
+    Alert.alert(t('visit.fix.withdrawTitle'), t('visit.fix.withdrawBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('visit.fix.withdrawConfirm'),
+        onPress: () => {
+          void (async () => {
+            setErr(null);
+            const done = await actions.withdrawRefusedCompletion(fix.operationId).catch(() => false);
+            if (!done) setErr(t('visit.fix.withdrawFailed'));
+            reload();
+          })();
+        },
+      },
+    ]);
   };
 
   const vf = useVisitForm(id, formNeed, mode === 'complete', today);
@@ -327,7 +356,11 @@ function VisitScreen() {
   };
 
   const requirements = () => needs ?? visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
-  const warnings = (at = Math.max(completeOpenedAt, clock)) => completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: at, photos: photos.length, signature: !!signature });
+  // Review 3bcfab4 #7: a refused completion sent again keeps its recorded time (unless it ends now): the minimum is
+  // measured at that time, as the server will.
+  const fix = data?.fix ?? null;
+  const warnings = (at = Math.max(completeOpenedAt, clock)) =>
+    completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: fix && !fix.retimed ? fixTime(fix.at, at) : at, photos: photos.length, signature: !!signature });
 
   async function submit() {
     if (mode === 'complete') {
@@ -399,7 +432,8 @@ function VisitScreen() {
       // Review 2 #17: autosave stops only once the completion is queued (a refusal here keeps the last edits saved).
       const fix = data?.fix ?? null;
       const send = fix
-        ? async () => actions.resendCompletion(fix.operationId, v.data.outcome, v.data.notes, await locate(fix.gps), extras, files, vf.session.files)
+        ? // review 3bcfab4 #1: a new position only when it is part of what changes (GPS missing / the visit ends now)
+          async () => actions.resendCompletion(fix.operationId, v.data.outcome, v.data.notes, fix.place ? await locate(fix.gps) : null, extras, files, vf.session.files)
         : async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files);
       if (await run(send)) {
         vf.session.settle();
@@ -479,6 +513,13 @@ function VisitScreen() {
             // evidence) — asked first.
             const filled = mode === 'complete' && (!!choice || !!notes.trim() || !!followUp.kind || photos.length > 0 || !!signature || docs.length > 0 || vf.filled);
             if (!filled) return close();
+            // Review 3bcfab4 #8: fixing a refused completion — nothing is lost by stopping (the refused one keeps it all).
+            if (mode === 'complete' && data?.fix) {
+              return Alert.alert(t('visit.fix.cancelTitle'), t('visit.fix.cancelBody'), [
+                { text: t('visit.keepEditing'), style: 'cancel' },
+                { text: t('visit.fix.cancelConfirm'), style: 'destructive', onPress: close },
+              ]);
+            }
             Alert.alert(t('visit.cancelCompleteTitle'), t('visit.cancelCompleteBody'), [
               { text: t('visit.keepEditing'), style: 'cancel' },
               { text: t('visit.discardCompletion'), style: 'destructive', onPress: close },
@@ -579,7 +620,9 @@ function VisitScreen() {
               {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
             </Body>
           ))}
+          {data.fix.retimed ? <Body testID="visit-fix-ends-now">{t('visit.fix.endsNow')}</Body> : null}
           {mode === null ? <Button testID="visit-fix-open" icon="checklist" title={t('visit.fix.open')} onPress={() => fieldAction(() => void reopenFix())} /> : null}
+          {mode === null ? <Button testID="visit-fix-withdraw" variant="secondary" title={t('visit.fix.withdraw')} loading={busy} onPress={() => fieldAction(() => confirmWithdraw())} /> : null}
         </Card>
       ) : null}
       {mode === null ? (
@@ -713,4 +756,10 @@ function VisitScreen() {
       </Sheet>
     </Screen>
   );
+}
+
+/** Review 3bcfab4 #7: the recorded time of a refused completion (ms), else `fallback`. */
+function fixTime(iso: string, fallback: number): number {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : fallback;
 }
