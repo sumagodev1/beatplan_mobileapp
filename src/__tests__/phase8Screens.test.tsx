@@ -539,7 +539,8 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
       jest.spyOn(repos.customers, 'get').mockResolvedValue(located);
       jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
       useLocalSearchParams.mockReturnValue({ id: visits[0]!.id });
-      return { loc, checkIn: jest.spyOn(actions, 'checkInVisit').mockResolvedValue(undefined as never) };
+      const fresh = jest.spyOn(actions, 'freshCustomer').mockResolvedValue(null); // offline / no answer in time
+      return { loc, fresh, checkIn: jest.spyOn(actions, 'checkInVisit').mockResolvedValue(undefined as never) };
     };
     afterEach(() => (jest.requireMock('../core/location') as { locationPermission: jest.Mock }).locationPermission.mockResolvedValue('granted'));
 
@@ -588,6 +589,33 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
       expect(checkIn).not.toHaveBeenCalled();
       await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
       await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, expect.objectContaining({ lat: 19.08 })));
+    });
+
+    it('code review 3 G: BLOCK refuses only after the customer\'s newest position (online); offline the phone\'s copy decides', async () => {
+      const wasOnline = useApp.getState().online;
+      const { loc, fresh, checkIn } = setup('BLOCK', 'granted');
+      useApp.setState({ online: true });
+      loc.getLocation.mockResolvedValue({ lat: 19.08, lng: 72.87, accuracyM: 8 }); // outside the phone's copy of the outlet
+      fresh.mockResolvedValue({ ...located, lat: 19.0801, lng: 72.87 }); // moved on the web: next to the person
+      const first = render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, expect.objectContaining({ lat: 19.08 })));
+      expect(fresh).toHaveBeenCalledWith(located.id);
+      first.unmount();
+
+      const off = setup('BLOCK', 'granted');
+      off.fresh.mockClear();
+      off.checkIn.mockClear();
+      useApp.setState({ online: false });
+      loc.getLocation.mockResolvedValue({ lat: 19.08, lng: 72.87, accuracyM: 8 });
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      expect(await screen.findByTestId('visit-error')).toHaveTextContent(i18n.t('errors.field.OUT_OF_RADIUS_m', { distance: 1112, radius: 200 }));
+      expect(off.fresh).not.toHaveBeenCalled();
+      expect(off.checkIn).not.toHaveBeenCalled();
+      useApp.setState({ online: wasOnline });
     });
 
     it('a position → straight check-in; a customer without coordinates → no radius rule (no question)', async () => {

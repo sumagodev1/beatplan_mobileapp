@@ -41,7 +41,7 @@ import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
 import type { PushAdapter } from './native/types';
-import type { Attendance, Visit, WithSync } from './db/models';
+import type { Attendance, Customer, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
@@ -1002,6 +1002,19 @@ export const actions = {
     }
   },
 
+  /**
+   * Code review 3 G: the customer's newest position before a radius refusal — online, one sync (its customers pull
+   * brings a position moved on the web) waited for at most `timeoutMs`; the sync goes on in the background after that.
+   * Offline (or no answer in time): null, the phone's copy decides.
+   */
+  async freshCustomer(id: string, timeoutMs = 4000): Promise<Customer | null> {
+    if (!get().online || get().session !== 'signedIn') return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), timeoutMs)));
+    const done = await Promise.race([actions.syncNow(true).then(() => 'done' as const, () => 'done' as const), late]);
+    clearTimeout(timer);
+    return done === 'done' ? repos.customers.get(id) : null;
+  },
   async syncNow(force = false) {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;

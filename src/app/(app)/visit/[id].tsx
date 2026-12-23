@@ -261,7 +261,16 @@ function VisitScreen() {
     }
     // Sim run 2 M1: the server's radius rule, on the phone at once (both positions are known). BLOCK: no check-in, the
     // distance and the limit said; FLAG: asked first (the server flags it).
-    const verdict = loc && rule ? radiusVerdict(rule, loc, data?.customer) : null;
+    let verdict = loc && rule ? radiusVerdict(rule, loc, data?.customer) : null;
+    // Code review 3 G: before refusing, online, the customer's newest position (moved on the web) is fetched (a short
+    // wait); offline the phone's copy decides as before.
+    if (verdict && !verdict.inside && rule!.action === 'BLOCK' && online && visit) {
+      setBusy(true);
+      const fresh = await actions.freshCustomer(visit.customerId).catch(() => null);
+      setBusy(false);
+      const again = fresh && loc ? radiusVerdict(rule!, loc, fresh) : null;
+      if (again) verdict = again;
+    }
     if (verdict && !verdict.inside) {
       const text = t('errors.field.OUT_OF_RADIUS_m', { distance: verdict.distanceM, radius: Math.round(rule!.radiusM) });
       if (rule!.action === 'BLOCK') return setErr(text);
