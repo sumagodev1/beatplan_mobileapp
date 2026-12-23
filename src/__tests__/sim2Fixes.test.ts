@@ -8,7 +8,7 @@ import { getDb } from '../core/db/database';
 import { SqliteFileRefStore, SqliteOutboxStore } from '../core/db/sqliteStores';
 import { stopApp } from '../testing/stopApp';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MOCK_MANAGER_CORRECTION_KEY } from '../core/api/mockApi';
+import { MOCK_MANAGER_CORRECTION_KEY, MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -108,6 +108,8 @@ describe('C2: check-out offline after a check-in with a selfie', () => {
     const d = await getDb();
     await d.runAsync('DELETE FROM outbox', []);
     await d.runAsync('DELETE FROM attendance', []);
+    // a fresh day on the mock server too (it refuses a second check-in on a date, as the server does — round 4 H1)
+    await AsyncStorage.setItem(MOCK_RESET_ATTENDANCE_KEY, '1');
     useApp.setState({ online: true });
     const selfieId = uuid();
     await actions.attendanceCheckIn(here, { id: selfieId, purpose: 'ATTENDANCE_SELFIE', localUri: `file:///evidence/${selfieId}.jpg`, mime: 'image/jpeg', sizeBytes: 900, sha256: 'c'.repeat(64) });

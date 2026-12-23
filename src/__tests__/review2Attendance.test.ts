@@ -3,10 +3,12 @@
  * the mock server: #1 a manager's phone with the team's attendance days, #2 the check-in behind an old check-out,
  * #3 Clear of a closed day never takes later work, #11 a closed day pulled over a refused break.
  */
-import { actions, api, engine, repos, useApp } from '../core/app';
+import { actions, api, engine, repos, todayStr, useApp } from '../core/app';
 import { getDb } from '../core/db/database';
 import type { Attendance } from '../core/db/models';
 import { stopApp } from '../testing/stopApp';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -27,7 +29,8 @@ jest.mock('../core/location', () => ({ ...jest.requireActual('../core/location')
 jest.setTimeout(30_000);
 
 const day = (o: Partial<Attendance> & { id: string; date: string }): Attendance => ({ checkInAt: null, checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, ...o });
-const back = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+// The organization's day (not the UTC one: between 00:00 and 05:30 IST they differ).
+const back = (n: number) => new Date(Date.parse(`${todayStr()}T00:00:00Z`) - n * 864e5).toISOString().slice(0, 10);
 const me = () => useApp.getState().bootstrap!.user.id;
 const setOp = async (id: string, status: string, code: string | null, message: string | null, server: unknown = null, details: unknown = null) =>
   (await getDb()).runAsync('UPDATE outbox SET status=?, last_error_code=?, last_error_message=?, server_record=?, last_error_details=? WHERE operation_id=?', [
@@ -48,6 +51,8 @@ beforeEach(async () => {
   const d = await getDb();
   await d.runAsync('DELETE FROM outbox', []);
   await d.runAsync('DELETE FROM attendance', []);
+  // a fresh day on the mock server too (it refuses a second check-in on a date, as the server does — round 4 H1)
+  await AsyncStorage.setItem(MOCK_RESET_ATTENDANCE_KEY, '1');
 });
 afterEach(() => jest.restoreAllMocks());
 

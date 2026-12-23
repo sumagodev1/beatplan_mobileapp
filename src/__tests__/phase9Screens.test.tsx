@@ -234,7 +234,9 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     const base = { seq: 1, entity: 'attendance', op: 'CREATE', action: null, baseVersion: null, dependsOn: null, status: 'FAILED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-20T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null } as const;
     const ops = [
       { ...base, operationId: 'o1', entityId: 'a1', payload: { date: '2026-12-19' }, lastErrorCode: 'INVALID_TRANSITION', lastErrorDetails: { reason: 'DAY_CLOSED', dayId: 'd', date: '2026-12-19' } },
-      { ...base, operationId: 'o2', seq: 2, entityId: 'a2', payload: { date: '2026-12-20' }, lastErrorCode: 'DUPLICATE', lastErrorDetails: null },
+      // Simulator round 4 H1: the generic DUPLICATE text is for other records (a check-in refused DUPLICATE has its own,
+      // sim4CheckInPlaceholder.test.tsx); a visit here.
+      { ...base, operationId: 'o2', seq: 2, entity: 'visit', entityId: 'a2', payload: { date: '2026-12-20' }, lastErrorCode: 'DUPLICATE', lastErrorDetails: null },
     ] as unknown as Awaited<ReturnType<typeof engine.listOperations>>;
     jest.spyOn(engine, 'listOperations').mockResolvedValue(ops);
     const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null);

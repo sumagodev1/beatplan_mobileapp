@@ -244,3 +244,18 @@ describe('states', () => {
     expect(smallTouchTargets()).toEqual([]);
   });
 });
+
+describe('simulator round 4 L1: the Planned tile counts planned visits only', () => {
+  const visit = (i: number, over: Record<string, unknown> = {}) => ({
+    id: `v${i}`, customerId: `c${i}`, plannedDate: '2026-12-22', sequence: i, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+    checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, syncStatus: 'SYNCED', customerName: `Shop ${i}`, customerAddress: null, ...over,
+  });
+  it('12 planned + 2 unplanned: the tile says 12, as the card does (never 14)', async () => {
+    const visits = [...Array.from({ length: 12 }, (_, i) => visit(i + 1)), visit(13, { sequence: null, source: 'UNPLANNED', status: 'COMPLETED' }), visit(14, { sequence: null, source: 'UNPLANNED' })];
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue(visits as never);
+    render(<HomeScreen />);
+    const tile = await screen.findByTestId('stat-planned');
+    await waitFor(() => expect(tile).toHaveTextContent(/12/));
+    expect(tile).not.toHaveTextContent(/14/);
+  });
+});

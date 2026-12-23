@@ -55,10 +55,16 @@ describe('refusals a retry never fixes', () => {
     expect(correctionNeeded(op({ lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { reason: 'OTHER' } }))).toBeNull();
   });
   it('alreadyOnServer: FAILED DUPLICATE only; canDiscard covers left-scope, correction and duplicate', () => {
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE' }))).toBe(true);
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE', status: 'QUEUED' }))).toBe(false);
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE_SUSPECTED' }))).toBe(false);
-    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    // Simulator round 4 H1: an attendance check-in refused DUPLICATE is NOT "already on the server" (see
+    // sim4CheckInPlaceholder.test.ts); every other record keeps the rule.
+    const rec = { entity: 'customer' } as const;
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE', status: 'QUEUED' }))).toBe(false);
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE_SUSPECTED' }))).toBe(false);
+    expect(canDiscard(op({ ...rec, lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE' }))).toBe(false);
+    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE' }))).toBe(false);
+    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'ALREADY_CHECKED_IN', date: '2026-12-20' } }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: 'INVALID_TRANSITION', lastErrorDetails: { reason: 'DAY_CLOSED' } }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: CUSTOMER_LEFT_SCOPE.code, lastErrorDetails: { reason: CUSTOMER_LEFT_SCOPE.reason } }))).toBe(true);
     // Simulator run M1: any refused op may be removed, except those with their own flow; never one still queued.

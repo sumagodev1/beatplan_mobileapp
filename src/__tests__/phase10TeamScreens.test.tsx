@@ -10,6 +10,7 @@ import { approvalTransitionText } from '../ui/approvals';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
+import { orgDayOf, orgTimeZone } from '../core/orgTime';
 import { demoBootstrap, demoMasters } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
@@ -58,7 +59,8 @@ jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 
 
 const { useLocalSearchParams, router } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock; router: { push: jest.Mock; replace: jest.Mock; back: jest.Mock } };
-const TODAY = new Date().toISOString().slice(0, 10);
+// The organization's day (not the UTC one: between 00:00 and 05:30 IST they differ).
+const TODAY = orgDayOf(orgTimeZone(demoBootstrap));
 const MANAGER = ['gps.live.view', 'gps.timeline.view', 'att.record.view', 'visit.record.view', 'visit.joint.create', 'task.record.view', 'task.record.create', 'task.record.close', 'exception.record.view', 'exception.record.action', 'replan.record.manage', 'approval.inbox.view', 'portal.mobile.access'];
 const boot = (over: Record<string, unknown> = {}): Bootstrap => ({ ...demoBootstrap, permissions: MANAGER, team: { hasTeam: true, directCount: 3, subtreeCount: 3 }, ...over }) as unknown as Bootstrap;
 const cached = <T,>(data: T) => ({ cached: { data, fetchedAt: Date.now() } });
