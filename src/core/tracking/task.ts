@@ -6,7 +6,17 @@
 import { requireOptionalNativeModule } from 'expo';
 import { BACKGROUND_LOCATION_TASK } from './taskName';
 import { samplesOf } from './samples';
-import { deliverError, deliverSamples } from '../native/backgroundHub';
+import { deliverError, deliverSamples, setDefaultSampleSink } from '../native/backgroundHub';
+import { handleLocationError, persistSamples } from './sink';
+
+// Review H5: with no listener (headless start) samples go straight to the encrypted GPS buffer, and an error is
+// checked against the permission (M13 / M14). Set at module load, before the OS can deliver anything.
+setDefaultSampleSink(
+  async (samples) => {
+    await persistSamples(samples);
+  },
+  (_code) => void handleLocationError(),
+);
 
 if (requireOptionalNativeModule('ExpoTaskManager') && requireOptionalNativeModule('ExpoLocation')) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports

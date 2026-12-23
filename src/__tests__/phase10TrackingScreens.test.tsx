@@ -15,6 +15,7 @@ import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import { MemorySampleStore } from '../core/tracking/buffer';
 import { ApiError } from '../core/api/types';
+import { saveTrackingWindow } from '../core/tracking/sink';
 import FieldStart from '../app/(app)/field-start';
 import MapScreen from '../app/(app)/map';
 
@@ -191,6 +192,43 @@ describe('field work + tracking', () => {
     expect(useApp.getState().tracker).toMatchObject({ waiting: 0, uploadError: null });
     // Review M15: sent positions stay on the own day map.
     expect(await actions.todaysSamples()).toHaveLength(3);
+  });
+
+  it('review M6: a delivery after the saved window end (JS timers were paused) is not stored; the app re-decides and stops', async () => {
+    useApp.setState({ bootstrap: boot(false) });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(useApp.getState().tracker.running).toBe(true);
+    // The day was closed meanwhile and the window ended (e.g. the phone slept through 19:00).
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ ...DAY, checkOutAt: new Date().toISOString(), syncStatus: 'SYNCED' } as never);
+    await saveTrackingWindow({ active: true, until: Date.now() - 60_000 });
+    await act(async () => {
+      await mocks.background.emitSamples(2);
+    });
+    await waitFor(() => expect(useApp.getState().tracker).toMatchObject({ running: false, reason: 'CHECKED_OUT' }));
+    expect(await store.count()).toBe(0);
+    expect((await mocks.background.status()).running).toBe(false);
+  });
+
+  it('review M13: a temporary location error keeps tracking; a revoked permission stops it and notifies (M14)', async () => {
+    useApp.setState({ bootstrap: boot(false) });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    await act(async () => {
+      mocks.background.fail('kCLErrorLocationUnknown');
+    });
+    await waitFor(() => expect(useApp.getState().tracker.error).toBe('kCLErrorLocationUnknown'));
+    expect(useApp.getState().tracker.running).toBe(true);
+    expect((await mocks.background.status()).running).toBe(true);
+    mocks.permissions.answer.location = { state: 'denied', canAskAgain: false };
+    await mocks.permissions.request('location');
+    await act(async () => {
+      mocks.background.fail('kCLErrorDenied');
+    });
+    await waitFor(() => expect(useApp.getState().tracker).toMatchObject({ running: false, reason: 'PERMISSION' }));
+    expect(mocks.push.local.at(-1)).toMatchObject({ body: i18n.t('tracking.reason.PERMISSION'), data: { eventCode: 'TRACKING_PAUSED' } });
   });
 
   it('start blocked before check-in: explains and links to attendance', async () => {

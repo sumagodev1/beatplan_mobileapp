@@ -3,6 +3,7 @@
  * in `core/tracking/task.ts`. Production uses the licensed SDK behind the same interface (`licensedSdk.ts`, D-1).
  */
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundStatus } from '../types';
 import { DevicePermissionError } from '../types';
 import { normalizePermission, type RawPermission } from '../permissionState';
@@ -11,12 +12,18 @@ import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 
 let lastError: string | null = null;
 
-export function expoTaskOptions(config: BackgroundConfig): Location.LocationTaskOptions {
+/**
+ * Review LOW 12: Android delivers only when BOTH the time and the distance condition hold, so a person standing at a
+ * shop for an hour would send nothing and look offline. Android uses the time alone (distance 0) for PERIODIC / LIVE.
+ * iOS ignores `timeInterval` (it has no time-based background mode): it keeps the distance filter, so a phone that does
+ * not move gets no new samples there — the server's "last seen" relies on the heartbeat for that (documented, GAPS).
+ */
+export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.OS): Location.LocationTaskOptions {
   const ms = Math.max(5, config.intervalSec) * 1000;
   return {
     accuracy: config.mode === 'LIVE' ? Location.Accuracy.High : Location.Accuracy.Balanced,
     timeInterval: ms,
-    distanceInterval: config.distanceFilterM,
+    distanceInterval: os === 'android' && config.mode !== 'GEOFENCE' ? 0 : config.distanceFilterM,
     deferredUpdatesInterval: ms,
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,

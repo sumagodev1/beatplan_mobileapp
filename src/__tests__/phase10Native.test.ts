@@ -312,6 +312,11 @@ describe('real adapters — specifics', () => {
     expect(opts).toEqual(expect.objectContaining({ accuracy: 4, timeInterval: 30_000, distanceInterval: 50, pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true }));
     expect(opts.foregroundService).toEqual(expect.objectContaining({ notificationTitle: 'T', killServiceOnDestroy: false }));
     expect(realBg.expoTaskOptions({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' }).accuracy).toBe(3);
+    // Review LOW 12: Android is time-driven (a person standing still still sends positions); iOS keeps the filter.
+    const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' };
+    expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, distanceInterval: 0 });
+    expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ distanceInterval: 50 });
+    expect(realBg.expoTaskOptions({ ...periodic, mode: 'GEOFENCE' }, 'android')).toMatchObject({ distanceInterval: 50 });
     ExpoLocation.hasStartedLocationUpdatesAsync!.mockResolvedValueOnce(true);
     await realBg.expoBackgroundLocation.stop();
     expect(ExpoLocation.stopLocationUpdatesAsync).toHaveBeenCalled();

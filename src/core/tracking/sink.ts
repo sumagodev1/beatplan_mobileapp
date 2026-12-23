@@ -1,0 +1,114 @@
+/**
+ * Review H5 / M6 / M13 / M14 — where background samples go, also when the app runs headless (the OS relaunched only
+ * the location task after Android killed the app: no screen, no store, no listener).
+ *
+ * - `persistSamples` writes straight to the encrypted GPS buffer (`gps_samples`), so nothing waits in memory.
+ * - The tracking window (`active`, `until` = the next working-hours edge or the org's midnight) is saved whenever the
+ *   app decides to run or stop the tracker. A delivery outside it is not stored and stops the OS updates — this works
+ *   while JS timers are paused, because every OS delivery runs this code. What the platform does not allow: if the OS
+ *   delivers nothing after the window end (phone still, or the OS suspended updates), the OS service and its
+ *   notification stay until the next delivery or the next app start; no position is recorded in that time.
+ * - A location error stops tracking only when the location permission is really gone (M13); then a local
+ *   notification says "Location is off — tracking paused" (M14). Other errors (temporary "location unknown") are only
+ *   noted.
+ */
+import { getDb } from '../db/database';
+import { SqliteSampleStore } from '../db/sqliteStores';
+import { kv } from '../storage';
+import { native } from '../native/registry';
+import type { BackgroundSample } from '../native/types';
+import { GpsBuffer, type SampleStore } from './buffer';
+
+export const TRACKING_WINDOW_KEY = 'tracking.window';
+export type TrackingWindow = { active: boolean; until: number | null };
+
+let store: SampleStore | null = null;
+let buffer: GpsBuffer | null = null;
+const randomId = () => {
+  // RFC 4122 v4 from Math.random is enough for a batch id (the server keys it per user); crypto when available.
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = (Math.random() * 16) | 0;
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+};
+let makeId: () => string = randomId;
+
+export function trackingStore(): SampleStore {
+  return (store ??= new SqliteSampleStore(getDb));
+}
+export function trackingBuffer(): GpsBuffer {
+  return (buffer ??= new GpsBuffer(trackingStore(), { uuid: () => makeId(), now: () => Date.now() }));
+}
+/** The app passes its uuid (expo-crypto); tests swap the store. */
+export function configureTrackingSink(opts: { uuid?: () => string; store?: SampleStore | null }) {
+  if (opts.uuid) makeId = opts.uuid;
+  if (opts.store !== undefined) {
+    store = opts.store;
+    buffer = null;
+  }
+}
+
+export async function saveTrackingWindow(w: TrackingWindow): Promise<void> {
+  await kv.setJSON(TRACKING_WINDOW_KEY, w).catch(() => undefined);
+}
+export async function loadTrackingWindow(): Promise<TrackingWindow> {
+  const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
+  // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
+  return w && typeof w.active === 'boolean' ? { active: w.active, until: typeof w.until === 'number' ? w.until : null } : { active: true, until: null };
+}
+
+/** Samples inside the window vs recorded after it ended / while tracking is off. */
+export function splitByWindow(samples: readonly BackgroundSample[], w: TrackingWindow): { inside: BackgroundSample[]; outside: number } {
+  if (!w.active) return { inside: [], outside: samples.length };
+  if (w.until === null) return { inside: [...samples], outside: 0 };
+  const inside = samples.filter((s) => {
+    const t = Date.parse(s.t);
+    return Number.isNaN(t) || t < w.until!;
+  });
+  return { inside, outside: samples.length - inside.length };
+}
+
+/**
+ * Stores samples (headless or not). Returns how many were stored and whether the window has ended (then the OS
+ * updates were stopped here and the caller should re-decide / show why).
+ */
+export async function persistSamples(samples: readonly BackgroundSample[], now = Date.now()): Promise<{ stored: number; windowEnded: boolean }> {
+  const w = await loadTrackingWindow();
+  const { inside } = splitByWindow(samples, w);
+  const stored = inside.length ? await trackingBuffer().add(inside) : 0;
+  const windowEnded = !w.active || (w.until !== null && now >= w.until);
+  if (windowEnded) {
+    await saveTrackingWindow({ active: false, until: w.until });
+    await native()
+      .background.stop()
+      .catch(() => undefined);
+  }
+  return { stored, windowEnded };
+}
+
+/** Texts of the "tracking paused" notification, set by the app in the person's language (headless has no i18n). */
+const PAUSED_TEXT_KEY = 'tracking.pausedText';
+export async function savePausedText(t: { title: string; body: string }) {
+  await kv.setJSON(PAUSED_TEXT_KEY, t).catch(() => undefined);
+}
+
+/**
+ * An error from the OS task. Returns true when tracking was stopped because location permission is gone (then the
+ * person got a local notification); false for a temporary error (kept running).
+ */
+export async function handleLocationError(): Promise<boolean> {
+  const n = native();
+  const fg = await n.permissions.status('location').catch(() => null);
+  const usable = fg && (fg.state === 'granted' || fg.state === 'reduced');
+  if (usable) return false;
+  await n.background.stop().catch(() => undefined);
+  await saveTrackingWindow({ active: false, until: null });
+  const text = (await kv.getJSON<{ title: string; body: string }>(PAUSED_TEXT_KEY).catch(() => null)) ?? {
+    title: 'Beatplan',
+    body: 'Location is off — tracking paused. Allow location to resume.',
+  };
+  await n.push.notifyLocal(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_PAUSED', route: 'permissions', params: {} }).catch(() => undefined);
+  return true;
+}

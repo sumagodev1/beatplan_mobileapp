@@ -62,3 +62,19 @@ export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZon
   });
   return Math.min(...edges);
 }
+
+/**
+ * Review M6: until when a running tracker may record without the app re-deciding — the next working-hours edge or the
+ * organization's next midnight (a new day may not be a tracking day, and needs a new check-in), whichever is first.
+ */
+export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
+  const edge = nextWindowEdge(config, now, timeZone);
+  const parts = zonedParts(now.toISOString(), timeZone);
+  let midnight: number | null = null;
+  if (parts) {
+    const [h, m] = parts.time.split(':').map(Number);
+    midnight = now.getTime() + (24 * 60 - (h! * 60 + m!)) * 60_000 - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds();
+  }
+  const all = [edge, midnight].filter((x): x is number => x !== null);
+  return all.length ? Math.min(...all) : null;
+}

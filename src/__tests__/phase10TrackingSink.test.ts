@@ -1,0 +1,151 @@
+/**
+ * Review H5 (headless delivery), M6 (window end with JS paused), M13 (only a missing permission stops tracking),
+ * M14 ("tracking paused" notification) — the OS task's sink in core/tracking/sink.ts.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { deliverError, deliverSamples, onBackgroundSamples, resetBackgroundHub, setDefaultSampleSink, takeOverflowed } from '../core/native/backgroundHub';
+import { createMockAdapters, type MockAdapters, type MockPush } from '../core/native/mocks';
+import { setNativeAdapters } from '../core/native/registry';
+import type { BackgroundSample } from '../core/native/types';
+import { MemorySampleStore, type SampleStore } from '../core/tracking/buffer';
+import { configureTrackingSink, handleLocationError, loadTrackingWindow, persistSamples, saveTrackingWindow, splitByWindow, trackingBuffer, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
+import { trackingUntil } from '../core/tracking/tracker';
+import type { TrackingConfig } from '../core/fieldwork/contract';
+
+jest.mock('../core/db/database', () => ({ getDb: jest.fn(async () => Promise.reject(new Error('not in this test'))) }));
+
+const sample = (iso: string): BackgroundSample => ({ t: iso, lat: 19.9, lng: 73.7, acc: 10, speed: null, heading: null, isMock: false, battery: 50, provider: 'expo' });
+const T0 = Date.parse('2026-12-23T08:00:00Z');
+let store: MemorySampleStore;
+let mocks: MockAdapters;
+const BG = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 0, notificationTitle: 't', notificationBody: 'b' };
+
+beforeEach(async () => {
+  resetBackgroundHub();
+  await AsyncStorage.clear();
+  store = new MemorySampleStore();
+  configureTrackingSink({ store, uuid: () => `id-${Math.random()}` });
+  mocks = createMockAdapters({});
+  setNativeAdapters(mocks);
+  await mocks.background.start(BG);
+});
+afterAll(() => {
+  setNativeAdapters(null);
+  configureTrackingSink({ store: null });
+});
+
+describe('headless delivery (H5)', () => {
+  it('the task module sends samples straight to the GPS buffer when no screen / listener exists', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    jest.isolateModules(() => require('../core/tracking/task'));
+    // The isolated copy registered its sink on ITS hub; use the same wiring on ours.
+    setDefaultSampleSink(async (s) => void (await persistSamples(s)));
+    await deliverSamples([sample('2026-12-23T08:00:00Z'), sample('2026-12-23T08:10:00Z')]);
+    expect(await store.count()).toBe(2);
+  });
+
+  it('task.ts registers the sink at module load (before the OS can deliver anything)', () => {
+    let registered: unknown = null;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const hub = require('../core/native/backgroundHub') as typeof import('../core/native/backgroundHub');
+      const spy = jest.spyOn(hub, 'setDefaultSampleSink');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('../core/tracking/task');
+      registered = spy.mock.calls[0]?.[0] ?? null;
+    });
+    expect(typeof registered).toBe('function');
+  });
+
+  it('if the buffer cannot be written, samples wait in memory for the app; overflow is counted, not lost silently', async () => {
+    setDefaultSampleSink(async () => {
+      throw new Error('locked');
+    });
+    await deliverSamples(Array.from({ length: 2100 }, (_, i) => sample(new Date(T0 + i * 1000).toISOString())));
+    expect(takeOverflowed()).toBe(100);
+    const got: BackgroundSample[][] = [];
+    onBackgroundSamples((s) => void got.push(s));
+    expect(got[0]).toHaveLength(2000);
+  });
+
+  it('with a listener (app open) the listener gets them, not the default sink', async () => {
+    const sink = jest.fn(async () => undefined);
+    setDefaultSampleSink(sink);
+    const cb = jest.fn();
+    onBackgroundSamples(cb);
+    await deliverSamples([sample('2026-12-23T08:00:00Z')]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(sink).not.toHaveBeenCalled();
+  });
+});
+
+describe('window end while JS was paused (M6)', () => {
+  it('samples after the window end are not stored, and the OS updates are stopped by the delivery itself', async () => {
+    await saveTrackingWindow({ active: true, until: Date.parse('2026-12-23T13:30:00Z') });
+    const r = await persistSamples([sample('2026-12-23T13:20:00Z'), sample('2026-12-23T13:40:00Z')], Date.parse('2026-12-23T13:41:00Z'));
+    expect(r).toEqual({ stored: 1, windowEnded: true });
+    expect((await store.oldest(10)).map((s) => s.t)).toEqual(['2026-12-23T13:20:00Z']);
+    expect((await mocks.background.status()).running).toBe(false);
+    expect(await loadTrackingWindow()).toMatchObject({ active: false });
+  });
+
+  it('inside the window: stored, tracker keeps running', async () => {
+    await saveTrackingWindow({ active: true, until: T0 + 3_600_000 });
+    expect(await persistSamples([sample(new Date(T0).toISOString())], T0 + 60_000)).toEqual({ stored: 1, windowEnded: false });
+    expect((await mocks.background.status()).running).toBe(true);
+  });
+
+  it('tracker stopped by the app (check-out / logout): a late OS delivery stores nothing and stops it', async () => {
+    await saveTrackingWindow({ active: false, until: null });
+    expect(await persistSamples([sample(new Date(T0).toISOString())], T0)).toEqual({ stored: 0, windowEnded: true });
+    expect(await store.count()).toBe(0);
+    expect((await mocks.background.status()).running).toBe(false);
+  });
+
+  it('nothing saved yet (phone updated from an older build mid-day): keeps everything', async () => {
+    await AsyncStorage.removeItem(TRACKING_WINDOW_KEY);
+    expect(splitByWindow([sample('2026-12-23T23:59:00Z')], await loadTrackingWindow()).inside).toHaveLength(1);
+  });
+
+  it('trackingUntil: the working-hours end, else the organization\'s midnight', () => {
+    const cfg = { trackingStart: '09:00', trackingEnd: '19:00' } as TrackingConfig;
+    // 10:30 IST → 19:00 IST = 13:30Z
+    expect(trackingUntil(cfg, new Date('2026-12-23T05:00:00Z'), 'Asia/Kolkata')).toBe(Date.parse('2026-12-23T13:30:00Z'));
+    // no hours → midnight IST = 18:30Z
+    expect(trackingUntil({ trackingStart: null, trackingEnd: null } as unknown as TrackingConfig, new Date('2026-12-23T05:00:00Z'), 'Asia/Kolkata')).toBe(Date.parse('2026-12-23T18:30:00Z'));
+  });
+});
+
+describe('location errors (M13 / M14)', () => {
+  it('a temporary error with location still allowed does not stop tracking', async () => {
+    expect(await handleLocationError()).toBe(false);
+    expect((await mocks.background.status()).running).toBe(true);
+    expect((mocks.push as MockPush).local).toHaveLength(0);
+  });
+
+  it('permission gone: tracking stops and a local "tracking paused" notification opens the permission centre', async () => {
+    mocks.permissions.answer.location = { state: 'denied', canAskAgain: false };
+    await mocks.permissions.request('location');
+    expect(await handleLocationError()).toBe(true);
+    expect((await mocks.background.status()).running).toBe(false);
+    const local = (mocks.push as MockPush).local;
+    expect(local).toHaveLength(1);
+    expect(local[0]).toMatchObject({ body: expect.stringMatching(/tracking paused/i), data: { eventCode: 'TRACKING_PAUSED', route: 'permissions' } });
+  });
+
+  it('headless: an error with no listener goes to the error sink', () => {
+    const errSink = jest.fn();
+    setDefaultSampleSink(async () => undefined, errSink);
+    deliverError('kCLErrorDenied');
+    expect(errSink).toHaveBeenCalledWith('kCLErrorDenied');
+  });
+});
+
+describe('buffer shared by app and task', () => {
+  it('one buffer instance for both (no two upload loops)', () => {
+    expect(trackingBuffer()).toBe(trackingBuffer());
+    const other: SampleStore = new MemorySampleStore();
+    configureTrackingSink({ store: other });
+    expect(trackingBuffer()).toBe(trackingBuffer());
+  });
+});

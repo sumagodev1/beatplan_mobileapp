@@ -79,8 +79,10 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import { GpsBuffer, UPLOAD_AT, type SampleStore, type StoredSample } from './tracking/buffer';
-import { backgroundConfigFor, nextWindowEdge, trackingDecision } from './tracking/tracker';
+import { UPLOAD_AT, type GpsBuffer, type SampleStore, type StoredSample } from './tracking/buffer';
+import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
+import { takeOverflowed } from './native/backgroundHub';
+import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -767,6 +769,9 @@ export const actions = {
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
       void actions.flushLocationDisclosure();
+      // Review H5: subscribe to the OS task (and re-decide the tracker) at every cold start, offline too — not only
+      // when a later sync or check-in happens to call it.
+      void actions.syncTracking().catch(() => undefined);
     } else if (at) {
       // Tokens without a finished sign-in (app killed mid sign-in): start clean.
       accessToken = null;
@@ -2125,11 +2130,16 @@ export const actions = {
     const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
     try {
       const st = await bg.status();
+      // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
+      // for the OS task (it may run without the app).
+      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)) });
+      await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
       if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
       trackerKey = JSON.stringify(cfg);
       set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
     } catch (e) {
       // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
+      await saveTrackingWindow({ active: false, until: null });
       set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: (e as Error)?.message ?? 'START_FAILED' } }));
     }
     await refreshGpsCounts();
@@ -3091,18 +3101,17 @@ let trackerKey: string | null = null;
 let windowTimer: ReturnType<typeof setTimeout> | null = null;
 let bgUnsub: (() => void)[] | null = null;
 let bgSource: unknown = null;
-let sampleStore: SampleStore | null = null;
-let buffer: GpsBuffer | null = null;
+// Review H5: one GPS buffer shared with the headless task sink (core/tracking/sink.ts).
+configureTrackingSink({ uuid });
 function gpsStore(): SampleStore {
-  return (sampleStore ??= new SqliteSampleStore(getDb));
+  return trackingStore();
 }
 function gpsBuffer(): GpsBuffer {
-  return (buffer ??= new GpsBuffer(gpsStore(), { uuid, now: () => Date.now() }));
+  return trackingBuffer();
 }
 /** Tests: swap the sample store (memory). */
 export function setGpsStoreForTests(store: SampleStore | null) {
-  sampleStore = store;
-  buffer = null;
+  configureTrackingSink({ store });
 }
 export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {
   return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
@@ -3123,6 +3132,8 @@ async function stopTracker(reason: string) {
     // nothing running / module missing
   }
   trackerKey = null;
+  // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
+  await saveTrackingWindow({ active: false, until: null });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
 }
 /** Re-decide at the next window edge (start / end of tracking hours) while the app is alive. */
@@ -3141,13 +3152,24 @@ function listenToBackground() {
   bgSource = bg;
   bgUnsub = [
     bg.onSamples(async (samples) => {
-      await gpsBuffer().add(samples).catch(() => undefined);
+      const r = await persistSamples(samples).catch(() => null);
+      if (!r) await gpsBuffer().add(samples).catch(() => undefined);
+      await gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
       await refreshGpsCounts();
-      if (get().tracker.waiting >= UPLOAD_AT) void actions.uploadGps();
+      // Review M6: the window ended while JS timers were paused — re-decide now (stops and says why).
+      if (r?.windowEnded) void actions.syncTracking();
+      else if (get().tracker.waiting >= UPLOAD_AT) void actions.uploadGps();
     }),
     bg.onError((code) => {
-      set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: code } }));
-      void stopTracker('PERMISSION');
+      // Review M13: only a missing permission stops tracking; a temporary error ("location unknown") is only noted.
+      void handleLocationError().then((stopped) => {
+        if (stopped) {
+          set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: code } }));
+          void stopTracker('PERMISSION');
+        } else set((x) => ({ tracker: { ...x.tracker, error: code } }));
+      });
     }),
   ];
+  // Samples the OS handed over before this subscription (kept in memory because the DB was not available) are counted.
+  void gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
 }
