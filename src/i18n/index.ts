@@ -99,7 +99,7 @@ const tagOf = (lang: string) => LOCALE_TAG[(isSupported(lang) ? lang : 'en') as 
 /** Set from `bootstrap.orgSettings` (null / missing → defaults); re-renders every useTranslation() subscriber. */
 export function setOrgFormat(settings: Parameters<typeof fmt.orgFormatOf>[0]) {
   const next = fmt.orgFormatOf(settings);
-  if (next.dateFormat === orgFormat.dateFormat && next.hour12 === orgFormat.hour12 && next.distanceUnit === orgFormat.distanceUnit) return;
+  if (next.dateFormat === orgFormat.dateFormat && next.hour12 === orgFormat.hour12 && next.distanceUnit === orgFormat.distanceUnit && next.weekStart === orgFormat.weekStart) return;
   orgFormat = next;
   if (i18n.isInitialized) i18n.emit('languageChanged', i18n.language);
 }

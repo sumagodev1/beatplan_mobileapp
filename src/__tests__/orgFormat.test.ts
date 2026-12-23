@@ -17,10 +17,15 @@ afterEach(async () => {
 describe('orgFormatOf', () => {
   it('reads the wire values; anything unknown falls back to the server defaults', () => {
     expect(orgFormatOf(null)).toEqual(DEFAULT_ORG_FORMAT);
-    expect(orgFormatOf({ dateFormat: 'MM/DD/YYYY', timeFormat: 'hh:mm A', distanceUnit: 'MI' })).toEqual({ dateFormat: 'MM/DD/YYYY', hour12: true, distanceUnit: 'MI' });
+    expect(orgFormatOf({ dateFormat: 'MM/DD/YYYY', timeFormat: 'hh:mm A', distanceUnit: 'MI' })).toEqual({ dateFormat: 'MM/DD/YYYY', hour12: true, distanceUnit: 'MI', weekStart: 1 });
     expect(orgFormatOf({ dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' })).toMatchObject({ dateFormat: 'YYYY-MM-DD', hour12: false, distanceUnit: 'KM' });
     expect(orgFormatOf({ dateFormat: 'DD/DD/YYYY', timeFormat: '' }).dateFormat).toBe('DD/MM/YYYY');
     expect(orgFormatOf({ dateFormat: '<script>', timeFormat: null }).dateFormat).toBe('DD/MM/YYYY');
+  });
+  it('simulator low: the week starts where the organization says (ISO number or day code; unknown → Monday)', () => {
+    expect(orgFormatOf({ weekStart: 7 }).weekStart).toBe(7);
+    expect(orgFormatOf({ weekStart: 'sat' }).weekStart).toBe(6);
+    expect(orgFormatOf({ weekStart: 9 }).weekStart).toBe(1);
   });
 });
 

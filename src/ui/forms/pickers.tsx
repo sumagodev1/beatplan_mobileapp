@@ -79,9 +79,12 @@ export function formatTimeValue(v: unknown, lang: string): string {
   return `${localDigits(p.h, lang, 2)}:${localDigits(p.min, lang, 2)}`;
 }
 
-/** Days of a month as weeks (Sunday first, as on Indian wall calendars); null = blank cell. */
-export function monthWeeks(y: number, m: number): (number | null)[][] {
-  const first = utc(y, m, 1).getUTCDay();
+/**
+ * Days of a month as weeks starting on `weekStart` (ISO 1 = Monday … 7 = Sunday; simulator low: the organization's
+ * week, not always Sunday); null = blank cell.
+ */
+export function monthWeeks(y: number, m: number, weekStart = 7): (number | null)[][] {
+  const first = (utc(y, m, 1).getUTCDay() - (weekStart % 7) + 7) % 7;
   const days = utc(y, m + 1, 0).getUTCDate();
   const cells: (number | null)[] = [...Array<null>(first).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
   while (cells.length % 7) cells.push(null);
@@ -94,9 +97,9 @@ function chunk<T>(a: T[], n: number): T[][] {
   return out;
 }
 
-/** Sunday 13 Dec 2026 + i → weekday names in the user's language. */
-function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
-  return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
+/** Weekday names from `weekStart` (Sunday 13 Dec 2026 is ISO 7) in the user's language. */
+function weekdayNames(lang: string, style: 'short' | 'long', weekStart = 7): string[] {
+  return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + (weekStart % 7) + i), lang, { weekday: style }));
 }
 
 export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel, scrollEnabled = true }: {
@@ -167,7 +170,8 @@ function Calendar(p: DatePickerProps) {
     const n = v.m - 1 + delta;
     return { y: v.y + Math.floor(n / 12), m: ((n % 12) + 12) % 12 + 1 };
   });
-  const short = weekdayNames(p.lang, 'short');
+  const weekStart = getOrgFormat().weekStart;
+  const short = weekdayNames(p.lang, 'short', weekStart);
   const monthTitle = fmt(utc(view.y, view.m, 1), p.lang, { month: 'long', year: 'numeric' });
   const selected = typeof p.value === 'string' ? p.value : null;
   return (
@@ -185,7 +189,7 @@ function Calendar(p: DatePickerProps) {
           <Text key={i} maxFontSizeMultiplier={1.6} style={{ flex: 1, textAlign: 'center', fontSize: font.xs, fontWeight: '700', color: t.textMuted }}>{w}</Text>
         ))}
       </View>
-      {monthWeeks(view.y, view.m).map((week, wi) => (
+      {monthWeeks(view.y, view.m, weekStart).map((week, wi) => (
         <View key={wi} style={{ flexDirection: 'row' }}>
           {week.map((d, di) => {
             if (d === null) return <View key={di} style={{ flex: 1, minHeight: TOUCH_MIN }} />;

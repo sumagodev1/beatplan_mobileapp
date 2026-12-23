@@ -14,8 +14,15 @@ export const DEFAULT_DATE_FORMAT = 'DD/MM/YYYY';
 export const DEFAULT_TIME_FORMAT = 'HH:mm';
 
 export type DistanceUnit = 'KM' | 'MI';
-export type OrgFormat = { dateFormat: string; hour12: boolean; distanceUnit: DistanceUnit };
-export const DEFAULT_ORG_FORMAT: OrgFormat = { dateFormat: DEFAULT_DATE_FORMAT, hour12: false, distanceUnit: 'KM' };
+/** `weekStart`: ISO weekday the organization's week starts on (1 = Monday … 7 = Sunday); calendars start there. */
+export type OrgFormat = { dateFormat: string; hour12: boolean; distanceUnit: DistanceUnit; weekStart: number };
+export const DEFAULT_ORG_FORMAT: OrgFormat = { dateFormat: DEFAULT_DATE_FORMAT, hour12: false, distanceUnit: 'KM', weekStart: 1 };
+const ISO_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+function weekStartOf(v: unknown): number {
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 7) return v;
+  if (typeof v === 'string' && ISO_DAYS.includes(v.toUpperCase())) return ISO_DAYS.indexOf(v.toUpperCase()) + 1;
+  return DEFAULT_ORG_FORMAT.weekStart;
+}
 
 const TOKEN = /YYYY|MMM|MM|DD/g;
 /** Only day / month / year tokens and separators; each part exactly once. */
@@ -27,12 +34,12 @@ function validDateFormat(f: string): boolean {
 }
 
 /** `orgSettings` (or its parsed form) → the format to display with; missing / unknown values → defaults. */
-export function orgFormatOf(s: { dateFormat?: string | null; timeFormat?: string | null; distanceUnit?: string | null } | null | undefined): OrgFormat {
+export function orgFormatOf(s: { dateFormat?: string | null; timeFormat?: string | null; distanceUnit?: string | null; weekStart?: number | string | null } | null | undefined): OrgFormat {
   const df = typeof s?.dateFormat === 'string' && validDateFormat(s.dateFormat.trim()) ? s.dateFormat.trim() : DEFAULT_DATE_FORMAT;
   const tf = typeof s?.timeFormat === 'string' ? s.timeFormat : DEFAULT_TIME_FORMAT;
   // 12-hour when the pattern uses h / A / a and no 24-hour H.
   const hour12 = /[hAa]/.test(tf) && !/H/.test(tf);
-  return { dateFormat: df, hour12, distanceUnit: s?.distanceUnit === 'MI' ? 'MI' : 'KM' };
+  return { dateFormat: df, hour12, distanceUnit: s?.distanceUnit === 'MI' ? 'MI' : 'KM', weekStart: weekStartOf(s?.weekStart) };
 }
 
 type DateIn = Date | string | number;

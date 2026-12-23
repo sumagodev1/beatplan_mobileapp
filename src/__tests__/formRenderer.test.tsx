@@ -550,3 +550,12 @@ describe('simulator M15: a saved photo says its real upload state', () => {
     state.mockRestore();
   });
 });
+
+describe('simulator low: the calendar starts on the organization week start', () => {
+  it('Monday-first / Sunday-first grids', () => {
+    // 1 Dec 2026 is a Tuesday: Monday-first → one blank; Sunday-first → two blanks
+    expect(monthWeeks(2026, 12, 1)[0]).toEqual([null, 1, 2, 3, 4, 5, 6]);
+    expect(monthWeeks(2026, 12, 7)[0]).toEqual([null, null, 1, 2, 3, 4, 5]);
+    expect(monthWeeks(2026, 11, 1)[0]).toEqual([null, null, null, null, null, null, 1]);
+  });
+});

@@ -80,7 +80,8 @@ const ICONS = {
   flash: { ios: 'flashlight.on.fill', android: 'flashlight_on' },
   pin: { ios: 'mappin.and.ellipse', android: 'pin_drop' },
   task: { ios: 'checkmark.square.fill', android: 'task_alt' },
-  receipt: { ios: 'receipt', android: 'receipt_long' },
+  // Simulator low: 'receipt' draws nothing on iOS 18.0 — a symbol from iOS 13 instead.
+  receipt: { ios: 'doc.text.fill', android: 'receipt_long' },
   leave: { ios: 'sun.max.fill', android: 'beach_access' },
   trash: { ios: 'trash', android: 'delete' },
   settings: { ios: 'gearshape.fill', android: 'settings' },
