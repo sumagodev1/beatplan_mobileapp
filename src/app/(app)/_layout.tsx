@@ -51,6 +51,7 @@ export default function AppLayout() {
       <Stack.Screen name="targets" options={{ title: t('targets.title'), headerShown: false }} />
       <Stack.Screen name="plans" options={{ title: t('plan.weekTitle'), headerShown: false }} />
       <Stack.Screen name="plan-change" options={{ title: t('plan.change.title'), headerShown: false }} />
+      <Stack.Screen name="day-plan" options={{ headerShown: false }} />
       <Stack.Screen name="issues/index" options={{ title: t('issues.title'), headerShown: false }} />
       <Stack.Screen name="issues/[id]" options={{ title: t('issues.detailTitle'), headerShown: false }} />
       <Stack.Screen name="notifications" options={{ title: t('notifications.title'), headerShown: false }} />

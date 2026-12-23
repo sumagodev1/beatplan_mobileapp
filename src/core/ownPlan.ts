@@ -1,0 +1,123 @@
+/**
+ * PHASE10 §11.9.1 — a daily plan I make for myself (gate `mobile.plan.own`): what may be done with it, the bodies of
+ * `POST /mobile/plans/day` and `/edit`, and the refusals in plain words. Online only; the typed plan is a local draft.
+ */
+import { validationIssues, type ErrorText } from './api/errorText';
+import { ApiError, detailString } from './api/types';
+import { isLiveItem, type Plan, type PlanItemInputWire, type PlanItemPatchWire } from './plans';
+
+export const DAY_PLAN_MAX_ITEMS = 100;
+export const DAY_PLAN_NOTES_MAX = 2000;
+export const DAY_PLAN_TITLE_MAX = 200;
+export const DAY_PLAN_REASON_MAX = 500;
+
+/** `MobileDayPlanCreateRequest`. */
+export type DayPlanCreateBody = { date: string; items: PlanItemInputWire[]; notes?: string; submit: boolean };
+/** `PlanEditRequest`: `reason` is required by the server; `add:<n>` in a sequence names the n-th added item. */
+export type PlanEditBody = {
+  version: number; reason: string; add: PlanItemInputWire[]; update: { id: string; patch: PlanItemPatchWire }[]; remove: string[];
+  sequences: { date: string; itemIds: string[] }[];
+};
+
+/** One line of the plan being written. `id` = the server's item (null = added on this phone). */
+export type DayPlanLine = { key: string; id: string | null; itemType: 'VISIT' | 'ACTIVITY'; customerId: string | null; name: string; purpose: string | null; priority: string | null };
+
+type OwnPlanFields = Pick<Plan, 'kind' | 'ownPlan' | 'statusCategory' | 'locked' | 'lockedReason' | 'pendingApproval'>;
+const isOpenOwn = (p: OwnPlanFields) => p.ownPlan && p.kind === 'DAY' && p.statusCategory === 'OPEN';
+export const canEditOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && !p.locked && !p.pendingApproval;
+/** Locked by the clock, not by sending: a draft and a sent plan look alike then, and neither can be sent again. */
+const TIME_LOCKS: readonly (string | null)[] = ['LOCK_TIME', 'PERIOD_ENDED'];
+export const canWithdrawOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && (p.pendingApproval || (p.locked && !TIME_LOCKS.includes(p.lockedReason)));
+
+/** My own daily plans from `today` on, soonest first. */
+export function ownDayPlans(plans: readonly Plan[], today: string): Plan[] {
+  return plans.filter((p) => p.ownPlan && p.kind === 'DAY' && p.periodEnd >= today).sort((a, b) => (a.periodStart < b.periodStart ? -1 : a.periodStart > b.periodStart ? 1 : a.id.localeCompare(b.id)));
+}
+
+export function linesOf(p: Pick<Plan, 'items'>): DayPlanLine[] {
+  return p.items.filter(isLiveItem).map((i) => ({
+    key: i.id, id: i.id, itemType: i.itemType === 'ACTIVITY' ? 'ACTIVITY' : 'VISIT', customerId: i.customerId, name: i.customerName ?? i.title ?? '', purpose: i.purpose, priority: i.priority,
+  }));
+}
+
+const inputOf = (l: DayPlanLine): PlanItemInputWire => ({
+  itemType: l.itemType,
+  ...(l.itemType === 'VISIT' ? { customerId: l.customerId } : { title: l.name.trim() }),
+  ...(l.purpose ? { purposeCode: l.purpose } : {}),
+  ...(l.priority ? { priorityCode: l.priority } : {}),
+});
+
+export function createDayPlanBody(date: string, lines: readonly DayPlanLine[], notes: string, submit: boolean): DayPlanCreateBody {
+  return { date, items: lines.map(inputOf), ...(notes.trim() ? { notes: notes.trim() } : {}), submit };
+}
+
+/** The difference between the plan the edit started from and the lines now; null = nothing changed. */
+export function editDayPlanBody(base: Pick<Plan, 'version' | 'periodStart' | 'items'>, lines: readonly DayPlanLine[], reason: string): PlanEditBody | null {
+  const before = linesOf(base);
+  const now = new Map(lines.filter((l) => l.id).map((l) => [l.id!, l]));
+  const added = lines.filter((l) => !l.id);
+  const update = before.flatMap((b) => {
+    const n = now.get(b.id!);
+    const patch: PlanItemPatchWire = {};
+    if (n && n.purpose !== b.purpose) patch.purposeCode = n.purpose;
+    if (n && n.priority !== b.priority) patch.priorityCode = n.priority;
+    return Object.keys(patch).length ? [{ id: b.id!, patch }] : [];
+  });
+  const remove = before.filter((b) => !now.has(b.id!)).map((b) => b.id!);
+  // Only visits have an order; the server appends new ones at the end by itself.
+  const order = lines.filter((l) => l.itemType === 'VISIT').map((l) => l.id ?? `add:${added.indexOf(l)}`);
+  const natural = [
+    ...before.filter((b) => b.itemType === 'VISIT' && now.has(b.id!)).map((b) => b.id!),
+    ...added.flatMap((l, n) => (l.itemType === 'VISIT' ? [`add:${n}`] : [])),
+  ];
+  const sequences = order.length && order.join() !== natural.join() ? [{ date: base.periodStart, itemIds: order }] : [];
+  if (!added.length && !update.length && !remove.length && !sequences.length) return null;
+  return { version: base.version ?? 0, reason, add: added.map(inputOf), update, remove, sequences };
+}
+
+/** Why the server will refuse this day, as far as the phone knows (it still decides itself). */
+export function knownDayConflict(plans: readonly Plan[], date: string): ApiError | null {
+  const live = plans.filter((p) => p.statusCategory !== 'CANCELLED' && p.periodStart <= date && date <= p.periodEnd);
+  const week = live.find((p) => p.kind === 'WEEK');
+  if (week) return new ApiError('CONFLICT', '', false, { reason: 'WEEK_PLAN_COVERS', weekPlanId: week.id });
+  const day = live.find((p) => p.kind === 'DAY');
+  return day ? new ApiError('DUPLICATE', '', false, { reason: 'PLAN_EXISTS', existingId: day.id }) : null;
+}
+
+const NON_WORKING = ['LEAVE', 'ABSENCE', 'HOLIDAY', 'WEEKLY_OFF', 'NOT_WORKING_DAY'];
+export type OwnPlanRefusal = { text: ErrorText; existingId?: string; weekPlan?: boolean; stale?: boolean };
+
+/** Refusals of own-plan calls with their own text; null = the app's general error text. `sent` = the lines of the body. */
+export function ownPlanRefusal(e: unknown, sent: { items: readonly DayPlanLine[]; add: readonly DayPlanLine[] } = { items: [], add: [] }): OwnPlanRefusal | null {
+  if (!(e instanceof ApiError)) return null;
+  const k = (key: string, params?: Record<string, unknown>): ErrorText => ({ key: `fieldScreens.plan.refused.${key}`, ...(params ? { params } : {}) });
+  switch (detailString(e, 'reason')) {
+    case 'WEEK_PLAN_COVERS':
+      return { text: k('WEEK_PLAN_COVERS'), weekPlan: true };
+    case 'PLAN_EXISTS': {
+      const existingId = detailString(e, 'existingId');
+      return { text: k('PLAN_EXISTS'), ...(existingId ? { existingId } : {}) };
+    }
+    case 'PLAN_LOCKED': {
+      const time = detailString(e, 'lockTime');
+      if (detailString(e, 'lockedReason') !== 'LOCK_TIME') return { text: k('PLAN_LOCKED') };
+      return { text: time ? k('LOCK_TIME_at', { time }) : k('LOCK_TIME') };
+    }
+    case 'PERIOD_CLOSED':
+      return { text: k('PERIOD_CLOSED') };
+    case 'VERSION_CONFLICT':
+      return { text: k('VERSION_CONFLICT'), stale: true };
+  }
+  if (e.code !== 'VALIDATION_FAILED') return null;
+  for (const i of validationIssues(e)) {
+    if (i.code === 'NON_WORKING_DAY') {
+      const reason = String(i.params?.reason ?? '');
+      return { text: k(`NON_WORKING_${NON_WORKING.includes(reason) ? reason : 'NOT_WORKING_DAY'}`) };
+    }
+    if (i.code === 'PAST_PERIOD') return { text: k('PAST_PERIOD') };
+    const m = /^(items|add)\.(\d+)\.customerId$/.exec(i.path);
+    const line = m ? sent[m[1] as 'items' | 'add'][Number(m[2])] : undefined;
+    if (line && (i.code === 'NOT_FOUND' || i.code === 'INACTIVE')) return { text: k(`CUSTOMER_${i.code}`, { name: line.name }) };
+  }
+  return null;
+}

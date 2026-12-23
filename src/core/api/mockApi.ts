@@ -218,6 +218,13 @@ export function createMockApi(deps: {
   /** The demo plans of today (this week of the organization's week start). */
   const demoPlansNow = () => demoPlans(deps.today(), weekOf(deps.today(), 'MON'));
 
+  /** A customer I may plan a visit to (§11.9.1): null = not mine / unknown. */
+  const visitCustomer = async (id: string) => {
+    const s = await load();
+    const c = s.records.customer[id];
+    return c && visitAllowedFor(s, id) ? { name: String(c.name ?? ''), code: typeof c.code === 'string' ? c.code : null, active: c.active !== false } : null;
+  };
+
   /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
   const visitAllowedFor = (s: ServerState, customerId: unknown) => {
     const c = s.records.customer[String(customerId)];
@@ -676,6 +683,18 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.transition(planId, body, operationId, demoPlansNow());
     },
+    createDayPlan: async (body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.createDay(body, operationId, demoPlansNow(), visitCustomer);
+    },
+    editDayPlan: async (planId, body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.editDay(planId, body, operationId, visitCustomer);
+    },
     myIssues: async (box, page) => {
       online();
       await wait();
@@ -919,10 +938,11 @@ export function createMockApi(deps: {
       if (dataset === 'plans') {
         // PHASE8 §3: my weekly + today's daily plan. The cursor names the day it was taken on: a new day sends the new
         // plans and tombstones for the ones no longer sent (yesterday's daily plan, last week's plan).
-        const current = demoPlansNow();
-        const next = `p1:${deps.today()}:${current.map((p) => p.id).join(',')}`;
+        // Plans I made on the phone (§11.9.1) come too; the cursor names their version, so a change is sent again.
+        const current = [...demoPlansNow(), ...(await planning.ownPlans())];
+        const next = `p1:${deps.today()}:${current.map((p) => (p.ownPlan ? `${p.id}@${p.version}` : p.id)).join(',')}`;
         if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
-        const before = cursor?.startsWith('p1:') ? cursor.split(':')[2]?.split(',').filter(Boolean) ?? [] : [];
+        const before = cursor?.startsWith('p1:') ? (cursor.split(':')[2]?.split(',').filter(Boolean) ?? []).map((x) => x.split('@')[0]!) : [];
         const ids = new Set(current.map((p) => p.id));
         const gone: PullChange[] = before.filter((id) => !ids.has(id)).map((id) => ({ entity: 'plan', id, version: 0, deleted: true }));
         const changes: PullChange[] = [...gone, ...current.map((p) => ({ entity: 'plan', id: p.id, version: p.version, deleted: false, record: p as unknown as Record<string, unknown> }))];

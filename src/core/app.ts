@@ -22,7 +22,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, hasAnyPermission, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, hasAnyPermission, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, canPlanOwnDay, PLAN_OWN_PERMISSIONS, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -72,6 +72,7 @@ import { MASTER_LIST, remarkRequired } from './masterLists';
 import { isOwnVisit } from './visitProgress';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
+import type { DayPlanCreateBody, PlanEditBody } from './ownPlan';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
@@ -2659,16 +2660,20 @@ export const actions = {
       void actions.syncNow();
       throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
     }
-    const { plan: res, record } = await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId);
-    // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
-    // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
-    await actions.syncNow(true).catch(() => null);
-    const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
-    if (!local || (local.version ?? 0) < (res.version ?? 0)) {
-      await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
-      set((s) => ({ dataVersion: s.dataVersion + 1 }));
-    }
-    return res;
+    return keepPlanAnswer(await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId));
+  },
+  /** PHASE10 §11.9.1: my own daily plan, online only (the typed plan stays a draft on the phone until this succeeds). */
+  async createOwnDayPlan(body: DayPlanCreateBody, operationId: string): Promise<Plan> {
+    assertOwnPlan();
+    return keepPlanAnswer(await api.createDayPlan(body, operationId));
+  },
+  async editOwnDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<Plan> {
+    assertOwnPlan();
+    return keepPlanAnswer(await api.editDayPlan(planId, body, operationId));
+  },
+  async ownPlanStep(plan: Pick<Plan, 'id' | 'version'>, action: 'submit' | 'withdraw', operationId: string): Promise<Plan> {
+    assertOwnPlan();
+    return keepPlanAnswer(await api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));
   },
 
   /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
@@ -3408,11 +3413,28 @@ async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
   if (files.length) await refreshCounts();
 }
 
+/** Keep the server's answer to a plan call on the phone, like a change of the `plans` pull. */
+async function keepPlanAnswer({ plan: res, record }: { plan: Plan; record: Record<string, unknown> }): Promise<Plan> {
+  // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
+  // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
+  await actions.syncNow(true).catch(() => null);
+  const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
+  if (!local || (local.version ?? 0) < (res.version ?? 0)) {
+    await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
+  }
+  return res;
+}
+function assertOwnPlan(): void {
+  if (!canPlanOwnDay(useApp.getState().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role cannot plan its own days', false, { permission: PLAN_OWN_PERMISSIONS[0] });
+  if (!useApp.getState().online) throw new ApiError('NETWORK_ERROR', 'Planning needs a connection', true);
+}
+
 // ---- PHASE10 N.10 helpers ----
 /** Local entity of form drafts (never synced, never pulled; wiped with the database). */
 const DRAFT_ENTITY = 'form_draft';
 /** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
-export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave', key: string, id: string): string {
+export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave' | 'plan', key: string, id: string): string {
   return `${kind}:${key}:${id}`;
 }
 /** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */

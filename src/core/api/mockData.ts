@@ -29,8 +29,9 @@ export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE'
 /**
  * PHASE10 §11.2: the demo tenant grants its field role the Asset entity and standalone forms (an Org Admin choice in
  * the studio, like the backend asset-entity e2e) — the seeded system role itself has none.
+ * §11.9.1: plan.own.create = the DEMO role SELF_PLANNER of the field user.
  */
-export const DEMO_FIELD_GRANTS = ['entity.asset.view', 'entity.asset.create', 'entity.asset.update', 'form.submission.create'] as const;
+export const DEMO_FIELD_GRANTS = ['entity.asset.view', 'entity.asset.create', 'entity.asset.update', 'form.submission.create', 'plan.own.create'] as const;
 export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
 export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 
@@ -521,7 +522,7 @@ export function demoPlans(today: string, week: readonly string[]): WorkPlanDetai
     nodeId: null, nodeName: null, ownerUserId: 'u-1', ownerName: 'Rahul Patil', parentPlanId: null, title: '', status: 'APPROVED',
     statusLabels: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' }, statusCategory: 'IN_PROGRESS', workflowVersion: 1, locked: true, lockedReason: 'APPROVED',
     itemCount: p.items.length, visitCount: p.items.filter((i) => i.visitId).length, submittedAt: `${week[0]}T03:00:00.000Z`, approvedAt: `${week[0]}T03:30:00.000Z`,
-    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
     notes: null, customData: {}, actions: [], editable: false, changeRequests: [], versions: [],
     // §11.9: the owner's effective planning policy (seed defaults).
     policy: { maxVisitsPerDay: 12, allowDuplicateVisits: false, carryForwardEscalateAfter: 3, reapproveOnEdit: true }, ...p,

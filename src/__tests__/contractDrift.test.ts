@@ -47,6 +47,7 @@ import type { BootstrapCalendar, BootstrapHoliday, BootstrapOrgSettings, Bootstr
 import { CORRECTABLE_FIELDS, type MeEmployeeProfile, type ProfileConfirmInput, type ProfileConfirmResult, type ProfileCorrection } from '../core/employeeProfile';
 import { createPayload, emptyCustomer, type CustomerContactWire, type CustomerRecordWire, type DuplicateOverride } from '../core/customers/record';
 import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/customers/duplicates';
+import type { DayPlanCreateBody, PlanEditBody } from '../core/ownPlan';
 import type { BeatRecordWire } from '../core/beats';
 import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
@@ -781,7 +782,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const plan: Required<WorkPlanDetailWire> = {
     id: '', kind: 'WEEK', periodId: '', periodStart: '', periodEnd: '', nodeId: null, nodeName: null, ownerUserId: null, ownerName: null, parentPlanId: null, title: '',
     status: '', statusLabels: {}, statusCategory: '', workflowVersion: 1, locked: true, lockedReason: null, itemCount: 0, visitCount: 0, submittedAt: null, approvedAt: null,
-    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
     actions: [action], editable: false, changeRequests: [changeRow], versions: [version],
     policy: { maxVisitsPerDay: 0, allowDuplicateVisits: false, carryForwardEscalateAfter: 0, reapproveOnEdit: false },
   };
@@ -817,7 +818,8 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.7 plans pull record = WorkPlanDetail (items, origin, moves, actions, versions, change requests)', () => {
     expect(keysOf('WorkPlanDetail')).toEqual(sorted(plan));
-    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan));
+    // PHASE10 §11.9.1: `ownPlan` is optional on the wire.
+    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => k !== 'ownPlan'));
     expect(keysOf('PlanItem')).toEqual(sorted(item));
     expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
     expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));
@@ -828,6 +830,15 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
     expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));
+  });
+
+  it('PHASE10 §11.9.1 own daily plan: the create and edit bodies match the server', () => {
+    const create: Required<DayPlanCreateBody> = { date: '', items: [], notes: '', submit: true };
+    const edit: Required<PlanEditBody> = { version: 1, reason: '', add: [], update: [], remove: [], sequences: [] };
+    // `title` is optional on the server; the phone does not offer one.
+    expect(keysOf('MobileDayPlanCreateRequest').filter((k) => k !== 'title')).toEqual(sorted(create));
+    expect(keysOf('PlanEditRequest')).toEqual(sorted(edit));
+    expect(requiredOf('PlanEditRequest')).toEqual(expect.arrayContaining(['version', 'reason']));
   });
 
   it('§11.6 / §11.9 my week summary: WeekSummary, totals and employee rows; the figures the phone shows exist', () => {

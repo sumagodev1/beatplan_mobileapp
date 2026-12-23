@@ -31,6 +31,7 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   approval: 'approvals',
   // PHASE8 §3/§7: plans, change requests and issues belong to beat_planning; my targets to targets.
   'plan-change': 'beat_planning',
+  'day-plan': 'beat_planning',
   issues: 'beat_planning',
   issue: 'beat_planning',
   targets: 'targets',

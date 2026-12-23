@@ -1,3 +1,4 @@
+import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
 import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
@@ -297,6 +298,9 @@ export interface BeatplanApi extends TeamApi, MineApi {
    * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
    */
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
+  createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   /**
    * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
    * me), latest change first (review M13; backend §11.9 `box`).

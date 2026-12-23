@@ -20,6 +20,7 @@ import { Button, Card, Empty, ErrorView, Loading, Pill, Row } from './components
 import { useMasters } from './customers';
 import { useErrorText, useLocalQuery } from './hooks';
 import { Icon } from './icons';
+import { OwnDayPlans } from './ownPlans';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from './plans';
 import { font, radius, spacing, useTheme } from './theme';
 
@@ -92,6 +93,7 @@ export function WeekPlan() {
           {data?.any ? <WeekSummaryCard date={today} /> : null}
           {data?.lastChange ? <ChangeRequestLine change={data.lastChange} testID="plan-last-change" /> : null}
           {changeButton}
+          <OwnDayPlans />
           <UpcomingPlans week={week} />
         </View>
       }

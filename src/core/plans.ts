@@ -99,6 +99,7 @@ export type WorkPlanDetailWire = {
   version: number; createdAt: string; updatedAt: string; notes: string | null; customData: Record<string, unknown>;
   items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
   /** §11.9 */ policy: PlanPolicyViewWire;
+  /** PHASE10 §11.9.1: a daily plan I made for myself (owner = creator = me). */ ownPlan?: boolean;
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
@@ -268,6 +269,7 @@ const planSchema = z
     locked: z.boolean().nullish().catch(null),
     lockedReason: optStr,
     pendingApproval: z.boolean().nullish().catch(null),
+    ownPlan: z.boolean().nullish().catch(null),
     version: optInt,
     changeRequests: z
       .array(z.unknown())
@@ -298,6 +300,8 @@ const planSchema = z
     locked: p.locked ?? false,
     lockedReason: p.lockedReason,
     pendingApproval: p.pendingApproval ?? false,
+    /** I made it for myself (PHASE10 §11.9.1). */
+    ownPlan: p.ownPlan ?? false,
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,
