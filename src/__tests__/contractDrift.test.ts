@@ -782,7 +782,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const plan: Required<WorkPlanDetailWire> = {
     id: '', kind: 'WEEK', periodId: '', periodStart: '', periodEnd: '', nodeId: null, nodeName: null, ownerUserId: null, ownerName: null, parentPlanId: null, title: '',
     status: '', statusLabels: {}, statusCategory: '', workflowVersion: 1, locked: true, lockedReason: null, itemCount: 0, visitCount: 0, submittedAt: null, approvedAt: null,
-    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, canDecide: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, origin: null, canDecide: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
     actions: [action], editable: false, changeRequests: [changeRow], versions: [version],
     policy: { maxVisitsPerDay: 0, allowDuplicateVisits: false, carryForwardEscalateAfter: 0, reapproveOnEdit: false },
   };
@@ -818,9 +818,9 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.7 plans pull record = WorkPlanDetail (items, origin, moves, actions, versions, change requests)', () => {
     expect(keysOf('WorkPlanDetail')).toEqual(sorted(plan));
-    // PHASE10 §11.9.1 / §11.9.7: `ownPlan` and `canDecide` are optional on the wire.
+    // PHASE10 §11.9.1 / §11.9.7: `ownPlan`, `origin` and `canDecide` are optional on the wire.
     expect(fieldsOf(at('PullChange', 'cancellation'))).toEqual(sorted(pullChange.cancellation));
-    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => k !== 'ownPlan' && k !== 'canDecide'));
+    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => !['ownPlan', 'origin', 'canDecide'].includes(k)));
     expect(keysOf('PlanItem')).toEqual(sorted(item));
     expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
     expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));

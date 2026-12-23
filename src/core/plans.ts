@@ -100,7 +100,8 @@ export type WorkPlanDetailWire = {
   items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
   /** §11.9 */ policy: PlanPolicyViewWire;
   /** PHASE10 §11.9.7: made through `POST /mobile/plans/day` and I am its owner (not "a plan I created"). */ ownPlan?: boolean;
-  /** §11.9.7: I may approve or reject it now; in answers to me only, never in the pull. */ canDecide?: boolean;
+  /** §11.9.7: how it was made, the same for every caller ('OWN' = by its owner on the phone); "mine" is `ownPlan`. */ origin?: string | null;
+  /** §11.9.7: I may approve or reject it now; true only in an answer to me (always false in the pull). */ canDecide?: boolean;
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));

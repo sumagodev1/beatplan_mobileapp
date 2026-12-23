@@ -418,11 +418,7 @@ export function createMockPlanning(deps: {
       // Like the pull: cancelled plans are not sent (the phone gets a tombstone) and `actions` stay empty.
       return Object.values(s.dayPlans)
         .filter((p) => p.ownerUserId === u.id && p.statusCategory !== 'CANCELLED' && p.periodEnd >= addDays(deps.today(), -35))
-        .map((p) => {
-          const { canDecide: _c, ...row } = lockView(p); // answers only
-          void _c;
-          return { ...row, actions: [] };
-        });
+        .map((p) => ({ ...lockView(p), actions: [], canDecide: false }));
     },
     /** §11.9.7 `cancellation` of a tombstone: why my cancelled plan left the pull (undefined = it was not cancelled). */
     async cancellationOf(planId: string, myPlans: readonly WorkPlanDetailWire[]): Promise<PullChange['cancellation']> {
@@ -478,7 +474,7 @@ export function createMockPlanning(deps: {
       const plan: WorkPlanDetailWire = {
         id, kind: 'DAY', periodId: `per-day-${date}`, periodStart: date, periodEnd: date, nodeId: null, nodeName: null, ownerUserId: u.id, ownerName: u.name, parentPlanId: null, title: '',
         ...PLAN_STATES.DRAFT, statusCategory: 'OPEN', workflowVersion: 1, locked: false, lockedReason: null, itemCount: items.length, visitCount: 0, submittedAt: null, approvedAt: null,
-        publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: true, version: 0, createdAt: iso(), updatedAt: iso(), notes: body.notes ?? null, customData: {}, items,
+        publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: true, origin: 'OWN', version: 0, createdAt: iso(), updatedAt: iso(), notes: body.notes ?? null, customData: {}, items,
         actions: [], editable: true, changeRequests: [], versions: [], policy: OWN_POLICY,
       };
       return keepDay(plan, body.submit ? { ...PLAN_STATES.SUBMITTED, submittedAt: iso() } : {}, operationId);

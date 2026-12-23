@@ -231,7 +231,7 @@ describe('mock server', () => {
     const { plan } = await again.createDayPlan(body(demoBeats()[0]!.customerIds[0]!), 'k2');
     const first = await again.syncPull('plans', null);
     const row = first.changes.find((c) => c.id === plan.id)!;
-    expect(row.record).not.toHaveProperty('canDecide');
+    expect(row.record).toMatchObject({ canDecide: false, origin: 'OWN', ownPlan: true, actions: [] });
     await kv.setItem(MOCK_OWN_PLAN_CANCEL_KEY, 'NON_WORKING_DAY');
     const next = await again.syncPull('plans', first.nextCursor);
     expect(next.changes.find((c) => c.id === plan.id)).toMatchObject({ deleted: true, cancellation: { reason: 'NON_WORKING_DAY', kind: 'DAY', date: '2026-12-29', weekPlanId: null } });
