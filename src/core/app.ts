@@ -84,7 +84,7 @@ import { migrateStoredFileUris, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
-import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedFormView, type RecordWorkflow } from './records/reads';
+import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
   type LeavePreview, type LeavePreviewQuery,
@@ -2001,6 +2001,11 @@ export const actions = {
   // ---------- PHASE10 N.10: custom records, standalone forms, drafts (§11.2, §3.3) ----------
   /** Published entities (`GET /entities`), last good copy offline. */
   entities: () => cachedRead('entities', canUseRecords(get().bootstrap), () => api.publishedEntities(), parsePublishedEntities),
+  /** The phone's last copy of the published entities, without a network call (Sync centre labels, M1). */
+  async storedEntities(): Promise<PublishedEntity[]> {
+    const kept = await sessionVault.getJSON<{ data: unknown }>(FIELD_READ_PREFIX + 'entities').catch(() => null);
+    return (kept ? parsePublishedEntities(kept.data) : null) ?? [];
+  },
   /** Online search of an entity's records (other people's records are online only, §11.2). */
   async searchEntityRecords(key: string, search: string | null): Promise<EntityRecordView[]> {
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);

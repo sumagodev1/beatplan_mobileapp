@@ -399,7 +399,10 @@
       "attendance_correction": "हजेरी दुरुस्ती",
       "leave_request": "रजेची विनंती",
       "task": "काम",
-      "expense_claim": "खर्च दावा"
+      "expense_claim": "खर्च दावा",
+      "entity_record": "नोंद",
+      "form_submission": "फॉर्म",
+      "record": "नोंद"
     },
     "op": {
       "CREATE": "तयार केले",

@@ -158,3 +158,38 @@ export function conflictValue(
   }
   return record.notes ? String(record.notes) : statusLabel(record.status);
 }
+
+/**
+ * Simulator M1 — a custom-record conflict names the fields (labels from the entity schema) with both values, never the
+ * raw keys. Only the fields my change touched. `schema` = the entity's published schema (null: the key is shown as
+ * a last resort, and values as text).
+ */
+export type RecordConflictLine = { key: string; label: string; mine: string; server: string };
+type SchemaLike = { fields?: readonly { key: string; labels?: Record<string, string | undefined> | null; options?: readonly { value: string; labels?: Record<string, string | undefined> }[] | string }[] } | null;
+export function recordConflictLines(
+  payload: Record<string, unknown>,
+  server: Record<string, unknown> | null,
+  schema: SchemaLike,
+  lang: string,
+  empty = '—',
+): RecordConflictLine[] {
+  const mineData = (payload.data && typeof payload.data === 'object' ? payload.data : {}) as Record<string, unknown>;
+  const serverData = (server?.data && typeof server.data === 'object' ? server.data : {}) as Record<string, unknown>;
+  const pick = (labels: Record<string, string | undefined> | null | undefined) => (labels ? labels[lang] || labels.en || Object.values(labels).find(Boolean) || null : null);
+  const text = (key: string, v: unknown): string => {
+    if (v == null || v === '') return empty;
+    const f = schema?.fields?.find((x) => x.key === key);
+    const opts = f && Array.isArray(f.options) ? f.options : null;
+    const one = (x: unknown) => {
+      const o = opts?.find((y) => y.value === x);
+      return (o && pick(o.labels)) || (typeof x === 'object' ? null : String(x));
+    };
+    if (Array.isArray(v)) return v.map(one).filter(Boolean).join(', ') || empty;
+    if (typeof v === 'boolean') return v ? '✓' : '✗';
+    return one(v) ?? empty;
+  };
+  return Object.keys(mineData).map((key) => {
+    const f = schema?.fields?.find((x) => x.key === key);
+    return { key, label: pick(f?.labels) ?? key, mine: text(key, mineData[key]), server: text(key, serverData[key]) };
+  });
+}

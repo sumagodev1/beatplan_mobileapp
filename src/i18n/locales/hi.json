@@ -399,7 +399,10 @@
       "attendance_correction": "उपस्थिति सुधार",
       "leave_request": "छुट्टी का अनुरोध",
       "task": "कार्य",
-      "expense_claim": "खर्च दावा"
+      "expense_claim": "खर्च दावा",
+      "entity_record": "रिकॉर्ड",
+      "form_submission": "फ़ॉर्म",
+      "record": "रिकॉर्ड"
     },
     "op": {
       "CREATE": "बनाया गया",

@@ -5,11 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp } from '../../../core/app';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
-import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, canDiscard, conflictValue, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
+import { parseSchema } from '../../../ui/forms/formSession';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDate, formatDateTime, formatDay } from '../../../i18n';
@@ -244,6 +245,16 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
   const server = (op.serverRecord ?? null) as Record<string, unknown> | null;
+  // Simulator M1: custom records are named by their entity and fields (labels from the published schema).
+  const recordInfo = useLocalQuery(async () => {
+    if (op.entity !== 'entity_record') return null;
+    const row = await repos.fieldRecords.get('entity_record', op.entityId).catch(() => null);
+    const key = typeof p.entityKey === 'string' ? p.entityKey : typeof row?.record.entityKey === 'string' ? row.record.entityKey : null;
+    const ent = key ? (await actions.storedEntities()).find((e) => e.key === key) ?? null : null;
+    return { ent, schema: parseSchema(ent?.definition.schema) };
+  }, [op.operationId]);
+  const entityName = recordInfo.data?.ent ? label(recordInfo.data.ent.labels, i18n.language, recordInfo.data.ent.key) : t(`sync.entity.${op.entity}`, { defaultValue: t('sync.entity.record') });
+  const recordLines = op.entity === 'entity_record' && op.status === 'CONFLICT' ? recordConflictLines(p, server, recordInfo.data?.schema ?? null, i18n.language) : null;
   // Status codes are tenant workflow data: show the workflow state label, never the raw code.
   const statusLabel = (code: unknown): string => {
     if (code === undefined || code === null || code === '') return '';
@@ -262,7 +273,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
     recordName,
     statusLabel,
     opLabel,
-    entityLabel: t(`sync.entity.${op.entity}`),
+    entityLabel: entityName,
     date: formatDay(new Date(op.createdAt), i18n.language),
     t: (k, o) => t(k, o),
   });
@@ -276,7 +287,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   return (
     <Card testID={`op-${op.status}`}>
       <Row>
-        <Pill label={t(`sync.entity.${op.entity}`)} tone="primary" />
+        <Pill label={entityName} tone="primary" />
         <Pill label={opLabel} />
         <Row style={{ flex: 1, justifyContent: 'flex-end' }}>
           <SyncBadge status={op.status} held={held} />
@@ -366,8 +377,20 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
       {op.status === 'CONFLICT' ? (
         <>
           <Body>{t('sync.conflictHelp')}</Body>
-          {server ? <Body muted>{t('sync.serverValue', { value: valueOf(server) })}</Body> : null}
-          <Body muted>{t('sync.myValue', { value: valueOf(p) })}</Body>
+          {recordLines ? (
+            recordLines.map((l) => (
+              <View key={l.key} testID={`conflict-field-${l.key}`} style={{ gap: 2 }}>
+                <Body style={{ fontWeight: '700' }}>{l.label}</Body>
+                {server ? <Body muted>{t('sync.serverValue', { value: l.server })}</Body> : null}
+                <Body muted>{t('sync.myValue', { value: l.mine })}</Body>
+              </View>
+            ))
+          ) : (
+            <>
+              {server ? <Body muted>{t('sync.serverValue', { value: valueOf(server) })}</Body> : null}
+              <Body muted>{t('sync.myValue', { value: valueOf(p) })}</Body>
+            </>
+          )}
           <Row>
             <Button testID="keep-server" title={t('sync.keepServer')} variant="secondary" style={{ flex: 1 }} onPress={confirmKeepServer} />
             <Button testID="keep-mine" title={t('sync.keepMine')} style={{ flex: 1 }} onPress={() => actions.resolveConflict(op.operationId, 'KEEP_MINE')} />

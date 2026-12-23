@@ -399,7 +399,10 @@
       "attendance_correction": "Attendance correction",
       "leave_request": "Leave request",
       "task": "Task",
-      "expense_claim": "Expense claim"
+      "expense_claim": "Expense claim",
+      "entity_record": "Record",
+      "form_submission": "Form",
+      "record": "Record"
     },
     "op": {
       "CREATE": "Created",

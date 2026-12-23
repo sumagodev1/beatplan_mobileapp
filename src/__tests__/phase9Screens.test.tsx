@@ -251,6 +251,33 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
+  it('simulator M1 (Phase 10): a custom-record conflict shows the entity name, field labels and both values — no raw keys', async () => {
+    const op = {
+      operationId: 'oe', seq: 1, entity: 'entity_record', entityId: 'r-1', op: 'UPDATE', action: null, payload: { data: { qty: 5, brand: 'b2' } }, baseVersion: 2, dependsOn: null,
+      status: 'CONFLICT', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      lastErrorCode: 'CONFLICT', lastErrorDetails: null, serverRecord: { id: 'r-1', entityKey: 'shelf_check', version: 3, data: { qty: 7, brand: 'b1' } },
+    } as unknown as Awaited<ReturnType<typeof engine.listOperations>>[number];
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue({ record: { id: 'r-1', entityKey: 'shelf_check', data: {} } } as never);
+    jest.spyOn(actions, 'storedEntities').mockResolvedValue([{
+      key: 'shelf_check', labels: { en: 'Shelf check', hi: 'शेल्फ जांच', mr: 'शेल्फ तपासणी' }, pluralLabels: {}, icon: null, version: 1, can: { view: true, create: true, update: true }, workflow: null,
+      definition: { listColumns: [], mobileOffline: true, schema: { fields: [
+        { key: 'qty', type: 'number', labels: { en: 'Facings', hi: 'फेसिंग', mr: 'फेसिंग' } },
+        { key: 'brand', type: 'choice', labels: { en: 'Brand', hi: 'ब्रांड', mr: 'ब्रँड' }, options: [{ value: 'b1', labels: { en: 'Acme', hi: 'एक्मे', mr: 'एक्मे' } }, { value: 'b2', labels: { en: 'Zen', hi: 'ज़ेन', mr: 'झेन' } }] },
+      ] } },
+    }] as never);
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-conflicts')));
+    const qty = await screen.findByTestId('conflict-field-qty');
+    expect(within(qty).getByText(tr('sync.myValue', { value: '5' }))).toBeTruthy();
+    expect(within(qty).getByText(tr('sync.serverValue', { value: '7' }))).toBeTruthy();
+    const brand = screen.getByTestId('conflict-field-brand');
+    expect(within(brand).getByText(tr('sync.myValue', { value: lng === 'en' ? 'Zen' : lng === 'hi' ? 'ज़ेन' : 'झेन' }))).toBeTruthy();
+    expect(screen.getAllByText(lng === 'en' ? 'Shelf check' : lng === 'hi' ? 'शेल्फ जांच' : 'शेल्फ तपासणी').length).toBeGreaterThan(0);
+    expect(screen.queryByText('qty')).toBeNull();
+    expectNoRawKeys();
+  });
+
   it('simulator run M1 / L3: a refused visit completion — titled with the outlet, "lasted X min", Remove (needs a connection), no Retry', async () => {
     const c = customers[0]!;
     const op = {
