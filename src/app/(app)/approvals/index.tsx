@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { router } from 'expo-router';
-import { FlatList, RefreshControl, View } from 'react-native';
+import { Alert, FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, BULK_APPROVAL_MAX, repos, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals, hasAnyPermission } from '../../../core/authz';
@@ -206,7 +206,13 @@ function ApprovalsInbox() {
 
   const footer = selecting ? (
     <View style={{ flexDirection: 'row', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
-      <Button testID="approvals-bulk-approve" icon="check" title={t('approvals.bulk.approve', { count: selected.length })} disabled={!online || !selected.length} loading={bulkBusy && !rejecting} onPress={() => void decideAll('APPROVE', '')} style={{ flex: 1 }} />
+      <Button testID="approvals-bulk-approve" icon="check" title={t('approvals.bulk.approve', { count: selected.length })} disabled={!online || !selected.length} loading={bulkBusy && !rejecting} onPress={() =>
+          // Sim run 2 L3: approving several at once is asked once, with the count.
+          Alert.alert(t('approvals.bulk.confirmTitle', { count: selected.length }), t('approvals.bulk.confirmBody', { count: selected.length }), [
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('approvals.bulk.approve', { count: selected.length }), onPress: () => void decideAll('APPROVE', '') },
+          ])
+        } style={{ flex: 1 }} />
       <Button testID="approvals-bulk-reject" variant="danger" title={t('approvals.bulk.reject', { count: selected.length })} disabled={!online || !selected.length} onPress={() => setRejecting(true)} style={{ flex: 1 }} />
     </View>
   ) : null;

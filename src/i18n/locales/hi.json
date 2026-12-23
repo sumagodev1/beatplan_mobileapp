@@ -1321,7 +1321,9 @@
       "approve_other": "{{count}} स्वीकृत करें",
       "reject_one": "{{count}} अस्वीकृत करें",
       "reject_other": "{{count}} अस्वीकृत करें",
-      "result": "{{ok}} हो गए, {{failed}} नहीं हुए (कारण देखने के लिए खोलें)"
+      "result": "{{ok}} हो गए, {{failed}} नहीं हुए (कारण देखने के लिए खोलें)",
+      "confirmTitle": "{{count}} अनुरोध स्वीकृत करें?",
+      "confirmBody": "चुने गए सभी {{count}} अनुरोध एक साथ स्वीकृत होंगे।"
     },
     "other": {
       "COMMENT": "टिप्पणी",

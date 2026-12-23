@@ -1321,7 +1321,9 @@
       "approve_other": "Approve {{count}}",
       "reject_one": "Reject {{count}}",
       "reject_other": "Reject {{count}}",
-      "result": "Done {{ok}}, not done {{failed}} (open those to see why)"
+      "result": "Done {{ok}}, not done {{failed}} (open those to see why)",
+      "confirmTitle": "Approve {{count}} requests?",
+      "confirmBody": "All {{count}} selected requests will be approved at once."
     },
     "other": {
       "COMMENT": "Comment",

@@ -240,7 +240,14 @@ describe('screens', () => {
     expect(screen.queryByTestId('approval-apr-3-selected')).toBeNull();
     fireEvent.press(screen.getByTestId('approval-apr-2'));
     expect(router.push).not.toHaveBeenCalled();
+    // sim run 2 L3: one tap asks first, with the count; nothing is sent until confirmed
+    const { Alert } = jest.requireActual('react-native') as typeof import('react-native');
+    const ask = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     await act(async () => fireEvent.press(screen.getByTestId('approvals-bulk-approve')));
+    expect(bulk).not.toHaveBeenCalled();
+    expect(ask.mock.calls[0]![0]).toBe(i18n.t('approvals.bulk.confirmTitle', { count: 2 }));
+    await act(async () => ask.mock.calls[0]![2]![1]!.onPress!());
+    ask.mockRestore();
     expect(bulk.mock.calls[0]![0].map((r) => r.id)).toEqual(['apr-1', 'apr-2']);
     expect(bulk.mock.calls[0]![1]).toBe('APPROVE');
     expect(await screen.findByTestId('approvals-bulk-result', {}, T)).toHaveTextContent(i18n.t('approvals.bulk.result', { ok: 1, failed: 1 }));
