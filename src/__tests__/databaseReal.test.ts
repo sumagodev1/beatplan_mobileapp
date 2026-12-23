@@ -162,4 +162,16 @@ describe('entity_records resetRequired (offline availability / view permission c
     expect(left.map((r) => r.id)).toEqual(['r-conflict', 'r-failed', 'r-queued', 'record:asset:r-pulled']);
     expect((await d.getAllAsync('SELECT * FROM outbox')).length).toBe(4); // the ops themselves are untouched
   });
+  it('simulator H7: a visit I joined (server copy with role JOINT) is in MY day list, marked joint; not in the team list', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const base = { customerId: 'c-1', plannedDate: '2026-12-23', status: 'IN_PROGRESS', version: 3, sequence: 1 };
+    await repos.applier.applyServerRecord('visit', { id: 'v-mine', userId: 'me', ...base, role: 'OWNER' });
+    await repos.applier.applyServerRecord('visit', { id: 'v-joint', userId: 'rahul', ...base, sequence: 2, role: 'JOINT' });
+    await repos.applier.applyServerRecord('visit', { id: 'v-team', userId: 'rahul', ...base, sequence: 3 });
+    await (await getDb()).runAsync("UPDATE visits SET data = 'not json' WHERE id = 'v-team'"); // a damaged copy never breaks the list
+    const mine = await repos.visits.listForDate('2026-12-23', { mine: 'me' });
+    expect(mine.map((v) => [v.id, v.joint])).toEqual([['v-mine', false], ['v-joint', true]]);
+    expect((await repos.visits.listForDate('2026-12-23', { team: 'me' })).map((v) => v.id)).toEqual(['v-team']);
+  });
 });

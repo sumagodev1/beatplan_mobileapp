@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp, useOrgToday } from '../../../../core/app';
+import { actions, repos, useApp, useOrgToday } from '../../../../core/app';
 import { hasAnyPermission } from '../../../../core/authz';
 import { isModuleEnabled } from '../../../../core/modules';
 import type { MemberVisit } from '../../../../core/team/reads';
@@ -46,6 +46,9 @@ function MemberDay() {
   const view = useCachedRead(() => actions.memberDay(userId, date), [userId, date]);
   usePolling(view.reload);
   const pending = useLocalQuery(() => actions.technicalVisitOps(), []);
+  // Simulator H7: visits on this phone (joined ones arrive as my JOINT copy) open the visit, where I can leave.
+  const visitIds = (view.data?.visits ?? []).map((v) => v.visitId).join(',');
+  const onPhone = useLocalQuery(() => repos.visits.existing(visitIds ? visitIds.split(',') : []), [visitIds]);
   const locate = useLocate();
   const [joining, setJoining] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<unknown>(null);
@@ -133,6 +136,9 @@ function MemberDay() {
                   ) : null}
                   {waiting ? <Pill testID={`member-visit-${v.visitId}-joining`} icon="pending" tone="info" label={t('team.day.joinWaiting')} /> : null}
                   {refused ? <Body testID={`member-visit-${v.visitId}-refused`} style={{ color: theme.danger }}>{op.reason === 'NOT_JOINABLE' ? t('team.day.notJoinable') : t('team.day.joinRefused')}</Body> : null}
+                  {onPhone.data?.has(v.visitId) ? (
+                    <Button testID={`member-visit-${v.visitId}-open`} variant="secondary" icon="chevronRight" title={t('team.day.openVisit')} onPress={() => router.push(`/(app)/visit/${v.visitId}`)} />
+                  ) : null}
                   {v.joinable && !waiting ? (
                     <Button testID={`member-visit-${v.visitId}-join`} icon="team" title={t('team.day.join')} loading={joining === v.visitId} onPress={() => void join(v)} />
                   ) : null}

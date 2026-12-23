@@ -261,7 +261,8 @@
       "title": "You joined this visit",
       "body": "The visit stays with its owner. You can leave it any time.",
       "leaving": "Leaving — waiting to sync.",
-      "leave": "Leave joint visit"
+      "leave": "Leave joint visit",
+      "badge": "Joint"
     },
     "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later."
   },
@@ -1615,7 +1616,8 @@
       "tasks": "Tasks ({{count}})",
       "noTasks": "No tasks due.",
       "exceptions": "Open exceptions ({{count}})",
-      "noExceptions": "No open exceptions."
+      "noExceptions": "No open exceptions.",
+      "openVisit": "Open visit"
     },
     "timeline": {
       "title": "Timeline",

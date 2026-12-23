@@ -195,7 +195,7 @@ function Beat() {
             const planItem = pq?.byVisit.get(item.id) ?? null;
             const history = planItem ? historyText(planItem) : null;
             const badge = planItem ? sourceBadge(planItem) : null;
-            const a11y = [seq, item.customerName ?? '—', status, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
+            const a11y = [seq, item.customerName ?? '—', status, item.joint ? t('visit.joint.badge') : null, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
@@ -232,6 +232,7 @@ function Beat() {
                   {seq ? <Pill label={seq} /> : null}
                   <Pill label={status} tone={ph === 'refused' ? 'danger' : ph === 'waiting' ? 'info' : st ? TONE[st.category] : 'neutral'} />
                   {planItem ? <PlanSourceBadge item={planItem} testID={`visit-source-${index}`} /> : null}
+                  {item.joint ? <Pill testID={`visit-joint-${index}`} icon="team" tone="info" label={t('visit.joint.badge')} /> : null}
                   <SyncBadge status={item.syncStatus} />
                 </Row>
                 {history ? <View style={{ marginLeft: 56 }}><PlanHistoryLine text={history} testID={`visit-history-${index}`} /></View> : null}

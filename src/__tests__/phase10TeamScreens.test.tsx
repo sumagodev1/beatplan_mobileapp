@@ -187,6 +187,14 @@ describe('manager behaviour', () => {
     expect(screen.queryByTestId('member-visit-v2-join')).toBeNull();
     expect(screen.getByTestId('member-selfie')).toBeTruthy();
   });
+  it('simulator H7: a joined visit (on this phone as my JOINT copy) opens from the member day; others do not', async () => {
+    jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(['v2']));
+    render(<MemberDay />);
+    const open = await screen.findByTestId('member-visit-v2-open', {}, { timeout: 4000 });
+    expect(screen.queryByTestId('member-visit-v1-open')).toBeNull();
+    fireEvent.press(open);
+    expect(router.push).toHaveBeenCalledWith('/(app)/visit/v2');
+  });
   it('member day: waiting / refused join states', async () => {
     jest.spyOn(actions, 'technicalVisitOps').mockResolvedValue({ v1: { action: 'join', status: 'QUEUED', errorCode: null, reason: null }, v2: { action: 'join', status: 'FAILED', errorCode: 'INVALID_TRANSITION', reason: 'NOT_JOINABLE' } });
     render(<MemberDay />);

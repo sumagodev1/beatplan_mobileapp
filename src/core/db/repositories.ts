@@ -341,15 +341,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * or stored before owners were kept), `{ team: userId }` = other people's visits pulled through the data scope (a
      * later team view; never worked on from this phone). Without `owner`: every visit on the phone.
      */
-    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
+    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null; joint?: boolean })[]> {
       const d = await db();
-      const ownerSql = !owner ? '' : 'mine' in owner ? ' AND (v.user_id IS NULL OR v.user_id = ?)' : ' AND v.user_id IS NOT NULL AND v.user_id <> ?';
+      // Simulator H7: a visit I joined (the server's copy says role JOINT) is in my list too, marked joint.
+      const jointSql = `(CASE WHEN json_valid(v.data) THEN json_extract(v.data, '$.role') END) = 'JOINT'`;
+      const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT COALESCE(${jointSql}, 0)`;
       const rows = await d.getAllAsync<R>(
-        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${SYNC_STATUS_SQL('v')}
+        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, COALESCE(${jointSql}, 0) AS joint, ${SYNC_STATUS_SQL('v')}
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
         owner ? [date, 'mine' in owner ? owner.mine : owner.team] : [date],
       );
-      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address) }));
+      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1 }));
     },
     async get(id: string) {
       const d = await db();

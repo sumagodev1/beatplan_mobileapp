@@ -474,6 +474,19 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
     expect(screen.queryByTestId('visit-missed')).toBeNull();
     await expect(actions.checkInVisit(team.id, null)).rejects.toMatchObject({ code: 'FORBIDDEN', details: { reason: 'NOT_OWN_VISIT' } });
   });
+  it('simulator H7: a visit I joined opens read-only with "Leave joint visit", which queues leave_joint', async () => {
+    const joint = { ...visits[0]!, userId: 'someone-else', status: 'IN_PROGRESS' };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(joint);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ role: 'JOINT' });
+    const leave = jest.spyOn(actions, 'leaveJointVisit').mockResolvedValue(undefined);
+    useLocalSearchParams.mockReturnValue({ id: joint.id });
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-joint')).toBeTruthy();
+    expect(screen.queryByTestId('visit-team')).toBeNull();
+    expect(screen.queryByTestId('visit-check-in')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('visit-leave-joint')));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith(joint.id, null)); // no fix in the test (location is optional to leave)
+  });
   it('my own visit (owner = me) keeps check-in', async () => {
     jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, userId: ME });
     useLocalSearchParams.mockReturnValue({ id: visits[0]!.id });
