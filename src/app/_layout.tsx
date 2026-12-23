@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Stack, router, useSegments, type Href } from 'expo-router';
+import { Stack, router, useSegments } from 'expo-router';
 import { applyStatusBar } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
+import { usePushLanding } from '../ui/pushLanding';
 import { gateBlocks } from '../core/version/versionPolicy';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
 import '../core/tracking/task';
@@ -88,18 +89,10 @@ function Gatekeeper() {
   const segments = useSegments();
   const top = segments[0] as string | undefined;
 
-  // PHASE10 §5: a push link waits for the session, lock and gates; then it opens (once).
-  const pushNav = useApp((s) => s.pushNav);
+  // PHASE10 §5: a push link waits for the session, lock and gates, then for the app proper (sim run 2 H4); opens once.
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
   const clear = session === 'signedIn' && !locked && !gateBlocks(gate) && !notice && !needsProfileConfirm;
-  useEffect(() => {
-    if (clear) void actions.resumePushOpen().catch(() => null);
-  }, [clear]);
-  useEffect(() => {
-    if (!pushNav || !clear) return;
-    actions.clearPushNav();
-    router.push((pushNav.params ? { pathname: pushNav.pathname, params: pushNav.params } : pushNav.pathname) as Href);
-  }, [pushNav, clear]);
+  usePushLanding(clear);
 
   useEffect(() => {
     if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
