@@ -28,14 +28,15 @@ export function useLocate(read: (ask: boolean) => Promise<Coords | null> = getLo
     };
   }, []);
   const locate = useCallback(
-    async (required: boolean): Promise<Coords | null> => {
+    // `ask` (simulator H8): a step with a radius rule asks for the permission when it was never asked.
+    async (required: boolean, ask = false): Promise<Coords | null> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       setLocating({ required, canSkip: false });
       try {
         return await new Promise<Coords | null>((resolve) => {
           skipRef.current = () => resolve(null);
           if (!required) timer = setTimeout(() => alive.current && setLocating((s) => (s ? { ...s, canSkip: true } : s)), LOCATE_SKIP_AFTER_MS);
-          read(false).then(resolve, () => resolve(null));
+          read(ask).then(resolve, () => resolve(null));
         });
       } finally {
         if (timer) clearTimeout(timer);

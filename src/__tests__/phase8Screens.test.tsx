@@ -25,6 +25,7 @@ import IssueScreen from '../app/(app)/issues/[id]';
 import HomeScreen from '../app/(app)/(tabs)/index';
 import PlansScreen from '../app/(app)/plans';
 import LocationDisclosureScreen from '../app/(app)/location-disclosure';
+import { radiusRuleOf } from '../core/fieldwork/visitRequirements';
 import { parseIssueDetail, type IssueDetail } from '../core/issues';
 
 jest.mock('expo-router', () => {
@@ -486,6 +487,58 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
     expect(screen.queryByTestId('visit-check-in')).toBeNull();
     await act(async () => fireEvent.press(screen.getByTestId('visit-leave-joint')));
     await waitFor(() => expect(leave).toHaveBeenCalledWith(joint.id, null)); // no fix in the test (location is optional to leave)
+  });
+  describe('simulator H8: check-in without a position follows the radius policy', () => {
+    const located = { ...customers[0]!, lat: 19.07, lng: 72.87 };
+    const setup = (action: 'BLOCK' | 'FLAG', permission: 'granted' | 'denied') => {
+      const loc = jest.requireMock('../core/location') as { locationPermission: jest.Mock; getLocation: jest.Mock };
+      loc.locationPermission.mockResolvedValue(permission);
+      loc.getLocation.mockResolvedValue(null);
+      useApp.setState({ bootstrap: boot({ policy: { ...(demoBootstrap.policy ?? {}), visit: { ...(demoBootstrap.policy?.visit ?? {}), radiusM: 200, outOfRadiusAction: action } } as Bootstrap['policy'] }) });
+      jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, customerId: located.id, userId: ME });
+      jest.spyOn(repos.customers, 'get').mockResolvedValue(located);
+      jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+      useLocalSearchParams.mockReturnValue({ id: visits[0]!.id });
+      return { loc, checkIn: jest.spyOn(actions, 'checkInVisit').mockResolvedValue(undefined as never) };
+    };
+    afterEach(() => (jest.requireMock('../core/location') as { locationPermission: jest.Mock }).locationPermission.mockResolvedValue('granted'));
+
+    it('BLOCK + permission refused: no check-in; says why, offers settings and retry; asks for the permission', async () => {
+      const { loc, checkIn } = setup('BLOCK', 'denied');
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      expect(await screen.findByTestId('visit-nofix-block')).toBeTruthy();
+      expect(screen.getByTestId('visit-nofix-settings')).toBeTruthy();
+      expect(screen.queryByTestId('visit-nofix-continue')).toBeNull();
+      expect(loc.getLocation).toHaveBeenCalledWith(true);
+      expect(checkIn).not.toHaveBeenCalled();
+    });
+
+    it('FLAG + no fix: a visible warning first; "Check in without location" then checks in without a position', async () => {
+      const { checkIn } = setup('FLAG', 'granted');
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      expect(await screen.findByTestId('visit-nofix-flag')).toBeTruthy();
+      expect(screen.getByText(/could not be found/)).toBeTruthy();
+      expect(screen.queryByTestId('visit-nofix-settings')).toBeNull();
+      expect(checkIn).not.toHaveBeenCalled();
+      await act(async () => fireEvent.press(screen.getByTestId('visit-nofix-continue')));
+      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, null));
+    });
+
+    it('a position → straight check-in; a customer without coordinates → no radius rule (no question)', async () => {
+      const { loc, checkIn } = setup('BLOCK', 'granted');
+      loc.getLocation.mockResolvedValueOnce({ lat: 19.07, lng: 72.87, accuracyM: 8 });
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-check-in')[0]!));
+      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, expect.objectContaining({ lat: 19.07 })));
+      expect(radiusRuleOf({ radiusM: 200 }, null, { lat: null, lng: null })).toBeNull();
+      expect(radiusRuleOf({}, 150, { lat: 1, lng: 2 })).toEqual({ radiusM: 150, action: 'FLAG' });
+      expect(radiusRuleOf({ radiusM: 0, outOfRadiusAction: 'BLOCK' }, 200, { lat: 1, lng: 2 })).toBeNull();
+    });
   });
   it('my own visit (owner = me) keeps check-in', async () => {
     jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visits[0]!, userId: ME });

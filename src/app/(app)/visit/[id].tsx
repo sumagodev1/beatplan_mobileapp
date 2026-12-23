@@ -25,7 +25,8 @@ import { isJointCopy } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, visitRequirementsFor } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, visitRequirementsFor, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { locationPermission } from '../../../core/location';
 import { RecordFlags } from '../../../ui/recordFlags';
 import type { NewFileRef } from '../../../core/fieldwork/files';
 import { EvidenceStrip } from '../../../ui/fieldwork';
@@ -58,6 +59,8 @@ function VisitScreen() {
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   // H3a: effective visit policy from the bootstrap (minimum duration, evidence) — warned before submitting.
   const visitPolicy = useApp((s) => s.bootstrap?.policy?.visit);
+  const radiusFallback = useApp((s) => s.bootstrap?.policies?.visitRadiusMeters ?? null);
+  const [noFix, setNoFix] = useState<{ rule: RadiusRule; reason: NoFixReason } | null>(null);
   const visitRules = useApp((s) => s.bootstrap?.visitRules);
   const theme = useTheme();
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
@@ -187,6 +190,28 @@ function VisitScreen() {
   const workflowActs = availableActions(wf, visit.status);
   /** The device position for this step: "Getting location…" while waiting; skippable when the step needs no GPS. */
   const where = (action: string) => locate(needsGps(transitionFor(wf, visit.status, action)));
+  /**
+   * Simulator H8: check-in with the organization's radius rule. No position (refused / never asked / no fix) is never
+   * skipped silently: BLOCK → no check-in, with how to fix it; FLAG → a visible warning first, then the check-in goes
+   * without a position and the server records NO_FIX.
+   */
+  const flow = wf;
+  async function checkIn(withoutLocation = false) {
+    const rule = radiusRuleOf(visitPolicy, radiusFallback, data?.customer);
+    setNoFix(null);
+    if (withoutLocation) {
+      await run(async () => actions.checkInVisit(visit!.id, null));
+      return;
+    }
+    const tr = transitionFor(flow, visit!.status, 'check_in');
+    const loc = await locate(needsGps(tr) || !!rule, !!rule);
+    if (!loc && rule) {
+      const reason: NoFixReason = (await locationPermission().catch(() => 'undetermined')) === 'granted' ? 'UNAVAILABLE' : 'PERMISSION_DENIED';
+      setNoFix({ rule, reason });
+      return;
+    }
+    await run(async () => actions.checkInVisit(visit!.id, loc));
+  }
   const acts = canExecute ? workflowActs : [];
   const opts = (list: { code: string; labels: Record<string, string | undefined> }[]) => list.map((m) => ({ value: m.code, label: label(m.labels, i18n.language, m.code) }));
 
@@ -310,7 +335,7 @@ function VisitScreen() {
         title={t('visit.checkIn')}
         subtitle={customer?.name ?? null}
         loading={busy}
-        onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))}
+        onPress={() => fieldAction(() => checkIn())}
       />
     ) : primary === 'complete' ? (
       <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => openComplete())} />
@@ -368,11 +393,27 @@ function VisitScreen() {
         </View>
       ) : null}
       <InlineError testID="visit-error" message={err} />
+      {noFix ? (
+        <Card testID={`visit-nofix-${noFix.rule.action === 'BLOCK' ? 'block' : 'flag'}`}>
+          <Body style={{ color: noFix.rule.action === 'BLOCK' ? theme.danger : theme.warning, fontWeight: '700' }}>
+            {t(noFix.rule.action === 'BLOCK' ? 'visit.noFix.blockTitle' : 'visit.noFix.flagTitle')}
+          </Body>
+          <Body>
+            {t(noFix.reason === 'PERMISSION_DENIED' ? 'visit.noFix.denied' : 'visit.noFix.unavailable')}{' '}
+            {t(noFix.rule.action === 'BLOCK' ? 'visit.noFix.blockBody' : 'visit.noFix.flagBody', { radius: noFix.rule.radiusM })}
+          </Body>
+          <Row style={{ flexWrap: 'wrap' }}>
+            <Button testID="visit-nofix-retry" variant="secondary" icon="refresh" title={t('visit.noFix.retry')} loading={busy} onPress={() => void checkIn()} />
+            {noFix.reason === 'PERMISSION_DENIED' ? <Button testID="visit-nofix-settings" variant="secondary" icon="settings" title={t('visit.noFix.settings')} onPress={() => void Linking.openSettings()} /> : null}
+            {noFix.rule.action === 'FLAG' ? <Button testID="visit-nofix-continue" variant="danger" title={t('visit.noFix.continue')} loading={busy} onPress={() => void checkIn(true)} /> : null}
+          </Row>
+        </Card>
+      ) : null}
 
       {mode === null ? (
         <>
           {acts.includes('check_in') && primary !== 'check_in' ? (
-            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))} />
+            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => checkIn())} />
           ) : null}
           {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => openComplete())} /> : null}
           {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}

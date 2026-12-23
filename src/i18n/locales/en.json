@@ -264,7 +264,18 @@
       "leave": "Leave joint visit",
       "badge": "Joint"
     },
-    "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later."
+    "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later.",
+    "noFix": {
+      "blockTitle": "Location needed to check in",
+      "flagTitle": "Check in without location?",
+      "denied": "Location access is off for this app.",
+      "unavailable": "Your location could not be found.",
+      "blockBody": "Your organization checks that you are within {{radius}} m of the customer. Turn on location and try again.",
+      "flagBody": "Your organization checks that you are within {{radius}} m of the customer. Without a location this check-in will be marked \"no location\" for your manager.",
+      "retry": "Try again",
+      "settings": "Open settings",
+      "continue": "Check in without location"
+    }
   },
   "customers": {
     "title": "{{customers}}",

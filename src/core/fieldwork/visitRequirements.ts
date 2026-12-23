@@ -101,3 +101,24 @@ export function attendanceGate(
   if (fieldWork.step && !fieldWork.startedAt) return 'FIELD_WORK_NOT_STARTED';
   return null;
 }
+
+/**
+ * Simulator H8 — the radius check at visit check-in. It applies when the organization has a radius (policy
+ * `visit.radiusM`, else bootstrap `policies.visitRadiusMeters`) and the customer has a position. Without a position from
+ * the phone (permission refused, never asked, no fix) the check cannot be made, so the phone follows
+ * `visit.outOfRadiusAction`: BLOCK = no check-in without a position; FLAG = check in after a visible warning, with
+ * `noFixReason` in the payload so the server flags NO_FIX (PHASE10 §11.8, simulator H8). The server's default action is
+ * FLAG (visit-rules.ts), so a missing value reads as FLAG.
+ */
+export type RadiusRule = { radiusM: number; action: 'BLOCK' | 'FLAG' };
+export function radiusRuleOf(
+  policy: VisitPolicySection,
+  fallbackRadiusM: number | null | undefined,
+  customer: { lat?: number | null; lng?: number | null } | null | undefined,
+): RadiusRule | null {
+  const radiusM = num(policy?.radiusM) ?? (typeof fallbackRadiusM === 'number' && Number.isFinite(fallbackRadiusM) ? fallbackRadiusM : null);
+  if (radiusM === null || radiusM <= 0) return null;
+  if (typeof customer?.lat !== 'number' || typeof customer?.lng !== 'number') return null;
+  return { radiusM, action: policy?.outOfRadiusAction === 'BLOCK' ? 'BLOCK' : 'FLAG' };
+}
+export type NoFixReason = 'PERMISSION_DENIED' | 'UNAVAILABLE' | 'SKIPPED';
