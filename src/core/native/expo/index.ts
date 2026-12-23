@@ -14,9 +14,10 @@ import * as Battery from 'expo-battery';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { captureRef } from 'react-native-view-shot';
 import { Camera } from 'expo-camera';
+import { pushDataOf } from '../pushPayload';
 import type {
   CameraAdapter, CaptureOptions, DeviceCapability, DeviceInfoAdapter, DocumentAdapter, GeoFix, ImageProcessor, LocationAdapter,
-  MediaAsset, PermissionAdapter, PermissionStatus, ProcessOptions, PushAdapter, PushData, PushOpen, PushToken, SignatureAdapter,
+  MediaAsset, PermissionAdapter, PermissionStatus, ProcessOptions, PushAdapter, PushOpen, PushToken, SignatureAdapter,
 } from '../types';
 import { DevicePermissionError } from '../types';
 import { isUsable, normalizePermission, type RawPermission } from '../permissionState';
@@ -168,7 +169,8 @@ export function createExpoPush(opts: { expoProjectId: string | null; useExpoToke
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: true }),
   });
-  const dataOf = (r: Notifications.NotificationResponse): PushOpen => ({ data: (r.notification.request.content.data ?? {}) as PushData, actionId: r.actionIdentifier });
+  // Simulator H5: the fields may sit in content.data, under `body`, or (iOS remote) in the trigger's APNs payload.
+  const dataOf = (r: Notifications.NotificationResponse): PushOpen => ({ data: pushDataOf(r.notification.request as never), actionId: r.actionIdentifier });
   return {
     async getToken(): Promise<PushToken | null> {
       const perm = await Notifications.getPermissionsAsync();
@@ -191,7 +193,7 @@ export function createExpoPush(opts: { expoProjectId: string | null; useExpoToke
       await Notifications.setNotificationChannelAsync('default', { name: names.default, importance: AndroidImportance.DEFAULT });
     },
     onReceive(cb) {
-      const sub = Notifications.addNotificationReceivedListener((n) => cb((n.request.content.data ?? {}) as PushData));
+      const sub = Notifications.addNotificationReceivedListener((n) => cb(pushDataOf(n.request as never)));
       return () => sub.remove();
     },
     onOpen(cb) {
