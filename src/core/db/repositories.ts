@@ -422,21 +422,16 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      */
     async restorePurposesFromCreates(): Promise<number> {
       const d = await db();
-      const rows = await d.getAllAsync<R>(
-        `SELECT v.id AS id, v.data AS data, json_extract(o.payload, '$.purposeCode') AS purpose
-           FROM outbox o JOIN visits v ON v.id = o.entity_id
-          WHERE o.entity = 'visit' AND o.op = 'CREATE' AND json_valid(o.payload) AND json_type(o.payload, '$.purposeCode') = 'text'
-            AND (v.data IS NULL OR NOT json_valid(v.data) OR json_type(v.data, '$.purposeCode') IS NULL)
-          ORDER BY o.seq DESC`,
+      // Review 3bcfab4 #10: one statement — a pull writing the visit's record meanwhile is never overwritten with an
+      // older copy read before it (the row is read and written by SQLite at once, only while it still has no purpose).
+      const purposeOf = `(SELECT json_extract(o.payload, '$.purposeCode') FROM outbox o
+          WHERE o.entity = 'visit' AND o.op = 'CREATE' AND o.entity_id = visits.id AND json_valid(o.payload) AND json_type(o.payload, '$.purposeCode') = 'text'
+          ORDER BY o.seq DESC LIMIT 1)`;
+      const r = await d.runAsync(
+        `UPDATE visits SET data = json_set(CASE WHEN data IS NOT NULL AND json_valid(data) AND json_type(data) = 'object' THEN data ELSE '{}' END, '$.purposeCode', ${purposeOf})
+          WHERE (data IS NULL OR NOT json_valid(data) OR json_type(data) != 'object' OR json_type(data, '$.purposeCode') IS NULL) AND ${purposeOf} IS NOT NULL`,
       );
-      const done = new Set<string>();
-      for (const r of rows) {
-        const id = String(r.id);
-        if (done.has(id)) continue;
-        done.add(id);
-        await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify({ ...parseStoredRecord(r.data), purposeCode: String(r.purpose) }), id]);
-      }
-      return done.size;
+      return r.changes;
     },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
