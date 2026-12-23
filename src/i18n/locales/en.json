@@ -585,7 +585,7 @@
     "DEVICE_LIMIT_REACHED": "This account is already in use on another phone.",
     "DEVICE_LIMIT_REACHED_max": "Phones allowed for this account: {{count}}. Ask your administrator to remove the old phone.",
     "PASSWORD_POLICY_FAILED": "The new password does not meet the password rules.",
-    "CHANNEL_NOT_ALLOWED": "Your role cannot use the mobile app.",
+    "CHANNEL_NOT_ALLOWED": "This action is not available in the mobile app for your role. Use the web app for it.",
     "TENANT_SUSPENDED": "Your organization's access is suspended.",
     "TENANT_EXPIRED": "Your organization's subscription has expired.",
     "TENANT_ARCHIVED": "Your organization is read-only. Changes cannot be saved.",

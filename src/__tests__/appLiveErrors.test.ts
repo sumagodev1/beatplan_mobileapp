@@ -185,6 +185,25 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(useApp.getState().authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
   });
 
+  it('simulator C1: CHANNEL_NOT_ALLOWED on one action (bulk approval) refuses that action only; the session stays', async () => {
+    mockRoutes.set('/approvals/bulk', err(403, 'CHANNEL_NOT_ALLOWED', { allowed: ['WEB'] }));
+    await expect(api.approvalsBulk({ decision: 'APPROVE', items: [] } as never, 'k-1')).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    await settle();
+    expect(useApp.getState().session).toBe('signedIn');
+    expect(useApp.getState().authNotice).toBeNull();
+    expect(mockSecure.has(KEYS.accessToken)).toBe(true);
+    mockRoutes.delete('/approvals/bulk');
+  });
+
+  it('simulator C1: CHANNEL_NOT_ALLOWED from the bootstrap (session level) still ends the session', async () => {
+    mockRoutes.set('/mobile/bootstrap', err(403, 'CHANNEL_NOT_ALLOWED', { allowed: ['WEB'] }));
+    await api.bootstrap().catch(() => undefined);
+    await settle();
+    mockRoutes.delete('/mobile/bootstrap');
+    expect(useApp.getState().session).toBe('signedOut');
+    expect(useApp.getState().authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+  });
+
   it('refresh fails with DEVICE_REVOKED wipe:true → DB destroyed, org forgotten, DEVICE_REVOKED notice wins', async () => {
     mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
     mockRoutes.set('/auth/refresh', err(403, 'DEVICE_REVOKED', { wipe: true }));

@@ -327,9 +327,17 @@ function blockFromServer(code: string, details?: Record<string, unknown>) {
 /** Account / tenant / device states that end a running session with their own state screen. */
 const SESSION_ENDING_CODES = new Set(['ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED']);
 
+/**
+ * Simulator run C1: calls that speak for the whole session. CHANNEL_NOT_ALLOWED from one of them means the person lost
+ * mobile access; from any other call (a WEB-only action such as bulk approval) it refuses only that action — the screen
+ * shows the message and the session stays.
+ */
+export const SESSION_LEVEL_CALLS: ReadonlySet<string> = new Set(['refresh', 'me', 'bootstrap', 'heartbeat', 'registerDevice', 'verifyOtp', 'passwordLogin']);
+
 /** App-wide reaction to API errors from ANY call (login, refresh, heartbeat, sync, …). Runs once per error. */
-function onApiError(e: unknown) {
+function onApiError(e: unknown, method?: string) {
   if (!(e instanceof ApiError)) return;
+  if (e.code === 'CHANNEL_NOT_ALLOWED' && method && !SESSION_LEVEL_CALLS.has(method)) return;
   if (e.code === 'DEVICE_REVOKED') {
     const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
     void actions.handleDeviceRevoked(wipe);
