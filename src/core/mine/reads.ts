@@ -75,8 +75,15 @@ export type TaskComment = { id: string; body: string; actorName: string | null; 
 export const queuedCommentSchema = z.object({
   taskId: z.string().min(1), body: z.string().min(1), createdAt: z.string(),
   state: z.enum(['WAITING', 'FAILED', 'SENT']), errorCode: nStr, errorDetails: values.nullable().catch(null),
+  /** When the server took it (phone clock). Shown until the thread is read again after this. */
+  sentAt: z.number().nullable().catch(null),
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
+
+/** What the thread adds from this phone: waiting, refused, and sent since the thread was read. */
+export function phoneComments(queue: readonly QueuedComment[], threadReadAt: number | null): QueuedComment[] {
+  return queue.filter((c) => c.state !== 'SENT' || threadReadAt === null || threadReadAt < (c.sentAt ?? 0));
+}
 
 /** Comments of a task's history, oldest first. */
 export function commentsOf(history: readonly { id: string; kind: string; comment: string | null; actorName: string | null; at: string }[]): TaskComment[] {

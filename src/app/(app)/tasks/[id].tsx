@@ -12,13 +12,14 @@ import { getFix } from '../../../core/location';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { actionLabel } from '../../../core/workflow/workflow';
 import { formatDateTime } from '../../../i18n';
-import { Body, Button, Card, Empty, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
+import { Body, Button, Card, Empty, Loading, Pill, Row, Screen, ScreenHeader, TextField } from '../../../ui/components';
 import { useMasters } from '../../../ui/customers';
 import { EvidenceStrip, Fact, RecordSyncState, StatusPill } from '../../../ui/fieldwork';
 import { Sheet } from '../../../ui/forms/pickers';
 import { useLocalQuery } from '../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
+import { TaskComments } from '../../../ui/taskComments';
 import { spacing } from '../../../ui/theme';
 
 /** At most this many evidence photos per action (FilePurpose TASK_EVIDENCE; the server re-checks). */
@@ -27,8 +28,8 @@ const MAX_TASK_PHOTOS = 10;
 /**
  * Task detail (PHASE10 §1.2 #22): what, when, where, the evidence rule of its category, and the assignee's workflow
  * actions (accept / start / submit … — tenant workflow `task` in the bootstrap). Actions are queued (sync `task`
- * ACTION) with comment, photos and GPS as the category asks; the progress note is an UPDATE. Comments thread is
- * online and lands with backend N.4 (`/mobile/tasks/:id/comments`).
+ * ACTION) with comment, photos and GPS as the category asks; the progress note is an UPDATE. Comments
+ * (§11.9.3) have their own queue: written offline, sent with the next sync.
  */
 export default function TaskRoute() {
   const { t } = useTranslation();
@@ -115,13 +116,6 @@ function TaskDetail() {
         />
       ) : null}
 
-      {task.lastComment ? (
-        <Card testID="task-last-comment">
-          <SectionLabel text={t('tasks.lastComment')} />
-          <Body>{task.lastComment}</Body>
-        </Card>
-      ) : null}
-
       {transitions.length ? (
         <View style={{ gap: spacing.sm }}>
           {transitions.map((tr, i) => (
@@ -145,6 +139,8 @@ function TaskDetail() {
           <Button testID="task-progress-save" variant="secondary" title={t('tasks.saveNote')} disabled={!note?.trim() || note === task.progressNote} loading={savingNote} onPress={() => void saveNote()} />
         </Card>
       ) : null}
+
+      <TaskComments taskId={task.id} lastComment={task.lastComment ?? null} />
 
       {sheet ? <ActionSheet taskId={task.id} rule={task.evidenceRule} tr={sheet} title={nameOf(sheet.action)} needsEvidence={taskActionNeedsEvidence(wf, sheet)} onClose={() => setSheet(null)} /> : null}
     </Screen>

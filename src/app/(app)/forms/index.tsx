@@ -5,7 +5,7 @@ import { actions, useApp } from '../../../core/app';
 import { canFillForms } from '../../../core/authz';
 import type { PublishedFormView } from '../../../core/records/reads';
 import { pickLabel } from '../../../ui/forms/formText';
-import { Body, Card, Empty, ErrorView, IconChip, Loading, Row, Screen, ScreenHeader } from '../../../ui/components';
+import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Row, Screen, ScreenHeader } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
 import { goHome, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
@@ -67,6 +67,9 @@ function FormList() {
   }
   return (
     <Screen testID="forms-screen" scroll={false} padded={false} header={<ScreenHeader title={t('forms.title')} onBack={() => (router.canGoBack() ? router.back() : goHome())} backTestID="forms-back" />}>
+      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
+        <Button testID="forms-my-submissions" variant="secondary" icon="history" title={t('fieldScreens.forms.mine')} onPress={() => router.push('/(app)/form-submissions')} />
+      </View>
       {body}
     </Screen>
   );

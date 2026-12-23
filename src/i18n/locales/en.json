@@ -2127,6 +2127,27 @@
         "VERIFIED": "Details verified",
         "REJECTED": "Details not accepted"
       }
+    },
+    "tasks": {
+      "comments": "Comments",
+      "commentsNone": "No comments yet.",
+      "commentsOffline": "Earlier comments are not saved on this phone. Connect to load them.",
+      "addComment": "Add a comment",
+      "send": "Send comment",
+      "sent": "Sent",
+      "open": "Open {{task}}",
+      "unsent_one": "1 comment not sent yet",
+      "unsent_other": "{{count}} comments not sent yet"
+    },
+    "forms": {
+      "mine": "My submissions",
+      "none": "You have not sent any form yet.",
+      "phoneOnly": "You are offline. Only forms filled on this phone are shown.",
+      "sent": "Sent",
+      "more": "Show earlier forms",
+      "unknownForm": "Form",
+      "noForm": "This form is not on your phone, so the answers cannot be shown.",
+      "otherVersion": "The form has changed since you sent this. Some answers may not appear."
     }
   },
   "teamExceptions": {

@@ -66,6 +66,7 @@ export default function AppLayout() {
       <Stack.Screen name="expenses/index" options={{ headerShown: false }} />
       <Stack.Screen name="leave/index" options={{ headerShown: false }} />
       <Stack.Screen name="records/index" options={{ headerShown: false }} />
+      <Stack.Screen name="form-submissions" options={{ headerShown: false }} />
       <Stack.Screen name="forms/index" options={{ headerShown: false }} />
       <Stack.Screen name="forms/[key]" options={{ headerShown: false }} />
       <Stack.Screen name="field-start" options={{ headerShown: false }} />

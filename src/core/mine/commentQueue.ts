@@ -44,7 +44,7 @@ export class CommentQueue {
     return this.deps.put({ entity: COMMENT_QUEUE, id, dataset: COMMENT_QUEUE, version: null, record });
   }
   async add(taskId: string, body: string): Promise<void> {
-    await this.write({ id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null });
+    await this.write({ id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null });
   }
   async retry(id: string): Promise<void> {
     const c = (await this.all()).find((x) => x.id === id);
@@ -55,7 +55,7 @@ export class CommentQueue {
     const c = (await this.all()).find((x) => x.id === id);
     if (c?.state === 'FAILED') await this.deps.remove(id);
   }
-  /** The server's thread was read again: comments sent before that are in it now. */
+  /** The server's thread was read again: comments sent before that read began are in it now. */
   async forgetSent(ids: readonly string[]): Promise<void> {
     for (const id of ids) await this.deps.remove(id);
   }
@@ -84,7 +84,7 @@ export class CommentQueue {
         continue;
       }
       if (!live()) break;
-      await this.write({ ...c, state: 'SENT' });
+      await this.write({ ...c, state: 'SENT', sentAt: this.deps.now() });
       touched.add(c.taskId);
     }
     return [...touched];

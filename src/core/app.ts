@@ -512,8 +512,7 @@ const commentQueue = new CommentQueue({
 async function sendComments() {
   const epoch = sessionEpoch;
   const live = () => epoch === sessionEpoch && get().session === 'signedIn' && get().online;
-  // The kept thread gets the sent comment too, so it stays visible offline.
-  for (const taskId of await commentQueue.flush(live)) await actions.taskThread(taskId).catch(() => undefined);
+  await commentQueue.flush(live);
 }
 
 async function pendingWorkOnPhone(): Promise<PendingWork> {

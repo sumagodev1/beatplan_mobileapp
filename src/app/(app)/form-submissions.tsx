@@ -1,0 +1,146 @@
+import { useMemo, useState } from 'react';
+import { router } from 'expo-router';
+import { FlatList, RefreshControl, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp } from '../../core/app';
+import { canFillForms } from '../../core/authz';
+import type { LocalSyncInfo } from '../../core/fieldwork/views';
+import type { MySubmission, SubmissionRow } from '../../core/mine/reads';
+import type { PublishedFormView } from '../../core/records/reads';
+import { formatDateTime } from '../../i18n';
+import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader } from '../../ui/components';
+import { AsOfNotice, RecordSyncState, useCachedRead } from '../../ui/fieldwork';
+import { parseSchema, useSchemaMasters } from '../../ui/forms/formSession';
+import { FormRenderer } from '../../ui/forms/FormRenderer';
+import { pickLabel } from '../../ui/forms/formText';
+import { Sheet } from '../../ui/forms/pickers';
+import { useErrorText, useLocalQuery } from '../../ui/hooks';
+import { ModuleGate } from '../../ui/moduleGate';
+import { AllowedGate } from '../../ui/permissionGate';
+import { spacing, useTheme } from '../../ui/theme';
+
+/**
+ * My submissions (PHASE10 §11.9.3): the forms I sent, newest first, with the ones still on this phone (waiting, refused)
+ * in the same list. The first page is kept for offline; a tap shows the answers with the form's own labels.
+ */
+export default function FormSubmissionsRoute() {
+  const { t } = useTranslation();
+  const allowed = useApp((s) => canFillForms(s.bootstrap));
+  return (
+    <ModuleGate module="dynamic_entities">
+      <AllowedGate allowed={allowed} title={t('fieldScreens.forms.mine')}>
+        <Submissions />
+      </AllowedGate>
+    </ModuleGate>
+  );
+}
+
+type Item = SubmissionRow<LocalSyncInfo>;
+
+function Submissions() {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const errorText = useErrorText();
+  const online = useApp((s) => s.online);
+  const q = useCachedRead(() => actions.mySubmissions(), []);
+  const [more, setMore] = useState<{ base: number | null; items: MySubmission[]; next: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
+  const [open, setOpen] = useState<Item | null>(null);
+  // Older pages belong to the first page they were read after.
+  const older = more && more.base === q.fetchedAt ? more : null;
+  const server = useMemo(() => [...(q.data?.items ?? []), ...(older?.items ?? [])], [q.data, older]);
+  const next = older ? older.next : (q.data?.nextCursor ?? null);
+  const rows = useLocalQuery(async () => {
+    const list = await actions.submissionRows(server);
+    const forms: Record<string, PublishedFormView | null> = {};
+    for (const key of new Set(list.map((x) => x.item.formKey))) forms[key] = await actions.formFor(key).catch(() => null);
+    return { list, forms };
+  }, [server.map((s) => s.id).join('|'), q.fetchedAt]);
+
+  const nameOf = (s: MySubmission) =>
+    (s.formLabels ? pickLabel(s.formLabels, i18n.language) : '') || (rows.data?.forms[s.formKey] ? pickLabel(rows.data.forms[s.formKey]!.labels, i18n.language) : '') || t('fieldScreens.forms.unknownForm');
+  const loadMore = async () => {
+    if (!next) return;
+    setBusy(true);
+    setMoreError(null);
+    try {
+      const page = await actions.moreSubmissions(next);
+      setMore({ base: q.fetchedAt, items: [...(older?.items ?? []), ...page.items], next: page.nextCursor });
+    } catch (e) {
+      setMoreError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const list = rows.data?.list ?? [];
+  let body;
+  if ((rows.loading && !rows.data) || (q.loading && !q.data && !list.length)) body = <Loading variant="list" />;
+  else if (rows.error && !rows.data) body = <ErrorView message={t('common.loadFailed')} onRetry={rows.reload} />;
+  else if (!list.length && !q.data && online) body = <ErrorView message={errorText(q.error)} onRetry={() => void q.reload()} />;
+  else {
+    body = (
+      <FlatList
+        testID="submissions-list"
+        data={list}
+        keyExtractor={(x) => x.item.id}
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+        refreshControl={<RefreshControl refreshing={q.loading && !!q.data} enabled={online} onRefresh={() => void q.reload()} tintColor={theme.primary} colors={[theme.primary]} />}
+        ListHeaderComponent={
+          <View style={{ gap: spacing.sm }}>
+            <AsOfNotice testID="submissions-as-of" fetchedAt={q.fetchedAt} error={q.error} />
+            {!q.data ? <Body muted testID="submissions-phone-only">{online ? errorText(q.error) : t('fieldScreens.forms.phoneOnly')}</Body> : null}
+          </View>
+        }
+        ListEmptyComponent={online || q.data ? <Empty icon="document" message={t('fieldScreens.forms.none')} /> : undefined}
+        ListFooterComponent={
+          next ? (
+            <View style={{ gap: spacing.sm }}>
+              {moreError ? <Body testID="submissions-more-error">{errorText(moreError)}</Body> : null}
+              <Button testID="submissions-more" variant="secondary" title={t('fieldScreens.forms.more')} loading={busy} disabled={!online} onPress={() => void loadMore()} />
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item: x }) => {
+          const name = nameOf(x.item);
+          const when = x.item.createdAt ? formatDateTime(x.item.createdAt, i18n.language) : '';
+          const state = x.sync?.status ? t(`status.${x.sync.status}`) : t('fieldScreens.forms.sent');
+          return (
+            <Card testID={`submission-${x.item.id}`} accessibilityLabel={[name, when, state].filter(Boolean).join(', ')} onPress={() => setOpen(x)}>
+              <Row>
+                <IconChip name="document" tone="primary" size={40} />
+                <View style={{ flex: 1, gap: spacing.xs }}>
+                  <Body>{name}</Body>
+                  <Body muted>{when}</Body>
+                </View>
+                {x.sync?.status ? null : <Pill tone="success" icon="check" label={state} />}
+              </Row>
+              <RecordSyncState sync={x.sync} testID={`submission-sync-${x.item.id}`} />
+            </Card>
+          );
+        }}
+      />
+    );
+  }
+  return (
+    <Screen testID="submissions-screen" scroll={false} padded={false} header={<ScreenHeader title={t('fieldScreens.forms.mine')} onBack={() => (router.canGoBack() ? router.back() : router.replace('/(app)/forms'))} backTestID="submissions-back" />}>
+      {body}
+      {open ? <SubmissionSheet row={open} name={nameOf(open.item)} form={rows.data?.forms[open.item.formKey] ?? null} onClose={() => setOpen(null)} /> : null}
+    </Screen>
+  );
+}
+
+function SubmissionSheet({ row, name, form, onClose }: { row: Item; name: string; form: PublishedFormView | null; onClose: () => void }) {
+  const { t, i18n } = useTranslation();
+  const schema = useMemo(() => (form ? parseSchema(form.schema) : null), [form]);
+  const masters = useSchemaMasters(schema);
+  const { item } = row;
+  return (
+    <Sheet visible testID="submission-view" title={name} closeLabel={t('common.close')} onClose={onClose} footer={<Body muted>{item.createdAt ? formatDateTime(item.createdAt, i18n.language) : ''}</Body>}>
+      <RecordSyncState sync={row.sync} testID="submission-view-sync" />
+      {form && item.formVersion !== null && form.version !== item.formVersion ? <Body muted testID="submission-other-version">{t('fieldScreens.forms.otherVersion')}</Body> : null}
+      {schema ? <FormRenderer schema={schema} values={item.data} masters={masters} reviewMode testIDPrefix="submission" /> : <Body testID="submission-no-form">{t('fieldScreens.forms.noForm')}</Body>}
+    </Sheet>
+  );
+}

@@ -27,6 +27,9 @@ const THUMB = 96;
 /** A picture that fails sooner than this after its list came is broken, not expired: no new list is asked for. */
 const RELOAD_AFTER_MS = 30_000;
 
+const expired = (p: CustomerPhoto) => linksExpired([p], Date.now());
+const olderThan = (at: number, ms: number) => Date.now() - at > ms;
+
 type PhotoState = { key: string; photos: CustomerPhoto[] | null; error: unknown; at: number };
 
 function usePhotos(id: string) {
@@ -74,11 +77,11 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
   };
   // The key of a broken picture is its link: a new link is a new chance.
   const onError = (p: CustomerPhoto) => {
-    if (q.online && (linksExpired([p], Date.now()) || Date.now() - q.at > RELOAD_AFTER_MS)) refreshLinks();
+    if (q.online && (expired(p) || olderThan(q.at, RELOAD_AFTER_MS))) refreshLinks();
     else setBroken((s) => new Set(s).add(p.downloadUrl));
   };
   const show = (p: CustomerPhoto) => {
-    if (q.online && linksExpired([p], Date.now())) refreshLinks();
+    if (q.online && expired(p)) refreshLinks();
     setOpenId(p.fileId);
   };
   const a11y = (p: CustomerPhoto, n: number) =>
