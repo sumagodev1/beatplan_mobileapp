@@ -138,6 +138,31 @@ describe('field work + tracking', () => {
     expect(useApp.getState().tracker.waiting).toBe(0);
   });
 
+  it('P10-T4: dispose() also stops the timer of the next working-hours edge', async () => {
+    // only the clock and setTimeout: the store reads behind syncTracking settle as usual
+    jest.useFakeTimers({ now: new Date('2026-12-22T06:00:00Z'), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setInterval'] });
+    try {
+      useApp.setState({ bootstrap: boot(false), trackingConfig: { ...CONFIG, trackingStart: '09:00', trackingEnd: '18:00' } });
+      const DAY_MS = 24 * 3600_000;
+      const armed = async () => {
+        await act(async () => {
+          await actions.syncTracking();
+        });
+        return jest.spyOn(actions, 'syncTracking').mockResolvedValue(undefined);
+      };
+      const kept = await armed();
+      jest.advanceTimersByTime(DAY_MS);
+      expect(kept).toHaveBeenCalledTimes(1); // the timer is real: left alone it decides again at the edge
+      kept.mockRestore();
+      const gone = await armed();
+      actions.dispose();
+      jest.advanceTimersByTime(DAY_MS);
+      expect(gone).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('no step: tracker starts at check-in; check-out / consent withdrawn stop it; the off state explains', async () => {
     useApp.setState({ bootstrap: boot(false) });
     await act(async () => {

@@ -918,6 +918,7 @@ export const actions = {
   /** Stops timers and listeners started by start() (tests / fast refresh). */
   dispose() {
     while (disposers.length) disposers.pop()?.();
+    clearWindowTimer();
     started = false;
   },
 
@@ -3743,10 +3744,7 @@ async function refreshGpsCounts() {
   if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null } }));
 }
 async function stopTracker(reason: string) {
-  if (windowTimer && reason === 'LOGGED_OUT') {
-    clearTimeout(windowTimer);
-    windowTimer = null;
-  }
+  if (reason === 'LOGGED_OUT') clearWindowTimer();
   try {
     const bg = native().background;
     if ((await bg.status()).running) await bg.stop();
@@ -3758,10 +3756,13 @@ async function stopTracker(reason: string) {
   await saveTrackingWindow({ active: false, until: null });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
 }
-/** Re-decide at the next window edge (start / end of tracking hours) while the app is alive. */
-function scheduleWindowCheck(config: TrackingConfig | null, zone: string) {
+function clearWindowTimer() {
   if (windowTimer) clearTimeout(windowTimer);
   windowTimer = null;
+}
+/** Re-decide at the next window edge (start / end of tracking hours) while the app is alive. */
+function scheduleWindowCheck(config: TrackingConfig | null, zone: string) {
+  clearWindowTimer();
   const at = nextWindowEdge(config, new Date(), zone);
   if (at === null) return;
   windowTimer = setTimeout(() => void actions.syncTracking(), Math.min(at - Date.now() + 1000, 2 ** 31 - 1));

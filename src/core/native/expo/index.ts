@@ -91,7 +91,15 @@ const fixOf = (pos: Location.LocationObject, approximate: boolean): GeoFix => ({
   heading: pos.coords.heading ?? null,
 });
 
-const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+/** `null` when `p` takes longer than `ms`; the timer ends with the race (a fix usually comes long before 10 / 20 s). */
+async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<null>((r) => { timer = setTimeout(() => r(null), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const expoLocation: LocationAdapter = {
   async current({ ask, fresh = false, timeoutMs = fresh ? 20_000 : 10_000, maxAgeMs = 60_000, high = fresh }) {

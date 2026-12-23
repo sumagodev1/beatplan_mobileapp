@@ -196,14 +196,14 @@ const scenarios: Scenario[] = [
 describe.each(scenarios)('adapter contract — $name', (sc) => {
   it('location: precise fix with evidence', async () => {
     const n = sc.make();
-    const f = await n.location.current({ ask: false, fresh: true, timeoutMs: 200 }); // short: the lost race's timer keeps the worker alive
+    const f = await n.location.current({ ask: false, fresh: true });
     expect(f).toEqual(expect.objectContaining({ lat: expect.any(Number), lng: expect.any(Number), accuracyM: expect.any(Number), capturedAt: expect.any(String) }));
     expect(f?.approximate).toBeFalsy();
   });
   it('location: approximate is flagged, not refused', async () => {
     const n = sc.make();
     sc.setLocation('reduced');
-    const f = await n.location.current({ ask: false, timeoutMs: 200 });
+    const f = await n.location.current({ ask: false });
     expect(f?.approximate).toBe(true);
   });
   it('location: denied → null (never throws)', async () => {
@@ -393,6 +393,29 @@ describe('background hub and samples', () => {
     const s = samplesOf([{ coords: { latitude: NaN, longitude: 1 } }, { mocked: true, coords: { latitude: 1, longitude: 1, speed: -1, heading: -1 } }], null, 'expo');
     expect(s).toHaveLength(1);
     expect(s[0]).toEqual(expect.objectContaining({ speed: null, heading: null, isMock: true }));
+  });
+});
+
+describe('real location: the time limit', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('a fix or an error in time leaves no timer behind', async () => {
+    await expect(real.expoLocation.current({ ask: false, fresh: true })).resolves.toMatchObject({ lat: 19.99 });
+    expect(jest.getTimerCount()).toBe(0);
+    ExpoLocation.getCurrentPositionAsync!.mockRejectedValueOnce(new Error('location services off'));
+    await expect(real.expoLocation.current({ ask: false })).resolves.toBeNull();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+  it.each([[true, 20_000], [false, 10_000]])('no answer (fresh %s): null after %d ms, not before', async (fresh, ms) => {
+    ExpoLocation.getCurrentPositionAsync!.mockReturnValueOnce(new Promise(() => undefined));
+    const done = jest.fn();
+    void real.expoLocation.current({ ask: false, fresh }).then(done);
+    await jest.advanceTimersByTimeAsync(ms - 1);
+    expect(done).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledWith(null);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
