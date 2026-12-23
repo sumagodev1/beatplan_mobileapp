@@ -4,7 +4,7 @@
  * replanning (apply suggestions, close), team tasks (create, reassign, transitions), mark absent; offline = read-only;
  * no team → permission-denied. en / hi / mr × light / dark, no raw keys.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -248,6 +248,8 @@ describe('manager behaviour', () => {
     useLocalSearchParams.mockReturnValue({ id: 'rp-1' });
     render(<Replanning />);
     const btn_replanning_apply = await screen.findByTestId('replanning-apply', {}, { timeout: 4000 });
+    // Simulator M5: the suggestion names its outlet.
+    expect(within(screen.getByTestId('replanning-suggestion-ex-1')).getByText('Om Sai')).toBeTruthy();
     await act(async () => fireEvent.press(btn_replanning_apply));
     await waitFor(() => expect(act1).toHaveBeenCalledWith('ex-1', { version: 3, action: 'REASSIGN', userId: 'u-4', date: TODAY }, expect.any(String)));
     expect(await screen.findByTestId('replanning-result', {}, { timeout: 4000 })).toBeTruthy();

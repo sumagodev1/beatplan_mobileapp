@@ -51,6 +51,7 @@ export function describeError(e: unknown): ErrorText {
     const distanceM = detailNumber(e, 'distanceM');
     const radiusM = detailNumber(e, 'radiusM');
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
+    if (field === 'NO_FIX' && radiusM !== null) return { key: 'errors.field.NO_FIX_m', params: { radius: Math.round(radiusM) } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
     // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
     const day = attendanceDayOf(e);
@@ -106,6 +107,8 @@ export const FIELD_REASONS = [
   'DAY_CHECKED_OUT',
   // PHASE10 §11.8 / review M11: the day's "Start field work" is missing (lifted once it is accepted).
   'FIELD_WORK_NOT_STARTED',
+  // PHASE10 §11.8 / simulator H8: radius rule BLOCK and the check-in had no position.
+  'NO_FIX',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

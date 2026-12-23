@@ -324,6 +324,25 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'visit', action: 'check_in', dependsOn: 'op-att' });
   });
 
+  it('simulator H8 / §11.8: a check-in without a position carries noFixReason on the wire; with a position it does not', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    trackTx();
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({
+      id: 'v-9', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
+      checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, userId: me,
+    } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'att-1', checkInAt: '2026-12-22T03:30:00.000Z', checkOutAt: null } as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.checkInVisit('v-9', null, 'PERMISSION_DENIED');
+    expect(enqueue.mock.calls.at(-1)![0].payload).toMatchObject({ noFixReason: 'PERMISSION_DENIED' });
+    expect(enqueue.mock.calls.at(-1)![0].payload).not.toHaveProperty('lat');
+    await actions.checkInVisit('v-9', { lat: 1, lng: 2 }, 'UNAVAILABLE');
+    expect(enqueue.mock.calls.at(-1)![0].payload).not.toHaveProperty('noFixReason');
+  });
+
   it('review M11: with "Start field work" on, a check-in before the start is refused locally; after a local start it waits for that start op', async () => {
     await signIn();
     await actions.acceptLocationDisclosure();

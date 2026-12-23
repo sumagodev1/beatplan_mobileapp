@@ -694,7 +694,9 @@
       "DAY_CLOSED": "This attendance day is already closed. File an attendance correction to change it.",
       "DAY_CLOSED_date": "Attendance of {{date}} is already closed. File an attendance correction to change it.",
       "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends.",
-      "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}."
+      "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}.",
+      "NO_FIX": "This check-in needs your location. Turn on location and check in again.",
+      "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough leave balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",

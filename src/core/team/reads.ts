@@ -169,7 +169,7 @@ export const replanDetailSchema = z.object({
   affectedTotal: int,
   affectedHasMore: z.boolean().catch(false),
   availability: z.array(z.object({ userId: str, userName: str, days: z.array(z.object({ date: str, planned: int, capacity: int, free: int, available: z.boolean().catch(false) })).catch([]) })).catch([]),
-  suggestions: z.array(z.object({ exceptionId: str, userId: str, userName: str, date: str, basis: str, distanceKm: nNum, free: int })).catch([]),
+  suggestions: z.array(z.object({ exceptionId: str, customerId: nStr.optional().catch(null), customerName: nStr.optional().catch(null), userId: str, userName: str, date: str, basis: str, distanceKm: nNum, free: int })).catch([]),
 });
 export type ReplanDetail = z.infer<typeof replanDetailSchema>;
 

@@ -622,13 +622,11 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const applier: LocalApplier = {
     async onAccepted(op: OutboxOperation, result: PushResult) {
       if (op.entity === 'visit' && op.op === 'ACTION' && op.action === 'leave_joint') {
-        // Simulator H7 / PHASE10 §11.8: after leaving, my JOINT copy goes (the pull stops sending it); never while
-        // other unsynced work of this phone names the visit.
+        // Simulator H7 / PHASE10 §11.8: after leaving, the visit is no longer mine to show (role cleared now); the
+        // server's tombstone in the same sync removes the copy (the pull keeps rows with unsynced work), unless the
+        // visit is also in my own visit scope (a manager's team), where it stays as a team copy.
         const d = await db();
-        await d.runAsync(
-          "DELETE FROM visits WHERE id = ? AND id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED' AND operation_id != ?)",
-          [op.entityId, op.operationId],
-        );
+        await d.runAsync("UPDATE visits SET data = json_set(data, '$.role', NULL) WHERE id = ? AND json_valid(data)", [op.entityId]);
         return;
       }
       if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);

@@ -174,19 +174,20 @@ describe('entity_records resetRequired (offline availability / view permission c
     expect(mine.map((v) => [v.id, v.joint])).toEqual([['v-mine', false], ['v-joint', true]]);
     expect((await repos.visits.listForDate('2026-12-23', { team: 'me' })).map((v) => v.id)).toEqual(['v-team']);
   });
-  it('simulator H7: leaving a joint visit removes my JOINT copy once accepted — unless other unsynced work names it', async () => {
+  it('simulator H7: after leave_joint is accepted the visit leaves my list; the server tombstone removes it, but never over unsynced work', async () => {
     await wipeDatabase();
     const repos = createRepositories(getDb);
     const d = await getDb();
-    const base = { customerId: 'c-1', plannedDate: '2026-12-23', status: 'IN_PROGRESS', version: 3, userId: 'rahul', role: 'JOINT' };
+    const base = { customerId: 'c-1', plannedDate: '2026-12-23', status: 'IN_PROGRESS', version: 3, userId: 'rahul', role: 'JOINT', sequence: 1 };
     await repos.applier.applyServerRecord('visit', { id: 'v-a', ...base });
-    await repos.applier.applyServerRecord('visit', { id: 'v-b', ...base });
-    const leave = (id: string) => ({ operationId: `leave-${id}`, seq: 1, entity: 'visit', entityId: id, op: 'ACTION', action: 'leave_joint', payload: {}, status: 'IN_FLIGHT', attempts: 0, clientTime: 'x', createdAt: 1, updatedAt: 1, baseVersion: null }) as never;
-    await d.runAsync("INSERT INTO outbox (operation_id, seq, entity, entity_id, op, action, payload, status, client_time, created_at, updated_at) VALUES ('leave-v-a', 1, 'visit', 'v-a', 'ACTION', 'leave_joint', '{}', 'IN_FLIGHT', 'x', 1, 1)");
-    await d.runAsync("INSERT INTO outbox (operation_id, seq, entity, entity_id, op, action, payload, status, client_time, created_at, updated_at) VALUES ('other-v-b', 2, 'visit', 'v-b', 'ACTION', 'join', '{}', 'FAILED', 'x', 1, 1)");
-    await repos.applier.onAccepted(leave('v-a'), { operationId: 'leave-v-a', status: 'ACCEPTED' } as never);
-    await repos.applier.onAccepted(leave('v-b'), { operationId: 'leave-v-b', status: 'ACCEPTED' } as never);
+    await repos.applier.applyServerRecord('visit', { id: 'v-b', ...base, sequence: 2 });
+    const leave = { operationId: 'leave-v-a', seq: 1, entity: 'visit', entityId: 'v-a', op: 'ACTION', action: 'leave_joint', payload: {}, status: 'IN_FLIGHT', attempts: 0, clientTime: 'x', createdAt: 1, updatedAt: 1, baseVersion: null } as never;
+    await repos.applier.onAccepted(leave, { operationId: 'leave-v-a', status: 'ACCEPTED' } as never);
+    expect((await repos.visits.listForDate('2026-12-23', { mine: 'me' })).map((v) => v.id)).toEqual(['v-b']);
+    // the pull's tombstones: v-a goes; v-b has a refused op of this phone → kept and visible
+    await d.runAsync("INSERT INTO outbox (operation_id, seq, entity, entity_id, op, action, payload, status, client_time, created_at, updated_at) VALUES ('other-v-b', 2, 'visit', 'v-b', 'ACTION', 'leave_joint', '{}', 'FAILED', 'x', 1, 1)");
+    await repos.applier.applyChanges('visits', [{ entity: 'visit', id: 'v-a', deleted: true }, { entity: 'visit', id: 'v-b', deleted: true }] as never);
     expect(await repos.visits.get('v-a')).toBeNull();
-    expect(await repos.visits.get('v-b')).not.toBeNull(); // a failed op still names it: kept, visible
+    expect(await repos.visits.get('v-b')).not.toBeNull();
   });
 });

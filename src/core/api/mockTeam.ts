@@ -476,7 +476,7 @@ export function createMockTeam(deps: {
     return {
       ...e, affectedCount: affected.length, openCount: affected.filter((x) => x.status === 'OPEN').length, affected, affectedTotal: affected.length, affectedHasMore: false,
       availability: others.map((p) => ({ userId: p.id, userName: p.name, days: [{ date: String(e.fromDate), planned: 4, capacity: 8, free: 4, available: true }] })),
-      suggestions: affected.filter((x) => x.status === 'OPEN' && others[0]).map((x) => ({ exceptionId: x.id, userId: others[0]!.id, userName: others[0]!.name, date: String(e.fromDate), basis: 'SAME_BEAT', distanceKm: 1.2, free: 4 })),
+      suggestions: affected.filter((x) => x.status === 'OPEN' && others[0]).map((x) => ({ exceptionId: x.id, customerId: x.customerId ?? null, customerName: x.customerName ?? null, userId: others[0]!.id, userName: others[0]!.name, date: String(e.fromDate), basis: 'SAME_BEAT', distanceKm: 1.2, free: 4 })),
     };
   }
 }

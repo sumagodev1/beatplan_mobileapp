@@ -107,7 +107,9 @@ function Replanning() {
           <View style={{ gap: spacing.sm }} testID="replanning-suggestions">
             <SectionLabel text={t('replanning.suggestions', { count: usable.length })} />
             {usable.map((s) => (
-              <Card key={s.exceptionId}>
+              <Card key={s.exceptionId} testID={`replanning-suggestion-${s.exceptionId}`}>
+                {/* Simulator M5: each suggestion names its outlet (server name, else the affected item's). */}
+                <Body style={{ fontWeight: '700' }}>{s.customerName ?? ev.affected.find((a) => a.id === s.exceptionId)?.customerName ?? t('common.notAvailable')}</Body>
                 <Body>{t('replanning.suggestion', { name: s.userName, date: formatDateValue(s.date, i18n.language) })}</Body>
                 <Body muted>{t(`replanning.basis.${s.basis}`, { defaultValue: s.basis })}</Body>
               </Card>
