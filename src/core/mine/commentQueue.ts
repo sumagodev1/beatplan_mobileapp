@@ -14,6 +14,8 @@ import { queuedCommentSchema, type QueuedComment } from './reads';
 export const COMMENT_QUEUE = 'task_comment_queue';
 
 type Row = { entity: string; id: string; dataset: string; version: number | null; record: Record<string, unknown> };
+/** A sent comment is in the server's thread; its copy here only bridges the time until that thread is read again. */
+export const SENT_KEEP_MS = 7 * 86_400_000;
 export type CommentQueueDeps = {
   list(): Promise<{ id: string; record: Record<string, unknown> }[]>;
   put(row: Row): Promise<unknown>;
@@ -89,7 +91,11 @@ export class CommentQueue {
   private async sendAll(live: () => boolean): Promise<string[]> {
     const touched = new Set<string>();
     const held = new Set<string>(); // tasks with a comment that could not go now: their later ones wait, in order
-    for (const c of (await this.all()).filter((x) => x.state === 'WAITING')) {
+    const all = await this.all();
+    const old = this.deps.now() - SENT_KEEP_MS;
+    // Review 2 no. 23: threads nobody opens again would keep their sent copies for ever.
+    if (live()) await this.forgetSent(all.filter((c) => c.state === 'SENT' && (c.sentAt ?? 0) < old).map((c) => c.id));
+    for (const c of all.filter((x) => x.state === 'WAITING')) {
       if (!live()) break;
       if (held.has(c.taskId)) continue;
       try {

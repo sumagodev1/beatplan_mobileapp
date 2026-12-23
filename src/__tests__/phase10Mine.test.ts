@@ -3,7 +3,7 @@
  * queue (same key on every resend, refusals kept), merging without doubles, page shapes, live paths, the mock server.
  */
 import { createLiveMineApi } from '../core/mine/api';
-import { CommentQueue, type CommentQueueDeps } from '../core/mine/commentQueue';
+import { CommentQueue, SENT_KEEP_MS, type CommentQueueDeps } from '../core/mine/commentQueue';
 import { commentsOf, linksExpired, localSubmission, mergeSubmissions, mySubmissionSchema, parseSubmissionPage } from '../core/mine/reads';
 import { createMockApi } from '../core/api/mockApi';
 import { MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
@@ -14,7 +14,7 @@ import { ApiError, type ErrorCode } from '../core/api/types';
 const net = () => new ApiError('NETWORK_ERROR', 'x', true);
 
 describe('comment queue', () => {
-  function setup(send: CommentQueueDeps['send']) {
+  function setup(send: CommentQueueDeps['send'], at?: () => number) {
     const rows = new Map<string, Record<string, unknown>>();
     let n = 0;
     let clock = 0;
@@ -22,7 +22,7 @@ describe('comment queue', () => {
       list: async () => [...rows].map(([id, record]) => ({ id, record })),
       put: async (r) => void rows.set(r.id, r.record),
       remove: async (id) => void rows.delete(id),
-      send, uuid: () => `k${++n}`, now: () => (clock += 1000),
+      send, uuid: () => `k${++n}`, now: at ?? (() => (clock += 1000)),
     });
     return { q, rows };
   }
@@ -119,6 +119,25 @@ describe('comment queue', () => {
     await q.flush(() => live);
     expect(send).toHaveBeenCalledTimes(1);
     expect([...rows.values()].map((r) => r.state)).toEqual(['WAITING', 'WAITING']);
+  });
+  it('a sent copy goes by age even when its thread is never opened again; unsent ones stay', async () => {
+    let clock = 1;
+    let refuse = false;
+    const { q } = setup(async () => {
+      if (refuse) throw new ApiError('NOT_FOUND', 'x', false);
+    }, () => clock);
+    await q.add('t', 'sent');
+    await q.flush(yes);
+    refuse = true;
+    await q.add('t', 'refused');
+    clock += SENT_KEEP_MS;
+    await q.flush(yes);
+    expect(await q.all()).toHaveLength(2);
+    clock += 1;
+    await q.flush(() => false); // a session that ended deletes nothing either
+    expect(await q.all()).toHaveLength(2);
+    await q.flush(yes);
+    expect(await q.all()).toMatchObject([{ body: 'refused', state: 'FAILED' }]);
   });
   it('two runs at once send each comment once', async () => {
     const send = jest.fn(async () => undefined);
