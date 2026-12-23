@@ -536,3 +536,17 @@ describe('review H2: reviewMode renders what the requester submitted', () => {
     act(() => useApp.setState({ bootstrap: prev }));
   });
 });
+
+describe('simulator M15: a saved photo says its real upload state', () => {
+  it('waiting on the phone → "Waiting"; not kept on the phone (server has it) → "Uploaded"', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { actions } = require('../core/app') as typeof import('../core/app');
+    const state = jest.spyOn(actions, 'fileState').mockImplementation(async (id: string) => (id === 'f-wait' ? { status: 'PENDING_UPLOAD', localUri: 'bp-doc://evidence/f-wait.jpg' } : null));
+    render(<Harness initial={{ pic: ['f-wait', 'f-done'] }} />);
+    await act(async () => undefined);
+    expect(await screen.findByText(i18n.t('files.state.PENDING_UPLOAD'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.uploaded'))).toBeTruthy();
+    expect(screen.getByTestId('form-pic-file-0-state')).toHaveProp('accessibilityLabel', i18n.t('files.state.PENDING_UPLOAD'));
+    state.mockRestore();
+  });
+});

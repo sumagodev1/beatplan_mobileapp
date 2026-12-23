@@ -166,7 +166,11 @@
     "clockFix": "Turn on automatic date and time in your phone Settings.",
     "selfieNeeded": "Take a selfie to check in.",
     "selfieRequiredNote": "A selfie is required at check-in.",
-    "selfieOptionalNote": "You will be asked for a selfie at check-in."
+    "selfieOptionalNote": "You will be asked for a selfie at check-in.",
+    "checkOutConfirmTitle": "End your day?",
+    "checkOutConfirmBody": "You will be checked out for today.",
+    "checkOutConfirmOpen_one": "You will be checked out for today. 1 {{visit}} is still in progress.",
+    "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress."
   },
   "beat": {
     "title": "{{beat}} — Today",

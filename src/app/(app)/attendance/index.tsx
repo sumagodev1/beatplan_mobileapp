@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Linking, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, todayStr, useApp } from '../../../core/app';
@@ -16,6 +16,7 @@ import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clo
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
 import { RecordFlags } from '../../../ui/recordFlags';
+import { stateOf } from '../../../core/workflow/workflow';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -84,6 +85,21 @@ function AttendanceScreen() {
   }
   const blockedOffline = !online && !allowOffline;
 
+  /**
+   * Simulator M12: ending the day is asked first, and says how many of today's visits are still in progress (they stay
+   * open; the server decides on them).
+   */
+  async function confirmCheckOut() {
+    const meId = useApp.getState().bootstrap?.user.id;
+    const wf = useApp.getState().bootstrap?.workflows?.visit;
+    const visits = await repos.visits.listForDate(todayStr(), meId ? { mine: meId } : undefined).catch(() => []);
+    const open = wf ? visits.filter((v) => stateOf(wf, v.status)?.category === 'IN_PROGRESS').length : 0;
+    Alert.alert(t('attendance.checkOutConfirmTitle'), open ? t('attendance.checkOutConfirmOpen', { count: open }) : t('attendance.checkOutConfirmBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('attendance.checkOut'), style: 'destructive', onPress: () => void mark('out') },
+    ]);
+  }
+
   async function mark(kind: 'in' | 'out') {
     setBusy(true);
     setError(null);
@@ -115,7 +131,7 @@ function AttendanceScreen() {
   const action = !canMark ? undefined : !att?.checkInAt ? (
     <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('in'))} />
   ) : !att.checkOutAt ? (
-    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('out'))} />
+    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => void confirmCheckOut())} />
   ) : undefined;
 
   return (

@@ -1989,6 +1989,11 @@ export const actions = {
     await refreshCounts();
     return f;
   },
+  /** Simulator M15: a file's upload state on this phone (null = not kept here: the server has it). */
+  async fileState(id: string): Promise<{ status: string; localUri: string | null } | null> {
+    const f = await new SqliteFileRefStore(syncDb).get(id).catch(() => null);
+    return f ? { status: f.status, localUri: f.localUri ?? null } : null;
+  },
   async retryFile(id: string) {
     await fileQueue.retry(id);
     await refreshCounts();

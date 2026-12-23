@@ -265,6 +265,28 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
   const withPolicy = (selfieMissingAction: 'BLOCK' | 'FLAG') =>
     useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, attendance: { ...(demoBootstrap.policy?.attendance as object), selfieRequired: true, selfieMissingAction } } as never }) });
 
+  it('simulator M12: Check out asks first and says how many visits are still in progress; nothing ends without the yes', async () => {
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a1', date: '2026-12-22', checkInAt: '2026-12-22T04:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    const wf = useApp.getState().bootstrap!.workflows.visit;
+    const inProgress = wf.states.find((x) => x.category === 'IN_PROGRESS')!.code;
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([{ id: 'v1', status: inProgress }, { id: 'v2', status: inProgress }, { id: 'v3', status: 'PLANNED' }] as never);
+    const out = jest.spyOn(actions, 'attendanceCheckOut').mockResolvedValue(undefined as never);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    render(<AttendanceScreen />);
+    // the permission read goes through the native mock (real timers)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    await act(async () => fireEvent.press((await screen.findAllByTestId('attendance-check-out', {}, { timeout: 4000 }))[0]!));
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    expect(alert.mock.calls[0]![0]).toBe(i18n.t('attendance.checkOutConfirmTitle'));
+    expect(alert.mock.calls[0]![1]).toBe(i18n.t('attendance.checkOutConfirmOpen', { count: 2 }));
+    expect(out).not.toHaveBeenCalled();
+    await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+    await waitFor(() => expect(out).toHaveBeenCalled());
+  });
+
   it('BLOCK: a cancelled selfie checks nothing in; a taken one goes with the check-in', async () => {
     withPolicy('BLOCK');
     const checkIn = jest.spyOn(actions, 'attendanceCheckIn').mockResolvedValue(undefined);

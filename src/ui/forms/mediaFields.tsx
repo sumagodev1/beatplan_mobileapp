@@ -19,6 +19,7 @@ import type { FormSchema, FormValues } from '../../core/forms/types';
 import { formatDateTime, formatDecimal } from '../../i18n';
 import { Body, Button, Row, TextField } from '../components';
 import { useCapture } from '../fieldwork';
+import { useLocalQuery } from '../hooks';
 import { Icon } from '../icons';
 import { QrScanSheet } from '../qrScan';
 import { SignatureSheet } from '../signaturePad';
@@ -41,17 +42,22 @@ function useFormFiles(): FormFilesValue | null {
 
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' && v ? [v] : []);
 
-function Thumb({ file, testID, onRemove, removeLabel }: { id: string; file: NewFileRef | undefined; testID: string; onRemove?: () => void; removeLabel: string }) {
+function Thumb({ id, file, testID, onRemove, removeLabel }: { id: string; file: NewFileRef | undefined; testID: string; onRemove?: () => void; removeLabel: string }) {
   const theme = useTheme();
   const { t } = useTranslation();
+  // Simulator M15: a file named by saved values is "Uploaded" only when the phone no longer holds it or it went up;
+  // otherwise its real state (Waiting / Uploading / Failed / Missing on phone).
+  const state = useLocalQuery(() => (file ? Promise.resolve(null) : actions.fileState(id)), [id, !!file]);
+  const stateText = state.data && state.data.status !== 'UPLOADED' ? t(`files.state.${state.data.status}`, { defaultValue: t('files.state.PENDING_UPLOAD') }) : t('forms.media.uploaded');
+  const pending = !!state.data && state.data.status !== 'UPLOADED';
   return (
     <View testID={testID} style={{ width: 88, gap: 4 }}>
       {file?.mime.startsWith('image/') ? (
         <Image source={{ uri: resolveUri(file.localUri) }} accessibilityIgnoresInvertColors style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg }} />
       ) : (
-        <View accessible accessibilityLabel={file?.fileName ?? t('forms.media.uploaded')} style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
-          <Icon name={file ? 'document' : 'cloudUpload'} size={26} color={theme.primaryText} />
-          <Text numberOfLines={2} style={{ color: theme.textMuted, fontSize: font.xs, textAlign: 'center' }}>{file?.fileName ?? (file ? '' : t('forms.media.uploaded'))}</Text>
+        <View testID={`${testID}-state`} accessible accessibilityLabel={file?.fileName ?? stateText} style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
+          <Icon name={file ? 'document' : pending ? 'pending' : 'cloudUpload'} size={26} color={theme.primaryText} />
+          <Text numberOfLines={2} style={{ color: theme.textMuted, fontSize: font.xs, textAlign: 'center' }}>{file?.fileName ?? (file ? '' : stateText)}</Text>
         </View>
       )}
       {onRemove ? (

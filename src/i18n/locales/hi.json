@@ -166,7 +166,11 @@
     "clockFix": "फ़ोन की सेटिंग में अपने-आप तारीख और समय (ऑटोमैटिक) चालू करें।",
     "selfieNeeded": "चेक-इन के लिए सेल्फ़ी लें।",
     "selfieRequiredNote": "चेक-इन पर सेल्फ़ी ज़रूरी है।",
-    "selfieOptionalNote": "चेक-इन पर सेल्फ़ी माँगी जाएगी।"
+    "selfieOptionalNote": "चेक-इन पर सेल्फ़ी माँगी जाएगी।",
+    "checkOutConfirmTitle": "अपना दिन समाप्त करें?",
+    "checkOutConfirmBody": "आज के लिए आपका चेक-आउट हो जाएगा।",
+    "checkOutConfirmOpen_one": "आज के लिए आपका चेक-आउट हो जाएगा। 1 {{visit}} अभी चल रही है।",
+    "checkOutConfirmOpen_other": "आज के लिए आपका चेक-आउट हो जाएगा। {{count}} {{visits}} अभी चल रही हैं।"
   },
   "beat": {
     "title": "{{beat}} — आज",
