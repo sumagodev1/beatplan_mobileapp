@@ -160,6 +160,8 @@ export const MIGRATIONS: string[] = [
    DELETE FROM sync_cursors WHERE dataset = 'attendance';`,
   // Code review 3 F: the local change an op made when queued (re-applied when an earlier change is discarded), JSON.
   `ALTER TABLE outbox ADD COLUMN local_change TEXT;`,
+  // Code review 3 D: ids a full pull after resetRequired sent; rows not seen go once its last page arrived.
+  `CREATE TABLE IF NOT EXISTS pull_seen (dataset TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dataset, id));`,
 ];
 
 async function getKey(): Promise<string> {

@@ -175,6 +175,16 @@ export interface LocalApplier {
   applyChanges(dataset: PullDataset, changes: PullChange[]): Promise<void>;
   /** Full reset of a dataset (cursor expired / scope changed). */
   resetDataset(dataset: PullDataset): Promise<void>;
+  /**
+   * Code review 3 D: the server asked for a full pull again (resetRequired). The local rows STAY (a pull cut short
+   * never leaves the person without today's work); from now on the ids the pull sends are noted, also across restarts.
+   */
+  beginReset?(dataset: PullDataset): Promise<void>;
+  /**
+   * Code review 3 D: the full pull reached its last page: rows it did not send go (out of scope, deleted), never a row
+   * with unsent work. Nothing when no reset is under way.
+   */
+  finishReset?(dataset: PullDataset): Promise<void>;
   /** Optional: the dataset's pull reached its last page in this run (housekeeping such as the plans prune, §11.7). */
   afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */

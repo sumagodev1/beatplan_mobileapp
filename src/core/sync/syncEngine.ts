@@ -744,7 +744,9 @@ export class SyncEngine {
         }
         if (res.resetRequired) {
           this.deps.onResetRequired?.(ds);
-          await this.deps.applier.resetDataset(ds);
+          // Code review 3 D: rows stay until the full pull completes (then the unseen ones go).
+          if (this.deps.applier.beginReset) await this.deps.applier.beginReset(ds);
+          else await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
           cursor = null;
           // L5: a reset in the middle of paging (scope changed between pages) starts once more from scratch instead
@@ -757,6 +759,7 @@ export class SyncEngine {
         cursor = res.nextCursor;
         await this.deps.cursors.set(ds, cursor);
         if (!res.hasMore) {
+          await this.deps.applier.finishReset?.(ds);
           await this.deps.applier.afterPull?.(ds);
           break;
         }

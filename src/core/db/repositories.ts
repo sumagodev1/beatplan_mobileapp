@@ -104,6 +104,9 @@ export function plansWindow(v: unknown): number {
 /** Only active customers assigned to `userId` or in `beatIds` (the ones on this person's beats that day). */
 export type OwnCustomers = { userId: string; beatIds: readonly string[] };
 
+/** Code review 3 D: sync_cursors row that marks a full pull after resetRequired as under way (`reset:<dataset>`). */
+export const RESET_MARK = 'reset:';
+
 export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
@@ -716,6 +719,15 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async applyChanges(dataset: PullDataset, changes: PullChange[]) {
       const d = await db();
       await d.withTransactionAsync(async () => {
+        // Code review 3 D: a full pull after resetRequired notes what it sent (a masters value also by listKey:code).
+        if (await resetUnderWay(dataset)) {
+          for (const ch of changes) {
+            await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, ch.id]);
+            const m = dataset === 'masters' && ch.record ? masterRecord(ch.record, ch.id) : null;
+            if (m) await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, `${m.listKey}:${m.code}`]);
+            if (m?.id) await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, m.id]);
+          }
+        }
         for (const ch of changes) {
           if (dataset === 'masters') {
             const m = ch.record ? masterRecord(ch.record, ch.id) : null;
@@ -822,8 +834,43 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async afterPull(dataset: PullDataset) {
       if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), plansWindow(opts.plansWindowDays?.())));
     },
+    async beginReset(dataset: PullDataset) {
+      const d = await db();
+      await d.withTransactionAsync(async () => {
+        await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+        await d.runAsync('INSERT OR REPLACE INTO sync_cursors (dataset, cursor) VALUES (?, ?)', [RESET_MARK + dataset, '1']);
+      });
+    },
+    async finishReset(dataset: PullDataset) {
+      if (!(await resetUnderWay(dataset))) return;
+      const d = await db();
+      const seen = 'SELECT id FROM pull_seen WHERE dataset = ?';
+      const unsent = "SELECT entity_id FROM outbox WHERE status != 'SYNCED'";
+      await d.withTransactionAsync(async () => {
+        if (dataset === 'plans') {
+          await d.runAsync(`DELETE FROM plan_items WHERE plan_id NOT IN (${seen})`, [dataset]);
+          await d.runAsync(`DELETE FROM plans WHERE id NOT IN (${seen})`, [dataset]);
+        } else if (dataset === 'masters') {
+          await d.runAsync(`DELETE FROM masters WHERE id NOT IN (${seen}) AND list_key || ':' || code NOT IN (${seen})`, [dataset, dataset]);
+        } else if (dataset === 'terminology') {
+          await d.runAsync(`DELETE FROM terminology WHERE key NOT IN (${seen})`, [dataset]);
+        } else if (dataset === 'beats') {
+          await d.runAsync(`DELETE FROM beats WHERE id NOT IN (${seen})`, [dataset]);
+        } else if (isFieldDataset(dataset)) {
+          await d.runAsync(`DELETE FROM field_records WHERE dataset = ? AND id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset, dataset]);
+        } else {
+          const table = ({ customers: 'customers', visits: 'visits', attendance: 'attendance' } as Record<string, string>)[dataset];
+          if (table) await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset]);
+        }
+        await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+        await d.runAsync('DELETE FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]);
+      });
+    },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
+      // A reset under way ends here (the rows go now).
+      await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+      await d.runAsync('DELETE FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]);
       if (dataset === 'plans') {
         await d.runAsync('DELETE FROM plan_items');
         await d.runAsync('DELETE FROM plans');
@@ -853,6 +900,12 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       else await d.runAsync(`DELETE FROM field_records WHERE entity = ? AND id = ? AND id NOT IN (${keep})`, [entity, id]);
     },
   };
+
+  /** Code review 3 D: a full pull after resetRequired has not reached its last page yet (kept across restarts). */
+  async function resetUnderWay(dataset: PullDataset): Promise<boolean> {
+    const d = await db();
+    return !!(await d.getFirstAsync('SELECT 1 AS x FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]));
+  }
 
   async function hasNewerOps(op: OutboxOperation) {
     const d = await db();
