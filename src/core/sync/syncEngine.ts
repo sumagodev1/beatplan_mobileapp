@@ -147,6 +147,21 @@ const noop = () => undefined;
 /** Review H7: SYNCED ops younger than this are kept (history), older ones pruned beyond the newest 500. */
 export const SYNCED_KEEP_MS = 7 * 86_400_000;
 
+/** Does `value` contain the id `id` anywhere (any depth, any key)? Local ids are UUIDs, so a match is a reference. */
+export function refersTo(value: unknown, id: string): boolean {
+  if (value === id) return true;
+  if (Array.isArray(value)) return value.some((v) => refersTo(v, id));
+  if (value && typeof value === 'object') return Object.values(value as Record<string, unknown>).some((v) => refersTo(v, id));
+  return false;
+}
+/** `value` with every occurrence of `fromId` replaced by `toId` (any depth). */
+export function replaceRefs(value: unknown, fromId: string, toId: string): unknown {
+  if (value === fromId) return toId;
+  if (Array.isArray(value)) return value.map((v) => replaceRefs(v, fromId, toId));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, replaceRefs(v, fromId, toId)]));
+  return value;
+}
+
 const pausedReport = (): SyncReport => ({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
 
 export class SyncEngine {
@@ -839,7 +854,7 @@ export class SyncEngine {
     const t = this.now();
     const all = await this.deps.store.listAll();
     const dependents = all.filter(
-      (o) => o.status !== 'SYNCED' && o.entityId !== fromId && (o.payload?.customerId === fromId || (!!o.dependsOn && closedIds.has(o.dependsOn))),
+      (o) => o.status !== 'SYNCED' && o.entityId !== fromId && (refersTo(o.payload, fromId) || (!!o.dependsOn && closedIds.has(o.dependsOn))),
     );
     const touched = new Set(dependents.map((o) => o.entityId));
     // Refused followers of those records (e.g. a check-in refused because the visit did not exist yet) go again too.
@@ -851,7 +866,8 @@ export class SyncEngine {
       const newId = this.deps.uuid();
       await this.deps.store.rekey(o.operationId, newId);
       const patch: Partial<OutboxOperation> = { updatedAt: t };
-      if (o.payload?.customerId === fromId) patch.payload = { ...o.payload, customerId: toId };
+      // Review M2: every reference, nested too (expense items[].customerId, a form's context.customerId, lookups).
+      if (refersTo(o.payload, fromId)) patch.payload = replaceRefs(o.payload, fromId, toId) as OutboxOperation['payload'];
       // The dependency was the closed local CREATE: the existing customer is on the server, nothing to wait for.
       if (o.dependsOn && closedIds.has(o.dependsOn)) patch.dependsOn = null;
       if (o.status === 'FAILED' && !NEEDS_USER.has(o.lastErrorCode ?? '')) {

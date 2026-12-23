@@ -146,6 +146,24 @@ describe('SyncEngine', () => {
     expect(server.applied.map((o) => o.entityId)).toEqual(['a1', 'a2']);
   });
 
+  it('a child is never in the same push batch as a parent that is not confirmed yet (the server has no dependsOn)', async () => {
+    const { engine, server } = setup();
+    const batches: string[][] = [];
+    const push = server.transport.push.bind(server.transport);
+    server.transport.push = async (ops, meta) => {
+      batches.push(ops.map((o) => o.entityId));
+      return push(ops, meta);
+    };
+    const parent = await engine.enqueue({ entity: 'customer', entityId: 'cust', op: 'CREATE', payload: {}, baseVersion: null });
+    await engine.enqueue({ entity: 'visit', entityId: 'vis', op: 'CREATE', payload: { customerId: 'cust' }, baseVersion: null, dependsOn: parent.operationId });
+    server.overrides.set(parent.operationId, 'RETRYABLE_FAILURE');
+    await engine.syncNow();
+    expect(batches).toEqual([['cust']]); // the parent failed retryably: the child was never sent
+    server.overrides.clear();
+    await engine.syncNow({ force: true });
+    expect(batches.slice(1)).toEqual([['cust'], ['vis']]); // parent confirmed first, child in a later batch
+  });
+
   it('REJECTED → FAILED, visible, and manual retry re-queues it', async () => {
     const { engine, server, store } = setup();
     const op = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'CREATE', payload: {}, baseVersion: null });

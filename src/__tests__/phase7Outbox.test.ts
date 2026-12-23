@@ -110,6 +110,20 @@ describe('customer duplicate: server is the authority, the user resolves in Sync
     expect(await engine.resolveDuplicate(first.operationId, { kind: 'USE_EXISTING', existingId: 'c-2' })).toBeNull();
   });
 
+  it('review M2: use existing repoints nested references too (expense items[].customerId, a form\'s context.customerId)', async () => {
+    const { engine } = await setup();
+    const first = await engine.enqueue({ entity: 'customer', entityId: 'local-1', op: 'CREATE', payload: createPayload(dupInput()), baseVersion: null });
+    await engine.syncNow();
+    const claim = await engine.enqueue({ entity: 'expense_claim', entityId: 'cl-1', op: 'CREATE', payload: { items: [{ id: 'i1', customerId: 'local-1', amount: 5 }, { id: 'i2', customerId: 'c-9' }] }, baseVersion: null, dependsOn: first.operationId });
+    const form = await engine.enqueue({ entity: 'form_submission', entityId: 'fs-1', op: 'CREATE', payload: { formKey: 'audit', values: { x: 1 }, context: { customerId: 'local-1' } }, baseVersion: null });
+    await engine.resolveDuplicate(first.operationId, { kind: 'USE_EXISTING', existingId: 'c-1' });
+    const all = await engine.listOperations();
+    expect(all.find((o) => o.operationId === claim.operationId || o.operationId === form.operationId)).toBeUndefined(); // re-keyed
+    expect(all.find((o) => o.entityId === 'cl-1')).toMatchObject({ dependsOn: null, payload: { items: [{ id: 'i1', customerId: 'c-1', amount: 5 }, { id: 'i2', customerId: 'c-9' }] } });
+    expect(all.find((o) => o.entityId === 'fs-1')).toMatchObject({ payload: { context: { customerId: 'c-1' } } });
+    expect(JSON.stringify(all.filter((o) => o.status !== 'SYNCED').map((o) => o.payload))).not.toContain('local-1');
+  });
+
   it('a duplicate carried as CONFLICT is treated the same (never "server wins")', async () => {
     const store = new MemoryOutboxStore();
     const engine = new SyncEngine({
