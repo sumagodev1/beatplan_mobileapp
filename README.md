@@ -2,6 +2,9 @@
 
 Expo SDK 58 · React Native 0.88 · Expo Router · TypeScript strict · encrypted SQLite · i18next (English / हिन्दी / मराठी).
 
+**Status.** Phase 10 (the complete phone app) is built; final result, merge and tag: <<P10-FINAL>>. Next: Phase 11
+(Insights). A new developer starts with [docs/HANDOVER.md](docs/HANDOVER.md).
+
 Architecture: [`../docs/generated/MOBILE_ARCHITECTURE.md`](../docs/generated/MOBILE_ARCHITECTURE.md)
 
 ## Requirements
@@ -17,10 +20,13 @@ npm run android      # development build on the Android emulator
 ```
 Demo login: organization `DEMO`, mobile `9876543210`, OTP `123456` (or password `Demo@1234`).
 
-**Rebuild the development client once after pulling Phase 9.** Phase 9 added the native module `expo-file-system`
-(it deletes evidence files on logout / wipe). A development build made before Phase 9 cannot load the new JavaScript
-(it stops at start with a missing native module error), so run `npm run ios` / `npm run android` again (or make a new EAS
-development build) before `npx expo start --dev-client`. Metro alone is not enough.
+**Build the development app again after pulling Phase 10.** Phase 10 added native packages (camera, notifications,
+background tasks, maps and others). A development app made before Phase 10 stops at the start with a missing native module.
+Run `npm run ios` or `npm run android` again; Metro alone is not enough. If the local `android/` folder is older than
+Phase 10, run `npx expo prebuild` first.
+
+Metro uses port 8081 unless you say otherwise. On the build Mac 8081 belongs to another project, so use 8082:
+`npm run ios -- --port 8082`, later `npx expo start --dev-client --port 8082`.
 
 ### Against the real backend
 Start the backend first (no Docker needed): in `../beatplan_back` run `npm run db:embedded` in one terminal, then
@@ -28,8 +34,11 @@ Start the backend first (no Docker needed): in `../beatplan_back` run `npm run d
 ```bash
 EXPO_PUBLIC_API_MODE=live EXPO_PUBLIC_API_BASE_URL=http://<mac-ip>:3000/api/v1 npm run ios
 ```
+On the simulator you can also use `http://localhost:3000/api/v1`; test photos and test positions work only then (see below).
+
 Environment variables (`.env.example`, copy to `.env.local`): `APP_ENV`, `EXPO_PUBLIC_API_MODE` (`mock` = built-in mock
-server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`. They are read when Metro bundles, so switching only needs a Metro restart.
+server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_BG_LOCATION`, `EXPO_PUBLIC_PUSH`,
+`EXPO_PUBLIC_MAP_PROVIDER`, `EXPO_PUBLIC_MAP_TILE_URL`, `GOOGLE_MAPS_ANDROID_API_KEY` (needed only when the native app is built). They are read when Metro bundles, so switching only needs a Metro restart.
 
 Made-up evidence never goes to a real server (P10-MS22, `src/core/native/registry.ts`). With `EXPO_PUBLIC_API_MODE=live`
 the first two rows are allowed only when **both** hold (`src/core/native/simulationPolicy.ts`): a development build
@@ -61,7 +70,9 @@ app and its mock server use the server's own keys. Since Phase 6 it also copies 
 (`../beatplan_back/packages/form-engine/src/**` and `fixtures/*.json`, version 1.2.1) verbatim into
 `src/generated/form-engine/` and records a SHA-256 of every file in `src/generated/form-engine.manifest.json`; the
 drift test fails when the backend engine changed and `gen:api` was not re-run. Never edit the copy by hand (see
-`../docs/generated/FORM_ENGINE.md`). No new environment variables in Phases 3–9 (`.env.example` lists all three).
+`../docs/generated/FORM_ENGINE.md`). If the backend folder next to this
+one is on another commit, set `BEATPLAN_BACK_DIR=/path/to/beatplan_back` for `gen:api` and for the tests. The test that
+compares the list of notifications runs only when this variable is set.
 For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be an address the phone can reach (e.g.
 `http://<mac-ip>:3000`), because photo / file upload links come from the server.
 
@@ -70,7 +81,15 @@ For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be
 npm run typecheck && npm run lint && npm test -- --coverage
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 9 (2026-12-22, branch `phase-09-fieldwork` `46c5097`, merge pending; full report
+Status at the end of Phase 10 (2026-12-23): **2736 Jest** tests in 132 suites pass, run twice. The mobile tester ran the
+app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TEST_REPORT.md` (round 1) and
+`../docs/generated/PHASE10_TEST_REPORT2.md` (round 2 and later).
+
+**Not proven:** the 35 Maestro flows (`e2e/flows/`) are written but have never been run, because Maestro is not installed
+on the build Mac. Real camera, QR scan, GPS, push through Apple or Google, battery use, small phones, Android and a full
+day of background tracking were not tested on a device.
+
+End of Phase 9 (2026-12-22, `46c5097`; full report
 `../docs/generated/PHASE9_TEST_REPORT.md`): typecheck clean, lint 0 errors, **1282 Jest** tests in 67 suites pass (run
 twice), coverage 87.0 % lines overall (sync 97.8 %, field-work plumbing 96.5 %), `contractDrift.test.ts` 82/82 against
 backend `80324c8` with no tolerance, `expo-doctor` 20/20. The mobile tester ran the Phase 9 cases on the iOS simulator
@@ -91,14 +110,8 @@ the duplicate-detection parity vectors shared with the backend, the Phase 7 outb
 20/20. The mobile tester ran the Phase 7 cases on the iOS simulator against the real backend (customers, duplicate
 resolution, My beats, profile correction, work calendar, Hindi / Marathi). (End of Phase 6: 723 Jest tests. End of
 Phase 5: 460. End of Phase 4: 416.)
-Phase 10 (branch `phase-10-mobile`): see `../PROGRESS.md` for the current numbers; Maestro flows 22–35 were added and
-02 / 08 extended (evidence, file rows, wipe of GPS buffer and files). Twenty-one Maestro flows were written by Phase 9 (`e2e/flows/01…21`, including password login, forgot password, device revoked +
-wipe, biometric unlock, the Phase 8 flows 13–18: week plan badges, missed offline + app kill, targets, issues, plan
-change + manager decision, plan submit + approval, and the Phase 9 flows **19** tracking consent (versioned, Not now,
-review from Profile, not asked again after a restart), **20** notifications inbox (unread badge, open = read, mark all
-read, offline list) and **21** unplanned visit with a purpose; list in `e2e/README.md`; run with `npm run test:e2e`) but
-have not been run, because Maestro is not installed on the build Mac; the Phase 4 flows will be written when it is (see
-`../docs/GAPS.md`).
+Maestro flows: 01–21 come from Phases 2 to 9, 22–35 from Phase 10. The list is in `e2e/README.md`; run them with
+`npm run test:e2e` once Maestro is installed (`../docs/GAPS.md`).
 
 ## Builds (EAS, Phase 10)
 Profiles in `eas.json` (no secrets; only public env):
@@ -122,7 +135,7 @@ The build scripts are not run in CI (they need an Expo account); CI runs typeche
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:
 ```bash
-npm run bump:build          # 1 → 2
+npm run bump:build          # raises buildNumber by one (it is 2 at the end of Phase 10)
 eas build --profile production --platform all
 ```
 Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `blockedBuilds` on the server. Builds below the minimum see a blocking **Update required** screen; builds below latest see a dismissible banner.
@@ -191,8 +204,8 @@ Super Admin then sets per platform `minimumSupportedBuild` / `latestBuild` / `bl
 - The built-in mock server's tree mirrors the backend's DEMO seed, and the position summary is validated when it
   arrives.
 
-### Added in Phase 9 (field-work plumbing; the field screens come in Phase 10)
-Phase 9 built the field-work server and web screens. The phone got everything underneath, so Phase 10 only adds
+### Added in Phase 9 (field-work plumbing; the field screens came in Phase 10)
+Phase 9 built the field-work server and web screens. The phone got everything underneath, and Phase 10 added the
 screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
 - **Tracking consent**: the location disclosure screen also shows what is tracked and asks for consent to the current
   version from the server; review it later from Profile.
@@ -250,14 +263,20 @@ screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
 - **Native layer** (`src/core/native/`): location, background location, camera, image processing, documents,
   signature, files, push and device info behind interfaces, each with a mock (Jest, simulator without hardware,
   Developer tools "Simulated device"). **Permission centre** with rationale, settings path and "revoked" warnings.
-- **Field work**: start field work after check-in (selfie by policy), background tracking with a GPS buffer sent in
-  batches (≤ 500, idempotent), own day map / list; tasks, expenses (receipts, distance), leave, attendance corrections;
+- **Field work**: start field work after check-in (selfie by policy), breaks, background tracking with a GPS buffer sent
+  every 15 minutes or at 200 points, also when the app is not running (batches ≤ 500, idempotent), own day map / list; tasks, expenses (receipts, distance), leave, attendance corrections;
   visit evidence (photos, signature, documents); customer shop photos; every file listed in the Sync centre with its
   state and Retry.
 - **Forms and records**: the dynamic form renderer covers all field types; custom entity records and form submissions
-  work offline through the outbox (drafts survive a kill).
+  work offline through the outbox (drafts survive a kill). The form of a visit purpose opens inside Complete, with an
+  optional follow-up visit or task. **My submissions** lists what the person sent and what still waits.
+- **Plan my day** (`day-plan.tsx`): with the permission `plan.own.create` a person plans a day, sends it for approval and
+  takes it back. A plan that was refused or cancelled says why and who decided.
+- **Home and customers**: cards for due tasks, claims, leave balance, team and approvals; customer photos and activity;
+  offline search by name, code, address and phone as typed.
+- **Conflicts**: one answer (keep mine or keep server copy) settles a record, also with several later offline edits.
 - **Manager** (online, hidden without a team): team live with filters, a person's day (attendance, visits, tasks,
-  exceptions) with join / leave a joint visit, team map (list until the map key is provided) and timeline, exceptions
+  exceptions) with join / leave a joint visit, team map (always with a list; Android shows only the list until the owner provides a Google key) and timeline, exceptions
   with actions and replanning after an absence, team tasks (create, reassign, return, close, comment), approvals boxes
   (for me, delegated, my requests with Cancel, decided by me), comment / delegate, bulk approve or reject (≤ 50, one
   kind), delegating my approvals for a date range.
@@ -274,9 +293,9 @@ screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
   currency, date, time, dropdown, radio, checkbox, multiselect, rating, section, calculated and master lookups;
   conditions, required-if, read-only-if, calculated values and cross-field rules work offline. Fields can depend on the
   person's roles and on the channel (`MOBILE`). Errors are shown in English, Hindi and Marathi. Other field types (photo,
-  file, signature, geo, date-time, repeat, entity lookup) show a clear "use the web / update the app" note until
-  Phase 10.
-- **Date and time pickers** written in JavaScript (calendar with en / hi / mr month and day names, hour and minute
+  file, signature, geo, date-time, repeat, entity lookup) came with Phase 10.
+- **Date and time pickers** of the app itself, kept on purpose (decision P10-MF51: they follow the app's language and the
+  organization's calendar; the installed native picker is unused), written in JavaScript (calendar with en / hi / mr month and day names, hour and minute
   picker); typing the value stays possible.
 - **Masters and terminology** arrive with sync pull (dependent lists filter by their parent) and are refreshed when the
   organization's configuration version changes; the organization's own words (e.g. "Outlet") are used across the app.
@@ -297,5 +316,4 @@ screens (see `../docs/generated/MOBILE_ARCHITECTURE.md` §7):
 ## Theme
 Default look is **deep teal** (brand `#0F5C57`, hero `#0A3C39`, mint `#EBF7F6`, page `#F2F6F6`, text `#0F1F1E`), the same
 as the web app (`src/ui/theme.ts`). The organization's brand colour from bootstrap overrides it, with contrast checks.
-The native splash colour in the generated iOS project is still the old blue until the next native build
-(`app.config.ts` is already teal; see `../docs/GAPS.md`).
+The native start screen uses the same teal (`app.config.ts`).
