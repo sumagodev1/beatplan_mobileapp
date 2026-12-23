@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
@@ -11,7 +11,18 @@ import { Body, Button, Card, Screen, Title } from '../ui/components';
 export default function UpdateRequired() {
   const { t } = useTranslation();
   const gate = useApp((s) => s.gate);
-  const pending = useApp((s) => unsyncedTotal(s.counts));
+  // Sim run 2 L4: everything that has not reached the server — operations, waiting task comments and files.
+  const ops = useApp((s) => unsyncedTotal(s.counts));
+  const files = useApp((s) => s.fileCounts.pending + s.fileCounts.failed);
+  const [comments, setComments] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void actions.queuedComments().then((c) => alive && setComments(c.length), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [ops]);
+  const pending = ops + files + comments;
   const info = gate?.kind === 'FORCE_UPDATE' ? gate : null;
   const [checking, setChecking] = useState(false);
   // Simulator M2: "Check again" asks the server; the gatekeeper leaves this screen when the block is lifted (also on

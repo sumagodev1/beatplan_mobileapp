@@ -50,6 +50,13 @@ it('a blocked build says so and opens the server\'s store address', async () => 
   expect(open).toHaveBeenCalledWith('https://store.example.invalid/beatplan');
 });
 
+it('sim run 2 L4: the unsent count includes waiting task comments and files', async () => {
+  useApp.setState({ gate: { kind: 'FORCE_UPDATE', reason: 'BELOW_MINIMUM', storeUrl: '', latestVersionName: '2' }, counts: { pending: 1, failed: 0, conflicts: 0, synced: 0 } as never, fileCounts: { pending: 1, failed: 1, missing: 0, held: 0 } });
+  jest.spyOn(actions, 'queuedComments').mockResolvedValue([{}, {}] as never);
+  render(<UpdateRequired />);
+  expect(await screen.findByText(i18n.t('gate.pendingWarning', { count: 5 }))).toBeTruthy();
+});
+
 describe('simulator low: unknown link', () => {
   it('shows a page in the person\'s language with a way home (not "Unmatched Route")', async () => {
     render(<NotFound />);

@@ -1,9 +1,11 @@
 /** Sim run 2 L1: a light sheet over the dark header shows dark status-bar text while open, then the screen's again. */
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Sheet } from '../ui/forms/pickers';
 import { applyStatusBar } from '../ui/statusBar';
+import i18n from '../i18n';
+import { VisitFormSection, type VisitFormState } from '../ui/visitForm';
 
 jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() }, useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() }));
@@ -31,4 +33,19 @@ test('open: dark text on the light sheet; closed: the screen style (light on the
   expect(setStyle).toHaveBeenLastCalledWith('dark', true);
   await r.rerender(ui(false));
   expect(setStyle).toHaveBeenLastCalledWith('light', true);
+});
+
+test('sim run 2 L4: an older form copy says "connect" only offline; online it offers to try again', async () => {
+  const retry = jest.fn();
+  const state = {
+    need: { key: 'visit_order', required: false }, status: 'READY', form: { key: 'visit_order', version: 1, labels: { en: 'Order' }, schema: { schemaVersion: 1, fields: [] } },
+    schema: { schemaVersion: 1, fields: [] }, masters: {}, session: { ready: true, restored: false, staleBase: false, fileCtx: null, values: {}, set: jest.fn() }, newer: true, retry,
+  } as unknown as VisitFormState;
+  const r = await render(<VisitFormSection state={state} showErrors={false} today="2026-12-23" online />);
+  expect(screen.getByTestId('visit-form-older-copy')).toHaveTextContent(i18n.t('visitForm.olderCopyOnline'));
+  fireEvent.press(screen.getByTestId('visit-form-update'));
+  expect(retry).toHaveBeenCalled();
+  await r.rerender(<VisitFormSection state={state} showErrors={false} today="2026-12-23" online={false} />);
+  expect(screen.getByTestId('visit-form-older-copy')).toHaveTextContent(i18n.t('visitForm.olderCopy'));
+  expect(screen.queryByTestId('visit-form-update')).toBeNull();
 });

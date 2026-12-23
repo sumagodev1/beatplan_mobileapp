@@ -2695,7 +2695,8 @@
     "blockedLoading": "The form is still opening. Wait a moment, then complete.",
     "savedNotSentTitle": "Saved answers will not be sent",
     "savedNotSentBody": "You filled part of this form earlier, but it cannot be shown now, so those answers will not go with this {{visit}}. They stay saved on this phone.",
-    "completeWithout": "Complete without them"
+    "completeWithout": "Complete without them",
+    "olderCopyOnline": "A newer version of this form exists, but it could not be loaded just now. You can fill in this copy or try again."
   },
   "followUp": {
     "title": "Follow-up",

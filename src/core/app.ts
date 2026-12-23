@@ -347,7 +347,12 @@ function blockFromServer(code: string, details?: Record<string, unknown>) {
       }).catch(() => undefined);
     }
   } else if (code === 'MAINTENANCE_BLOCKED') {
-    set({ gate: { kind: 'MAINTENANCE' } });
+    // Sim run 2 L4: the admin's text comes in details.message (text or per-language map) — shown at once, not only
+    // after "Try again"; else the message the phone already had.
+    const raw = (details as { message?: unknown } | undefined)?.message;
+    const message = typeof raw === 'string' && raw.trim() ? { en: raw.trim() } : raw && typeof raw === 'object' ? (raw as Partial<Record<string, string>>) : undefined;
+    const prev = get().gate?.kind === 'MAINTENANCE' ? (get().gate as Extract<GateDecision, { kind: 'MAINTENANCE' }>).message : undefined;
+    set({ gate: { kind: 'MAINTENANCE', ...(message ?? prev ? { message: message ?? prev } : {}) } });
   } else if (code === 'UNAUTHENTICATED' && get().session === 'signedIn') {
     void endSession({ code: 'SESSION_EXPIRED', ...(details?.reason ? { details: { reason: details.reason } } : {}) });
   }

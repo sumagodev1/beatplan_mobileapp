@@ -5,7 +5,7 @@ import { actions, visitFormDraftKey } from '../core/app';
 import type { VisitFormWire } from '../core/fieldwork/visitWire';
 import type { FormSchema, FormValues } from '../core/forms/types';
 import type { PublishedFormView } from '../core/records/reads';
-import { Body, Button } from './components';
+import { Body, Button, Row } from './components';
 import { FormRenderer } from './forms/FormRenderer';
 import { formErrors, parseSchema, useFormSession, useSchemaMasters } from './forms/formSession';
 import { pickLabel } from './forms/formText';
@@ -91,7 +91,13 @@ export function VisitFormSection({ state, showErrors, today, online }: { state: 
   return (
     <View testID="visit-form-section" style={{ gap: spacing.sm }}>
       <Body style={{ fontWeight: '700' }}>{`${title} · ${tag}`}</Body>
-      {state.newer ? <Body testID="visit-form-older-copy" style={{ color: theme.warning }}>{t('visitForm.olderCopy')}</Body> : null}
+      {/* Sim run 2 L4: "connect" only while offline; online the update failed — said so, with a retry. */}
+      {state.newer ? (
+        <Row style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <Body testID="visit-form-older-copy" style={{ color: theme.warning, flexShrink: 1 }}>{t(online ? 'visitForm.olderCopyOnline' : 'visitForm.olderCopy')}</Body>
+          {online ? <Button testID="visit-form-update" variant="ghost" icon="refresh" title={t('common.retry')} onPress={() => void state.retry()} /> : null}
+        </Row>
+      ) : null}
       {session.restored && session.staleBase ? <InfoNotice testID="visit-form-version-changed" title={t('visitForm.versionChanged')} body={t('visitForm.versionChangedBody')} /> : null}
       <FormFilesProvider value={session.fileCtx}>
         <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors} today={today} testIDPrefix="visit-form" />

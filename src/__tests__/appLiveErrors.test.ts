@@ -278,7 +278,14 @@ describe('server gates during a session (live HTTP client)', () => {
   it('MAINTENANCE_BLOCKED opens the maintenance gate', async () => {
     mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: { en: 'Back soon' } }));
     await expect(api.me()).rejects.toMatchObject({ code: 'MAINTENANCE_BLOCKED' });
-    expect(useApp.getState().gate).toMatchObject({ kind: 'MAINTENANCE' });
+    // sim run 2 L4: the admin's text is on the first maintenance screen (it was only after "Try again")
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Back soon' } });
+    mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: 'Upgrade until 6 pm' }));
+    await api.me().catch(() => undefined);
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Upgrade until 6 pm' } });
+    mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: null }));
+    await api.me().catch(() => undefined);
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Upgrade until 6 pm' } }); // kept
   });
 
   it('TENANT_SUSPENDED with status ARCHIVED keeps the session (read-only organization)', async () => {
