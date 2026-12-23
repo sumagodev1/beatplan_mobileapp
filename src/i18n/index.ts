@@ -38,20 +38,29 @@ let tenantTerms: TermMap = {};
 // PHASE10 §1.4: task(s), claim(s), leave, team, record added (tenant terminology; defaults in term.*).
 export const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code', 'task', 'tasks', 'claim', 'claims', 'leave', 'team', 'record', 'attendance', 'manager', 'employee', 'approval'] as const;
 
+/** Marathi people terms are plural out of respect ("व्यवस्थापकांना"); a renamed one takes "यां": "Area head यांना". */
+const MR_PEOPLE: readonly string[] = ['manager', 'employee'];
+
+/**
+ * Sim run 2 L7, P10-I18N9: `{{<key>_obl}}` = the term as it stands before a postposition ("रजेसाठी", "दावे के").
+ * Marathi writes the postposition on the word, so the string has no space: "{{leave_obl}}साठी". Hindi keeps its space.
+ * The oblique form is known for the default term (`term_obl.<key>`), also as the last word of a longer one ("खर्च दावा" →
+ * "खर्च दाव्या"). Any other name of the organization stays as written, in Marathi followed by a space: "Time off साठी".
+ */
+function obliqueTerm(key: string, term: string, lang: string): string {
+  const base = i18n.t(`term.${key}`, { lng: lang });
+  if (term === base || term.endsWith(` ${base}`)) return term.slice(0, term.length - base.length) + i18n.t(`term_obl.${key}`, { lng: lang });
+  if (lang !== 'mr') return term;
+  return MR_PEOPLE.includes(key) ? `${term} यां` : `${term} `;
+}
+
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};
   for (const key of TERM_KEYS) {
     // `||` so an empty tenant label never wins over the next fallback.
     vars[key] = tenantTerms[key]?.[lang as Language] || tenantTerms[key]?.en || i18n.t(`term.${key}`, { lng: lang });
   }
-  // Sim run 2 L7: a term before a postposition takes its oblique form in Marathi / Hindi ("रजेसाठी", not "रजा साठी").
-  // `{{<key>_obl}}` is written straight before the postposition: the language's own oblique form of the default term
-  // (`term_obl.<key>`), or the organization's own term followed by a space (its oblique form is not known).
-  for (const key of TERM_KEYS) {
-    const own = tenantTerms[key]?.[lang as Language] || (lang === 'en' ? tenantTerms[key]?.en : undefined);
-    const obl = `term_obl.${key}`;
-    vars[`${key}_obl`] = own ? `${own} ` : i18n.exists(obl, { lng: lang, fallbackLng: false }) ? i18n.t(obl, { lng: lang }) : `${vars[key]} `;
-  }
+  for (const key of TERM_KEYS) vars[`${key}_obl`] = obliqueTerm(key, vars[key]!, lang);
   // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}, {{visit}}).
   i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: vars };
 }

@@ -831,7 +831,24 @@
     "approval": "Approval"
   },
   "term_obl": {
-    "leave": "Leave"
+    "customer": "Customer",
+    "customers": "Customers",
+    "beat": "Beat",
+    "visit": "Visit",
+    "visits": "Visits",
+    "position": "Position",
+    "territory": "Territory",
+    "task": "Task",
+    "tasks": "Tasks",
+    "claim": "Claim",
+    "claims": "Claims",
+    "leave": "Leave",
+    "team": "Team",
+    "record": "Record",
+    "attendance": "Attendance",
+    "manager": "Manager",
+    "employee": "Employee",
+    "approval": "Approval"
   },
   "passwordRule": {
     "minLength": "At least {{count}} characters",

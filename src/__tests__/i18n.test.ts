@@ -85,7 +85,7 @@ describe('tenant terminology', () => {
 describe('P10-I18N: words the user sees', () => {
   // The organization renames these nouns ("Outlet", "Doctor"): a sentence must use {{customer}}, {{visit}} … instead.
   // Not checked: term.* (the defaults) and disclosure.* (consent text, versioned: it must stay as agreed).
-  const texts = (dict: Tree) => Object.entries(flatten(dict)).filter(([k]) => !/^(term|disclosure)\./.test(k)).map(([k, v]) => [k, v.replace(/{{\w+}}/g, '')] as const);
+  const texts = (dict: Tree) => Object.entries(flatten(dict)).filter(([k]) => !/^(term|term_obl|disclosure)\./.test(k)).map(([k, v]) => [k, v.replace(/{{\w+}}/g, '')] as const);
   it('English texts have no hard-coded business noun', () => {
     const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories|attendance|manager|employee|approval|position)s?\b/i;
     // a11y tab position is "tab 2 of 5"; GPS points are "location points", a position is a place in the hierarchy.
@@ -104,12 +104,12 @@ describe('P10-I18N: words the user sees', () => {
     expect(i18n.t('attendance.title')).toBe('ड्यूटी');
     setTenantTerminology({});
     await i18n.changeLanguage('mr');
-    expect(i18n.t('plan.upcoming.sent')).toBe('मंजुरी साठी तुमच्या व्यवस्थापक यांच्याकडे पाठवले.');
+    expect(i18n.t('plan.upcoming.sent')).toBe('मंजुरीसाठी तुमच्या व्यवस्थापकांकडे पाठवले.');
     await i18n.changeLanguage('en');
   });
   it('one word per idea (P10-I18N4): save, map, connect and "person" case endings', () => {
     const left = (dict: Tree, word: RegExp) => texts(dict).filter(([, v]) => word.test(v)).map(([k]) => k);
-    expect(left(hi, /(^|\s)सेव([\s।,]|$)|नक्श|मंज़ूर|हाज़िर|एं(?!ट)/)).toEqual([]);
+    expect(left(hi, /(^|\s)सेव([\s।,]|$)|नक्श|मंज़ूर|हाज़िर|एं(?!ट)|जांच/)).toEqual([]);
     expect(left(mr, /सेव्ह|इंटरनेटशी जोडा|पाठपुराव|ड्राफ्ट|(^|\s)प्लान|परत घे/)).toEqual([]);
   });
   it('digits are Latin in every language', () => {
