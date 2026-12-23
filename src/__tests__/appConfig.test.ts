@@ -25,7 +25,8 @@ function load(envOver: Record<string, string | undefined>): ExpoConfig {
   }
 }
 
-const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined };
+const PROD_ENV = { EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns', EXPO_PUBLIC_BG_LOCATION: 'expo' };
+const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined };
 const pluginNames = (c: ExpoConfig) => (c.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
 
 describe('app.config (§2.6, §6)', () => {
@@ -46,7 +47,7 @@ describe('app.config (§2.6, §6)', () => {
       ['NSPrivacyAccessedAPICategoryDiskSpace', 'E174.1'],
     ]);
     const collected = (pm as unknown as { NSPrivacyCollectedDataTypes: { NSPrivacyCollectedDataType: string; NSPrivacyCollectedDataTypeTracking: boolean }[] }).NSPrivacyCollectedDataTypes;
-    expect(collected.map((c) => c.NSPrivacyCollectedDataType)).toEqual(expect.arrayContaining(['NSPrivacyCollectedDataTypePreciseLocation', 'NSPrivacyCollectedDataTypePhotosorVideos', 'NSPrivacyCollectedDataTypeDeviceID']));
+    expect(collected.map((c) => c.NSPrivacyCollectedDataType)).toEqual(expect.arrayContaining(['NSPrivacyCollectedDataTypePreciseLocation', 'NSPrivacyCollectedDataTypePhotosorVideos', 'NSPrivacyCollectedDataTypeDeviceID', 'NSPrivacyCollectedDataTypeEmailAddress']));
     expect(collected.every((c) => c.NSPrivacyCollectedDataTypeTracking === false)).toBe(true);
     expect(dev.locales).toEqual({ hi: './assets/locales/hi.json', mr: './assets/locales/mr.json' });
   });
@@ -71,7 +72,7 @@ describe('app.config (§2.6, §6)', () => {
     expect(dev.ios!.bundleIdentifier).toBe('com.sumago.beatplan.development');
     const staging = load({ ...base, APP_ENV: 'staging' });
     expect(staging.android!.package).toBe('com.sumago.beatplan.staging');
-    const prod = load({ ...base, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' });
+    const prod = load({ ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' });
     expect(prod.ios!.bundleIdentifier).toBe('com.sumago.beatplan');
     expect(prod.name).toBe('Sumago Beatplan');
     const v = require('../../version.json') as { buildNumber: number };
@@ -82,6 +83,20 @@ describe('app.config (§2.6, §6)', () => {
   it('production refuses a non-https API', () => {
     expect(() => load({ ...base, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'http://10.0.0.1:3000/api/v1' })).toThrow(/https/);
     expect(() => load({ ...base, APP_ENV: 'production' })).toThrow(/https/);
+  });
+
+  it('review LOW 2: production refuses the mock API, mock push and a mock location provider', () => {
+    const https = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' };
+    expect(() => load(https)).not.toThrow();
+    expect(() => load({ ...https, EXPO_PUBLIC_API_MODE: 'mock' })).toThrow(/EXPO_PUBLIC_API_MODE=live/);
+    expect(() => load({ ...https, EXPO_PUBLIC_API_MODE: undefined })).toThrow(/EXPO_PUBLIC_API_MODE=live/);
+    expect(() => load({ ...https, EXPO_PUBLIC_PUSH: 'mock' })).toThrow(/EXPO_PUBLIC_PUSH=mock/);
+    expect(() => load({ ...https, EXPO_PUBLIC_BG_LOCATION: undefined })).toThrow(/EXPO_PUBLIC_BG_LOCATION=mock/);
+  });
+
+  it('review M9: Android backup / device transfer is off', () => {
+    expect(dev.android!.allowBackup).toBe(false);
+    expect(load({ ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://a.example.invalid' }).android!.allowBackup).toBe(false);
   });
 
   it('optional EAS project and Firebase files only when provided', () => {

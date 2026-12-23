@@ -21,6 +21,12 @@ const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 if (isProd && !(API_BASE_URL ?? '').startsWith('https://')) {
   throw new Error('APP_ENV=production needs EXPO_PUBLIC_API_BASE_URL starting with https://');
 }
+// Review LOW 2: a store build never runs on the mock API, mock push or a mock location provider.
+if (isProd) {
+  const want: Record<string, string | undefined> = { EXPO_PUBLIC_API_MODE: 'live' };
+  for (const [k, v] of Object.entries(want)) if (process.env[k] !== v) throw new Error(`APP_ENV=production needs ${k}=${v}`);
+  for (const k of ['EXPO_PUBLIC_PUSH', 'EXPO_PUBLIC_BG_LOCATION']) if ((process.env[k] ?? 'mock') === 'mock') throw new Error(`APP_ENV=production cannot use ${k}=mock`);
+}
 // Optional EAS project (Expo push tokens) and Firebase / APNs files (owner, EAS file secrets). Absent → nothing added.
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID || null;
 const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || null;
@@ -72,6 +78,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         'NSPrivacyCollectedDataTypePhotosorVideos',
         'NSPrivacyCollectedDataTypeName',
         'NSPrivacyCollectedDataTypePhoneNumber',
+        // Review LOW 3: the profile (and password sign-in) carries the person's email address.
+        'NSPrivacyCollectedDataTypeEmailAddress',
         'NSPrivacyCollectedDataTypeDeviceID',
       ].map((type) => ({
         NSPrivacyCollectedDataType: type,
@@ -85,6 +93,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // PHASE10 §2.6: usage texts in Hindi and Marathi (iOS InfoPlist.strings).
   locales: { hi: './assets/locales/hi.json', mr: './assets/locales/mr.json' },
   android: {
+    // Review M9: no Android auto-backup / device transfer of the app's data (evidence files are not encrypted on
+    // disk; the DB key lives in the keystore and would not survive a restore anyway).
+    allowBackup: false,
     package: isProd ? 'com.sumago.beatplan' : `com.sumago.beatplan.${APP_ENV}`,
     versionCode: BUILD_NUMBER,
     adaptiveIcon: {

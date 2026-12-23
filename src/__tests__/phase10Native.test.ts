@@ -8,7 +8,7 @@ import { capabilitiesToShow, displayState, gateStep, heartbeatLocation, isUsable
 import { DevicePermissionError, type NativeAdapters, type PermissionStatus } from '../core/native/types';
 import { deliverError, deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { samplesOf } from '../core/tracking/samples';
-import { missingNativeModules, native, setNativeAdapters } from '../core/native/registry';
+import { assertSimulationAllowed, missingNativeModules, native, setNativeAdapters } from '../core/native/registry';
 import { devicePermissionReport } from '../core/native/report';
 import { getFix, getLocation, locationPermission, positionEvidence } from '../core/location';
 import { licensedSdkLocation, NotConfiguredError } from '../core/native/licensedSdk';
@@ -406,6 +406,10 @@ describe('registry, location facade and heartbeat report', () => {
     expect(missingNativeModules((n) => n !== 'ExpoCamera', 'ios')).toEqual(['ExpoCamera']);
     expect(missingNativeModules((n) => n !== 'ExpoIntentLauncher', 'android')).toEqual(['ExpoIntentLauncher']);
     expect(missingNativeModules((n) => n !== 'ExpoIntentLauncher', 'ios')).toEqual([]);
+    // Review LOW 1: the simulated fallback is refused against a live API (fake GPS never reaches a real server).
+    expect(() => assertSimulationAllowed(['ExpoCamera'], 'live')).toThrow(/ExpoCamera.*refused/);
+    expect(() => assertSimulationAllowed(['ExpoCamera'], 'mock')).not.toThrow();
+    expect(() => assertSimulationAllowed([], 'live')).not.toThrow();
   });
   it('location facade goes through the adapter', async () => {
     const m = createMockAdapters();

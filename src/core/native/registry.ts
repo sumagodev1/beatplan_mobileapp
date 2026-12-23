@@ -49,6 +49,16 @@ function withRealFiles(a: NativeAdapters): NativeAdapters {
   return { ...a, files: realFiles() };
 }
 
+/**
+ * Review LOW 1: simulated GPS / camera / push never talk to a real server. A build without the native modules may
+ * fall back to the simulated adapters only against the mock API; against a live API it stops with a clear message.
+ */
+export function assertSimulationAllowed(missing: readonly string[], apiMode: string): void {
+  if (missing.length && apiMode !== 'mock') {
+    throw new Error(`[native] this build lacks ${missing.join(', ')}; simulated adapters are refused against a live API. Rebuild the app (npx expo prebuild / eas build).`);
+  }
+}
+
 function build(): NativeAdapters {
   if (override) return override;
   if (isJest) {
@@ -60,6 +70,7 @@ function build(): NativeAdapters {
     return withRealFiles(createMockAdapters({ files: mockFiles, autoTimer: true }));
   }
   const missing = missingNativeModules();
+  assertSimulationAllowed(missing, env.apiMode);
   if (missing.length) {
     console.warn(`[native] this build lacks ${missing.join(', ')} — using simulated adapters. Rebuild the dev client (npm run ios).`);
     selectionReason = 'missing-modules';
