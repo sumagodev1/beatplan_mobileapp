@@ -191,8 +191,56 @@ export class SyncEngine {
 
   async recoverAfterRestart(): Promise<number> {
     const n = await this.deps.store.resetInFlight();
-    if (n) this.emit();
+    const fixed = await this.atomically(() => this.releaseCircles());
+    if (n || fixed) this.emit();
     return n;
+  }
+
+  /**
+   * Code review 3 A: builds before the fix answered "Keep mine" by queueing the re-sent change at the END of the queue
+   * and pointing a later edit at it, so with two or more later edits the record's ops waited for each other in a
+   * circle (all QUEUED, nothing sent, no message). Found at start: such a record's ops get back the order the person
+   * made them in — a re-sent change takes the queue place of the change it re-sends (found through the SUPERSEDED copy
+   * kept in history: same record, action and payload) — and the waits between ops of the same record go (the queue
+   * order keeps them in order). Payloads, times and every other record are not touched. Returns the records fixed.
+   */
+  private async releaseCircles(): Promise<number> {
+    const all = await this.deps.store.listAll();
+    const open = all.filter((o) => o.status !== 'SYNCED');
+    const byId = new Map(open.map((o) => [o.operationId, o]));
+    const broken = new Set<string>();
+    for (const o of open) {
+      const dep = o.dependsOn ? byId.get(o.dependsOn) : undefined;
+      if (dep && dep.entityId === o.entityId && dep.seq > o.seq) broken.add(o.entityId);
+    }
+    if (!broken.size) return 0;
+    const superseded = all.filter((o) => o.status === 'SYNCED' && o.resolution === 'SUPERSEDED').sort((a, b) => b.seq - a.seq);
+    const same = (a: OutboxOperation, b: OutboxOperation) =>
+      a.entityId === b.entityId && (a.action ?? null) === (b.action ?? null) && JSON.stringify(a.payload) === JSON.stringify(b.payload);
+    const used = new Set<string>();
+    // The queue place the person's change had: the place of the change it re-sends (through any number of re-sends).
+    const placeOf = (o: OutboxOperation): number => {
+      const s = superseded.find((x) => x.seq < o.seq && !used.has(x.operationId) && same(x, o));
+      if (!s) return o.seq;
+      used.add(s.operationId);
+      return placeOf(s);
+    };
+    const places = new Map<string, number>();
+    const t = this.now();
+    for (const entityId of broken) {
+      const ops = open.filter((o) => o.entityId === entityId).sort((a, b) => b.seq - a.seq); // newest re-send claims first
+      const keyed = ops.map((o) => ({ o, key: placeOf(o) })).sort((a, b) => a.key - b.key || a.o.seq - b.o.seq);
+      const seqs = ops.map((o) => o.seq).sort((a, b) => a - b);
+      keyed.forEach(({ o }, i) => {
+        if (o.seq !== seqs[i]) places.set(o.operationId, seqs[i]!);
+      });
+      for (const o of ops) {
+        const dep = o.dependsOn ? byId.get(o.dependsOn) : undefined;
+        if (dep && dep.entityId === entityId) await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: t });
+      }
+    }
+    if (places.size && this.deps.store.reorder) await this.deps.store.reorder(places);
+    return broken.size;
   }
 
   /** Record a local mutation. Call inside the same flow that writes the local row. */
@@ -215,6 +263,7 @@ export class SyncEngine {
       createdAt: t,
       updatedAt: t,
       resolution: null,
+      localChange: input.localChange ?? null,
     };
     await this.deps.store.insert(op);
     this.emit();
@@ -758,50 +807,57 @@ export class SyncEngine {
   }
 
   /**
-   * Conflict Manager decision.
-   *  - KEEP_SERVER: local record replaced by the server copy; op closed as SERVER_WON.
-   *  - KEEP_MINE: a NEW operation (new id) re-applies my change on top of the server version.
+   * Conflict Manager decision, ONE answer for the record (code review 3 A): runs under the sync lock as one transaction
+   * (an app killed in between keeps the conflict as it was, or the whole answer).
+   *  - KEEP_SERVER (Discard): the conflicting change closes as SERVER_WON; the phone shows the server's copy with every
+   *    later queued change of the record re-applied on top, each with the local change it made when queued (F); the
+   *    first of them builds on the server version.
+   *  - KEEP_MINE: my change goes again on top of the server version under a NEW operation id (the server remembers the
+   *    conflict under the old one) in the SAME queue place, so the record's later edits still follow it in the order
+   *    they were made (each rebased on the one before when it is accepted) and what waited on it (the next day's
+   *    check-in) still does. It keeps the moment the person made it (Sim run 2 C2: the server stamps check-out /
+   *    completion times from clientTime). The old operation stays in history, closed as SUPERSEDED.
    */
-  async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
-    const op = await this.deps.store.get(operationId);
-    if (!op || op.status !== 'CONFLICT') return null;
-    const server = op.serverRecord ?? null;
-    const serverVersion = typeof server?.version === 'number' ? server.version : null;
-    // Sim run 2 M4: later offline edits of the same record (they waited behind this conflict) are not each a new
-    // conflict: one answer settles the record. They now build on the server version (Discard) or on my re-sent change
-    // (Keep mine), and the phone keeps showing them on top of the server's copy.
-    const followers = (await this.deps.store.listAll()).filter((o) => o.entityId === op.entityId && o.seq > op.seq && WAITS_FOR.has(o.status) && o.status !== 'CONFLICT');
-    if (choice === 'KEEP_SERVER') {
-      if (server) {
-        const mine = followers.filter((f) => f.op === 'UPDATE').reduce<Record<string, unknown>>((r, f) => ({ ...r, ...f.payload }), {});
-        await this.deps.applier.applyServerRecord(op.entity, followers.length ? { ...server, ...mine, id: server.id, version: server.version } : server);
+  resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
+    return this.atomically(async () => {
+      const op = await this.deps.store.get(operationId);
+      if (!op || op.status !== 'CONFLICT') return null;
+      const server = op.serverRecord ?? null;
+      const serverVersion = typeof server?.version === 'number' ? server.version : null;
+      const t = this.now();
+      // Later offline edits of the same record (they waited behind this conflict), oldest first.
+      const followers = (await this.deps.store.listAll())
+        .filter((o) => o.entityId === op.entityId && o.seq > op.seq && WAITS_FOR.has(o.status) && o.status !== 'CONFLICT')
+        .sort((a, b) => a.seq - b.seq);
+      if (choice === 'KEEP_SERVER') {
+        if (server) {
+          let shown: Record<string, unknown> = { ...server };
+          for (const f of followers) shown = { ...shown, ...localChangeOf(f) };
+          await this.deps.applier.applyServerRecord(op.entity, { ...shown, id: server.id, version: server.version });
+        }
+        await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: t });
+        if (followers[0] && serverVersion !== null) await this.deps.store.update(followers[0].operationId, { baseVersion: serverVersion, updatedAt: t });
+        return null;
       }
-      await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: this.now() });
-      if (followers[0] && serverVersion !== null) await this.deps.store.update(followers[0].operationId, { baseVersion: serverVersion, updatedAt: this.now() });
-      this.emit();
-      return null;
-    }
-    await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: this.now() });
-    // Sim run 2 C2: the change keeps the moment the person made it (the server stamps check-out / completion times
-    // from clientTime — resolving next morning must not move a check-out), and what waited on the old operation (the
-    // next day's check-in) now waits on this one, so it never overtakes it (OPEN_DAY_EXISTS).
-    const next = await this.enqueue({
-      entity: op.entity,
-      entityId: op.entityId,
-      op: op.op === 'CREATE' ? 'UPDATE' : op.op,
-      action: op.action,
-      payload: op.payload,
-      baseVersion: serverVersion,
-      clientTime: op.clientTime,
+      const newId = this.deps.uuid();
+      await this.deps.store.rekey(operationId, newId);
+      await this.deps.store.update(newId, {
+        op: op.op === 'CREATE' ? 'UPDATE' : op.op,
+        baseVersion: serverVersion,
+        status: 'QUEUED',
+        attempts: 0,
+        nextAttemptAt: 0,
+        serverRecord: null,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastErrorDetails: null,
+        resolution: null,
+        updatedAt: t,
+      });
+      // History: the old operation, closed (a SYNCED copy at the end of the queue never holds anything back).
+      await this.deps.store.insert({ ...op, seq: await this.deps.store.nextSeq(), dependsOn: null, status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: t });
+      return this.deps.store.get(newId);
     });
-    for (const o of await this.deps.store.listAll()) {
-      if (o.dependsOn === operationId && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: next.operationId, updatedAt: this.now() });
-    }
-    // M4: the next edit of the record goes after the re-sent change (it is rebased on its result when accepted).
-    const first = followers[0] ? await this.deps.store.get(followers[0].operationId) : null;
-    if (first && (!first.dependsOn || first.dependsOn === next.operationId)) await this.deps.store.update(first.operationId, { dependsOn: next.operationId, updatedAt: this.now() });
-    this.emit();
-    return next;
   }
 
   /**
@@ -969,4 +1025,10 @@ export function wirePayload(o: { entity: string; op: string; payload: Record<str
   const { checkOutAt: _drop, ...rest } = p;
   void _drop;
   return { ...rest, checkOut: true };
+}
+
+/** Code review 3 F: what an op changed on the phone when it was queued (older ops: an UPDATE's payload). */
+function localChangeOf(op: OutboxOperation): Record<string, unknown> {
+  if (op.localChange) return op.localChange;
+  return op.op === 'UPDATE' ? op.payload : {};
 }

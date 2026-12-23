@@ -663,9 +663,13 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     if (entity === 'visit') {
       const v = fromCamelVisit(rec);
       await visits.upsert(v);
-      // P10-B2: the follow-up the person asked for is phone-only; the server's record does not replace it.
-      const asked = (await visits.extras(v.id))[FOLLOW_UP_REQUESTED_KEY];
-      return visits.setExtras(v.id, asked === undefined ? rec : { ...rec, [FOLLOW_UP_REQUESTED_KEY]: asked });
+      // P10-B2: the follow-up the person asked for is phone-only; the server's record does not replace it. A record
+      // that names it (a queued change re-applied over the server's copy, code review 3 F) sets it; null clears it.
+      const own = Object.prototype.hasOwnProperty.call(rec, FOLLOW_UP_REQUESTED_KEY);
+      const asked = own ? rec[FOLLOW_UP_REQUESTED_KEY] : (await visits.extras(v.id))[FOLLOW_UP_REQUESTED_KEY];
+      const { [FOLLOW_UP_REQUESTED_KEY]: _drop, ...data } = rec;
+      void _drop;
+      return visits.setExtras(v.id, asked === undefined || asked === null ? data : { ...data, [FOLLOW_UP_REQUESTED_KEY]: asked });
     }
     if (entity === 'attendance') {
       const a = fromCamelAttendance(rec);
@@ -852,7 +856,8 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
 
   async function hasNewerOps(op: OutboxOperation) {
     const d = await db();
-    const r = await d.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND seq > ?', [op.entityId, op.seq]);
+    // Only changes still to send (a closed copy kept as history — code review 3 A — is not a newer change).
+    const r = await d.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND seq > ? AND status != 'SYNCED'", [op.entityId, op.seq]);
     return (r?.n ?? 0) > 0;
   }
   async function setVersion(entity: string, id: string, version: number) {

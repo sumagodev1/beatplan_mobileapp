@@ -57,6 +57,12 @@ export type OutboxOperation = {
   clientTime: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * Code review 3 F: the change this op made to the phone's copy when it was queued, in the server record's shape
+   * (camelCase; for a visit its extras too). Re-applied on top of the server's copy when an earlier change of the same
+   * record is discarded, so the phone keeps showing exactly what is still queued. Absent → an UPDATE's payload.
+   */
+  localChange?: Record<string, unknown> | null;
 };
 
 export type NewOperation = Pick<OutboxOperation, 'entity' | 'entityId' | 'op' | 'payload' | 'baseVersion'> & {
@@ -64,6 +70,8 @@ export type NewOperation = Pick<OutboxOperation, 'entity' | 'entityId' | 'op' | 
   dependsOn?: string | null;
   /** Sim run 2 C2: the moment the person acted (kept when a conflict is resolved "keep mine"); default now. */
   clientTime?: string;
+  /** Code review 3 F: see OutboxOperation.localChange. */
+  localChange?: Record<string, unknown> | null;
 };
 
 export type PushRequestItem = {
@@ -152,6 +160,11 @@ export interface OutboxStore {
   listUnsyncedFor?(entityId: string): Promise<OutboxOperation[]>;
   /** Review H7: drop old SYNCED history nothing refers to (never an unsynced op). */
   pruneSynced?(before: number, keep?: number): Promise<number>;
+  /**
+   * Code review 3 A: give ops new queue places. `places` maps operationId → seq; the seqs are a permutation of the ops'
+   * own seqs (unique at the end, never in between visible to anyone: one statement / one transaction).
+   */
+  reorder?(places: ReadonlyMap<string, number>): Promise<void>;
 }
 
 /** Applies server data to local tables. */

@@ -9,6 +9,7 @@ type Row = {
   payload: string; base_version: number | null; depends_on: string | null; status: string; attempts: number;
   last_error_code: string | null; last_error_message: string | null; last_error_details: string | null; next_attempt_at: number;
   server_record: string | null; resolution: string | null; client_time: string; created_at: number; updated_at: number;
+  local_change?: string | null;
 };
 
 const COLS: Record<keyof OutboxOperation, string> = {
@@ -16,6 +17,7 @@ const COLS: Record<keyof OutboxOperation, string> = {
   payload: 'payload', baseVersion: 'base_version', dependsOn: 'depends_on', status: 'status', attempts: 'attempts',
   lastErrorCode: 'last_error_code', lastErrorMessage: 'last_error_message', lastErrorDetails: 'last_error_details', nextAttemptAt: 'next_attempt_at',
   serverRecord: 'server_record', resolution: 'resolution', clientTime: 'client_time', createdAt: 'created_at', updatedAt: 'updated_at',
+  localChange: 'local_change',
 };
 
 /** Details are informational: a damaged value must never make the outbox unreadable. */
@@ -36,13 +38,13 @@ function fromRow(r: Row): OutboxOperation {
     dependsOn: r.depends_on, status: r.status as OutboxOperation['status'], attempts: r.attempts,
     lastErrorCode: r.last_error_code, lastErrorMessage: r.last_error_message, lastErrorDetails: parseJson(r.last_error_details), nextAttemptAt: r.next_attempt_at,
     serverRecord: r.server_record ? JSON.parse(r.server_record) : null, resolution: r.resolution as OutboxOperation['resolution'],
-    clientTime: r.client_time, createdAt: r.created_at, updatedAt: r.updated_at,
+    clientTime: r.client_time, createdAt: r.created_at, updatedAt: r.updated_at, localChange: parseJson(r.local_change ?? null),
   };
 }
 
 function toDb(key: keyof OutboxOperation, value: unknown): string | number | null {
   if (value === undefined || value === null) return null;
-  if (key === 'payload' || key === 'serverRecord' || key === 'lastErrorDetails') return JSON.stringify(value);
+  if (key === 'payload' || key === 'serverRecord' || key === 'lastErrorDetails' || key === 'localChange') return JSON.stringify(value);
   return value as string | number;
 }
 
@@ -129,6 +131,15 @@ export class SqliteOutboxStore implements OutboxStore {
    * Review M2: ONE statement (atomic on its own): the op and the ops that depend on it change together, so a crash can
    * never leave `depends_on` pointing at an id that no longer exists.
    */
+  /** Code review 3 A: new queue places in two statements of one transaction (seq is UNIQUE: negatives in between). */
+  async reorder(places: ReadonlyMap<string, number>) {
+    if (!places.size) return;
+    const db = await this.db();
+    const ids = [...places.keys()];
+    const marks = ids.map(() => '?').join(',');
+    await db.runAsync(`UPDATE outbox SET seq = -seq WHERE operation_id IN (${marks})`, ids);
+    for (const [id, seq] of places) await db.runAsync('UPDATE outbox SET seq = ? WHERE operation_id = ?', [seq, id]);
+  }
   async rekey(oldId: string, newId: string) {
     const db = await this.db();
     await db.runAsync(

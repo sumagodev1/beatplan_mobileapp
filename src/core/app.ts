@@ -2281,7 +2281,8 @@ export const actions = {
   /** Join / leave ops still on this phone (waiting, failed or refused), by visit id — shown on member day / visit. */
   async technicalVisitOps(): Promise<Record<string, { action: string; status: string; errorCode: string | null; reason: string | null }>> {
     const out: Record<string, { action: string; status: string; errorCode: string | null; reason: string | null }> = {};
-    for (const o of await engine.listOperations()) {
+    // Oldest first: the newest change of a visit is the one left in `out` (code review 3 A: listAll is newest first).
+    for (const o of (await engine.listOperations()).sort((a, b) => a.seq - b.seq)) {
       if (o.entity !== 'visit' || o.op !== 'ACTION' || (o.action !== 'join' && o.action !== 'leave_joint') || o.status === 'SYNCED') continue;
       out[o.entityId] = { action: o.action, status: o.status, errorCode: o.lastErrorCode ?? null, reason: ((o.lastErrorDetails as { reason?: string } | null)?.reason) ?? null };
     }
@@ -2418,7 +2419,7 @@ export const actions = {
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
       // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
       const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
-      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: patch });
     });
     await afterLocalWrite();
     await actions.syncTracking();
@@ -2438,10 +2439,11 @@ export const actions = {
     if (!loc) throw new ApiError('VALIDATION_FAILED', 'Location needed', false, [{ path: 'lat', code: 'REQUIRED' }]);
     const db = await getDb();
     await db.withTransactionAsync(async () => {
-      await repos.attendance.setExtras(a.id, { ...extras, fieldWorkStartedAt: new Date().toISOString() });
+      const fieldWorkStartedAt = new Date().toISOString();
+      await repos.attendance.setExtras(a.id, { ...extras, fieldWorkStartedAt });
       const ops = await engine.listOperations();
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
-      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: START_FIELD_WORK, payload: { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) }, baseVersion: a.version, dependsOn: createOp?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: START_FIELD_WORK, payload: { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) }, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: { fieldWorkStartedAt } });
     });
     await afterLocalWrite();
     await actions.syncTracking();
@@ -3035,7 +3037,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   await db.withTransactionAsync(async () => {
     await repos.visits.upsert({ ...v, ...(local as object) } as typeof v);
     if (Object.keys(extras).length) await repos.visits.setExtras(v.id, { ...(await repos.visits.extras(v.id)), ...extras });
-    const op: NewOperation = { entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version };
+    // Code review 3 F: what this change shows on the phone, re-applied if an earlier change of the visit is discarded.
+    const localChange = { ...(local as Record<string, unknown>), ...Object.fromEntries(Object.entries(extras).map(([k, x]) => [k, x === undefined ? null : x])) };
+    const op: NewOperation = { entity: 'visit', entityId: v.id, op: 'ACTION', action, payload, baseVersion: v.version, localChange };
     // Review M10: after today's attendance / the visit's own CREATE that are not on the server yet.
     await engine.enqueue({ ...op, dependsOn: await dependencyOf(op, false) });
     // Review M9: evidence refs in the same transaction; they wait for this visit's op.

@@ -25,7 +25,8 @@ export type LocalSyncInfo = {
 };
 
 export function syncInfoOf(ops: readonly OutboxOperation[]): LocalSyncInfo {
-  const open = ops.filter((o) => o.status !== 'SYNCED');
+  // Oldest first whatever order the caller has (code review 3 A: listAll is newest first, unsyncedOpsFor oldest first).
+  const open = ops.filter((o) => o.status !== 'SYNCED').sort((a, b) => a.seq - b.seq);
   let worst: OutboxOperation | null = null;
   for (const o of open) if (!worst || SYNC_RANK[o.status] > SYNC_RANK[worst.status]) worst = o;
   const lastAction = [...open].reverse().find((o) => o.op === 'ACTION');

@@ -395,7 +395,8 @@ export type LegacyMigrationDeps = {
  */
 export async function migrateLegacyDecisions(deps: LegacyMigrationDeps): Promise<{ noted: number; dropped: number }> {
   return deps.exclusive(async () => {
-    const ops = (await deps.listOperations()).filter(isLegacyApprovalOp);
+    // Notes in the order the decisions were made (code review 3 A: listOperations is newest first).
+    const ops = (await deps.listOperations()).filter(isLegacyApprovalOp).sort((a, b) => a.seq - b.seq);
     if (!ops.length) return { noted: 0, dropped: 0 };
     const unsent = ops.filter((op) => op.status !== 'SYNCED');
     let noted = 0;

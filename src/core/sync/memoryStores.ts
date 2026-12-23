@@ -22,8 +22,15 @@ export class MemoryOutboxStore implements OutboxStore {
   async listQueued() {
     return [...this.rows.values()].filter((r) => r.status === 'QUEUED').sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
   }
+  /** Newest first, like SqliteOutboxStore (code review 3 A: callers must not rely on an order they do not set). */
   async listAll() {
-    return [...this.rows.values()].sort((a, b) => a.seq - b.seq).map((r) => ({ ...r }));
+    return [...this.rows.values()].sort((a, b) => b.seq - a.seq).map((r) => ({ ...r }));
+  }
+  async reorder(places: ReadonlyMap<string, number>) {
+    for (const [id, seq] of places) {
+      const r = this.rows.get(id);
+      if (r) r.seq = seq;
+    }
   }
   async nextSeq() {
     return ++this.seq;

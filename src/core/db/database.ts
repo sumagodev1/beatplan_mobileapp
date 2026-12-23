@@ -158,6 +158,8 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE attendance_v2 RENAME TO attendance;
    CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
    DELETE FROM sync_cursors WHERE dataset = 'attendance';`,
+  // Code review 3 F: the local change an op made when queued (re-applied when an earlier change is discarded), JSON.
+  `ALTER TABLE outbox ADD COLUMN local_change TEXT;`,
 ];
 
 async function getKey(): Promise<string> {

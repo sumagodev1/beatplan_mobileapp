@@ -27,7 +27,7 @@ jest.mock('../core/storage', () => {
 const op = (seq: number, over: Partial<OutboxOperation> = {}): OutboxOperation => ({
   operationId: `op-${seq}`, seq, entity: 'visit', entityId: `v-${seq}`, op: 'UPDATE', action: null, payload: { seq }, baseVersion: 1, dependsOn: null,
   status: 'QUEUED', attempts: 0, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, serverRecord: null, resolution: null,
-  clientTime: '2026-12-23T09:00:00.000Z', createdAt: seq, updatedAt: seq, ...over,
+  clientTime: '2026-12-23T09:00:00.000Z', createdAt: seq, updatedAt: seq, localChange: null, ...over,
 });
 const ids = (l: readonly { operationId: string }[]) => l.map((o) => o.operationId);
 
@@ -39,7 +39,7 @@ describe('outbox (real SQLite)', () => {
   it('an operation comes back exactly as it was stored, also after a refusal with details', async () => {
     const full = op(1, {
       action: 'complete', dependsOn: 'op-0', payload: { customData: { note: "O'Neil — दुकान बंद" }, n: 0, off: false, none: null },
-      serverRecord: { id: 'v-1', version: 4 }, resolution: 'SERVER_WON',
+      serverRecord: { id: 'v-1', version: 4 }, resolution: 'SERVER_WON', localChange: { status: 'DONE', completedAt: '2026-12-23T09:00:00.000Z', _followUpRequested: null },
     });
     await box.insert(full);
     expect(await box.get('op-1')).toEqual(full);
