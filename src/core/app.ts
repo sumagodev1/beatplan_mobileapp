@@ -3242,8 +3242,11 @@ async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise
   const kept = keptRaw && keptData != null ? { data: keptData, fetchedAt: keptRaw.fetchedAt } : null;
   if (!allowed) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false) };
   if (!get().online) return { cached: kept, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+  // Review LOW 6: an answer that arrives after logout / a user switch is never written into the new session's vault.
+  const epoch = sessionEpoch;
   try {
     const data = await fetch();
+    if (epoch !== sessionEpoch || get().session !== 'signedIn') return { cached: null, error: new StaleSessionError() };
     const fresh = { data, fetchedAt: Date.now() };
     await sessionVault.setJSON(storeKey, fresh).catch(() => undefined);
     await rememberReadKey(key).catch(() => undefined);

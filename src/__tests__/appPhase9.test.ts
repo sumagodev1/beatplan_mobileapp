@@ -265,6 +265,23 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     expect(added).toEqual([{ id: 'r-1', ownerEntityId: id, inTx: true }]);
   });
 
+  it('review LOW 6: a read answered after logout is not written into the vault (no data for the next person)', async () => {
+    await signIn();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { sessionVault } = require('../core/db/sessionVault') as typeof import('../core/db/sessionVault');
+    const write = jest.spyOn(sessionVault, 'setJSON');
+    let answer!: (v: unknown) => void;
+    jest.spyOn(api, 'daySummary').mockImplementation(() => new Promise((r) => (answer = r)) as never);
+    const read = actions.daySummary('2026-12-22');
+    await new Promise((r) => setTimeout(r, 0));
+    await actions.logout();
+    write.mockClear();
+    answer({ date: '2026-12-22' });
+    const r = await read;
+    expect(r.cached).toBeNull();
+    expect(write.mock.calls.filter(([k]) => String(k).includes('daySummary'))).toEqual([]);
+  });
+
   it('review LOW 4: photo-only customer edits are written in one transaction', async () => {
     await signIn();
     const added = trackTx();
