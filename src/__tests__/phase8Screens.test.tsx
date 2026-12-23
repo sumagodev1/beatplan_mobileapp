@@ -926,3 +926,68 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     }
   });
 });
+
+describe('P10-B2: optional follow-up in Complete', () => {
+  function openVisit(over: Record<string, unknown> = {}) {
+    useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: false, signatureRequired: false, evidenceMissingAction: 'FLAG', purposes: [] }, ...over }) });
+    const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    return v;
+  }
+  async function toComplete() {
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    fireEvent.press(await screen.findByTestId('outcome-ORDER'));
+  }
+
+  it('a follow-up task: needs a day, then goes with the completion (category + note from the tenant master)', async () => {
+    openVisit();
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    await toComplete();
+    expect(await screen.findByTestId('visit-follow-up-section')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('visit-follow-up-kind-TASK'));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    expect(await screen.findByTestId('visit-follow-up-date-error')).toHaveTextContent(i18n.t('followUp.err.date'));
+    expect(complete).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('visit-follow-up-date'));
+    fireEvent.press(await screen.findByTestId('visit-follow-up-date-picker-today'));
+    fireEvent.press(await screen.findByTestId('visit-follow-up-category-COLLECTION_FOLLOW_UP'));
+    fireEvent.changeText(screen.getByTestId('visit-follow-up-note'), 'Collect the cheque');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toEqual({ followUp: { kind: 'TASK', date: TODAY, note: 'Collect the cheque', taskCategoryCode: 'COLLECTION_FOLLOW_UP' } });
+  });
+
+  it('a follow-up visit with a purpose; the tasks module off offers no task follow-up', async () => {
+    openVisit({ modules: demoBootstrap.modules!.filter((m) => m !== 'tasks') });
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    await toComplete();
+    expect(await screen.findByTestId('visit-follow-up-kind-VISIT')).toBeTruthy();
+    expect(screen.queryByTestId('visit-follow-up-kind-TASK')).toBeNull();
+    fireEvent.press(screen.getByTestId('visit-follow-up-kind-VISIT'));
+    fireEvent.press(screen.getByTestId('visit-follow-up-date'));
+    fireEvent.press(await screen.findByTestId('visit-follow-up-date-picker-today'));
+    fireEvent.press(await screen.findByTestId('visit-follow-up-purpose-COLLECTION'));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toEqual({ followUp: { kind: 'VISIT', date: TODAY, purposeCode: 'COLLECTION' } });
+  });
+
+  it('after Complete the visit says what the server did: waiting, then the task it made and a moved date', async () => {
+    const v = openVisit();
+    const asked = { _followUpRequested: { kind: 'TASK', date: TODAY, at: 'x' } };
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue(asked);
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...v, status: 'COMPLETED', syncStatus: 'QUEUED' });
+    const first = render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-follow-up-waiting', {}, { timeout: 4000 })).toBeTruthy();
+    first.unmount();
+    const next = addDays(TODAY, 1);
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...v, status: 'COMPLETED', syncStatus: 'SYNCED' });
+    jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([{ entity: 'task', id: 't-1', dataset: 'tasks', version: 1, updatedAt: 1, record: { id: 't-1', visitId: v.id, dueAt: `${next}T12:00:00.000Z` } }]);
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-follow-up-created', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('visit-follow-up-adjusted')).toBeTruthy();
+  });
+});

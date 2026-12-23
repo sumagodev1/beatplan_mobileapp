@@ -85,6 +85,7 @@ import { configureTrackingSink, handleLocationError, persistSamples, savePausedT
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
+import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -270,6 +271,10 @@ const get = useApp.getState;
  * Phase 7 review H3: "today" of every Phase 7 rule (beat windows, holidays / weekly offs, an unplanned visit's planned
  * date, upcoming / recent visits) is the ORGANIZATION's day (§11.8.6, tenant time zone), never the device date.
  */
+/** P10-B2: modules behind the follow-up kinds (VISIT = visits, TASK = tasks). */
+export function followUpModules(b: Bootstrap | null | undefined) {
+  return { visits: isModuleEnabled(b?.modules, 'visits'), tasks: isModuleEnabled(b?.modules, 'tasks') };
+}
 export const orgToday = (now: Date = new Date()) => orgDayOf(orgTimeZone(get().bootstrap, get().me), now);
 /** The organization's day for screens (re-renders when the bootstrap / profile time zone changes). */
 export function useOrgToday(): string {
@@ -1440,6 +1445,7 @@ export const actions = {
   ) {
     assertFieldAction('visit.execute');
     const issues = completionExtrasIssues(extras);
+    if (extras.followUp && !followUpKinds(followUpModules(get().bootstrap)).includes(extras.followUp.kind)) issues.push({ path: 'followUp.kind', code: 'NOT_ALLOWED' });
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
     const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
     await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
@@ -2807,7 +2813,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   // §11.6 completion extras live in the visit's extended record (`data`), like the server's VisitRecord, so the phone
   // shows them offline; the server's record replaces them on the next pull.
   const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
-  const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  const extras: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  // P10-B2: what the person asked for stays next to the visit (phone-only, kept across pulls) to show what the server did.
+  if (patch.followUp) extras[FOLLOW_UP_REQUESTED_KEY] = { ...patch.followUp, at: new Date().toISOString() };
   for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {

@@ -220,7 +220,7 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     // The local row keeps the visit columns; the extended record keeps the evidence (shown offline) next to what the server sent.
     expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ status: 'COMPLETED', outcome: 'ORDER' });
     expect(upsert.mock.calls.at(-1)![0]).not.toHaveProperty('form');
-    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2' });
+    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2', _followUpRequested: { ...followUp, at: expect.any(String) } });
   });
 
   it('limits are checked before anything is queued', async () => {
@@ -512,6 +512,28 @@ describe('P10-B1: the visit purpose form on the completion', () => {
     expect(op.payload.form).toEqual(form);
     expect(added).toEqual([{ id: 'ph-1', owner: 'v-7', parentId: 'v-7', inTx: true }]);
     expect(discard).toHaveBeenCalledWith('visit:form:v-7');
+  });
+
+  it('P10-B2: the follow-up goes on the wire and its request is kept next to the visit; a task follow-up needs the tasks module', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visitRow(me) as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const followUp = { kind: 'TASK' as const, date: '2026-12-24', taskCategoryCode: 'COLLECTION_FOLLOW_UP' };
+    await actions.completeVisit('v-7', 'ORDER', null, null, { followUp });
+    expect(enqueue.mock.calls.at(-1)![0].payload.followUp).toEqual(followUp);
+    expect(setExtras.mock.calls.at(-1)![1]).toMatchObject({ _followUpRequested: { ...followUp, at: expect.any(String) } });
+    const boot = useApp.getState().bootstrap!;
+    useApp.setState({ bootstrap: { ...boot, modules: boot.modules!.filter((m) => m !== 'tasks') } });
+    enqueue.mockClear();
+    await expect(actions.completeVisit('v-7', 'ORDER', null, null, { followUp })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it('visitForm: stored copy, fetch when online, not offered (bootstrap list / 403), not cached offline, older copy', async () => {

@@ -190,4 +190,14 @@ describe('entity_records resetRequired (offline availability / view permission c
     expect(await repos.visits.get('v-a')).toBeNull();
     expect(await repos.visits.get('v-b')).not.toBeNull();
   });
+  it('P10-B2: the follow-up the person asked for survives the server record that replaces the visit extras', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const base = { customerId: 'c-1', plannedDate: '2026-12-23', status: 'COMPLETED', version: 4, userId: 'rahul', sequence: 1 };
+    await repos.applier.applyServerRecord('visit', { id: 'v-f', ...base, purposeCode: 'ORDER' });
+    await repos.visits.setExtras('v-f', { ...(await repos.visits.extras('v-f')), _followUpRequested: { kind: 'TASK', date: '2026-12-24', at: 'x' } });
+    await repos.applier.applyServerRecord('visit', { id: 'v-f', ...base, version: 5, flags: ['EVIDENCE_MISSING'] });
+    expect(await repos.visits.extras('v-f')).toMatchObject({ version: 5, flags: ['EVIDENCE_MISSING'], _followUpRequested: { kind: 'TASK', date: '2026-12-24' } });
+    expect(await repos.visits.extras('v-f')).not.toHaveProperty('purposeCode');
+  });
 });

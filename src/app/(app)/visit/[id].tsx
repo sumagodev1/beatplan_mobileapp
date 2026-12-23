@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import { Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, draftKey, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, draftKey, followUpModules, repos, useApp, useOrgToday } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -27,6 +27,9 @@ import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { completionWarnings, radiusRuleOf, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
 import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
+import { EMPTY_FOLLOW_UP, followUpKinds, followUpResult, followUpWire, requestedFollowUp, type FollowUpDraft } from '../../../core/fieldwork/followUp';
+import { FollowUpResultLine, FollowUpSection } from '../../../ui/visitFollowUp';
+import { orgDayOf, orgTimeZone } from '../../../core/orgTime';
 import { locationPermission } from '../../../core/location';
 import { RecordFlags } from '../../../ui/recordFlags';
 import type { NewFileRef } from '../../../core/fieldwork/files';
@@ -52,6 +55,7 @@ export default function VisitScreenRoute() {
 }
 
 /** Days after the visit searched for the follow-up of moved work (the plans pull keeps about five weeks). */
+const FOLLOW_UP_LISTS = [MASTER_LIST.visitPurpose, MASTER_LIST.taskCategory];
 const FOLLOW_UP_DAYS = 42;
 
 function VisitScreen() {
@@ -68,6 +72,8 @@ function VisitScreen() {
   // (location disclosure first).
   const canAct = useCan('visit.execute');
   const meId = useApp((s) => s.bootstrap?.user.id ?? null);
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const followUpKindsOn = useApp((s) => followUpKinds(followUpModules(s.bootstrap)).join(','));
   const { locating, locate, skip } = useLocate();
   const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
   const fieldAction = useFieldAction();
@@ -94,8 +100,21 @@ function VisitScreen() {
     const parts = Array.isArray(extras.participants) ? (extras.participants as { userId?: string; role?: string; leftAt?: string | null }[]) : [];
     const joint = isJointCopy(extras as never) || parts.some((p) => p.userId === meId && p.role === 'JOINT' && !p.leftAt);
     const leaving = joint ? (await actions.technicalVisitOps())[id]?.action === 'leave_joint' : false;
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving };
-  }, [id, plansOn, meId]);
+    // P10-B2: the follow-up asked at Complete and what the server made of it (a task for this visit, a plan item).
+    const asked = requestedFollowUp(extras);
+    const askedResult = visit && asked
+      ? followUpResult(asked, {
+          synced: visit.syncStatus === 'SYNCED',
+          visitId: visit.id,
+          customerId: visit.customerId,
+          planItemIds: planItem ? [planItem.id, planItem.sourceItemId, planItem.originItemId].filter((x): x is string => !!x) : [],
+          tasks: asked.kind === 'TASK' ? (await repos.fieldRecords.list('task')).map((r) => ({ id: r.id, visitId: typeof r.record.visitId === 'string' ? r.record.visitId : null, dueAt: typeof r.record.dueAt === 'string' ? r.record.dueAt : null })) : [],
+          items: asked.kind === 'VISIT' ? (await repos.plans.overlapping(asked.date, addDays(asked.date, FOLLOW_UP_DAYS))).flatMap((p) => p.items) : [],
+          dayOf: (iso) => orgDayOf(zone, new Date(iso)),
+        })
+      : null;
+    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+  }, [id, plansOn, meId, zone]);
   const today = useOrgToday();
   const online = useApp((s) => s.online);
   // P10-B1: what Complete needs (policy + purpose + the completing transition's evidence.form), known before opening it.
@@ -134,6 +153,10 @@ function VisitScreen() {
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  // P10-B2: optional follow-up asked at Complete.
+  const [followUp, setFollowUp] = useState<FollowUpDraft>(EMPTY_FOLLOW_UP);
+  const [followUpErrors, setFollowUpErrors] = useState<Record<string, string>>({});
+  const followUpMasters = useMasters(FOLLOW_UP_LISTS);
   // PHASE10 N.9: completion evidence captured on the phone (photos / signature / documents), queued with the visit.
   const [photos, setPhotos] = useState<NewFileRef[]>([]);
   const [signature, setSignature] = useState<NewFileRef | null>(null);
@@ -150,8 +173,8 @@ function VisitScreen() {
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const completeSnap = useMemo(
-    () => (mode === 'complete' ? { values: { choice, notes }, files: [...photos, ...(signature ? [signature] : []), ...docs].map((f) => ({ ...f, slot: photos.includes(f) ? 'photo' : docs.includes(f) ? 'doc' : 'signature' })) } : null),
-    [mode, choice, notes, photos, signature, docs],
+    () => (mode === 'complete' ? { values: { choice, notes, followUp }, files: [...photos, ...(signature ? [signature] : []), ...docs].map((f) => ({ ...f, slot: photos.includes(f) ? 'photo' : docs.includes(f) ? 'doc' : 'signature' })) } : null),
+    [mode, choice, notes, followUp, photos, signature, docs],
   );
   const autosave = useDraftAutosave(dKey, completeSnap, draftLoaded && mode === 'complete', { auto: true });
   useEffect(() => {
@@ -160,7 +183,7 @@ function VisitScreen() {
       (d) => {
         if (!alive) return;
         if (d) {
-          const v = d.values as { choice?: string | null; notes?: string };
+          const v = d.values as { choice?: string | null; notes?: string; followUp?: FollowUpDraft };
           const of = (want: string) =>
             d.files.filter((f) => (f as NewFileRef & { slot?: string }).slot === want).map((f) => {
               const { slot: _slot, ...ref } = f as NewFileRef & { slot?: string };
@@ -168,6 +191,7 @@ function VisitScreen() {
             });
           setChoice(v.choice ?? null);
           setNotes(v.notes ?? '');
+          setFollowUp(v.followUp ? { ...EMPTY_FOLLOW_UP, ...v.followUp } : EMPTY_FOLLOW_UP);
           setPhotos(of('photo'));
           setDocs(of('doc'));
           setSignature(of('signature')[0] ?? null);
@@ -294,10 +318,18 @@ function VisitScreen() {
         showForm();
         return setErrors({ evidence: { key: 'visitForm.fixErrors', params: { count: formIssues.length } } } as FieldErrors);
       }
+      // P10-B2: a follow-up needs a day from today on (the server moves an earlier day; the phone asks first).
+      const fu = followUpWire(followUp, today);
+      setFollowUpErrors(fu.errors);
+      if (Object.keys(fu.errors).length) {
+        showForm();
+        return setErrors({ evidence: { key: 'followUp.err.fix' } } as FieldErrors);
+      }
       setErrors({});
       const form = vf.wire();
       const extras = {
         ...(form ? { form } : {}),
+        ...(fu.wire ? { followUp: fu.wire } : {}),
         ...(photos.length ? { photoFileIds: photos.map((f) => f.id) } : {}),
         ...(signature ? { signatureFileId: signature.id } : {}),
         ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
@@ -365,6 +397,8 @@ function VisitScreen() {
           variant="ghost"
           onPress={() => {
             if (mode === 'complete') {
+              setFollowUp(EMPTY_FOLLOW_UP);
+              setFollowUpErrors({});
               void autosave.clear();
               void vf.session.discard();
               setFormErrorsShown(false);
@@ -426,6 +460,7 @@ function VisitScreen() {
         <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
         <RecordFlags flags={data?.flags ?? []} testID="visit-flags" />
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
+        <FollowUpResultLine result={data?.askedResult ?? null} />
         {acts.includes('complete') && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
@@ -511,6 +546,15 @@ function VisitScreen() {
                 </Row>
               </View>
               <VisitFormSection state={vf} showErrors={formErrorsShown} today={today} online={online} />
+              <FollowUpSection
+                value={followUp}
+                onChange={setFollowUp}
+                kinds={followUpKindsOn ? (followUpKindsOn.split(',') as ('VISIT' | 'TASK')[]) : []}
+                today={today}
+                purposeOptions={followUpMasters.options(MASTER_LIST.visitPurpose)}
+                categoryOptions={followUpMasters.options(MASTER_LIST.taskCategory)}
+                errors={followUpErrors}
+              />
               <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
               {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
               <SignatureSheet

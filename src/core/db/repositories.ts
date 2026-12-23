@@ -1,3 +1,4 @@
+import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
@@ -607,7 +608,9 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     if (entity === 'visit') {
       const v = fromCamelVisit(rec);
       await visits.upsert(v);
-      return visits.setExtras(v.id, rec);
+      // P10-B2: the follow-up the person asked for is phone-only; the server's record does not replace it.
+      const asked = (await visits.extras(v.id))[FOLLOW_UP_REQUESTED_KEY];
+      return visits.setExtras(v.id, asked === undefined ? rec : { ...rec, [FOLLOW_UP_REQUESTED_KEY]: asked });
     }
     if (entity === 'attendance') {
       const a = fromCamelAttendance(rec);

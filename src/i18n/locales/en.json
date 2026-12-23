@@ -2472,5 +2472,28 @@
     "needSignature": "signature",
     "needMinutes_one": "at least 1 minute",
     "needMinutes_other": "at least {{count}} minutes"
+  },
+  "followUp": {
+    "title": "Follow-up",
+    "none": "None",
+    "kindVisit": "Follow-up {{visit}}",
+    "kindTask": "Follow-up {{task}}",
+    "date": "Follow-up date",
+    "pickDate": "Pick a date",
+    "purpose": "Purpose",
+    "category": "Category",
+    "note": "Note (optional)",
+    "helpVisit": "It is added to your plan on that day. Without a purpose, this one's purpose is used.",
+    "helpTask": "It is due at the end of that day.",
+    "err": {
+      "date": "Pick the follow-up date.",
+      "past": "Pick today or a later date.",
+      "note": "The note is too long (1000 characters at most).",
+      "fix": "Check the follow-up."
+    },
+    "waiting": "{{kind}} on {{day}}: waiting to be sent.",
+    "sent": "{{kind}} on {{day}} sent. It appears here after the next sync.",
+    "created": "{{kind}} created for {{day}}.",
+    "adjusted": "You asked for {{requested}}; it was moved to {{day}} because that date was before the day of completion."
   }
 }
