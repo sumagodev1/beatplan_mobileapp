@@ -6,6 +6,7 @@
 import { actions, api, engine, repos, useApp } from '../core/app';
 import { getDb } from '../core/db/database';
 import type { Attendance } from '../core/db/models';
+import { stopApp } from '../testing/stopApp';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -41,7 +42,7 @@ beforeAll(async () => {
   await actions.acceptLocationDisclosure();
   await actions.syncNow(true);
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   useApp.setState({ online: false });
   const d = await getDb();

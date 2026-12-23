@@ -11,6 +11,7 @@ import { KEYS } from '../core/storage';
 import { needsTrackingConsent } from '../core/fieldwork/tracking';
 import type { OutboxOperation } from '../core/sync/types';
 import { CACHE_TEMP_DIRS } from '../core/fieldwork/localFiles';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -74,7 +75,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY, KEYS.pushTokenRegistration, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent]);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');

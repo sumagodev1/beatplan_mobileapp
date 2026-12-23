@@ -196,14 +196,14 @@ const scenarios: Scenario[] = [
 describe.each(scenarios)('adapter contract — $name', (sc) => {
   it('location: precise fix with evidence', async () => {
     const n = sc.make();
-    const f = await n.location.current({ ask: false, fresh: true });
+    const f = await n.location.current({ ask: false, fresh: true, timeoutMs: 200 }); // short: the lost race's timer keeps the worker alive
     expect(f).toEqual(expect.objectContaining({ lat: expect.any(Number), lng: expect.any(Number), accuracyM: expect.any(Number), capturedAt: expect.any(String) }));
     expect(f?.approximate).toBeFalsy();
   });
   it('location: approximate is flagged, not refused', async () => {
     const n = sc.make();
     sc.setLocation('reduced');
-    const f = await n.location.current({ ask: false });
+    const f = await n.location.current({ ask: false, timeoutMs: 200 });
     expect(f?.approximate).toBe(true);
   });
   it('location: denied → null (never throws)', async () => {

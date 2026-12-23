@@ -5,6 +5,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY } from '../core/api/mockAuth';
+import { stopApp } from '../testing/stopApp';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -36,7 +37,7 @@ beforeAll(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 
 it('after one online sync, Records and forms work offline without having been opened', async () => {
   await actions.discover('DEMO');

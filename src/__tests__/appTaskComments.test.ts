@@ -7,6 +7,7 @@ import { actions, api, repos, useApp } from '../core/app';
 import { COMMENT_QUEUE } from '../core/mine/commentQueue';
 import { parsePlan } from '../core/plans';
 import { commentsOf } from '../core/mine/reads';
+import { stopApp } from '../testing/stopApp';
 
 /** The kept server reads (session vault table) really persist here. */
 const mockVault = new Map<string, string>();
@@ -53,6 +54,7 @@ jest.mock('../core/location', () => ({
 }));
 
 jest.setTimeout(20_000);
+afterAll(stopApp);
 const TASK = '00000000-0000-4000-9000-000000000001';
 
 it('offline comment: kept, counted as unsent, sent once on reconnect', async () => {

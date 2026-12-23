@@ -12,6 +12,7 @@ import {
 } from '../core/api/mockAuth';
 import { can, needsLocationDisclosure } from '../core/authz';
 import { resolveNavigation } from '../ui/navItems';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -59,7 +60,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await AsyncStorage.removeItem(MOCK_REVOKED_PERMISSIONS_KEY);

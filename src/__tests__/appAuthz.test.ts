@@ -15,6 +15,7 @@ import { attendanceOfflineAllowed, can, needsLocationDisclosure } from '../core/
 import { KEYS } from '../core/storage';
 import { resolveNavigation } from '../ui/navItems';
 import i18n from '../i18n';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -62,7 +63,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await AsyncStorage.removeItem(MOCK_REVOKED_PERMISSIONS_KEY);

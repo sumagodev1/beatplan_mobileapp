@@ -10,6 +10,7 @@ import { showsSubscriptionInactive } from '../core/modules';
 import { activeBranding } from '../ui/branding';
 import { getDialCode, formatMobile } from '../config/phone';
 import { KEYS } from '../core/storage';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -56,7 +57,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_TENANT_CONFIG_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY]);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');

@@ -9,6 +9,7 @@ import { destroyDatabase, wipeDatabase } from '../core/db/database';
 import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { KEYS } from '../core/storage';
 import { authenticateBiometric } from '../core/security/biometric';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -56,7 +57,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
