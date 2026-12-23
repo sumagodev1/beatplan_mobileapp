@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from '../sync/types';
+import { SYNCED_HISTORY, type CursorStore, type OutboxOperation, type OutboxStore, type PullDataset } from '../sync/types';
 import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
 import type { BackgroundSample } from '../native/types';
 import { EMPTY_STATE, type BufferState, type SampleStore, type StoredSample } from '../tracking/buffer';
@@ -49,7 +49,7 @@ function toDb(key: keyof OutboxOperation, value: unknown): string | number | nul
 }
 
 /** SYNCED ops kept as history (Activity, USE_EXISTING look-ups); unsynced ops are never limited. */
-export const SYNCED_HISTORY = 500;
+export { SYNCED_HISTORY };
 
 export class SqliteOutboxStore implements OutboxStore {
   constructor(private readonly db: () => Promise<SQLiteDatabase>) {}

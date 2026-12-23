@@ -140,6 +140,13 @@ export interface SyncTransport {
 }
 
 /** Persistence for the outbox. Implemented with SQLite in the app and in-memory in tests. */
+/** Review H7: how many SYNCED operations the outbox lists as history (every unsynced one is always listed). */
+export const SYNCED_HISTORY = 500;
+
+/**
+ * The phone's outbox. SqliteOutboxStore is the one the app uses; MemoryOutboxStore (tests, web preview) follows the same
+ * rules — order, queue places, history cap, unique ids and places — checked by outboxStoreContract.test.ts against both.
+ */
 export interface OutboxStore {
   insert(op: OutboxOperation): Promise<void>;
   get(operationId: string): Promise<OutboxOperation | null>;
