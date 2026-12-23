@@ -50,6 +50,9 @@ export default function SyncCentre() {
   const [tab, setTab] = useState<SyncTab>('queue');
   const { data, error: loadError, reload } = useLocalQuery(() => engine.listOperations());
   const ops = data ?? [];
+  // Code review re-check P1: a visit action waiting for a check-in still on the phone says which one.
+  const waitKey = ops.filter((o) => o.status === 'QUEUED' || (o.entity === 'attendance' && o.op === 'CREATE')).map((o) => `${o.operationId}:${o.status}`).join('|');
+  const checkInWaits = useLocalQuery(() => actions.checkInWaits(ops), [waitKey]);
   // A customer edit carries only the changed fields: its card is titled with the name stored on the phone. A visit
   // card is titled with its outlet's name (simulator run L3): from the payload's customerId, else the stored visit.
   const recordKeys = [...new Set(ops.filter((o) => o.entity === 'customer' || o.entity === 'visit').map((o) => `${o.entity}:${o.entityId}:${String((o.payload as { customerId?: unknown }).customerId ?? '')}`))].sort().join('|');
@@ -170,6 +173,7 @@ export default function SyncCentre() {
           op={op}
           recordName={names.data?.get(op.entityId) ?? null}
           waiting={waitsForEarlierChange(op, ops)}
+          waitsForCheckIn={checkInWaits.data?.[op.operationId] ?? null}
           laterEdits={laterEditsOf(op, ops)}
           sameCustomer={leftScopeGroups.also.get(op.operationId) ?? []}
           dependents={dependentsCount(op, ops)}
@@ -268,7 +272,7 @@ function MarkedByCorrection({ op }: { op: OutboxOperation }) {
   );
 }
 
-function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCustomer = [], errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; waitsForCheckIn?: { date: string | null } | null; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const taskWf = useApp((s) => s.bootstrap?.workflows.task);
@@ -406,6 +410,11 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCusto
       <Body style={{ fontWeight: '700' }}>{title}</Body>
       <Body muted>{formatDateTime(op.createdAt, i18n.language)} · {t('sync.attempts', { count: op.attempts })}</Body>
       {waiting ? <Body testID="op-waiting-earlier" muted>{t('sync.waitingEarlier')}</Body> : null}
+      {waitsForCheckIn ? (
+        <Body testID="op-waits-for-check-in" muted>
+          {waitsForCheckIn.date ? t('sync.waitsForCheckIn', { date: formatDate(waitsForCheckIn.date, i18n.language) }) : t('sync.waitsForCheckInNoDate')}
+        </Body>
+      ) : null}
       {waitingForSubscription ? (
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (

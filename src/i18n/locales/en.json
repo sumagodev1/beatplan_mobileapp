@@ -589,7 +589,9 @@
     "checkInRefusedAgain": "The server refused this check-in again: it may already have a check-in for {{date}}. Sending it once more will not help. Your times stay on this phone; ask for an {{attendance}} correction with them.",
     "waitsForDayCheckIn": "It goes again by itself once your {{attendance}} check-in for that day reaches the server, or once an approved correction gives the day a check-in.",
     "checkInMarkedByCorrection": "{{date}} was marked by a correction without times, so this check-in cannot be added. It is the only copy of your times, so it stays on this phone: ask for an {{attendance}} correction with them.",
-    "requestCorrection": "Ask for a correction"
+    "requestCorrection": "Ask for a correction",
+    "waitsForCheckIn": "Waits until your {{attendance}} check-in of {{date}} reaches the server.",
+    "waitsForCheckInNoDate": "Waits until your {{attendance}} check-in reaches the server."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -2648,8 +2650,10 @@
       "time": "Pick the right time.",
       "workType": "Choose the work type.",
       "order": "Check-out must be after check-in.",
-      "invalid": "Check this request and try again."
-    }
+      "invalid": "Check this request and try again.",
+      "future": "This time has not come yet."
+    },
+    "nextDay": "next day"
   },
   "qr": {
     "scan": "Scan code",

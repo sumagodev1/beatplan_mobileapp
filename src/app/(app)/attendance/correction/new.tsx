@@ -1,13 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp, useOrgToday } from '../../../../core/app';
+import { actions, repos, useApp, useOrgToday } from '../../../../core/app';
 import { canRequestCorrection } from '../../../../core/authz';
 import type { NewFileRef } from '../../../../core/fieldwork/files';
 import { CORRECTION_KINDS, FieldOpError, type CorrectionInput } from '../../../../core/fieldwork/ops';
 import { MASTER_LIST, remarkRequired } from '../../../../core/masterLists';
-import { orgTimeZone, zonedInstant } from '../../../../core/orgTime';
+import { orgTimeZone, zonedInstant, zonedParts } from '../../../../core/orgTime';
 import { formatClock, formatDate } from '../../../../i18n';
 import { Body, Button, Choice, Screen, ScreenHeader, TextField } from '../../../../ui/components';
 import { useMasters } from '../../../../ui/customers';
@@ -21,6 +21,8 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../../ui/theme
 type Kind = (typeof CORRECTION_KINDS)[number];
 /** Evidence files per correction (§11.3 `evidenceFileIds` ≤ 5). */
 const MAX_EVIDENCE = 5;
+/** The calendar day after `date` (YYYY-MM-DD). */
+const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /**
  * Attendance correction request (PHASE10 §1.2 #15, MB-24): day (today or earlier — the server checks the window),
@@ -61,11 +63,27 @@ function CorrectionForm() {
   const [picker, setPicker] = useState<'date' | 'in' | 'out' | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // Code review re-check P5: a night shift (22:00 → 06:00) — a check-out not later than the check-in is on the next day;
+  // with no check-in time in the request, the day's own check-in on the phone decides.
+  const me = useApp((s) => s.bootstrap?.user.id ?? null);
+  const [dayInClock, setDayInClock] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    repos.attendance.forDate(date, me).then(
+      (d) => alive && setDayInClock(d?.checkInAt ? (zonedParts(d.checkInAt, zone)?.time ?? null) : null),
+      () => alive && setDayInClock(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [date, me, zone]);
 
   const reasonValue = masters.values(MASTER_LIST.attendanceCorrectionReason).find((v) => v.code === reason);
   const needsRemark = remarkRequired(reasonValue);
   const wantsIn = kind === 'MISSED_CHECK_IN' || kind === 'WRONG_TIME' || kind === 'MARK_PRESENT';
   const wantsOut = kind === 'MISSED_CHECK_OUT' || kind === 'WRONG_TIME' || kind === 'MARK_PRESENT';
+  const startClock = wantsIn && inTime ? inTime : dayInClock;
+  const outNextDay = wantsOut && !!outTime && !!startClock && outTime <= startClock;
 
   const submit = async () => {
     const e: Record<string, string> = {};
@@ -76,13 +94,17 @@ function CorrectionForm() {
     if (kind === 'MISSED_CHECK_OUT' && !outTime) e.requestedCheckOutAt = t('correction.err.time');
     if (kind === 'WRONG_TIME' && !inTime && !outTime) e.requestedCheckInAt = t('correction.err.time');
     if (kind === 'WORK_TYPE' && !workType) e.workTypeCode = t('correction.err.workType');
-    if (inTime && outTime && outTime <= inTime) e.requestedCheckOutAt = t('correction.err.order');
+    const inAt = wantsIn && inTime ? zonedInstant(date, inTime, zone) : null;
+    const outAt = wantsOut && outTime ? zonedInstant(outNextDay ? dayAfter(date) : date, outTime, zone) : null;
+    // The server takes no time that has not come yet (a check-out next morning is asked for once the morning came).
+    if (inAt && Date.parse(inAt) > Date.now()) e.requestedCheckInAt = t('correction.err.future');
+    if (outAt && Date.parse(outAt) > Date.now()) e.requestedCheckOutAt = t('correction.err.future');
     setErrors(e);
     if (Object.keys(e).length || !kind || !reason) return;
     const input: CorrectionInput = {
       date, kind, reasonCode: reason, remark,
-      ...(wantsIn && inTime ? { requestedCheckInAt: zonedInstant(date, inTime, zone) } : {}),
-      ...(wantsOut && outTime ? { requestedCheckOutAt: zonedInstant(date, outTime, zone) } : {}),
+      ...(inAt ? { requestedCheckInAt: inAt } : {}),
+      ...(outAt ? { requestedCheckOutAt: outAt } : {}),
       ...(kind === 'WORK_TYPE' && workType ? { workTypeCode: workType } : {}),
     };
     setBusy(true);
@@ -96,12 +118,13 @@ function CorrectionForm() {
     }
   };
 
-  const pickBox = (testID: string, title: string, value: string, onPress: () => void, error?: string) => (
+  const pickBox = (testID: string, title: string, value: string, onPress: () => void, error?: string, note?: string | null) => (
     <View style={{ flex: 1, gap: 4 }}>
-      <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}: ${value}`} onPress={onPress}
+      <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}: ${value}${note ? `, ${note}` : ''}`} onPress={onPress}
         style={{ minHeight: TOUCH_MIN + 6, borderWidth: 1.5, borderColor: error ? theme.danger : theme.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: theme.surface, gap: 2 }}>
         <Text style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{title}</Text>
         <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{value}</Text>
+        {note ? <Text testID={`${testID}-note`} style={{ color: theme.textMuted, fontSize: font.sm, fontWeight: '600' }}>{note}</Text> : null}
       </Pressable>
       {error ? <Text accessibilityRole="alert" style={{ color: theme.danger, fontSize: font.sm }}>{error}</Text> : null}
     </View>
@@ -120,7 +143,7 @@ function CorrectionForm() {
       {wantsIn || wantsOut ? (
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           {wantsIn ? pickBox('correction-in', t('correction.inTime'), inTime ? formatClock(inTime, i18n.language) : t('correction.pickTime'), () => setPicker('in'), errors.requestedCheckInAt) : null}
-          {wantsOut ? pickBox('correction-out', t('correction.outTime'), outTime ? formatClock(outTime, i18n.language) : t('correction.pickTime'), () => setPicker('out'), errors.requestedCheckOutAt) : null}
+          {wantsOut ? pickBox('correction-out', t('correction.outTime'), outTime ? formatClock(outTime, i18n.language) : t('correction.pickTime'), () => setPicker('out'), errors.requestedCheckOutAt, outNextDay ? t('correction.nextDay') : null) : null}
         </View>
       ) : null}
       {kind === 'WORK_TYPE' ? (
