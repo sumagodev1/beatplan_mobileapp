@@ -17,6 +17,7 @@ import type { FormSchema, MasterOption } from '../../../core/forms/types';
 import { formatClock, formatCount, formatDate, formatDateTime } from '../../../i18n';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { useMasters } from '../../../ui/customers';
+import { codeWords } from '../../../core/workflow/workflow';
 import { planApprovalPeriod, planApprovalRows, type PlanApprovalLine } from '../../../core/plans';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
@@ -422,10 +423,16 @@ const STACK_FONT_SCALE = 1.4;
 /** Snapshot keys that only repeat another row (the approval period copies; a leave's `amount` = its days). */
 const DUPLICATE_ROWS: Record<string, readonly string[]> = { '*': ['periodStart', 'periodEnd', 'periodLabel', 'userName'], leave_request: ['amount'] };
 
+const EXPENSE_TYPE_LIST = [MASTER_LIST.expenseType];
 function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, unknown>; rawSchema: unknown; entityKey: string }) {
   const { t, i18n } = useTranslation();
   const text = useApprovalText();
   const dup = new Set([...(DUPLICATE_ROWS['*'] ?? []), ...(DUPLICATE_ROWS[entityKey] ?? [])]);
+  const expenseTypes = useMasters(EXPENSE_TYPE_LIST);
+  const typeLabel = (code: string) => {
+    const l = expenseTypes.labelOf(MASTER_LIST.expenseType, code);
+    return l && l !== code ? l : codeWords(code);
+  };
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
     hide: (k) => dup.has(k),
     label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
@@ -435,10 +442,17 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
         : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'
           ? text.amount({ value: v, currency: data.currency })
           : null,
+    // Simulator round 5 L6: a claim's amounts by expense type ("TA / DA: ₹1,200, Lodging: ₹3,000").
+    entry: (_k, code, v) =>
+      entityKey === 'expense_claim' && typeof v === 'number'
+        ? `${typeLabel(code)}: ${typeof data.currency === 'string' ? text.amount({ value: v, currency: data.currency }) : formatCount(v, i18n.language)}`
+        : null,
   });
   return (
     <View testID="approval-record-summary" style={{ gap: spacing.md }}>
-      <Body muted>{t('approvals.recordWithoutForm')}</Body>
+      {/* Simulator round 5 L6: said only when the server sent a form this phone could not use (a record without a form
+          — a leave, a claim — has nothing missing). */}
+      {rawSchema ? <Body muted testID="approval-without-form">{t('approvals.recordWithoutForm')}</Body> : null}
       {rows.map((r) => (
         <View key={r.key} testID={`approval-record-${r.key}`} accessible accessibilityLabel={`${r.label}: ${r.value}`} style={{ gap: 2 }}>
           <Body style={{ fontWeight: '700' }}>{r.label}</Body>
