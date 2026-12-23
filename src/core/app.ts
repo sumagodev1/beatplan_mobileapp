@@ -2760,20 +2760,21 @@ export const actions = {
       void actions.syncNow();
       throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
     }
-    return keepPlanAnswer(await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId));
+    const { version } = plan;
+    return keepPlanAnswer(() => api.planTransition(plan.id, { action: 'submit', version }, operationId));
   },
   /** PHASE10 §11.9.1: my own daily plan, online only (the typed plan stays a draft on the phone until this succeeds). */
   async createOwnDayPlan(body: DayPlanCreateBody, operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.createDayPlan(body, operationId));
+    return keepPlanAnswer(() => api.createDayPlan(body, operationId));
   },
   async editOwnDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.editDayPlan(planId, body, operationId));
+    return keepPlanAnswer(() => api.editDayPlan(planId, body, operationId));
   },
   async ownPlanStep(plan: Pick<Plan, 'id' | 'version'>, action: 'submit' | 'withdraw', operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));
+    return keepPlanAnswer(() => api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));
   },
 
   /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
@@ -3524,16 +3525,27 @@ async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
   if (files.length) await refreshCounts();
 }
 
-/** Keep the server's answer to a plan call on the phone, like a change of the `plans` pull. */
-async function keepPlanAnswer({ plan: res, record }: { plan: Plan; record: Record<string, unknown> }): Promise<Plan> {
-  // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
-  // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
-  await actions.syncNow(true).catch(() => null);
-  const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
-  if (!local || (local.version ?? 0) < (res.version ?? 0)) {
+/**
+ * Make a plan call and keep the server's answer on the phone, like a change of the `plans` pull. Review 2 no. 21: an answer
+ * that comes after logout / a user switch is never written into the next session's database, and the button does not
+ * wait for a whole sync.
+ */
+async function keepPlanAnswer(call: () => Promise<{ plan: Plan; record: Record<string, unknown> }>): Promise<Plan> {
+  const epoch = sessionEpoch;
+  const live = () => epoch === sessionEpoch && get().session === 'signedIn';
+  const { plan: res, record } = await call();
+  /** The server wins: only a copy older than the answer is replaced. */
+  const keep = async () => {
+    if (!live()) throw new StaleSessionError();
+    const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
+    if (!live()) throw new StaleSessionError();
+    if (local && (local.version ?? 0) >= (res.version ?? 0)) return;
     await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
-  }
+  };
+  await keep();
+  // A sync already in flight may have pulled the plan before the call and write that older copy now: look again after it.
+  void actions.syncNow(true).then(keep).catch(() => undefined);
   return res;
 }
 function assertOwnPlan(): void {

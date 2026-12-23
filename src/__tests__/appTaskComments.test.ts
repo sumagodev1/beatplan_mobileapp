@@ -5,6 +5,7 @@
 import { ApiError } from '../core/api/types';
 import { actions, api, repos, useApp } from '../core/app';
 import { COMMENT_QUEUE } from '../core/mine/commentQueue';
+import { parsePlan } from '../core/plans';
 import { commentsOf } from '../core/mine/reads';
 
 /** The kept server reads (session vault table) really persist here. */
@@ -94,4 +95,36 @@ it.each(['NOT_FOUND', 'FORBIDDEN', 'SCOPE_VIOLATION'] as const)('review 2 no. 10
   expect((await actions.taskThread(ID)).cached).toBeNull();
   useApp.setState({ online: true });
   read.mockRestore();
+});
+
+describe('review 2 no. 21: the answer to a plan call', () => {
+  const body = { date: '2099-01-06', items: [], submit: true };
+  const record = { id: 'pl-9', kind: 'DAY', periodStart: '2099-01-06', periodEnd: '2099-01-06', status: 'SUBMITTED', statusCategory: 'OPEN', ownPlan: true, version: 1, items: [] };
+  const answer = { plan: parsePlan(record)!, record };
+  let write: jest.SpyInstance;
+  beforeEach(() => {
+    const boot = useApp.getState().bootstrap!;
+    useApp.setState({ session: 'signedIn', online: true, bootstrap: { ...boot, permissions: [...(boot.permissions ?? []), 'plan.own.create'] } });
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue([]);
+    write = jest.spyOn(repos.applier, 'applyChanges').mockResolvedValue(undefined as never);
+    write.mockClear();
+  });
+
+  it('is on the phone and back at the button without waiting for a sync', async () => {
+    const sync = jest.spyOn(actions, 'syncNow').mockReturnValue(new Promise(() => undefined));
+    jest.spyOn(api, 'createDayPlan').mockResolvedValue(answer);
+    expect((await actions.createOwnDayPlan(body, 'k')).id).toBe('pl-9');
+    expect(write).toHaveBeenCalledWith('plans', [expect.objectContaining({ id: 'pl-9', version: 1 })]);
+    sync.mockRestore();
+  });
+
+  it('that comes after logout is not written into the next database', async () => {
+    let arrive: (v: typeof answer) => void = () => undefined;
+    jest.spyOn(api, 'createDayPlan').mockReturnValue(new Promise((r) => { arrive = r; }));
+    const made = actions.createOwnDayPlan(body, 'k');
+    await actions.logout();
+    arrive(answer);
+    await expect(made).rejects.toMatchObject({ code: 'STALE_SESSION' });
+    expect(write.mock.calls.filter((c) => c[0] === 'plans')).toEqual([]);
+  });
 });
