@@ -106,6 +106,8 @@ export type PullChange = {
   version: number;
   deleted: boolean;
   record?: Record<string, unknown>;
+  /** PHASE10 §11.9.7, dataset `plans`: why a cancelled / rejected plan left the pull (absent: deleted, or an older server). */
+  cancellation?: { status: string; reason: string | null; kind: string; date: string; weekPlanId: string | null };
 };
 
 export type PullResponse = {

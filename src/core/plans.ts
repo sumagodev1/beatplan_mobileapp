@@ -99,7 +99,8 @@ export type WorkPlanDetailWire = {
   version: number; createdAt: string; updatedAt: string; notes: string | null; customData: Record<string, unknown>;
   items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
   /** §11.9 */ policy: PlanPolicyViewWire;
-  /** PHASE10 §11.9.1: a daily plan I made for myself (owner = creator = me). */ ownPlan?: boolean;
+  /** PHASE10 §11.9.7: made through `POST /mobile/plans/day` and I am its owner (not "a plan I created"). */ ownPlan?: boolean;
+  /** §11.9.7: I may approve or reject it now; in answers to me only, never in the pull. */ canDecide?: boolean;
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
@@ -271,6 +272,8 @@ const planSchema = z
     lockedReason: optStr,
     pendingApproval: z.boolean().nullish().catch(null),
     ownPlan: z.boolean().nullish().catch(null),
+    approvalRequestId: optStr,
+    canDecide: z.boolean().nullish().catch(null),
     actions: z.array(z.unknown()).nullish().catch(null),
     versions: z.array(z.unknown()).nullish().catch(null),
     version: optInt,
@@ -303,12 +306,17 @@ const planSchema = z
     locked: p.locked ?? false,
     lockedReason: p.lockedReason,
     pendingApproval: p.pendingApproval ?? false,
-    /** I made it for myself (PHASE10 §11.9.1). */
+    approvalRequestId: p.approvalRequestId,
+    /** I may decide the waiting request (§11.9.7): only true in an answer to me. */
+    canDecide: p.canDecide ?? false,
+    /** Made on the phone by its owner (PHASE10 §11.9.7: the server records it). */
     ownPlan: p.ownPlan ?? false,
     /** What I may do now (§11.9.6): only true in an answer to me; the `plans` pull always sends []. null = not sent. */
     actions: p.actions?.flatMap((a) => { const k = (a as { action?: unknown } | null)?.action; return typeof k === 'string' ? [k] : []; }) ?? null,
-    /** Reason of the latest history entry of a cancelled plan (`DAY_PASSED` = cancelled by the system). */
+    /** Reason of the latest history entry of a cancelled plan: a system code (ownPlan.ts) or a person's comment. */
     cancelReason: p.statusCategory === 'CANCELLED' ? reasonOf(p.versions?.[0]) : null,
+    /** §11.9.7: it went into force without the customers that were no longer available (their items are CANCELLED). */
+    leftOut: p.versions?.some((v) => reasonOf(v) === 'ITEMS_LEFT_OUT') ?? false,
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,
