@@ -152,6 +152,27 @@ describe('field work + tracking', () => {
     expect(await screen.findByTestId('field-start-off')).toBeTruthy();
   });
 
+  it('simulator low: a restart that fails while location is allowed (language switch) is not "Location is off"; the running tracker stays on', async () => {
+    useApp.setState({ bootstrap: boot(false) });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(useApp.getState().tracker.running).toBe(true);
+    const fail = jest.spyOn(mocks.background, 'start').mockRejectedValueOnce(new Error('TASK_BUSY'));
+    await act(async () => {
+      await i18n.changeLanguage('mr');
+      await actions.syncTracking();
+    });
+    expect(fail).toHaveBeenCalled();
+    expect(useApp.getState().tracker).toMatchObject({ running: true, reason: null, error: 'TASK_BUSY' });
+    await act(async () => {
+      await actions.syncTracking(); // the next decision restarts with the new texts
+    });
+    expect(useApp.getState().tracker).toMatchObject({ running: true, reason: null });
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
   it('location not allowed → foreground only, status says why with a way to the permission centre', async () => {
     useApp.setState({ bootstrap: boot(false) });
     mocks.permissions.answer.location = { state: 'denied', canAskAgain: false };

@@ -82,6 +82,7 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import { UPLOAD_AT, type GpsBuffer, type SampleStore, type StoredSample } from './tracking/buffer';
 import { migrateStoredFileUris, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
+import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
@@ -2289,8 +2290,19 @@ export const actions = {
       set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
     } catch (e) {
       // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
-      await saveTrackingWindow({ active: false, until: null });
-      set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: (e as Error)?.message ?? 'START_FAILED' } }));
+      // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
+      // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
+      const fg = await bg.status().then(
+        async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
+        () => ({ st: { running: false }, perm: null }),
+      );
+      const allowed = !!fg.perm && isUsable(fg.perm.state);
+      const error = (e as Error)?.message ?? 'START_FAILED';
+      if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null });
+      if (allowed) {
+        trackerKey = fg.st.running ? trackerKey : null;
+        set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
+      } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
     }
     await refreshGpsCounts();
   },
