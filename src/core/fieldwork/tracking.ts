@@ -11,6 +11,9 @@
  */
 import type { TrackingConfig, TrackingConsentRequest } from './contract';
 
+/** P10-S7: the movement (metres) after which iOS records a location point in the background (no time-based mode). */
+export const IOS_DISTANCE_FILTER_M = 50;
+
 export type AcceptedConsent = { disclosureVersion: string; policyHash: string; acceptedAt: number };
 
 export function needsTrackingConsent(config: TrackingConfig | null | undefined): boolean {
@@ -59,10 +62,18 @@ export function isStaleConsent(e: unknown): boolean {
 }
 
 /** Lines of "what is tracked" for the consent screen (values are the server's; labels are i18n keys). */
-export type TrackingSummaryLine = { key: 'mode' | 'interval' | 'hours' | 'days' | 'window'; params: Record<string, string | number> };
-export function trackingSummary(c: TrackingConfig): TrackingSummaryLine[] {
+export type TrackingSummaryLine = { key: 'mode' | 'interval' | 'intervalIos' | 'hours' | 'days' | 'window'; params: Record<string, string | number> };
+/**
+ * P10-S7: iOS has no time-based background location — the phone records when it has moved about
+ * {@link IOS_DISTANCE_FILTER_M} metres (the policy interval is then only the shortest gap), so the iPhone line says that
+ * instead of "about every N minutes". This is the summary of the organization's settings, not the versioned
+ * disclosure text (`disclosure.*`, whose wording changes only with a new server disclosure version).
+ */
+export function trackingSummary(c: TrackingConfig, os: string = 'android'): TrackingSummaryLine[] {
   const out: TrackingSummaryLine[] = [{ key: 'mode', params: { mode: c.mode } }];
-  if (typeof c.periodicMinutes === 'number' && c.periodicMinutes > 0) out.push({ key: 'interval', params: { minutes: c.periodicMinutes } });
+  if (typeof c.periodicMinutes === 'number' && c.periodicMinutes > 0) {
+    out.push(os === 'ios' ? { key: 'intervalIos', params: { minutes: c.periodicMinutes, metres: IOS_DISTANCE_FILTER_M } } : { key: 'interval', params: { minutes: c.periodicMinutes } });
+  }
   if (c.trackingStart && c.trackingEnd) out.push({ key: 'hours', params: { start: c.trackingStart, end: c.trackingEnd } });
   if (c.trackingDays) out.push({ key: 'days', params: { days: c.trackingDays } });
   if (c.workWindowOnly) out.push({ key: 'window', params: {} });

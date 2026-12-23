@@ -15,8 +15,12 @@ let lastError: string | null = null;
 /**
  * Review LOW 12: Android delivers only when BOTH the time and the distance condition hold, so a person standing at a
  * shop for an hour would send nothing and look offline. Android uses the time alone (distance 0) for PERIODIC / LIVE.
- * iOS ignores `timeInterval` (it has no time-based background mode): it keeps the distance filter, so a phone that does
- * not move gets no new samples there — the server's "last seen" relies on the heartbeat for that (documented, GAPS).
+ *
+ * P10-S7 — iOS records by MOVEMENT, not by the policy interval: `timeInterval` is Android-only in expo-location and iOS
+ * has no time-based background mode, so iOS delivers a point each time the phone has moved `distanceFilterM` (50 m);
+ * `deferredUpdatesInterval` only batches those. A phone that stays in one place records nothing new on iOS; the
+ * server's "last seen" relies on the heartbeat. The iPhone texts say so (tracking.line.intervalIos,
+ * tracking.iosMovement); time-based sampling on iOS needs the licensed SDK (GAPS "Background-location SDK licence").
  */
 export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.OS): Location.LocationTaskOptions {
   const ms = Math.max(5, config.intervalSec) * 1000;

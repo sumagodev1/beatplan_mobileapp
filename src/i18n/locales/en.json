@@ -1545,7 +1545,8 @@
       "interval": "Your location is recorded about every {{minutes}} minutes.",
       "hours": "Only between {{start}} and {{end}}.",
       "days": "Days: {{days}}.",
-      "window": "Only while you are checked in for work."
+      "window": "Only while you are checked in for work.",
+      "intervalIos": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about every {{minutes}} minutes). While you stay in one place, nothing new is recorded."
     },
     "mode": {
       "DISABLED": "Off",
@@ -1584,7 +1585,8 @@
       "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
       "LOGGED_OUT": "Stopped: signed out."
     },
-    "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}"
+    "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}",
+    "iosMovement": "On iPhone, location points are recorded when you move about {{metres}} metres, not on a timer. While you stay in one place, no new points are recorded."
   },
   "team": {
     "title": "My {{team}}",
