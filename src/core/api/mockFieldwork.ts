@@ -628,7 +628,29 @@ export function createMockFieldwork(deps: {
       await requireModule('attendance');
       const s = await load();
       const u = await deps.user();
-      return parseCorrections(Object.values(s.records.attendance_correction).filter((r) => r._user === u.id && !r._deleted).map(strip));
+      // The server's row shape (attendance-corrections.service list): the asked-for times under `requested`.
+      return parseCorrections(Object.values(s.records.attendance_correction).filter((r) => r._user === u.id && !r._deleted).map((r) => {
+        const { requestedCheckInAt, requestedCheckOutAt, workTypeCode, ...rest } = strip(r) as Record<string, unknown>;
+        return { ...rest, requested: { checkInAt: requestedCheckInAt ?? null, checkOutAt: requestedCheckOutAt ?? null, workTypeCode: workTypeCode ?? null } };
+      }));
+    },
+    /** Dev tools / tests (mockApi MOCK_RESET_ATTENDANCE_KEY): a fresh day — no correction requests. */
+    async forgetCorrections() {
+      const s = await load();
+      s.records.attendance_correction = {};
+      await save();
+    },
+    /**
+     * Dev tools / tests (mockApi MOCK_DECIDE_CORRECTION_KEY): a manager decides a PENDING correction — the stored
+     * request after the decision (version + 1), or null when there is none to decide.
+     */
+    async decideCorrection(id: string, status: 'APPROVED' | 'REJECTED'): Promise<Rec | null> {
+      const s = await load();
+      const r = s.records.attendance_correction[id];
+      if (!r || r._deleted || r.status !== 'PENDING') return null;
+      put(s, 'attendance_correction', { ...r, ...withStatus(status), version: Number(r.version) + 1, decidedAt: iso() });
+      await save();
+      return s.records.attendance_correction[id]!;
     },
     /** Day summary parts this mock owns (tasks due / done / overdue on the day, draft expense amount). */
     async dayParts(date: string): Promise<{ tasks: { due: number; done: number; overdue: number } | null; draftExpenseAmount: number | null }> {
@@ -731,6 +753,20 @@ export function createMockFieldwork(deps: {
         if (entity === 'attendance_correction') {
           if (!p.date || !p.kind || !p.reasonCode) return reject('VALIDATION_FAILED', 'date, kind, reasonCode required', { issues: [{ path: 'payload', code: 'REQUIRED' }] });
           if (String(p.date) > deps.today()) return reject('VALIDATION_FAILED', 'Future day', { issues: [{ path: 'payload.date', code: 'FUTURE_DAY' }] });
+          // Mirrors attendance-corrections.service create: the kind's time, each time from the day's start to the end
+          // of the NEXT day (a night shift) and not in the future, the check-out after the check-in.
+          const inAt = typeof p.requestedCheckInAt === 'string' ? Date.parse(p.requestedCheckInAt) : null;
+          const outAt = typeof p.requestedCheckOutAt === 'string' ? Date.parse(p.requestedCheckOutAt) : null;
+          const need = (ok: boolean, path: string) => (ok ? null : reject('VALIDATION_FAILED', 'Missing value', { issues: [{ path, code: 'REQUIRED' }] }));
+          const missing = (p.kind === 'MISSED_CHECK_IN' && need(inAt !== null, 'requestedCheckInAt')) || (p.kind === 'MISSED_CHECK_OUT' && need(outAt !== null, 'requestedCheckOutAt'))
+            || (p.kind === 'WRONG_TIME' && need(inAt !== null || outAt !== null, 'requestedCheckInAt'));
+          if (missing) return missing;
+          const lo = new Date(`${String(p.date)}T00:00:00`).getTime();
+          const hi = lo + 2 * 86_400_000;
+          for (const [t, path] of [[inAt, 'requestedCheckInAt'], [outAt, 'requestedCheckOutAt']] as const) {
+            if (t !== null && (Number.isNaN(t) || t < lo || t >= hi || t > deps.now())) return reject('VALIDATION_FAILED', 'The time is outside this day', { issues: [{ path, code: 'OUTSIDE_DAY' }] });
+          }
+          if (inAt !== null && outAt !== null && outAt <= inAt) return reject('VALIDATION_FAILED', 'Check-out must be after check-in', { issues: [{ path: 'requestedCheckOutAt', code: 'BEFORE_CHECK_IN' }] });
           put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), createdAt: iso() });
           return done(table[op.entityId]!);
         }

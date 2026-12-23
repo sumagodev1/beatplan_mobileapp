@@ -48,10 +48,16 @@ type Rec = Record<string, unknown> & { id: string; version: number; _seq: number
  */
 export const MOCK_MANAGER_CORRECTION_KEY = 'mock-manager-correction-v1';
 /**
- * Dev tools / tests: the mock server forgets its attendance days at the next call (a fresh day). Since simulator round 4
+ * Dev tools / tests: the mock server forgets its attendance days (and correction requests) at the next call (a fresh day). Since simulator round 4
  * it refuses a second check-in on a date (as the server always did), so tests that check in again start clean.
  */
 export const MOCK_RESET_ATTENDANCE_KEY = 'mock-reset-attendance-v1';
+/**
+ * Dev tools / tests: a manager decides correction requests before the next call — JSON `[{ id, status }]`. Mirrors
+ * attendance-corrections.service `apply`: an approval with times puts them on the person's live day of that date (same
+ * row, version + 1) or creates it (source CORRECTION); without times the day is marked present (no times).
+ */
+export const MOCK_DECIDE_CORRECTION_KEY = 'mock-decide-correction-v1';
 type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
@@ -169,8 +175,10 @@ export function createMockApi(deps: {
       const raw = await deps.kv.getItem(STATE_KEY);
       state = raw ? (JSON.parse(raw) as ServerState) : { seq: 0, records: { customer: {}, visit: {}, attendance: {} }, processed: {} };
     }
+    await applyDecisions(state);
     if (await deps.kv.getItem(MOCK_RESET_ATTENDANCE_KEY)) {
       state.records.attendance = {};
+      await field.forgetCorrections();
       await deps.kv.setItem(MOCK_RESET_ATTENDANCE_KEY, '');
       await save();
     }
@@ -182,6 +190,26 @@ export function createMockApi(deps: {
       await save();
     }
     return state;
+  }
+  async function applyDecisions(s: ServerState) {
+    const raw = await deps.kv.getItem(MOCK_DECIDE_CORRECTION_KEY);
+    if (!raw || raw === '[]') return;
+    await deps.kv.setItem(MOCK_DECIDE_CORRECTION_KEY, '[]');
+    const me = (await currentUser()).id;
+    for (const d of JSON.parse(raw) as { id: string; status: 'APPROVED' | 'REJECTED' }[]) {
+      const c = await field.decideCorrection(d.id, d.status);
+      if (!c || d.status !== 'APPROVED') continue;
+      const date = String(c.date);
+      const live = Object.values(s.records.attendance).find((r) => !r._deleted && r.date === date && (!r.userId || r.userId === me));
+      const times = {
+        ...(typeof c.requestedCheckInAt === 'string' ? { checkInAt: c.requestedCheckInAt } : {}),
+        ...(typeof c.requestedCheckOutAt === 'string' ? { checkOutAt: c.requestedCheckOutAt } : {}),
+      };
+      const at = new Date(deps.now?.() ?? Date.now()).toISOString();
+      if (live) put('attendance', { ...live, ...times, version: Number(live.version) + 1, _changedByOther: true, updatedAt: at });
+      else put('attendance', { id: `corr-${d.id}`, date, userId: me, checkInAt: null, checkOutAt: null, ...times, source: 'CORRECTION', statusCode: 'PRESENT', statusCodes: ['PRESENT'], version: 1, updatedAt: at, _seq: 0 });
+    }
+    await save();
   }
   function put(entity: keyof ServerState['records'], rec: Rec) {
     state!.seq += 1;
@@ -751,7 +779,9 @@ export function createMockApi(deps: {
           : op.entity in s.records
             ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions, deviceTime)
             : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
-        if (r.status !== 'DUPLICATE_ALREADY_PROCESSED' && r.status !== 'RETRYABLE_FAILURE') {
+        // Code review H1 re-check (mirrors sync-push.service): only an APPLIED operation is recorded under its id — a
+        // refused or conflicting one is judged again when sent again.
+        if (r.status === 'ACCEPTED') {
           s.processed[op.operationId] = r;
           (s.processedBy ??= {})[op.operationId] = user.id;
         }
@@ -989,6 +1019,7 @@ export function createMockApi(deps: {
     async myCorrections() {
       online();
       await wait();
+      await load();
       return field.corrections();
     },
     // ---- PHASE10 N.10 ----
