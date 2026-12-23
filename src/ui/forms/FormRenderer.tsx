@@ -18,6 +18,7 @@ import { Icon } from '../icons';
 import { Button, TextField } from '../components';
 import { errorText, localize } from './formText';
 import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, parseTimeValue, TimePickerSheet } from './pickers';
+import { isSupported, LOCALE_TAG } from '../../i18n';
 import { FIELD_TYPES } from '../../generated/form-engine';
 import { DateTimeInstantValue, EntityLookupValue, FilesValue, GeoValue, QrValue, RepeatValue, SignatureValue } from './mediaFields';
 
@@ -280,7 +281,8 @@ export function parseNumberInput(text: string): number | string | null {
 
 export function formatNumber(v: unknown, lang: string, f: Pick<FormField, 'type'>, currency?: string | null): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return v == null ? '' : String(v);
-  const tag = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : 'en-IN';
+  // Simulator low (Marathi mixed digit styles): the app's one locale tag per language (Latin digits everywhere).
+  const tag = LOCALE_TAG[isSupported(lang) ? lang : 'en'];
   try {
     const n = v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 });
     return f.type === 'currency' && currency ? `${currency} ${n}` : n;

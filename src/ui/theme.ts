@@ -10,6 +10,14 @@ import { activeBranding } from './branding';
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 export const radius = { sm: 8, md: 14, lg: 20, xl: 24, sheet: 28, pill: 999 } as const;
 export const font = { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, xxl: 30, hero: 34 } as const;
+
+/**
+ * Line height of a large heading (simulator low: tall Devanagari marks were clipped at 1.2–1.25×). Hindi and Marathi
+ * get 1.5×, other languages `latin`×.
+ */
+export function headingLineHeight(size: number, lang: string, latin = 1.25): number {
+  return Math.ceil(size * (/^(hi|mr)\b/.test(lang) ? 1.5 : latin));
+}
 export const TOUCH_MIN = 48;
 
 const light = {

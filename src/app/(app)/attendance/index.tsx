@@ -6,7 +6,7 @@ import { actions, repos, todayStr, useApp } from '../../../core/app';
 import { getLocation, locationPermission } from '../../../core/location';
 import { formatDay, formatTime } from '../../../i18n';
 import { Body, Button, Card, CtaBar, Divider, ErrorView, IconChip, ListRow, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
-import { font, radius, shadow, spacing, useTheme } from '../../../ui/theme';
+import { font, headingLineHeight, radius, shadow, spacing, useTheme } from '../../../ui/theme';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
@@ -141,7 +141,7 @@ function AttendanceScreen() {
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ gap: 2 }}>
             <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{t('common.today')}</Text>
-            <Text style={{ color: theme.onHero, fontSize: font.xxl, fontWeight: '800' }}>{formatDay(new Date(), i18n.language)}</Text>
+            <Text style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{formatDay(new Date(), i18n.language)}</Text>
           </View>
           {att ? <SyncBadge status={att.syncStatus} /> : null}
         </Row>

@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
+import { font, headingLineHeight, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 import { useApp } from '../core/app';
 import { attentionTotal, type SyncStatus } from '../core/sync/types';
 import { resolveNavigation } from './navItems';
@@ -180,7 +180,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
   title: string; subtitle?: string | null; onBack?: () => void; backTestID?: string; menu?: boolean; right?: ReactNode; children?: ReactNode;
 }) {
   const t = useTheme();
-  const { t: tr } = useTranslation();
+  const { t: tr, i18n } = useTranslation();
   const left = onBack ? <HeaderButton testID={backTestID} icon="back" label={tr('common.back')} onPress={onBack} /> : menu ? <MenuButton /> : null;
   return (
     <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.lg, gap: spacing.md }}>
@@ -191,7 +191,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
         </View>
       ) : null}
       <View style={{ gap: spacing.xs }}>
-        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
       <OnHeroContext.Provider value>{children}</OnHeroContext.Provider>
@@ -261,7 +261,8 @@ export function OfflineBanner() {
 
 export function Title({ children }: { children: ReactNode }) {
   const t = useTheme();
-  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
+  const { i18n } = useTranslation();
+  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: headingLineHeight(font.xl, i18n.language, 1.3), fontWeight: '800', color: t.text }}>{children}</Text>;
 }
 /** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
 export const BODY_LINE_HEIGHT = font.md * 1.5;
@@ -289,9 +290,10 @@ export function SectionLabel({ text, testID }: { text: string; testID?: string }
 /** Section heading with an optional trailing link ("See all →"). */
 export function SectionTitle({ title, action }: { title: string; action?: { label: string; onPress: () => void; testID?: string } }) {
   const t = useTheme();
+  const { i18n } = useTranslation();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm }}>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: headingLineHeight(font.lg, i18n.language, 1.3), fontWeight: '800', color: t.text }}>{title}</Text>
       {action ? <LinkText label={action.label} onPress={action.onPress} testID={action.testID} /> : null}
     </View>
   );
@@ -418,11 +420,12 @@ export function ArrowCircle({ size = 48, icon = 'arrowUpRight' }: { size?: numbe
 /** Stat tile inside a card: pale-mint rounded tile, teal icon, bold value, small unit/label. */
 export function StatTile({ icon, value, label, testID, tone = 'primary' }: { icon: IconName; value: string | number; label: string; testID?: string; tone?: 'primary' | 'warning' | 'danger' }) {
   const t = useTheme();
+  const { i18n } = useTranslation();
   const [bg, fg] = { primary: [t.primaryBg, t.primaryText], warning: [t.warningBg, t.warning], danger: [t.dangerBg, t.danger] }[tone];
   return (
     <View testID={testID} accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1, backgroundColor: bg, borderRadius: radius.md, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, gap: spacing.xs, alignItems: 'flex-start' }}>
       <Icon name={icon} size={20} color={fg} />
-      <Text style={{ color: t.text, fontSize: font.xl, fontWeight: '800', lineHeight: font.xl * 1.2 }}>{value}</Text>
+      <Text style={{ color: t.text, fontSize: font.xl, fontWeight: '800', lineHeight: headingLineHeight(font.xl, i18n.language, 1.2) }}>{value}</Text>
       <Text numberOfLines={2} style={{ color: t.textMuted, fontSize: font.xs, lineHeight: 16, fontWeight: '600' }}>{label}</Text>
     </View>
   );

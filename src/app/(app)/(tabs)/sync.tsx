@@ -13,7 +13,7 @@ import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { parseSchema } from '../../../ui/forms/formSession';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
-import { formatDate, formatDateTime, formatDay } from '../../../i18n';
+import { formatDate, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../../../i18n';
 import { label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
@@ -485,7 +485,7 @@ const MAX_FILE_ROWS = 30;
 /** Bytes as KB / MB in the phone's language. */
 function formatFileSize(bytes: number, lng: string): string {
   const mb = bytes / 1_048_576;
-  const fmt = (n: number, unit: string) => `${new Intl.NumberFormat(lng, { maximumFractionDigits: 1 }).format(n)} ${unit}`;
+  const fmt = (n: number, unit: string) => `${new Intl.NumberFormat(LOCALE_TAG[isSupported(lng) ? lng : 'en'], { maximumFractionDigits: 1 }).format(n)} ${unit}`;
   return mb >= 1 ? fmt(mb, 'MB') : fmt(Math.max(bytes / 1024, 0.1), 'KB');
 }
 

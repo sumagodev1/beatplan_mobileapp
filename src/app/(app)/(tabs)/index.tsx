@@ -9,7 +9,7 @@ import {
 } from '../../../ui/components';
 import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
-import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
+import { font, headingLineHeight, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
 import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
 import { PermissionWarningCard } from '../../../ui/devicePermission';
@@ -108,7 +108,7 @@ export default function Home() {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
-          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
+          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: headingLineHeight(font.xl, i18n.language), fontWeight: '800' }}>
             {name}
           </Text>
         </View>
@@ -169,7 +169,7 @@ export default function Home() {
             </Row>
             <View style={{ gap: 4 }}>
               <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>
-              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: headingLineHeight(next ? font.xxl : font.lg, i18n.language, 1.2), fontWeight: '800' }}>
                 {heroTitle}
               </Text>
               {next?.customerAddress ? <Text numberOfLines={1} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{next.customerAddress}</Text> : null}

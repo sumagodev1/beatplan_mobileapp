@@ -559,3 +559,15 @@ describe('simulator low: the calendar starts on the organization week start', ()
     expect(monthWeeks(2026, 11, 1)[0]).toEqual([null, null, null, null, null, null, 1]);
   });
 });
+
+describe('simulator low: Devanagari headings and one digit style', () => {
+  it('large headings get room for tall marks in Hindi / Marathi; numbers use Latin digits in every language', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { headingLineHeight } = require('../ui/theme') as typeof import('../ui/theme');
+    expect(headingLineHeight(30, 'mr')).toBe(45);
+    expect(headingLineHeight(30, 'hi')).toBe(45);
+    expect(headingLineHeight(30, 'en')).toBe(38);
+    expect(formatNumber(1234.5, 'mr', { type: 'decimal' } as never)).toBe('1,234.5');
+    expect(formatNumber(12, 'hi', { type: 'number' })).toBe('12');
+  });
+});
