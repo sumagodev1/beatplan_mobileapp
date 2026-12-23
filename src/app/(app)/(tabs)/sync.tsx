@@ -455,18 +455,44 @@ function StatOnHero({ value, label: text, alert, testID }: { value: number; labe
 /** Result of "Retry" on failed files (UI review M17): every file is tried; failures are counted, never thrown. */
 type RetryResult = { total: number; retried: number; failed: number; reason: string | null };
 
+/** Rows shown in the sync centre; the rest is counted (a phone may hold hundreds after days offline). */
+const MAX_FILE_ROWS = 30;
+/** Bytes as KB / MB in the phone's language. */
+function formatFileSize(bytes: number, lng: string): string {
+  const mb = bytes / 1_048_576;
+  const fmt = (n: number, unit: string) => `${new Intl.NumberFormat(lng, { maximumFractionDigits: 1 }).format(n)} ${unit}`;
+  return mb >= 1 ? fmt(mb, 'MB') : fmt(Math.max(bytes / 1024, 0.1), 'KB');
+}
+
 function FilesCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
   const errorText = useErrorText();
   const counts = useApp((s) => s.fileCounts);
   const online = useApp((s) => s.online);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<RetryResult | null>(null);
   // Evidence no longer on the phone: which records it belongs to, so the person knows where to take it again.
-  const missing = useLocalQuery(
-    async () => (counts.missing ? (await actions.evidenceFiles()).filter((f) => f.status === 'LOCAL_MISSING') : []),
-    [counts.missing],
+  // PHASE10 §2: every file not yet on the server is listed (kind, size, state) with its own Retry.
+  const files = useLocalQuery(
+    async () => (counts.pending || counts.failed || counts.missing ? (await actions.evidenceFiles()).filter((f) => f.status !== 'UPLOADED').sort((a, b) => a.createdAt - b.createdAt) : []),
+    [counts.pending, counts.failed, counts.missing],
   );
+  const missing = { data: (files.data ?? []).filter((f) => f.status === 'LOCAL_MISSING') };
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  async function retryOne(id: string) {
+    setRowBusy(id);
+    setRowError(null);
+    try {
+      await actions.retryFile(id);
+      files.reload();
+    } catch (e) {
+      setRowError({ id, text: errorText(e) });
+    } finally {
+      setRowBusy(null);
+    }
+  }
   if (!counts.pending && !counts.failed && !counts.missing && !result) return null;
   async function retryAll() {
     setBusy(true);
@@ -509,6 +535,19 @@ function FilesCard() {
           ) : null}
         </View>
       </Row>
+      {(files.data ?? []).slice(0, MAX_FILE_ROWS).map((f) => (
+        <View key={f.id} testID={`sync-file-${f.id}`} style={{ gap: spacing.xs, paddingVertical: spacing.xs }}>
+          <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
+            <Body style={{ fontWeight: '700', flexShrink: 1 }}>{t(`files.purpose.${f.purpose}`, { defaultValue: t('files.purpose.OTHER') })}</Body>
+            <Pill testID={`sync-file-${f.id}-state`} label={t(`files.state.${f.status}`)} tone={f.status === 'FAILED' || f.status === 'LOCAL_MISSING' ? 'danger' : f.status === 'UPLOADING' ? 'info' : 'neutral'} />
+          </Row>
+          <Body muted>{[formatFileSize(f.sizeBytes, i18n.language), f.capturedAt ? formatDateTime(f.capturedAt, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
+          {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { code: f.lastError })}</Body> : null}
+          {f.status === 'FAILED' ? <Button testID={`sync-file-${f.id}-retry`} variant="ghost" icon="refresh" title={t('common.retry')} disabled={!online} loading={rowBusy === f.id} onPress={() => void retryOne(f.id)} /> : null}
+          {rowError?.id === f.id ? <Body testID={`sync-file-${f.id}-retry-error`} style={{ color: theme.danger }}>{rowError.text}</Body> : null}
+        </View>
+      ))}
+      {(files.data?.length ?? 0) > MAX_FILE_ROWS ? <Body muted testID="sync-files-more">{t('files.more', { count: (files.data?.length ?? 0) - MAX_FILE_ROWS })}</Body> : null}
       {visitIds.map((id) => (
         <Button key={id} testID={`sync-files-open-visit-${id}`} variant="secondary" icon="visit" title={t('files.retakeVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
       ))}

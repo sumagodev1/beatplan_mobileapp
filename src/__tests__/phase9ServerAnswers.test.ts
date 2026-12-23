@@ -100,7 +100,7 @@ describe('files: MODULE_NOT_ENABLED holds the file (never FAILED)', () => {
     expect(fileCounts(await store.listAll())).toEqual({ pending: 0, failed: 0, missing: 0, held: 0 });
   });
   it('held text in every language (plural)', () => {
-    for (const loc of [en, hi, mr] as { files: Record<string, string> }[]) {
+    for (const loc of [en, hi, mr] as unknown as { files: Record<string, string> }[]) {
       expect(loc.files.heldModule_one).toBeTruthy();
       expect(loc.files.heldModule_other).toContain('{{count}}');
     }

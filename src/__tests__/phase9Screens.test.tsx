@@ -211,6 +211,22 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
+  it('PHASE10 §2: sync centre lists each file with kind, size and state; a failed one has its own Retry', async () => {
+    useApp.setState({ fileCounts: { pending: 1, failed: 1, missing: 0, held: 0 } });
+    jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([{ ...fileRef('f1', 'FAILED'), purpose: 'CUSTOMER_PHOTO', sizeBytes: 2_500_000, lastError: 'FILE_TOO_LARGE' }, { ...fileRef('p1', 'PENDING_UPLOAD'), sizeBytes: 300_000 }, fileRef('u1', 'UPLOADED')]);
+    const retry = jest.spyOn(actions, 'retryFile').mockResolvedValue(undefined);
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('sync-file-f1')).toHaveTextContent(new RegExp(tr('files.purpose.CUSTOMER_PHOTO')));
+    expect(screen.getByTestId('sync-file-f1-state')).toHaveTextContent(tr('files.state.FAILED'));
+    expect(screen.getByTestId('sync-file-p1-state')).toHaveTextContent(tr('files.state.PENDING_UPLOAD'));
+    expect(screen.getByTestId('sync-file-f1-error')).toBeTruthy();
+    expect(screen.queryByTestId('sync-file-u1')).toBeNull();
+    expect(screen.queryByTestId('sync-file-p1-retry')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('sync-file-f1-retry')));
+    expect(retry).toHaveBeenCalledWith('f1');
+    expectNoRawKeys();
+  });
+
   it('§11.12 Sync issues: DAY_CLOSED / DATE_MISMATCH say to file a correction, DUPLICATE says the server has it; remove, no retry', async () => {
     const base = { seq: 1, entity: 'attendance', op: 'CREATE', action: null, baseVersion: null, dependsOn: null, status: 'FAILED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-20T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null } as const;
     const ops = [

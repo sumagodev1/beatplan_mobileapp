@@ -1328,7 +1328,7 @@ export const actions = {
    * may still answer DUPLICATE_SUSPECTED (it is the authority): the op then waits under Sync › Issues for the user.
    * `duplicateOverride` = the user already chose "create with reason" on the phone's own pre-check.
    */
-  async createCustomer(input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
+  async createCustomer(input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null; photos?: NewFileRef[] } = {}) {
     assertFieldAction('customers.create');
     const id = uuid();
     const verificationRequired = customerVerificationRequired();
@@ -1349,25 +1349,38 @@ export const actions = {
     await db.withTransactionAsync(async () => {
       await repos.customers.upsert(customer);
       await engine.enqueue({ entity: 'customer', entityId: id, op: 'CREATE', payload: createPayload(input, opts.duplicateOverride), baseVersion: null });
+      // PHASE10 §1 #20: photos (CUSTOMER_PHOTO, parent customer) upload after the CREATE is accepted.
+      for (const f of opts.photos ?? []) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
     });
+    if (opts.photos?.length) await refreshCounts();
     await afterLocalWrite();
     return id;
   },
   /** PHASE7 §8: edit a customer (only changed fields are sent; waits for its own unsynced CREATE). */
-  async updateCustomer(id: string, input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null } = {}) {
+  async updateCustomer(id: string, input: CustomerInput, opts: { duplicateOverride?: DuplicateOverride | null; photos?: NewFileRef[] } = {}) {
     assertFieldAction('customers.edit');
     const before = await repos.customers.get(id);
     if (!before) throw new ApiError('NOT_FOUND', 'Customer not found', false);
     const payload = updatePayload(before, input);
     if (opts.duplicateOverride) payload.duplicateOverride = opts.duplicateOverride;
-    if (Object.keys(payload).length === 0) return false;
+    const photos = opts.photos ?? [];
+    if (Object.keys(payload).length === 0) {
+      if (!photos.length) return false;
+      // Only new photos: no record change to send; they upload once the customer is on the server.
+      for (const f of photos) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
+      await refreshCounts();
+      await afterLocalWrite();
+      return true;
+    }
     const db = await getDb();
     await db.withTransactionAsync(async () => {
+      for (const f of photos) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
       await repos.customers.upsert({ ...before, ...input });
       const ops = await engine.listOperations();
       const createOp = ops.find((o) => o.entityId === id && o.op === 'CREATE' && o.status !== 'SYNCED');
       await engine.enqueue({ entity: 'customer', entityId: id, op: 'UPDATE', payload, baseVersion: before.version, dependsOn: createOp?.operationId ?? null });
     });
+    if (photos.length) await refreshCounts();
     await afterLocalWrite();
     return true;
   },
@@ -1393,6 +1406,11 @@ export const actions = {
       if (closed.entity !== 'customer') return;
       await syncRepos.visits.repointCustomer(closed.entityId, existingId);
       if (closed.op === 'CREATE') await syncRepos.customers.remove(closed.entityId);
+      // Photos taken for the local copy belong to the existing customer now.
+      const store = new SqliteFileRefStore(syncDb);
+      for (const f of await store.listAll()) {
+        if (f.parentType === 'customer' && f.parentId === closed.entityId && f.status !== 'UPLOADED') await store.update(f.id, { parentId: existingId, ownerEntityId: existingId });
+      }
     });
     await afterLocalWrite();
     return op;

@@ -358,7 +358,9 @@
       "laterEditsWarning_other": "तुम्ही या फोनवर या {{customer}} मध्ये नंतर {{count}} बदल केले आहेत. आधीचा निवडल्यास ते काढले जातील — पाठवले जाणार नाहीत.",
       "useExistingDiscard": "माझे बदल काढा आणि हा निवडा"
     },
-    "contactMakePrimary": "मुख्य संपर्क करा"
+    "contactMakePrimary": "मुख्य संपर्क करा",
+    "photos": "दुकानाचे फोटो",
+    "photosHelp": "ऐच्छिक. {{customer}} सर्व्हरवर जतन झाल्यावर फोटो अपलोड होतील."
   },
   "sync": {
     "title": "सिंक केंद्र",
@@ -1651,7 +1653,31 @@
     "retryFailed_one": "1 फाइल पुन्हा पाठवता आली नाही: {{reason}}",
     "retryFailed_other": "{{count}} फाइल्स पुन्हा पाठवता आल्या नाहीत: {{reason}}",
     "heldModule_one": "1 फाइल थांबवली आहे: तुमच्या संस्थेत तिचे मॉड्यूल बंद आहे. मॉड्यूल पुन्हा सुरू झाल्यावर ती आपोआप अपलोड होईल.",
-    "heldModule_other": "{{count}} फाइल्स थांबवल्या आहेत: तुमच्या संस्थेत त्यांचे मॉड्यूल बंद आहे. मॉड्यूल पुन्हा सुरू झाल्यावर त्या आपोआप अपलोड होतील."
+    "heldModule_other": "{{count}} फाइल्स थांबवल्या आहेत: तुमच्या संस्थेत त्यांचे मॉड्यूल बंद आहे. मॉड्यूल पुन्हा सुरू झाल्यावर त्या आपोआप अपलोड होतील.",
+    "purpose": {
+      "ATTENDANCE_SELFIE": "चेक-इन सेल्फी",
+      "VISIT_PHOTO": "भेटीचा फोटो",
+      "VISIT_SIGNATURE": "भेटीची सही",
+      "VISIT_DOCUMENT": "भेटीचा दस्तऐवज",
+      "TASK_EVIDENCE": "कामाचा पुरावा",
+      "EXPENSE_RECEIPT": "खर्चाची पावती",
+      "CUSTOMER_PHOTO": "दुकानाचा फोटो",
+      "FORM_FILE": "फॉर्म फाइल",
+      "LEAVE_DOCUMENT": "रजेचा दस्तऐवज",
+      "CORRECTION_EVIDENCE": "दुरुस्तीचा पुरावा",
+      "ENTITY_ATTACHMENT": "जोडलेली फाइल",
+      "OTHER": "फाइल"
+    },
+    "state": {
+      "PENDING_UPLOAD": "प्रतीक्षेत",
+      "UPLOADING": "अपलोड होत आहे",
+      "UPLOADED": "अपलोड झाले",
+      "FAILED": "अयशस्वी",
+      "LOCAL_MISSING": "फोनवर नाही"
+    },
+    "lastError": "शेवटची त्रुटी: {{code}}",
+    "more_one": "आणि आणखी 1",
+    "more_other": "आणि आणखी {{count}}"
   },
   "flags": {
     "OUTSIDE_GEOFENCE": "कामाच्या क्षेत्राबाहेर",

@@ -358,7 +358,9 @@
       "laterEditsWarning_other": "You made {{count}} later changes to this {{customer}} on this phone. Using the existing one discards them — they will not be sent.",
       "useExistingDiscard": "Discard my changes and use it"
     },
-    "contactMakePrimary": "Make main contact"
+    "contactMakePrimary": "Make main contact",
+    "photos": "Shop photos",
+    "photosHelp": "Optional. Photos upload after the {{customer}} is saved on the server."
   },
   "sync": {
     "title": "Sync centre",
@@ -1651,7 +1653,31 @@
     "retryFailed_one": "1 could not be retried: {{reason}}",
     "retryFailed_other": "{{count}} could not be retried: {{reason}}",
     "heldModule_one": "1 file is on hold: its module is switched off for your organization. It uploads by itself when the module is back on.",
-    "heldModule_other": "{{count}} files are on hold: their module is switched off for your organization. They upload by themselves when the module is back on."
+    "heldModule_other": "{{count}} files are on hold: their module is switched off for your organization. They upload by themselves when the module is back on.",
+    "purpose": {
+      "ATTENDANCE_SELFIE": "Check-in selfie",
+      "VISIT_PHOTO": "Visit photo",
+      "VISIT_SIGNATURE": "Visit signature",
+      "VISIT_DOCUMENT": "Visit document",
+      "TASK_EVIDENCE": "Task evidence",
+      "EXPENSE_RECEIPT": "Expense receipt",
+      "CUSTOMER_PHOTO": "Shop photo",
+      "FORM_FILE": "Form file",
+      "LEAVE_DOCUMENT": "Leave document",
+      "CORRECTION_EVIDENCE": "Correction evidence",
+      "ENTITY_ATTACHMENT": "Attachment",
+      "OTHER": "File"
+    },
+    "state": {
+      "PENDING_UPLOAD": "Waiting",
+      "UPLOADING": "Uploading",
+      "UPLOADED": "Uploaded",
+      "FAILED": "Failed",
+      "LOCAL_MISSING": "Missing on phone"
+    },
+    "lastError": "Last error: {{code}}",
+    "more_one": "and 1 more",
+    "more_other": "and {{count}} more"
   },
   "flags": {
     "OUTSIDE_GEOFENCE": "Outside the work area",

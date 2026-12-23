@@ -218,6 +218,24 @@ describe('add customer', () => {
     await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
     expect(update).toHaveBeenCalledWith('c-2', expect.objectContaining({ city: 'Nashik Road', name: 'Om Sai General Stores' }), { duplicateOverride: null });
   });
+
+  it('PHASE10 #20: shop photos (camera) go with the new customer as CUSTOMER_PHOTO', async () => {
+    const photo = { id: 'ph-1', purpose: 'CUSTOMER_PHOTO' as const, localUri: 'file:///ph-1.jpg', mime: 'image/jpeg', sizeBytes: 1000, sha256: 'x', parentType: 'customer' };
+    const capture = jest.spyOn(actions, 'captureMedia').mockResolvedValue(photo);
+    jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([]);
+    const create = jest.spyOn(actions, 'createCustomer').mockResolvedValue('new-2');
+    render(<CustomerForm />);
+    fireEvent.changeText(await screen.findByTestId('customer-name'), 'Om Sai Stores');
+    fireEvent.changeText(screen.getByTestId('customer-phone'), '9822010001');
+    fireEvent.press(screen.getByTestId('category-A'));
+    fireEvent.press(screen.getByTestId('contact-add'));
+    fireEvent.changeText(screen.getByTestId('contact-name-0'), 'Om');
+    await act(async () => fireEvent.press(screen.getByTestId('customer-photos-add-camera')));
+    expect(capture).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'CUSTOMER_PHOTO', source: 'camera', parentType: 'customer' }));
+    expect(await screen.findByTestId('customer-photos-file-0')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Om Sai Stores' }), { duplicateOverride: null, photos: [photo] });
+  });
 });
 
 describe('Sync centre: server duplicate', () => {
