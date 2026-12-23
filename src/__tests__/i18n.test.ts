@@ -14,9 +14,9 @@ function flatten(t: Tree, prefix = ''): Record<string, string> {
 }
 const vars = (s: string) => [...s.matchAll(/{{\s*(\w+)\s*}}/g)].map((m) => m[1]).sort();
 /** Tenant terminology variables are injected globally; a translation may phrase around them (e.g. "all work done"). */
-const TERMS = new Set<string>(TERM_KEYS);
+const TERMS = new Set<string>([...TERM_KEYS, ...TERM_KEYS.map((k) => `${k}_obl`)]); // `_obl`: the term's oblique form (sim run 2 L7)
 /** "No visits" is "कोई {{visit}} नहीं": singular and plural of the same term may differ between languages. */
-const one = (v: string) => v.replace(/s$/, '');
+const one = (v: string) => v.replace(/_obl$/, '').replace(/s$/, '');
 const nonTermVars = (s: string) => vars(s).filter((v) => !TERMS.has(v!));
 const EN = flatten(en as Tree);
 

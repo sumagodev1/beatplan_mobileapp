@@ -17,6 +17,7 @@ import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG }
 import { Button } from '../components';
 import { Icon } from '../icons';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
+import { latinDigits } from '../../core/digits';
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^(\d{2}):(\d{2})$/;
@@ -51,7 +52,7 @@ const utc = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d))
 /** Number in the user's digits (Marathi: Devanagari), no grouping. */
 export function localDigits(n: number, lang: string, minDigits = 1): string {
   try {
-    return n.toLocaleString(tagOf(lang), { minimumIntegerDigits: minDigits, useGrouping: false });
+    return latinDigits(n.toLocaleString(tagOf(lang), { minimumIntegerDigits: minDigits, useGrouping: false }));
   } catch {
     return String(n).padStart(minDigits, '0');
   }
@@ -59,7 +60,7 @@ export function localDigits(n: number, lang: string, minDigits = 1): string {
 
 function fmt(date: Date, lang: string, opts: Intl.DateTimeFormatOptions): string {
   try {
-    return date.toLocaleDateString(tagOf(lang), { ...opts, timeZone: 'UTC' });
+    return latinDigits(date.toLocaleDateString(tagOf(lang), { ...opts, timeZone: 'UTC' }));
   } catch {
     return date.toISOString().slice(0, 10);
   }

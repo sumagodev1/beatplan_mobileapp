@@ -829,6 +829,9 @@
     "employee": "Employee",
     "approval": "Approval"
   },
+  "term_obl": {
+    "leave": "Leave"
+  },
   "passwordRule": {
     "minLength": "At least {{count}} characters",
     "upper": "A capital letter (A–Z)",

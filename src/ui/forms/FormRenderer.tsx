@@ -22,6 +22,7 @@ import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, pars
 import { isSupported, LOCALE_TAG } from '../../i18n';
 import { FIELD_TYPES } from '../../generated/form-engine';
 import { DateTimeInstantValue, EntityLookupValue, FilesValue, GeoValue, QrValue, RepeatValue, SignatureValue } from './mediaFields';
+import { latinDigits } from '../../core/digits';
 
 /** PHASE10 §3.2: every engine field type renders on the phone; only a type unknown to this build is "unsupported". */
 export const RN_SUPPORTED_TYPES = FIELD_TYPES;
@@ -285,7 +286,7 @@ export function formatNumber(v: unknown, lang: string, f: Pick<FormField, 'type'
   // Simulator low (Marathi mixed digit styles): the app's one locale tag per language (Latin digits everywhere).
   const tag = LOCALE_TAG[isSupported(lang) ? lang : 'en'];
   try {
-    const n = v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 });
+    const n = latinDigits(v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 }));
     return f.type === 'currency' && currency ? `${currency} ${n}` : n;
   } catch {
     return String(v);

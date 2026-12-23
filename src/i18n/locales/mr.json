@@ -829,6 +829,9 @@
     "employee": "कर्मचारी",
     "approval": "मंजुरी"
   },
+  "term_obl": {
+    "leave": "रजे"
+  },
   "passwordRule": {
     "minLength": "किमान {{count}} अक्षरे",
     "upper": "एक कॅपिटल अक्षर (A–Z)",
@@ -2032,8 +2035,8 @@
   },
   "leave": {
     "title": "{{leave}}",
-    "newTitle": "{{leave}} साठी अर्ज करा",
-    "apply": "{{leave}} साठी अर्ज करा",
+    "newTitle": "{{leave_obl}}साठी अर्ज करा",
+    "apply": "{{leave_obl}}साठी अर्ज करा",
     "applyOffline": "ऑनलाइन झाल्यावर पाठवले जाईल",
     "balances": "शिल्लक {{leave}} {{year}}",
     "balancesOffline": "शिल्लक {{leave}} ऑनलाइन झाल्यावर दिसेल.",

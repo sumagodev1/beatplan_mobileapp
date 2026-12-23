@@ -5,6 +5,7 @@ import en from './locales/en.json';
 import hi from './locales/hi.json';
 import mr from './locales/mr.json';
 import * as fmt from '../core/orgFormat';
+import { latinDigits } from '../core/digits';
 
 export const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
@@ -42,6 +43,14 @@ function applyTerminology(lang: string) {
   for (const key of TERM_KEYS) {
     // `||` so an empty tenant label never wins over the next fallback.
     vars[key] = tenantTerms[key]?.[lang as Language] || tenantTerms[key]?.en || i18n.t(`term.${key}`, { lng: lang });
+  }
+  // Sim run 2 L7: a term before a postposition takes its oblique form in Marathi / Hindi ("रजेसाठी", not "रजा साठी").
+  // `{{<key>_obl}}` is written straight before the postposition: the language's own oblique form of the default term
+  // (`term_obl.<key>`), or the organization's own term followed by a space (its oblique form is not known).
+  for (const key of TERM_KEYS) {
+    const own = tenantTerms[key]?.[lang as Language] || (lang === 'en' ? tenantTerms[key]?.en : undefined);
+    const obl = `term_obl.${key}`;
+    vars[`${key}_obl`] = own ? `${own} ` : i18n.exists(obl, { lng: lang, fallbackLng: false }) ? i18n.t(obl, { lng: lang }) : `${vars[key]} `;
   }
   // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}, {{visit}}).
   i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: vars };
@@ -111,7 +120,7 @@ export function getOrgFormat(): fmt.OrgFormat {
 /** A count in the language's number format ("1,234" / "१,२३४" where the locale uses its digits). */
 export function formatCount(n: number, lang: string): string {
   try {
-    return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n);
+    return latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n));
   } catch {
     return String(Math.round(n));
   }
@@ -119,7 +128,7 @@ export function formatCount(n: number, lang: string): string {
 /** A quantity that may be fractional (leave days 0.5, km 12.4): up to `maxFractionDigits`, no trailing zeros. */
 export function formatDecimal(n: number, lang: string, maxFractionDigits = 2): string {
   try {
-    return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: maxFractionDigits }).format(n);
+    return latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: maxFractionDigits }).format(n));
   } catch {
     return String(Math.round(n * 10 ** maxFractionDigits) / 10 ** maxFractionDigits);
   }
@@ -129,7 +138,7 @@ export function formatMonth(month: string, lang: string): string {
   const [y, m] = month.split('-').map(Number);
   if (!y || !m) return month;
   try {
-    return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(tagOf(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    return latinDigits(new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(tagOf(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' }));
   } catch {
     return month;
   }
@@ -137,11 +146,11 @@ export function formatMonth(month: string, lang: string): string {
 /** Money in its currency, in the language's number format ("₹5,400.00"); an unknown currency code → "XYZ 5,400". */
 export function formatMoney(value: number, currency: string | null | undefined, lang: string): string {
   try {
-    if (currency) return new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
+    if (currency) return latinDigits(new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value));
   } catch {
     // unknown ISO code: code + number
   }
-  return [currency, new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 2 }).format(value)].filter(Boolean).join(' ');
+  return [currency, latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 2 }).format(value))].filter(Boolean).join(' ');
 }
 /** The organization's date pattern: "16/12/2026". */
 export function formatDate(date: Date | string | number | null | undefined, lang: string): string {

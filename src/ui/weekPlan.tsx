@@ -23,6 +23,7 @@ import { Icon } from './icons';
 import { DroppedWeekPlans, OwnDayPlans } from './ownPlans';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from './plans';
 import { font, radius, spacing, useTheme } from './theme';
+import { latinDigits } from '../core/digits';
 
 /** Item states worth a pill on the week (PLANNED = the default, moved-away states are not on the day). */
 const STATE_TONE: Partial<Record<PlanItem['state'], 'success' | 'danger' | 'warning'>> = { EXECUTED: 'success', MISSED: 'danger', PENDING: 'warning' };
@@ -205,7 +206,7 @@ export function WeekSummaryCard({ date }: { date: string }) {
   const s = state?.summary;
   if (!online || !s) return null;
   const n = (v: number | null) => (v === null ? '—' : formatCount(v, i18n.language));
-  const pct = (v: number | null) => (v === null ? '—' : `${new Intl.NumberFormat(LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'], { maximumFractionDigits: 1 }).format(v)}%`);
+  const pct = (v: number | null) => (v === null ? '—' : `${latinDigits(new Intl.NumberFormat(LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'], { maximumFractionDigits: 1 }).format(v))}%`);
   const cells: [string, string, string][] = [
     ['planned', t('plan.summary.planned'), n(s.figures.planned)],
     ['completed', t('plan.summary.completed'), n(s.figures.completed)],

@@ -829,6 +829,9 @@
     "employee": "कर्मचारी",
     "approval": "अनुमोदन"
   },
+  "term_obl": {
+    "leave": "छुट्टी"
+  },
   "passwordRule": {
     "minLength": "कम से कम {{count}} अक्षर",
     "upper": "एक बड़ा अक्षर (A–Z)",

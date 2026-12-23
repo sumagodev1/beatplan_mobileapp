@@ -26,6 +26,7 @@ import { candidatesFromDetails } from '../../../core/customers/duplicates';
 import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/customers';
 import { breakRefusalReason, closedDayOp } from '../../../core/fieldwork/breaks';
 import { ClosedDayNotice } from '../../../ui/attendanceBreaks';
+import { latinDigits } from '../../../core/digits';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -537,7 +538,7 @@ const MAX_FILE_ROWS = 30;
 /** Bytes as KB / MB in the phone's language. */
 function formatFileSize(bytes: number, lng: string): string {
   const mb = bytes / 1_048_576;
-  const fmt = (n: number, unit: string) => `${new Intl.NumberFormat(LOCALE_TAG[isSupported(lng) ? lng : 'en'], { maximumFractionDigits: 1 }).format(n)} ${unit}`;
+  const fmt = (n: number, unit: string) => `${latinDigits(new Intl.NumberFormat(LOCALE_TAG[isSupported(lng) ? lng : 'en'], { maximumFractionDigits: 1 }).format(n))} ${unit}`;
   return mb >= 1 ? fmt(mb, 'MB') : fmt(Math.max(bytes / 1024, 0.1), 'KB');
 }
 

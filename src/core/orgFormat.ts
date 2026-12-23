@@ -9,6 +9,7 @@
  * Month names come from Intl in the user's language; digits are Latin in every language (i18n LOCALE_TAG) and AM / PM
  * words come from DAY_PERIODS for hi / mr (PHASE10 N.2). Pure: unit-tested.
  */
+import { latinDigits } from './digits';
 
 export const DEFAULT_DATE_FORMAT = 'DD/MM/YYYY';
 export const DEFAULT_TIME_FORMAT = 'HH:mm';
@@ -82,7 +83,7 @@ export function collectParts(list: readonly { type: string; value: string }[]): 
 function parts(date: Date, tag: string, opts: Intl.DateTimeFormatOptions, utc: boolean): Parts {
   let out: Parts = { year: '', month: '', day: '', weekday: '', hour: '', minute: '', dayPeriod: '' };
   try {
-    out = collectParts(new Intl.DateTimeFormat(tag, { ...opts, ...(utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date));
+    out = collectParts(new Intl.DateTimeFormat(tag, { ...opts, ...(utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date).map((p) => ({ ...p, value: latinDigits(p.value) })));
   } catch {
     const pad = (n: number) => String(n).padStart(2, '0');
     const g = utc
