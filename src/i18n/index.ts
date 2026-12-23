@@ -148,6 +148,14 @@ export function formatDate(date: Date | string | number | null | undefined, lang
   return fmt.formatDate(date, tagOf(lang), orgFormat);
 }
 /** "Mon, 14 Dec" (order from the organization's date format) in the user's language (hero cards, list days). */
+/**
+ * Sim run 2 L6: a number stays on one line with the word next to it ("23 Dec", "10:30 AM", "5 min"): at the largest
+ * text sizes a date / time wrapped between them (or mid-number). Spaces after punctuation ("Wed, ") may still wrap.
+ */
+export function keepTogether(text: string): string {
+  return text.replace(/(\p{Nd})[ \u202F](?=\S)/gu, '$1\u00A0').replace(/([\p{L}\p{M}])[ \u202F](?=\p{Nd})/gu, '$1\u00A0');
+}
+
 export function formatDay(date: Date | string | number, lang: string): string {
   return fmt.formatDay(date, tagOf(lang), orgFormat);
 }

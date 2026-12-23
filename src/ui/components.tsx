@@ -156,7 +156,8 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
         inline ? null : { position: 'absolute', top: -4, right: -4 },
       ]}
     >
-      <Text style={{ color: t.onDanger, fontSize: 10, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
+      {/* Sim run 2 L6: a fixed 18 pt bubble — the number keeps its size at the largest text sizes (was clipped). */}
+      <Text allowFontScaling={false} numberOfLines={1} style={{ color: t.onDanger, fontSize: 10, lineHeight: 12, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
     </View>
   );
 }

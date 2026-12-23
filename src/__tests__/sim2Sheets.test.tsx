@@ -49,3 +49,20 @@ test('sim run 2 L4: an older form copy says "connect" only offline; online it of
   expect(screen.getByTestId('visit-form-older-copy')).toHaveTextContent(i18n.t('visitForm.olderCopy'));
   expect(screen.queryByTestId('visit-form-update')).toBeNull();
 });
+
+describe('sim run 2 L6: very large text', () => {
+  it('a number keeps its word (dates, times, minutes); punctuation may still wrap', () => {
+    const { keepTogether } = jest.requireActual('../i18n') as typeof import('../i18n');
+    expect(keepTogether('Wed, 23 Dec')).toBe('Wed, 23\u00A0Dec');
+    expect(keepTogether('10:30 AM')).toBe('10:30\u00A0AM');
+    expect(keepTogether('Dec 23')).toBe('Dec\u00A023');
+    expect(keepTogether('बुध, २३ दिस')).toBe('बुध, २३\u00A0दिस');
+  });
+  it('the count bubble does not grow with the text size (its number was clipped)', async () => {
+    const { CountBadge } = jest.requireActual('../ui/components') as typeof import('../ui/components');
+    await render(<CountBadge count={3} border="#000" testID="b" />);
+    const txt = screen.getByText('3');
+    expect(txt.props.allowFontScaling).toBe(false);
+    expect(txt.props.numberOfLines).toBe(1);
+  });
+});

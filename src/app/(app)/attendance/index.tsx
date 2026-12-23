@@ -6,7 +6,7 @@ import { actions, engine, repos, todayStr, trackBreaks, useApp } from '../../../
 import { closedDayOp } from '../../../core/fieldwork/breaks';
 import { BreaksCard, ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { getLocation, locationPermission } from '../../../core/location';
-import { formatDay, formatTime } from '../../../i18n';
+import { formatDay, formatTime, keepTogether } from '../../../i18n';
 import { Body, Button, Card, CtaBar, Divider, ErrorView, IconChip, ListRow, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
 import { font, headingLineHeight, radius, shadow, spacing, useTheme } from '../../../ui/theme';
 import { InlineError } from '../../../ui/authComponents';
@@ -182,10 +182,11 @@ function AttendanceScreen() {
     <Screen testID="attendance-screen" header={header} footer={action}>
       <ClockSkewNotice />
       <View style={{ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg, ...shadow(theme, 'float') }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <View style={{ gap: 2 }}>
+        {/* Sim run 2 L6: at the largest text sizes the sync badge wraps below the date instead of running off the card. */}
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: spacing.sm }}>
+          <View style={{ gap: 2, flexShrink: 1 }}>
             <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{carried ? t('attendance.openDayLabel') : t('common.today')}</Text>
-            <Text testID="attendance-day" style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{dayLabel}</Text>
+            <Text testID="attendance-day" style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{keepTogether(dayLabel)}</Text>
           </View>
           {att ? <SyncBadge status={att.syncStatus} /> : null}
         </Row>
@@ -269,7 +270,8 @@ function TimeTile({ label, value }: { label: string; value: string }) {
   return (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1, backgroundColor: theme.heroButton, borderRadius: radius.md, padding: spacing.md, gap: 2 }}>
       <Text style={{ color: theme.onHeroMuted, fontSize: font.xs, fontWeight: '600' }}>{label}</Text>
-      <Text style={{ color: theme.onHero, fontSize: font.xl, fontWeight: '800' }}>{value}</Text>
+      {/* Sim run 2 L6: a time never breaks mid-number ("15:4 / 2"); it shrinks to fit its tile instead. */}
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4} style={{ color: theme.onHero, fontSize: font.xl, fontWeight: '800' }}>{value}</Text>
     </View>
   );
 }
