@@ -592,8 +592,12 @@ describe('P10-B1: the visit purpose form on the completion', () => {
     expect(await actions.visitForm('other')).toEqual({ status: 'UNAVAILABLE' });
     // a newer published version: fetched online …
     useApp.setState({ online: true, bootstrap: { ...boot, forms: [{ key: 'visit_order', version: 2, purpose: 'visit', updatedAt: '2026-12-02T00:00:00Z' }] } });
-    const fetch = jest.spyOn(api, 'publishedForm').mockResolvedValue({ ...stored, version: 2 } as never);
+    // §11.10 H2: a visit-purpose form comes from /mobile/work-forms (no form.submission.create needed), never /forms/…
+    const published = jest.spyOn(api, 'publishedForm').mockRejectedValue(Object.assign(new Error('no'), { code: 'FORBIDDEN' }));
+    const fetch = jest.spyOn(api, 'workForm').mockResolvedValue({ ...stored, version: 2 } as never);
     expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 2 }, newer: false });
+    expect(fetch).toHaveBeenCalledWith('visit_order');
+    expect(published).not.toHaveBeenCalled();
     // … offline: the older copy, said so
     useApp.setState({ online: false });
     expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 1 }, newer: true });

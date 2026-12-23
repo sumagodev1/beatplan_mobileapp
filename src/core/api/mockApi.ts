@@ -37,6 +37,7 @@ import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 /** A file id as the phone makes them (crypto UUID). */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const WORK_FORM_PURPOSES = new Set(['visit', 'task', 'claim']);
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
 /** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
@@ -696,6 +697,14 @@ export function createMockApi(deps: {
       const own = field.mockForms().find((f) => f.key === key);
       if (own) return own;
       return approvals.publishedForm(key);
+    },
+    async workForm(key) {
+      // §11.10 H2: purpose forms only (the same published shape); anything else is not offered here.
+      online();
+      await wait();
+      const f = field.mockForms().find((x) => x.key === key) ?? (await approvals.publishedForm(key));
+      if (!WORK_FORM_PURPOSES.has(String(f.purpose ?? ''))) throw new ApiError('NOT_FOUND', 'Form withdrawn', false, { reason: 'FORM_WITHDRAWN' } as never);
+      return f;
     },
     async approvalCount() {
       online();

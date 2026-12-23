@@ -274,6 +274,11 @@ export interface BeatplanApi extends TeamApi, MineApi {
   // ---- PHASE6_CONTRACT §11.4 / §11.6 ----
   publishedForm(key: string): Promise<PublishedForm>;
   /**
+   * GET /mobile/work-forms/:key (§11.10 H2): a purpose form (visit / task / claim) for the person doing that work —
+   * needs the purpose's sync gate, not form.submission.create. Other purposes → 404 FORM_WITHDRAWN.
+   */
+  workForm(key: string): Promise<PublishedForm>;
+  /**
    * GET /approvals/inbox?box=mine|delegated&status=PENDING&limit&cursor — `mine` = pending requests whose current step
    * waits for me (approver or delegate), `delegated` = the subset where I am a delegate. Keyset paged (envelope).
    */

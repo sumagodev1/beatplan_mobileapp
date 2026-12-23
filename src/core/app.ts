@@ -715,13 +715,23 @@ async function refreshCounts() {
 export const CUSTOMER_FIELDS_FORM_KEY = 'custom-fields:customer';
 
 /** Published form by key, or a custom-field schema (`custom-fields:<target>`) in the same stored shape. */
+/**
+ * §11.10 H2: a purpose form (visit / task / claim, as the bootstrap lists it) comes from the work-forms route, which a
+ * field employee without form.submission.create may read; every other form from /forms/:key/published.
+ */
+const WORK_PURPOSES = new Set(['visit', 'task', 'claim']);
+function fetchPublished(key: string): Promise<PublishedForm> {
+  const listed = get().bootstrap?.forms?.find((f) => f.key === key);
+  return listed && WORK_PURPOSES.has(listed.purpose) ? api.workForm(key) : api.publishedForm(key);
+}
+
 async function fetchFormOrCustomFields(key: string): Promise<PublishedForm> {
   if (key.startsWith('custom-fields:')) {
     const target = key.slice('custom-fields:'.length) as CustomFieldTarget;
     const v = await api.customFields(target);
     return { key, version: v.version, schema: v.schema, purpose: 'custom_fields' };
   }
-  return api.publishedForm(key);
+  return fetchPublished(key);
 }
 
 /** Effective policy (PHASE4 §6) `customer` section: does a new customer wait for a manager's verification? */
@@ -1508,7 +1518,7 @@ export const actions = {
     if (stored && (!listed || stored.version >= listed.version)) return { status: 'READY', form: stored, newer: false };
     if (get().online) {
       try {
-        const fetched = await api.publishedForm(key);
+        const fetched = await fetchPublished(key);
         await repos.forms.put(fetched, boot?.tenant.configVersion ?? null);
         const form = parseWith(publishedFormSchema, fetched);
         if (form) return { status: 'READY', form, newer: false };
@@ -2295,7 +2305,7 @@ export const actions = {
     if (stored && (fresh || !get().online)) return parseWith(publishedFormSchema, { ...stored, key, labels: stored.labels ?? {} });
     if (!get().online) return null;
     try {
-      const form = await api.publishedForm(key);
+      const form = await fetchPublished(key);
       await repos.forms.put(form, get().bootstrap?.tenant.configVersion ?? null);
       return parseWith(publishedFormSchema, form);
     } catch {

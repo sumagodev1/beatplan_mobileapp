@@ -56,6 +56,7 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       http.request('/mobile/sync/push', { method: 'POST', body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}) }, idempotencyKey: uuid() }),
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),
     publishedForm: (key) => http.request(`/forms/${encodeURIComponent(key)}/published`),
+    workForm: (key) => http.request(`/mobile/work-forms/${encodeURIComponent(key)}`),
     approvalCount: async () => approvalCountSchema.parse(await http.request<unknown>('/approvals/inbox/count')),
     async approvalsInbox({ box, cursor, limit, status }) {
       const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null; hasMore?: boolean } | null }>('/approvals/inbox', {
