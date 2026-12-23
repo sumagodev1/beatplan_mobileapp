@@ -176,7 +176,7 @@ describe('team and beat', () => {
   it('team: people without a location are counted; a pin opens a card, the card opens the day', async () => {
     render(<TeamMap />);
     const pin = await screen.findByTestId('marker', { includeHiddenElements: true });
-    expect(screen.getByText(/1 without a saved location is only in the list/)).toBeTruthy();
+    expect(screen.getByText(/1 has no saved location and is only in the list/)).toBeTruthy();
     act(() => pin.props.onPress());
     expect(screen.getByText('Rahul')).toBeTruthy();
     fireEvent.press(screen.getByTestId('team-place-map-open'));

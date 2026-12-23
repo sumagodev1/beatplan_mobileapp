@@ -107,6 +107,11 @@ describe('P10-I18N: words the user sees', () => {
     expect(i18n.t('plan.upcoming.sent')).toBe('मंजुरी साठी तुमच्या व्यवस्थापक यांच्याकडे पाठवले.');
     await i18n.changeLanguage('en');
   });
+  it('one word per idea (P10-I18N4): save, map, connect and "person" case endings', () => {
+    const left = (dict: Tree, word: RegExp) => texts(dict).filter(([, v]) => word.test(v)).map(([k]) => k);
+    expect(left(hi, /(^|\s)सेव([\s।,]|$)|नक्श|मंज़ूर|हाज़िर/)).toEqual([]);
+    expect(left(mr, /सेव्ह|इंटरनेटशी जोडा|पाठपुराव/)).toEqual([]);
+  });
   it('digits are Latin in every language', () => {
     for (const d of [hi, mr]) expect(Object.entries(flatten(d as Tree)).filter(([, v]) => /[०-९]/.test(v))).toEqual([]);
   });
