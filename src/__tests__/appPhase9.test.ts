@@ -223,6 +223,24 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2', _followUpRequested: { ...followUp, at: expect.any(String) } });
   });
 
+  it('review 2 #4: the form draft goes only when the form went with the completion', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    const visit = { id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
+    await actions.completeVisit('v-7', 'ORDER', null, null, {});
+    expect(discard).not.toHaveBeenCalledWith('visit:form:v-7');
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visit, id: 'v-6' } as never);
+    await actions.completeVisit('v-6', 'ORDER', null, null, { form: { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1 } } });
+    expect(discard).toHaveBeenCalledWith('visit:form:v-6');
+  });
+
   it('limits are checked before anything is queued', async () => {
     await signIn();
     await actions.acceptLocationDisclosure();

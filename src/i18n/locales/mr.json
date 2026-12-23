@@ -2648,7 +2648,11 @@
     "needPhotos_other": "{{count}} फोटो",
     "needSignature": "स्वाक्षरी",
     "needMinutes_one": "किमान 1 मिनिट",
-    "needMinutes_other": "किमान {{count}} मिनिटे"
+    "needMinutes_other": "किमान {{count}} मिनिटे",
+    "blockedLoading": "फॉर्म अजून उघडत आहे. थोडे थांबा, मग पूर्ण करा.",
+    "savedNotSentTitle": "जतन केलेली उत्तरे पाठवली जाणार नाहीत",
+    "savedNotSentBody": "तुम्ही हा फॉर्म आधी काही भरला होता, पण तो आता दिसू शकत नाही, त्यामुळे ती उत्तरे या {{visit}} सोबत जाणार नाहीत. ती या फोनवर जतन राहतील.",
+    "completeWithout": "त्यांच्याशिवाय पूर्ण करा"
   },
   "followUp": {
     "title": "फॉलो-अप",

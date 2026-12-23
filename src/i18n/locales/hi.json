@@ -2648,7 +2648,11 @@
     "needPhotos_other": "{{count}} फ़ोटो",
     "needSignature": "हस्ताक्षर",
     "needMinutes_one": "कम से कम 1 मिनट",
-    "needMinutes_other": "कम से कम {{count}} मिनट"
+    "needMinutes_other": "कम से कम {{count}} मिनट",
+    "blockedLoading": "फ़ॉर्म अभी खुल रहा है। थोड़ा रुकें, फिर पूरा करें।",
+    "savedNotSentTitle": "सहेजे गए जवाब नहीं भेजे जाएंगे",
+    "savedNotSentBody": "आपने यह फ़ॉर्म पहले कुछ भरा था, पर अभी यह दिख नहीं सकता, इसलिए वे जवाब इस {{visit}} के साथ नहीं जाएंगे। वे इस फ़ोन पर सहेजे रहेंगे।",
+    "completeWithout": "उनके बिना पूरा करें"
   },
   "followUp": {
     "title": "फ़ॉलो-अप",

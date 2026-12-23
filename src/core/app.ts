@@ -1474,7 +1474,9 @@ export const actions = {
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
     const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
     await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
-    await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
+    // Review 2 #4: the form's draft goes only when its answers went with the completion (a form that could not be
+    // shown keeps its saved answers).
+    if (extras.form) await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
   },
   /**
    * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and

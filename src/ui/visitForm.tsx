@@ -51,9 +51,14 @@ export function useVisitForm(visitId: string, need: VisitFormNeed | null, active
   const errors = useCallback(() => (schema && (need?.required || filled) ? formErrors(schema, session.values, today, masters) : []), [schema, need?.required, filled, session.values, today, masters]);
   /** What goes on the wire (null = nothing to send: optional and untouched). */
   const wire = useCallback((): VisitFormWire | null => (schema && form && (need?.required || filled) ? { formKey: form.key, formVersion: form.version, values: visitFormValues(schema, session.values) } : null), [schema, form, need?.required, filled, session.values]);
-  /** A required form that cannot be shown blocks Complete (the server would refuse EVIDENCE_REQUIRED form). */
-  const blocked = !!need?.required && (status === 'NOT_CACHED' || status === 'UNAVAILABLE' || (status === 'READY' && !session.ready));
-  return { need, status, form, schema, masters, session, newer: q.data?.status === 'READY' ? q.data.newer : false, retry: q.reload, errors, wire, blocked };
+  /**
+   * Review 2 #4: still opening — the form (any, required or not) or its draft is not on screen yet. Complete waits: a
+   * required form would go missing (EVIDENCE_REQUIRED), and saved answers could not be sent.
+   */
+  const opening = !!need && (status === 'LOADING' || (status === 'READY' && !session.ready));
+  /** A required form that is not ready to send blocks Complete (the server would refuse EVIDENCE_REQUIRED form). */
+  const blocked = !!need?.required && !(status === 'READY' && session.ready);
+  return { need, status, form, schema, masters, session, newer: q.data?.status === 'READY' ? q.data.newer : false, retry: q.reload, errors, wire, blocked, opening };
 }
 export type VisitFormState = ReturnType<typeof useVisitForm>;
 
