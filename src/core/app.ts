@@ -63,7 +63,9 @@ import {
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
-import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
+import { trackingHolds } from './tracking/holds';
+import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn } from './sync/dayCheckIn';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
@@ -228,10 +230,10 @@ export type AuthNotice = { code: AuthNoticeCode; details?: Record<string, unknow
 // Simulator round 4 H1: `held` = points kept for a check-in not accepted yet; `lastAcceptedAt` = when the server last
 // stored points; `lastResult` = its last answer (received / stored) — "sent" is said only of what the server kept.
 export type TrackerState = {
-  running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; held?: number; lastSentAt: number | null;
+  running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; held?: number; heldForCorrection?: number; lastSentAt: number | null;
   lastAcceptedAt?: number | null; lastResult?: BatchAnswer | null; droppedPending: number; droppedTotal: number; uploadError: string | null;
 };
-export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, held: 0, lastSentAt: null, lastAcceptedAt: null, lastResult: null, droppedPending: 0, droppedTotal: 0, uploadError: null };
+export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, held: 0, heldForCorrection: 0, lastSentAt: null, lastAcceptedAt: null, lastResult: null, droppedPending: 0, droppedTotal: 0, uploadError: null };
 
 export const useApp = create<AppStore>(() => ({
   online: true,
@@ -490,6 +492,11 @@ export const engine = new SyncEngine({
     await d.runAsync("UPDATE files SET parent_id = ? WHERE parent_id = ? AND parent_type = 'attendance_day'", [toId, fromId]);
     await d.runAsync('UPDATE files SET owner_entity_id = ? WHERE owner_entity_id = ?', [toId, fromId]);
   },
+  // Code review H1 #1: a visit action the server checks attendance for never overtakes the day's check-in still on this
+  // phone (also a visit added on the spot, whose own CREATE it waits on); refused ATTENDANCE_REQUIRED, it holds the later
+  // ops of its visit until the day has a check-in (requeueAfterDayCheckIn).
+  alsoWaitsFor: (op, all) => (visitNeedsAttendance(op) ? checkInWaitedFor(op, all) : null),
+  holdsFollowers: (op) => attendanceRefused(op),
   // Simulator round 3 T3: after "Keep server copy" a break action that no longer fits the server's day closes quietly.
   obsoleteAfterServerWin: (server, followers) => obsoleteBreakFollowers(server, followers),
   onObsolete: (ops) => set((s) => ({ closedObsolete: s.closedObsolete + ops.length })),
@@ -1059,6 +1066,7 @@ export const actions = {
     const epoch = syncRunEpoch;
     try {
       await releaseStuckCheckIns().catch(() => 0);
+      await requeueAfterDayCheckIn().catch(() => 0);
       const report = await engine.syncNow({ force });
       await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
@@ -1073,6 +1081,9 @@ export const actions = {
       // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
       // go as the same operations in the next run (never in the same batch as the start).
       if (!report.error && (await releaseForbiddenOps()) > 0) setTimeout(() => void actions.syncNow(), 0);
+      // Code review H1 #1: the day got its check-in in this run (accepted, or a correction pulled): what was refused
+      // ATTENDANCE_REQUIRED goes again, once per check-in (never a loop).
+      else if (!report.error && (await requeueAfterDayCheckIn().catch(() => 0)) > 0) setTimeout(() => void actions.syncNow(), 0);
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await releaseRefusedFormFiles().catch(() => 0);
       if (!report.error) await fileQueue.run().catch(() => undefined);
@@ -2452,6 +2463,11 @@ export const actions = {
     // ABSENT / WEEKLY_OFF / HOLIDAY). The check-in is a NEW record (the server refuses an id it already has, and replaces
     // the placeholder with the new record); the placeholder goes from the phone in the same transaction, its leave
     // kept on the new day until the server's copy (which keeps the leave too) arrives. Never the placeholder's id.
+    // Code review H1 #5: a day marked present by a correction without times is not a placeholder — the server refuses a
+    // check-in over it (MARKED_BY_CORRECTION); the times go into a correction request instead.
+    if (existing && !existing.checkInAt && (await repos.attendance.extras(existing.id)).source === 'CORRECTION') {
+      throw new ApiError('INVALID_TRANSITION', 'Marked by a correction', false, { reason: 'MARKED_BY_CORRECTION', date: existing.date, dayId: existing.id });
+    }
     const placeholder = existing && !existing.checkInAt ? existing : null;
     const placeholderBusy = placeholder ? (await engine.unsyncedOpsFor(placeholder.id)).length > 0 : false;
     const id = uuid();
@@ -2480,14 +2496,17 @@ export const actions = {
   async attendanceCheckOut(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     // P10-S1: the open day may be an earlier one (night shift / left open past midnight); it is the one closed.
-    const { day: a } = await actions.workingDay();
-    if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
-    if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
+    const { day: first } = await actions.workingDay();
+    if (!first?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+    if (first.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: first.date });
     // Simulator round 3 T1: the route ends where the day ends (the OS may still hold the last minute of points).
     await recordTrackingPoint(loc);
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
+      // Code review H1 #7: the day is read again here, after the position wait — its check-in may have moved to a new id
+      // meanwhile (re-key after DUPLICATE); the check-out goes on the id the check-in has now.
+      const a = await dayInTransaction(first);
       await repos.attendance.upsert({ ...a, ...patch });
       // Depends on the check-in CREATE reaching the server first.
       const ops = await engine.listOperations();
@@ -2511,13 +2530,16 @@ export const actions = {
   async startFieldWork(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     if (!startFieldWorkStep(get().bootstrap)) throw new ApiError('VALIDATION_FAILED', 'Start field work is off', false, [{ path: 'action', code: 'NOT_ALLOWED' }]);
-    const { day: a } = await actions.workingDay();
-    if (!a?.checkInAt || a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'The day is not open', false, { reason: a?.checkOutAt ? 'DAY_CHECKED_OUT' : 'ATTENDANCE_REQUIRED' });
-    const extras = await repos.attendance.extras(a.id);
-    if (extras.fieldWorkStartedAt) return;
+    const { day: first } = await actions.workingDay();
+    if (!first?.checkInAt || first.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'The day is not open', false, { reason: first?.checkOutAt ? 'DAY_CHECKED_OUT' : 'ATTENDANCE_REQUIRED' });
+    if ((await repos.attendance.extras(first.id)).fieldWorkStartedAt) return;
     if (!loc) throw new ApiError('VALIDATION_FAILED', 'Location needed', false, [{ path: 'lat', code: 'REQUIRED' }]);
     const db = await getDb();
     await db.withTransactionAsync(async () => {
+      // Code review H1 #7: the day as it is now (a re-key may have given its check-in a new id).
+      const a = await dayInTransaction(first);
+      const extras = await repos.attendance.extras(a.id);
+      if (extras.fieldWorkStartedAt) return;
       const fieldWorkStartedAt = new Date().toISOString();
       await repos.attendance.setExtras(a.id, { ...extras, fieldWorkStartedAt });
       const ops = await engine.listOperations();
@@ -2633,7 +2655,7 @@ export const actions = {
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
     if (force) await buffer.clearPause();
-    // Simulator round 4 H1: points of a check-in not accepted yet stay on the phone (see trackingHoldFrom).
+    // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return refreshGpsCounts();
     await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
@@ -3539,7 +3561,9 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     add(task?.visitId);
     add(task?.customerId);
   }
-  if (op.entity === 'visit') {
+  // Code review H1 #1: only when the organization asks for attendance before visits (a visit that needs none never
+  // waits for — nor is refused with — a check-in the server did not take).
+  if (op.entity === 'visit' && get().bootstrap?.policy?.visit?.requireAttendance !== false) {
     const dayId = (await actions.workingDay()).day?.id;
     add(dayId);
     // Review M11: a visit waits for today's "Start field work" that has not reached the server yet (never in the
@@ -3795,6 +3819,18 @@ export function setGpsStoreForTests(store: SampleStore | null) {
   configureTrackingSink({ store });
 }
 
+/**
+ * Code review H1 #7: the working day read again inside the transaction that writes to it. A check-in re-keyed after
+ * DUPLICATE (engine.rekeyRecord) moves the phone's row to a new id; the action is written on the day as it is NOW.
+ * Still checked in and not checked out, or the action is refused as before.
+ */
+async function dayInTransaction(before: Attendance): Promise<WithSync<Attendance>> {
+  const { day } = await actions.workingDay();
+  if (!day?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+  if (day.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: day.date });
+  if (day.date !== before.date) throw new ApiError('CONFLICT', 'The day changed', true, { reason: 'DAY_CHANGED', date: before.date });
+  return day;
+}
 let breakChain: Promise<unknown> = Promise.resolve();
 function serialBreak<T>(fn: () => Promise<T>): Promise<T> {
   const run = breakChain.then(fn, fn);
@@ -3804,13 +3840,15 @@ function serialBreak<T>(fn: () => Promise<T>): Promise<T> {
 async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
   assertFieldAction('attendance.mark');
   if (!trackBreaks(get().bootstrap)) throw new ApiError('INVALID_TRANSITION', 'Breaks are not tracked', false, { reason: 'BREAKS_OFF' });
-  const { day: a } = await actions.workingDay();
-  if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
-  if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
+  const { day: first } = await actions.workingDay();
+  if (!first?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+  if (first.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: first.date });
   // Simulator round 3 T1: where the break starts / ends is on the route too.
   await recordTrackingPoint(loc);
   const db = await getDb();
   await db.withTransactionAsync(async () => {
+    // Code review H1 #7: the day is read here, after the position wait (its check-in may have a new id by now).
+    const a = await dayInTransaction(first);
     const ops = await engine.listOperations();
     const st = breakState(await repos.attendance.extras(a.id), ops, { id: a.id, checkOutAt: a.checkOutAt });
     if (kind === 'start' && st.onBreakSince) throw new ApiError('INVALID_TRANSITION', 'Already on a break', false, { reason: 'ALREADY_ON_BREAK' });
@@ -3892,6 +3930,27 @@ async function reopenEarlyCheckOuts(): Promise<number> {
   }
   return n;
 }
+/** Code review H1 #1: does the server check attendance for this visit op (policy, and a state of work)? */
+function visitNeedsAttendance(op: Pick<OutboxOperation, 'entity' | 'payload'>): boolean {
+  const boot = get().bootstrap;
+  if (!boot || boot.policy?.visit?.requireAttendance === false) return false;
+  return needsDayCheckIn(op, (status) => stateOf(boot.workflows.visit, status)?.category === 'IN_PROGRESS');
+}
+/**
+ * Code review H1 #1: visit ops refused ATTENDANCE_REQUIRED (or held by an older build on a check-in refused for good)
+ * go again, with what followed them, once the day has a check-in on the server — once per check-in. Returns how many.
+ */
+async function requeueAfterDayCheckIn(): Promise<number> {
+  const all = await engine.listOperations();
+  if (!all.some((o) => o.status === 'FAILED' && o.entity === 'visit' && (attendanceRefused(o) || o.lastErrorCode === DEPENDENCY_REFUSED))) return 0;
+  const since = all.reduce((m, o) => (o.status === 'FAILED' && o.clientTime < m ? o.clientTime : m), '9999');
+  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, orgDayOf(orgTimeZone(get().bootstrap, get().me), new Date(Date.parse(since) - 86_400_000)));
+  const plan = requeueAfterCheckIn(all, days, get().bootstrap?.policy?.visit?.requireAttendance !== false);
+  if (!plan.length) return 0;
+  const n = await engine.requeue(plan);
+  if (n) await refreshCounts();
+  return n;
+}
 async function releaseStuckCheckIns(): Promise<number> {
   const all = await engine.listOperations();
   const byId = new Map(all.map((o) => [o.operationId, o]));
@@ -3914,23 +3973,13 @@ export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean 
   return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
 }
 /**
- * Simulator round 4 H1: points recorded from a check-in that is still on the phone (queued, sending, or refused in a way
- * a resend may still fix) wait for it — the server stores points only inside an accepted day. Once the check-in is
- * accepted, or refused for good, the hold ends (the buffer also ends it by itself after HOLD_MAX_MS).
+ * Code review H1 #6: the days whose points stay on the phone (core/tracking/holds.ts) — from the outbox, my correction
+ * requests and the server's retention (tracking config `rawRetentionDays`).
  */
-export function trackingHoldFrom(ops: readonly OutboxOperation[]): string | null {
-  let from: string | null = null;
-  for (const o of ops) {
-    if (o.entity !== 'attendance' || o.op !== 'CREATE' || o.status === 'SYNCED') continue;
-    if (o.status === 'FAILED' && isFinalRefusal(o)) continue;
-    const at = typeof o.payload.checkInAt === 'string' ? o.payload.checkInAt : null;
-    if (at && (from === null || at < from)) from = at;
-  }
-  return from;
-}
 async function reconcileTrackingHold(): Promise<void> {
-  const from = trackingHoldFrom(await engine.listOperations());
-  await gpsBuffer().setHold(from);
+  const [ops, rows] = await Promise.all([engine.listOperations(), repos.fieldRecords.list('attendance_correction').catch(() => [])]);
+  const corrections = rows.map((r) => ({ date: typeof r.record.date === 'string' ? r.record.date : '', status: typeof r.record.status === 'string' ? r.record.status : null }));
+  await gpsBuffer().setHolds(trackingHolds(ops, corrections, get().trackingConfig?.rawRetentionDays ?? null, Date.now()));
 }
 async function refreshGpsCounts() {
   await reconcileTrackingHold().catch(() => undefined);
@@ -3938,7 +3987,7 @@ async function refreshGpsCounts() {
   if (c) {
     set((x) => ({
       tracker: {
-        ...x.tracker, waiting: c.waiting, held: c.held, lastSentAt: c.lastSentAt, lastAcceptedAt: c.lastAcceptedAt, lastResult: c.lastResult,
+        ...x.tracker, waiting: c.waiting, held: c.held, heldForCorrection: c.heldForCorrection, lastSentAt: c.lastSentAt, lastAcceptedAt: c.lastAcceptedAt, lastResult: c.lastResult,
         droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null,
       },
     }));

@@ -70,6 +70,8 @@ export const trackingConfigSchema = z.object({
   uploadEveryMinutes: numOrNull,
   batchMaxSamples: z.number().catch(500),
   serverTime: isoOrNull,
+  /** Code review H1 #6: points older than this many days are dropped by the server (`dropped.tooOld`); default 90. */
+  rawRetentionDays: z.number().nullish().catch(null),
 });
 export type TrackingConfig = z.infer<typeof trackingConfigSchema>;
 

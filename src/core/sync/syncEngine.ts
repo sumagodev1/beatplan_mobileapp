@@ -99,7 +99,33 @@ export type SyncEngineDeps = {
    * failing the whole sync. Default: the Phase 9 datasets.
    */
   optionalDatasets?: readonly PullDataset[];
+  /**
+   * Code review H1 #1: another op this one must not overtake although it does not depend on it — e.g. a visit check-in
+   * made on this phone waits for the day's check-in that is still on the phone (its `dependsOn` is the visit's own
+   * CREATE). The op waits while that op is unsent and may still be accepted (queued, sending, on hold, in conflict, or
+   * refused in a way a resend / re-key may fix); once it is accepted, refused for good or removed, this op goes and the
+   * server decides. Returns the operationId waited for, or null.
+   */
+  alsoWaitsFor?: (op: OutboxOperation, all: readonly OutboxOperation[]) => string | null;
+  /**
+   * Code review H1 #1: a FAILED op whose refusal may still be lifted by itself (ATTENDANCE_REQUIRED: the day gets its
+   * check-in later) holds the later ops of its record: they are not sent (they would only be refused — e.g. a completion
+   * INVALID_TRANSITION) but marked DEPENDENCY_REFUSED on it, and go again with it when it is queued again.
+   */
+  holdsFollowers?: (op: OutboxOperation) => boolean;
 };
+
+/**
+ * Code review H1 #1: error detail keys kept when an op is refused again (an automatic resend is made once per cause:
+ * `retriedFor` names the cause it was made for).
+ */
+const STICKY_DETAILS = ['retriedFor'] as const;
+function withSticky(op: OutboxOperation, details: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  const prev = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const keep = Object.fromEntries(STICKY_DETAILS.filter((k) => prev[k] !== undefined).map((k) => [k, prev[k]]));
+  if (!Object.keys(keep).length) return details ?? null;
+  return { ...(details ?? {}), ...keep };
+}
 
 /** Every dataset the phone pulls, in order (masters / terminology first: other records refer to them). */
 export const DEFAULT_DATASETS: readonly PullDataset[] = ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans', ...PHASE9_PULL_DATASETS];
@@ -391,8 +417,7 @@ export class SyncEngine {
     let changed = false;
     for (const o of all) {
       if (o.op === 'CREATE' && (o.status === 'FAILED' || o.status === 'QUEUED') && this.deps.rekeyOnDuplicate?.(o)) {
-        await this.rekeyRecord(o, all, t);
-        changed = true;
+        if (await this.rekeyRecord(o, t)) changed = true;
       } else if (o.status === 'BLOCKED_BY_POLICY' && permanentRefusal(o.lastErrorCode, o.lastErrorDetails)) {
         await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
         changed = true;
@@ -410,7 +435,7 @@ export class SyncEngine {
         // An old SYNCED dependency may be outside the history window of listAll (review H7): read it directly.
         const dep = byId.get(o.dependsOn) ?? (await this.deps.store.get(o.dependsOn));
         if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
-          const patch = { status: 'QUEUED' as const, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t };
+          const patch = { status: 'QUEUED' as const, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: withSticky(o, null), nextAttemptAt: 0, updatedAt: t };
           await this.deps.store.update(o.operationId, patch);
           byId.set(o.operationId, { ...o, ...patch });
           changed = again = true;
@@ -420,12 +445,19 @@ export class SyncEngine {
     if (changed) this.emit();
   }
 
-  /** See `rekeyOnDuplicate`: one transaction (outbox + the phone's rows). */
-  private async rekeyRecord(create: OutboxOperation, all: readonly OutboxOperation[], t: number): Promise<void> {
+  /**
+   * See `rekeyOnDuplicate`: one transaction (outbox + the phone's rows). Code review H1 #7: the outbox is read again
+   * INSIDE the transaction — a check-out / break saved between the run's first read and this transaction moves with the
+   * check-in (never left on the old id). Returns false when the check-in is no longer one to re-key (changed meanwhile).
+   */
+  private async rekeyRecord(create: OutboxOperation, t: number): Promise<boolean> {
     const tx = this.deps.transaction ?? (<R>(f: () => Promise<R>) => f());
     const fromId = create.entityId;
     const toId = this.deps.uuid();
-    await tx(async () => {
+    return tx(async () => {
+      const all = await this.deps.store.listAll();
+      const now = all.find((o) => o.operationId === create.operationId);
+      if (!now || now.entityId !== fromId || !(now.status === 'FAILED' || now.status === 'QUEUED') || !this.deps.rekeyOnDuplicate?.(now)) return false;
       for (const o of all) {
         if (o.entity !== create.entity || o.entityId !== fromId || o.status === 'SYNCED' || o.status === 'SYNCING') continue;
         const patch: Partial<OutboxOperation> = { entityId: toId, updatedAt: t };
@@ -440,6 +472,7 @@ export class SyncEngine {
         await this.deps.store.update(o.operationId, patch);
       }
       await this.deps.onRekey?.(create.entity, fromId, toId);
+      return true;
     });
   }
 
@@ -471,7 +504,16 @@ export class SyncEngine {
       // Per-record order across the WHOLE outbox: a later op of a record never overtakes an earlier one that is
       // still queued (e.g. in backoff), in flight, blocked or in conflict. FAILED does not hold others back.
       const earliestOpen = new Map<string, OutboxOperation>();
-      for (const o of await this.deps.store.listAll()) {
+      const everything = await this.deps.store.listAll();
+      const byIdAll = new Map(everything.map((o) => [o.operationId, o]));
+      // Code review H1 #1: the earliest FAILED op of each record that holds the record's later ops (holdsFollowers).
+      const holding = new Map<string, OutboxOperation>();
+      for (const o of everything) {
+        if (o.status !== 'FAILED' || !this.deps.holdsFollowers?.(o)) continue;
+        const cur = holding.get(o.entityId);
+        if (!cur || o.seq < cur.seq) holding.set(o.entityId, o);
+      }
+      for (const o of everything) {
         if (!WAITS_FOR.has(o.status)) continue;
         const cur = earliestOpen.get(o.entityId);
         if (!cur || o.seq < cur.seq) earliestOpen.set(o.entityId, o);
@@ -492,7 +534,24 @@ export class SyncEngine {
           }
           continue;
         }
+        const holder = holding.get(op.entityId);
+        if (holder && holder.seq < op.seq) {
+          // Code review H1 #1: behind a refusal that may still be lifted (the day's check-in): not sent, waits on it.
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', dependsOn: holder.operationId, lastErrorCode: DEPENDENCY_REFUSED, lastErrorMessage: 'The change this one waits for was refused',
+            lastErrorDetails: withSticky(op, { dependsOn: holder.operationId, refusedCode: holder.lastErrorCode ?? null }), updatedAt: t,
+          });
+          report.failed++;
+          refusedNow++;
+          this.emit();
+          continue;
+        }
         if (!force && op.nextAttemptAt > t) continue;
+        const also = this.deps.alsoWaitsFor?.(op, everything);
+        if (also) {
+          const w = byIdAll.get(also) ?? (await this.deps.store.get(also));
+          if (w && w.status !== 'SYNCED' && !(w.status === 'FAILED' && this.finalRefusal(w))) continue;
+        }
         if (op.dependsOn) {
           const dep = await this.deps.store.get(op.dependsOn);
           if (!dep) {
@@ -504,7 +563,7 @@ export class SyncEngine {
             this.emit();
             continue;
           }
-          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentRefusal(o.lastErrorCode, o.lastErrorDetails)))(dep);
+          const final = dep.status === 'FAILED' && this.finalRefusal(dep);
           if (final || (dep.status === 'SYNCED' && dep.resolution === 'DISCARDED')) {
             // Simulator re-test (1): the change this one builds on was refused / removed — never stuck QUEUED silently.
             await this.deps.store.update(op.operationId, {
@@ -572,6 +631,10 @@ export class SyncEngine {
       }
       this.emit();
     }
+  }
+
+  private finalRefusal(o: OutboxOperation): boolean {
+    return (this.deps.isFinalRefusal ?? ((x: OutboxOperation) => permanentRefusal(x.lastErrorCode, x.lastErrorDetails)))(o);
   }
 
   private async applyResult(op: OutboxOperation, r: PushResult, report: SyncReport) {
@@ -647,7 +710,7 @@ export class SyncEngine {
           attempts: op.attempts + 1,
           lastErrorCode: code,
           lastErrorMessage: r.error?.message ?? null,
-          lastErrorDetails: again ? { ...(r.error?.details ?? {}), repeated: true } : (r.error?.details ?? null),
+          lastErrorDetails: withSticky(op, again ? { ...(r.error?.details ?? {}), repeated: true } : (r.error?.details ?? null)),
           updatedAt: t,
         });
         report.failed++;
@@ -657,7 +720,7 @@ export class SyncEngine {
         // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
         if (permanentRefusal(r.error?.code, r.error?.details)) {
           await this.deps.store.update(op.operationId, {
-            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: withSticky(op, r.error?.details), updatedAt: t,
           });
           report.failed++;
           return;
@@ -737,7 +800,7 @@ export class SyncEngine {
       attempts,
       lastErrorCode: code,
       lastErrorMessage: message ?? null,
-      lastErrorDetails: null,
+      lastErrorDetails: withSticky(op, null),
       nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }),
       updatedAt: this.now(),
     });
@@ -1021,6 +1084,35 @@ export class SyncEngine {
       if (op.entity === 'customer') await this.repointLocked(op.entityId, choice.existingId, closed);
       if (local) await local(op, choice.existingId);
       return this.deps.store.get(operationId);
+    });
+  }
+
+  /**
+   * Code review H1 #1: refused ops go back to the queue with the given patches (their order / waits), as ONE transaction
+   * under the sync lock, each under a NEW operationId (the server remembers its refusal under the old one and would
+   * answer it again); what waited on them follows the new ids. An op that is no longer FAILED (changed meanwhile) is
+   * left as it is. Returns how many changed.
+   */
+  async requeue(plan: readonly { operationId: string; patch: Partial<OutboxOperation> }[]): Promise<number> {
+    if (!plan.length) return 0;
+    const t = this.now();
+    return this.atomically(async () => {
+      const ids = new Map<string, string>();
+      for (const r of plan) {
+        const cur = await this.deps.store.get(r.operationId);
+        if (!cur || cur.status !== 'FAILED' || ids.has(r.operationId)) continue;
+        const newId = this.deps.uuid();
+        await this.deps.store.rekey(r.operationId, newId);
+        ids.set(r.operationId, newId);
+      }
+      for (const r of plan) {
+        const newId = ids.get(r.operationId);
+        if (!newId) continue;
+        const patch = { ...r.patch, attempts: 0, updatedAt: t };
+        if (patch.dependsOn) patch.dependsOn = ids.get(patch.dependsOn) ?? patch.dependsOn;
+        await this.deps.store.update(newId, patch);
+      }
+      return ids.size;
     });
   }
 

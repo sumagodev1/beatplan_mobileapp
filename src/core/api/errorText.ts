@@ -126,6 +126,8 @@ export const FIELD_REASONS = [
   'NO_FIX',
   // P10-S1: phone checks of check-in / check-out (never a silent no-op).
   'ALREADY_CHECKED_IN', 'ALREADY_CHECKED_OUT', 'NOT_CHECKED_IN',
+  // Code review H1 #5: the day was marked present by a correction without times (a correction with times, not a check-in).
+  'MARKED_BY_CORRECTION',
   // PHASE9 §3.3 breaks: phone checks, and the server's break refusals in words (src/core/fieldwork/breaks.ts).
   'BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN',
 ] as const;

@@ -2,7 +2,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { SYNCED_HISTORY, type CursorStore, type OutboxOperation, type OutboxStore, type PullDataset } from '../sync/types';
 import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
 import type { BackgroundSample } from '../native/types';
-import { EMPTY_STATE, type BufferState, type SampleStore, type StoredSample } from '../tracking/buffer';
+import { EMPTY_STATE, type BufferState, type SampleRange, type SampleStore, type StoredSample } from '../tracking/buffer';
 
 type Row = {
   operation_id: string; seq: number; entity: string; entity_id: string; op: string; action: string | null;
@@ -242,17 +242,20 @@ export class SqliteSampleStore implements SampleStore {
       }
     });
   }
-  // Simulator round 4 H1: `before` (ISO) keeps points of a check-in not accepted yet (t is an ISO time, UTC 'Z').
-  async count(before?: string) {
-    const r = before === undefined
-      ? await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL')
-      : await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL AND t < ?', [before]);
+  // Code review H1 #6: points inside a held range (a day waiting for its check-in / correction) stay (t: ISO, UTC 'Z').
+  private static heldSql(held?: readonly SampleRange[]): { sql: string; args: string[] } {
+    if (!held?.length) return { sql: '', args: [] };
+    const parts = held.map((h) => (h.until === null ? '(t >= ?)' : '(t >= ? AND t < ?)'));
+    return { sql: ` AND NOT (${parts.join(' OR ')})`, args: held.flatMap((h) => (h.until === null ? [h.from] : [h.from, h.until])) };
+  }
+  async count(held?: readonly SampleRange[]) {
+    const h = SqliteSampleStore.heldSql(held);
+    const r = await (await this.db()).getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL${h.sql}`, h.args);
     return r?.n ?? 0;
   }
-  async oldest(limit: number, before?: string) {
-    return before === undefined
-      ? (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL ORDER BY id LIMIT ?', [limit])).map(sampleOf)
-      : (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL AND t < ? ORDER BY id LIMIT ?', [before, limit])).map(sampleOf);
+  async oldest(limit: number, held?: readonly SampleRange[]) {
+    const h = SqliteSampleStore.heldSql(held);
+    return (await (await this.db()).getAllAsync<SampleRow>(`SELECT * FROM gps_samples WHERE sent_at IS NULL${h.sql} ORDER BY id LIMIT ?`, [...h.args, limit])).map(sampleOf);
   }
   async markSent(ids: readonly number[], at: number) {
     const db = await this.db();

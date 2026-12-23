@@ -44,6 +44,15 @@ export function checkInDuplicate(op: Pick<OutboxOperation, 'status' | 'lastError
 export function checkInOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   return checkInDuplicate(op) && (op.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason === ALREADY_CHECKED_IN;
 }
+/**
+ * Code review H1 #5: the day was marked present by a correction without times (`details.reason` MARKED_BY_CORRECTION,
+ * from the server or marked by the attendance pull). Final (a resend is refused the same way) and never removable: it is
+ * the only copy of the person's times — they go into a correction request instead (correctionPrefill).
+ */
+export const MARKED_BY_CORRECTION = 'MARKED_BY_CORRECTION';
+export function checkInMarkedByCorrection(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return checkInDuplicate(op) && (op.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason === MARKED_BY_CORRECTION;
+}
 /** Refused DUPLICATE again after it was sent again (the engine marks `repeated`): sending once more never helps. */
 export function checkInRefusedAgain(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   return checkInDuplicate(op) && (op.lastErrorDetails as { repeated?: unknown } | null | undefined)?.repeated === true;
@@ -60,7 +69,7 @@ export function rekeyableCheckIn(op: Pick<OutboxOperation, 'status' | 'lastError
 }
 /** The check-in is final (no Retry): the server has a check-in for that date, or refused this one twice. */
 export function checkInFinal(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
-  return checkInOnServer(op) || checkInRefusedAgain(op);
+  return checkInOnServer(op) || checkInRefusedAgain(op) || checkInMarkedByCorrection(op);
 }
 
 /**
@@ -107,4 +116,22 @@ export function isFinalRefusal(op: Pick<OutboxOperation, 'status' | 'lastErrorCo
     if (missing.some((k) => typeof k === 'string' && FIXABLE_EVIDENCE.has(k))) return false;
   }
   return true;
+}
+
+/**
+ * Code review H1 #5: the correction request a check-in refused MARKED_BY_CORRECTION leads to — its date, and the times
+ * the phone has (check-in from the refused op, check-out from the phone's copy of the day), in the organization's zone
+ * as HH:MM. Kind WRONG_TIME (both times), MISSED_CHECK_IN when there is no check-out yet.
+ */
+export function correctionPrefill(
+  op: Pick<OutboxOperation, 'payload' | 'lastErrorDetails'>,
+  checkOutAt: string | null,
+  clock: (iso: string) => string | null,
+): { date: string; kind: 'WRONG_TIME' | 'MISSED_CHECK_IN'; in: string | null; out: string | null } | null {
+  const p = (op.payload ?? {}) as Record<string, unknown>;
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const date = typeof d.date === 'string' ? d.date : typeof p.date === 'string' ? p.date : null;
+  if (!date) return null;
+  const inAt = typeof p.checkInAt === 'string' ? p.checkInAt : null;
+  return { date, kind: checkOutAt ? 'WRONG_TIME' : 'MISSED_CHECK_IN', in: inAt ? clock(inAt) : null, out: checkOutAt ? clock(checkOutAt) : null };
 }

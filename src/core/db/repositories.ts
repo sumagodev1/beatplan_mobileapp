@@ -488,6 +488,21 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const d = await db();
       await d.runAsync('UPDATE attendance SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
     },
+    /**
+     * Code review H1 #1: my days the server has a check-in for (its copy: accepted, or pulled — e.g. given by an approved
+     * correction), with no check-in of this phone still waiting on them. From `sinceDate` on.
+     */
+    async serverCheckIns(me: string | null | undefined, sinceDate: string): Promise<{ id: string; date: string; checkInAt: string; checkOutAt: string | null }[]> {
+      const d = await db();
+      const m = mineSql(me);
+      const rows = await d.getAllAsync<{ id: string; date: string; check_in_at: string; check_out_at: string | null }>(
+        `SELECT a.id, a.date, a.check_in_at, a.check_out_at FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.version IS NOT NULL AND a.date >= ?${m.sql}
+           AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.entity = 'attendance' AND o.entity_id = a.id AND o.op = 'CREATE' AND o.status <> 'SYNCED')
+         ORDER BY a.check_in_at`,
+        [sinceDate, ...m.args],
+      );
+      return rows.map((r) => ({ id: r.id, date: r.date, checkInAt: r.check_in_at, checkOutAt: r.check_out_at }));
+    },
     /** Simulator round 4 H1: drops a server placeholder of the day this phone's check-in replaces. */
     async remove(id: string) {
       const d = await db();
@@ -853,7 +868,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
           // Simulator round 4 H1: the server's placeholder of a day (leave / closed day, no check-in) that this phone's
           // own check-in replaces — not sent yet — is not stored again: one day per date. The server soft-deletes the
           // placeholder when the check-in arrives (its tombstone follows).
-          if (dataset === 'attendance' && !ch.deleted && ch.record && !ch.record.checkInAt && typeof ch.record.date === 'string' && (await replacedByLocalCheckIn(ch.id, ch.record))) continue;
+          // Code review H1 #5: a day marked by a correction (source CORRECTION) is never such a placeholder: it is stored.
+          const byCorrection = dataset === 'attendance' && !ch.deleted && !!ch.record && !ch.record.checkInAt && ch.record.source === 'CORRECTION';
+          if (dataset === 'attendance' && !ch.deleted && ch.record && !ch.record.checkInAt && !byCorrection && typeof ch.record.date === 'string' && (await replacedByLocalCheckIn(ch.id, ch.record))) continue;
+          // …and a check-in of this phone refused DUPLICATE for that date learns that the day was marked by a correction.
+          if (byCorrection && typeof ch.record?.date === 'string' && typeof ch.record.userId === 'string') {
+            await d.runAsync(
+              `UPDATE outbox SET last_error_details = ? WHERE entity = 'attendance' AND op = 'CREATE' AND status = 'FAILED' AND last_error_code = 'DUPLICATE'
+                 AND entity_id IN (SELECT a.id FROM attendance a WHERE a.date = ? AND (a.user_id = ? OR a.user_id IS NULL))`,
+              [JSON.stringify({ reason: 'MARKED_BY_CORRECTION', date: ch.record.date, dayId: ch.id }), ch.record.date, ch.record.userId],
+            );
+          }
           // …and a check-in of this phone refused DUPLICATE learns here whether the server really has a check-in for that
           // date (then it is final, with its own words; otherwise Retry sends it again — refusals.ts checkInOnServer).
           if (dataset === 'attendance' && !ch.deleted && ch.record?.checkInAt && typeof ch.record.date === 'string' && typeof ch.record.userId === 'string') {
