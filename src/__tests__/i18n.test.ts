@@ -87,7 +87,8 @@ describe('P10-I18N: words the user sees', () => {
   // Not checked: term.* (the defaults) and disclosure.* (consent text, versioned: it must stay as agreed).
   const texts = (dict: Tree) => Object.entries(flatten(dict)).filter(([k]) => !/^(term|disclosure)\./.test(k)).map(([k, v]) => [k, v.replace(/{{\w+}}/g, '')] as const);
   it('English texts have no hard-coded business noun', () => {
-    const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories|attendance|manager|employee|approval)s?\b/i;
+    const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories|attendance|manager|employee|approval|position)s?\b/i;
+    // a11y tab position is "tab 2 of 5"; GPS points are "location points", a position is a place in the hierarchy.
     const bad = texts(en).filter(([, v]) => noun.test(v)).map(([k]) => k);
     expect(bad).toEqual([]);
   });

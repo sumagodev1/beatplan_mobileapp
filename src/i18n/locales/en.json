@@ -1558,11 +1558,11 @@
     "notifyBody": "Only during working hours. It stops when you check out.",
     "openPermissions": "Open permissions",
     "sendNow": "Send now",
-    "waiting_one": "{{n}} position waiting on this phone",
-    "waiting_other": "{{n}} positions waiting on this phone",
+    "waiting_one": "{{n}} location point waiting on this phone",
+    "waiting_other": "{{n}} location points waiting on this phone",
     "lastSent": "Last sent {{time}}",
-    "dropped_one": "{{count}} position could not be kept on this phone (storage limit or an invalid reading). Your organization is told how many.",
-    "dropped_other": "{{count}} positions could not be kept on this phone (storage limit or invalid readings). Your organization is told how many.",
+    "dropped_one": "{{count}} location point could not be kept on this phone (storage limit or an invalid reading). Your organization is told how many.",
+    "dropped_other": "{{count}} location points could not be kept on this phone (storage limit or invalid readings). Your organization is told how many.",
     "reason": {
       "NO_CONFIG": "Tracking is not used for you.",
       "MODE_DISABLED": "Your organization does not track location in the background.",
@@ -1575,7 +1575,7 @@
       "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
       "LOGGED_OUT": "Stopped: signed out."
     },
-    "uploadPaused": "Positions are kept on this phone and will be sent later. {{reason}}"
+    "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}"
   },
   "team": {
     "title": "My {{team}}",
@@ -1639,7 +1639,7 @@
     "map": {
       "title": "{{team}} map",
       "listMode": "List view (map not set up yet)",
-      "empty": "No positions to show.",
+      "empty": "No locations to show.",
       "atCustomer": "At {{name}}"
     },
     "day": {
@@ -1670,7 +1670,7 @@
       "listMode": "Shown as a list until the map is set up.",
       "distance": "Distance",
       "km": "{{km}} km",
-      "points": "Positions",
+      "points": "Location points",
       "empty": "Nothing recorded for this day.",
       "visit": "{{visit}}",
       "fromCustomer": "{{m}} m from the {{customer}}",
@@ -2167,8 +2167,8 @@
   },
   "map": {
     "title": "My day on the map",
-    "listMode": "Your organization has not set up the map yet. Your positions are listed below.",
-    "empty": "No positions recorded on this phone today.",
+    "listMode": "Your organization has not set up the map yet. Your location points are listed below.",
+    "empty": "No location points recorded on this phone today.",
     "accuracy": "±{{m}} m",
     "mock": "fake location"
   },
@@ -2438,8 +2438,8 @@
     "ops_other": "{{count}} changes",
     "files_one": "{{count}} photo or file",
     "files_other": "{{count}} photos or files",
-    "samples_one": "{{count}} location",
-    "samples_other": "{{count}} locations",
+    "samples_one": "{{count}} location point",
+    "samples_other": "{{count}} location points",
     "drafts_one": "{{count}} saved draft",
     "drafts_other": "{{count}} saved drafts"
   },
