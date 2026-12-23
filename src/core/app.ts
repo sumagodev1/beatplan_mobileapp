@@ -2338,12 +2338,12 @@ export const actions = {
     const id = existing?.id ?? uuid();
     // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
     const earlierOut = (await engine.listOperations()).filter((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.entityId !== id && o.status !== 'SYNCED').at(-1);
-    const rec = { id, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
+    const rec = { id, userId: get().bootstrap?.user.id ?? null, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...omitKey(rec, 'userId'), ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
     if (selfie) await refreshCounts();
@@ -2424,9 +2424,11 @@ export const actions = {
    */
   async workingDay(): Promise<{ day: WithSync<Attendance> | null; today: string; carried: boolean }> {
     const today = todayStr();
-    const open = await repos.attendance.openDay(today);
+    // Review 2 #1: only my own days (a manager's phone holds the team's too).
+    const me = get().bootstrap?.user.id ?? null;
+    const open = await repos.attendance.openDay(today, me);
     if (open) return { day: open, today, carried: open.date < today };
-    return { day: await repos.attendance.forDate(today), today, carried: false };
+    return { day: await repos.attendance.forDate(today, me), today, carried: false };
   },
   /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {
@@ -3362,7 +3364,7 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     const start = dayId ? (await engine.unsyncedOpsFor(dayId)).filter((o) => o.op === 'ACTION' && o.action === START_FIELD_WORK).at(-1) : undefined;
     if (start) candidates.push(start);
   }
-  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date))?.id);
+  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date, get().bootstrap?.user.id ?? null))?.id);
   let newest: OutboxOperation | null = null;
   for (const c of candidates) if (!newest || c.seq > newest.seq) newest = c;
   for (const id of refs) {
@@ -3587,6 +3589,12 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/** A copy without one key (the person's id is the server's, never sent). */
+function omitKey<T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> {
+  const c = { ...o };
+  delete c[k];
+  return c;
 }
 export { trackBreaks } from './fieldwork/breaks';
 export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {

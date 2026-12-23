@@ -70,6 +70,7 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
     id: String(r.id), date: String(r.date), checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat),
     checkInLng: num(r.check_in_lng), checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat),
     checkOutLng: num(r.check_out_lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+    userId: str(r.user_id),
   };
 }
 
@@ -408,32 +409,39 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /**
+   * Review 2 #1: a manager's phone also holds the team's attendance days (the pull covers the visible scope). The person's
+   * own day = rows of `me`, or rows created on this phone before the server named the person (user_id NULL).
+   */
+  const mineSql = (me: string | null | undefined) => (me ? { sql: ' AND (a.user_id = ? OR a.user_id IS NULL)', args: [me] } : { sql: '', args: [] as string[] });
   const attendance = {
-    async forDate(date: string) {
+    async forDate(date: string, me: string | null | undefined) {
       const d = await db();
-      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
+      const m = mineSql(me);
+      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql} ORDER BY a.user_id IS NULL, a.updated_at DESC LIMIT 1`, [date, ...m.args]);
       return r ? attendanceFromRow(r) : null;
     },
     /**
      * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
-     * one), on or before `maxDate`: a night shift or a day left open past midnight.
+     * one), on or before `maxDate`: a night shift or a day left open past midnight. Only the person's own days.
      */
-    async openDay(maxDate: string) {
+    async openDay(maxDate: string, me: string | null | undefined) {
       const d = await db();
+      const m = mineSql(me);
       const r = await d.getFirstAsync<R>(
-        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ? ORDER BY a.date DESC LIMIT 1`,
-        [maxDate],
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ?${m.sql} ORDER BY a.date DESC LIMIT 1`,
+        [maxDate, ...m.args],
       );
       return r ? attendanceFromRow(r) : null;
     },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(
-        `INSERT INTO attendance (id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
+        `INSERT INTO attendance (id, user_id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET user_id=COALESCE(excluded.user_id, attendance.user_id), check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
          check_in_lng=excluded.check_in_lng, check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat,
          check_out_lng=excluded.check_out_lng, version=excluded.version, updated_at=excluded.updated_at`,
-        [a.id, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
+        [a.id, a.userId ?? null, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
       );
     },
     /** PHASE9 §3.3: the extended AttendanceRecord as last sent by the server (status codes, flags, geofence …). */
@@ -863,6 +871,7 @@ function fromCamelAttendance(r: R): Attendance {
   return {
     id: String(r.id), date: String(r.date), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng), version: num(r.version),
+    userId: str(r.userId),
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;

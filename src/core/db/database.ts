@@ -142,6 +142,22 @@ export const MIGRATIONS: string[] = [
   // already hold Phase 10 data are all unsent, which is what they are).
   `ALTER TABLE gps_samples ADD COLUMN sent_at INTEGER;
    CREATE INDEX IF NOT EXISTS idx_gps_samples_sent ON gps_samples(sent_at, id);`,
+  // Review 2 #1: the attendance pull holds the caller's whole visible scope (a manager's team), so a date is not unique
+  // and every row says whose day it is. Rebuilt with user_id, without UNIQUE(date). Kept: rows with unsent work of this
+  // phone (its own days; user_id NULL = created here) and rows whose stored server record names the person; the rest
+  // (old rows that cannot be told apart) come back with the attendance pull, whose cursor is cleared.
+  `CREATE TABLE attendance_v2 (id TEXT PRIMARY KEY NOT NULL, user_id TEXT, date TEXT NOT NULL, check_in_at TEXT, check_in_lat REAL,
+     check_in_lng REAL, check_out_at TEXT, check_out_lat REAL, check_out_lng REAL, version INTEGER, updated_at INTEGER NOT NULL, data TEXT);
+   INSERT INTO attendance_v2 (id, user_id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at, data)
+     SELECT id, CASE WHEN json_valid(data) THEN json_extract(data, '$.userId') END, date, check_in_at, check_in_lat, check_in_lng,
+            check_out_at, check_out_lat, check_out_lng, version, updated_at, data
+       FROM attendance
+      WHERE id IN (SELECT entity_id FROM outbox WHERE entity = 'attendance' AND status != 'SYNCED')
+         OR (json_valid(data) AND json_extract(data, '$.userId') IS NOT NULL);
+   DROP TABLE attendance;
+   ALTER TABLE attendance_v2 RENAME TO attendance;
+   CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
+   DELETE FROM sync_cursors WHERE dataset = 'attendance';`,
 ];
 
 async function getKey(): Promise<string> {

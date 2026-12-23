@@ -277,7 +277,7 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
       useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'America/Los_Angeles' } } as never });
       expect(todayStr()).toBe('2026-12-22');
       await actions.syncTracking();
-      expect(forDate).toHaveBeenLastCalledWith('2026-12-22');
+      expect(forDate).toHaveBeenLastCalledWith('2026-12-22', useApp.getState().bootstrap!.user.id);
       useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'Pacific/Kiritimati' } } as never });
       expect(todayStr()).toBe('2026-12-23');
     } finally {
@@ -580,7 +580,7 @@ describe('P10-S1: a day left open past midnight', () => {
     const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
     const w = await actions.workingDay();
-    expect(open).toHaveBeenCalledWith(orgToday());
+    expect(open).toHaveBeenCalledWith(orgToday(), useApp.getState().bootstrap!.user.id);
     expect(w).toMatchObject({ day: { id: 'att-y' }, carried: w.today > '2026-12-22' });
     open.mockResolvedValue(null);
     expect(await actions.workingDay()).toMatchObject({ day: null, carried: false });

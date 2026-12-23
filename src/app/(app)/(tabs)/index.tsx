@@ -59,7 +59,7 @@ export default function Home() {
   const trackerProblem = useApp((s) => s.tracker.reason === 'PERMISSION');
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
-    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
+    const [att, visits] = await Promise.all([repos.attendance.forDate(today, meId), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
     const fieldStartedAt = att && fieldStep ? await actions.fieldWorkStartedAt().catch(() => null) : null;
     // PHASE9 §3.3: a running break on the open day (policy attendance.trackBreaks).
     const onBreakSince = breaksOn && att?.checkInAt && !att.checkOutAt ? ((await actions.dayBreaks().catch(() => null))?.onBreakSince ?? null) : null;
