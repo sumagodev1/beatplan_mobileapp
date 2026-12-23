@@ -66,7 +66,7 @@ export function useVisitForm(visitId: string, need: VisitFormNeed | null, active
   const opening = !!need && (status === 'LOADING' || (status === 'READY' && !session.ready));
   /** A required form that is not ready to send blocks Complete (the server would refuse EVIDENCE_REQUIRED form). */
   const blocked = !!need?.required && !(status === 'READY' && session.ready);
-  return { need, status, form, schema, masters, session, newer: !!form && ((q.data?.status === 'READY' && q.data.newer) || (!!fresh && fresh.version > form.version)), retry: q.reload, errors, wire, blocked, opening };
+  return { need, status, form, schema, masters, session, newer: !!form && ((q.data?.status === 'READY' && q.data.newer) || (!!fresh && fresh.version > form.version)), retry: q.reload, errors, wire, blocked, opening, filled };
 }
 export type VisitFormState = ReturnType<typeof useVisitForm>;
 

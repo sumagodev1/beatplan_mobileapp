@@ -303,7 +303,11 @@
       "retry": "Try again",
       "settings": "Open settings",
       "continue": "Check in without location"
-    }
+    },
+    "cancelCompleteTitle": "Discard what you filled?",
+    "cancelCompleteBody": "The outcome, notes, form answers, follow-up and photos of this {{visit}} will be removed from this phone.",
+    "keepEditing": "Keep editing",
+    "discardCompletion": "Discard"
   },
   "customers": {
     "title": "{{customers}}",

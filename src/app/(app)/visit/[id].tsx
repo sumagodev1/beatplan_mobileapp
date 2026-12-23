@@ -417,17 +417,28 @@ function VisitScreen() {
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
         <Button
+          testID="visit-cancel"
           title={t('common.cancel')}
           variant="ghost"
           onPress={() => {
-            if (mode === 'complete') {
-              setFollowUp(EMPTY_FOLLOW_UP);
-              setFollowUpErrors({});
-              void autosave.clear();
-              void vf.session.discard();
-              setFormErrorsShown(false);
-            }
-            setMode(null);
+            const close = () => {
+              if (mode === 'complete') {
+                setFollowUp(EMPTY_FOLLOW_UP);
+                setFollowUpErrors({});
+                void autosave.clear();
+                void vf.session.discard();
+                setFormErrorsShown(false);
+              }
+              setMode(null);
+            };
+            // Review 2 #16: Cancel throws away what was filled in Complete (outcome, notes, form answers, follow-up,
+            // evidence) — asked first.
+            const filled = mode === 'complete' && (!!choice || !!notes.trim() || !!followUp.kind || photos.length > 0 || !!signature || docs.length > 0 || vf.filled);
+            if (!filled) return close();
+            Alert.alert(t('visit.cancelCompleteTitle'), t('visit.cancelCompleteBody'), [
+              { text: t('visit.keepEditing'), style: 'cancel' },
+              { text: t('visit.discardCompletion'), style: 'destructive', onPress: close },
+            ]);
           }}
         />
       </>
