@@ -1,0 +1,106 @@
+/**
+ * The real migrations, wipe and transaction queue on a real SQLite engine (node:sqlite stand-in for expo-sqlite).
+ * Review H1 (wipe covers every table) and H6 (overlapping write transactions).
+ */
+import * as SQLite from 'expo-sqlite';
+import { getDb, transactionActive, userTables, wipeDatabase } from '../core/db/database';
+import { SqliteOutboxStore, SqliteSampleStore } from '../core/db/sqliteStores';
+import type { BackgroundSample } from '../core/native/types';
+import type { FakeSQLiteDatabase, NodeSqliteModule } from '../testing/nodeSqlite';
+
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
+jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn(async () => new Uint8Array(32).fill(7)) }));
+jest.mock('../core/storage', () => {
+  const mem = new Map<string, string>();
+  return {
+    KEYS: { dbKey: 'dbKey' },
+    secure: {
+      get: jest.fn(async (k: string) => mem.get(k) ?? null),
+      set: jest.fn(async (k: string, v: string) => void mem.set(k, v)),
+      remove: jest.fn(async (k: string) => void mem.delete(k)),
+    },
+  };
+});
+
+const fake = SQLite as unknown as NodeSqliteModule;
+const sample = (i: number): BackgroundSample => ({ t: new Date(Date.UTC(2026, 11, 23, 9, 0, i)).toISOString(), lat: 19 + i / 1e4, lng: 73, acc: 5, speed: null, heading: null, isMock: false, battery: 0.8, provider: 'mock' });
+const count = async (table: string) => ((await (await getDb()).getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))?.n ?? -1);
+
+async function visitSave(id: string, fail = false) {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('INSERT INTO visits (id, customer_id, planned_date, status, updated_at) VALUES (?, ?, ?, ?, ?)', [id, 'c-1', '2026-12-23', 'PLANNED', 1]);
+    for (let i = 0; i < 5; i++) await db.getFirstAsync('SELECT 1');
+    if (fail) throw new Error('boom');
+    await db.runAsync(
+      "INSERT INTO outbox (operation_id, seq, entity, entity_id, op, payload, status, client_time, created_at, updated_at) VALUES (?, ?, 'visit', ?, 'CREATE', '{}', 'QUEUED', 'x', 1, 1)",
+      [`op-${id}`, Math.floor(Math.random() * 1e9), id],
+    );
+  });
+}
+
+describe('database (real SQLite)', () => {
+  it('H1: the wipe empties every table the migrations created — gps_samples included', async () => {
+    const db = await getDb();
+    const tables = await userTables(db);
+    expect(tables).toEqual(expect.arrayContaining(['gps_samples', 'outbox', 'files', 'field_records', 'session_vault', 'visits', 'customers', 'op_log']));
+    await new SqliteSampleStore(getDb).append([sample(1), sample(2)]);
+    await visitSave('v-wipe');
+    await db.runAsync("INSERT INTO session_vault (key, value) VALUES ('k', 'v')");
+    await db.runAsync("INSERT INTO files (id, purpose, local_uri, mime, size_bytes, sha256, status, created_at, updated_at) VALUES ('f1', 'VISIT_PHOTO', 'evidence/f1.jpg', 'image/jpeg', 1, 'x', 'PENDING', 1, 1)");
+    expect(await count('gps_samples')).toBe(2);
+    await wipeDatabase();
+    for (const t of tables) expect([t, await count(t)]).toEqual([t, 0]);
+  });
+
+  it('H6: a GPS append overlapping a visit save — both commit, nothing half-written', async () => {
+    await wipeDatabase();
+    const store = new SqliteSampleStore(getDb);
+    await Promise.all([visitSave('v-1'), store.append(Array.from({ length: 30 }, (_, i) => sample(i))), visitSave('v-2'), store.append([sample(99)])]);
+    expect(await count('visits')).toBe(2);
+    expect(await count('outbox')).toBe(2);
+    expect(await count('gps_samples')).toBe(31);
+    expect(transactionActive()).toBe(false);
+  });
+
+  it('H6: a failing transaction rolls back only its own writes, the overlapping one is kept', async () => {
+    await wipeDatabase();
+    const store = new SqliteSampleStore(getDb);
+    const results = await Promise.allSettled([visitSave('v-bad', true), store.append([sample(1), sample(2), sample(3)]), visitSave('v-ok')]);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+    const db = await getDb();
+    expect(await db.getAllAsync<{ id: string }>('SELECT id FROM visits ORDER BY id')).toEqual([{ id: 'v-ok' }]);
+    expect(await count('gps_samples')).toBe(3);
+    expect(await count('outbox')).toBe(1);
+  });
+
+  it('H6: the queue runs transactions one at a time (BEGIN … COMMIT never interleave)', async () => {
+    await wipeDatabase();
+    const db = (await getDb()) as unknown as FakeSQLiteDatabase;
+    db.log.length = 0;
+    await Promise.all([visitSave('a'), new SqliteSampleStore(getDb).append([sample(5)]), visitSave('b')]);
+    const tx = db.log.filter((l) => l === 'BEGIN' || l === 'COMMIT' || l === 'ROLLBACK');
+    expect(tx).toEqual(['BEGIN', 'COMMIT', 'BEGIN', 'COMMIT', 'BEGIN', 'COMMIT']);
+  });
+
+  it('H6 (why): without the queue the same overlap breaks — proves the stand-in reproduces the bug', async () => {
+    const raw = await fake.openDatabaseAsync('raw-check.db');
+    await raw.execAsync('CREATE TABLE t (v INTEGER)');
+    const write = (v: number) =>
+      raw.withTransactionAsync(async () => {
+        await raw.runAsync('INSERT INTO t (v) VALUES (?)', [v]);
+        await raw.getFirstAsync('SELECT 1');
+        await raw.runAsync('INSERT INTO t (v) VALUES (?)', [v]);
+      });
+    const r = await Promise.allSettled([write(1), write(2)]);
+    expect(r.some((x) => x.status === 'rejected')).toBe(true);
+  });
+
+  it('outbox store works on the real schema (smoke)', async () => {
+    await wipeDatabase();
+    const outbox = new SqliteOutboxStore(getDb);
+    expect(await outbox.nextSeq()).toBe(1);
+  });
+});

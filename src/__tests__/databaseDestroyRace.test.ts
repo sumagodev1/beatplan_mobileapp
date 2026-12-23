@@ -21,6 +21,7 @@ jest.mock('expo-sqlite', () => ({
         if (sql.startsWith('DELETE')) mockOrder.push(`rows-deleted#${id}`);
       }),
       getFirstAsync: jest.fn(async () => ({ user_version: 99 })),
+      getAllAsync: jest.fn(async () => [{ name: 'outbox' }, { name: 'gps_samples' }]),
       withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
       closeAsync: jest.fn(async () => {
         closed = true;
