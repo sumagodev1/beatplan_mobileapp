@@ -665,7 +665,8 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
     >
       <IconChip name={icon} tone="hero" size={44} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
+        {/* Simulator round 5 L7: two lines, so "New claim" / "Apply for leave" are whole at the largest text. */}
+        <Text numberOfLines={2} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text numberOfLines={1} style={{ color: t.onHeroMuted, fontSize: font.sm }}>{subtitle}</Text> : null}
       </View>
       {loading ? (

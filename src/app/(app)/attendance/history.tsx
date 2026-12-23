@@ -164,9 +164,10 @@ function History() {
       >
         {tab === 'days' ? (
           <>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <Button testID="history-prev" variant="secondary" icon="back" title={t('attHistory.prev')} onPress={() => setMonth(shiftMonth(month, -1))} style={{ flex: 1 }} />
-              <Button testID="history-next" variant="secondary" title={t('attHistory.next')} disabled={month >= today.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} style={{ flex: 1 }} />
+            {/* Simulator round 5 L7: at the largest text the two buttons go one under the other (words stay whole). */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm }}>
+              <Button testID="history-prev" variant="secondary" icon="back" title={t('attHistory.prev')} onPress={() => setMonth(shiftMonth(month, -1))} style={{ flexGrow: 1, flexBasis: 140 }} />
+              <Button testID="history-next" variant="secondary" title={t('attHistory.next')} disabled={month >= today.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} style={{ flexGrow: 1, flexBasis: 140 }} />
             </View>
             <SectionLabel testID="history-month" text={formatMonth(month, i18n.language)} />
             {daysBody}

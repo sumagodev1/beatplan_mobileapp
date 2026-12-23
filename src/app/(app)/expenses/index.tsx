@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { router } from 'expo-router';
-import { FlatList, View } from 'react-native';
+import { FlatList, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
 import { canSubmitExpenses, canViewExpenses } from '../../../core/authz';
@@ -46,7 +46,8 @@ function Claims() {
   let body;
   if (loading && !data) body = <Loading variant="list" />;
   else if (error && !data) body = <ErrorView message={t('errors.UNKNOWN')} onRetry={reload} />;
-  else if (!claims.length) body = <Empty icon="receipt" message={t('expenses.empty')} />;
+  // Simulator round 5 L7: at the largest text (offline banner shown) the empty state scrolls instead of overlapping it.
+  else if (!claims.length) body = <ScrollView contentContainerStyle={{ flexGrow: 1 }}><Empty icon="receipt" message={t('expenses.empty')} /></ScrollView>;
   else {
     body = (
       <FlatList
