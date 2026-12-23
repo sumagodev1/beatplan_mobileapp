@@ -525,7 +525,7 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
       expect(screen.queryByTestId('visit-nofix-settings')).toBeNull();
       expect(checkIn).not.toHaveBeenCalled();
       await act(async () => fireEvent.press(screen.getByTestId('visit-nofix-continue')));
-      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, null));
+      await waitFor(() => expect(checkIn).toHaveBeenCalledWith(visits[0]!.id, null, 'UNAVAILABLE'));
     });
 
     it('a position → straight check-in; a customer without coordinates → no radius rule (no question)', async () => {

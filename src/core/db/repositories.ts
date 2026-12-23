@@ -621,6 +621,16 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   /** Applies server state locally. Local records with unsynced edits are never overwritten by a pull. */
   const applier: LocalApplier = {
     async onAccepted(op: OutboxOperation, result: PushResult) {
+      if (op.entity === 'visit' && op.op === 'ACTION' && op.action === 'leave_joint') {
+        // Simulator H7 / PHASE10 §11.8: after leaving, my JOINT copy goes (the pull stops sending it); never while
+        // other unsynced work of this phone names the visit.
+        const d = await db();
+        await d.runAsync(
+          "DELETE FROM visits WHERE id = ? AND id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED' AND operation_id != ?)",
+          [op.entityId, op.operationId],
+        );
+        return;
+      }
       if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);
       else if (result.serverVersion != null) await setVersion(op.entity, op.entityId, result.serverVersion);
     },

@@ -198,9 +198,10 @@ function VisitScreen() {
   const flow = wf;
   async function checkIn(withoutLocation = false) {
     const rule = radiusRuleOf(visitPolicy, radiusFallback, data?.customer);
+    const reason = noFix?.reason ?? null;
     setNoFix(null);
     if (withoutLocation) {
-      await run(async () => actions.checkInVisit(visit!.id, null));
+      await run(async () => actions.checkInVisit(visit!.id, null, reason));
       return;
     }
     const tr = transitionFor(flow, visit!.status, 'check_in');

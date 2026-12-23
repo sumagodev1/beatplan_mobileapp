@@ -61,7 +61,7 @@ import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
 import { CUSTOMER_LEFT_SCOPE, PHASE9_PULL_DATASETS } from './sync/types';
-import { attendanceGate } from './fieldwork/visitRequirements';
+import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
@@ -1390,9 +1390,10 @@ export const actions = {
   },
 
   // ---------- field actions (offline-first: local write + outbox in ONE transaction) ----------
-  async checkInVisit(visitId: string, loc: Coords | null) {
+  /** `noFixReason` (simulator H8, §11.8): why there is no position when the radius rule applies (server flags NO_FIX). */
+  async checkInVisit(visitId: string, loc: Coords | null, noFixReason: NoFixReason | null = null) {
     assertFieldAction('visit.execute');
-    return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString() }, loc);
+    return transitionVisit(visitId, 'check_in', { checkInAt: new Date().toISOString(), ...(!loc && noFixReason ? { noFixReason } : {}) }, loc);
   },
   /**
    * `loc`: the device position now — sent as `lat` / `lng` (§11.8.7), stored by the server as check-out GPS.
