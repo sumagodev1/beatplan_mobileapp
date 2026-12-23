@@ -1047,14 +1047,16 @@ export function createMockApi(deps: {
           : { changes: demoTerminology.map((t) => ({ entity: 'term', id: t.key, version: 1, deleted: false, record: t })), nextCursor: 't1', hasMore: false, resetRequired: false };
       }
       const entity = dataset === 'customers' ? 'customer' : dataset === 'visits' ? 'visit' : 'attendance';
-      // Mirrors visit-execution enrich (sim run 2 H1): active participants on every visit, and `role` OWNER for the
-      // viewer's own, JOINT for every other one — the server's marking that made a manager's phone count all.
+      // Mirrors visit-execution enrich (backend 9fc50cf, §11.10 H1): active participants on every visit; `role` OWNER
+      // for the viewer's own, JOINT only when the viewer is an active joint participant, otherwise no role at all.
       const viewer = (await currentUser()).id;
-      const visitView = (r: Record<string, unknown>, me: string) => ({
-        ...r,
-        participants: Array.isArray(r.participants) ? (r.participants as { leftAt?: unknown }[]).filter((p) => !p.leftAt) : r.userId ? [{ userId: r.userId, name: null, role: 'PRIMARY' }] : [],
-        role: r.userId === me ? 'OWNER' : 'JOINT',
-      });
+      const visitView = (r: Record<string, unknown>, me: string) => {
+        const { role: _old, ...rest } = r;
+        void _old;
+        const active = Array.isArray(r.participants) ? (r.participants as { userId?: unknown; role?: unknown; leftAt?: unknown }[]).filter((p) => !p.leftAt) : r.userId ? [{ userId: r.userId, name: null, role: 'PRIMARY' }] : [];
+        const role = r.userId === me ? 'OWNER' : active.some((p) => p.userId === me && p.role === 'JOINT') ? 'JOINT' : null;
+        return { ...rest, participants: active, ...(role ? { role } : {}) };
+      };
       const since = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
       if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
       const rows = Object.values(s.records[entity]).filter((r) => r._seq > since).sort((a, b) => a._seq - b._seq);
