@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
+import { isCode } from '../../../core/codes';
 import { cancelText, SYSTEM_CANCEL_REASONS } from '../../../core/ownPlan';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
@@ -388,7 +389,7 @@ function ApprovalDetailScreen() {
                   {h.onBehalfOf ? ` ${t('approvals.onBehalfOf', { name: h.onBehalfOf.name })}` : ''}
                 </Body>
                 <Body muted>{formatDateTime(h.createdAt, i18n.language)}</Body>
-                {h.comment ? <Body>{!h.actor && SYSTEM_CANCEL_REASONS.includes(h.comment) ? t(cancelText(h.comment).key) : t('approvals.comment', { text: h.comment })}</Body> : null}
+                {h.comment && (h.actor || SYSTEM_CANCEL_REASONS.includes(h.comment) || !isCode(h.comment)) ? <Body>{!h.actor && SYSTEM_CANCEL_REASONS.includes(h.comment) ? t(cancelText(h.comment).key) : t('approvals.comment', { text: h.comment })}</Body> : null}
               </View>
             ))}
           </Card>

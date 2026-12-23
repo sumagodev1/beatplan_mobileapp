@@ -4,6 +4,7 @@
  */
 import { validationIssues, type ErrorText } from './api/errorText';
 import { ApiError, detailString } from './api/types';
+import { isCode } from './codes';
 import type { PullChange } from './sync/types';
 import { isLiveItem, type Plan, type PlanItemInputWire, type PlanItemPatchWire } from './plans';
 
@@ -37,7 +38,8 @@ export function cancelText(reason: string | null, status: string | null = null):
   if (reason === DAY_PASSED) return { key: 'fieldScreens.plan.dayPassed' };
   if (reason && SYSTEM_CANCEL_REASONS.includes(reason)) return { key: `fieldScreens.plan.cancelled.${reason}` };
   const key = `fieldScreens.plan.cancelled.${status === REJECTED ? 'rejected' : 'other'}`;
-  return reason?.trim() ? { key: `${key}Because`, params: { reason: reason.trim() } } : { key };
+  // A code this build does not know is not a reason a person can read (P10-I18N1).
+  return reason?.trim() && !isCode(reason.trim()) ? { key: `${key}Because`, params: { reason: reason.trim() } } : { key };
 }
 
 /** Its day ended before it was approved: the server cancels it (every 30 min), the phone says so at once. */

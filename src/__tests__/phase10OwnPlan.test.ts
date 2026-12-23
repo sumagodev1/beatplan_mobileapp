@@ -157,6 +157,8 @@ describe('what may be done', () => {
       expect([key, typeof key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en)]).toEqual([key, 'string']);
     }
     expect(cancelText(' Too many stops ', 'REJECTED')).toEqual({ key: 'fieldScreens.plan.cancelled.rejectedBecause', params: { reason: 'Too many stops' } });
+    // P10-I18N1: a system code this build does not know is left out, never shown.
+    expect(cancelText('SOME_NEW_REASON')).toEqual({ key: 'fieldScreens.plan.cancelled.other' });
   });
   it.each(['WEEK_PLAN_COVERS', 'NON_WORKING_DAY', 'NO_VALID_ITEMS'])('§11.9.7 the system cancels a draft (%s): out of the pull with the reason, and the owner is told', async (reason) => {
     const s = server();
