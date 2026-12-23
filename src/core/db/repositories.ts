@@ -1,4 +1,5 @@
 import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
+import { JOINED_BY_ME_SQL } from '../fieldwork/visitWire';
 import { closedDayOp } from '../fieldwork/breaks';
 import { isFinalRefusal } from '../sync/refusals';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -353,13 +354,16 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      */
     async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null; joint?: boolean })[]> {
       const d = await db();
-      // Simulator H7: a visit I joined (the server's copy says role JOINT) is in my list too, marked joint.
-      const jointSql = `(CASE WHEN json_valid(v.data) THEN json_extract(v.data, '$.role') END) = 'JOINT'`;
-      const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT COALESCE(${jointSql}, 0)`;
+      // Simulator H7 / sim run 2 H1: a visit I really joined (I am an active JOINT participant) is in my list too,
+      // marked joint — never every team visit the server marked role JOINT. Read from the stored copy, so rows stored
+      // by an earlier build are right at once.
+      const me = owner ? ('mine' in owner ? owner.mine : owner.team) : null;
+      const jointSql = me ? JOINED_BY_ME_SQL : '0';
+      const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT ${jointSql}`;
       const rows = await d.getAllAsync<R>(
-        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, COALESCE(${jointSql}, 0) AS joint, ${SYNC_STATUS_SQL('v')}
+        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
-        owner ? [date, 'mine' in owner ? owner.mine : owner.team] : [date],
+        me ? [me, date, me, me] : [date],
       );
       return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1 }));
     },
@@ -678,8 +682,18 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
         // Simulator H7 / PHASE10 §11.8: after leaving, the visit is no longer mine to show (role cleared now); the
         // server's tombstone in the same sync removes the copy (the pull keeps rows with unsynced work), unless the
         // visit is also in my own visit scope (a manager's team), where it stays as a team copy.
+        // Sim run 2 H1: my participation goes from the copy too (participants decide "joined").
         const d = await db();
-        await d.runAsync("UPDATE visits SET data = json_set(data, '$.role', NULL) WHERE id = ? AND json_valid(data)", [op.entityId]);
+        const row = await d.getFirstAsync<{ data: string | null }>('SELECT data FROM visits WHERE id = ?', [op.entityId]);
+        let rec: R = {};
+        try {
+          rec = row?.data ? (JSON.parse(row.data) as R) : {};
+        } catch {
+          rec = {};
+        }
+        // The phone that left is the joiner: JOINT entries go from the local copy until the server's copy arrives.
+        const parts = Array.isArray(rec.participants) ? (rec.participants as R[]).filter((p) => p.role !== 'JOINT') : rec.participants;
+        await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify({ ...rec, role: null, ...(parts !== undefined ? { participants: parts } : {}) }), op.entityId]);
         return;
       }
       if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);

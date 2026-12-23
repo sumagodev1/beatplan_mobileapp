@@ -1018,6 +1018,14 @@ export function createMockApi(deps: {
           : { changes: demoTerminology.map((t) => ({ entity: 'term', id: t.key, version: 1, deleted: false, record: t })), nextCursor: 't1', hasMore: false, resetRequired: false };
       }
       const entity = dataset === 'customers' ? 'customer' : dataset === 'visits' ? 'visit' : 'attendance';
+      // Mirrors visit-execution enrich (sim run 2 H1): active participants on every visit, and `role` OWNER for the
+      // viewer's own, JOINT for every other one — the server's marking that made a manager's phone count all.
+      const viewer = (await currentUser()).id;
+      const visitView = (r: Record<string, unknown>, me: string) => ({
+        ...r,
+        participants: Array.isArray(r.participants) ? (r.participants as { leftAt?: unknown }[]).filter((p) => !p.leftAt) : r.userId ? [{ userId: r.userId, name: null, role: 'PRIMARY' }] : [],
+        role: r.userId === me ? 'OWNER' : 'JOINT',
+      });
       const since = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
       if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
       const rows = Object.values(s.records[entity]).filter((r) => r._seq > since).sort((a, b) => a._seq - b._seq);
@@ -1027,7 +1035,7 @@ export function createMockApi(deps: {
       const gone = (r: Rec) => !!r._deleted || !!r._outOfScope;
       const changes: PullChange[] = page
         .filter((r) => since > 0 || !r._outOfScope)
-        .map((r) => ({ entity, id: r.id, version: r.version, deleted: gone(r), record: gone(r) ? undefined : strip(r) }));
+        .map((r) => ({ entity, id: r.id, version: r.version, deleted: gone(r), record: gone(r) ? undefined : entity === 'visit' ? visitView(strip(r), viewer) : strip(r) }));
       const last = page.length ? page[page.length - 1]!._seq : since;
       return { changes, nextCursor: String(last), hasMore: rows.length > page.length, resetRequired: false };
     },

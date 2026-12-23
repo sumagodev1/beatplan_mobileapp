@@ -109,5 +109,18 @@ const RECORD_EXTRA_KEYS: Record<keyof VisitRecordExtras, true> = {
   flags: true, customData: true, role: true, noFixReason: true,
 };
 export const VISIT_RECORD_EXTRA_KEYS = Object.keys(RECORD_EXTRA_KEYS) as (keyof VisitRecordExtras)[];
-/** A JOINT participant's copy is read-only on this phone (§11.6: pulled for joint visits). */
-export const isJointCopy = (extras: VisitRecordExtras | null | undefined) => extras?.role === 'JOINT';
+/**
+ * Sim run 2 H1: a visit I really joined. The server's `participants` (active ones) decide when present: `role` JOINT
+ * was sent for every visit not the viewer's (a manager's team), so alone it never makes a visit mine. Without
+ * participants (an older copy) the role is all there is.
+ */
+export function joinedByMe(extras: Pick<VisitRecordExtras, 'participants' | 'role'> | null | undefined, me: string | null): boolean {
+  const parts = extras?.participants as { userId?: string; role?: string; leftAt?: string | null }[] | undefined;
+  if (Array.isArray(parts)) return !!me && parts.some((p) => p.userId === me && p.role === 'JOINT' && !p.leftAt);
+  return extras?.role === 'JOINT';
+}
+/** SQL twin of joinedByMe over a visits row `v` (bind the user id once). */
+export const JOINED_BY_ME_SQL = `(CASE WHEN NOT json_valid(v.data) THEN 0
+  WHEN json_type(v.data, '$.participants') = 'array' THEN EXISTS (SELECT 1 FROM json_each(v.data, '$.participants') p
+    WHERE json_extract(p.value, '$.userId') = ? AND json_extract(p.value, '$.role') = 'JOINT' AND json_extract(p.value, '$.leftAt') IS NULL)
+  ELSE COALESCE(json_extract(v.data, '$.role') = 'JOINT', 0) END)`;

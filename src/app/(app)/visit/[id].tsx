@@ -21,7 +21,7 @@ import { useMasters } from '../../../ui/customers';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 import { LocatingNotice, useLocate } from '../../../ui/locate';
 import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
-import { isJointCopy } from '../../../core/fieldwork/visitWire';
+import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
@@ -97,8 +97,8 @@ function VisitScreen() {
     const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
     const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
     // PHASE10 §4: my JOINT participation (joined from a team member's day) — "Leave joint visit".
-    const parts = Array.isArray(extras.participants) ? (extras.participants as { userId?: string; role?: string; leftAt?: string | null }[]) : [];
-    const joint = isJointCopy(extras as never) || parts.some((p) => p.userId === meId && p.role === 'JOINT' && !p.leftAt);
+    // Sim run 2 H1: the active participants decide (role JOINT alone came on every team visit).
+    const joint = joinedByMe(extras as never, meId);
     const leaving = joint ? (await actions.technicalVisitOps())[id]?.action === 'leave_joint' : false;
     // P10-B2: the follow-up asked at Complete and what the server made of it (a task for this visit, a plan item).
     const asked = requestedFollowUp(extras);
