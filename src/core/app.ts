@@ -2,7 +2,7 @@
  * App composition root: wires storage, API (mock or live), sync engine and stores.
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
-import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
+import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
 import type { ApprovalBulkBody, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamTaskCreateBody, TeamTaskQuery, TeamTaskTransitionBody } from './team/api';
 import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
@@ -2064,6 +2064,8 @@ export const actions = {
   /** A record's workflow for the caller (state + available transitions); online only. */
   // ---------- PHASE10 §4 / §11.3 manager mirrors (online; last good copy kept for offline reading) ----------
   teamLive: () => cachedRead('teamLive', teamAllowed(TEAM_LIVE_KEYS), () => api.teamLive(), (r) => parseOr(teamLiveSchema, r)),
+  /** §11.9.2 Home card: counts of the whole team (no names, no positions). */
+  teamSummary: () => cachedRead('teamSummary', teamAllowed(TEAM_LIVE_KEYS), () => api.teamSummary(), (r) => parseOr(teamSummarySchema, r)),
   memberDay: (userId: string, date: string) =>
     cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
   liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),

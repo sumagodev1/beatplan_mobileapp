@@ -14,7 +14,8 @@ import { useLocalQuery } from '../../../ui/hooks';
 import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
 import { PermissionWarningCard } from '../../../ui/devicePermission';
 import { NotificationRationaleCard } from '../../../ui/pushToast';
-import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
+import { HomeCards } from '../../../ui/homeCards';
+import { visibleHomeCards, visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
@@ -226,6 +227,7 @@ export default function Home() {
           ) : null}
 
           {sections.has('targets-card') ? <HomeTargetsCard /> : null}
+          <HomeCards cards={visibleHomeCards(boot)} />
 
           <SectionTitle
             title={t('home.overview')}

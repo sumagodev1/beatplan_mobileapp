@@ -239,3 +239,17 @@ export const visibleDrawerKeys = (modules: ModuleSet, authz?: AuthzLike) =>
 export const SYSTEM_DRAWER_KEYS = ['language', 'security', 'updates', 'about', 'devtools', 'logout'] as const;
 export const visibleQuickActions = (modules: ModuleSet, authz?: AuthzLike) => gate(QUICK_ACTIONS, modules, authz);
 export const visibleHomeSections = (modules: ModuleSet, authz?: AuthzLike) => new Set(gate(HOME_SECTIONS, modules, authz));
+
+/**
+ * PHASE10 (audit P10-S2) Home cards of the field and manager modules, in display order. Each one opens a registered
+ * screen and shows exactly when that screen is allowed (module + permission; the team card also needs a team).
+ */
+export const HOME_CARDS = [
+  { key: 'team', screen: 'team' },
+  { key: 'approvals', screen: 'approvals' },
+  { key: 'tasks', screen: 'tasks' },
+  { key: 'claims', screen: 'expenses' },
+  { key: 'leave', screen: 'leave' },
+] as const;
+export type HomeCardKey = (typeof HOME_CARDS)[number]['key'];
+export const visibleHomeCards = (boot: BootLike): HomeCardKey[] => (boot ? HOME_CARDS.filter((c) => isNavScreenAllowed(c.screen, boot)).map((c) => c.key) : []);

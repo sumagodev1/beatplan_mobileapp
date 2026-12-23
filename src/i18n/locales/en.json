@@ -2061,6 +2061,32 @@
   "formsHub": {
     "title": "Forms"
   },
+  "fieldScreens": {
+    "home": {
+      "tasks": "{{tasks}} due",
+      "tasksNone": "Nothing is due today.",
+      "claims": "My pending {{claims}}",
+      "claimsNone": "No pending {{claims}}.",
+      "claimsOpen": "Not settled yet",
+      "claimsAmount": "Total amount",
+      "leave": "{{leave}} balance",
+      "ofTotal": "{{n}} of {{total}}",
+      "team": {
+        "notCheckedIn": "Not checked in",
+        "offline": "Offline or location off",
+        "exceptions": "Open exceptions",
+        "checkedIn": "Checked in",
+        "visits": "{{visits}} done",
+        "tasksOverdue": "{{tasks}} overdue",
+        "countOnly_one": "{{count}} person",
+        "countOnly_other": "{{count}} people"
+      },
+      "approvalsWaiting": "Waiting for your decision",
+      "approvalsNone": "Nothing waits for your decision.",
+      "approvalsOffline": "None saved on this phone. Connect to check for new ones.",
+      "approvalsKept": "Saved on this phone. It refreshes when connected."
+    }
+  },
   "teamExceptions": {
     "title": "{{team}} exceptions",
     "statusLabel": "Status",

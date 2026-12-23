@@ -185,3 +185,13 @@ describe('sync visit join / leave_joint (mock server)', () => {
     expect((await mgr.syncPush([op('j5', 'join')])).results[0]).toMatchObject({ status: 'REJECTED', error: { code: 'FORBIDDEN' } });
   });
 });
+
+describe('team summary (§11.9.2, mock server)', () => {
+  it('counts the people of the team list; a block without its permission is null', async () => {
+    const { t } = team(['att.record.view', 'exception.record.view']);
+    const [sum, live] = await Promise.all([t.teamSummary(), t.teamLive()]);
+    expect(sum).toMatchObject({ total: live.total, tracking: null, visits: null, tasks: null });
+    expect(sum.attendance?.notCheckedIn).toBe(live.people.filter((p) => p.attendance?.state === 'NOT_CHECKED_IN').length);
+    expect(sum.exceptions?.open).toBe(live.people.reduce((n, p) => n + (p.exceptions?.open ?? 0), 0));
+  });
+});

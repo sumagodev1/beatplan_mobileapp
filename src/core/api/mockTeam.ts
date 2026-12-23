@@ -16,7 +16,7 @@ import type {
   ApprovalBulkBody, ApprovalBulkResult, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamApi, TeamTaskCreateBody, TeamTaskQuery,
 } from '../team/api';
 import {
-  exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, replanDetailSchema, replanListSchema, teamLiveSchema, teamTaskDetailSchema,
+  exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema,
   teamTaskListSchema, teamTaskRowSchema, timelineSchema, type TeamPerson,
 } from '../team/reads';
 
@@ -165,7 +165,22 @@ export function createMockTeam(deps: {
   const attState = (a: Rec | null) => (!a?.checkInAt ? 'NOT_CHECKED_IN' : a.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN');
   const can = (perms: string[], k: string) => holdsKey(perms, k);
 
-  return {
+  const routes: TeamApi = {
+    async teamSummary() {
+      const { people, total } = await routes.teamLive();
+      const n = (f: (p: TeamPerson) => number | boolean | undefined) => people.reduce((a, p) => a + Number(f(p) ?? 0), 0);
+      const seen = (f: (p: TeamPerson) => unknown) => people.some((p) => f(p) !== null);
+      const att = (st: string) => n((p) => p.attendance?.state === st);
+      const tr = (st: string) => n((p) => p.tracking?.status === st);
+      return teamSummarySchema.parse({
+        generatedAt: iso(), total,
+        attendance: seen((p) => p.attendance) ? { checkedIn: att('CHECKED_IN'), onBreak: att('ON_BREAK'), checkedOut: att('CHECKED_OUT'), notCheckedIn: att('NOT_CHECKED_IN'), late: n((p) => (p.attendance?.lateMinutes ?? 0) > 0) } : null,
+        tracking: seen((p) => p.tracking) ? { live: tr('LIVE'), stale: tr('STALE'), offline: tr('OFFLINE'), gpsOff: tr('GPS_OFF'), notTracking: tr('NOT_TRACKING') } : null,
+        visits: seen((p) => p.visits) ? { planned: n((p) => p.visits?.planned), done: n((p) => p.visits?.done), missed: n((p) => p.visits?.missed), inProgress: n((p) => p.visits?.inProgress) } : null,
+        tasks: seen((p) => p.tasks) ? { overdue: n((p) => p.tasks?.overdue) } : null,
+        exceptions: seen((p) => p.exceptions) ? { open: n((p) => p.exceptions?.open) } : null,
+      });
+    },
     async teamLive(q) {
       const { u, team } = await gate(['gps.live.view', 'att.record.view', 'visit.record.view'], null);
       const s = await load();
@@ -469,6 +484,7 @@ export function createMockTeam(deps: {
         return d;
       }),
   };
+  return routes;
 
   function detail(s: State, e: Rec, team: (Person & { depth: number })[]) {
     const affected = s.exceptions.filter((x) => x.replanningEventId === e.id);

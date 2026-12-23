@@ -47,6 +47,18 @@ export const teamLiveSchema = z.object({
 });
 export type TeamLive = z.infer<typeof teamLiveSchema>;
 
+/** §11.9.2 `GET /mobile/team/summary`: counts of the whole team below me; a block I may not see is null. */
+export const teamSummarySchema = z.object({
+  generatedAt: str,
+  total: int,
+  attendance: z.object({ checkedIn: int, onBreak: int, checkedOut: int, notCheckedIn: int, late: int }).nullable().catch(null),
+  tracking: z.object({ live: int, stale: int, offline: int, gpsOff: int, notTracking: int }).nullable().catch(null),
+  visits: z.object({ planned: int, done: int, missed: int, inProgress: int }).nullable().catch(null),
+  tasks: z.object({ overdue: int }).nullable().catch(null),
+  exceptions: z.object({ open: int }).nullable().catch(null),
+});
+export type TeamSummary = z.infer<typeof teamSummarySchema>;
+
 /** Status chips of the team list (§4 "Filters"). */
 export const TEAM_FILTERS = ['ALL', 'NOT_CHECKED_IN', 'IN_FIELD', 'OFFLINE', 'EXCEPTIONS'] as const;
 export type TeamFilter = (typeof TEAM_FILTERS)[number];

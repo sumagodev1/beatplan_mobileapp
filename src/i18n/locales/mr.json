@@ -2061,6 +2061,32 @@
   "formsHub": {
     "title": "फॉर्म"
   },
+  "fieldScreens": {
+    "home": {
+      "tasks": "करायची {{tasks}}",
+      "tasksNone": "आजसाठी काही बाकी नाही.",
+      "claims": "माझे प्रलंबित {{claims}}",
+      "claimsNone": "प्रलंबित {{claims}} नाहीत.",
+      "claimsOpen": "अजून निकाली नाहीत",
+      "claimsAmount": "एकूण रक्कम",
+      "leave": "{{leave}} शिल्लक",
+      "ofTotal": "{{total}} पैकी {{n}}",
+      "team": {
+        "notCheckedIn": "चेक-इन केलेले नाही",
+        "offline": "ऑफलाइन किंवा लोकेशन बंद",
+        "exceptions": "खुले अपवाद",
+        "checkedIn": "चेक-इन केलेले",
+        "visits": "पूर्ण {{visits}}",
+        "tasksOverdue": "मुदत संपलेली {{tasks}}",
+        "countOnly_one": "{{count}} व्यक्ती",
+        "countOnly_other": "{{count}} लोक"
+      },
+      "approvalsWaiting": "तुमच्या निर्णयाच्या प्रतीक्षेत",
+      "approvalsNone": "तुमच्या निर्णयासाठी काही बाकी नाही.",
+      "approvalsOffline": "या फोनवर काही जतन नाही. नवीन पाहण्यासाठी कनेक्ट करा.",
+      "approvalsKept": "या फोनवर जतन केलेले. कनेक्ट झाल्यावर अद्ययावत होईल."
+    }
+  },
   "teamExceptions": {
     "title": "{{team}} अपवाद",
     "statusLabel": "स्थिती",
