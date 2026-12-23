@@ -265,6 +265,41 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     expect(added).toEqual([{ id: 'r-1', ownerEntityId: id, inTx: true }]);
   });
 
+  it('review LOW 4: photo-only customer edits are written in one transaction', async () => {
+    await signIn();
+    const added = trackTx();
+    useApp.setState((st) => ({ bootstrap: { ...st.bootstrap!, mustAcceptLocationDisclosure: false } as never }));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { emptyCustomer } = require('../core/customers/record') as typeof import('../core/customers/record');
+    const before = { ...emptyCustomer('c-9'), name: 'Asha', version: 2, syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.customers, 'get').mockResolvedValue(before);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const photo = (id: string) => ({ ...receipt(id, 'c-9'), purpose: 'CUSTOMER_PHOTO', parentType: 'customer' }) as never;
+    const changed = await actions.updateCustomer('c-9', before as never, { photos: [photo('p-1'), photo('p-2')] });
+    expect(enqueue).not.toHaveBeenCalled(); // photo-only: no record change is sent
+    expect(changed).toBe(true);
+    expect(added.map((a) => [a.id, a.inTx])).toEqual([['p-1', true], ['p-2', true]]);
+  });
+
+  it('review test: on USE_EXISTING the photos of the local customer move to the existing one (uploaded ones stay)', async () => {
+    await signIn();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SqliteFileRefStore } = require('../core/db/sqliteStores') as typeof import('../core/db/sqliteStores');
+    const files = [
+      { id: 'p-1', parentType: 'customer', parentId: 'c-local', status: 'PENDING_UPLOAD' },
+      { id: 'p-2', parentType: 'customer', parentId: 'c-local', status: 'UPLOADED' },
+      { id: 'p-3', parentType: 'customer', parentId: 'c-other', status: 'PENDING_UPLOAD' },
+    ];
+    jest.spyOn(SqliteFileRefStore.prototype, 'listAll').mockResolvedValue(files as never);
+    const update = jest.spyOn(SqliteFileRefStore.prototype, 'update').mockResolvedValue(undefined as never);
+    jest.spyOn(engine, 'resolveDuplicate').mockImplementation(async (_id, _c, onClosed) => {
+      await onClosed?.({ entity: 'customer', entityId: 'c-local', op: 'CREATE' } as never, 'c-1');
+      return null as never;
+    });
+    await actions.resolveCustomerDuplicate('op-1', { kind: 'USE_EXISTING', existingId: 'c-1' });
+    expect(update.mock.calls).toEqual([['p-1', { parentId: 'c-1', ownerEntityId: 'c-1' }]]);
+  });
+
   it('own unsynced CREATE comes first; a task action waits for its visit; nothing pending → no dependency', async () => {
     await signIn();
     trackTx();

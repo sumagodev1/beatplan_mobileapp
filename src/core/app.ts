@@ -1564,8 +1564,12 @@ export const actions = {
     const photos = opts.photos ?? [];
     if (Object.keys(payload).length === 0) {
       if (!photos.length) return false;
-      // Only new photos: no record change to send; they upload once the customer is on the server.
-      for (const f of photos) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
+      // Only new photos: no record change to send; they upload once the customer is on the server. Review LOW 4: all of
+      // them in one transaction (a kill midway keeps none, never some).
+      const db0 = await getDb();
+      await db0.withTransactionAsync(async () => {
+        for (const f of photos) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
+      });
       await refreshCounts();
       await afterLocalWrite();
       return true;
