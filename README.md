@@ -90,9 +90,16 @@ app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TE
   sent again once under a new id — only on the same organization day. After midnight the server refuses it as a closed
   day (`DAY_CLOSED`); the Sync centre then asks for an attendance correction with the phone's times.
 - Location points of a day whose check-in is not on the server stay on the phone while that check-in waits, or while a
-  correction for the day is possible or pending — at most the server's retention (`rawRetentionDays`, default 90 days)
-  and the buffer cap (20 000 points). Points of a day whose correction is rejected or cancelled are sent and dropped by
-  the server.
+  correction with a check-in time is possible, pending or approved but not pulled yet — at most the server's retention
+  (`rawRetentionDays`, default 90 days) and the buffer cap (20 000 points). They go once the server's day with a check-in
+  for that date reaches the phone (the attendance pull brings an approved correction's day); points of a day whose
+  corrections were all rejected or cancelled (read from the corrections list with the sync, at most every 30 minutes)
+  are sent and dropped by the server. With no correction ever asked for, a day's points wait until the retention ends.
+- A visit action waits only for the check-in of its own day still on the phone (the Sync centre says which one); a visit
+  refused because the day had no check-in or was checked out goes again by itself once a day on the server covers it,
+  or once the organization stops requiring attendance — once per day and check-in/check-out times.
+- A correction's check-out not later than its check-in is taken as the next day (night shift, shown "next day"); a time
+  that has not come yet cannot be asked for.
 - A day marked present by a correction without times takes no check-in from the phone (`MARKED_BY_CORRECTION`): the
   phone's times go into a correction request instead.
 

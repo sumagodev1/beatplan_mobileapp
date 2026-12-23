@@ -6,13 +6,13 @@
  *     ATTENDANCE_REQUIRED, completion INVALID_TRANSITION) is repaired once the day has a check-in — once, no loop; a
  *     check-in refused for good leaves a clear state that an approved correction lifts.
  *  #5 a day marked present by a correction without times: stored, refused on the phone, final at once, learnt by the pull.
- *  #6 the app's buffer holds a day's points while its check-in waits / a correction is possible; not once approved.
+ *  #6 the app's buffer holds a day's points while its check-in waits / a correction is possible; not once rejected.
  *  #7 a check-out saved while the check-in moves to a new id goes on the new id (both orders).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, repos, setGpsStoreForTests, todayStr, useApp } from '../core/app';
 import { MemorySampleStore } from '../core/tracking/buffer';
-import { MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
+import { MOCK_DECIDE_CORRECTION_KEY, MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
 import { getDb } from '../core/db/database';
 import { attendanceRefused } from '../core/sync/dayCheckIn';
 import type { OutboxOperation, PushRequestItem, PushResult } from '../core/sync/types';
@@ -104,6 +104,7 @@ beforeEach(async () => {
   const d = await db();
   await d.runAsync('DELETE FROM outbox', []);
   await d.runAsync('DELETE FROM attendance', []);
+  await d.runAsync("DELETE FROM field_records WHERE entity = 'attendance_correction'", []);
   await AsyncStorage.setItem(MOCK_RESET_ATTENDANCE_KEY, '1');
 });
 afterEach(() => jest.restoreAllMocks());
@@ -186,7 +187,7 @@ describe('#1 repair: a visit already refused ATTENDANCE_REQUIRED goes again once
     expect(log).toEqual(['attendance CREATE -> ACCEPTED', 'visit CREATE -> ACCEPTED', 'visit check_in -> ACCEPTED', 'visit complete -> ACCEPTED']);
     const after = await visitOps(visitId);
     expect(after.map((o) => o.status)).toEqual(['SYNCED', 'SYNCED', 'SYNCED']);
-    // sent again under NEW operation ids (the server remembers its refusals under the old ones)
+    // sent again under NEW operation ids (harmless: the server records only applied operations)
     expect(after[1]!.operationId).not.toBe(checkIn.operationId);
     expect(after[2]!.operationId).not.toBe(complete.operationId);
     expect(after[2]!.dependsOn).toBe(after[1]!.operationId);
@@ -220,13 +221,18 @@ describe('#1 repair: a visit already refused ATTENDANCE_REQUIRED goes again once
     expect(done).toMatchObject({ status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED' });
     await sync();
     expect(log).toHaveLength(3); // nothing more is sent while the day has no check-in
-    // the manager approves a correction: the server's day of that date now has the phone's check-in time
+    // the person asks for a correction with the phone's time (it is sent although the check-in was refused: it fixes
+    // that day); the manager approves it (the mock applies it to the day, as attendance-corrections.service does)
     const create = (await ops()).find((o) => o.entity === 'attendance' && o.op === 'CREATE')!;
     const p = create.payload as { date: string; checkInAt: string };
-    await real([{ operationId: 'corr-op', entity: 'attendance', entityId: 'srv-day', op: 'CREATE', payload: { id: 'srv-day', date: p.date, checkInAt: p.checkInAt }, baseVersion: null, clientTime: p.checkInAt }] as never, { deviceTime: p.checkInAt } as never);
+    const corr = await actions.requestCorrection({ date: p.date, kind: 'MISSED_CHECK_IN', requestedCheckInAt: p.checkInAt, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    expect(log[3]).toBe('attendance_correction CREATE -> ACCEPTED');
+    await AsyncStorage.setItem(MOCK_DECIDE_CORRECTION_KEY, JSON.stringify([{ id: corr, status: 'APPROVED' }]));
     await sync(); // pulls the corrected day; the repair queues the visit again
     await sync();
-    expect(log.slice(3)).toEqual(['visit check_in -> ACCEPTED', 'visit complete -> ACCEPTED']);
+    expect(log.slice(4)).toEqual(['visit check_in -> ACCEPTED', 'visit complete -> ACCEPTED']);
+    void real;
     [, ci, done] = await visitOps(visitId);
     expect([ci!.status, done!.status]).toEqual(['SYNCED', 'SYNCED']);
   });
@@ -323,7 +329,7 @@ describe('#5 a day marked present by a correction without times', () => {
 });
 
 describe('#6 the points of each day wait on the phone (real outbox, the app\'s buffer)', () => {
-  it('a check-in on the phone holds its day; refused for good it holds for the correction; approved, nothing is held', async () => {
+  it('a check-in on the phone holds its day; refused for good it holds for the correction; rejected, nothing is held', async () => {
     const mem = new MemorySampleStore();
     setGpsStoreForTests(mem);
     try {
@@ -336,7 +342,9 @@ describe('#6 the points of each day wait on the phone (real outbox, the app\'s b
       await (await db()).runAsync("UPDATE outbox SET status='FAILED', last_error_code='INVALID_TRANSITION', last_error_details=? WHERE operation_id=?", [JSON.stringify({ reason: 'DAY_CLOSED', date: ci.payload.date }), ci.operationId]);
       await actions.uploadGps(true);
       expect((await mem.getState()).holds).toMatchObject([{ from: ci.payload.checkInAt, reason: 'CORRECTION' }]);
-      jest.spyOn(repos.fieldRecords, 'list').mockImplementation((async (entity: string) => (entity === 'attendance_correction' ? [{ entity, id: 'c1', dataset: 'corrections', version: 2, record: { id: 'c1', date: ci.payload.date, status: 'APPROVED' }, updatedAt: 1 }] : [])) as never);
+      // the correction with its time is rejected (stored as the corrections list brings it): nothing to wait for any more
+      // (an approval releases them through the day the attendance pull brings: h1Recheck.test.tsx P2)
+      await repos.fieldRecords.put({ entity: 'attendance_correction', id: 'c1', dataset: 'corrections', version: 2, record: { id: 'c1', date: ci.payload.date, status: 'REJECTED', requested: { checkInAt: ci.payload.checkInAt } } });
       await actions.uploadGps(true);
       expect((await mem.getState()).holds).toEqual([]);
     } finally {

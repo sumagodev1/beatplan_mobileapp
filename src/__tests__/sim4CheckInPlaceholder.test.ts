@@ -283,7 +283,7 @@ describe('H1.4 points wait for the accepted check-in', () => {
   it('the hold is the time of a check-in not accepted yet; none once it is accepted or refused for good', async () => {
     await actions.attendanceCheckIn(null);
     const ci = (await ops()).find((o) => o.op === 'CREATE')!;
-    const from = (o: readonly OutboxOperation[]) => trackingHolds(o, [], 90, Date.now()).map((h) => h.from);
+    const from = (o: readonly OutboxOperation[]) => trackingHolds(o, [], new Set(), 90, Date.now()).map((h) => h.from);
     expect(from(await ops())).toEqual([ci.payload.checkInAt]);
     useApp.setState({ online: true });
     await actions.syncNow(true);

@@ -90,18 +90,25 @@ describe('points wait for the check-in to be accepted', () => {
     expect((await again.counts()).held).toBe(1);
   });
 
-  it('a flush at the end of tracking stays asked for while points are held (they go once the hold ends)', async () => {
+  it('a flush at the end of tracking ends once everything not held went (code review re-check P3); the held points go once the hold ends', async () => {
     const { buf, store, sent, answer } = mk();
     await buf.add([5, 12].map(sample));
     await buf.setHolds([hold()]);
     await buf.requestFlush();
     await buf.upload(answer((b) => b.samples.length), 'mock');
     expect(sent).toHaveLength(1);
-    expect((await store.getState()).flush).toBe(true);
+    expect((await store.getState()).flush).toBe(false);
     await buf.setHolds([]);
     expect(await buf.due()).toBe(true);
     await buf.upload(answer((b) => b.samples.length), 'mock');
-    expect((await store.getState()).flush).toBe(false);
+    expect(sent).toHaveLength(2);
+  });
+  it('a flush asked for with only held points waiting is not stored (nothing to send)', async () => {
+    const { buf, store } = mk();
+    await buf.add([12].map(sample));
+    await buf.setHolds([hold()]);
+    await buf.requestFlush();
+    expect((await store.getState()).flush).toBeFalsy();
   });
 });
 
@@ -130,5 +137,40 @@ describe('TASK_ERROR (simulator round 4, first run)', () => {
     expect(taskErrorCode({ code: 'E_X' })).toBe('E_X');
     expect(taskErrorCode({})).toBe('TASK_ERROR');
     expect(taskErrorCode(null)).toBe('TASK_ERROR');
+  });
+});
+
+/** Code review H1 re-check P3 (the reviewer's scratchpad/r5/run.ts part A, on the real buffer). */
+describe('re-check P3: a held day never makes every new point an upload of its own', () => {
+  async function uploadsIn60Minutes(withHeldDay: boolean) {
+    const H = 3_600_000;
+    const store = new MemorySampleStore();
+    let now = T0 + 10 * H;
+    let n = 0;
+    let uploads = 0;
+    const buf = new GpsBuffer(store, { uuid: () => `b${++n}`, now: () => now });
+    const send = async (b: BatchWire): Promise<BatchAnswer> => {
+      uploads++;
+      return { received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null };
+    };
+    await buf.add([T0 + H, T0 + 2 * H].map((t) => ({ ...sample(0), t: new Date(t).toISOString() })));
+    if (withHeldDay) await buf.setHolds([{ date: '2026-12-22', from: new Date(T0).toISOString(), until: new Date(T0 + 9 * H).toISOString(), reason: 'CORRECTION', expiresAt: T0 + 90 * DAY_MS }]);
+    await buf.requestFlush(); // tracking ended
+    await buf.upload(send, 'mock');
+    uploads = 0;
+    now = T0 + 24 * H;
+    for (let i = 0; i < 60; i++) {
+      now += 60_000;
+      await buf.add([{ ...sample(0), t: new Date(now).toISOString() }]);
+      if (await buf.due()) await buf.upload(send, 'mock');
+    }
+    return { uploads, flush: (await store.getState()).flush };
+  }
+  it('60 one-minute points in an hour: as many uploads with a held day as without (4: the first point, then every 15 minutes)', async () => {
+    const without = await uploadsIn60Minutes(false);
+    const held = await uploadsIn60Minutes(true);
+    expect(without.uploads).toBe(4);
+    expect(held.uploads).toBe(without.uploads);
+    expect(held.flush).toBeFalsy();
   });
 });

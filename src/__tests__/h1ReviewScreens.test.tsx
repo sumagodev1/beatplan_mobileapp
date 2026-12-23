@@ -154,3 +154,24 @@ describe('#6 the tracking card says which points wait for a check-in and which f
     expect(screen.getByTestId('tc-held-correction')).toBeTruthy();
   });
 });
+
+describe('re-check P1: a visit action waiting for a check-in still on the phone says which one', () => {
+  it.each(LANGS)('%s', async (lang) => {
+    await setLang(lang);
+    const ci = op({ operationId: 'ci', status: 'QUEUED', lastErrorCode: null, lastErrorDetails: null, attempts: 0 });
+    const visit = op({ operationId: 'v-ci', seq: 2, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS' }, clientTime: OUT, status: 'QUEUED', lastErrorCode: null, lastErrorDetails: null, attempts: 0 });
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([ci, visit]);
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('op-waits-for-check-in')).toHaveTextContent(i18n.t('sync.waitsForCheckIn', { date: formatDate('2026-12-22', lang) }));
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+  it('sent check-in (or none): no such line', async () => {
+    const ci = op({ operationId: 'ci', status: 'SYNCED', lastErrorCode: null, lastErrorDetails: null });
+    const visit = op({ operationId: 'v-ci', seq: 2, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'check_in', payload: { status: 'IN_PROGRESS' }, clientTime: OUT, status: 'QUEUED', lastErrorCode: null, lastErrorDetails: null, attempts: 0 });
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([ci, visit]);
+    render(<SyncCentre />);
+    await screen.findByTestId('sync-tab-queue');
+    await act(async () => undefined);
+    expect(screen.queryByTestId('op-waits-for-check-in')).toBeNull();
+  });
+});
