@@ -278,6 +278,19 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
+  it('simulator C2: a visit held FIELD_WORK_NOT_STARTED says "Start field work first", not "no permission"', async () => {
+    const op = {
+      operationId: 'ofw', seq: 1, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'check_in', payload: {}, baseVersion: 1, dependsOn: null,
+      status: 'BLOCKED_BY_POLICY', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      lastErrorCode: 'FORBIDDEN', lastErrorDetails: { reason: 'FIELD_WORK_NOT_STARTED', permanent: false },
+    } as unknown as Awaited<ReturnType<typeof engine.listOperations>>[number];
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    expect(await screen.findByText(tr('errors.field.FIELD_WORK_NOT_STARTED'), { exact: false })).toBeTruthy();
+    expect(screen.queryByText(tr('errors.FORBIDDEN'))).toBeNull();
+  });
+
   it('simulator low: a refused "Start field work" is titled as such (not Check-out); Remove says what the change was', async () => {
     const op = {
       operationId: 'osf', seq: 1, entity: 'attendance', entityId: 'a-1', op: 'ACTION', action: 'start_field_work', payload: { lat: 1, lng: 2 }, baseVersion: 1, dependsOn: null,
