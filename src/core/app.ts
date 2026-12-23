@@ -95,7 +95,7 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
+import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
   leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
@@ -536,9 +536,13 @@ export const fileQueue = new FileUploadQueue({
   async parentSynced(ownerId) {
     return (await engine.unsyncedOpsFor(ownerId)).length === 0;
   },
-  // Review M8: once the server has the bytes the local copy goes.
-  onUploaded(f) {
-    wipeEvidenceFiles(nativeFs, [resolveUri(f.localUri)], { folders: false });
+  // Review M8: once the server has the bytes the local copy goes — never while a draft or an unsynced op refers to it.
+  async onUploaded(f) {
+    const uri = resolveUri(f.localUri);
+    const owner = ownerOf(f);
+    const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+    if (!localCopyReleasable(f, ownerUnsynced, (await draftFileUris()).has(uri))) return;
+    wipeEvidenceFiles(nativeFs, [uri], { folders: false });
   },
 });
 
@@ -550,15 +554,28 @@ export const fileQueue = new FileUploadQueue({
 export async function sweepOrphanEvidence(): Promise<number> {
   const keep: string[] = [];
   try {
-    for (const f of await new SqliteFileRefStore(syncDb).listAll()) if (f.status !== 'UPLOADED') keep.push(resolveUri(f.localUri));
-    for (const d of await repos.fieldRecords.list(DRAFT_ENTITY)) {
-      const files = (d.record as { files?: { localUri?: unknown }[] }).files;
-      if (Array.isArray(files)) for (const f of files) if (typeof f?.localUri === 'string') keep.push(resolveUri(f.localUri));
+    const drafts = await draftFileUris();
+    keep.push(...drafts);
+    for (const f of await new SqliteFileRefStore(syncDb).listAll()) {
+      const owner = ownerOf(f);
+      const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+      const uri = resolveUri(f.localUri);
+      if (!localCopyReleasable(f, ownerUnsynced, drafts.has(uri))) keep.push(uri);
     }
   } catch {
     return 0; // without the references nothing is deleted
   }
   return sweepEvidence(nativeFs, keep);
+}
+
+/** Local file URIs (resolved) referenced by any saved draft. Throws when the drafts cannot be read. */
+async function draftFileUris(): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const d of await repos.fieldRecords.list(DRAFT_ENTITY)) {
+    const files = (d.record as { files?: { localUri?: unknown }[] }).files;
+    if (Array.isArray(files)) for (const f of files) if (typeof f?.localUri === 'string') out.add(resolveUri(f.localUri));
+  }
+  return out;
 }
 
 /** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */

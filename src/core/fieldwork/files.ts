@@ -89,6 +89,14 @@ export class FileReadError extends Error {
 }
 
 /** The record a file waits for before it is uploaded ("files after data"). */
+/**
+ * Review M8: may the local bytes of this file go? Only when the server confirmed it complete (UPLOADED + READY),
+ * its owner record has nothing unsynced (queued / failed / conflict), and no draft refers to it.
+ */
+export function localCopyReleasable(f: Pick<LocalFileRef, 'status' | 'serverStatus' | 'ownerEntityId' | 'parentId'>, ownerUnsynced: boolean, inDraft: boolean): boolean {
+  return f.status === 'UPLOADED' && f.serverStatus === 'READY' && !ownerUnsynced && !inDraft;
+}
+
 export const ownerOf = (f: Pick<LocalFileRef, 'ownerEntityId' | 'parentId'>) => f.ownerEntityId ?? f.parentId;
 
 /** Server refusals a re-send cannot fix (the file is kept and shown; the user re-captures in Phase 10 screens). */
@@ -216,7 +224,8 @@ export class FileUploadQueue {
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
           report.uploaded++;
           try {
-            await this.deps.onUploaded?.(f);
+            // Only once the server confirms the file complete (READY); a scan still running keeps the local copy.
+            if (done.status === 'READY') await this.deps.onUploaded?.({ ...f, status: 'UPLOADED', serverStatus: done.status });
           } catch {
             // a copy left behind is removed by the next sweep
           }

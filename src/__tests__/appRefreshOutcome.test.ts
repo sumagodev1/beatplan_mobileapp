@@ -317,24 +317,60 @@ describe('device wipe vs a sync run in flight (M8)', () => {
   });
 });
 
-describe('review M8: orphan sweep at start', () => {
-  it('keeps files waiting to upload and files a draft refers to; removes the rest', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { nativeFs } = require('../core/fieldwork/localFiles') as typeof import('../core/fieldwork/localFiles');
-    const D = 'file:///mock/document/evidence/';
+describe('review M8: orphan sweep and delete-after-upload never remove a referenced file', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { nativeFs } = require('../core/fieldwork/localFiles') as typeof import('../core/fieldwork/localFiles');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { engine, fileQueue } = require('../core/app') as typeof import('../core/app');
+  const D = 'file:///mock/document/evidence/';
+  const fileRow = (name: string, status: string, serverStatus: string | null, owner: string | null = null) => ({
+    id: name, purpose: 'VISIT_PHOTO', local_uri: `bp-doc://evidence/${name}.jpg`, mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status, server_status: serverStatus,
+    owner_entity_id: owner, parent_id: owner, attempts: 0, created_at: 1, updated_at: 1,
+  });
+  afterEach(() => {
+    mockFileRows = [];
+    mockDraftRows = [];
+    jest.restoreAllMocks();
+  });
+
+  it('sweep keeps: waiting uploads, unconfirmed uploads (scan running), files of records with unsynced / conflicted ops, draft files', async () => {
     mockFileRows = [
-      { id: 'w', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/wait.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'PENDING_UPLOAD', attempts: 0, created_at: 1, updated_at: 1 },
-      { id: 'u', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/done.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'UPLOADED', attempts: 1, created_at: 1, updated_at: 1 },
+      fileRow('wait', 'PENDING_UPLOAD', null),
+      fileRow('failed', 'FAILED', 'REJECTED'),
+      fileRow('scanning', 'UPLOADED', 'PENDING_UPLOAD'),
+      fileRow('conflicted', 'UPLOADED', 'READY', 'v-conflict'),
+      fileRow('done', 'UPLOADED', 'READY', 'v-ok'),
     ];
     mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: JSON.stringify({ values: {}, files: [{ localUri: 'bp-doc://evidence/draft.jpg' }] }), updated_at: 1 }];
-    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue([`${D}wait.jpg`, `${D}done.jpg`, `${D}draft.jpg`, `${D}cancelled.jpg`]);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (id === 'v-conflict' ? [{ status: 'CONFLICT' }] : []) as never);
+    const names = ['wait', 'failed', 'scanning', 'conflicted', 'done', 'draft', 'cancelled'];
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue(names.map((n) => `${D}${n}.jpg`));
     const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
-    try {
-      expect(await sweepOrphanEvidence()).toBe(2);
-      expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}done.jpg`, `${D}cancelled.jpg`]);
-    } finally {
-      mockFileRows = [];
-      mockDraftRows = [];
-    }
+    expect(await sweepOrphanEvidence()).toBe(2);
+    expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}done.jpg`, `${D}cancelled.jpg`]);
+  });
+
+  it('drafts unreadable → nothing is swept', async () => {
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue([`${D}x.jpg`]);
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    mockDb.getAllAsync.mockImplementationOnce(async () => {
+      throw new Error('locked');
+    });
+    expect(await sweepOrphanEvidence()).toBe(0);
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('delete-after-upload: only READY, and never while a draft or an unsynced op of its record refers to it', async () => {
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    const onUploaded = (fileQueue as unknown as { deps: { onUploaded: (f: unknown) => Promise<void> } }).deps.onUploaded;
+    const ref = (name: string, owner: string | null, serverStatus = 'READY') => ({ id: name, localUri: `bp-doc://evidence/${name}.jpg`, status: 'UPLOADED', serverStatus, ownerEntityId: owner, parentId: owner });
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (id === 'busy' ? [{ status: 'QUEUED' }] : []) as never);
+    mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: JSON.stringify({ values: {}, files: [{ localUri: 'bp-doc://evidence/indraft.jpg' }] }), updated_at: 1 }];
+    await onUploaded(ref('indraft', null));
+    await onUploaded(ref('queued', 'busy'));
+    await onUploaded(ref('scan', null, 'PENDING_UPLOAD'));
+    expect(del).not.toHaveBeenCalled();
+    await onUploaded(ref('free', 'v-1'));
+    expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}free.jpg`]);
   });
 });

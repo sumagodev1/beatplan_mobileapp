@@ -357,6 +357,21 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect(released).toEqual(['file:///f7.jpg']);
     expect((await store.get('f7'))?.status).toBe('UPLOADED');
   });
+  it('review M8: a file whose scan is still running (complete → PENDING_UPLOAD) keeps its local copy', async () => {
+    const store = new MemoryFileRefStore();
+    const released: string[] = [];
+    const t = {
+      presign: async (body: { fileId?: string }) => ({ fileId: body.fileId!, method: 'PUT', url: 'mock://x', headers: {}, expiresAt: '', maxBytes: 1e9, status: 'PENDING_UPLOAD' }),
+      put: async () => undefined,
+      complete: async (id: string) => ({ id, purpose: 'TASK_EVIDENCE', status: 'PENDING_UPLOAD', flags: [] }),
+      get: async () => ({ status: 'PENDING_UPLOAD' }),
+    } as unknown as FileTransport;
+    const q = new FileUploadQueue({ store, transport: t, parentSynced: async () => true, uuid: () => 'u', now: () => 1_000, jitter: () => 1, onUploaded: (f) => void released.push(f.localUri) });
+    await q.add(file('f8', null));
+    await q.run({ force: true });
+    expect((await store.get('f8'))?.status).toBe('UPLOADED');
+    expect(released).toEqual([]);
+  });
   it('app killed mid-upload → UPLOADING goes back to the queue', async () => {
     const store = new MemoryFileRefStore();
     await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });
