@@ -2,15 +2,22 @@
  * PHASE10 §11.9.3 on the composition root with the mock server: a comment written offline is unsent work, goes with the
  * next sync, and is then in the server's thread.
  */
-import { actions, repos, useApp } from '../core/app';
+import { ApiError } from '../core/api/types';
+import { actions, api, repos, useApp } from '../core/app';
 import { COMMENT_QUEUE } from '../core/mine/commentQueue';
 import { commentsOf } from '../core/mine/reads';
 
+/** The kept server reads (session vault table) really persist here. */
+const mockVault = new Map<string, string>();
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
-  getFirstAsync: jest.fn(async () => null),
+  getFirstAsync: jest.fn(async (sql: string, p: string[] = []) => (sql.includes('session_vault') && mockVault.has(p[0]!) ? { value: mockVault.get(p[0]!) } : null)),
   getAllAsync: jest.fn(async () => []),
-  runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
+  runAsync: jest.fn(async (sql: string, p: string[] = []) => {
+    if (sql.includes('INTO session_vault')) mockVault.set(p[0]!, p[1]!);
+    if (sql.includes('FROM session_vault')) mockVault.delete(p[0]!);
+    return { changes: 0, lastInsertRowId: 0 };
+  }),
   withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
   closeAsync: jest.fn(async () => undefined),
 };
@@ -71,4 +78,20 @@ it('offline comment: kept, counted as unsent, sent once on reconnect', async () 
   expect(commentsOf(thread.cached!.data.history).map((c) => c.body)).toEqual(['Shop closed, back at 4']);
   // The thread has it now: the copy on the phone goes.
   expect(await actions.queuedComments(TASK)).toEqual([]);
+});
+
+it.each(['NOT_FOUND', 'FORBIDDEN', 'SCOPE_VIOLATION'] as const)('review 2 no. 10: %s removes the kept copy; other failures keep it', async (code) => {
+  const ID = `lost-${code}`;
+  const answer = { id: ID, title: 'Collect cheque', status: 'OPEN', history: [] };
+  const read = jest.spyOn(api, 'taskThread').mockResolvedValue(answer as never);
+  expect((await actions.taskThread(ID)).cached!.data.title).toBe('Collect cheque');
+  read.mockRejectedValue(new ApiError('INTERNAL_ERROR', 'x', true));
+  expect((await actions.taskThread(ID)).cached).toBeTruthy();
+  read.mockRejectedValue(new ApiError(code, 'x', false));
+  expect(await actions.taskThread(ID)).toMatchObject({ cached: null, error: { code } });
+  // Gone from the phone, not only from this answer.
+  useApp.setState({ online: false });
+  expect((await actions.taskThread(ID)).cached).toBeNull();
+  useApp.setState({ online: true });
+  read.mockRestore();
 });

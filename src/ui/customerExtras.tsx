@@ -8,7 +8,7 @@ import { Image, Pressable, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { env } from '../config/env';
 import { actions, repos, useApp } from '../core/app';
-import type { ApiError } from '../core/api/types';
+import { isNoAccess, type ApiError } from '../core/api/types';
 import { canViewCustomerActivity } from '../core/authz';
 import { resolveUploadUrl } from '../core/fieldwork/uploadPut';
 import { MASTER_LIST } from '../core/masterLists';
@@ -195,7 +195,7 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
         <Loading variant="list" count={2} />
       ) : !q.data && !online ? (
         <Body muted testID="customer-activity-offline">{t('fieldScreens.customer.activityOffline')}</Body>
-      ) : !q.data && (q.error as ApiError | null)?.code === 'NOT_FOUND' ? (
+      ) : !q.data && isNoAccess(q.error) ? (
         <Body muted testID="customer-activity-hidden">{t('fieldScreens.customer.activityHidden')}</Body>
       ) : !q.data ? (
         <>

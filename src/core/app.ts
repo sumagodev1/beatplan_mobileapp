@@ -27,7 +27,7 @@ import {
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
-import { ApiError, detailString } from './api/types';
+import { ApiError, isNoAccess, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
@@ -3460,8 +3460,17 @@ async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise
     await rememberReadKey(key).catch(() => undefined);
     return { cached: fresh };
   } catch (e) {
-    return { cached: kept, error: e };
+    if (!isNoAccess(e)) return { cached: kept, error: e };
+    // Review 2 no. 10: the server says this is not mine to see (any more) — the copy on the phone goes as well.
+    if (epoch === sessionEpoch) await forgetRead(key).catch(() => undefined);
+    return { cached: null, error: e };
   }
+}
+async function forgetRead(key: string) {
+  await sessionVault.remove(FIELD_READ_PREFIX + key);
+  const indexKey = `${FIELD_READ_PREFIX}index:${key.slice(0, key.indexOf(':') + 1)}`;
+  const list = key.includes(':') ? await sessionVault.getJSON<string[]>(indexKey) : null;
+  if (list?.includes(key)) await sessionVault.setJSON(indexKey, list.filter((k) => k !== key));
 }
 async function rememberReadKey(key: string) {
   const family = key.includes(':') ? key.slice(0, key.indexOf(':') + 1) : null;
