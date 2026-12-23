@@ -20,7 +20,9 @@
     "seeAll": "सर्व पहा",
     "edit": "बदला",
     "comingSoon": "ही स्क्रीन पुढील अपडेटमध्ये येईल.",
-    "done": "झाले"
+    "done": "झाले",
+    "confirm": "खात्री करा",
+    "required": "आवश्यक"
   },
   "language": {
     "title": "तुमची भाषा निवडा",
@@ -253,7 +255,13 @@
       "signed": "स्वाक्षरी घेतली.",
       "documents": "कागदपत्रे"
     },
-    "evidenceMissing": "भेट पूर्ण करण्यापूर्वी आवश्यक फोटो / स्वाक्षरी जोडा."
+    "evidenceMissing": "भेट पूर्ण करण्यापूर्वी आवश्यक फोटो / स्वाक्षरी जोडा.",
+    "joint": {
+      "title": "तुम्ही या भेटीत सामील आहात",
+      "body": "भेट तिच्या मालकाकडेच राहते. तुम्ही कधीही बाहेर पडू शकता.",
+      "leaving": "बाहेर पडत आहे — सिंक बाकी.",
+      "leave": "संयुक्त भेटीतून बाहेर पडा"
+    }
   },
   "customers": {
     "title": "{{customers}}",
@@ -1463,7 +1471,119 @@
   },
   "team": {
     "title": "माझी टीम",
-    "counts": "{{direct}} थेट · एकूण {{total}}"
+    "counts": "{{direct}} थेट · एकूण {{total}}",
+    "subtitle_one": "{{count}} व्यक्ती · {{time}} ला अद्ययावत",
+    "subtitle_other": "{{count}} व्यक्ती · {{time}} ला अद्ययावत",
+    "filterLabel": "दाखवा",
+    "filter": {
+      "ALL": "सर्व ({{count}})",
+      "NOT_CHECKED_IN": "चेक-इन नाही ({{count}})",
+      "IN_FIELD": "फील्डवर ({{count}})",
+      "OFFLINE": "ऑफलाइन ({{count}})",
+      "EXCEPTIONS": "अपवाद आहेत ({{count}})"
+    },
+    "att": {
+      "NOT_CHECKED_IN": "चेक-इन नाही",
+      "CHECKED_IN": "चेक-इन केले",
+      "ON_BREAK": "विश्रांतीवर",
+      "CHECKED_OUT": "चेक-आउट केले"
+    },
+    "track": {
+      "LIVE": "लाइव्ह",
+      "STALE": "अद्ययावत नाही",
+      "OFFLINE": "ऑफलाइन",
+      "GPS_OFF": "लोकेशन बंद",
+      "NOT_TRACKING": "ट्रॅक नाही"
+    },
+    "notTracking": {
+      "TRACKING_DISABLED": "या व्यक्तीसाठी ट्रॅकिंग बंद आहे",
+      "ON_LEAVE": "रजेवर",
+      "NOT_CHECKED_IN": "अजून चेक-इन नाही",
+      "CHECKED_OUT": "चेक-आउट केले",
+      "OUTSIDE_WORK_WINDOW": "कामाच्या वेळेबाहेर",
+      "NO_CONSENT": "ठिकाण सूचना स्वीकारली नाही",
+      "GPS_OFF": "फोनवर लोकेशन बंद आहे",
+      "OFFLINE": "फोन ऑफलाइन आहे"
+    },
+    "visits": "भेटी {{done}}/{{planned}}",
+    "inProgress_one": "{{count}} सुरू",
+    "inProgress_other": "{{count}} सुरू",
+    "missed_one": "{{count}} चुकली",
+    "missed_other": "{{count}} चुकल्या",
+    "late_one": "{{count}} मिनिट उशीर",
+    "late_other": "{{count}} मिनिटे उशीर",
+    "battery": "{{pct}}%",
+    "mockLocation": "बनावट लोकेशन",
+    "overdue_one": "{{count}} काम उशिरा",
+    "overdue_other": "{{count}} कामे उशिरा",
+    "exceptions_one": "{{count}} खुला अपवाद",
+    "exceptions_other": "{{count}} खुले अपवाद",
+    "lastSeen": "शेवटचे {{time}}",
+    "openDay": "या व्यक्तीचा दिवस उघडतो",
+    "empty": "तुमच्या टीममध्ये अजून कोणी नाही.",
+    "emptyFilter": "या फिल्टरशी कोणी जुळत नाही.",
+    "offlineEmpty": "तुम्ही ऑफलाइन आहात. कनेक्ट झाल्यावर हे उघडेल.",
+    "notAvailable": "हे आता तुमच्यासाठी उपलब्ध नाही.",
+    "onlineOnly": "इंटरनेट हवे. ऑफलाइन असताना फक्त पाहू शकता, बदलू शकत नाही.",
+    "pickDate": "तारीख निवडा",
+    "noPeople": "तुमच्या कक्षेत कोणी व्यक्ती नाही.",
+    "peopleOffline": "टीम पाहण्यासाठी कनेक्ट करा.",
+    "map": {
+      "title": "टीम नकाशा",
+      "listMode": "यादी दृश्य (मॅप की सेट नाही)",
+      "empty": "दाखवण्यासाठी कोणतेही ठिकाण नाही.",
+      "atCustomer": "{{name}} येथे"
+    },
+    "day": {
+      "title": "दिवस",
+      "prev": "मागील दिवस",
+      "next": "पुढील दिवस",
+      "timeline": "टाइमलाइन",
+      "createTask": "काम तयार करा",
+      "markAbsent": "गैरहजर नोंदवा",
+      "attendance": "हजेरी",
+      "inOut": "इन {{in}} · आउट {{out}}",
+      "selfie": "चेक-इन सेल्फी नोंदलेली आहे",
+      "visits": "भेटी ({{count}})",
+      "noVisits": "कोणतीही भेट ठरलेली नाही.",
+      "join": "या भेटीत सामील व्हा",
+      "joinWaiting": "सामील होत आहे — सिंक बाकी",
+      "notJoinable": "या भेटीत आता सामील होता येत नाही.",
+      "joinRefused": "सामील होणे नाकारले. सिंक केंद्र पहा.",
+      "tasks": "कामे ({{count}})",
+      "noTasks": "कोणतेही काम बाकी नाही.",
+      "exceptions": "खुले अपवाद ({{count}})",
+      "noExceptions": "कोणताही खुला अपवाद नाही."
+    },
+    "timeline": {
+      "title": "टाइमलाइन",
+      "listMode": "मॅप की सेट होईपर्यंत यादी स्वरूपात.",
+      "distance": "अंतर",
+      "km": "{{km}} कि.मी.",
+      "points": "ठिकाणे",
+      "empty": "या दिवशी काहीही नोंदले नाही.",
+      "visit": "भेट",
+      "fromCustomer": "ग्राहकापासून {{m}} मी.",
+      "stop": "{{min}} मिनिटे थांबले",
+      "gap": {
+        "NO_DATA": "डेटा नाही",
+        "OFFLINE": "फोन ऑफलाइन",
+        "GPS_OFF": "लोकेशन बंद"
+      },
+      "geo": {
+        "ENTER": "{{name}} मध्ये प्रवेश",
+        "EXIT": "{{name}} मधून बाहेर"
+      }
+    },
+    "absent": {
+      "title": "गैरहजर नोंदवा",
+      "explain": "या दिवसांतील {{name}} यांचे ठरलेले काम अपवाद बनेल, जे तुम्ही पुन्हा ठरवू किंवा दुसऱ्याला देऊ शकता.",
+      "from": "पासून",
+      "to": "पर्यंत",
+      "rangeBad": "शेवटची तारीख सुरुवातीच्या तारखेपूर्वी आहे.",
+      "reason": "कारण (ऐच्छिक)",
+      "save": "गैरहजर नोंदवा"
+    }
   },
   "files": {
     "pending_one": "1 फोटो किंवा फाइल अपलोड व्हायची आहे",
@@ -1792,10 +1912,76 @@
     "title": "फॉर्म"
   },
   "teamExceptions": {
-    "title": "टीम अपवाद"
+    "title": "टीम अपवाद",
+    "statusLabel": "स्थिती",
+    "status": {
+      "OPEN": "खुले",
+      "ACTIONED": "कारवाई झाली",
+      "CLOSED": "बंद"
+    },
+    "kind": {
+      "MISSED": "चुकलेली भेट",
+      "PENDING": "बाकी भेट",
+      "ABSENCE": "गैरहजेरी",
+      "PRESENT_NO_VISIT": "हजर, भेट नाही",
+      "PLANNED_MOVE": "ठरलेला बदल"
+    },
+    "list": "अपवाद",
+    "empty": "येथे काही नाही.",
+    "events_one": "खुले पुनर्नियोजन ({{count}})",
+    "events_other": "खुले पुनर्नियोजन ({{count}})",
+    "eventTitle": "{{name}} गैरहजर",
+    "openCount_one": "{{count}} खुला",
+    "openCount_other": "{{count}} खुले",
+    "carried_one": "{{count}} वेळा पुढे नेले",
+    "carried_other": "{{count}} वेळा पुढे नेले",
+    "escalated": "वर पाठवले (स्तर {{level}})",
+    "waitingApproval": "मंजुरी बाकी",
+    "detail": "अपवाद",
+    "reason": "कारण: {{reason}}",
+    "owner": "{{name}} पाहत आहेत",
+    "actions": "काय करायचे",
+    "chain": "पुढे नेण्याचा इतिहास",
+    "chainLine": "{{from}} → {{to}} · {{who}}",
+    "history": "इतिहास",
+    "noHistory": "अजून कोणतीही कारवाई नाही.",
+    "newDate": "नवीन तारीख",
+    "pickPerson": "व्यक्ती निवडा",
+    "reasonRequired": "कारण",
+    "reasonOptional": "कारण (ऐच्छिक)",
+    "conflict": "कोणीतरी आत्ताच हे बदलले. नवीन प्रत दाखवली आहे — तपासून पुन्हा प्रयत्न करा.",
+    "doneMsg": "झाले: {{action}}"
   },
   "teamTasks": {
-    "title": "टीमची कामे"
+    "title": "टीमची कामे",
+    "filterLabel": "दाखवा",
+    "filter": {
+      "ALL": "सर्व",
+      "OVERDUE": "उशिरा"
+    },
+    "empty": "टीमची कोणतीही कामे नाहीत.",
+    "due": "मुदत {{when}}",
+    "create": "नवीन काम",
+    "titleField": "काय करायचे आहे",
+    "pickPerson": "कोण करणार ते निवडा",
+    "category": "श्रेणी",
+    "noCategories": "कामाच्या श्रेणी अजून फोनवर नाहीत. सिंक करून पुन्हा प्रयत्न करा.",
+    "dueDate": "मुदतीची तारीख",
+    "description": "तपशील (ऐच्छिक)",
+    "save": "काम तयार करा",
+    "detail": "काम",
+    "assignee": "{{name}} यांना दिले",
+    "reassign": "दुसऱ्याला द्या",
+    "reassignTo": "कोणाला द्यायचे",
+    "reassignConfirm": "{{name}} यांना द्या",
+    "reasonRequired": "कारण",
+    "reasonOptional": "टिप्पणी (ऐच्छिक)",
+    "conflict": "कोणीतरी आत्ताच हे काम बदलले. नवीन प्रत दाखवली आहे.",
+    "history": "इतिहास आणि टिप्पण्या",
+    "noHistory": "अजून काही नाही.",
+    "comment": "टिप्पणी",
+    "addComment": "टिप्पणी जोडा",
+    "send": "पाठवा"
   },
   "map": {
     "title": "नकाशावर माझा दिवस",
@@ -1966,5 +2152,29 @@
     "startedAt": "फील्ड काम {{time}} वाजता सुरू झाले",
     "needLocation": "फील्ड काम सुरू करण्यासाठी तुमचे ठिकाण हवे. लोकेशन चालू करून पुन्हा प्रयत्न करा.",
     "off": "तुमची संस्था फील्ड कामाची वेगळी सुरुवात वापरत नाही."
+  },
+  "replanning": {
+    "title": "पुनर्नियोजन",
+    "status": {
+      "OPEN": "खुले",
+      "DONE": "पूर्ण",
+      "CANCELLED": "रद्द"
+    },
+    "counts": "{{total}} पैकी {{open}} बाबी अजून खुल्या",
+    "applied": "{{ok}} दिले, {{failed}} झाले नाहीत",
+    "suggestions": "सूचना ({{count}})",
+    "suggestion": "{{date}} रोजी {{name}}",
+    "basis": {
+      "SAME_BEAT": "तोच बीट",
+      "NEAREST": "सर्वात जवळ",
+      "CAPACITY": "क्षमता शिल्लक आहे"
+    },
+    "apply": "सूचना लागू करा",
+    "affected": "प्रभावित काम",
+    "noAffected": "या दिवसांत ठरलेले काम नाही.",
+    "availability": "टीम उपलब्धता",
+    "day": "{{date}}: {{capacity}} पैकी {{free}} रिकामे",
+    "close": "बंद करा",
+    "cancel": "रद्द करा"
   }
 }

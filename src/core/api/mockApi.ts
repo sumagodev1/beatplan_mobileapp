@@ -15,6 +15,8 @@ import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
 import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
+import { createMockTeam } from './mockTeam';
+import type { TeamApi } from '../team/api';
 import { parseAttendanceHistory } from '../fieldwork/reads';
 import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
 
@@ -101,6 +103,24 @@ export function createMockApi(deps: {
     },
     gpsPolicy: () => (demoBootstrap.policy.gps ?? {}) as Record<string, unknown>,
   });
+
+  // PHASE10 §11.3: manager mirrors (team live, member day, exceptions, replanning, team tasks, bulk / delegations).
+  const team = createMockTeam({
+    kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, modules: enabledModules,
+    user: async () => { const u = await currentUser(); return { id: u.id, name: u.name, permissions: [...u.permissions] }; },
+    visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
+    attendance: async () => Object.values((await load()).records.attendance).filter((a) => !a._deleted),
+    approvalAct: (id, body) => approvals.act(id, body),
+  });
+  /** Every manager route: online, a short wait, mobile channel (§11.3: web sessions → 403). */
+  const teamRoutes = Object.fromEntries(
+    Object.entries(team).map(([k, fn]) => [k, async (...args: unknown[]) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return (fn as (...a: unknown[]) => Promise<unknown>)(...args);
+    }]),
+  ) as unknown as TeamApi;
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -322,6 +342,27 @@ export function createMockApi(deps: {
     if (!existing || existing._deleted) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'NOT_FOUND', message: 'Record not found' } };
     }
+    // PHASE9 / PHASE10 §4: technical visit actions join / leave_joint (no workflow state; the caller's participation).
+    if (op.entity === 'visit' && op.op === 'ACTION' && (op.action === 'join' || op.action === 'leave_joint')) {
+      const me = await currentUser();
+      const reject = (code: string, message: string, details?: Record<string, unknown>) => ({ operationId: op.operationId, status: 'REJECTED' as const, error: { code, message, ...(details ? { details } : {}) } });
+      const parts = ((existing.participants as { userId: string; name: string; role: string; leftAt?: string | null }[] | undefined) ?? []).slice();
+      const mine = parts.find((x) => x.userId === me.id && !x.leftAt);
+      if (op.action === 'join') {
+        if (!holdsKey(permissions, 'visit.joint.create')) return reject('FORBIDDEN', 'You may not join visits', { permission: 'visit.joint.create' });
+        if (me.id === String(existing.userId ?? 'u-1')) return reject('INVALID_TRANSITION', 'This is your own visit');
+        const category = stateOf(demoBootstrap.workflows.visit, String(existing.status))?.category;
+        if (!(category === 'IN_PROGRESS' || (category === 'OPEN' && existing.plannedDate === deps.today()))) return reject('INVALID_TRANSITION', 'Only a visit in progress, or open today, can be joined', { reason: 'NOT_JOINABLE' });
+        if (mine) return reject('DUPLICATE', 'You already joined this visit');
+        parts.push({ userId: me.id, name: me.name, role: 'JOINT', leftAt: null });
+      } else {
+        if (!mine) return reject('NOT_FOUND', 'You are not on this visit');
+        mine.leftAt = new Date().toISOString();
+      }
+      put('visit', { ...existing, participants: parts, version: existing.version + 1, _seq: 0 });
+      const out = table[op.entityId]!;
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: { ...strip(out), role: op.action === 'join' ? 'JOINT' : null } };
+    }
     // Simulated concurrent edit by someone else (dev trigger).
     if (typeof payload.notes === 'string' && payload.notes.includes('#conflict') && existing.version === op.baseVersion) {
       put(op.entity, { ...existing, version: existing.version + 1, notes: 'Updated by your manager' });
@@ -461,6 +502,7 @@ export function createMockApi(deps: {
   });
 
   return {
+    ...teamRoutes,
     async appConfig() {
       online();
       await wait();

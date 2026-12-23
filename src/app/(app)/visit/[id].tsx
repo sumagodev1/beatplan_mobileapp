@@ -20,6 +20,7 @@ import { useMasters } from '../../../ui/customers';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 import { LocatingNotice, useLocate } from '../../../ui/locate';
 import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
+import { isJointCopy } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
@@ -84,8 +85,12 @@ function VisitScreen() {
     // H3a: the purpose's master metadata overrides the visit policy (photoMin, minDurationMin, signatureRequired).
     const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
     const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null };
-  }, [id, plansOn]);
+    // PHASE10 §4: my JOINT participation (joined from a team member's day) — "Leave joint visit".
+    const parts = Array.isArray(extras.participants) ? (extras.participants as { userId?: string; role?: string; leftAt?: string | null }[]) : [];
+    const joint = isJointCopy(extras as never) || parts.some((p) => p.userId === meId && p.role === 'JOINT' && !p.leftAt);
+    const leaving = joint ? (await actions.technicalVisitOps())[id]?.action === 'leave_joint' : false;
+    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving };
+  }, [id, plansOn, meId]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
 
@@ -279,7 +284,15 @@ function VisitScreen() {
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
-      {!own ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
+      {!own && !data?.joint ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
+      {!own && data?.joint ? (
+        <View style={{ gap: spacing.sm }}>
+          <InfoNotice testID="visit-joint" title={t('visit.joint.title')} body={data.leaving ? t('visit.joint.leaving') : t('visit.joint.body')} />
+          {!data.leaving ? (
+            <Button testID="visit-leave-joint" variant="secondary" icon="logout" title={t('visit.joint.leave')} loading={busy} onPress={() => void run(async () => actions.leaveJointVisit(visit.id, await locate(false)))} />
+          ) : null}
+        </View>
+      ) : null}
       <InlineError testID="visit-error" message={err} />
 
       {mode === null ? (

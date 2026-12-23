@@ -2,6 +2,7 @@ import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
 import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
 import type { BatchAnswer, BatchWire } from '../tracking/buffer';
+import type { TeamApi } from '../team/api';
 import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
@@ -244,7 +245,7 @@ export type LocationDisclosureResult = { acceptedAt: string; textVersion: string
  */
 export type PublishedForm = { key: string; version: number; schema: unknown; labels?: Labels; purpose?: string | null; entityKey?: string | null };
 
-export interface BeatplanApi {
+export interface BeatplanApi extends TeamApi {
   appConfig(): Promise<PlatformVersionPolicy>;
   discover(orgCode: string): Promise<DiscoverResponse>;
   requestOtp(orgCode: string, mobile: string): Promise<OtpChallenge>;

@@ -212,6 +212,9 @@ export const demoBootstrap: Bootstrap = {
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
 export const demoMasters: { listKey: string; code: string; sort: number; labels: Labels; metadata?: Record<string, unknown> }[] = [
   // Phase 9 / PHASE10 §1.2 lists (codes and metadata as prisma/seed-masters.ts)
+  { listKey: 'task_category', code: 'COLLECTION_FOLLOW_UP', sort: 1, labels: L('Collection follow-up', 'वसूली फ़ॉलो-अप', 'वसुली पाठपुरावा'), metadata: { evidence: { photo: false, gps: true } } },
+  { listKey: 'task_category', code: 'MERCHANDISING', sort: 3, labels: L('Merchandising', 'मर्चेंडाइज़िंग', 'मर्चेंडायझिंग'), metadata: { evidence: { photo: true, gps: true } } },
+  { listKey: 'task_category', code: 'STOCK_CHECKING', sort: 6, labels: L('Stock checking', 'स्टॉक जाँच', 'साठा तपासणी'), metadata: { evidence: { photo: true, gps: true } } },
   { listKey: 'leave_type', code: 'CASUAL', sort: 1, labels: L('Casual', 'आकस्मिक', 'नैमित्तिक'), metadata: { halfDayAllowed: true, paid: true } },
   { listKey: 'leave_type', code: 'SICK', sort: 2, labels: L('Sick', 'बीमारी', 'आजारपण'), metadata: { halfDayAllowed: true, paid: true, documentAfterDays: 2 } },
   { listKey: 'expense_type', code: 'TA_DA', sort: 1, labels: L('TA / DA', 'टीए / डीए', 'टीए / डीए'), metadata: { distanceBased: true, receiptRequired: false } },

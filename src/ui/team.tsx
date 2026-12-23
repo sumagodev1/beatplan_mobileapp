@@ -1,0 +1,116 @@
+/**
+ * PHASE10 §4 — shared pieces of the manager screens: the nav gate (module + permission + "has a team"), the
+ * idempotency key of one online decision, 60-second refresh while the screen is open (D-10), status pills,
+ * a date button and the person picker (people in my scope, from team live).
+ */
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { router } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp, uuid } from '../core/app';
+import type { ModuleKey } from '../core/modules';
+import type { TeamPerson } from '../core/team/reads';
+import { DatePickerSheet, formatDateValue, Sheet } from './forms/pickers';
+import { Body, Button, Empty, Loading, Pill } from './components';
+import { useCachedRead } from './fieldwork';
+import { goHome, ModuleGate } from './moduleGate';
+import { APP_SCREENS, isNavScreenAllowed } from './navItems';
+import { AllowedGate } from './permissionGate';
+import { font, radius, spacing, TOUCH_MIN, useTheme } from './theme';
+
+/** Gate of a manager screen = its navigation entry (module, any-of permissions, bootstrap team.hasTeam). */
+export function TeamGate({ navKey, children }: { navKey: string; children: ReactNode }) {
+  const { t } = useTranslation();
+  const allowed = useApp((s) => isNavScreenAllowed(navKey, s.bootstrap));
+  const entry = APP_SCREENS[navKey]!;
+  const body = (
+    <AllowedGate allowed={allowed} title={t(entry.labelKey)}>
+      {children}
+    </AllowedGate>
+  );
+  return entry.module ? <ModuleGate module={entry.module as ModuleKey}>{body}</ModuleGate> : body;
+}
+
+export const goBackOr = (fallback: () => void = goHome) => (router.canGoBack() ? router.back() : fallback());
+
+/** Idempotency key of the decision being made: kept across retries of the same decision, renewed after success. */
+export function useOpKey(): [string, () => void] {
+  const [key, setKey] = useState(() => uuid());
+  return [key, useCallback(() => setKey(uuid()), [])];
+}
+
+/** D-10: refresh every `ms` while the screen is open and the phone is online (no WebSocket on the phone). */
+export function usePolling(reload: () => unknown, ms = 60_000) {
+  const online = useApp((s) => s.online);
+  useEffect(() => {
+    if (!online) return;
+    const id = setInterval(() => void reload(), ms);
+    return () => clearInterval(id);
+  }, [online, ms, reload]);
+}
+
+const ATT_TONE = { NOT_CHECKED_IN: 'neutral', CHECKED_IN: 'success', ON_BREAK: 'warning', CHECKED_OUT: 'info' } as const;
+export function AttendancePill({ state, testID }: { state: string; testID?: string }) {
+  const { t } = useTranslation();
+  return <Pill testID={testID} icon="attendance" label={t(`team.att.${state}`, { defaultValue: state })} tone={ATT_TONE[state as keyof typeof ATT_TONE] ?? 'neutral'} />;
+}
+const TRACK_TONE = { LIVE: 'success', STALE: 'warning', OFFLINE: 'danger', GPS_OFF: 'danger', NOT_TRACKING: 'neutral' } as const;
+export function TrackingPill({ status, testID }: { status: string; testID?: string }) {
+  const { t } = useTranslation();
+  return <Pill testID={testID} icon="location" label={t(`team.track.${status}`, { defaultValue: status })} tone={TRACK_TONE[status as keyof typeof TRACK_TONE] ?? 'neutral'} />;
+}
+
+/** A labelled field that opens the month calendar. */
+export function DateButton({ label, value, onChange, today, min, testID, error }: {
+  label: string; value: string | null; onChange: (v: string | null) => void; today: string; min?: string; testID: string; error?: string | null;
+}) {
+  const theme = useTheme();
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <Text style={{ color: theme.text, fontWeight: '600', fontSize: font.sm }}>{label}</Text>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${value ? formatDateValue(value, i18n.language) : t('team.pickDate')}`}
+        onPress={() => setOpen(true)}
+        style={{ minHeight: TOUCH_MIN, justifyContent: 'center', paddingHorizontal: spacing.md, borderWidth: 1, borderRadius: radius.md, borderColor: error ? theme.danger : theme.border, backgroundColor: theme.surface }}
+      >
+        <Text style={{ color: value ? theme.text : theme.textMuted }}>{value ? formatDateValue(value, i18n.language) : t('team.pickDate')}</Text>
+      </Pressable>
+      {error ? <Text testID={`${testID}-error`} style={{ color: theme.danger, fontSize: font.sm }}>{error}</Text> : null}
+      <DatePickerSheet
+        visible={open} title={label} value={value} today={today} lang={i18n.language} min={min} clearable={false} testID={`${testID}-sheet`}
+        onClose={() => setOpen(false)}
+        onPick={(v) => {
+          onChange(v);
+          setOpen(false);
+        }}
+      />
+    </View>
+  );
+}
+
+/** People in my scope (team live), except `exclude`. Online read; the last good copy offline. */
+export function PersonPicker({ visible, title, exclude, onPick, onClose, testID }: {
+  visible: boolean; title: string; exclude?: readonly string[]; onPick: (p: TeamPerson) => void; onClose: () => void; testID: string;
+}) {
+  const { t } = useTranslation();
+  const view = useCachedRead(() => actions.teamLive(), [visible]);
+  const people = (view.data?.people ?? []).filter((p) => !exclude?.includes(p.userId));
+  return (
+    <Sheet visible={visible} title={title} onClose={onClose} testID={testID} footer={null}>
+      {view.loading && !view.data ? (
+        <Loading variant="list" count={3} />
+      ) : !people.length ? (
+        <Empty icon="team" message={t('team.noPeople')} />
+      ) : (
+        people.map((p) => (
+          <Button key={p.userId} testID={`${testID}-${p.userId}`} variant="secondary" icon="person" title={p.employeeCode ? `${p.name} · ${p.employeeCode}` : p.name} onPress={() => onPick(p)} />
+        ))
+      )}
+      {view.error && !view.data ? <Body muted>{t('team.peopleOffline')}</Body> : null}
+    </Sheet>
+  );
+}

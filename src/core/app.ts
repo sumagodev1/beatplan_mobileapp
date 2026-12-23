@@ -2,6 +2,8 @@
  * App composition root: wires storage, API (mock or live), sync engine and stores.
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
+import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
+import type { ApprovalBulkBody, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamTaskCreateBody, TeamTaskQuery, TeamTaskTransitionBody } from './team/api';
 import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
@@ -18,7 +20,7 @@ import {
   type MockScenario,
 } from './api/mockAuth';
 import {
-  can, canActOnApprovals, canCreateUnplannedVisit, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
+  can, canActOnApprovals, canCreateUnplannedVisit, hasAnyPermission, canRequestPlanChange, canSubmitOwnPlan, PLAN_SUBMIT_PERMISSION, policyValue, canUseIssues, canViewPlans, canViewTargets, ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, TARGET_VIEW_PERMISSIONS, canPullDataset, canViewApprovals, isMobileAccessForbidden, LOCATION_DISCLOSURE_REASON, MOBILE_ACCESS_PERMISSION, mobileAccessAllowed, mobileChannelAllowed,
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
@@ -1730,6 +1732,59 @@ export const actions = {
     return api.entityRecord(key, id);
   },
   /** A record's workflow for the caller (state + available transitions); online only. */
+  // ---------- PHASE10 §4 / §11.3 manager mirrors (online; last good copy kept for offline reading) ----------
+  teamLive: () => cachedRead('teamLive', teamAllowed(TEAM_LIVE_KEYS), () => api.teamLive(), (r) => parseOr(teamLiveSchema, r)),
+  memberDay: (userId: string, date: string) =>
+    cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
+  liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),
+  trackingTimeline: (userId: string, date: string) =>
+    cachedRead(`timeline:${userId}:${date}`, teamAllowed(['gps.timeline.view']), () => api.trackingTimeline(userId, date), (r) => parseOr(timelineSchema, r)),
+  teamExceptions: (status: string | null) =>
+    cachedRead(`teamExceptions:${status ?? 'ALL'}`, teamAllowed(EXCEPTION_VIEW_KEYS), () => api.teamExceptions({ status }), (r) => exceptionListSchema.parse(r)),
+  teamException: (id: string) => cachedRead(`teamException:${id}`, teamAllowed(EXCEPTION_VIEW_KEYS), () => api.teamException(id), (r) => parseOr(exceptionDetailSchema, r)),
+  replanningEvents: () => cachedRead('replanning', teamAllowed(REPLAN_VIEW_KEYS), () => api.replanningEvents({ status: null }), (r) => replanListSchema.parse(r)),
+  replanningEvent: (id: string) => cachedRead(`replanningEvent:${id}`, teamAllowed(REPLAN_VIEW_KEYS), () => api.replanningEvent(id), (r) => parseOr(replanDetailSchema, r)),
+  teamTasks: (q: TeamTaskQuery) => cachedRead(`teamTasks:${JSON.stringify(q)}`, teamAllowed(TEAM_TASK_KEYS), () => api.teamTasks(q), (r) => teamTaskListSchema.parse(r)),
+  teamTask: (id: string) => cachedRead(`teamTask:${id}`, teamAllowed(TEAM_TASK_KEYS), () => api.teamTask(id), (r) => parseOr(teamTaskDetailSchema, r)),
+  /**
+   * Manager decisions are online-only (like approvals, F.7). `key` is the screen's idempotency key for THIS attempt:
+   * a retry after a lost answer reuses it (the server replays), a new decision gets a new key.
+   */
+  exceptionAction: (id: string, body: ExceptionActionBody, key: string) => online(() => api.exceptionAction(id, body, key)),
+  createReplanning: (body: ReplanCreateBody, key: string) => online(() => api.createReplanning(body, key)),
+  replanningTransition: (id: string, body: ReplanTransitionBody, key: string) => online(() => api.replanningTransition(id, body, key)),
+  createTeamTask: (body: TeamTaskCreateBody, key: string) => online(() => api.createTeamTask(body, key)),
+  reassignTeamTask: (id: string, body: { version: number; userId: string; reason: string }, key: string) => online(() => api.reassignTeamTask(id, body, key)),
+  teamTaskTransition: (id: string, body: TeamTaskTransitionBody, key: string) => online(() => api.teamTaskTransition(id, body, key)),
+  teamTaskComment: (id: string, body: string, key: string) => online(() => api.teamTaskComment(id, { body }, key)),
+  approvalsBulk: (body: ApprovalBulkBody, key: string) => online(() => api.approvalsBulk(body, key)),
+  approvalDelegations: () => cachedRead('delegations', canViewApprovals(get().bootstrap), () => api.approvalDelegations(), (r) => (Array.isArray(r) ? (r as Delegation[]) : null)),
+  createDelegation: (body: DelegationBody, key: string) => online(() => api.createDelegation(body, key)),
+  /**
+   * PHASE10 §4 "Join visit": queued offline as sync `visit` ACTION `join` (the server checks `visit.joint.create`,
+   * scope and NOT_JOINABLE; its answer brings the visit to this phone as a read-only JOINT copy).
+   */
+  async joinVisit(visitId: string, loc: Coords | null) {
+    if (!hasAnyPermission(get().bootstrap, ['visit.joint.create'])) throw new ApiError('FORBIDDEN', 'You may not join visits', false, { permission: 'visit.joint.create' });
+    if (await pendingTechnical(visitId, 'join')) return;
+    await engine.enqueue({ entity: 'visit', entityId: visitId, op: 'ACTION', action: 'join', payload: loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}, baseVersion: null });
+    await afterLocalWrite();
+  },
+  /** "Leave joint" (screen 21): my participation ends; the visit stays the owner's. */
+  async leaveJointVisit(visitId: string, loc: Coords | null) {
+    if (await pendingTechnical(visitId, 'leave_joint')) return;
+    await engine.enqueue({ entity: 'visit', entityId: visitId, op: 'ACTION', action: 'leave_joint', payload: loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}, baseVersion: null });
+    await afterLocalWrite();
+  },
+  /** Join / leave ops still on this phone (waiting, failed or refused), by visit id — shown on member day / visit. */
+  async technicalVisitOps(): Promise<Record<string, { action: string; status: string; errorCode: string | null; reason: string | null }>> {
+    const out: Record<string, { action: string; status: string; errorCode: string | null; reason: string | null }> = {};
+    for (const o of await engine.listOperations()) {
+      if (o.entity !== 'visit' || o.op !== 'ACTION' || (o.action !== 'join' && o.action !== 'leave_joint') || o.status === 'SYNCED') continue;
+      out[o.entityId] = { action: o.action, status: o.status, errorCode: o.lastErrorCode ?? null, reason: ((o.lastErrorDetails as { reason?: string } | null)?.reason) ?? null };
+    }
+    return out;
+  },
   async recordWorkflow(key: string, id: string): Promise<RecordWorkflow> {
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
     return api.recordWorkflow(key, id);
@@ -2720,6 +2775,23 @@ const FIELD_READ_KEEP = 6;
  * Online: fetch, keep the copy (encrypted session vault, wiped on logout), return it. Offline / failed: the kept copy
  * with the error. Not allowed: FORBIDDEN (the screen shows its permission state; nothing is fetched).
  */
+// PHASE10 §11.3 route gates (any of; the server filters every block again by permission, module and scope).
+const TEAM_LIVE_KEYS = ['gps.live.view', 'att.record.view', 'visit.record.view'] as const;
+const MEMBER_DAY_KEYS = ['att.record.view', 'visit.record.view', 'task.record.view', 'exception.record.view'] as const;
+const EXCEPTION_VIEW_KEYS = ['exception.record.view', 'exception.record.action'] as const;
+const REPLAN_VIEW_KEYS = ['replan.record.manage', 'exception.record.view'] as const;
+const TEAM_TASK_KEYS = ['task.record.view', 'task.record.create', 'task.record.close', 'task.record.execute'] as const;
+function teamAllowed(keys: readonly string[]): boolean {
+  return hasAnyPermission(get().bootstrap, keys);
+}
+async function online<T>(run: () => Promise<T>): Promise<T> {
+  if (!get().online) throw new ApiError('NETWORK_ERROR', 'Offline', true);
+  return run();
+}
+async function pendingTechnical(visitId: string, action: string): Promise<boolean> {
+  return (await engine.listOperations()).some((o) => o.entity === 'visit' && o.entityId === visitId && o.action === action && (o.status === 'NOT_SYNCED' || o.status === 'QUEUED' || o.status === 'SYNCING'));
+}
+
 async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise<T>, parse: (raw: unknown) => T | null): Promise<{ cached: CachedRead<T> | null; error?: unknown }> {
   const storeKey = FIELD_READ_PREFIX + key;
   const keptRaw = await sessionVault.getJSON<{ data: unknown; fetchedAt: number }>(storeKey).catch(() => null);

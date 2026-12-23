@@ -1,5 +1,6 @@
 import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
+import { createLiveTeamApi } from '../team/api';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
@@ -14,6 +15,7 @@ import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTr
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
   return {
+    ...createLiveTeamApi(http),
     async appConfig() {
       const raw = await http.request<unknown>('/app-config', { auth: false });
       const policy = parsePolicy(raw);

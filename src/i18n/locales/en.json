@@ -20,7 +20,9 @@
     "seeAll": "See all",
     "edit": "Edit",
     "comingSoon": "This screen arrives with the next update.",
-    "done": "Done"
+    "done": "Done",
+    "confirm": "Confirm",
+    "required": "Required"
   },
   "language": {
     "title": "Choose your language",
@@ -253,7 +255,13 @@
       "signed": "Signature captured.",
       "documents": "Documents"
     },
-    "evidenceMissing": "Add the required photos / signature before completing the visit."
+    "evidenceMissing": "Add the required photos / signature before completing the visit.",
+    "joint": {
+      "title": "You joined this visit",
+      "body": "The visit stays with its owner. You can leave it any time.",
+      "leaving": "Leaving — waiting to sync.",
+      "leave": "Leave joint visit"
+    }
   },
   "customers": {
     "title": "{{customers}}",
@@ -1463,7 +1471,119 @@
   },
   "team": {
     "title": "My team",
-    "counts": "{{direct}} direct · {{total}} in total"
+    "counts": "{{direct}} direct · {{total}} in total",
+    "subtitle_one": "{{count}} person · updated {{time}}",
+    "subtitle_other": "{{count}} people · updated {{time}}",
+    "filterLabel": "Show",
+    "filter": {
+      "ALL": "All ({{count}})",
+      "NOT_CHECKED_IN": "Not checked in ({{count}})",
+      "IN_FIELD": "In field ({{count}})",
+      "OFFLINE": "Offline ({{count}})",
+      "EXCEPTIONS": "Has exceptions ({{count}})"
+    },
+    "att": {
+      "NOT_CHECKED_IN": "Not checked in",
+      "CHECKED_IN": "Checked in",
+      "ON_BREAK": "On break",
+      "CHECKED_OUT": "Checked out"
+    },
+    "track": {
+      "LIVE": "Live",
+      "STALE": "Not updated",
+      "OFFLINE": "Offline",
+      "GPS_OFF": "Location off",
+      "NOT_TRACKING": "Not tracked"
+    },
+    "notTracking": {
+      "TRACKING_DISABLED": "Tracking is off for this person",
+      "ON_LEAVE": "On leave",
+      "NOT_CHECKED_IN": "Not checked in yet",
+      "CHECKED_OUT": "Checked out",
+      "OUTSIDE_WORK_WINDOW": "Outside working hours",
+      "NO_CONSENT": "Location notice not accepted",
+      "GPS_OFF": "Location is off on the phone",
+      "OFFLINE": "Phone is offline"
+    },
+    "visits": "Visits {{done}}/{{planned}}",
+    "inProgress_one": "{{count}} in progress",
+    "inProgress_other": "{{count}} in progress",
+    "missed_one": "{{count}} missed",
+    "missed_other": "{{count}} missed",
+    "late_one": "{{count}} min late",
+    "late_other": "{{count}} min late",
+    "battery": "{{pct}}%",
+    "mockLocation": "Fake location",
+    "overdue_one": "{{count}} task overdue",
+    "overdue_other": "{{count}} tasks overdue",
+    "exceptions_one": "{{count}} open exception",
+    "exceptions_other": "{{count}} open exceptions",
+    "lastSeen": "Last seen {{time}}",
+    "openDay": "Opens this person's day",
+    "empty": "No one in your team yet.",
+    "emptyFilter": "No one matches this filter.",
+    "offlineEmpty": "You are offline. This opens once you are connected.",
+    "notAvailable": "This is no longer available to you.",
+    "onlineOnly": "Needs a connection. You can read, but not change, while offline.",
+    "pickDate": "Pick a date",
+    "noPeople": "No people in your scope.",
+    "peopleOffline": "Connect to load your team.",
+    "map": {
+      "title": "Team map",
+      "listMode": "List view (map key not set up)",
+      "empty": "No positions to show.",
+      "atCustomer": "At {{name}}"
+    },
+    "day": {
+      "title": "Day",
+      "prev": "Previous day",
+      "next": "Next day",
+      "timeline": "Timeline",
+      "createTask": "Create task",
+      "markAbsent": "Mark absent",
+      "attendance": "Attendance",
+      "inOut": "In {{in}} · Out {{out}}",
+      "selfie": "Check-in selfie on file",
+      "visits": "Visits ({{count}})",
+      "noVisits": "No visits planned.",
+      "join": "Join this visit",
+      "joinWaiting": "Joining — waiting to sync",
+      "notJoinable": "This visit can no longer be joined.",
+      "joinRefused": "Joining was refused. See the Sync centre.",
+      "tasks": "Tasks ({{count}})",
+      "noTasks": "No tasks due.",
+      "exceptions": "Open exceptions ({{count}})",
+      "noExceptions": "No open exceptions."
+    },
+    "timeline": {
+      "title": "Timeline",
+      "listMode": "Shown as a list until a map key is set up.",
+      "distance": "Distance",
+      "km": "{{km}} km",
+      "points": "Positions",
+      "empty": "Nothing recorded for this day.",
+      "visit": "Visit",
+      "fromCustomer": "{{m}} m from the customer",
+      "stop": "Stopped {{min}} min",
+      "gap": {
+        "NO_DATA": "No data",
+        "OFFLINE": "Phone offline",
+        "GPS_OFF": "Location off"
+      },
+      "geo": {
+        "ENTER": "Entered {{name}}",
+        "EXIT": "Left {{name}}"
+      }
+    },
+    "absent": {
+      "title": "Mark absent",
+      "explain": "{{name}}'s planned work in these days becomes exceptions you can reschedule or reassign.",
+      "from": "From",
+      "to": "To",
+      "rangeBad": "The end date is before the start date.",
+      "reason": "Reason (optional)",
+      "save": "Mark absent"
+    }
   },
   "files": {
     "pending_one": "1 photo or file waiting to upload",
@@ -1792,10 +1912,76 @@
     "title": "Forms"
   },
   "teamExceptions": {
-    "title": "Team exceptions"
+    "title": "Team exceptions",
+    "statusLabel": "Status",
+    "status": {
+      "OPEN": "Open",
+      "ACTIONED": "Actioned",
+      "CLOSED": "Closed"
+    },
+    "kind": {
+      "MISSED": "Missed visit",
+      "PENDING": "Pending visit",
+      "ABSENCE": "Absence",
+      "PRESENT_NO_VISIT": "Present, no visits",
+      "PLANNED_MOVE": "Planned move"
+    },
+    "list": "Exceptions",
+    "empty": "Nothing here.",
+    "events_one": "Open replanning ({{count}})",
+    "events_other": "Open replanning ({{count}})",
+    "eventTitle": "{{name}} absent",
+    "openCount_one": "{{count}} open",
+    "openCount_other": "{{count}} open",
+    "carried_one": "Carried forward {{count}} time",
+    "carried_other": "Carried forward {{count}} times",
+    "escalated": "Escalated (level {{level}})",
+    "waitingApproval": "Waiting for approval",
+    "detail": "Exception",
+    "reason": "Reason: {{reason}}",
+    "owner": "Handled by {{name}}",
+    "actions": "What to do",
+    "chain": "Carry-forward history",
+    "chainLine": "{{from}} → {{to}} · {{who}}",
+    "history": "History",
+    "noHistory": "No actions yet.",
+    "newDate": "New date",
+    "pickPerson": "Choose a person",
+    "reasonRequired": "Reason",
+    "reasonOptional": "Reason (optional)",
+    "conflict": "Someone changed this just now. The latest copy is shown — check and try again.",
+    "doneMsg": "Done: {{action}}"
   },
   "teamTasks": {
-    "title": "Team tasks"
+    "title": "Team tasks",
+    "filterLabel": "Show",
+    "filter": {
+      "ALL": "All",
+      "OVERDUE": "Overdue"
+    },
+    "empty": "No team tasks.",
+    "due": "Due {{when}}",
+    "create": "New task",
+    "titleField": "What needs doing",
+    "pickPerson": "Choose who does it",
+    "category": "Category",
+    "noCategories": "Task categories are not on this phone yet. Sync and try again.",
+    "dueDate": "Due date",
+    "description": "Details (optional)",
+    "save": "Create task",
+    "detail": "Task",
+    "assignee": "Assigned to {{name}}",
+    "reassign": "Reassign",
+    "reassignTo": "Reassign to",
+    "reassignConfirm": "Reassign to {{name}}",
+    "reasonRequired": "Reason",
+    "reasonOptional": "Comment (optional)",
+    "conflict": "Someone changed this task just now. The latest copy is shown.",
+    "history": "History and comments",
+    "noHistory": "Nothing yet.",
+    "comment": "Comment",
+    "addComment": "Add a comment",
+    "send": "Send"
   },
   "map": {
     "title": "My day on the map",
@@ -1966,5 +2152,29 @@
     "startedAt": "Field work started at {{time}}",
     "needLocation": "Your location is needed to start field work. Turn on location and try again.",
     "off": "Your organization does not use a separate start of field work."
+  },
+  "replanning": {
+    "title": "Replanning",
+    "status": {
+      "OPEN": "Open",
+      "DONE": "Done",
+      "CANCELLED": "Cancelled"
+    },
+    "counts": "{{open}} of {{total}} items still open",
+    "applied": "Reassigned {{ok}}, not done {{failed}}",
+    "suggestions": "Suggestions ({{count}})",
+    "suggestion": "{{name}} on {{date}}",
+    "basis": {
+      "SAME_BEAT": "Same beat",
+      "NEAREST": "Nearest",
+      "CAPACITY": "Has free capacity"
+    },
+    "apply": "Apply suggestions",
+    "affected": "Affected work",
+    "noAffected": "No planned work in these days.",
+    "availability": "Team availability",
+    "day": "{{date}}: {{free}} of {{capacity}} free",
+    "close": "Close",
+    "cancel": "Cancel event"
   }
 }

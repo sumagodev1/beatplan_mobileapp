@@ -73,6 +73,14 @@ export default function AppLayout() {
       <Stack.Screen name="records/[entity]/edit" options={{ headerShown: false }} />
       <Stack.Screen name="team/exceptions" options={{ headerShown: false }} />
       <Stack.Screen name="team/tasks" options={{ headerShown: false }} />
+      <Stack.Screen name="team/member/[userId]" options={{ headerShown: false }} />
+      <Stack.Screen name="team/timeline/[userId]" options={{ headerShown: false }} />
+      <Stack.Screen name="team/map" options={{ headerShown: false }} />
+      <Stack.Screen name="team/absent" options={{ headerShown: false }} />
+      <Stack.Screen name="team/exception/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="team/replanning/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="team/task/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="team/task-new" options={{ headerShown: false }} />
       <Stack.Screen name="map" options={{ headerShown: false }} />
       <Stack.Screen name="activity" options={{ headerShown: false }} />
       <Stack.Screen name="settings" options={{ headerShown: false }} />
