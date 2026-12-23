@@ -146,6 +146,8 @@ export const claimActionsOf = (record: Record<string, unknown> | null | undefine
 export const daySummarySchema = z.object({
   date: z.string(),
   checkInAt: strOrNull,
+  /** Simulator round 4 L3: the day's check-out when the server sends it (else the phone uses the day's history row). */
+  checkOutAt: z.string().nullable().optional().catch(null),
   workedMinutes: numOrNull,
   visits: z
     .object({

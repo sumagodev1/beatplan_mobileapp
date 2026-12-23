@@ -59,8 +59,9 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: Bottom
               <View>
                 <Icon name={item.icon} size={22} color={focused ? t.onHero : t.textMuted} />
                 {badge ? (
-                  <View testID="tab-sync-badge" style={{ position: 'absolute', top: -6, right: -12, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: t.danger, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: focused ? t.hero : t.surface }}>
-                    <Text style={{ color: t.onDanger, fontSize: 10, fontWeight: '800' }}>{badge > 99 ? '99+' : badge}</Text>
+                  // Simulator round 4 L2: the number keeps its size at any text size (it is in the tab's label) — never cut.
+                  <View testID="tab-sync-badge" style={{ position: 'absolute', top: -6, right: -12, minWidth: 18, minHeight: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: t.danger, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: focused ? t.hero : t.surface }}>
+                    <Text testID="tab-sync-badge-text" allowFontScaling={false} numberOfLines={1} style={{ color: t.onDanger, fontSize: 10, lineHeight: 12, fontWeight: '800' }}>{badge > 99 ? '99+' : badge}</Text>
                   </View>
                 ) : null}
               </View>

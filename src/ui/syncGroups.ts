@@ -7,7 +7,7 @@ import { FIELD_REASONS } from '../core/api/errorText';
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
 import { CUSTOMER_LEFT_SCOPE, isHeldOp, permanentForbidden, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
-export { alreadyOnServer, canDiscard, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
+export { alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
 export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'hold'];

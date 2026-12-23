@@ -6,7 +6,9 @@ import { actions, useApp, useOrgToday } from '../../../core/app';
 import { canUseLeave } from '../../../core/authz';
 import { leaveRequestSchema, parseWith, type LeaveRequestRecord } from '../../../core/fieldwork/contract';
 import { canCancelLeave, type LocalSyncInfo } from '../../../core/fieldwork/views';
-import { label } from '../../../core/workflow/workflow';
+import { codeWords, hasLabel, label } from '../../../core/workflow/workflow';
+import { MASTER_LIST } from '../../../core/masterLists';
+import { useMasters } from '../../../ui/customers';
 import { formatDecimal, formatDate } from '../../../i18n';
 import { Body, Button, Card, CtaBar, Empty, ErrorView, Loading, Row, Screen, ScreenHeader, SectionLabel, StatTile } from '../../../ui/components';
 import { AsOfNotice, RecordSyncState, StatusPill, useCachedRead } from '../../../ui/fieldwork';
@@ -56,8 +58,16 @@ function Leave() {
         .sort((a, b) => (a.r.fromDate < b.r.fromDate ? 1 : -1)),
     [local.data],
   );
-  const typeName = (code: string, labels?: Record<string, string> | null) =>
-    label(labels ?? view.data?.types.find((x) => x.code === code)?.labels, i18n.language, code);
+  // Simulator round 4 L4: the request's own labels, else the server's list of types, else the phone's leave-type master
+  // (a retired type too), else the code as words — never the raw code ("CASUAL").
+  const masters = useMasters(useMemo(() => [MASTER_LIST.leaveType], []));
+  const typeName = (code: string, labels?: Record<string, string> | null) => {
+    if (hasLabel(labels, i18n.language)) return label(labels, i18n.language, code);
+    const listed = view.data?.types.find((x) => x.code === code)?.labels;
+    if (hasLabel(listed, i18n.language)) return label(listed, i18n.language, code);
+    const m = masters.labelOf(MASTER_LIST.leaveType, code);
+    return m && m !== code ? m : codeWords(code);
+  };
 
   const cancel = (r: LeaveRequestRecord) =>
     Alert.alert(t('leave.cancelTitle'), t('leave.cancelBody', { from: formatDate(r.fromDate, i18n.language), to: formatDate(r.toDate, i18n.language) }), [

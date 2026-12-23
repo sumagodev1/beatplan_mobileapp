@@ -5,7 +5,7 @@ import { actions, useApp, useOrgToday } from '../../../core/app';
 import { formatCount, formatDate, formatDistance, formatMoney, formatTime } from '../../../i18n';
 import { Body, Card, Empty, ErrorView, Loading, Screen, ScreenHeader, SectionLabel, StatTile } from '../../../ui/components';
 import { AsOfNotice, Fact, useCachedRead } from '../../../ui/fieldwork';
-import { useErrorText } from '../../../ui/hooks';
+import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { goHome, ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate } from '../../../ui/permissionGate';
 import { spacing, useTheme } from '../../../ui/theme';
@@ -35,6 +35,14 @@ function DaySummaryScreen() {
   const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today ? date : today;
   const online = useApp((s) => s.online);
   const { data, fetchedAt, error, loading, reload } = useCachedRead(() => actions.daySummary(day), [day]);
+  // Simulator round 4 L3: the check-out of the day (a corrected one too): the summary's when sent, else the day's row of
+  // the attendance history (same server, kept offline), else — today — this phone's own day.
+  const hist = useCachedRead(() => actions.attendanceHistory(day.slice(0, 7)), [day]);
+  const histDay = hist.data?.find((d) => d.date === day) ?? null;
+  const own = useLocalQuery(async () => (day === today ? (await actions.workingDay()).day : null), [day, today]);
+  const ownDay = own.data && own.data.date === day ? own.data : null;
+  const checkInAt = data?.checkInAt ?? histDay?.checkInAt ?? ownDay?.checkInAt ?? null;
+  const checkOutAt = data?.checkOutAt ?? histDay?.checkOutAt ?? ownDay?.checkOutAt ?? null;
   const n = (v: number) => formatCount(v, i18n.language);
   const hours = (m: number) => t('daySummary.hoursMinutes', { h: n(Math.floor(m / 60)), m: n(m % 60) });
 
@@ -47,7 +55,8 @@ function DaySummaryScreen() {
     body = (
       <>
         <Card testID="day-attendance">
-          <Fact label={t('daySummary.checkIn')} value={data.checkInAt ? formatTime(data.checkInAt, i18n.language) : t('daySummary.notCheckedIn')} testID="day-check-in" />
+          <Fact label={t('daySummary.checkIn')} value={checkInAt ? formatTime(checkInAt, i18n.language) : t('daySummary.notCheckedIn')} testID="day-check-in" />
+          {checkInAt ? <Fact label={t('daySummary.checkOut')} value={checkOutAt ? formatTime(checkOutAt, i18n.language) : t('daySummary.notCheckedOut')} testID="day-check-out" /> : null}
           {data.workedMinutes != null ? <Fact label={t('daySummary.worked')} value={hours(data.workedMinutes)} testID="day-worked" /> : null}
           {data.distanceKm != null ? <Fact label={t('daySummary.distance')} value={formatDistance(data.distanceKm * 1000, i18n.language)} testID="day-distance" /> : null}
         </Card>

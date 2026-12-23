@@ -19,7 +19,8 @@ import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clo
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
 import { RecordFlags } from '../../../ui/recordFlags';
-import { stateOf } from '../../../core/workflow/workflow';
+import { codeWords, hasLabel, label as labelOf, stateOf } from '../../../core/workflow/workflow';
+import { MASTER_LIST } from '../../../core/masterLists';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
 
@@ -52,6 +53,14 @@ function AttendanceScreen() {
   const dayLabel = att ? formatDay(att.date, i18n.language) : formatDay(new Date(), i18n.language);
   // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
   const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus, att?.checkOutAt]);
+  // Simulator round 4 H1: leave recorded for the day (a half-day leave, or leave and the person works anyway) stays in
+  // view, also once this phone's check-in replaced the server's leave row.
+  const { data: leaveName } = useLocalQuery(async () => {
+    const code = att?.id ? (await repos.attendance.extras(att.id)).leaveTypeCode : null;
+    if (typeof code !== 'string' || !code) return null;
+    const m = (await repos.masters.list(MASTER_LIST.leaveType, { includeInactive: true })).find((x) => x.code === code);
+    return m && hasLabel(m.labels, i18n.language) ? labelOf(m.labels, i18n.language, code) : codeWords(code);
+  }, [att?.id, att?.version, att?.syncStatus, i18n.language]);
   // PHASE9 §3.3: breaks of the open day (only when policy attendance.trackBreaks is on).
   const breaksOn = useApp((s) => trackBreaks(s.bootstrap));
   const dayDeps = [att?.id, att?.version, att?.syncStatus, att?.checkOutAt];
@@ -199,6 +208,7 @@ function AttendanceScreen() {
           <TimeTile label={t('attendance.checkOutLabel')} value={att?.checkOutAt ? formatTime(att.checkOutAt, i18n.language) : '—'} />
         </Row>
       </View>
+      {leaveName ? <InfoNotice testID="attendance-leave" title={t('attendance.leaveOnDay', { type: leaveName })} /> : null}
       <RecordFlags flags={flags ?? []} testID="attendance-flags" />
       {carried && att?.checkInAt ? (
         <InfoNotice testID="attendance-open-earlier" title={t('attendance.openEarlierTitle', { date: dayLabel })} body={t('attendance.openEarlierBody', { time: formatTime(att.checkInAt, i18n.language), date: dayLabel })} />

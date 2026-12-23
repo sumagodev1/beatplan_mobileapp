@@ -196,7 +196,8 @@
     "checkOutConfirmBodyDay": "You will be checked out for {{date}}.",
     "checkOutConfirmOpenDay_one": "You will be checked out for {{date}}. 1 {{visit}} is still in progress.",
     "checkOutConfirmOpenDay_other": "You will be checked out for {{date}}. {{count}} {{visits}} are still in progress.",
-    "breaksNoTimes": "The times of this day's breaks are not on this phone; the total above is from the server."
+    "breaksNoTimes": "The times of this day's breaks are not on this phone; the total above is from the server.",
+    "leaveOnDay": "{{leave}} recorded for this day: {{type}}"
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -527,7 +528,7 @@
     "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
     "correctionHelp": "Sending it again will not help. Ask for a correction of that day's {{attendance}}, then remove this item from the phone.",
     "correctionHelp_date": "Sending it again will not help. Ask for a correction of the {{attendance}} of {{date}}, then remove this item from the phone.",
-    "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
+    "alreadyOnServer": "The server says it already has this record, or that this change was already sent. Sending it again will not help. The server's copy arrives with the next sync: check that it shows your change before you remove this item from the phone.",
     "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log.",
     "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
     "field": {
@@ -582,7 +583,10 @@
     "obsoleteClosed_other": "{{count}} waiting changes were closed",
     "obsoleteClosedBody": "You kept the server's copy, and they no longer fit it (for example the end of a break that the server does not have). Nothing else was lost.",
     "sameCustomerEdits_one": "{{count}} change of this {{customer}} waits",
-    "sameCustomerEdits_other": "{{count}} changes of this {{customer}} wait together: “Retry” and “Remove from phone” apply to all of them."
+    "sameCustomerEdits_other": "{{count}} changes of this {{customer}} wait together: “Retry” and “Remove from phone” apply to all of them.",
+    "checkInRetry": "The server refused this check-in as a duplicate, but it may be the only copy of your {{attendance}} for this day. It is kept on this phone; tap “Retry” to send it again. Your check-out and breaks wait for it and go right after.",
+    "checkInOnServer": "The server already has a check-in for {{date}}, so this one cannot be added. Ask for an {{attendance}} correction if the server's times are wrong.",
+    "checkInRefusedAgain": "The server refused this check-in again: it may already have a check-in for {{date}}. Sending it once more will not help. Your times stay on this phone; ask for an {{attendance}} correction with them."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -1680,7 +1684,12 @@
       "LOGGED_OUT": "Stopped: signed out."
     },
     "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}",
-    "iosMovement": "On iPhone, location points are recorded when you move about {{metres}} metres, not on a timer. While you stay in one place, no new points are recorded."
+    "iosMovement": "On iPhone, location points are recorded when you move about {{metres}} metres, not on a timer. While you stay in one place, no new points are recorded.",
+    "heldForCheckIn_one": "{{n}} of them waits until the server has your check-in",
+    "heldForCheckIn_other": "{{n}} of them wait until the server has your check-in",
+    "lastAccepted": "Last accepted by the server {{time}}",
+    "lastKept_one": "Last upload: the server kept {{kept}} of {{n}} point",
+    "lastKept_other": "Last upload: the server kept {{kept}} of {{n}} points"
   },
   "team": {
     "title": "My {{team}}",
@@ -2579,7 +2588,9 @@
     "unplannedDone": "Unplanned ({{n}} done)",
     "tasksDueDay": "{{tasks}} due that day",
     "draftExpensesDay": "Expenses in draft for that day",
-    "emptyDay": "Nothing recorded for that day."
+    "emptyDay": "Nothing recorded for that day.",
+    "checkOut": "Check-out",
+    "notCheckedOut": "Not checked out yet"
   },
   "attHistory": {
     "title": "{{attendance}} history",

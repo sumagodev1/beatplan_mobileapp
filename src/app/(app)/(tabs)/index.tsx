@@ -74,7 +74,8 @@ export default function Home() {
   // H3: a visit closed on the phone counts as done only once the server took it (waiting / refused are not done).
   const { done, waiting, refused } = dayProgress(boot?.workflows.visit, visits);
   // One definition with the team counts: planned done of planned, unplanned apart (sim run 2 "8 of 13").
-  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(boot?.workflows.visit, visits), i18n.language) });
+  const dayCounts = ownDayCounts(boot?.workflows.visit, visits);
+  const progress = t('visitCount.done', { counts: visitCountsText(t, dayCounts, i18n.language) });
   const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
@@ -243,7 +244,7 @@ export default function Home() {
           />
           <Card>
             <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
-              {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} /> : null}
+              {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={dayCounts.planned} label={t('home.planned')} /> : null}
               {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} /> : null}
               <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={issues ? 'danger' : attention ? 'warning' : 'primary'} />
             </Row>

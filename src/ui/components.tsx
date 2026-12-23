@@ -252,15 +252,19 @@ export function SearchBar({ value, onChangeText, placeholder, label, testID, onF
   );
 }
 
+export const OFFLINE_BANNER_MAX_FONT_SCALE = 1.3;
+export const OFFLINE_BANNER_LINES = 3;
 export function OfflineBanner({ text, testID = 'offline-banner' }: { text?: string; testID?: string } = {}) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   const online = useApp((s) => s.online);
   if (online) return null;
   return (
-    <View accessibilityRole="alert" testID={testID} style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+    // Simulator round 4 L2: at the largest text size the banner stays a strip (text scale capped, at most 3 lines; the
+    // whole sentence is its accessibility label), never half the screen.
+    <View accessibilityRole="alert" accessibilityLabel={text ?? tr('network.offline')} testID={testID} style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
       <Icon name="offline" size={18} color={t.warning} />
-      <Text style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{text ?? tr('network.offline')}</Text>
+      <Text testID={`${testID}-text`} numberOfLines={OFFLINE_BANNER_LINES} maxFontSizeMultiplier={OFFLINE_BANNER_MAX_FONT_SCALE} style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{text ?? tr('network.offline')}</Text>
     </View>
   );
 }

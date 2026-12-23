@@ -33,7 +33,14 @@ export function TrackingStatusCard({ testID, showSend = false }: { testID: strin
       {reason === 'PERMISSION' ? <Button testID={`${testID}-permissions`} variant="secondary" icon="location" title={t('tracking.openPermissions')} onPress={() => router.push('/(app)/permissions')} /> : null}
       <View style={{ gap: spacing.xs }}>
         <Body muted testID={`${testID}-waiting`}>{t('tracking.waiting', { count: tracker.waiting, n: formatCount(tracker.waiting, i18n.language) })}</Body>
-        {tracker.lastSentAt ? <Body muted testID={`${testID}-last`}>{t('tracking.lastSent', { time: formatDateTime(tracker.lastSentAt, i18n.language) })}</Body> : null}
+        {/* Simulator round 4 H1: points wait for a check-in not accepted yet; "sent" only for what the server kept. */}
+        {tracker.held ? <Body muted testID={`${testID}-held`}>{t('tracking.heldForCheckIn', { count: tracker.held, n: formatCount(tracker.held, i18n.language) })}</Body> : null}
+        {tracker.lastAcceptedAt ? <Body muted testID={`${testID}-last`}>{t('tracking.lastAccepted', { time: formatDateTime(tracker.lastAcceptedAt, i18n.language) })}</Body> : null}
+        {tracker.lastResult && tracker.lastResult.stored < tracker.lastResult.received ? (
+          <Body muted testID={`${testID}-last-kept`}>
+            {t('tracking.lastKept', { count: tracker.lastResult.received, kept: formatCount(tracker.lastResult.stored, i18n.language), n: formatCount(tracker.lastResult.received, i18n.language) })}
+          </Body>
+        ) : null}
         {tracker.droppedTotal ? <Body muted testID={`${testID}-dropped`}>{t('tracking.dropped', { count: tracker.droppedTotal })}</Body> : null}
         {tracker.uploadError ? <Body muted testID={`${testID}-upload-paused`}>{t('tracking.uploadPaused', { reason: errorText(new ApiError(tracker.uploadError as never, '', false)) })}</Body> : null}
       </View>

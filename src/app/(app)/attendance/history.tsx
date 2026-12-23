@@ -52,6 +52,17 @@ function History() {
   const server = useCachedRead(() => actions.myCorrections(), []);
   const local = useLocalQuery(() => actions.fieldRecordsWithSync('attendance_correction'), []);
   const masters = useMasters(useMemo(() => [MASTER_LIST.attendanceCorrectionReason], []));
+  // Simulator round 4 H1: the day this phone checked in on, not on the server yet (offline, or over a leave / closed-day
+  // row of the server): its own times with "waiting", in place of the server's row without a check-in — one day.
+  const mine = useLocalQuery(() => actions.workingDay(), []);
+  const pendingDay = mine.data?.day && mine.data.day.checkInAt && mine.data.day.syncStatus !== 'SYNCED' && mine.data.day.date.startsWith(month) ? mine.data.day : null;
+  const dayRows = useMemo(() => {
+    const list = (days.data ?? []).map((d) => ({ d, local: pendingDay && pendingDay.date === d.date && !d.checkInAt ? pendingDay : null }));
+    if (pendingDay && !list.some((x) => x.d.date === pendingDay.date)) {
+      list.unshift({ d: { id: pendingDay.id, date: pendingDay.date, checkInAt: null, checkOutAt: null, statusCode: null, statusLabels: null, workTypeCode: null, lateMinutes: null, earlyExitMinutes: null, workedMinutes: null, flags: [], autoCheckedOut: false, leaveTypeCode: null, version: 0 }, local: pendingDay });
+    }
+    return list;
+  }, [days.data, pendingDay]);
   const [cancelling, setCancelling] = useState<string | null>(null);
 
   // Server rows win; a request only on this phone (queued) is shown from its local copy with its sync state.
@@ -72,16 +83,19 @@ function History() {
   if (days.loading && !days.data) daysBody = <Loading variant="list" />;
   else if (!days.data && !online) daysBody = <Empty icon="offline" message={t('attHistory.offlineEmpty')} />;
   else if (!days.data && days.error) daysBody = <ErrorView message={errorText(days.error)} onRetry={() => void days.reload()} />;
-  else if (!days.data?.length) daysBody = <Empty icon="calendar" message={t('attHistory.empty')} />;
+  else if (!dayRows.length) daysBody = <Empty icon="calendar" message={t('attHistory.empty')} />;
   else {
-    daysBody = days.data.map((d) => (
+    daysBody = dayRows.map(({ d, local: l }) => (
       <Card key={d.id} testID={`history-day-${d.date}`}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <Body>{formatDate(d.date, i18n.language)}</Body>
           {d.statusCode ? <StatusPill code={d.statusCode} labels={d.statusLabels} /> : null}
+          {l ? <Pill testID={`history-day-${d.date}-waiting`} tone="info" icon="pending" label={t(`status.${l.syncStatus}`)} /> : null}
         </Row>
         <Body muted>
-          {d.checkInAt ? t('attHistory.inOut', { in: formatTime(d.checkInAt, i18n.language), out: d.checkOutAt ? formatTime(d.checkOutAt, i18n.language) : '—' }) : t('attHistory.noCheckIn')}
+          {(l ?? d).checkInAt
+            ? t('attHistory.inOut', { in: formatTime((l ?? d).checkInAt, i18n.language), out: (l ?? d).checkOutAt ? formatTime((l ?? d).checkOutAt, i18n.language) : '—' })
+            : t('attHistory.noCheckIn')}
           {d.workedMinutes != null ? ` · ${t('daySummary.hoursMinutes', { h: n(Math.floor(d.workedMinutes / 60)), m: n(d.workedMinutes % 60) })}` : ''}
         </Body>
         <Row style={{ flexWrap: 'wrap' }}>
