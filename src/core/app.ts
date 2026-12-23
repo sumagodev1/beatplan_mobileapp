@@ -1200,6 +1200,8 @@ export const actions = {
       accessToken = null;
       newSessionEpoch();
       engine.pause();
+      // Review H4: the OS location service (and its notification) stops before anything is wiped or locked.
+      await stopTracker('LOGGED_OUT');
       // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
       await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
       if (wipe) await wipeLocalEvidence(); // M3: evidence bytes go with the data (read the references first)
@@ -2688,6 +2690,8 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     accessToken = null;
     newSessionEpoch();
     engine.pause();
+    // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
+    await stopTracker('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);

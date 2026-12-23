@@ -63,6 +63,8 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { actions, api, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { native } = require('../core/native/registry') as typeof import('../core/native/registry');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
 
 jest.setTimeout(20_000);
@@ -195,6 +197,23 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(s.authNotice).toEqual({ code: 'DEVICE_REVOKED', details: { wipe: true } });
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
     expect(mockSecure.has(KEYS.refreshToken)).toBe(false);
+  });
+
+  it.each([
+    ['session expired (UNAUTHENTICATED)', err(401, 'UNAUTHENTICATED'), 'SESSION_EXPIRED'],
+    ['device revoked without wipe', err(403, 'DEVICE_REVOKED', { wipe: false }), 'DEVICE_REVOKED'],
+    ['device revoked with wipe', err(403, 'DEVICE_REVOKED', { wipe: true }), 'DEVICE_REVOKED'],
+  ])('review H4: %s stops background tracking (OS service off, no samples recorded)', async (_n, refresh, code) => {
+    const bg = native().background;
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    expect((await bg.status()).running).toBe(true);
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', refresh);
+    await api.me().catch(() => undefined);
+    await settle();
+    expect(useApp.getState().authNotice).toMatchObject({ code });
+    expect((await bg.status()).running).toBe(false);
+    expect(useApp.getState().tracker.running).toBe(false);
   });
 
   it('two calls failing with 401 at the same time share ONE refresh request', async () => {
