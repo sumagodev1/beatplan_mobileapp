@@ -109,8 +109,8 @@ describe('P10-I18N: words the user sees', () => {
   });
   it('one word per idea (P10-I18N4): save, map, connect and "person" case endings', () => {
     const left = (dict: Tree, word: RegExp) => texts(dict).filter(([, v]) => word.test(v)).map(([k]) => k);
-    expect(left(hi, /(^|\s)सेव([\s।,]|$)|नक्श|मंज़ूर|हाज़िर/)).toEqual([]);
-    expect(left(mr, /सेव्ह|इंटरनेटशी जोडा|पाठपुराव/)).toEqual([]);
+    expect(left(hi, /(^|\s)सेव([\s।,]|$)|नक्श|मंज़ूर|हाज़िर|एं(?!ट)/)).toEqual([]);
+    expect(left(mr, /सेव्ह|इंटरनेटशी जोडा|पाठपुराव|ड्राफ्ट|(^|\s)प्लान|परत घे/)).toEqual([]);
   });
   it('digits are Latin in every language', () => {
     for (const d of [hi, mr]) expect(Object.entries(flatten(d as Tree)).filter(([, v]) => /[०-९]/.test(v))).toEqual([]);
