@@ -1429,14 +1429,50 @@ export const actions = {
    * PHASE9 §11.6: `extras` (outcomes, form values, evidence file ids, follow-up, custom data) travel inside the same
    * `complete` op, so an offline completion is atomic; file ids may name files not uploaded yet (§1).
    */
+  /**
+   * P10-B1: `formFiles` = files captured into the visit form; only those its values name go with the completion
+   * (purpose FORM_FILE, parent the visit — the server attaches them to the submission). The form's draft goes once
+   * the completion is queued.
+   */
   async completeVisit(
     visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}, files: readonly NewFileRef[] = [],
+    formFiles: readonly NewFileRef[] = [],
   ) {
     assertFieldAction('visit.execute');
     const issues = completionExtrasIssues(extras);
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, files);
+    const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
+    await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
+    await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
   },
+  /**
+   * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and
+   * missing / older); NOT_CACHED = no copy and no connection (or the fetch failed); UNAVAILABLE = the organization does
+   * not offer it to this person (not in the bootstrap's forms, or the server answers 403 / 404). `newer` = the phone
+   * has an older copy than the bootstrap lists and could not fetch the new one.
+   */
+  async visitForm(key: string): Promise<{ status: 'READY'; form: PublishedFormView; newer: boolean } | { status: 'NOT_CACHED' | 'UNAVAILABLE' }> {
+    const boot = get().bootstrap;
+    const listed = boot?.forms ? (boot.forms.find((f) => f.key === key) ?? null) : undefined;
+    // A bootstrap that lists forms but not this one: not offered (inactive, unpublished or another purpose).
+    if (listed === null) return { status: 'UNAVAILABLE' };
+    const raw = await repos.forms.get(key).catch(() => null);
+    const stored = raw ? parseWith(publishedFormSchema, { ...raw, key, labels: raw.labels ?? {} }) : null;
+    if (stored && (!listed || stored.version >= listed.version)) return { status: 'READY', form: stored, newer: false };
+    if (get().online) {
+      try {
+        const fetched = await api.publishedForm(key);
+        await repos.forms.put(fetched, boot?.tenant.configVersion ?? null);
+        const form = parseWith(publishedFormSchema, fetched);
+        if (form) return { status: 'READY', form, newer: false };
+      } catch (e) {
+        const code = (e as { code?: string })?.code;
+        if (code === 'FORBIDDEN' || code === 'NOT_FOUND') return { status: 'UNAVAILABLE' };
+      }
+    }
+    return stored ? { status: 'READY', form: stored, newer: true } : { status: 'NOT_CACHED' };
+  },
+
   /**
    * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
    * says so (checked here from the offline master list before anything is queued; the server checks again and opens

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import { Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, draftKey, repos, useApp } from '../../../core/app';
+import { actions, draftKey, repos, useApp, useOrgToday } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -25,7 +25,8 @@ import { isJointCopy } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, radiusRuleOf, visitRequirementsFor, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
 import { locationPermission } from '../../../core/location';
 import { RecordFlags } from '../../../ui/recordFlags';
 import type { NewFileRef } from '../../../core/fieldwork/files';
@@ -95,6 +96,17 @@ function VisitScreen() {
     const leaving = joint ? (await actions.technicalVisitOps())[id]?.action === 'leave_joint' : false;
     return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving };
   }, [id, plansOn, meId]);
+  const today = useOrgToday();
+  const online = useApp((s) => s.online);
+  // P10-B1: what Complete needs (policy + purpose + the completing transition's evidence.form), known before opening it.
+  const needs = useMemo(() => {
+    const v = data?.visit;
+    if (!v || !wf) return null;
+    return withTransitionForm(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), transitionFor(wf, v.status, 'complete')?.evidence?.form);
+  }, [data, wf, visitRules, visitPolicy]);
+  const formKey = needs?.form?.key ?? null;
+  const formRequired = needs?.form?.required ?? false;
+  const formNeed = useMemo(() => (formKey ? { key: formKey, required: formRequired } : null), [formKey, formRequired]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
 
@@ -128,6 +140,7 @@ function VisitScreen() {
   const [docs, setDocs] = useState<NewFileRef[]>([]);
   const [signing, setSigning] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [formErrorsShown, setFormErrorsShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fieldError = useFieldError(errors);
@@ -170,6 +183,8 @@ function VisitScreen() {
       alive = false;
     };
   }, [dKey]);
+
+  const vf = useVisitForm(id, formNeed, mode === 'complete', today);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/beat'));
   const bare = (body: ReactNode) => (
@@ -248,7 +263,7 @@ function VisitScreen() {
     setErrors({});
   };
 
-  const requirements = () => visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
+  const requirements = () => needs ?? visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
   const warnings = (at = Math.max(completeOpenedAt, clock)) => completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: at, photos: photos.length, signature: !!signature });
 
   async function submit() {
@@ -267,14 +282,29 @@ function VisitScreen() {
         const shortOnly = blocking.every((w) => w.key.startsWith('visit.warn.short'));
         return setErrors({ evidence: { key: shortOnly ? 'visit.tooShort' : 'visit.evidenceMissing' } } as FieldErrors);
       }
+      // P10-B1: the purpose's form — a required one that is not on the phone / not offered blocks; its engine errors
+      // (required, ranges, required-if …) are shown on the fields before anything is queued.
+      if (vf.blocked) {
+        showForm();
+        return setErrors({ evidence: { key: vf.status === 'UNAVAILABLE' ? 'visitForm.blockedUnavailable' : 'visitForm.blockedNotCached' } } as FieldErrors);
+      }
+      const formIssues = vf.errors();
+      if (formIssues.length) {
+        setFormErrorsShown(true);
+        showForm();
+        return setErrors({ evidence: { key: 'visitForm.fixErrors', params: { count: formIssues.length } } } as FieldErrors);
+      }
       setErrors({});
+      const form = vf.wire();
       const extras = {
+        ...(form ? { form } : {}),
         ...(photos.length ? { photoFileIds: photos.map((f) => f.id) } : {}),
         ...(signature ? { signatureFileId: signature.id } : {}),
         ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
       };
       const files = [...photos, ...(signature ? [signature] : []), ...docs];
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files))) {
+      vf.session.settle();
+      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files))) {
         await autosave.clear();
         goBack();
       }
@@ -304,6 +334,16 @@ function VisitScreen() {
   const pendingTarget = pendingTransition ? stateOf(wf, pendingTransition.to) : undefined;
   const pendingDestructive = pendingTarget?.category === 'CANCELLED';
 
+  // P10-B1: shown on the visit before Complete is opened.
+  const needList = needs
+    ? [
+        ...(needs.form ? [t(needs.form.required ? 'visitForm.needForm' : 'visitForm.needFormOptional')] : []),
+        ...(needs.photoMin > 0 ? [t('visitForm.needPhotos', { count: needs.photoMin })] : []),
+        ...(needs.signatureRequired ? [t('visitForm.needSignature')] : []),
+        ...(needs.minDurationMin ? [t('visitForm.needMinutes', { count: needs.minDurationMin })] : []),
+      ]
+    : [];
+  const needsText = needList.length ? t('visitForm.needs', { list: needList.join(' · ') }) : null;
   const customer = data?.customer;
   // H3: closed here but not taken by the server → "waiting to sync" / "refused — action needed" (server wins).
   const phase = visitPhase(wf, visit.status, visit.syncStatus);
@@ -324,7 +364,11 @@ function VisitScreen() {
           title={t('common.cancel')}
           variant="ghost"
           onPress={() => {
-            if (mode === 'complete') void autosave.clear();
+            if (mode === 'complete') {
+              void autosave.clear();
+              void vf.session.discard();
+              setFormErrorsShown(false);
+            }
             setMode(null);
           }}
         />
@@ -382,6 +426,7 @@ function VisitScreen() {
         <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
         <RecordFlags flags={data?.flags ?? []} testID="visit-flags" />
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
+        {acts.includes('complete') && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
       {!own && !data?.joint ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
@@ -465,6 +510,7 @@ function VisitScreen() {
                   {signature ? <Button testID="visit-signature-remove" variant="ghost" title={t('media.removeShort')} onPress={() => setSignature(null)} /> : null}
                 </Row>
               </View>
+              <VisitFormSection state={vf} showErrors={formErrorsShown} today={today} online={online} />
               <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
               {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
               <SignatureSheet

@@ -475,6 +475,73 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
   });
 });
 
+describe('P10-B1: the visit purpose form on the completion', () => {
+  const visitRow = (me: string) => ({
+    id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null,
+    checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 2, userId: me,
+  });
+  const ref = (id: string) => ({ id, purpose: 'FORM_FILE' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: 'visit' });
+
+  it('form { formKey, formVersion, values } goes in the complete op; only the files its values name are queued, owned by the visit, in the same transaction; the form draft goes', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visitRow(me) as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ purposeCode: 'ORDER' });
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    let inTx = false;
+    mockDb.withTransactionAsync.mockImplementation(async (fn: () => Promise<void>) => {
+      inTx = true;
+      try {
+        await fn();
+      } finally {
+        inTx = false;
+      }
+    });
+    const added: { id: string; owner: string | null; parentId: string | null | undefined; inTx: boolean }[] = [];
+    jest.spyOn(fileQueue, 'add').mockImplementation(async (f) => (added.push({ id: f.id, owner: f.ownerEntityId ?? null, parentId: f.parentId, inTx }), f as never));
+    const discard = jest.spyOn(actions, 'discardDraft');
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const form = { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1200, collectionAmount: 300, schemeCode: 'QR-77', shelf: ['ph-1'] } };
+    await actions.completeVisit('v-7', 'ORDER', null, null, { form }, [], [ref('ph-1'), ref('ph-dropped')]);
+    const op = enqueue.mock.calls.at(-1)![0];
+    expect(op).toMatchObject({ entity: 'visit', entityId: 'v-7', action: 'complete' });
+    expect(op.payload.form).toEqual(form);
+    expect(added).toEqual([{ id: 'ph-1', owner: 'v-7', parentId: 'v-7', inTx: true }]);
+    expect(discard).toHaveBeenCalledWith('visit:form:v-7');
+  });
+
+  it('visitForm: stored copy, fetch when online, not offered (bootstrap list / 403), not cached offline, older copy', async () => {
+    await signIn();
+    const stored = { key: 'visit_order', version: 1, labels: { en: 'Order' }, purpose: 'visit', schema: { schemaVersion: 1, fields: [] }, configVersion: null, fetchedAt: 1 };
+    const boot = useApp.getState().bootstrap!;
+    const getStored = jest.spyOn(repos.forms, 'get').mockResolvedValue(stored as never);
+    jest.spyOn(repos.forms, 'put').mockResolvedValue(undefined);
+    useApp.setState({ bootstrap: { ...boot, forms: [{ key: 'visit_order', version: 1, purpose: 'visit', updatedAt: '2026-12-01T00:00:00Z' }] } });
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { key: 'visit_order', version: 1 }, newer: false });
+    // not in the forms this person may fill
+    expect(await actions.visitForm('other')).toEqual({ status: 'UNAVAILABLE' });
+    // a newer published version: fetched online …
+    useApp.setState({ online: true, bootstrap: { ...boot, forms: [{ key: 'visit_order', version: 2, purpose: 'visit', updatedAt: '2026-12-02T00:00:00Z' }] } });
+    const fetch = jest.spyOn(api, 'publishedForm').mockResolvedValue({ ...stored, version: 2 } as never);
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 2 }, newer: false });
+    // … offline: the older copy, said so
+    useApp.setState({ online: false });
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 1 }, newer: true });
+    // nothing stored, offline → not cached; online and the server says 403 → not offered
+    getStored.mockResolvedValue(null);
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'NOT_CACHED' });
+    useApp.setState({ online: true });
+    fetch.mockRejectedValue(Object.assign(new Error('no'), { code: 'FORBIDDEN' }));
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'UNAVAILABLE' });
+    fetch.mockRejectedValue(Object.assign(new Error('net'), { code: 'NETWORK' }));
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'NOT_CACHED' });
+  });
+});
+
 describe('simulator run M3: logout wipe removes the evidence files', () => {
   it('own files of the local references and the evidence folders go; files outside the app are never touched', async () => {
     await signIn();

@@ -2447,5 +2447,30 @@
     "title": "Page not found",
     "body": "This link does not open anything in the app. It may be old or for another version.",
     "home": "Go to home"
+  },
+  "visitForm": {
+    "title": "Form",
+    "optional": "optional",
+    "loading": "Opening the form…",
+    "unavailable": "This form is not offered to you right now.",
+    "notCachedOnline": "The form could not be downloaded.",
+    "notCachedOffline": "The form is not on this phone yet. Connect to the internet once to download it.",
+    "cannotComplete": "It is required, so you cannot complete until it is available.",
+    "canSkip": "It is optional: you can complete without it.",
+    "olderCopy": "A newer version of this form exists; this phone has an older copy. Connect to update it.",
+    "versionChanged": "The form changed since you started",
+    "versionChangedBody": "Your answers were kept. Check them against the new form before you complete.",
+    "blockedUnavailable": "The required form is not offered to you, so this cannot be completed. Ask your {{manager}}.",
+    "blockedNotCached": "The required form is not on this phone yet. Connect to the internet to download it.",
+    "fixErrors_one": "Fix 1 answer in the form.",
+    "fixErrors_other": "Fix {{count}} answers in the form.",
+    "needs": "To complete: {{list}}",
+    "needForm": "form (required)",
+    "needFormOptional": "form (optional)",
+    "needPhotos_one": "1 photo",
+    "needPhotos_other": "{{count}} photos",
+    "needSignature": "signature",
+    "needMinutes_one": "at least 1 minute",
+    "needMinutes_other": "at least {{count}} minutes"
   }
 }

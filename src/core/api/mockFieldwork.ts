@@ -20,7 +20,7 @@ import {
 } from '../fieldwork/reads';
 import type { PurposeRule } from '../media/capture';
 import { evaluate, migrate } from '../forms/engine';
-import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM } from './mockEntities';
+import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM } from './mockEntities';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
 /** Dev tools: the mock "Org Admin" changes the tracking policy (new policy hash → consent asked again). */
@@ -638,7 +638,7 @@ export function createMockFieldwork(deps: {
         history: [],
       };
     },
-    mockForms: () => [MOCK_SURVEY_FORM],
+    mockForms: () => [MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM],
 
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
     async pull(dataset: string, cursor: string | null): Promise<PullResponse> {

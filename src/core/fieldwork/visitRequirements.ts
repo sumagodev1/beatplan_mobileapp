@@ -15,6 +15,13 @@ export type VisitRequirements = {
   /** BLOCK = the server refuses; FLAG = it completes with a flag (SHORT_DURATION / EVIDENCE_MISSING). */
   shortDurationAction: 'BLOCK' | 'FLAG';
   evidenceMissingAction: 'BLOCK' | 'FLAG';
+  /**
+   * P10-B1: the purpose's visit form (master metadata `formKey` / `formRequired`, or the completing transition's
+   * `evidence.form`). Required = the server refuses EVIDENCE_REQUIRED { missing: ['form'] } without it.
+   */
+  form: { key: string; required: boolean } | null;
+  /** The purpose needs at least one outcome (server: hard miss `outcome`). */
+  outcomeRequired: boolean;
 };
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
@@ -33,7 +40,19 @@ export function visitRequirementsOf(policy: VisitPolicySection, purposeMetadata?
     signatureRequired: bool(m.signatureRequired) ?? bool(p.signatureRequired) ?? false,
     shortDurationAction: action(p.shortDurationAction),
     evidenceMissingAction: action(p.evidenceMissingAction),
+    form: typeof m.formKey === 'string' && m.formKey.trim() ? { key: m.formKey.trim(), required: m.formRequired === true } : null,
+    outcomeRequired: m.outcomeRequired === true,
   };
+}
+
+/**
+ * The completing transition's own `evidence.form` (P9-B4): the server needs a submission then (hard miss `form`). The
+ * purpose's form key wins when both are set (the server accepts only the purpose's key); either makes it required.
+ */
+export function withTransitionForm(req: VisitRequirements, transitionForm: string | null | undefined): VisitRequirements {
+  const key = typeof transitionForm === 'string' && transitionForm.trim() ? transitionForm.trim() : null;
+  if (!key) return req;
+  return { ...req, form: req.form ? { ...req.form, required: true } : { key, required: true } };
 }
 
 /** Backend 115cb33 `BootstrapVisitRules` (bootstrap `visitRules`): policy values + per-purpose overrides. */
@@ -60,7 +79,7 @@ export function visitRequirementsFor(
   const pr = purposeCode && Array.isArray(rules.purposes) ? rules.purposes.find((x) => x?.code === purposeCode) : undefined;
   return visitRequirementsOf(
     { minDurationMin: rules.minDurationMin, photoRequired: rules.photoRequired, signatureRequired: rules.signatureRequired, shortDurationAction: rules.shortDurationAction, evidenceMissingAction: rules.evidenceMissingAction },
-    pr ? { photoMin: pr.photoMin, signatureRequired: pr.signatureRequired, minDurationMin: pr.minDurationMin } : null,
+    pr ? { photoMin: pr.photoMin, signatureRequired: pr.signatureRequired, minDurationMin: pr.minDurationMin, formKey: pr.formKey ?? null, formRequired: pr.formRequired === true, outcomeRequired: pr.outcomeRequired === true } : null,
   );
 }
 
