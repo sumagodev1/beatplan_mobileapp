@@ -2330,7 +2330,32 @@ export const actions = {
     await afterLocalWrite();
   },
   async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE') {
+    const closed = choice === 'KEEP_SERVER' ? ((await engine.listOperations()).find((o) => o.operationId === operationId && o.status === 'CONFLICT') ?? null) : null;
     await engine.resolveConflict(operationId, choice);
+    // Review LOW 9: the server's copy won, so the photos / files only that change carried would upload with no record
+    // using them. They go (row + local copy) unless the server's copy, another waiting change or a draft names them.
+    if (closed) {
+      try {
+        const store = new SqliteFileRefStore(syncDb);
+        const named = filesOfRemovedOps(await store.listAll(), [closed.payload], new Set());
+        if (named.length) {
+          const stillNamed = new Set<string>();
+          const walk = (v: unknown) => {
+            if (typeof v === 'string') stillNamed.add(v);
+            else if (Array.isArray(v)) v.forEach(walk);
+            else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+          };
+          walk(closed.serverRecord ?? null);
+          for (const o of await engine.listOperations()) if (o.operationId !== closed.operationId && o.status !== 'SYNCED') walk(o.payload);
+          const drafts = await draftFileUris();
+          const gone = named.filter((f) => !stillNamed.has(f.id) && !drafts.has(resolveUri(f.localUri)));
+          for (const f of gone) await store.remove(f.id);
+          if (gone.length) wipeEvidenceFiles(nativeFs, gone.map((f) => resolveUri(f.localUri)), { folders: false });
+        }
+      } catch {
+        // without every reference nothing is removed (the start-up sweep keeps waiting files)
+      }
+    }
     await afterLocalWrite();
   },
 

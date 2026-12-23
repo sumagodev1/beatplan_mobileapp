@@ -286,6 +286,25 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     }
   });
 
+  it('review LOW 9: KEEP_SERVER drops the files only that change carried (not those the server copy, another change or a draft names)', async () => {
+    await signIn();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SqliteFileRefStore } = require('../core/db/sqliteStores') as typeof import('../core/db/sqliteStores');
+    const conflict = { operationId: 'op-c', entity: 'task', entityId: 't-1', op: 'ACTION', status: 'CONFLICT', payload: { evidenceFileIds: ['f-a', 'f-b', 'f-s'] }, serverRecord: { id: 't-1', version: 4, attachmentFileIds: ['f-s'] } };
+    const other = { operationId: 'op-o', entity: 'task', entityId: 't-2', op: 'ACTION', status: 'QUEUED', payload: { evidenceFileIds: ['f-b'] } };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([conflict, other] as never);
+    const resolve = jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
+    const file = (id: string) => ({ id, status: 'PENDING_UPLOAD', localUri: `bp-doc://evidence/${id}.jpg`, parentType: 'task', parentId: 't-1' });
+    jest.spyOn(SqliteFileRefStore.prototype, 'listAll').mockResolvedValue([file('f-a'), file('f-b'), file('f-s'), file('f-x')] as never);
+    const remove = jest.spyOn(SqliteFileRefStore.prototype, 'remove').mockResolvedValue(undefined as never);
+    await actions.resolveConflict('op-c', 'KEEP_SERVER');
+    expect(resolve).toHaveBeenCalledWith('op-c', 'KEEP_SERVER');
+    expect(remove.mock.calls.map((c) => c[0])).toEqual(['f-a']);
+    remove.mockClear();
+    await actions.resolveConflict('op-c', 'KEEP_MINE');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('review LOW 6: a read answered after logout is not written into the vault (no data for the next person)', async () => {
     await signIn();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
