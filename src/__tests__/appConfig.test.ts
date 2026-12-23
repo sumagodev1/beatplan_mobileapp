@@ -67,6 +67,11 @@ describe('app.config (§2.6, §6)', () => {
     expect(cam).toEqual(expect.objectContaining({ recordAudioAndroid: false, microphonePermission: false }));
     const loc = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-location') as [string, Record<string, unknown>])[1];
     expect(loc).toEqual(expect.objectContaining({ isAndroidBackgroundLocationEnabled: true, isAndroidForegroundServiceEnabled: true, isIosBackgroundLocationEnabled: true }));
+    // P10-I18N3: every usage text is ours (no "Allow $(PRODUCT_NAME) to …") and translated.
+    for (const k of ['locationAlwaysPermission', 'motionUsagePermission', 'locationFullAccuracyPermission']) expect(loc[k]).toMatch(/^Beatplan /);
+    for (const l of [require('../../assets/locales/hi.json'), require('../../assets/locales/mr.json')] as Record<string, string>[]) {
+      for (const k of ['NSLocationWhenInUseUsageDescription', 'NSLocationAlwaysUsageDescription', 'NSMotionUsageDescription', 'NSCameraUsageDescription']) expect(l[k]).toMatch(/[ऀ-ॿ]/);
+    }
     expect(dev.updates).toEqual({ enabled: false });
   });
 

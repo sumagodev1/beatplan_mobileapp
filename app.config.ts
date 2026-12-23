@@ -34,6 +34,8 @@ const GOOGLE_SERVICE_INFO_PLIST = process.env.GOOGLE_SERVICE_INFO_PLIST || null;
 
 /** PHASE10 §2.6 — usage texts (English; hi / mr through `locales`). */
 export const USAGE = {
+  locationPrecise: 'Beatplan needs your precise location to confirm that a check-in is at the right place.',
+  motion: 'Beatplan can use motion to save battery while it records your work route.',
   locationWhenInUse: 'Beatplan uses your location to verify attendance and customer visits during your working hours.',
   locationAlways:
     'Beatplan records your location in the background only during working hours, when your organization tracks field work and you have agreed to it.',
@@ -145,6 +147,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         locationWhenInUsePermission: USAGE.locationWhenInUse,
         locationAlwaysAndWhenInUsePermission: USAGE.locationAlways,
+        // Without these the plugin writes its own English default ("Allow $(PRODUCT_NAME) to …").
+        locationAlwaysPermission: USAGE.locationAlways,
+        motionUsagePermission: USAGE.motion,
+        locationFullAccuracyPermission: USAGE.locationPrecise,
         isIosBackgroundLocationEnabled: true,
         isAndroidBackgroundLocationEnabled: true,
         isAndroidForegroundServiceEnabled: true,
