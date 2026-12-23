@@ -10,7 +10,7 @@ import type {
   FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
   TrackingConsentRequest,
 } from '../fieldwork/contract';
-import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalDetail, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
@@ -275,7 +275,7 @@ export interface BeatplanApi extends TeamApi {
    * GET /approvals/inbox?box=mine|delegated&status=PENDING&limit&cursor — `mine` = pending requests whose current step
    * waits for me (approver or delegate), `delegated` = the subset where I am a delegate. Keyset paged (envelope).
    */
-  approvalsInbox(params: { box: InboxBox; cursor?: string | null; limit?: number }): Promise<InboxPage>;
+  approvalsInbox(params: { box: ApprovalBox; cursor?: string | null; limit?: number; status?: string | null }): Promise<InboxPage>;
   /** GET /approvals/requests/:id — ApprovalRequestDetail (record + form schema + steps + history + can). */
   approvalRequest(id: string): Promise<ApprovalDetail>;
   /**

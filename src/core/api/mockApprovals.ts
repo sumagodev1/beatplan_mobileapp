@@ -24,7 +24,7 @@
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
 import type { PublishedForm } from './contracts';
-import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
+import type { ApprovalBox, ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary } from '../approvals';
 
 const STATE_KEY = 'mock-approvals-state-v3';
 /** PHASE8 §11.0 core objects: no entity record / form on the server — the detail shows the SNAPSHOT, form schema null. */
@@ -159,11 +159,14 @@ const current = (r: MockRequest) => (r.status === 'PENDING' ? (r.steps.find((s) 
 /** My pending rows in the current step (as approver and / or delegate). */
 const myPending = (r: MockRequest, userId: string) => current(r)?.approvers.filter((a) => a.userId === userId && a.status === 'PENDING') ?? [];
 
-function boxes(r: MockRequest, userId: string): Set<InboxBox> {
+function boxes(r: MockRequest, userId: string): Set<ApprovalBox> {
   const rows = myPending(r, userId);
-  const out = new Set<InboxBox>();
+  const out = new Set<ApprovalBox>();
   if (rows.length) out.add('mine');
   if (rows.some((a) => a.via === 'DELEGATED')) out.add('delegated');
+  // PHASE10 §4: my own requests, and the ones I decided (any status now).
+  if (r.requesterId === userId) out.add('requested');
+  if (r.history.some((h) => h.actorId === userId && (h.action === 'APPROVE' || h.action === 'REJECT' || h.action === 'RETURN'))) out.add('decided');
   return out;
 }
 /** Requester or an approver / delegate whose row was not REMOVED (re-routed away, revoked delegation). */
@@ -276,7 +279,7 @@ export function createMockApprovals(deps: {
   });
 
   return {
-    async inbox(params: { box?: InboxBox; status?: string; limit?: number; cursor?: string | null } = {}) {
+    async inbox(params: { box?: ApprovalBox; status?: string; limit?: number; cursor?: string | null } = {}) {
       const u = await moduleOn();
       if (!u.permissions.includes('approval.inbox.view')) throw forbidden({ permission: 'approval.inbox.view' });
       const s = await load();
@@ -309,10 +312,40 @@ export function createMockApprovals(deps: {
       if (!r || !visible(r, u.id, u.permissions)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
       if (r.status !== 'PENDING') throw conflict('ALREADY_DECIDED', { status: r.status, currentVersion: r.version });
       if (body.version !== r.version) throw conflict('REQUEST_CHANGED', { currentVersion: r.version });
-      if (!['APPROVE', 'REJECT', 'RETURN'].includes(body.action)) {
+      if (!['APPROVE', 'REJECT', 'RETURN', 'COMMENT', 'CANCEL', 'DELEGATE'].includes(body.action)) {
         throw new ApiError('VALIDATION_FAILED', 'Invalid action', false, [{ path: 'action', code: 'INVALID' }], 400);
       }
       const comment = (body.comment ?? '').trim();
+      // PHASE10 §4: comment (any participant, no state change), cancel (requester only), delegate (a pending approver
+      // hands this step to someone else; reason required).
+      if (body.action === 'COMMENT' || body.action === 'CANCEL' || body.action === 'DELEGATE') {
+        const at = new Date(deps.now()).toISOString();
+        if ((body.action === 'COMMENT' || body.action === 'DELEGATE') && !comment) throw new ApiError('VALIDATION_FAILED', 'A comment is required', false, [{ path: 'comment', code: 'REQUIRED' }], 400);
+        if (body.action === 'CANCEL') {
+          if (r.requesterId !== u.id) throw forbidden({ reason: 'NOT_REQUESTER' });
+          r.status = 'CANCELLED';
+          r.decidedAt = at;
+          for (const st of r.steps) if (st.status === 'PENDING' || st.status === 'WAITING') st.status = 'CANCELLED';
+          r.version += 1;
+        } else if (body.action === 'DELEGATE') {
+          const to = (body as { delegateToUserId?: string }).delegateToUserId;
+          if (!to) throw new ApiError('VALIDATION_FAILED', 'Pick a person', false, [{ path: 'delegateToUserId', code: 'REQUIRED' }], 400);
+          if (to === r.requesterId) throw forbidden({ reason: 'SELF_APPROVAL_FORBIDDEN' });
+          const rows = myPending(r, u.id);
+          if (!rows.length) throw forbidden({ reason: 'NOT_APPROVER' });
+          const st = current(r)!;
+          const row = rows[0]!;
+          row.status = 'SKIPPED';
+          row.decidedAt = at;
+          st.approvers.push({ userId: to, status: 'PENDING', via: 'DELEGATED', delegatedFrom: row.delegatedFrom ?? row.userId, decidedAt: null });
+          r.version += 1;
+        } else if (!participant(r, u.id)) throw forbidden({ reason: 'NOT_APPROVER' });
+        r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: body.action, stepIndex: current(r)?.index ?? null, actorId: u.id, onBehalfOfId: null, comment: comment || null, createdAt: at });
+        s.operations[body.operationId] = { userId: u.id, requestId: id };
+        r.updatedAt = at;
+        await save();
+        return result(r, body.action, false);
+      }
       if ((body.action === 'REJECT' || body.action === 'RETURN') && !comment) {
         throw new ApiError('VALIDATION_FAILED', 'A comment is required', false, [{ path: 'comment', code: 'REQUIRED' }], 400);
       }

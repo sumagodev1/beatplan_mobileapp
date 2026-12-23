@@ -1094,7 +1094,7 @@
       "REJECT": "Rejected",
       "RETURN": "Returned",
       "DELEGATE": "Delegated",
-      "COMMENT": "Comment",
+      "COMMENT": "Commented",
       "REMIND": "Reminder sent",
       "ESCALATE": "Escalated",
       "REROUTE": "Re-routed",
@@ -1191,6 +1191,59 @@
         "WRONG_TIME": "Wrong time",
         "MARK_PRESENT": "Mark present",
         "WORK_TYPE": "Work type"
+      }
+    },
+    "boxRequested": "My requests",
+    "boxDecided": "Decided by me",
+    "empty": {
+      "mine": "Nothing is waiting for your approval.",
+      "delegated": "No requests are delegated to you.",
+      "requested": "You have not sent any request for approval.",
+      "decided": "You have not decided any request yet."
+    },
+    "bulk": {
+      "select": "Select",
+      "stop": "Done selecting",
+      "hint": "Pick up to {{max}} requests of one kind, then approve or reject them together.",
+      "selected": "Selected",
+      "otherKind": "A different kind of request — decide it on its own.",
+      "toggleHint": "Selects or clears this request",
+      "approve_one": "Approve {{count}}",
+      "approve_other": "Approve {{count}}",
+      "reject_one": "Reject {{count}}",
+      "reject_other": "Reject {{count}}",
+      "result": "Done {{ok}}, not done {{failed}} (open those to see why)"
+    },
+    "other": {
+      "COMMENT": "Comment",
+      "DELEGATE": "Delegate",
+      "CANCEL": "Cancel request",
+      "send": {
+        "COMMENT": "Add comment",
+        "DELEGATE": "Delegate",
+        "CANCEL": "Cancel request"
+      },
+      "done": {
+        "COMMENT": "Comment added.",
+        "DELEGATE": "Delegated.",
+        "CANCEL": "Request cancelled."
+      },
+      "cancelBody": "The request is withdrawn. The record goes back to its previous state.",
+      "pickPerson": "Choose a person"
+    },
+    "delegations": {
+      "title": "Delegate my approvals",
+      "short": "Delegate",
+      "explain": "While you are away, the person you choose decides your approvals for these dates.",
+      "save": "Save delegation",
+      "saved": "Delegation saved.",
+      "mine": "My delegations",
+      "empty": "No delegations.",
+      "status": {
+        "ACTIVE": "Active",
+        "SCHEDULED": "Scheduled",
+        "EXPIRED": "Ended",
+        "REVOKED": "Withdrawn"
       }
     }
   },

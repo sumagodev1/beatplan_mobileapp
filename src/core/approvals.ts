@@ -33,6 +33,10 @@ export const REASON_REQUIRED: ReadonlySet<ApprovalAction> = new Set<ApprovalActi
 export const REASON_MAX = 2000;
 
 export type InboxBox = 'mine' | 'delegated';
+/** PHASE10 §4: the online-only boxes — my own requests (with Cancel) and the ones I decided. */
+export type ApprovalBox = InboxBox | 'requested' | 'decided';
+/** PHASE10 §4: actions beyond the decision (comment / cancel / delegate), each online + idempotent. */
+export type ApprovalOtherAction = 'COMMENT' | 'CANCEL' | 'DELEGATE';
 export const INBOX_BOXES: readonly InboxBox[] = ['mine', 'delegated'];
 /** Which tab an inbox item belongs to: `delegated` when my pending part is as a delegate (review M8). */
 export function inboxBoxOf(item: Pick<ApprovalSummary, 'mine'>): InboxBox {
@@ -201,7 +205,7 @@ export const approvalDetailSchema = approvalSummarySchema.extend({
 export type ApprovalDetail = z.infer<typeof approvalDetailSchema>;
 
 /** `ApprovalActionRequest` as the phone sends it (no delegate on the phone; comment only when given). */
-export type ApprovalActionBody = { action: ApprovalAction; operationId: string; version: number; comment?: string };
+export type ApprovalActionBody = { action: ApprovalAction | ApprovalOtherAction; operationId: string; version: number; comment?: string; delegateToUserId?: string };
 
 /** `ApprovalActionResult`. */
 export const approvalActionResultSchema = z.object({

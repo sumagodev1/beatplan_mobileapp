@@ -6,7 +6,7 @@ import { actions, repos, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
   APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
-  type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type PendingDecision,
+  type ApprovalAction, type ApprovalCan, type ApprovalDetail, type ApprovalOtherAction, type ApprovalSummary, type PendingDecision,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
@@ -21,7 +21,9 @@ import { errorText as formErrorText } from '../../../ui/forms/formText';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
-import { spacing } from '../../../ui/theme';
+import { spacing, useTheme } from '../../../ui/theme';
+import { Sheet } from '../../../ui/forms/pickers';
+import { PersonPicker, useOpKey } from '../../../ui/team';
 import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useApprovalText, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
@@ -392,6 +394,7 @@ function ApprovalDetailScreen() {
         </>
       ) : null}
 
+      {d && (d.can.comment || d.can.delegate || d.can.cancel) ? <OtherActions request={s} can={d.can} onDone={() => void fetchRemote()} /> : null}
       {showActions || outcome?.kind === 'done' ? null : (
         <Body testID="approval-no-action" muted>
           {!mayAct ? t('approvals.cannotAct') : isPending(s) ? t('approvals.notYourTurn') : t('approvals.alreadyDecided', { status: approvalStatusLabel(t, s.status) })}
@@ -512,5 +515,89 @@ function OutcomeCard({ outcome }: { outcome: Outcome }) {
       {outcome.kind === 'retry' ? <Body muted>{t('approvals.retryHint')}</Body> : null}
       {reason ? <Body testID="approval-refused-reason" muted>{t('sync.errorCode', { code: reason })}</Body> : null}
     </Card>
+  );
+}
+
+/**
+ * PHASE10 §4: comment (participant), delegate this step (pending approver → a person in scope, reason) and cancel
+ * (my own pending request). Online only; one idempotency key per attempt (a retry of the same attempt replays).
+ */
+function OtherActions({ request, can, onDone }: { request: ApprovalSummary; can: ApprovalCan; onDone: () => void }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const errorText = useErrorText();
+  const online = useApp((st) => st.online);
+  const [which, setWhich] = useState<ApprovalOtherAction | null>(null);
+  const [comment, setComment] = useState('');
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [missing, setMissing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [key, renew] = useOpKey();
+  const open = (a: ApprovalOtherAction) => {
+    setWhich(a);
+    setComment('');
+    setPerson(null);
+    setMissing(null);
+    setError(null);
+  };
+  async function send() {
+    if (!which) return;
+    if (which === 'DELEGATE' && !person) return setMissing('person');
+    if ((which === 'COMMENT' || which === 'DELEGATE') && !comment.trim()) return setMissing('comment');
+    setBusy(true);
+    setError(null);
+    try {
+      await actions.approvalOtherAction(request, which, { comment, ...(person ? { delegateToUserId: person.id } : {}) }, key);
+      renew();
+      setDone(t(`approvals.other.done.${which}`));
+      setWhich(null);
+      onDone();
+    } catch (e) {
+      setError(e);
+      if ((e as { code?: string }).code === 'CONFLICT') renew();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ gap: spacing.sm }} testID="approval-other">
+      {done ? <Body testID="approval-other-done" style={{ color: theme.success }}>{done}</Body> : null}
+      <View style={ACTION_ROW}>
+        {can.comment ? <Button testID="approval-comment" variant="secondary" icon="chat" title={t('approvals.other.COMMENT')} disabled={!online} onPress={() => open('COMMENT')} style={ACTION_BUTTON} /> : null}
+        {can.delegate ? <Button testID="approval-delegate" variant="secondary" icon="person" title={t('approvals.other.DELEGATE')} disabled={!online} onPress={() => open('DELEGATE')} style={ACTION_BUTTON} /> : null}
+        {can.cancel ? <Button testID="approval-cancel-request" variant="danger" title={t('approvals.other.CANCEL')} disabled={!online} onPress={() => open('CANCEL')} style={ACTION_BUTTON} /> : null}
+      </View>
+      {which ? (
+        <Sheet
+          visible
+          title={t(`approvals.other.${which}`)}
+          onClose={() => setWhich(null)}
+          testID="approval-other-sheet"
+          footer={<Button testID="approval-other-send" variant={which === 'CANCEL' ? 'danger' : 'primary'} title={t(`approvals.other.send.${which}`)} loading={busy} onPress={() => void send()} style={{ flexGrow: 1 }} />}
+        >
+          {which === 'CANCEL' ? <Body>{t('approvals.other.cancelBody')}</Body> : null}
+          {which === 'DELEGATE' ? (
+            <>
+              <Button testID="approval-other-person" variant="secondary" icon="person" title={person ? person.name : t('approvals.other.pickPerson')} onPress={() => setPicking(true)} />
+              {missing === 'person' ? <Body testID="approval-other-person-error" style={{ color: theme.danger }}>{t('approvals.other.pickPerson')}</Body> : null}
+              <PersonPicker visible={picking} title={t('approvals.other.pickPerson')} exclude={[request.requester.id]} testID="approval-other-people" onClose={() => setPicking(false)} onPick={(p) => { setPerson({ id: p.userId, name: p.name }); setPicking(false); }} />
+            </>
+          ) : null}
+          <TextField
+            testID="approval-other-comment"
+            label={which === 'CANCEL' ? t('approvals.commentOptional') : `${t('approvals.reason')} *`}
+            value={comment}
+            onChangeText={setComment}
+            multiline
+            maxLength={REASON_MAX}
+            error={missing === 'comment' ? t('approvals.reasonRequired') : null}
+          />
+          {error ? <Body testID="approval-other-error" style={{ color: theme.danger }}>{errorText(error)}</Body> : null}
+        </Sheet>
+      ) : null}
+    </View>
   );
 }

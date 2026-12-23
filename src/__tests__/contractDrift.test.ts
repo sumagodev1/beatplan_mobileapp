@@ -530,7 +530,7 @@ const requestDetail: Required<ApprovalDetail> = {
   steps: [stepView], history: [historyEntry], can: { approve: true, reject: true, return: true, delegate: true, comment: true, cancel: true },
 };
 const actionResult: Required<ApprovalActionResult> = { requestId: '', action: '', status: '', stepIndex: 0, replayed: false, version: 1 };
-const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '' };
+const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '', delegateToUserId: '' };
 const actionRequestRequired: ReqList<ApprovalActionBody> = { action: true, operationId: true, version: true };
 /** Fields of the masters pull record the phone reads (src/core/db/repositories.ts masterRecord). */
 const MASTER_PULL_FIELDS = ['active', 'code', 'color', 'id', 'labels', 'listKey', 'metadata', 'parentCode', 'parentValueId', 'sort'];

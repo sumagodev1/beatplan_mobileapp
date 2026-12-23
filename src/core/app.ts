@@ -52,8 +52,8 @@ import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplanned
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
-  actionBody, approvalErrorReason, inboxBoxOf, decisionFailure, historyShowsDecision, migrateLegacyDecisions, pendingDecisionKey, REASON_MAX, reasonError, summaryOf,
-  type ApprovalAction, type ApprovalActionResult, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
+  actionBody, approvalErrorReason, inboxBoxOf, parseInboxPage, decisionFailure, historyShowsDecision, migrateLegacyDecisions, pendingDecisionKey, REASON_MAX, reasonError, summaryOf,
+  type ApprovalAction, type ApprovalActionResult, type ApprovalOtherAction, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
   type PendingDecision, type PendingDecisions,
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
@@ -2103,6 +2103,37 @@ export const actions = {
     }
   },
 
+  /** PHASE10 §4: my own requests (`requested`) or the ones I decided (`decided`), any status; last copy offline. */
+  approvalsBox: (box: 'requested' | 'decided') =>
+    cachedRead(`approvalsBox:${box}`, canViewApprovals(get().bootstrap), async () => (await api.approvalsInbox({ box, limit: 100, status: null })).items, (r) => (Array.isArray(r) ? parseInboxPage(r).items : null)),
+  /**
+   * PHASE10 §4: comment (participant), cancel (my own request) or delegate this step (pending approver → a person in
+   * scope; reason required). Online; `key` is the operationId of this attempt (kept for a retry, server replays it).
+   */
+  async approvalOtherAction(request: Pick<ApprovalSummary, 'id' | 'version'>, action: ApprovalOtherAction, input: { comment: string; delegateToUserId?: string }, key: string): Promise<ApprovalActionResult> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Approvals need a connection', true);
+    const comment = input.comment.trim();
+    if ((action === 'COMMENT' || action === 'DELEGATE') && !comment) throw new ApiError('VALIDATION_FAILED', 'A reason is required', false, [{ path: 'comment', code: 'REQUIRED' }]);
+    if (comment.length > REASON_MAX) throw new ApiError('VALIDATION_FAILED', 'Reason too long', false, [{ path: 'comment', code: 'MAX', params: { kind: 'length', limit: REASON_MAX } }]);
+    if (action === 'DELEGATE' && !input.delegateToUserId) throw new ApiError('VALIDATION_FAILED', 'Pick a person', false, [{ path: 'delegateToUserId', code: 'REQUIRED' }]);
+    const res = await api.approvalAction(request.id, { action, operationId: key, version: request.version, ...(comment ? { comment } : {}), ...(input.delegateToUserId ? { delegateToUserId: input.delegateToUserId } : {}) });
+    await actions.approvalDetail(request.id);
+    void actions.refreshApprovals();
+    return res;
+  },
+  /**
+   * PHASE10 §4 bulk decision: rows of ONE entity type, at most BULK_APPROVAL_MAX, one operationId per row (a retry of
+   * the same batch reuses `key` and the same row ids → the server replays). REJECT needs a reason.
+   */
+  async bulkDecide(rows: Pick<ApprovalSummary, 'id' | 'version' | 'entityKey'>[], action: 'APPROVE' | 'REJECT', comment: string, key: string) {
+    if (!hasAnyPermission(get().bootstrap, ['approval.request.bulk_act'])) throw new ApiError('FORBIDDEN', 'Your role does not allow this action', false, { permission: 'approval.request.bulk_act' });
+    if (!rows.length || rows.length > BULK_APPROVAL_MAX || new Set(rows.map((r) => r.entityKey)).size > 1) throw new ApiError('VALIDATION_FAILED', 'Pick up to 50 requests of one kind', false, [{ path: 'items', code: 'INVALID' }]);
+    if (action === 'REJECT' && !comment.trim()) throw new ApiError('VALIDATION_FAILED', 'A reason is required', false, [{ path: 'comment', code: 'REQUIRED' }]);
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Approvals need a connection', true);
+    const res = await api.approvalsBulk({ action, ...(comment.trim() ? { comment: comment.trim() } : {}), items: rows.map((r, i) => ({ requestId: r.id, version: r.version, operationId: bulkOperationId(key, i) })) }, key);
+    void actions.refreshApprovals();
+    return res;
+  },
   /** The decision on this request version still waiting for an answer (the screen locks action + reason), if any. */
   async pendingApprovalDecision(request: Pick<ApprovalSummary, 'id' | 'version'>): Promise<PendingDecision | null> {
     if (get().session !== 'signedIn') return null;
@@ -2775,6 +2806,14 @@ const FIELD_READ_KEEP = 6;
  * Online: fetch, keep the copy (encrypted session vault, wiped on logout), return it. Offline / failed: the kept copy
  * with the error. Not allowed: FORBIDDEN (the screen shows its permission state; nothing is fetched).
  */
+/** PHASE10 §4: the phone sends at most 50 requests per bulk decision (server limit 100). */
+export const BULK_APPROVAL_MAX = 50;
+/** Row operation ids of one bulk attempt: derived from the batch key so a retry sends the same ids (UUID-shaped). */
+export function bulkOperationId(key: string, index: number): string {
+  const n = parseInt(key.slice(-4), 16);
+  const tail = ((Number.isFinite(n) ? n : 0) + index + 1).toString(16).padStart(4, '0').slice(-4);
+  return `${key.slice(0, -4)}${tail}`;
+}
 // PHASE10 §11.3 route gates (any of; the server filters every block again by permission, module and scope).
 const TEAM_LIVE_KEYS = ['gps.live.view', 'att.record.view', 'visit.record.view'] as const;
 const MEMBER_DAY_KEYS = ['att.record.view', 'visit.record.view', 'task.record.view', 'exception.record.view'] as const;

@@ -628,10 +628,10 @@ export function createMockApi(deps: {
       if (own) return own;
       return approvals.publishedForm(key);
     },
-    async approvalsInbox({ box, cursor, limit }) {
+    async approvalsInbox({ box, cursor, limit, status }) {
       online();
       await wait();
-      return approvals.inbox({ box, cursor, limit, status: 'PENDING' });
+      return approvals.inbox({ box, cursor, limit, status: status === undefined ? 'PENDING' : (status ?? undefined) });
     },
     async approvalRequest(id) {
       online();
