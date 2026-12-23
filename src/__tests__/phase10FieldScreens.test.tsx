@@ -177,6 +177,17 @@ describe('states and behaviour', () => {
     expect(screen.getByText(i18n.t('tasks.missing.comment'))).toBeTruthy();
     expect(act1).not.toHaveBeenCalled();
   });
+  it('simulator M10: with the previous action still queued the next step is offered (chain offline); a refused one stops the chain', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 't1' });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: row('task', TASK), sync: sync({ pendingAction: 'start', status: 'QUEUED' }) } as never);
+    const { unmount } = render(<TaskDetail />);
+    expect(await screen.findByTestId('task-action-submit')).toBeTruthy();
+    unmount();
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: row('task', TASK), sync: sync({ pendingAction: 'start', status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED' }) } as never);
+    render(<TaskDetail />);
+    expect(await screen.findByTestId('task-card')).toBeTruthy();
+    expect(screen.queryByTestId('task-action-submit')).toBeNull();
+  });
   it('module off / no permission → gated, not the screen', async () => {
     useApp.setState({ bootstrap: boot({ modules: ['visits', 'attendance', 'customers'] }) });
     render(<Expenses />);

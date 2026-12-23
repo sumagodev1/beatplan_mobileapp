@@ -1963,7 +1963,12 @@ export const actions = {
     const row = await repos.fieldRecords.get('task', id);
     // The new evidence files are named by the op (review M9: refs written with it).
     const ids = [...(evidence.evidenceFileIds ?? []), ...files.map((f) => f.id).filter((x) => !evidence.evidenceFileIds?.includes(x))];
-    await queueFieldOp(taskActionOp(id, action, row?.version ?? null, { ...evidence, ...(ids.length ? { evidenceFileIds: ids } : {}) }), files);
+    // Simulator M10: the local copy moves to the target state so the next step can be chained offline.
+    const wf = get().bootstrap?.workflows?.task;
+    const status = typeof row?.record.status === 'string' ? row.record.status : null;
+    const to = wf && status ? nextStateFor(wf, status, action) : null;
+    const next = row && to ? { current: row.record, status: to, statusCategory: stateOf(wf!, to)?.category ?? null } : null;
+    await queueFieldOp(taskActionOp(id, action, row?.version ?? null, { ...evidence, ...(ids.length ? { evidenceFileIds: ids } : {}) }, next), files);
   },
   async taskProgress(id: string, note: string) {
     const row = await repos.fieldRecords.get('task', id);

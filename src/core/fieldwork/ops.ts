@@ -73,14 +73,21 @@ export function correctionOp(id: string, input: CorrectionInput, today: string):
 
 // §7 Task (ACTION accept / start / submit; UPDATE progressNote) ---------------------------------------------------
 export type TaskEvidence = { comment?: string | null; evidenceFileIds?: string[]; lat?: number | null; lng?: number | null; accuracyM?: number | null };
-export function taskActionOp(id: string, action: string, version: number | null, evidence: TaskEvidence = {}): FieldOp {
+/**
+ * `next` (simulator M10): the local copy moves to the transition's target state at once, so the next action of the
+ * workflow can be chained offline (accept → start → submit). The ops go in order; the server's answers replace the copy.
+ */
+export function taskActionOp(id: string, action: string, version: number | null, evidence: TaskEvidence = {}, next: { current: R; status: string; statusCategory: string | null } | null = null): FieldOp {
   need(/^[a-z_]{1,64}$/.test(action), 'action', 'INVALID');
   const payload: R = {};
   if (text(evidence.comment)) payload.comment = text(evidence.comment);
   if (evidence.evidenceFileIds?.length) payload.evidenceFileIds = [...evidence.evidenceFileIds];
   if (typeof evidence.lat === 'number' && typeof evidence.lng === 'number') Object.assign(payload, { lat: evidence.lat, lng: evidence.lng });
   if (typeof evidence.accuracyM === 'number') payload.accuracyM = evidence.accuracyM;
-  return { op: { entity: 'task', entityId: id, op: 'ACTION', action, payload, baseVersion: version }, local: null };
+  return {
+    op: { entity: 'task', entityId: id, op: 'ACTION', action, payload, baseVersion: version },
+    local: next ? { entity: 'task', id, dataset: 'tasks', record: { ...next.current, status: next.status, ...(next.statusCategory ? { statusCategory: next.statusCategory } : {}) } } : null,
+  };
 }
 export function taskProgressOp(id: string, version: number | null, progressNote: string): FieldOp {
   need(text(progressNote), 'progressNote');

@@ -65,9 +65,11 @@ function TaskDetail() {
   if (loading && !data) return <Screen header={header}><Loading /></Screen>;
   if (!task) return <Screen header={header} testID="task-missing"><Empty icon="task" message={t('tasks.notOnPhone')} /></Screen>;
 
-  // A queued action already moves the task on the server; no second action until it is answered (never two in flight).
-  const waiting = !!data?.sync?.pendingAction;
-  const transitions = canAct && !waiting ? taskActions(wf, task.status, boot) : [];
+  // Simulator M10 (contract 1.2 #22): a queued action moved the local copy to its target state, so the next step can be
+  // chained offline; the ops go in order and the server's answers replace the copy. A refused / conflicting action
+  // stops the chain until it is resolved in the Sync centre.
+  const stuck = data?.sync?.status === 'FAILED' || data?.sync?.status === 'CONFLICT' || data?.sync?.status === 'BLOCKED_BY_POLICY';
+  const transitions = canAct && !stuck ? taskActions(wf, task.status, boot) : [];
   const nameOf = (a: string) => (wf ? actionLabel(wf, a, i18n.language, task.status) : null) ?? t(`tasks.action.${a}`, { defaultValue: a });
   const done = task.statusCategory === 'DONE' || task.statusCategory === 'CANCELLED';
 
