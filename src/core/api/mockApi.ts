@@ -323,7 +323,18 @@ export function createMockApi(deps: {
       // Simulator round 4 H1 (mirrors attendance.service checkIn): a check-in with the id of the caller's own live row of
       // that date without a check-in (approved leave, a day closed ABSENT / WEEKLY_OFF / HOLIDAY) is taken in place;
       // any other existing id → DUPLICATE without details.
-      const inPlace = op.entity === 'attendance' && !!existing && !existing._deleted && !existing.checkInAt && existing.source !== 'CORRECTION' && existing.date === payload.date;
+      // Code review H1 #4 (server): also the id of such a row just removed (leave cancelled / replaced): revived in place.
+      const inPlace = op.entity === 'attendance' && !!existing && !existing.checkInAt && existing.source !== 'CORRECTION' && existing.date === payload.date;
+      // Code review H1 #5 (server): a day marked present by a correction without times, whichever id was sent.
+      const byCorrection = op.entity === 'attendance' && typeof payload.date === 'string'
+        ? Object.values(table).find((r) => !r._deleted && r.date === payload.date && r.source === 'CORRECTION' && !r.checkInAt)
+        : undefined;
+      if (byCorrection) {
+        return {
+          operationId: op.operationId, status: 'REJECTED',
+          error: { code: 'DUPLICATE', message: 'Attendance for this date was marked by a correction. Request a correction with your times instead.', details: { reason: 'MARKED_BY_CORRECTION', date: String(payload.date), dayId: String(byCorrection.id) } },
+        };
+      }
       if (existing && !inPlace) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
       // §11.12 (mirrors attendance.service H1): the attendance day must be the local day of the recorded check-in, and a
       // past day the server already closed is never replaced — both need an attendance correction.
@@ -351,7 +362,8 @@ export function createMockApi(deps: {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Attendance already marked for this date', details: { reason: 'ALREADY_CHECKED_IN', date: payload.date, dayId: marked.id } } };
         }
         // …a row of the day without a check-in under another id is replaced (soft-deleted → tombstone), its leave kept.
-        const holder = inPlace ? existing : Object.values(table).find((r) => mine(r) && !r.checkInAt);
+        // (a removed placeholder revived in place keeps no leave: its leave was cancelled / replaced)
+        const holder = inPlace ? (existing!._deleted ? undefined : existing) : Object.values(table).find((r) => mine(r) && !r.checkInAt);
         if (holder?.leaveTypeCode) payload.leaveTypeCode = holder.leaveTypeCode;
         if (holder && !inPlace) put('attendance', { ...holder, version: holder.version + 1, _deleted: true });
         // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
@@ -541,11 +553,13 @@ export function createMockApi(deps: {
       const now = new Date().toISOString();
       // Backend 9a47ef3 (visit-execution): attendance first — refused for good (REJECTED, details.permanent).
       if (category === 'IN_PROGRESS' && (demoBootstrap.policy?.visit as Record<string, unknown> | undefined)?.requireAttendance !== false) {
-        const days = Object.values(state!.records.attendance).filter((a) => !a._deleted && typeof a.checkInAt === 'string' && a.checkInAt <= now);
+        // The server's rule: a day covering the visit's RECORDED time (review H3), not the time it arrives.
+        const at = typeof op.clientTime === 'string' && op.clientTime ? op.clientTime : now;
+        const days = Object.values(state!.records.attendance).filter((a) => !a._deleted && typeof a.checkInAt === 'string' && a.checkInAt <= at);
         if (!days.length) {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'Check in to attendance before starting a visit', details: { reason: 'ATTENDANCE_REQUIRED', permanent: true } } };
         }
-        if (!days.some((a) => !a.checkOutAt || String(a.checkOutAt) >= now)) {
+        if (!days.some((a) => !a.checkOutAt || String(a.checkOutAt) >= at)) {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'The attendance day is already checked out', details: { reason: 'DAY_CHECKED_OUT', permanent: true } } };
         }
       }

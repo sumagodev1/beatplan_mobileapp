@@ -379,6 +379,8 @@ export function createMockFieldwork(deps: {
       mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
       workWindowOnly: p.workWindowOnly !== false, mockLocationAction: 'FLAG', active: false,
       inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: iso(),
+      // Code review H1 #6 (server): points older than this are dropped (policy gps.rawRetentionDays).
+      rawRetentionDays: 90,
     };
   }
 

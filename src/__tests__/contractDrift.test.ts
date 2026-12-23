@@ -992,9 +992,10 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
   const enumOf = (name: string, path: string) => [...(propsOf(name, path)?.enum ?? [])].sort();
 
   it('§11.5 TrackingConfig / TrackingConsentState / TrackingConsentRequest: same fields, all required, same enums', () => {
+    // Code review H1 #6: `rawRetentionDays` (server 1b2980a; the phone reads it as optional for older servers).
     const cfg: Required<TrackingConfig> = {
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
-      workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null,
+      workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
       consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null },
     };
     expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
