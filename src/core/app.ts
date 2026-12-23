@@ -42,7 +42,7 @@ import type { PushAdapter } from './native/types';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
-import { SyncEngine, TransportError } from './sync/syncEngine';
+import { refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
@@ -102,6 +102,8 @@ import {
 } from './fieldwork/ops';
 
 export const uuid = () => Crypto.randomUUID();
+/** The stored copy a draft of an existing record started from (review M4). */
+export type DraftBase = { version: number | null; values: Record<string, unknown> };
 
 /** Issues are online-only and gated by `mobile.issues` (PHASE8 §11.0). */
 function assertIssues() {
@@ -1515,6 +1517,17 @@ export const actions = {
       if (closed.entity !== 'customer') return;
       await syncRepos.visits.repointCustomer(closed.entityId, existingId);
       if (closed.op === 'CREATE') await syncRepos.customers.remove(closed.entityId);
+      // Review M2: local copies that refer to the dropped id (a task's / claim's / record's customer) follow it.
+      const db = await syncDb();
+      const rows = await db.getAllAsync<{ entity: string; id: string; record: string }>("SELECT entity, id, record FROM field_records WHERE record LIKE '%' || ? || '%'", [closed.entityId]);
+      for (const r of rows) {
+        try {
+          const rec = JSON.parse(r.record) as unknown;
+          if (refersTo(rec, closed.entityId)) await db.runAsync('UPDATE field_records SET record = ? WHERE entity = ? AND id = ?', [JSON.stringify(replaceRefs(rec, closed.entityId, existingId)), r.entity, r.id]);
+        } catch {
+          // not JSON: leave it
+        }
+      }
       // Photos taken for the local copy belong to the existing customer now.
       const store = new SqliteFileRefStore(syncDb);
       for (const f of await store.listAll()) {
@@ -2003,13 +2016,14 @@ export const actions = {
     return id;
   },
   /** UPDATE of the changed keys against the stored version (a pending approval / newer server copy → CONFLICT, kept visible). */
-  async updateEntityRecord(id: string, data: Record<string, unknown>, files: readonly NewFileRef[] = []): Promise<boolean> {
+  async updateEntityRecord(id: string, data: Record<string, unknown>, files: readonly NewFileRef[] = [], base: DraftBase | null = null): Promise<boolean> {
     const row = await repos.fieldRecords.get('entity_record', id);
     if (!row) throw new ApiError('NOT_FOUND', 'Record not on this phone', false);
-    const before = (row.record.data as Record<string, unknown> | undefined) ?? {};
+    // Review M4: diff against (and send the version of) the copy the edit started from, not today's local copy.
+    const before = base?.values ?? (row.record.data as Record<string, unknown> | undefined) ?? {};
     const changed = changedKeys(before, data);
     if (!Object.keys(changed).length) return false;
-    await queueFieldOp(entityRecordUpdateOp(id, row.version, changed, row.record), filesFor(files, changed, 'entity_record', id));
+    await queueFieldOp(entityRecordUpdateOp(id, base ? base.version : row.version, changed, row.record), filesFor(files, changed, 'entity_record', id));
     await actions.discardDraft(draftKey('record', String(row.record.entityKey ?? ''), id));
     return true;
   },
@@ -2041,14 +2055,20 @@ export const actions = {
     return id;
   },
   /** Draft of a form being filled (values + captured files), in the encrypted DB; survives an app kill (§3.3). */
-  async saveDraft(key: string, values: Record<string, unknown>, files: readonly NewFileRef[]) {
-    await repos.fieldRecords.put({ entity: DRAFT_ENTITY, id: key, dataset: DRAFT_ENTITY, version: null, record: { values, files: [...files], savedAt: Date.now() } });
+  /**
+   * Review M4: a draft of an existing record keeps the copy it started from (`base`: version + values), so a draft
+   * restored after the server copy moved on is diffed against what the person actually changed and sent with the
+   * old baseVersion — the server answers CONFLICT and the person sees it, nothing is silently overwritten.
+   */
+  async saveDraft(key: string, values: Record<string, unknown>, files: readonly NewFileRef[], base: DraftBase | null = null) {
+    await repos.fieldRecords.put({ entity: DRAFT_ENTITY, id: key, dataset: DRAFT_ENTITY, version: null, record: { values, files: [...files], savedAt: Date.now(), ...(base ? { base } : {}) } });
   },
-  async loadDraft(key: string): Promise<{ values: Record<string, unknown>; files: NewFileRef[]; savedAt: number } | null> {
+  async loadDraft(key: string): Promise<{ values: Record<string, unknown>; files: NewFileRef[]; savedAt: number; base: DraftBase | null } | null> {
     const row = await repos.fieldRecords.get(DRAFT_ENTITY, key).catch(() => null);
     if (!row) return null;
-    const r = row.record as { values?: Record<string, unknown>; files?: NewFileRef[]; savedAt?: number };
-    return { values: r.values ?? {}, files: Array.isArray(r.files) ? r.files : [], savedAt: r.savedAt ?? 0 };
+    const r = row.record as { values?: Record<string, unknown>; files?: NewFileRef[]; savedAt?: number; base?: DraftBase };
+    const base = r.base && typeof r.base === 'object' && r.base.values && typeof r.base.values === 'object' ? { version: typeof r.base.version === 'number' ? r.base.version : null, values: r.base.values } : null;
+    return { values: r.values ?? {}, files: Array.isArray(r.files) ? r.files : [], savedAt: r.savedAt ?? 0, base };
   },
   async discardDraft(key: string) {
     await repos.fieldRecords.remove(DRAFT_ENTITY, key).catch(() => undefined);
@@ -2969,20 +2989,27 @@ async function rememberConsent(body: TrackingConsentRequest) {
  * correction. Returns the newest CREATE among them that is not on the server yet: the op is pushed after the record
  * exists (a later edit of that record does not hold it back, so a refused edit never blocks other records).
  */
+const UUID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function crossDependency(op: NewOperation): Promise<string | null> {
   const p = (op.payload ?? {}) as Record<string, unknown>;
   const refs = new Set<string>();
   const add = (v: unknown) => {
     if (typeof v === 'string' && v && v !== op.entityId) refs.add(v);
   };
+  // Review M3: every id-shaped value anywhere in the payload — customerId / visitId, expense items, a form's
+  // context.customerId / recordId, entity-lookup values inside a record's data. Ids made on this phone are UUIDs.
+  // Values under an "…Id" key (customerId, visitId, recordId) are references whatever their shape.
+  const walk = (v: unknown, depth: number, key = '') => {
+    if (depth > 8) return;
+    if (typeof v === 'string') {
+      if (UUID_LIKE.test(v) || /Id$/.test(key)) add(v);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x, depth + 1, key));
+    else if (v && typeof v === 'object') Object.entries(v as Record<string, unknown>).forEach(([k, x]) => walk(x, depth + 1, k));
+  };
   add(p.customerId);
   add(p.visitId);
-  if (Array.isArray(p.items)) {
-    for (const i of p.items as Record<string, unknown>[]) {
-      add(i?.customerId);
-      add(i?.visitId);
-    }
-  }
+  walk(p, 0);
   if (op.entity === 'task') {
     const task = (await repos.fieldRecords.get('task', op.entityId))?.record as Record<string, unknown> | undefined;
     add(task?.visitId);

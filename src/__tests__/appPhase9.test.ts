@@ -279,6 +279,33 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ dependsOn: null, payload: { comment: 'ok', evidenceFileIds: ['e-1'] } });
   });
 
+  it('review M3: a form for a customer created offline (context.customerId) and a record with a lookup to a local record wait for those CREATEs', async () => {
+    await signIn();
+    trackTx();
+    const CUST = '11111111-1111-4111-8111-111111111111';
+    const ASSET = '22222222-2222-4222-8222-222222222222';
+    unsynced({ [CUST]: [{ op: 'CREATE', operationId: 'op-cust', seq: 3 }], [ASSET]: [{ op: 'CREATE', operationId: 'op-asset', seq: 7 }] });
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    useApp.setState((st) => ({ bootstrap: { ...st.bootstrap!, permissions: [...(st.bootstrap!.permissions ?? []), 'form.submission.create'] } }));
+    await actions.submitForm('audit', 1, { score: 3 }, { customerId: CUST });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'form_submission', dependsOn: 'op-cust' });
+    // A nested reference (entity lookup inside data) is found too; the newest local CREATE wins.
+    await actions.submitForm('audit', 1, { site: { id: ASSET }, customer: CUST }, {});
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ dependsOn: 'op-asset' });
+  });
+
+  it('review M4: a restored draft is diffed against its base copy and sent with the base version (newer server copy → CONFLICT, not overwrite)', async () => {
+    await signIn();
+    trackTx();
+    unsynced({});
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue({ entity: 'entity_record', id: 'r1', dataset: 'entity_records', version: 5, record: { id: 'r1', entityKey: 'asset', data: { name: 'Server name', qty: 1 } } } as never);
+    // The person only changed qty in the draft (started at version 2, name was "Old").
+    await actions.updateEntityRecord('r1', { name: 'Old', qty: 4 }, [], { version: 2, values: { name: 'Old', qty: 1 } });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'entity_record', op: 'UPDATE', baseVersion: 2, payload: { data: { qty: 4 } } });
+    expect((enqueue.mock.calls.at(-1)![0].payload as { data: Record<string, unknown> }).data).not.toHaveProperty('name'); // never reverts the server's name
+  });
+
   it('a visit check-in waits for today\'s attendance check-in that is not on the server yet', async () => {
     await signIn();
     await actions.acceptLocationDisclosure();
