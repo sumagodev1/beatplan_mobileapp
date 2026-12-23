@@ -137,8 +137,13 @@ function VisitScreen() {
   // Simulator M11: the opened form (and any error after Submit) is scrolled into view.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const showForm = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80);
+  // Sim run 2 L2: opening Complete / Missed shows the START of the form (its first question), not its end; an error
+  // after Submit still scrolls to the message at the end.
+  const formTop = useRef<number | null>(null);
+  const showFormTop = () => setTimeout(() => (formTop.current !== null ? scroller.current?.scrollTo({ y: Math.max(0, formTop.current - spacing.md), animated: true }) : undefined), 80);
   useEffect(() => {
-    if (mode) showForm();
+    if (mode) showFormTop();
+    else formTop.current = null;
   }, [mode]);
   useEffect(() => {
     if (mode !== 'complete') return;
@@ -555,6 +560,11 @@ function VisitScreen() {
           {own && !primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
       ) : (
+        <View testID="visit-form-panel" onLayout={(e) => {
+          const first = formTop.current === null;
+          formTop.current = e.nativeEvent.layout.y;
+          if (first) showFormTop();
+        }}>
         <Card>
           <Choice
             testIDPrefix={mode === 'complete' ? 'outcome' : 'reason'}
@@ -629,6 +639,7 @@ function VisitScreen() {
               ))
             : null}
         </Card>
+        </View>
       )}
       <Sheet
         visible={!!pending}

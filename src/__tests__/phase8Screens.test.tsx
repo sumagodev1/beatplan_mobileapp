@@ -782,6 +782,28 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     expect(screen.getByText(i18n.t('visit.warn.short', { minutes: 3, required: 10 }))).toBeTruthy();
     expect(screen.getByTestId('visit-warn-photo')).toBeTruthy();
   });
+  it('sim run 2 L2: opening Complete scrolls to the start of the form, not to its end', async () => {
+    const { ScrollView } = jest.requireActual('react-native') as typeof import('react-native');
+    const toEnd = jest.spyOn(ScrollView.prototype as unknown as { scrollToEnd: () => void }, 'scrollToEnd').mockImplementation(() => undefined);
+    const to = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: (o: unknown) => void }, 'scrollTo').mockImplementation(() => undefined);
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+      jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+      useLocalSearchParams.mockReturnValue({ id: v.id });
+      render(<VisitScreen />);
+      await act(async () => jest.advanceTimersByTimeAsync(500));
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+      await act(async () => fireEvent(screen.getByTestId('visit-form-panel'), 'layout', { nativeEvent: { layout: { x: 0, y: 640, width: 300, height: 900 } } }));
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      expect(to).toHaveBeenCalledWith({ y: 640 - 12, animated: true });
+      expect(toEnd).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+      toEnd.mockRestore();
+      to.mockRestore();
+    }
+  });
   it('PHASE10 N.9: BLOCK evidence — no photo, nothing queued; a captured photo + signature go with the completion', async () => {
     useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: true, signatureRequired: true, evidenceMissingAction: 'BLOCK' } }) });
     const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
