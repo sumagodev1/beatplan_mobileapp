@@ -87,8 +87,9 @@ describe('simulator H3: a wipe leaves no capture behind (real files)', () => {
     const c = container();
     const keep = c.put(path.join(c.docs, 'evidence', 'keep.jpg'));
     const gone = c.put(path.join(c.docs, 'evidence', 'gone.jpg'));
+    const picture = c.put(path.join(c.cache, 'image_cache', 'v2.ols100.1', '7', 'signed.cnt')); // review 2 no. 15
     expect(sweepEvidence(c.nodeFs, [url(keep)])).toBe(1);
-    expect([fs.existsSync(keep), fs.existsSync(gone)]).toEqual([true, false]);
+    expect([fs.existsSync(keep), fs.existsSync(gone), fs.existsSync(picture)]).toEqual([true, false, false]);
     fs.rmSync(c.root, { recursive: true, force: true });
   });
 

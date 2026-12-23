@@ -123,11 +123,27 @@ export function clearLegacyUrlCache(fs: LocalFs, appId: string | null): number {
 }
 
 /**
+ * Review 2 no. 15: Android's image loader (Fresco) writes every picture it downloads to `<cache>/image_cache`, whatever
+ * the server's cache headers say, and React Native has no switch for it. Pictures behind short-lived links must not stay
+ * on the phone: the folder goes when their page opens and closes and at app start (the loader makes a new one). iOS has
+ * no such folder (its URL cache is off, plugins/withNoHttpCache.js).
+ */
+const PICTURE_CACHE_DIR = 'image_cache';
+export function clearPictureCache(fs: LocalFs): void {
+  try {
+    fs.deleteDirectory('cache', PICTURE_CACHE_DIR);
+  } catch {
+    // in use: tried again at the next occasion
+  }
+}
+
+/**
  * Review M8: files in `<documents>/evidence` that nothing refers to any more (a cancelled capture, a removed photo, a
  * discarded draft, an upload whose local copy could not be deleted). Run at app start, before any screen can be
  * capturing. `keep` = every local URI still referenced (file rows not uploaded yet, drafts). Returns how many went.
  */
 export function sweepEvidence(fs: LocalFs, keep: readonly string[]): number {
+  clearPictureCache(fs);
   let removed = 0;
   let present: string[] = [];
   try {

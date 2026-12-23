@@ -27,7 +27,7 @@ import {
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
-import { ApiError, detailString } from './api/types';
+import { ApiError, isNoAccess, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
@@ -55,6 +55,7 @@ import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplanned
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
+  approvalCountSchema,
   actionBody, approvalErrorReason, inboxBoxOf, parseInboxPage, decisionFailure, historyShowsDecision, migrateLegacyDecisions, pendingDecisionKey, REASON_MAX, reasonError, summaryOf,
   type ApprovalAction, type ApprovalActionResult, type ApprovalOtherAction, type ApprovalDetail, type ApprovalSummary, type InboxBox, type LegacyDecisionNote,
   type PendingDecision, type PendingDecisions,
@@ -2518,10 +2519,18 @@ export const actions = {
     await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
     await refreshGpsCounts();
   },
-  /** Today's own samples on the phone (own map, oldest first). */
+  /**
+   * Own samples of the working day on the phone (own map, oldest first). Review 2 no. 18: from its check-in, so a day
+   * carried past midnight keeps its start; when there are too many the newest stay, so "latest" is the latest.
+   */
   async todaysSamples(): Promise<StoredSample[]> {
     const zone = orgTimeZone(get().bootstrap, get().me);
-    return gpsStore().since(zonedInstant(todayStr(), '00:00', zone), 2000);
+    const midnight = zonedInstant(todayStr(), '00:00', zone);
+    const { day } = await actions.workingDay().catch(() => ({ day: null }));
+    if (!day?.checkInAt) return gpsStore().since(midnight, 2000);
+    // The server corrects the check-in to its clock; samples carry the phone's. A phone that is behind starts earlier.
+    const start = Date.parse(day.checkInAt) + Math.min(0, get().clockOffsetMs ?? 0);
+    return gpsStore().since(Number.isFinite(start) ? new Date(start).toISOString() : midnight, 2000);
   },
 
   async retryOp(operationId: string) {
@@ -2679,6 +2688,8 @@ export const actions = {
     }
   },
 
+  /** §11.10.3: how many requests wait for my decision (Home card; review 2 no. 14: one small call, not the inbox). */
+  approvalCount: () => cachedRead('approvalCount', canViewApprovals(get().bootstrap), () => api.approvalCount(), (r) => parseOr(approvalCountSchema, r)),
   /** PHASE10 §4: my own requests (`requested`) or the ones I decided (`decided`), any status; last copy offline. */
   approvalsBox: (box: 'requested' | 'decided') =>
     cachedRead(`approvalsBox:${box}`, canViewApprovals(get().bootstrap), async () => (await api.approvalsInbox({ box, limit: 100, status: null })).items, (r) => (Array.isArray(r) ? parseInboxPage(r).items : null)),
@@ -2785,20 +2796,26 @@ export const actions = {
       void actions.syncNow();
       throw new ApiError('CONFLICT', 'The plan on this phone has no version; sync first', true, { reason: 'PLAN_VERSION_UNKNOWN' });
     }
-    return keepPlanAnswer(await api.planTransition(plan.id, { action: 'submit', version: plan.version }, operationId));
+    const { version } = plan;
+    return keepPlanAnswer(() => api.planTransition(plan.id, { action: 'submit', version }, operationId));
   },
   /** PHASE10 §11.9.1: my own daily plan, online only (the typed plan stays a draft on the phone until this succeeds). */
   async createOwnDayPlan(body: DayPlanCreateBody, operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.createDayPlan(body, operationId));
+    return keepPlanAnswer(() => api.createDayPlan(body, operationId));
   },
   async editOwnDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.editDayPlan(planId, body, operationId));
+    return keepPlanAnswer(() => api.editDayPlan(planId, body, operationId));
+  },
+  /** My daily plan of a day as the server sees it now, with what I may do (§11.9.6). */
+  async ownDayPlan(date: string): Promise<Plan | null> {
+    assertOwnPlan();
+    return api.myDayPlan(date);
   },
   async ownPlanStep(plan: Pick<Plan, 'id' | 'version'>, action: 'submit' | 'withdraw', operationId: string): Promise<Plan> {
     assertOwnPlan();
-    return keepPlanAnswer(await api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));
+    return keepPlanAnswer(() => api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));
   },
 
   /** Issues (PHASE8 §11.5): online only, gate `mobile.issues`; nothing is kept on the phone. */
@@ -3496,8 +3513,17 @@ async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise
     await rememberReadKey(key).catch(() => undefined);
     return { cached: fresh };
   } catch (e) {
-    return { cached: kept, error: e };
+    if (!isNoAccess(e)) return { cached: kept, error: e };
+    // Review 2 no. 10: the server says this is not mine to see (any more) — the copy on the phone goes as well.
+    if (epoch === sessionEpoch) await forgetRead(key).catch(() => undefined);
+    return { cached: null, error: e };
   }
+}
+async function forgetRead(key: string) {
+  await sessionVault.remove(FIELD_READ_PREFIX + key);
+  const indexKey = `${FIELD_READ_PREFIX}index:${key.slice(0, key.indexOf(':') + 1)}`;
+  const list = key.includes(':') ? await sessionVault.getJSON<string[]>(indexKey) : null;
+  if (list?.includes(key)) await sessionVault.setJSON(indexKey, list.filter((k) => k !== key));
 }
 async function rememberReadKey(key: string) {
   const family = key.includes(':') ? key.slice(0, key.indexOf(':') + 1) : null;
@@ -3543,16 +3569,27 @@ async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
   if (files.length) await refreshCounts();
 }
 
-/** Keep the server's answer to a plan call on the phone, like a change of the `plans` pull. */
-async function keepPlanAnswer({ plan: res, record }: { plan: Plan; record: Record<string, unknown> }): Promise<Plan> {
-  // A sync already in flight may have pulled the plan before the submit: wait for it, then keep the server's answer
-  // when the phone's copy is still older (the next pull brings the same or a newer copy — the server wins).
-  await actions.syncNow(true).catch(() => null);
-  const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
-  if (!local || (local.version ?? 0) < (res.version ?? 0)) {
+/**
+ * Make a plan call and keep the server's answer on the phone, like a change of the `plans` pull. Review 2 no. 21: an answer
+ * that comes after logout / a user switch is never written into the next session's database, and the button does not
+ * wait for a whole sync.
+ */
+async function keepPlanAnswer(call: () => Promise<{ plan: Plan; record: Record<string, unknown> }>): Promise<Plan> {
+  const epoch = sessionEpoch;
+  const live = () => epoch === sessionEpoch && get().session === 'signedIn';
+  const { plan: res, record } = await call();
+  /** The server wins: only a copy older than the answer is replaced. */
+  const keep = async () => {
+    if (!live()) throw new StaleSessionError();
+    const local = (await repos.plans.overlapping(res.periodStart, res.periodEnd)).find((p) => p.id === res.id);
+    if (!live()) throw new StaleSessionError();
+    if (local && (local.version ?? 0) >= (res.version ?? 0)) return;
     await repos.applier.applyChanges('plans', [{ entity: 'plan', id: res.id, version: res.version ?? 0, deleted: false, record }]);
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
-  }
+  };
+  await keep();
+  // A sync already in flight may have pulled the plan before the call and write that older copy now: look again after it.
+  void actions.syncNow(true).then(keep).catch(() => undefined);
   return res;
 }
 function assertOwnPlan(): void {
@@ -3644,7 +3681,7 @@ async function pruneDeadDrafts(): Promise<number> {
     } else {
       plans ??= await repos.plans.overlapping('0000-01-01', '9999-12-31');
       const p = plans.find((x) => x.id === owner.id);
-      dead = !!p && ownPlanClosedForGood(p);
+      dead = !!p && ownPlanClosedForGood(p, todayStr());
     }
     if (!dead) continue;
     await actions.discardDraft(d.id);

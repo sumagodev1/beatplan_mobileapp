@@ -10,6 +10,7 @@ import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
+import { taskRecordSchema } from '../core/fieldwork/contract';
 import { teamSummarySchema } from '../core/team/reads';
 import { visibleHomeCards } from '../ui/navItems';
 import HomeScreen from '../app/(app)/(tabs)/index';
@@ -48,7 +49,7 @@ const PERMS = [
 const MODULES = ['tasks', 'expenses', 'attendance', 'approvals', 'visits', 'gps_tracking', 'customers'];
 const boot = (over: Record<string, unknown> = {}): Bootstrap =>
   ({ ...demoBootstrap, modules: MODULES, permissions: PERMS, team: { hasTeam: true, directCount: 2, subtreeCount: 2 }, ...over }) as unknown as Bootstrap;
-const row = (id: string, record: Record<string, unknown>) => ({ row: { id, record: { id, ...record } }, sync: null }) as never;
+const row = (id: string, record: Record<string, unknown>) => ({ id, record: { id, ...record } }) as never;
 const soon = new Date().toISOString();
 const TASKS = [
   row('t1', { title: 'A', dueAt: '2020-01-01T05:00:00Z', statusCategory: 'OPEN' }),
@@ -76,10 +77,11 @@ beforeEach(() => {
   useApp.setState({ session: 'signedIn', online: true, bootstrap: boot(), me: null, counts: { pending: 0, failed: 0, conflicts: 0, blocked: 0, held: 0 } });
   jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([]);
   jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
-  jest.spyOn(actions, 'fieldRecordsWithSync').mockImplementation(async (e: string) => records[e] ?? []);
+  jest.spyOn(repos.fieldRecords, 'list').mockImplementation(async (e: string) => records[e] ?? []);
   jest.spyOn(actions, 'myLeave').mockResolvedValue(cached(LEAVE));
   jest.spyOn(actions, 'teamSummary').mockResolvedValue(cached(TEAM));
   jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+  jest.spyOn(actions, 'approvalCount').mockResolvedValue(cached({ mine: 1, delegated: 0, overdue: 0 }));
   jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ id: 'a1', status: 'PENDING', box: 'mine' }, { id: 'a2', status: 'APPROVED', box: 'mine' }] as never);
 });
 afterAll(() => i18n.changeLanguage('en'));
@@ -98,7 +100,7 @@ describe('which cards show', () => {
     expect(await screen.findByTestId('home-tasks-overdue')).toBeTruthy();
     for (const id of ['home-claims', 'home-leave', 'home-team', 'home-approvals']) expect(screen.queryByTestId(id)).toBeNull();
     expect(actions.teamSummary).not.toHaveBeenCalled();
-    expect(actions.refreshApprovals).not.toHaveBeenCalled();
+    expect(actions.approvalCount).not.toHaveBeenCalled();
   });
 });
 
@@ -127,12 +129,35 @@ describe('figures', () => {
   });
 });
 
+describe('review 2 no. 14: little work', () => {
+  it('approvals: one count from the server (over what the phone holds), never the whole inbox', async () => {
+    jest.spyOn(actions, 'approvalCount').mockResolvedValue(cached({ mine: 120, delegated: 3, overdue: 0 }));
+    render(<HomeScreen />);
+    await waitFor(() => expect(within(screen.getByTestId('home-approvals-waiting')).getByText('120')).toBeTruthy());
+    expect(actions.refreshApprovals).not.toHaveBeenCalled();
+  });
+  it('records are read and parsed once per change of local data, not per Home render, and never with the outbox', async () => {
+    const outbox = jest.spyOn(actions, 'fieldRecordsWithSync');
+    const parse = jest.spyOn(taskRecordSchema, 'safeParse');
+    render(<HomeScreen />);
+    await screen.findByTestId('home-tasks-overdue');
+    const reads = jest.mocked(repos.fieldRecords.list).mock.calls.length;
+    const parsed = parse.mock.calls.length;
+    expect(parsed).toBeGreaterThan(0);
+    for (let n = 1; n < 4; n++) await act(async () => useApp.setState({ counts: { pending: n, failed: 0, conflicts: 0, blocked: 0, held: 0 } })); // Home renders again
+    expect(parse.mock.calls.length).toBe(parsed);
+    expect(jest.mocked(repos.fieldRecords.list).mock.calls.length).toBe(reads);
+    expect(outbox).not.toHaveBeenCalled();
+  });
+});
+
 describe('states', () => {
   it('loading, then empty', async () => {
     records = {};
     let done: (v: never) => void = () => undefined;
     jest.spyOn(actions, 'myLeave').mockReturnValue(new Promise((r) => { done = r as never; }) as never);
     jest.spyOn(repos.approvals, 'list').mockResolvedValue([]);
+    jest.spyOn(actions, 'approvalCount').mockResolvedValue(cached({ mine: 0, delegated: 0, overdue: 0 }));
     jest.spyOn(actions, 'teamSummary').mockResolvedValue(cached({ ...TEAM, total: 0 }));
     render(<HomeScreen />);
     expect((await screen.findByTestId('home-leave-caption')).props.children).toBe('Loading…');
@@ -146,7 +171,7 @@ describe('states', () => {
   it('an error stays in its card, with Retry; the other cards still show', async () => {
     const leave = jest.spyOn(actions, 'myLeave').mockResolvedValue(failed('INTERNAL_ERROR'));
     jest.spyOn(repos.approvals, 'list').mockResolvedValue([]);
-    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: false, error: new ApiError('INTERNAL_ERROR' as never, '', true) });
+    jest.spyOn(actions, 'approvalCount').mockResolvedValue(failed('INTERNAL_ERROR'));
     render(<HomeScreen />);
     expect(await screen.findByTestId('home-leave-error')).toBeTruthy();
     expect(await screen.findByTestId('home-approvals-error')).toBeTruthy();
@@ -156,7 +181,7 @@ describe('states', () => {
     expect(await screen.findByTestId('home-leave-CL')).toBeTruthy();
   });
   it('a failed local read says so and can be tried again', async () => {
-    const read = jest.spyOn(actions, 'fieldRecordsWithSync').mockRejectedValue(new Error('locked'));
+    const read = jest.spyOn(repos.fieldRecords, 'list').mockRejectedValue(new Error('locked'));
     render(<HomeScreen />);
     expect(await screen.findByTestId('home-tasks-error')).toBeTruthy();
     read.mockImplementation(async (e: string) => records[e] ?? []);
@@ -168,6 +193,7 @@ describe('states', () => {
     const offline = new ApiError('NETWORK_ERROR', 'Offline', true);
     jest.spyOn(actions, 'myLeave').mockResolvedValue({ cached: { data: LEAVE, fetchedAt: Date.now() }, error: offline } as never);
     jest.spyOn(actions, 'teamSummary').mockResolvedValue({ cached: null, error: offline } as never);
+    jest.spyOn(actions, 'approvalCount').mockResolvedValue({ cached: null, error: offline } as never); // the inbox on the phone counts
     render(<HomeScreen />);
     expect(await screen.findByTestId('home-leave-note')).toBeTruthy();
     expect(screen.getByTestId('home-tasks-overdue')).toBeTruthy();

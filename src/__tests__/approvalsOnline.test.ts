@@ -5,7 +5,7 @@
  */
 import { planApprovalRows } from '../core/plans';
 import {
-  actionBody, approvalErrorReason, canTake, conflictStatus, decisionFailure, historyShowsDecision, inboxBoxOf, legacyNoteOf, migrateLegacyDecisions,
+  actionBody, approvalCountSchema, approvalErrorReason, canTake, conflictStatus, decisionFailure, historyShowsDecision, inboxBoxOf, legacyNoteOf, migrateLegacyDecisions,
   parseApprovalDetail, parseInboxPage, reasonError, type LegacyDecisionNote,
 } from '../core/approvals';
 import { createMockApprovals, mockDecideElsewhere } from '../core/api/mockApprovals';
@@ -145,6 +145,12 @@ describe('§11.8 review fixes: escalation to FALLBACK, one VALIDATION_FAILED sha
 });
 
 describe('mock approvals server mirrors §11.6', () => {
+  it('§11.10.3 inbox/count: the rows of box=mine', async () => {
+    const { s } = server(undefined);
+    const mine = (await s.inbox({ box: 'mine', status: 'PENDING', limit: 200 })).items;
+    expect(approvalCountSchema.parse(await s.count())).toEqual({ mine: mine.length, delegated: mine.filter((i) => i.mine?.delegatedFrom).length, overdue: mine.filter((i) => i.step.overdue).length });
+    expect(mine.length).toBeGreaterThan(0);
+  });
   it('module off → 403 MODULE_NOT_ENABLED; inbox without approval.inbox.view → 403 FORBIDDEN { permission }', async () => {
     await expect(server(undefined, []).s.inbox({ box: 'mine' })).rejects.toMatchObject({ code: 'MODULE_NOT_ENABLED', status: 403 });
     await expect(server({ id: 'u-2', permissions: [] }).s.inbox({ box: 'mine' })).rejects.toMatchObject({ code: 'FORBIDDEN', details: { permission: 'approval.inbox.view' } });

@@ -9,6 +9,7 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
+import { nativeFs } from '../core/fieldwork/localFiles';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
 import { CustomerActivity, CustomerPhotos } from '../ui/customerExtras';
@@ -83,15 +84,58 @@ describe('customer photos', () => {
 
   it('a link that ran out brings a new list; a broken picture does not loop', async () => {
     const load = jest.spyOn(actions, 'customerPhotos')
-      .mockResolvedValueOnce([photo('p1', { expiresAt: '2020-01-01T00:00:00Z' })])
+      .mockResolvedValueOnce([photo('p1')])
       .mockResolvedValue([photo('p1', { downloadUrl: 'https://files.test/new' })]);
     ui();
-    fireEvent(await screen.findByTestId('customer-photo-image-0'), 'error');
+    await screen.findByTestId('customer-photo-image-0');
+    const later = Date.now() + 400_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => later);
+    fireEvent(screen.getByTestId('customer-photo-image-0'), 'error');
     await waitFor(() => expect(screen.getByTestId('customer-photo-image-0')).toHaveProp('source', { uri: 'https://files.test/new' }));
     expect(load).toHaveBeenCalledTimes(2);
     fireEvent(screen.getByTestId('customer-photo-image-0'), 'error');
     expect(await screen.findByTestId('customer-photo-image-0-broken')).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('review 2 no. 9: a phone clock that runs ahead does not ask for new links without end', async () => {
+    // Every fresh link looks expired on this phone, and the picture cannot load.
+    let n = 0;
+    const load = jest.spyOn(actions, 'customerPhotos').mockImplementation(async () => [photo('p1', { downloadUrl: `https://files.test/${++n}`, expiresAt: '2020-01-01T00:00:00Z' })]);
+    ui();
+    for (let i = 0; i < 5; i++) {
+      const img = await screen.findByTestId(/^customer-photo-image-0/);
+      if (img.props.source) fireEvent(img, 'error');
+      await settle();
+    }
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('customer-photo-image-0-broken')).toBeTruthy();
+  });
+  it('review 2 no. 9: whether a link ran out is judged by the server clock', async () => {
+    const load = jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
+    ui();
+    await screen.findByTestId('customer-photo-image-0');
+    const real = Date.now();
+    const hour = 3_600_000;
+    act(() => useApp.setState({ clockOffsetMs: hour }));
+    jest.spyOn(Date, 'now').mockImplementation(() => real + hour); // the phone is an hour ahead
+    fireEvent.press(screen.getByTestId('customer-photo-0'));
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    act(() => useApp.setState({ clockOffsetMs: 0 })); // no: an hour has really passed
+    fireEvent.press(screen.getByTestId('customer-photo-0'));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    act(() => useApp.setState({ clockOffsetMs: null }));
+  });
+
+  it('review 2 no. 15: downloaded pictures are removed from the image cache when the page opens and closes', async () => {
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
+    const gone = jest.spyOn(nativeFs, 'deleteDirectory').mockImplementation(() => undefined);
+    const view = ui();
+    await screen.findByTestId('customer-photo-0');
+    expect(gone.mock.calls).toEqual([['cache', 'image_cache']]);
+    view.unmount();
+    expect(gone.mock.calls).toEqual([['cache', 'image_cache'], ['cache', 'image_cache']]);
   });
 
   it('empty, error with retry, and offline', async () => {

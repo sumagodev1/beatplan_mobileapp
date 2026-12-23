@@ -142,6 +142,19 @@ describe('my submissions', () => {
     jest.spyOn(repos.masters, 'list').mockResolvedValue([]);
   });
 
+  it('review 2 no. 22: a form the phone does not have is asked for once, not on every change of local data', async () => {
+    const look = jest.spyOn(actions, 'formFor').mockResolvedValue(null);
+    const read = jest.spyOn(actions, 'mySubmissions').mockResolvedValue(page([sub('s1', 21), sub('s2', 20)]));
+    render(<FormSubmissions />);
+    await screen.findByTestId('submission-s1');
+    await waitFor(() => expect(look).toHaveBeenCalled());
+    const asked = look.mock.calls.length;
+    for (let n = 0; n < 3; n++) await act(async () => useApp.setState((s) => ({ dataVersion: s.dataVersion + 1 })));
+    expect(jest.mocked(actions.submissionRows).mock.calls.length).toBeGreaterThan(3);
+    expect(look).toHaveBeenCalledTimes(asked);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('server and phone in one list; a tap shows the answers', async () => {
     local = [{ item: sub('p1', 22, { formLabels: null }), sync: waiting }, { item: sub('s1', 21), sync: null }];
     jest.spyOn(actions, 'mySubmissions').mockResolvedValue(page([sub('s1', 21)]));

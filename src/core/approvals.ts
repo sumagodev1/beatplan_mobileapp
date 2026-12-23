@@ -218,6 +218,10 @@ export const approvalActionResultSchema = z.object({
 });
 export type ApprovalActionResult = z.infer<typeof approvalActionResultSchema>;
 
+/** `ApprovalInboxCount` (§11.10.3): `mine` = every row of box=mine, the delegated ones included. */
+export const approvalCountSchema = z.object({ mine: z.number().int(), delegated: z.number().int().catch(0), overdue: z.number().int().catch(0) });
+export type ApprovalCount = z.infer<typeof approvalCountSchema>;
+
 export type InboxPage = { items: ApprovalSummary[]; nextCursor: string | null };
 
 /** Parses an inbox page (array data); malformed items are dropped (and counted) instead of failing the whole list. */

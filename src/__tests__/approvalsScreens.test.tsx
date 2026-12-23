@@ -287,6 +287,15 @@ describe('approval detail', () => {
     expect(detail.record!.dataSource).toBe('LIVE');
   });
 
+  it('PHASE10 §11.9.6: a request the system cancelled because the day passed says so in words, not as a code', async () => {
+    const h = { ...detail.history[0]!, id: 'h9', action: 'CANCEL', actor: null, comment: 'DAY_PASSED' };
+    const d = { ...detail, history: [...detail.history, h] };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByText(tr('fieldScreens.plan.dayPassed'))).toBeTruthy();
+    expect(screen.queryByText(/DAY_PASSED/)).toBeNull();
+  });
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);
     expect(await screen.findByTestId('approval-summary')).toHaveTextContent(/Rahul Patil/);

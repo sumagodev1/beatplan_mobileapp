@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
+import { DAY_PASSED } from '../../../core/ownPlan';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
   APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
@@ -387,7 +388,7 @@ function ApprovalDetailScreen() {
                   {h.onBehalfOf ? ` ${t('approvals.onBehalfOf', { name: h.onBehalfOf.name })}` : ''}
                 </Body>
                 <Body muted>{formatDateTime(h.createdAt, i18n.language)}</Body>
-                {h.comment ? <Body>{t('approvals.comment', { text: h.comment })}</Body> : null}
+                {h.comment ? <Body>{!h.actor && h.comment === DAY_PASSED ? t('fieldScreens.plan.dayPassed') : t('approvals.comment', { text: h.comment })}</Body> : null}
               </View>
             ))}
           </Card>

@@ -2242,9 +2242,12 @@
         "NON_WORKING_WEEKLY_OFF": "That day is your weekly off. Choose another day.",
         "NON_WORKING_NOT_WORKING_DAY": "That day is not a working day for you. Choose another day.",
         "CUSTOMER_NOT_FOUND": "{{name}} is not assigned to you for that day. Remove it and try again.",
-        "CUSTOMER_INACTIVE": "{{name}} is not active any more. Remove it and try again."
+        "CUSTOMER_INACTIVE": "{{name}} is not active any more. Remove it and try again.",
+        "NO_APPROVER": "Nobody is set to approve your plan yet, so it was not sent. Ask your administrator. Your plan is kept."
       },
-      "send": "Send plan"
+      "send": "Send plan",
+      "dayPassed": "The day passed before this plan was approved, so it was cancelled.",
+      "withdrawLateHint": "You can take the plan back, but it is too late to change it and send it again today."
     }
   },
   "teamExceptions": {

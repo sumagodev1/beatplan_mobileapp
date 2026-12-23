@@ -12,7 +12,7 @@ import type {
   FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationPreferences, NotificationPreferencesUpdate, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
   TrackingConsentRequest,
 } from '../fieldwork/contract';
-import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalDetail, InboxPage } from '../approvals';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalCount, ApprovalDetail, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
@@ -278,6 +278,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
    * waits for me (approver or delegate), `delegated` = the subset where I am a delegate. Keyset paged (envelope).
    */
   approvalsInbox(params: { box: ApprovalBox; cursor?: string | null; limit?: number; status?: string | null }): Promise<InboxPage>;
+  /** GET /approvals/inbox/count — ApprovalInboxCount (§11.10.3). */
+  approvalCount(): Promise<ApprovalCount>;
   /** GET /approvals/requests/:id — ApprovalRequestDetail (record + form schema + steps + history + can). */
   approvalRequest(id: string): Promise<ApprovalDetail>;
   /**
@@ -298,6 +300,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
    * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
    */
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /** GET /mobile/plans?date= — my daily plan of that day with what I may do now (`actions`, §11.9.6); null = none. */
+  myDayPlan(date: string): Promise<Plan | null>;
   /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
   createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;

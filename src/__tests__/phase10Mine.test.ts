@@ -3,18 +3,18 @@
  * queue (same key on every resend, refusals kept), merging without doubles, page shapes, live paths, the mock server.
  */
 import { createLiveMineApi } from '../core/mine/api';
-import { CommentQueue, type CommentQueueDeps } from '../core/mine/commentQueue';
+import { CommentQueue, SENT_KEEP_MS, type CommentQueueDeps } from '../core/mine/commentQueue';
 import { commentsOf, linksExpired, localSubmission, mergeSubmissions, mySubmissionSchema, parseSubmissionPage } from '../core/mine/reads';
 import { createMockApi } from '../core/api/mockApi';
 import { MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
 import { MOCK_SURVEY_FORM } from '../core/api/mockEntities';
 import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
-import { ApiError } from '../core/api/types';
+import { ApiError, type ErrorCode } from '../core/api/types';
 
 const net = () => new ApiError('NETWORK_ERROR', 'x', true);
 
 describe('comment queue', () => {
-  function setup(send: CommentQueueDeps['send']) {
+  function setup(send: CommentQueueDeps['send'], at?: () => number) {
     const rows = new Map<string, Record<string, unknown>>();
     let n = 0;
     let clock = 0;
@@ -22,7 +22,7 @@ describe('comment queue', () => {
       list: async () => [...rows].map(([id, record]) => ({ id, record })),
       put: async (r) => void rows.set(r.id, r.record),
       remove: async (id) => void rows.delete(id),
-      send, uuid: () => `k${++n}`, now: () => (clock += 1000),
+      send, uuid: () => `k${++n}`, now: at ?? (() => (clock += 1000)),
     });
     return { q, rows };
   }
@@ -66,6 +66,50 @@ describe('comment queue', () => {
     await q.flush(yes);
     expect(await q.unsent()).toMatchObject([{ state: 'WAITING' }]);
   });
+  it.each([
+    ['FORCE_UPDATE_REQUIRED'], ['MAINTENANCE_BLOCKED'], ['TENANT_SUSPENDED'], ['SUBSCRIPTION_EXPIRED'], ['DEVICE_REVOKED'], ['DEVICE_NOT_ALLOWED'],
+    ['CHANNEL_NOT_ALLOWED'], ['TOKEN_EXPIRED'], ['UNAUTHENTICATED'], ['ACCOUNT_INACTIVE'], ['ACCOUNT_LOCKED'], ['RATE_LIMITED'], ['TIMEOUT'],
+    ['FORBIDDEN', { permission: 'portal.mobile.access' }],
+  ] as [ErrorCode, unknown?][])('%s stops the run: all comments wait and go later without Retry', async (code, details = undefined) => {
+    let blocked = true;
+    const send = jest.fn(async () => {
+      if (blocked) throw new ApiError(code, 'x', false, details, 403);
+    });
+    const { q } = setup(send);
+    await q.add('t1', 'a');
+    await q.add('t2', 'b');
+    expect(await q.flush(yes)).toEqual([]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await q.unsent()).toMatchObject([{ state: 'WAITING', errorCode: null }, { state: 'WAITING', errorCode: null }]);
+    blocked = false;
+    await q.flush(yes);
+    expect(await q.unsent()).toEqual([]);
+  });
+  it('FORBIDDEN on the task itself is still a refusal of that comment', async () => {
+    const { q } = setup(async () => { throw new ApiError('FORBIDDEN', 'x', false, { permission: 'task.record.view' }); });
+    await q.add('t', 'a');
+    await q.flush(yes);
+    expect(await q.unsent()).toMatchObject([{ state: 'FAILED', errorCode: 'FORBIDDEN' }]);
+  });
+  it.each([
+    ['a 5xx', new ApiError('INTERNAL_ERROR', 'x', true, undefined, 500)],
+    ['a 5xx without a body', new ApiError('NETWORK_ERROR', 'x', true, undefined, 502)],
+    ['a retryable conflict', new ApiError('CONFLICT', 'x', true, undefined, 409)],
+    ['an unreadable answer', new TypeError('x')],
+  ])('%s holds back only its own task, in order', async (_n, error) => {
+    const sent: string[] = [];
+    const { q } = setup(async (task, body) => {
+      if (body === 'bad') throw error;
+      sent.push(`${task}:${body}`);
+    });
+    await q.add('t1', 'bad');
+    await q.add('t2', 'b');
+    await q.add('t1', 'after bad');
+    await q.add('t3', 'c');
+    expect(await q.flush(yes)).toEqual(['t2', 't3']);
+    expect(sent).toEqual(['t2:b', 't3:c']);
+    expect(await q.unsent()).toMatchObject([{ body: 'bad', state: 'WAITING' }, { body: 'after bad', state: 'WAITING' }]);
+  });
   it('nothing is sent or written once the session ended', async () => {
     let live = true;
     const send = jest.fn(async () => { live = false; });
@@ -75,6 +119,25 @@ describe('comment queue', () => {
     await q.flush(() => live);
     expect(send).toHaveBeenCalledTimes(1);
     expect([...rows.values()].map((r) => r.state)).toEqual(['WAITING', 'WAITING']);
+  });
+  it('a sent copy goes by age even when its thread is never opened again; unsent ones stay', async () => {
+    let clock = 1;
+    let refuse = false;
+    const { q } = setup(async () => {
+      if (refuse) throw new ApiError('NOT_FOUND', 'x', false);
+    }, () => clock);
+    await q.add('t', 'sent');
+    await q.flush(yes);
+    refuse = true;
+    await q.add('t', 'refused');
+    clock += SENT_KEEP_MS;
+    await q.flush(yes);
+    expect(await q.all()).toHaveLength(2);
+    clock += 1;
+    await q.flush(() => false); // a session that ended deletes nothing either
+    expect(await q.all()).toHaveLength(2);
+    await q.flush(yes);
+    expect(await q.all()).toMatchObject([{ body: 'refused', state: 'FAILED' }]);
   });
   it('two runs at once send each comment once', async () => {
     const send = jest.fn(async () => undefined);

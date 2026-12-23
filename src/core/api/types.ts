@@ -59,6 +59,11 @@ export function isRetryableCode(code: ErrorCode): boolean {
   return code === 'NETWORK_ERROR' || code === 'TIMEOUT' || code === 'RATE_LIMITED' || code === 'INTERNAL_ERROR';
 }
 
+/** The server refuses this record to me: no permission, outside my scope, or (the same answer on purpose) not found. */
+export function isNoAccess(e: unknown): boolean {
+  return e instanceof ApiError && (e.code === 'FORBIDDEN' || e.code === 'SCOPE_VIOLATION' || e.code === 'NOT_FOUND');
+}
+
 /** Safely read a number from `error.details` (e.g. retryAfterSeconds, maxDevices). */
 export function detailNumber(e: unknown, key: string): number | null {
   const d = e instanceof ApiError ? (e.details as Record<string, unknown> | undefined) : undefined;

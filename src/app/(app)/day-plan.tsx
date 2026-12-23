@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -8,9 +8,10 @@ import { addDays, dayInfo, parseCalendar, parseOrgSettings } from '../../core/ca
 import { MASTER_LIST } from '../../core/masterLists';
 import { isLiveItem, type Plan } from '../../core/plans';
 import {
-  canEditOwnPlan, canWithdrawOwnPlan, createDayPlanBody, DAY_PLAN_MAX_ITEMS, DAY_PLAN_NOTES_MAX, DAY_PLAN_REASON_MAX, DAY_PLAN_TITLE_MAX, editDayPlanBody, knownDayConflict, linesOf,
-  ownPlanRefusal, type DayPlanLine,
+  createDayPlanBody, DAY_PLAN_MAX_ITEMS, DAY_PLAN_NOTES_MAX, DAY_PLAN_REASON_MAX, DAY_PLAN_TITLE_MAX, editDayPlanBody, knownDayConflict, linesOf,
+  DROPPED_KEEP_DAYS, DROPPED_OWN_PLAN, ownPlanPassed, ownPlanRefusal, ownPlanSteps, passedNotes, type DayPlanLine,
 } from '../../core/ownPlan';
+import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { label } from '../../core/workflow/workflow';
 import { formatClock, formatDay } from '../../i18n';
 import { InlineError } from '../../ui/authComponents';
@@ -66,7 +67,9 @@ function DayPlan({ id }: { id: string | null }) {
   const dKey = draftKey('plan', 'day', id ?? 'new');
   const { data, loading, error, reload } = useLocalQuery(async () => {
     const plans = await repos.plans.overlapping(addDays(today, -LOOK_BACK_DAYS), addDays(today, LOOK_AHEAD_DAYS));
-    return { plans, draft: ((await actions.loadDraft(dKey))?.values ?? null) as Draft | null };
+    const zone = orgTimeZone(useApp.getState().bootstrap);
+    const notes = id ? passedNotes(await repos.fieldRecords.list(DROPPED_OWN_PLAN), addDays(today, -DROPPED_KEEP_DAYS), (at) => orgDayOf(zone, new Date(at))) : [];
+    return { plans, passed: notes.find((n) => n.id === id) ?? null, draft: ((await actions.loadDraft(dKey))?.values ?? null) as Draft | null };
   }, [today, dKey]);
   // The server's answer to my last step, until the phone's copy is as new.
   const [answer, setAnswer] = useState<Plan | null>(null);
@@ -76,12 +79,33 @@ function DayPlan({ id }: { id: string | null }) {
   const online = useApp((s) => s.online);
   const ops = useRef(new Map<string, string>());
 
+  const stored = id ? data?.plans.find((p) => p.id === id) ?? null : null;
+  const plan = answer && (answer.version ?? 0) >= (stored?.version ?? 0) ? answer : stored;
+  // §11.9.6: what I may do now is the server's word (the lock time passes without a change of the plan, so the synced copy
+  // cannot know). Asked again after a refused step; without an answer the plan's state decides.
+  const date = plan?.ownPlan ? plan.periodStart : null;
+  const failed = !!failure;
+  useEffect(() => {
+    if (!online || !date) return;
+    let alive = true;
+    void actions.ownDayPlan(date).then(
+      (p) => {
+        if (!alive) return;
+        if (p?.id === id) setAnswer((cur) => (cur && (cur.version ?? 0) > (p.version ?? 0) ? cur : p));
+        else void actions.syncNow(); // cancelled or replaced: the sync removes the copy
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [online, date, id, stored?.version, failed]);
+
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const header = <ScreenHeader title={t('fieldScreens.plan.title')} onBack={goBack} backTestID="day-plan-back" />;
   if (loading && !data) return <Screen testID="day-plan-screen" header={header}><Loading variant="list" /></Screen>;
   if (error || !data) return <Screen testID="day-plan-screen" header={header}><ErrorView message={t('common.loadFailed')} onRetry={reload} /></Screen>;
-  const stored = id ? data.plans.find((p) => p.id === id) ?? null : null;
-  const plan = answer && (answer.version ?? 0) > (stored?.version ?? 0) ? answer : stored;
+  if (id && !stored && data.passed) return <Screen testID="day-plan-screen" header={header}><Passed date={data.passed.date} /></Screen>;
   if (id && !plan) {
     return (
       <Screen testID="day-plan-screen" header={header}>
@@ -110,20 +134,27 @@ function DayPlan({ id }: { id: string | null }) {
     }
   };
 
-  if (plan && !canEditOwnPlan(plan)) {
+  const can = plan ? ownPlanSteps(plan, today, plan === answer) : null;
+  if (plan && ownPlanPassed(plan, today)) {
+    return (
+      <Screen testID="day-plan-screen" header={header}>
+        <Passed date={plan.periodStart} />
+        <Stops plan={plan} />
+      </Screen>
+    );
+  }
+  if (plan && !can?.edit) {
     return (
       <Screen testID="day-plan-screen" header={header}>
         <PlanState plan={plan} />
-        <Card testID="day-plan-stops">
-          {plan.items.filter(isLiveItem).map((i) => <Body key={i.id}>{i.customerName ?? i.title ?? t('plan.activity')}</Body>)}
-        </Card>
-        {plan.locked && plan.lockedReason === 'LOCK_TIME' ? <Body muted testID="day-plan-time-locked">{t('fieldScreens.plan.refused.LOCK_TIME')}</Body> : null}
+        <Stops plan={plan} />
+        {plan.lockedReason === 'LOCK_TIME' && !can?.withdraw ? <Body muted testID="day-plan-time-locked">{t('fieldScreens.plan.refused.LOCK_TIME')}</Body> : null}
         <Refusal failure={failure} />
-        {canWithdrawOwnPlan(plan) ? (
+        {can?.withdraw ? (
           <>
             {!online ? <Body muted testID="day-plan-offline">{t('fieldScreens.plan.offlineStep')}</Body> : null}
             <Button testID="day-plan-withdraw" variant="secondary" title={t('fieldScreens.plan.withdraw')} loading={busy} disabled={!online} onPress={() => void withdraw(plan)} />
-            <Body muted>{t('fieldScreens.plan.withdrawHint')}</Body>
+            <Body muted testID="day-plan-withdraw-hint">{t(plan.lockedReason === 'LOCK_TIME' ? 'fieldScreens.plan.withdrawLateHint' : 'fieldScreens.plan.withdrawHint')}</Body>
           </>
         ) : null}
       </Screen>
@@ -137,6 +168,7 @@ function DayPlan({ id }: { id: string | null }) {
       plan={plan}
       plans={data.plans}
       today={today}
+      canSend={can?.send ?? true}
       draft={round ? null : data.draft}
       failure={failure}
       setFailure={setFailure}
@@ -147,6 +179,26 @@ function DayPlan({ id }: { id: string | null }) {
       }}
       lang={i18n.language}
     />
+  );
+}
+
+function Stops({ plan }: { plan: Plan }) {
+  const { t } = useTranslation();
+  return (
+    <Card testID="day-plan-stops">
+      {plan.items.filter(isLiveItem).map((i) => <Body key={i.id}>{i.customerName ?? i.title ?? t('plan.activity')}</Body>)}
+    </Card>
+  );
+}
+
+/** The day ended before the plan was approved: no state of the workflow and no steps, only what happened. */
+function Passed({ date }: { date: string }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <Card testID="day-plan-passed">
+      <Body style={{ fontWeight: '700' }}>{formatDay(date, i18n.language)}</Body>
+      <Body>{t('fieldScreens.plan.dayPassed')}</Body>
+    </Card>
   );
 }
 
@@ -202,8 +254,8 @@ function Refusal({ failure, testID = 'day-plan-error', onFresh }: { failure: Fai
   );
 }
 
-function Editor({ dKey, header, plan, plans, today, draft, failure, setFailure, submit, onSaved, lang }: {
-  dKey: string; header: React.ReactElement; plan: Plan | null; plans: Plan[]; today: string; draft: Draft | null;
+function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, setFailure, submit, onSaved, lang }: {
+  dKey: string; header: React.ReactElement; plan: Plan | null; plans: Plan[]; today: string; canSend: boolean; draft: Draft | null;
   failure: Failure | null; setFailure: (f: Failure | null) => void; submit: (p: Plan) => Promise<Plan>; onSaved: (p: Plan) => void; lang: string;
 }) {
   const { t } = useTranslation();
@@ -297,7 +349,7 @@ function Editor({ dKey, header, plan, plans, today, draft, failure, setFailure, 
       header={header}
       footer={
         <View style={{ gap: spacing.sm }}>
-          <Button testID="day-plan-send" title={t('fieldScreens.plan.send')} loading={busy === 'send'} disabled={!online || busy !== null} onPress={() => void run('send')} />
+          {canSend ? <Button testID="day-plan-send" title={t('fieldScreens.plan.send')} loading={busy === 'send'} disabled={!online || busy !== null} onPress={() => void run('send')} /> : null}
           <Button testID="day-plan-save" variant="secondary" title={t('fieldScreens.plan.save')} loading={busy === 'save'} disabled={!online || busy !== null} onPress={() => void run('save')} />
         </View>
       }

@@ -2,16 +2,20 @@
  * Task comments written on the phone (PHASE10 §11.9.3). The server takes comments on their own route, not through sync
  * push, so they wait in their own small queue in the encrypted database (wiped with the rest of the session):
  *  - saved before any network call; the id is the Idempotency-Key, so a resend never doubles a comment;
- *  - sent in the order written after each sync; a connection problem leaves the rest waiting;
+ *  - sent in the order written after each sync; a connection, app, session or organization problem leaves all waiting;
+ *  - a server fault on one comment holds back only the later comments of the same task;
  *  - a refusal stays visible as failed, with its reason, until the person retries or removes it.
  */
-import { ApiError } from '../api/types';
+import { ApiError, type ErrorCode } from '../api/types';
+import { isMobileAccessForbidden } from '../authz';
 import { HELD_CODES } from '../sync/types';
 import { queuedCommentSchema, type QueuedComment } from './reads';
 
 export const COMMENT_QUEUE = 'task_comment_queue';
 
 type Row = { entity: string; id: string; dataset: string; version: number | null; record: Record<string, unknown> };
+/** A sent comment is in the server's thread; its copy here only bridges the time until that thread is read again. */
+export const SENT_KEEP_MS = 7 * 86_400_000;
 export type CommentQueueDeps = {
   list(): Promise<{ id: string; record: Record<string, unknown> }[]>;
   put(row: Row): Promise<unknown>;
@@ -21,8 +25,23 @@ export type CommentQueueDeps = {
   now(): number;
 };
 
-const stays = (e: unknown) =>
-  !(e instanceof ApiError) || e.retryable || e.code === 'NETWORK_ERROR' || e.code === 'UNAUTHENTICATED' || HELD_CODES.includes(e.code);
+/**
+ * Answers about the app, the session, the organization or the connection, not about one comment: every comment would
+ * get the same answer, so all of them keep waiting (review 2 no. 7). They go by themselves with the first sync after
+ * the update, the maintenance, the new sign-in or the restored access.
+ */
+const STOP_CODES: ReadonlySet<string> = new Set<ErrorCode>([
+  'FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'UNAUTHENTICATED', 'TOKEN_EXPIRED', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED',
+  'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'RATE_LIMITED', 'TIMEOUT',
+]);
+type Answer = 'STOP' | 'SKIP_TASK' | 'REFUSED';
+function answerOf(e: unknown): Answer {
+  if (!(e instanceof ApiError)) return 'SKIP_TASK';
+  if (STOP_CODES.has(e.code) || HELD_CODES.includes(e.code) || isMobileAccessForbidden(e.code, e.details)) return 'STOP';
+  // NETWORK_ERROR with a status is a 5xx without our error body: the server was reached and failed on this request.
+  if (e.code === 'NETWORK_ERROR' && !e.status) return 'STOP';
+  return e.retryable || e.code === 'NETWORK_ERROR' ? 'SKIP_TASK' : 'REFUSED';
+}
 
 export class CommentQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -71,13 +90,23 @@ export class CommentQueue {
   }
   private async sendAll(live: () => boolean): Promise<string[]> {
     const touched = new Set<string>();
-    for (const c of (await this.all()).filter((x) => x.state === 'WAITING')) {
+    const held = new Set<string>(); // tasks with a comment that could not go now: their later ones wait, in order
+    const all = await this.all();
+    const old = this.deps.now() - SENT_KEEP_MS;
+    // Review 2 no. 23: threads nobody opens again would keep their sent copies for ever.
+    if (live()) await this.forgetSent(all.filter((c) => c.state === 'SENT' && (c.sentAt ?? 0) < old).map((c) => c.id));
+    for (const c of all.filter((x) => x.state === 'WAITING')) {
       if (!live()) break;
+      if (held.has(c.taskId)) continue;
       try {
         await this.deps.send(c.taskId, c.body, c.id);
       } catch (e) {
-        if (stays(e)) break;
-        if (!live()) break;
+        const answer = answerOf(e);
+        if (answer === 'STOP' || !live()) break;
+        if (answer === 'SKIP_TASK') {
+          held.add(c.taskId);
+          continue;
+        }
         const err = e as ApiError;
         await this.write({ ...c, state: 'FAILED', errorCode: err.code, errorDetails: err.details && typeof err.details === 'object' && !Array.isArray(err.details) ? (err.details as Record<string, unknown>) : null });
         touched.add(c.taskId);

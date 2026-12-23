@@ -870,7 +870,7 @@ describe('review 2 #20: drafts of a visit / plan that closed', () => {
     jest.spyOn(repos.visits, 'get').mockImplementation((async (id: string) =>
       id === 'v-gone' ? null : { id, status: id === 'v-open' ? openState : doneState, syncStatus: 'SYNCED' }) as never);
     jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation((async (id: string) => (id === 'v-unsent' ? [{ operationId: 'x' }] : [])) as never);
-    const plan = (id: string, statusCategory: string) => ({ id, kind: 'DAY', ownPlan: true, statusCategory, locked: false, lockedReason: null, pendingApproval: false, items: [] });
+    const plan = (id: string, statusCategory: string) => ({ id, kind: 'DAY', ownPlan: true, statusCategory, locked: false, lockedReason: null, pendingApproval: false, periodStart: '2099-01-01', periodEnd: '2099-01-01', published: false, actions: [], cancelReason: null, items: [] });
     jest.spyOn(repos.plans, 'overlapping').mockResolvedValue([plan('p-closed', 'CLOSED'), plan('p-open', 'OPEN')] as never);
     const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
     useApp.setState({ droppedDrafts: 0 });

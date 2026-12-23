@@ -38,7 +38,7 @@ export interface SampleStore {
   /** Small key/value state (in-flight batch, dropped counter, last upload). */
   getState(): Promise<BufferState>;
   setState(s: BufferState): Promise<void>;
-  /** Samples recorded since an ISO time (sent or not), oldest first (own map / timeline). */
+  /** The newest `limit` samples recorded since an ISO time (sent or not), oldest first (own map / timeline). */
   since(iso: string, limit: number): Promise<StoredSample[]>;
 }
 export type BufferState = {
@@ -269,6 +269,6 @@ export class MemorySampleStore implements SampleStore {
     this.state = s;
   }
   async since(iso: string, limit: number) {
-    return this.rows.filter((r) => r.t >= iso).slice(0, limit);
+    return this.rows.filter((r) => r.t >= iso).slice(-limit);
   }
 }

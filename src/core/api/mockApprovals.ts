@@ -24,7 +24,8 @@
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
 import type { PublishedForm } from './contracts';
-import type { ApprovalBox, ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary } from '../approvals';
+import { delegatedFrom } from '../approvals';
+import type { ApprovalCount, ApprovalBox, ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary } from '../approvals';
 
 const STATE_KEY = 'mock-approvals-state-v3';
 /** PHASE8 §11.0 core objects: no entity record / form on the server — the detail shows the SNAPSHOT, form schema null. */
@@ -292,6 +293,10 @@ export function createMockApprovals(deps: {
       const page = all.slice(start, start + limit);
       const hasMore = start + limit < all.length;
       return { items: page.map((r) => summary(r, u.id)), nextCursor: hasMore ? page[page.length - 1]!.id : null };
+    },
+    async count(): Promise<ApprovalCount> {
+      const { items } = await this.inbox({ box: 'mine', status: 'PENDING', limit: 200 });
+      return { mine: items.length, delegated: items.filter((i) => delegatedFrom(i)).length, overdue: items.filter((i) => i.step.overdue).length };
     },
     async request(id: string) {
       const u = await moduleOn();

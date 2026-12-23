@@ -42,9 +42,16 @@ const PLAN_DAYS_AHEAD = 30;
 const PLAN_STATES = {
   DRAFT: { status: 'DRAFT', statusLabels: { en: 'Draft', hi: 'ड्राफ़्ट', mr: 'मसुदा' } },
   SUBMITTED: { status: 'SUBMITTED', statusLabels: { en: 'Submitted', hi: 'जमा किया', mr: 'सादर केले' } },
+  CANCELLED: { status: 'CANCELLED', statusLabels: { en: 'Cancelled', hi: 'रद्द', mr: 'रद्द' } },
 } as const;
+const PLAN_ACTIONS = {
+  submit: { action: 'submit', to: 'SUBMITTED', labels: { en: 'Submit', hi: 'जमा करें', mr: 'सादर करा' }, reasonRequired: false },
+  withdraw: { action: 'withdraw', to: 'DRAFT', labels: { en: 'Withdraw', hi: 'वापस लें', mr: 'मागे घ्या' }, reasonRequired: false },
+};
 type CustomerLookup = (id: string) => Promise<{ name: string; code: string | null; active: boolean } | null>;
 
+/** Set to '1': nobody can approve, sending my plan is refused (409 NO_APPROVER). */
+export const MOCK_NO_APPROVER_KEY = 'mock-no-approver-v1';
 const STATE_KEY = 'mock-planning-state-v2';
 /** Reporting line of the DEMO seed (field → manager → admin). */
 const MANAGER: Record<string, { id: string; name: string }> = { 'u-1': { id: 'u-2', name: 'Sneha Kulkarni' }, 'u-2': { id: 'u-3', name: 'Org Admin' } };
@@ -182,8 +189,26 @@ export function createMockPlanning(deps: {
   const versionConflict = (currentVersion: number) => conflict('The plan was changed by someone else', { reason: 'VERSION_CONFLICT', currentVersion });
   /** The lock is a view of state and clock, never stored. */
   function lockView(p: WorkPlanDetailWire): WorkPlanDetailWire {
-    const reason = p.periodEnd < deps.today() ? 'PERIOD_ENDED' : isTimeLocked(p.periodStart) ? 'LOCK_TIME' : p.status === 'SUBMITTED' ? 'SUBMITTED' : null;
-    return { ...p, locked: !!reason, lockedReason: reason, editable: !reason };
+    const sent = p.status === 'SUBMITTED';
+    const reason = p.statusCategory === 'CANCELLED' ? 'CANCELLED' : p.periodEnd < deps.today() ? 'PERIOD_ENDED' : isTimeLocked(p.periodStart) ? 'LOCK_TIME' : sent ? 'PENDING_APPROVAL' : null;
+    // §11.9.6: what the owner may do — withdraw also after the lock time, submit not.
+    const actions = sent ? [PLAN_ACTIONS.withdraw] : p.status === 'DRAFT' && !reason ? [PLAN_ACTIONS.submit] : [];
+    return { ...p, locked: !!reason, lockedReason: reason, editable: !reason, pendingApproval: sent, approvalRequestId: sent ? `apr-plan-${p.id}` : null, actions };
+  }
+  /** Job step `ownPlanExpiry`: a plan whose day is over and that never went into force is cancelled (DAY_PASSED). */
+  async function expireOwn(s: State) {
+    let changed = false;
+    for (const p of Object.values(s.dayPlans)) {
+      if (p.periodEnd >= deps.today() || p.publishedAt || p.statusCategory === 'CANCELLED') continue;
+      const version = p.version + 1;
+      const entry = { version, action: 'CANCEL', status: 'CANCELLED', reason: 'DAY_PASSED', actorUserId: null, actorName: null, at: iso(), itemCount: p.items.length };
+      s.dayPlans[p.id] = { ...p, ...PLAN_STATES.CANCELLED, statusCategory: 'CANCELLED', version, updatedAt: iso(), versions: [entry, ...p.versions] };
+      changed = true;
+    }
+    if (changed) await save();
+  }
+  async function assertApprover() {
+    if ((await deps.kv.getItem(MOCK_NO_APPROVER_KEY)) === '1') throw conflict('Nobody can approve this', { reason: 'NO_APPROVER' });
   }
   const answer = (p: WorkPlanDetailWire) => ({ plan: parsePlan(p)!, record: p as unknown as Record<string, unknown> });
   function replay(s: State, operationId: string) {
@@ -359,7 +384,20 @@ export function createMockPlanning(deps: {
     // ── my own daily plans (§11.9.1) ──
     async ownPlans(): Promise<WorkPlanDetailWire[]> {
       const u = await deps.user();
-      return Object.values((await load()).dayPlans).filter((p) => p.ownerUserId === u.id && p.periodEnd >= addDays(deps.today(), -35)).map(lockView);
+      const s = await load();
+      await expireOwn(s);
+      // Like the pull: cancelled plans are not sent (the phone gets a tombstone) and `actions` stay empty.
+      return Object.values(s.dayPlans)
+        .filter((p) => p.ownerUserId === u.id && p.statusCategory !== 'CANCELLED' && p.periodEnd >= addDays(deps.today(), -35))
+        .map((p) => ({ ...lockView(p), actions: [] }));
+    },
+    /** `GET /mobile/plans?date=` → `day` with my actions; a cancelled plan is not returned. */
+    async myDay(date: string): Promise<Plan | null> {
+      const u = await guard('beat_planning', PLAN_OWN_PERMISSIONS);
+      const s = await load();
+      await expireOwn(s);
+      const p = Object.values(s.dayPlans).find((x) => x.ownerUserId === u.id && x.statusCategory !== 'CANCELLED' && x.periodStart === date);
+      return p ? parsePlan(lockView(p)) : null;
     },
     /** submit / withdraw of my own plan; anything else keeps the workflow's permission. */
     async ownStep(raw: WorkPlanDetailWire, body: { action: string; version: number }, operationId: string, u: { id: string; permissions: string[] }) {
@@ -369,6 +407,7 @@ export function createMockPlanning(deps: {
       const submit = body.action === 'submit';
       if (submit && plan.lockedReason === 'LOCK_TIME') throw timeLocked();
       if (plan.status !== (submit ? 'DRAFT' : 'SUBMITTED') || !(submit || body.action === 'withdraw')) throw new ApiError('INVALID_TRANSITION', 'This action is not allowed now', false, { from: plan.status, action: body.action }, 409);
+      if (submit) await assertApprover();
       return keepDay(raw, submit ? { ...PLAN_STATES.SUBMITTED, submittedAt: iso() } : PLAN_STATES.DRAFT, operationId);
     },
     async createDay(body: DayPlanCreateBody, operationId: string, myPlans: readonly WorkPlanDetailWire[], customer: CustomerLookup) {
@@ -389,6 +428,7 @@ export function createMockPlanning(deps: {
       if (date > last) throw invalid([{ path: 'date', code: 'BEYOND_HORIZON', params: { daysAhead: PLAN_DAYS_AHEAD, lastStartDate: last } }]);
       const day = live.find((p) => p.kind === 'DAY');
       if (day) throw new ApiError('DUPLICATE', 'A plan already exists for this day', false, { reason: 'PLAN_EXISTS', existingId: day.id }, 409);
+      if (body.submit) await assertApprover();
       const id = `pl-own-${Object.keys(s.dayPlans).length + 1}`;
       const items = await itemsOf(body.items, 'items', { id, date, user: u, from: 0 }, customer);
       checkLoad(items);

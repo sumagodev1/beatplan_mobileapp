@@ -7,7 +7,7 @@
  * One tappable card = one touch target; its label carries title and figures. Loading, empty, "as of" / offline and
  * error (with its own Retry) are states of the card, never of the whole Home screen.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { router, useFocusEffect, type Href } from 'expo-router';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -112,18 +112,22 @@ function useAsOf() {
   return (fetchedAt: number | null, error: unknown) => (fetchedAt && (!online || error) ? t('field.asOf', { time: formatDateTime(fetchedAt, i18n.language) }) : null);
 }
 
-function TasksCard() {
+// Review 2 no. 14: cards take no props and are memoized, so a Home render does not redo them; records are read and
+// counted once per change of the local data, without the sync state (the cards do not show it).
+const TasksCard = memo(function TasksCard() {
   const { t, i18n } = useTranslation();
   const today = useOrgToday();
-  const boot = useApp((s) => s.bootstrap);
-  const { data, loading, error, reload } = useLocalQuery(() => actions.fieldRecordsWithSync('task'), []);
-  const zone = orgTimeZone(boot);
-  const n = { overdue: 0, today: 0 };
-  for (const { row } of data ?? []) {
-    const task = parseWith(taskRecordSchema, row.record);
-    const bucket = task ? taskBucket(task, today, (iso) => orgDayOf(zone, new Date(iso))) : null;
-    if (bucket === 'overdue' || bucket === 'today') n[bucket] += 1;
-  }
+  const zone = useApp((s) => orgTimeZone(s.bootstrap));
+  const { data, loading, error, reload } = useLocalQuery(async () => {
+    const count = { overdue: 0, today: 0 };
+    for (const row of await repos.fieldRecords.list('task')) {
+      const task = parseWith(taskRecordSchema, row.record);
+      const bucket = task ? taskBucket(task, today, (iso) => orgDayOf(zone, new Date(iso))) : null;
+      if (bucket === 'overdue' || bucket === 'today') count[bucket] += 1;
+    }
+    return count;
+  }, [today, zone]);
+  const n = data ?? { overdue: 0, today: 0 };
   const figures: Figure[] = [
     ...(n.overdue ? [{ key: 'overdue', label: t('tasks.bucket.overdue'), value: formatCount(n.overdue, i18n.language), tone: 'danger' as const }] : []),
     ...(n.today ? [{ key: 'today', label: t('tasks.bucket.today'), value: formatCount(n.today, i18n.language), tone: 'warning' as const }] : []),
@@ -135,22 +139,26 @@ function TasksCard() {
       empty={t('fieldScreens.home.tasksNone')} figures={figures} href="/(app)/tasks"
     />
   );
-}
+});
 
-function ClaimsCard() {
+const ClaimsCard = memo(function ClaimsCard() {
   const { t, i18n } = useTranslation();
-  const { data, loading, error, reload } = useLocalQuery(() => actions.fieldRecordsWithSync('expense_claim'), []);
-  // Pending = its workflow state is not a closed one (categories are the platform's; the states are tenant data).
-  const open = (data ?? []).flatMap(({ row }) => {
-    const c = parseWith(expenseClaimSchema, row.record);
-    return c && c.statusCategory !== 'DONE' && c.statusCategory !== 'CANCELLED' ? [c] : [];
-  });
-  const byCurrency = new Map<string, number>();
-  for (const c of open) byCurrency.set(c.currency ?? '', (byCurrency.get(c.currency ?? '') ?? 0) + c.totalAmount);
-  const figures: Figure[] = open.length
+  const { data, loading, error, reload } = useLocalQuery(async () => {
+    const byCurrency = new Map<string, number>();
+    let count = 0;
+    for (const row of await repos.fieldRecords.list('expense_claim')) {
+      const c = parseWith(expenseClaimSchema, row.record);
+      // Pending = its workflow state is not a closed one (categories are the platform's; the states are tenant data).
+      if (!c || c.statusCategory === 'DONE' || c.statusCategory === 'CANCELLED') continue;
+      count += 1;
+      byCurrency.set(c.currency ?? '', (byCurrency.get(c.currency ?? '') ?? 0) + c.totalAmount);
+    }
+    return { count, sums: [...byCurrency] };
+  }, []);
+  const figures: Figure[] = data?.count
     ? [
-        { key: 'count', label: t('fieldScreens.home.claimsOpen'), value: formatCount(open.length, i18n.language), tone: 'info' },
-        ...[...byCurrency].map(([cur, sum]) => ({ key: `sum-${cur || 'none'}`, label: t('fieldScreens.home.claimsAmount'), value: formatMoney(sum, cur || null, i18n.language) })),
+        { key: 'count', label: t('fieldScreens.home.claimsOpen'), value: formatCount(data.count, i18n.language), tone: 'info' },
+        ...data.sums.map(([cur, sum]) => ({ key: `sum-${cur || 'none'}`, label: t('fieldScreens.home.claimsAmount'), value: formatMoney(sum, cur || null, i18n.language) })),
       ]
     : [];
   return (
@@ -160,9 +168,9 @@ function ClaimsCard() {
       empty={t('fieldScreens.home.claimsNone')} figures={figures} href="/(app)/expenses"
     />
   );
-}
+});
 
-function LeaveCard() {
+const LeaveCard = memo(function LeaveCard() {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
@@ -185,9 +193,9 @@ function LeaveCard() {
       figures={figures} note={asOf(view.fetchedAt, view.error)} href="/(app)/leave"
     />
   );
-}
+});
 
-function TeamCard() {
+const TeamCard = memo(function TeamCard() {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
@@ -218,40 +226,37 @@ function TeamCard() {
       figures={figures} note={asOf(view.fetchedAt, view.error)} href="/(app)/(tabs)/team"
     />
   );
-}
+});
 
-function ApprovalsCard() {
+const ApprovalsCard = memo(function ApprovalsCard() {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
-  const { data, loading, error, reload } = useLocalQuery(() => repos.approvals.list(), []);
-  const [fetched, setFetched] = useState<{ error: unknown } | null>(null);
-  const refresh = useCallback(() => actions.refreshApprovals().then((r) => setFetched({ error: r.ok ? null : r.error })), []);
-  useEffect(() => {
-    if (online) void refresh();
-  }, [online, refresh]);
-  useRefreshOnFocus(() => (online ? refresh() : undefined));
-  const waiting = (data ?? []).filter(isPending).length;
-  // An empty inbox means "nothing waits" only once the server said so.
-  const unsure = !!data && !waiting && online;
+  // The inbox on the phone: what shows before the server answered, and a reason to ask again (I decided one).
+  const local = useLocalQuery(async () => (await repos.approvals.list()).filter(isPending).length, []);
+  const view = useCachedRead(() => (local.data === null && !local.error ? Promise.resolve({ cached: null }) : actions.approvalCount()), [local.data, local.error]);
+  useRefreshOnFocus(view.reload);
+  const waiting = view.data?.mine ?? local.data ?? 0;
+  const failed = online ? view.error : null;
   return (
     <HomeCard
       testID="home-approvals" icon="approvals" title={t('approvals.title')} tone={waiting ? 'warning' : 'primary'}
-      loading={(loading && !data) || (unsure && !fetched)}
-      error={error && !data ? t('common.loadFailed') : unsure && fetched?.error ? errorText(fetched.error) : null}
+      // Nothing on the phone means "nothing waits" only once the server said so.
+      loading={!waiting && !view.data && !view.error}
+      error={!waiting && !view.data && failed ? errorText(failed) : null}
       onRetry={() => {
-        reload();
-        void refresh();
+        local.reload();
+        void view.reload();
       }}
-      empty={online ? t('fieldScreens.home.approvalsNone') : t('fieldScreens.home.approvalsOffline')}
+      empty={online || view.data ? t('fieldScreens.home.approvalsNone') : t('fieldScreens.home.approvalsOffline')}
       figures={waiting ? [{ key: 'waiting', label: t('fieldScreens.home.approvalsWaiting'), value: formatCount(waiting, i18n.language), tone: 'warning' }] : []}
-      note={waiting && (!online || fetched?.error) ? t('fieldScreens.home.approvalsKept') : null}
+      note={waiting && (!online || failed) ? t('fieldScreens.home.approvalsKept') : null}
       href="/(app)/approvals"
     />
   );
-}
+});
 
-const CARD: Record<HomeCardKey, () => ReactNode> = { team: TeamCard, approvals: ApprovalsCard, tasks: TasksCard, claims: ClaimsCard, leave: LeaveCard };
+const CARD: Record<HomeCardKey, ComponentType> = { team: TeamCard, approvals: ApprovalsCard, tasks: TasksCard, claims: ClaimsCard, leave: LeaveCard };
 
 /** The allowed cards, in the order of `HOME_CARDS`. */
 export function HomeCards({ cards }: { cards: readonly HomeCardKey[] }) {

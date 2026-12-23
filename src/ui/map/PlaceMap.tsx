@@ -4,7 +4,7 @@
  * no connection, nothing with a position, or the map / its tiles do not load. The map itself is hidden from screen
  * readers, which are told to use the list.
  */
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, Text, TurboModuleRegistry, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { env } from '../../config/env';
@@ -118,21 +118,25 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
   const [region] = useState(() => regionOf([...drawn, ...(line ?? [])]));
   const place = drawn.find((p) => p.id === selected) ?? null;
 
+  // Screens pass a new function on every render: the wait counts from opening the map, not from the last render.
+  const fail = useRef(onFail);
+  useEffect(() => {
+    fail.current = onFail;
+  });
   useEffect(() => {
     if (ready) return;
-    const id = setTimeout(onFail, READY_TIMEOUT_MS);
+    const id = setTimeout(() => fail.current(), READY_TIMEOUT_MS);
     return () => clearTimeout(id);
-  }, [ready, onFail]);
+  }, [ready]);
   useEffect(() => {
     if (!tileUrl) return;
     let alive = true;
     void tilesReachable(tileUrl, (u) => fetch(u)).then((ok) => {
-      if (alive && !ok) onFail();
+      if (alive && !ok) fail.current();
     });
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened map
   }, [tileUrl]);
 
   if (!region) return null;

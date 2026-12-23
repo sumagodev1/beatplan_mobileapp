@@ -10,9 +10,9 @@ import { MATRIX, rawKeysOnScreen, smallTouchTargets } from '../testing/screenMat
 import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import type { Bootstrap } from '../core/api/contracts';
-import { hasPosition, mapSupport, OSM_TILE_URL, regionOf, thinTrack, tilesReachable } from '../core/map/provider';
+import { hasPosition, mapSupport, OSM_TILE_URL, plainPath, regionOf, thinTrack, tilesReachable } from '../core/map/provider';
 import { livePositionsSchema } from '../core/team/reads';
-import { setMapSupport } from '../ui/map/PlaceMap';
+import { PlaceMap, setMapSupport } from '../ui/map/PlaceMap';
 import OwnDay from '../app/(app)/map';
 import TeamMap from '../app/(app)/team/map';
 import BeatScreen from '../app/(app)/(tabs)/beat';
@@ -162,6 +162,31 @@ describe('own day', () => {
     expect(screen.getByTestId('map-sample-1')).toBeTruthy();
     fireEvent.press(screen.getByTestId('map-view-retry'));
     expect(await screen.findByTestId('place-map-view', { includeHiddenElements: true })).toBeTruthy();
+  });
+  it('review 2 no. 19: a map that never gets ready falls back after 12 s, however often the screen renders', async () => {
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      const ui = () => <PlaceMap testID="m" points={[{ id: 'a', lat: 19, lng: 73, title: 'A' }]} onFail={() => fail()} />;
+      const view = render(ui());
+      for (let s = 0; s < 11; s++) {
+        await act(async () => void jest.advanceTimersByTime(1000));
+        view.rerender(ui());
+      }
+      expect(fail).not.toHaveBeenCalled();
+      await act(async () => void jest.advanceTimersByTime(1100));
+      expect(fail).toHaveBeenCalledTimes(1);
+      view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('review 2 no. 19: the tile cache folder is a plain path (Android opens it with `new File`)', async () => {
+    expect(plainPath('file:///data/user/0/app/cache/my%20tiles')).toBe('/data/user/0/app/cache/my tiles');
+    expect(plainPath('/data/x')).toBe('/data/x');
+    render(<OwnDay />);
+    await screen.findByTestId('place-map-view', { includeHiddenElements: true });
+    expect(screen.getByTestId('tiles', { includeHiddenElements: true }).props.tileCachePath).toMatch(/^(?!file:).*map-tiles$/);
   });
   it('a map that throws never takes the screen down', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);

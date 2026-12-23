@@ -672,6 +672,11 @@ export function createMockApi(deps: {
       if (own) return own;
       return approvals.publishedForm(key);
     },
+    async approvalCount() {
+      online();
+      await wait();
+      return approvals.count();
+    },
     async approvalsInbox({ box, cursor, limit, status }) {
       online();
       await wait();
@@ -704,6 +709,12 @@ export function createMockApi(deps: {
       await wait();
       await guardMobileRoute();
       return planning.transition(planId, body, operationId, demoPlansNow());
+    },
+    myDayPlan: async (date) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myDay(date);
     },
     createDayPlan: async (body, operationId) => {
       online();
