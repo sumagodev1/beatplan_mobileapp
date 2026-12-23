@@ -3,7 +3,8 @@ import { Alert, AppState, Linking, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, todayStr, trackBreaks, useApp } from '../../../core/app';
-import { closedDayOp } from '../../../core/fieldwork/breaks';
+import { closedDayOp, earlyCheckOut } from '../../../core/fieldwork/breaks';
+import { ApiError } from '../../../core/api/types';
 import { BreaksCard, ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { getLocation, locationPermission } from '../../../core/location';
 import { formatDay, formatTime, keepTogether } from '../../../i18n';
@@ -58,6 +59,9 @@ function AttendanceScreen() {
   // A check-out / break sent for a day the server had already closed: said plainly, with a way to clear it.
   // Review 2 #2: any of my days (also an earlier one after today's check-in), not only the working day.
   const { data: closedOps } = useLocalQuery(async () => (await engine.listOperations()).filter((o) => !!closedDayOp(o)), dayDeps);
+  // Security audit 3 A2: a check-out refused as earlier than something already recorded for the day: said with the times;
+  // the day is open again and the person checks out again.
+  const { data: earlyOuts } = useLocalQuery(async () => (await engine.listOperations()).filter((o) => earlyCheckOut(o)), dayDeps);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
@@ -201,6 +205,13 @@ function AttendanceScreen() {
       ) : null}
       {att?.checkOutAt && (flags ?? []).includes('AUTO_CHECKOUT') ? (
         <InfoNotice testID="attendance-auto-checkout" title={t('attendance.autoCheckoutTitle')} body={t('attendance.autoCheckoutBody', { time: formatTime(att.checkOutAt, i18n.language) })} />
+      ) : null}
+      {earlyOuts?.length ? (
+        <Card testID="attendance-checkout-early">
+          {earlyOuts.map((o) => (
+            <Body key={o.operationId}>{errorText(new ApiError('VALIDATION_FAILED', '', false, (o.lastErrorDetails ?? undefined) as never))}</Body>
+          ))}
+        </Card>
       ) : null}
       {closedOps?.length ? (
         <Card testID="attendance-closed-day">

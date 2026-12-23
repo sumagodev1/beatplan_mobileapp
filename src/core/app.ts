@@ -78,7 +78,7 @@ import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
+import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
@@ -468,7 +468,8 @@ export const engine = new SyncEngine({
   store: outboxStore,
   cursors: new SqliteCursorStore(syncDb),
   applier: syncRepos.applier,
-  isFinalRefusal,
+  // Security audit 3 A2: a check-out refused as too early is replaced by the next one: what waits on it keeps waiting.
+  isFinalRefusal: (o) => isFinalRefusal(o) && !earlyCheckOut(o),
   uuid,
   transport: {
     async push(ops, meta) {
@@ -1028,6 +1029,7 @@ export const actions = {
     try {
       await releaseStuckCheckIns().catch(() => 0);
       const report = await engine.syncNow({ force });
+      await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
       const patch: Partial<AppStore> = { lastReport: report };
@@ -2447,7 +2449,11 @@ export const actions = {
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
       // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
       const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
-      await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: patch });
+      const next = await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: patch });
+      // Security audit 3 A2: a check-out the server refused as too early is replaced by this one (same transaction);
+      // what waited on it (the next day's check-in) now waits on this one.
+      const early = ops.filter((o) => o.entityId === a.id && earlyCheckOut(o));
+      if (early.length) await engine.closeForRecreate(early, next.operationId);
     });
     await afterLocalWrite();
     await actions.syncTracking();
@@ -3809,6 +3815,22 @@ async function forgetFollowUp(op: Pick<OutboxOperation, 'entity' | 'entityId' | 
  * Review 2 #2: a check-in an older build made wait for an earlier check-out that can never be sent (refused for good,
  * removed, or a day the server already closed) goes on its own; a DEPENDENCY_REFUSED one is queued again.
  */
+/**
+ * Security audit 3 A2: a check-out the server refused as earlier than an event it recorded for the day leaves the day
+ * open on the server: the phone's copy opens again (check-out time and position cleared) so the person checks out again.
+ * The refused change stays visible until then. Returns how many days opened again.
+ */
+async function reopenEarlyCheckOuts(): Promise<number> {
+  const early = (await engine.listOperations()).filter((o) => earlyCheckOut(o));
+  if (!early.length) return 0;
+  const db = await getDb();
+  let n = 0;
+  for (const o of early) {
+    const r = await db.runAsync('UPDATE attendance SET check_out_at = NULL, check_out_lat = NULL, check_out_lng = NULL WHERE id = ? AND check_out_at IS NOT NULL', [o.entityId]);
+    n += Number((r as { changes?: number } | undefined)?.changes ?? 0);
+  }
+  return n;
+}
 async function releaseStuckCheckIns(): Promise<number> {
   const all = await engine.listOperations();
   const byId = new Map(all.map((o) => [o.operationId, o]));

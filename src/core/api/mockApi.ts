@@ -41,7 +41,7 @@ const WORK_FORM_PURPOSES = new Set(['visit', 'task', 'claim']);
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
 /** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
-type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean; _changedByOther?: boolean };
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean; _changedByOther?: boolean; _lastEvent?: { at: string; kind: string } };
 /**
  * Dev tools / tests: attendance day ids a manager corrects before the next push (version + 1, changed by someone else)
  * — since backend 9fc50cf the only way an own check-out / break / field-work start meets a CONFLICT.
@@ -181,9 +181,10 @@ export function createMockApi(deps: {
     await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
   }
   const strip = (r: Rec) => {
-    const { _seq, _deleted, _outOfScope, _changedByOther, ...rest } = r;
+    const { _seq, _deleted, _outOfScope, _changedByOther, _lastEvent, ...rest } = r;
     void _outOfScope;
     void _changedByOther;
+    void _lastEvent;
     return rest;
   };
   /**
@@ -434,6 +435,14 @@ export function createMockApi(deps: {
       // Mirrors the server: the check-out is stamped from the operation's clientTime (the moment the person acted,
       // skew-corrected; the mock has no skew); a check-out during a break ends it and adds its minutes.
       const outAt = new Date(op.clientTime ? Date.parse(op.clientTime) : (deps.now?.() ?? Date.now()));
+      // Backend 3c1c93c (audit 3 A2): never before an event already recorded for the day; the day stays open.
+      const last = current._lastEvent;
+      if (last && outAt.getTime() < Date.parse(last.at)) {
+        return {
+          operationId: op.operationId, status: 'REJECTED',
+          error: { code: 'VALIDATION_FAILED', message: 'The check-out is earlier than an event already recorded for the day', details: { issues: [{ path: 'clientTime', code: 'BEFORE_LAST_EVENT', params: { lastEventAt: last.at, lastEventKind: last.kind, checkOutAt: outAt.toISOString() } }] } },
+        };
+      }
       const brk = typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((outAt.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
       put(op.entity, { ...current, _changedByOther: false, checkOutAt: outAt.toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, onBreakSince: null, breakMinutes: Number(current.breakMinutes ?? 0) + brk, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
@@ -451,7 +460,7 @@ export function createMockApi(deps: {
       }
       const at = new Date(deps.now?.() ?? Date.now());
       const add = !start && typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((at.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
-      put(op.entity, { ...current, _changedByOther: false, onBreakSince: start ? at.toISOString() : null, breakMinutes: Number(current.breakMinutes ?? 0) + add, id: current.id, version: current.version + 1, _seq: 0 });
+      put(op.entity, { ...current, _changedByOther: false, _lastEvent: { at: at.toISOString(), kind: start ? 'BREAK_START' : 'BREAK_END' }, onBreakSince: start ? at.toISOString() : null, breakMinutes: Number(current.breakMinutes ?? 0) + add, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
@@ -463,7 +472,8 @@ export function createMockApi(deps: {
       if (!current.checkInAt || current.checkOutAt || current.fieldWorkStartedAt) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Field work cannot start now' } };
       }
-      put(op.entity, { ...current, _changedByOther: false, fieldWorkStartedAt: new Date(deps.now?.() ?? Date.now()).toISOString(), id: current.id, version: current.version + 1, _seq: 0 });
+      const startedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
+      put(op.entity, { ...current, _changedByOther: false, _lastEvent: { at: startedAt, kind: 'FIELD_WORK_STARTED' }, fieldWorkStartedAt: startedAt, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
@@ -708,7 +718,7 @@ export function createMockApi(deps: {
         // Backend 4fcf1a7 (§11.10.x): a visit serverRecord carries its customer's name too (accepted, conflict, duplicate).
         if (op.entity === 'visit' && r.serverRecord) {
           const cust = s.records.customer[String(r.serverRecord.customerId ?? '')];
-          r.serverRecord = { ...r.serverRecord, customerName: cust && !cust._deleted && typeof cust.name === 'string' ? cust.name : null };
+          r.serverRecord = { ...r.serverRecord, customerName: cust && typeof cust.name === 'string' ? cust.name : null };
         }
         results.push(r);
       }
@@ -1062,7 +1072,8 @@ export function createMockApi(deps: {
         const role = r.userId === me ? 'OWNER' : active.some((p) => p.userId === me && p.role === 'JOINT') ? 'JOINT' : null;
         // Backend 4fcf1a7 (§11.10.x): every visit carries its customer's name (null when the customer is gone).
         const cust = s.records.customer[String(r.customerId ?? '')];
-        const customerName = cust && !cust._deleted && typeof cust.name === 'string' ? cust.name : null;
+        // Backend b089465: the name stays for a soft-deleted customer; null only when no customer row exists.
+        const customerName = cust && typeof cust.name === 'string' ? cust.name : null;
         return { ...rest, customerName, participants: active, ...(role ? { role } : {}) };
       };
       const since = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;

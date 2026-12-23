@@ -812,11 +812,12 @@ export class SyncEngine {
    * on nothing. No lock or transaction of its own: the caller runs it in the SAME transaction that queues the new
    * CREATE, after the new operation was built and checked, so a refused check never closes anything.
    */
-  async closeForRecreate(ops: readonly OutboxOperation[]): Promise<void> {
+  async closeForRecreate(ops: readonly OutboxOperation[], replacement: string | null = null): Promise<void> {
     const t = this.now();
     const ids = new Set(ops.filter((o) => o.status !== 'SYNCED' && o.status !== 'SYNCING').map((o) => o.operationId));
     for (const id of ids) await this.deps.store.update(id, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: t });
-    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: t });
+    // What waited on them waits on the replacement (a next day's check-in on the new check-out), else on nothing.
+    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: replacement, updatedAt: t });
     if (ids.size) this.emit();
   }
 

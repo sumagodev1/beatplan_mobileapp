@@ -129,6 +129,17 @@ export const BREAK_REASONS = ['BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 
 export type BreakReason = (typeof BREAK_REASONS)[number];
 
 /**
+ * Security audit 3 A2 (backend 3c1c93c): a check-out the server refused because it is earlier than an event it already
+ * recorded for the day (VALIDATION_FAILED issue BEFORE_LAST_EVENT). The day stays open on the server: the phone opens it
+ * again and the person checks out again; the next check-out replaces this one.
+ */
+export function earlyCheckOut(op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'payload' | 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  if (op.entity !== 'attendance' || op.op !== 'UPDATE' || op.status !== 'FAILED' || op.lastErrorCode !== 'VALIDATION_FAILED' || !op.payload?.checkOut) return false;
+  const issues = (op.lastErrorDetails as { issues?: unknown } | null | undefined)?.issues;
+  return Array.isArray(issues) && issues.some((i) => (i as { code?: unknown } | null)?.code === 'BEFORE_LAST_EVENT');
+}
+
+/**
  * A check-out (or break action) sent for a day the server had already closed — the automatic check-out at the day's
  * end, or a check-out from elsewhere. Real server: the closing bumped the day's version, so the op comes back
  * CONFLICT with the server's closed record; after "keep mine" (or a server without the version check) it is refused
@@ -159,6 +170,8 @@ export function checkOutStillSendable(op: DepOp): boolean {
   if (op.entity !== 'attendance' || op.op !== 'UPDATE' || op.resolution) return false;
   if (op.status === 'SYNCED') return false;
   if (closedDayOp(op)) return false;
+  // Security audit 3 A2: refused as too early, the day stays open and the person checks out again (replacing it).
+  if (op.status === 'FAILED' && earlyCheckOut(op as Parameters<typeof earlyCheckOut>[0])) return true;
   if (op.status === 'FAILED') return !isFinalRefusal(op);
   return true;
 }
