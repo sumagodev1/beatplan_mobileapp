@@ -15,6 +15,13 @@ export const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 export const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
 /** Tiles are kept a week (policy: cache, do not refetch). The folder is in the app cache, emptied on every wipe. */
 export const TILE_CACHE_DIR = 'map-tiles';
+/**
+ * react-native-maps opens the cache folder with `new File(path)` on Android, where a `file://` address names no folder and
+ * every tile was loaded again; iOS takes both forms.
+ */
+export function plainPath(uri: string): string {
+  return uri.startsWith('file://') ? decodeURIComponent(uri.slice('file://'.length)) : uri;
+}
 export const TILE_MAX_AGE_S = 7 * 86_400;
 
 export type MapConfig = { mapProvider?: MapProvider; mapTileUrl?: string; androidMapsKey?: boolean };
