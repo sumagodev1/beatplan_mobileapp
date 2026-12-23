@@ -9,6 +9,7 @@
  * - Screen readers: each day reads its full date ("Wednesday, 16 December 2026, today"); hours and minutes are radios.
  */
 import { useState, type ReactNode } from 'react';
+import { useSheetStatusBar } from '../statusBar';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -113,6 +114,7 @@ export function Sheet({ visible, title, onClose, testID, children, footer, close
   const { t: tr } = useTranslation();
   // Simulator M13: the title clears the status bar / Dynamic Island, the footer the home indicator.
   const insets = useSafeAreaInsets();
+  useSheetStatusBar(visible, t.isDark);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: Math.max(insets.top + spacing.sm, spacing.xxl), paddingBottom: insets.bottom }}>

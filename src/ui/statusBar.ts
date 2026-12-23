@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar, type StatusBarStyle } from 'expo-status-bar';
 
@@ -25,4 +25,16 @@ export function useFocusStatusBar(style: StatusBarStyle) {
       applyStatusBar(style);
     }, [style]),
   );
+}
+
+/**
+ * Sim run 2 L1: a full-screen sheet (signature, date, dropdown) opened over the dark brand header kept the white
+ * status bar text on its light background — unreadable. While the sheet is open the text follows the sheet's colour
+ * (dark text on light, light on dark); closing restores the screen's style.
+ */
+export function useSheetStatusBar(visible: boolean, isDark: boolean) {
+  useEffect(() => {
+    if (!visible) return;
+    return overrideStatusBar(isDark ? 'light' : 'dark');
+  }, [visible, isDark]);
 }

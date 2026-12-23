@@ -7,6 +7,7 @@
  * Large text: nothing has a fixed height and every label wraps. Dark mode: theme colours only.
  */
 import { useMemo, useState } from 'react';
+import { useSheetStatusBar } from '../statusBar';
 import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
@@ -565,6 +566,7 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
   const { t: tr } = useTranslation();
   const [q, setQ] = useState('');
   const shown = q.trim() ? options.filter((o) => optLabel(o).toLowerCase().includes(q.trim().toLowerCase())) : options;
+  useSheetStatusBar(visible, t.isDark);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, paddingTop: spacing.xxl, gap: spacing.md }}>
