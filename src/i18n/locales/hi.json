@@ -560,7 +560,8 @@
     "devPermState": "{{capability}}: {{state}}",
     "devCameraCancel": "अगली फ़ोटो: रद्द",
     "devPushOpen": "सूचना खोलना सिम्युलेट करें",
-    "devBgSamples": "5 बैकग्राउंड सैंपल भेजें"
+    "devBgSamples": "5 बैकग्राउंड सैंपल भेजें",
+    "logoutPendingList": "अभी सर्वर पर नहीं: {{list}}। अभी लॉग आउट करने पर ये इस फ़ोन से हट जाएँगे। पहले सिंक करें?"
   },
   "errors": {
     "NETWORK_ERROR": "इंटरनेट कनेक्शन नहीं है।",
@@ -2318,5 +2319,15 @@
       "allow": "अनुमति दें",
       "later": "अभी नहीं"
     }
+  },
+  "pendingWork": {
+    "ops_one": "{{count}} बदलाव",
+    "ops_other": "{{count}} बदलाव",
+    "files_one": "{{count}} फ़ोटो या फ़ाइल",
+    "files_other": "{{count}} फ़ोटो या फ़ाइलें",
+    "samples_one": "{{count}} लोकेशन",
+    "samples_other": "{{count}} लोकेशन",
+    "drafts_one": "{{count}} सहेजा गया ड्राफ़्ट",
+    "drafts_other": "{{count}} सहेजे गए ड्राफ़्ट"
   }
 }

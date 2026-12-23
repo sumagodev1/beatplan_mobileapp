@@ -4,6 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS } from '../core/storage';
+import { MemorySampleStore } from '../core/tracking/buffer';
 
 type Reply = { status: number; body: unknown };
 const ok = (data: unknown): Reply => ({ status: 200, body: { success: true, data, meta: { requestId: 'r' } } });
@@ -23,10 +24,14 @@ const fetchMock = jest.fn(async (url: string) => {
 (globalThis as { fetch: unknown }).fetch = fetchMock;
 
 let mockOutboxRows: unknown[] = [];
+let mockFileRows: unknown[] = [];
+let mockDraftRows: unknown[] = [];
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
   getFirstAsync: jest.fn(async () => null),
-  getAllAsync: jest.fn(async (sql: string) => (sql.includes('FROM outbox') ? mockOutboxRows : [])),
+  getAllAsync: jest.fn(async (sql: string) =>
+    sql.includes('FROM outbox') ? mockOutboxRows : sql.includes('FROM files') ? mockFileRows : sql.includes('FROM field_records') ? mockDraftRows : [],
+  ),
   runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
   withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
   closeAsync: jest.fn(async () => undefined),
@@ -60,7 +65,7 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 
 // Imported after fetch is installed (the HTTP client captures fetch when app.ts loads).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { actions, api, useApp } = require('../core/app') as typeof import('../core/app');
+const { actions, api, setGpsStoreForTests, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
 
@@ -191,9 +196,41 @@ describe('another user signs in on a phone with unsynced work (M9)', () => {
     mockOutboxRows = [row('QUEUED'), row('CONFLICT')];
     await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 2 });
     expect(database.wipeDatabase).not.toHaveBeenCalled();
-    expect(useApp.getState().previousUserPending).toEqual({ count: 2 });
+    expect(useApp.getState().previousUserPending).toEqual({ count: 2, ops: 2, files: 0, samples: 0, drafts: 0 });
     expect(useApp.getState().session).toBe('signedOut');
     expect(mockSecure.get(KEYS.accessToken)).toBe('old-access'); // kept for "discard and continue"
+  });
+
+  it.each([
+    ['only photos still uploading', () => (mockFileRows = [{ id: 'f1', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/f1.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'PENDING_UPLOAD', attempts: 0, created_at: 1, updated_at: 1 }]), { files: 1 }],
+    ['only a saved draft', () => (mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: '{"values":{},"files":[]}', updated_at: 1 }]), { drafts: 1 }],
+  ])('review M1: %s (no queued change) still stops the switch and says what', async (_n, arrange, want) => {
+    mockRoutes.set('/auth/me', ME('u-2'));
+    mockOutboxRows = [row('SYNCED')];
+    arrange();
+    try {
+      await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 1 });
+      expect(database.wipeDatabase).not.toHaveBeenCalled();
+      expect(useApp.getState().previousUserPending).toMatchObject({ count: 1, ops: 0, ...want });
+      expect(await actions.pendingWork()).toMatchObject(want);
+    } finally {
+      mockFileRows = [];
+      mockDraftRows = [];
+    }
+  });
+
+  it('review M1: only GPS positions waiting still stops the switch', async () => {
+    mockRoutes.set('/auth/me', ME('u-2'));
+    mockOutboxRows = [row('SYNCED')];
+    const store = new MemorySampleStore();
+    await store.append([{ t: '2026-12-23T05:00:00Z', lat: 1, lng: 2, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'expo' }]);
+    setGpsStoreForTests(store);
+    try {
+      await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 1 });
+      expect(useApp.getState().previousUserPending).toMatchObject({ samples: 1 });
+    } finally {
+      setGpsStoreForTests(null);
+    }
   });
 
   it('"discard and continue" wipes and finishes the sign-in', async () => {

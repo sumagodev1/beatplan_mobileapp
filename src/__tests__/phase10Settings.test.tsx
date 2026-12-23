@@ -3,7 +3,9 @@
  * offline / error / conflict, device info), the in-app push toast, the Home notification rationale card, hints,
  * badge, push token registration through the adapter (en / hi / mr).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { useConfirmLogout } from '../ui/logout';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, useApp } from '../core/app';
@@ -263,5 +265,28 @@ describe('Home rationale card', () => {
     render(<NotificationRationaleCard />);
     await act(async () => undefined);
     expect(screen.queryByTestId('home-push-rationale')).toBeNull();
+  });
+});
+
+describe('logout warning (review M1)', () => {
+  it.each([
+    [{ ops: 0, files: 2, samples: 0, drafts: 0 }, /2 photos or files/],
+    [{ ops: 0, files: 0, samples: 40, drafts: 0 }, /40 location positions/],
+    [{ ops: 0, files: 0, samples: 0, drafts: 1 }, /1 saved draft/],
+    [{ ops: 3, files: 1, samples: 0, drafts: 0 }, /3 changes, 1 photo or file/],
+  ])('%o pending → names it and offers Sync now / Log out anyway', async (work, text) => {
+    jest.spyOn(actions, 'pendingWork').mockResolvedValue(work);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useConfirmLogout());
+    await act(async () => result.current());
+    expect(alert.mock.calls[0]![1]).toMatch(text);
+    expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
+  });
+  it('nothing pending → the plain confirmation', async () => {
+    jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useConfirmLogout());
+    await act(async () => result.current());
+    expect(alert.mock.calls[0]![1]).toBe(i18n.t('profile.logoutConfirm'));
   });
 });

@@ -154,7 +154,7 @@ type AppStore = {
    * A different person is signing in while the previous user's work is still unsynced on this phone (M9).
    * Sign-in is paused on /(auth)/previous-user-data until they cancel or explicitly discard that work.
    */
-  previousUserPending: { count: number } | null;
+  previousUserPending: ({ count: number } & Partial<PendingWork>) | null;
   // ---- Phase 4: authorization ----
   /** The user chose "Not now" on the location disclosure this session: it opens again on the next field action. */
   disclosureDeferred: boolean;
@@ -196,6 +196,10 @@ export type AuthNoticeCode = AccountStateCode | 'ACCOUNT_LOCKED' | 'SESSION_EXPI
 export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 'live';
 
 /** Thrown by finishSignIn when another user's unsynced work is on this phone (see previousUserPending). */
+/** Review M1: everything a logout / user switch would delete that the server does not have yet. */
+export type PendingWork = { ops: number; files: number; samples: number; drafts: number };
+export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples + w.drafts;
+
 export class PreviousUserDataError extends Error {
   constructor(public readonly count: number) {
     super('Unsynced work of another user is on this phone');
@@ -468,6 +472,22 @@ export const engine = new SyncEngine({
 const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
   customer: 'customers', visit: 'visits', attendance: 'attendance', task: 'tasks', expense_claim: 'expenses', leave_request: 'leave',
 };
+
+async function pendingWorkOnPhone(): Promise<PendingWork> {
+  const [ops, files, samples, drafts] = await Promise.all([
+    engine.counts().then(unsyncedTotal).catch(() => 0),
+    new SqliteFileRefStore(getDb)
+      .listAll()
+      .then((all) => {
+        const c = fileCounts(all);
+        return c.pending + c.failed + c.missing;
+      })
+      .catch(() => 0),
+    gpsStore().count().catch(() => 0),
+    repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length).catch(() => 0),
+  ]);
+  return { ops, files, samples, drafts };
+}
 
 /**
  * Simulator run M3: a wipe removes the evidence files on the phone too — every own file a local reference points to,
@@ -941,9 +961,11 @@ export const actions = {
       const lastUser = await kv.getItem(KEYS.lastUserId);
       if (lastUser && lastUser !== me.user.id) {
         if (!opts.discardPreviousUserData) {
-          const unsynced = unsyncedTotal(await engine.counts());
+          // Review M1: files still uploading, GPS positions and saved drafts count too, not only queued changes.
+          const work = await pendingWorkOnPhone();
+          const unsynced = pendingWorkTotal(work);
           if (unsynced > 0) {
-            set({ previousUserPending: { count: unsynced } });
+            set({ previousUserPending: { count: unsynced, ...work } });
             throw new PreviousUserDataError(unsynced);
           }
         }
@@ -1277,6 +1299,11 @@ export const actions = {
   /** Fallback when biometrics fail: re-login with OTP/password. Unsynced work stays (encrypted). */
   async lockFallbackToLogin() {
     await endSession(null);
+  },
+
+  /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */
+  pendingWork(): Promise<PendingWork> {
+    return pendingWorkOnPhone();
   },
 
   async logout(wipe = true) {

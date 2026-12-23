@@ -560,7 +560,8 @@
     "devPermState": "{{capability}}: {{state}}",
     "devCameraCancel": "Next photo: cancelled",
     "devPushOpen": "Simulate opening a notification",
-    "devBgSamples": "Emit 5 background samples"
+    "devBgSamples": "Emit 5 background samples",
+    "logoutPendingList": "Not on the server yet: {{list}}. They will be deleted from this phone if you log out now. Sync first?"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -2318,5 +2319,15 @@
       "allow": "Allow",
       "later": "Not now"
     }
+  },
+  "pendingWork": {
+    "ops_one": "{{count}} change",
+    "ops_other": "{{count}} changes",
+    "files_one": "{{count}} photo or file",
+    "files_other": "{{count}} photos or files",
+    "samples_one": "{{count}} location position",
+    "samples_other": "{{count}} location positions",
+    "drafts_one": "{{count}} saved draft",
+    "drafts_other": "{{count}} saved drafts"
   }
 }

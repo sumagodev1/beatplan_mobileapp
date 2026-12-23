@@ -560,7 +560,8 @@
     "devPermState": "{{capability}}: {{state}}",
     "devCameraCancel": "पुढील फोटो: रद्द",
     "devPushOpen": "सूचना उघडणे सिम्युलेट करा",
-    "devBgSamples": "5 पार्श्वभूमी नमुने पाठवा"
+    "devBgSamples": "5 पार्श्वभूमी नमुने पाठवा",
+    "logoutPendingList": "अजून सर्व्हरवर नाही: {{list}}. आता लॉग आउट केल्यास हे या फोनवरून हटवले जाईल. आधी सिंक करायचे?"
   },
   "errors": {
     "NETWORK_ERROR": "इंटरनेट कनेक्शन नाही.",
@@ -2318,5 +2319,15 @@
       "allow": "परवानगी द्या",
       "later": "आता नाही"
     }
+  },
+  "pendingWork": {
+    "ops_one": "{{count}} बदल",
+    "ops_other": "{{count}} बदल",
+    "files_one": "{{count}} फोटो किंवा फाइल",
+    "files_other": "{{count}} फोटो किंवा फाइल्स",
+    "samples_one": "{{count}} स्थान",
+    "samples_other": "{{count}} स्थाने",
+    "drafts_one": "{{count}} जतन केलेला मसुदा",
+    "drafts_other": "{{count}} जतन केलेले मसुदे"
   }
 }

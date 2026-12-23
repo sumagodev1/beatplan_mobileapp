@@ -1,19 +1,30 @@
 import { Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp } from '../core/app';
-import { unsyncedTotal } from '../core/sync/types';
+import type { TFunction } from 'i18next';
+import { actions, pendingWorkTotal, type PendingWork } from '../core/app';
+
+/** "3 changes, 2 photos or files, 40 positions" — only the kinds that are present. */
+export function pendingWorkList(t: TFunction, w: Partial<PendingWork>): string {
+  const parts: string[] = [];
+  if (w.ops) parts.push(t('pendingWork.ops', { count: w.ops }));
+  if (w.files) parts.push(t('pendingWork.files', { count: w.files }));
+  if (w.samples) parts.push(t('pendingWork.samples', { count: w.samples }));
+  if (w.drafts) parts.push(t('pendingWork.drafts', { count: w.drafts }));
+  return parts.join(', ');
+}
 
 /**
- * Log out with confirmation. With unsynced work the user is warned (count), offered "Sync now",
- * and must explicitly choose "Log out anyway" — pending work never disappears silently.
- * Shared by the drawer and the Profile screen.
+ * Log out with confirmation. With anything not on the server yet — queued changes, photos / files still uploading,
+ * GPS positions, saved drafts (review M1) — the user sees what would be lost, is offered "Sync now", and must
+ * explicitly choose "Log out anyway". Shared by the drawer and the Profile screen.
  */
 export function useConfirmLogout() {
   const { t } = useTranslation();
-  const unsynced = useApp((s) => unsyncedTotal(s.counts));
-  return () => {
-    if (unsynced > 0) {
-      Alert.alert(t('profile.logout'), t('profile.logoutPending', { count: unsynced }), [
+  return async () => {
+    const work = await actions.pendingWork().catch(() => null);
+    const total = work ? pendingWorkTotal(work) : 0;
+    if (work && total > 0) {
+      Alert.alert(t('profile.logout'), t('profile.logoutPendingList', { list: pendingWorkList(t, work) }), [
         { text: t('sync.syncNow'), onPress: () => actions.syncNow(true) },
         { text: t('common.cancel'), style: 'cancel' },
         { text: t('profile.logoutAnyway'), style: 'destructive', onPress: () => actions.logout(true) },
