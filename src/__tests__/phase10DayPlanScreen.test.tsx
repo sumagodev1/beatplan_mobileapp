@@ -255,6 +255,7 @@ describe('a plan I made', () => {
     plans = [plan()];
     jest.mocked(actions.ownDayPlan).mockResolvedValue(plan({ actions: [] }));
     render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-save')).toBeTruthy();
     await waitFor(() => expect(!!screen.queryByTestId('day-plan-send')).toBe(false)); // a boolean: printing an element is slow
     expect(screen.getByTestId('day-plan-save')).toBeTruthy();
   });
