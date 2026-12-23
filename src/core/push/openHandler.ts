@@ -73,24 +73,35 @@ async function openPayload(p: PushPayload, deps: OpenDeps): Promise<OpenOutcome>
     await deps.savePending(p);
     return { kind: 'WAITING' };
   }
+  // Security audit 3 P1: the person may sign out (or another one sign in) while this waits; after every wait the
+  // session is read again, and nothing is opened or marked for anyone but the person the push was for.
+  const still = () => {
+    const now = deps.session();
+    return now.signedIn && !now.blocked && samePushUser(p.uid, now.uid);
+  };
   await deps.savePending(null);
+  if (!still()) return { kind: 'IGNORED' };
   const fromPayload = (): AppLink | null => linkOf(p.route ? { route: p.route, params: p.params } : null, p.eventCode, null);
   if (p.notificationId && s.online) {
     try {
       const item = await deps.fetchNotification(p.notificationId);
+      if (!still()) return { kind: 'IGNORED' };
       const link = linkOf(item.link, item.eventCode, item.templateKey);
       return go(link, 'server', deps);
     } catch (e) {
+      if (!still()) return { kind: 'IGNORED' };
       if (statusOf(e) === 404 || codeOf(e) === 'NOT_FOUND') {
         deps.navigate(INBOX_LINK);
         return { kind: 'INBOX', reason: 'GONE' };
       }
       // offline / server error: the payload's link, read later
       await deps.markReadLater(p.notificationId);
+      if (!still()) return { kind: 'IGNORED' };
       return go(fromPayload(), 'payload', deps);
     }
   }
   if (p.notificationId) await deps.markReadLater(p.notificationId);
+  if (!still()) return { kind: 'IGNORED' };
   return go(fromPayload(), 'payload', deps);
 }
 
