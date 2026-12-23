@@ -61,6 +61,24 @@ export function configureTrackingSink(opts: { uuid?: () => string; store?: Sampl
 export async function saveTrackingWindow(w: TrackingWindow): Promise<void> {
   await kv.setJSON(TRACKING_WINDOW_KEY, w).catch(() => undefined);
 }
+export const TRACKING_WINDOW_START_KEY = 'tracking.windowStart';
+/**
+ * Review 3bcfab4 #2: the start of a person's work window for a day, on the PHONE's clock (its points carry the phone's
+ * time; the check-in is the server's): `start` + the phone's offset when the phone is behind (never later when it is
+ * ahead), and never later than a start decided before for the same person and day — also after a restart, while the
+ * offset is not known yet. Another person or another day starts afresh. Kept apart from the window (a stop or a break
+ * rewrites that one).
+ */
+export async function decideWindowStart(userId: string | null, day: string | null, start: number | null, clockOffsetMs: number | null): Promise<number | null> {
+  if (start === null || !Number.isFinite(start)) return null;
+  const allowance = typeof clockOffsetMs === 'number' && Number.isFinite(clockOffsetMs) ? Math.min(0, clockOffsetMs) : 0;
+  let from = start + allowance;
+  const saved = await kv.getJSON<{ userId?: unknown; day?: unknown; from?: unknown }>(TRACKING_WINDOW_START_KEY).catch(() => null);
+  if (saved && saved.userId === userId && saved.day === day && typeof saved.from === 'number' && saved.from < from) from = saved.from;
+  await kv.setJSON(TRACKING_WINDOW_START_KEY, { userId, day, from }).catch(() => undefined);
+  return from;
+}
+
 export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
