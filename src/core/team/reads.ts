@@ -42,6 +42,8 @@ export const teamLiveSchema = z.object({
   total: int,
   page: z.number().int().catch(1),
   pageSize: z.number().int().catch(50),
+  /** Review M16: not every page could be read (the screen says so). */
+  truncated: z.boolean().optional().catch(undefined),
 });
 export type TeamLive = z.infer<typeof teamLiveSchema>;
 

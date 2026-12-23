@@ -1644,7 +1644,10 @@
       "rangeBad": "The end date is before the start date.",
       "reason": "Reason (optional)",
       "save": "Mark absent"
-    }
+    },
+    "listCut": "Showing {{count}} of {{total}}. Use the filters to see the rest.",
+    "listCutNoTotal": "Showing the first {{count}}. Use the filters to see the rest.",
+    "searchPeople": "Search by name or code"
   },
   "files": {
     "pending_one": "1 photo or file waiting to upload",

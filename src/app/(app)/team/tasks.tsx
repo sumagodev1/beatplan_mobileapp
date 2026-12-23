@@ -7,7 +7,7 @@ import { hasAnyPermission } from '../../../core/authz';
 import type { TeamTaskQuery } from '../../../core/team/api';
 import { formatDateTime } from '../../../i18n';
 import { Body, Card, Choice, CtaBar, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader } from '../../../ui/components';
-import { AsOfNotice, StatusPill, useCachedRead } from '../../../ui/fieldwork';
+import { AsOfNotice, ListCutNotice, StatusPill, useCachedRead } from '../../../ui/fieldwork';
 import { useErrorText } from '../../../ui/hooks';
 import { goBackOr, TeamGate, usePolling } from '../../../ui/team';
 import { spacing, useTheme } from '../../../ui/theme';
@@ -53,7 +53,7 @@ function TeamTasks() {
         keyExtractor={(x) => x.id}
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={view.loading} onRefresh={() => void view.reload()} enabled={online} tintColor={theme.primary} colors={[theme.primary]} />}
-        ListHeaderComponent={<AsOfNotice testID="team-tasks-as-of" fetchedAt={view.fetchedAt} error={view.error} />}
+        ListHeaderComponent={<><AsOfNotice testID="team-tasks-as-of" fetchedAt={view.fetchedAt} error={view.error} /><ListCutNotice testID="team-tasks-cut" list={view.data} /></>}
         ListEmptyComponent={<Empty icon="checklist" message={t('teamTasks.empty')} />}
         renderItem={({ item }) => (
           <Card testID={`team-task-${item.id}`} onPress={() => router.push({ pathname: '/(app)/team/task/[id]', params: { id: item.id } })}>

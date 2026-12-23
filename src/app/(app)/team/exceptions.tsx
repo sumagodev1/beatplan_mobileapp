@@ -6,7 +6,7 @@ import { actions, useApp } from '../../../core/app';
 import { hasAnyPermission } from '../../../core/authz';
 import { EXCEPTION_STATUSES, type ExceptionRow } from '../../../core/team/reads';
 import { Body, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
-import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
+import { AsOfNotice, ListCutNotice, useCachedRead } from '../../../ui/fieldwork';
 import { formatDateValue } from '../../../ui/forms/pickers';
 import { useErrorText } from '../../../ui/hooks';
 import { goBackOr, TeamGate, usePolling } from '../../../ui/team';
@@ -50,6 +50,7 @@ function Exceptions() {
     <Screen testID="exceptions-screen" header={header} scroll={false} padded={false}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }} refreshControl={<RefreshControl refreshing={view.loading && !!view.data} onRefresh={() => void view.reload()} enabled={online} tintColor={theme.primary} colors={[theme.primary]} />}>
         <AsOfNotice testID="exceptions-as-of" fetchedAt={view.fetchedAt} error={view.error} />
+        <ListCutNotice testID="exceptions-cut" list={view.data} />
         {open.length ? (
           <View style={{ gap: spacing.sm }} testID="exceptions-events">
             <SectionLabel text={t('teamExceptions.events', { count: open.length })} />

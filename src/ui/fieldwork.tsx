@@ -211,3 +211,13 @@ export function Fact({ label, value, testID }: { label: string; value: ReactNode
     </View>
   );
 }
+
+/** Review M16: a list the server had more of than the phone could read says so (never cut off silently). */
+export function ListCutNotice({ list, testID }: { list: unknown; testID: string }) {
+  const { t } = useTranslation();
+  const cut = !!list && typeof list === 'object' && (list as { truncated?: unknown }).truncated === true;
+  if (!cut) return null;
+  const items = Array.isArray(list) ? list : Array.isArray((list as { people?: unknown }).people) ? ((list as { people: unknown[] }).people) : [];
+  const total = typeof (list as { total?: unknown }).total === 'number' ? (list as { total: number }).total : null;
+  return <Body muted testID={testID}>{total !== null ? t('team.listCut', { count: items.length, total }) : t('team.listCutNoTotal', { count: items.length })}</Body>;
+}

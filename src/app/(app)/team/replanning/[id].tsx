@@ -117,6 +117,7 @@ function Replanning() {
         ) : null}
         <SectionLabel text={t('replanning.affected')} />
         {!ev.affected.length ? <Body muted>{t('replanning.noAffected')}</Body> : ev.affected.map((x) => <ExceptionCard key={x.id} x={x} lang={i18n.language} />)}
+        {ev.affectedHasMore ? <Body muted testID="replanning-affected-cut">{t('team.listCut', { count: ev.affected.length, total: ev.affectedTotal })}</Body> : null}
         {ev.availability.length ? (
           <View style={{ gap: spacing.sm }} testID="replanning-availability">
             <SectionLabel text={t('replanning.availability')} />

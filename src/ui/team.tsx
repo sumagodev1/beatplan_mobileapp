@@ -11,8 +11,8 @@ import { actions, useApp, uuid } from '../core/app';
 import type { ModuleKey } from '../core/modules';
 import type { TeamPerson } from '../core/team/reads';
 import { DatePickerSheet, formatDateValue, Sheet } from './forms/pickers';
-import { Body, Button, Empty, Loading, Pill } from './components';
-import { useCachedRead } from './fieldwork';
+import { Body, Button, Empty, Loading, Pill, TextField } from './components';
+import { ListCutNotice, useCachedRead } from './fieldwork';
 import { goHome, ModuleGate } from './moduleGate';
 import { APP_SCREENS, isNavScreenAllowed } from './navItems';
 import { AllowedGate } from './permissionGate';
@@ -98,9 +98,16 @@ export function PersonPicker({ visible, title, exclude, onPick, onClose, testID 
 }) {
   const { t } = useTranslation();
   const view = useCachedRead(() => actions.teamLive(), [visible]);
-  const people = (view.data?.people ?? []).filter((p) => !exclude?.includes(p.userId));
+  // Review M16: the whole tree (every level, every page) with a search by name or employee code.
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const people = (view.data?.people ?? [])
+    .filter((p) => !exclude?.includes(p.userId))
+    .filter((p) => !needle || p.name.toLowerCase().includes(needle) || (p.employeeCode ?? '').toLowerCase().includes(needle));
   return (
     <Sheet visible={visible} title={title} onClose={onClose} testID={testID} footer={null}>
+      <TextField testID={`${testID}-search`} label={t('team.searchPeople')} value={q} onChangeText={setQ} />
+      <ListCutNotice testID={`${testID}-cut`} list={view.data} />
       {view.loading && !view.data ? (
         <Loading variant="list" count={3} />
       ) : !people.length ? (

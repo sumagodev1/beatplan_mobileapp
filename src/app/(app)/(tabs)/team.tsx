@@ -6,7 +6,7 @@ import { actions, useApp } from '../../../core/app';
 import { TEAM_FILTERS, matchesTeamFilter, type TeamFilter, type TeamPerson } from '../../../core/team/reads';
 import { formatTime } from '../../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader } from '../../../ui/components';
-import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
+import { AsOfNotice, ListCutNotice, useCachedRead } from '../../../ui/fieldwork';
 import { useErrorText } from '../../../ui/hooks';
 import { isNavScreenAllowed } from '../../../ui/navItems';
 import { AttendancePill, TeamGate, TrackingPill, usePolling } from '../../../ui/team';
@@ -79,6 +79,7 @@ function TeamLive() {
         ListHeaderComponent={
           <View style={{ gap: spacing.md }}>
             <AsOfNotice testID="team-as-of" fetchedAt={view.fetchedAt} error={view.error} />
+        <ListCutNotice testID="team-cut" list={view.data} />
             {links.length ? (
               <Row style={{ flexWrap: 'wrap' }}>
                 {links.map((l) => (

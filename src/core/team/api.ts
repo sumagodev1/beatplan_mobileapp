@@ -53,7 +53,35 @@ function must<T>(schema: z.ZodType<T>, raw: unknown, what: string): T {
   return r.data;
 }
 const enc = encodeURIComponent;
-const PAGE = { page: 1, pageSize: 100 };
+/** Review M16: lists are read page by page (never page 1 only); MAX_PAGES bounds a runaway list. */
+export const LIST_PAGE_SIZE = 100;
+export const MAX_PAGES = 20;
+/** Review M16: the whole reporting chain below the manager (server maximum), not the server default of 2 levels. */
+export const TEAM_DEPTH = 6;
+export type Paged<T> = T[] & { truncated?: boolean };
+
+/**
+ * Reads every page of a list (`{ data, pagination }` envelopes: hasMore / total). Stops at MAX_PAGES and then marks
+ * the result `truncated` so the screen can say that not everything is shown (never cut off silently).
+ */
+export async function readAllPages<T>(fetchPage: (page: number) => Promise<{ data: unknown; pagination: unknown }>, parse: (data: unknown) => T[], key: (x: T) => string): Promise<Paged<T>> {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const res = await fetchPage(page);
+    const rows = parse(res.data);
+    for (const r of rows) {
+      if (seen.has(key(r))) continue;
+      seen.add(key(r));
+      out.push(r);
+    }
+    const p = (res.pagination && typeof res.pagination === 'object' ? res.pagination : {}) as Record<string, unknown>;
+    const total = typeof p.total === 'number' ? p.total : null;
+    const more = p.hasMore === true || (total !== null && out.length < total && rows.length > 0);
+    if (!more) return out;
+  }
+  return Object.assign(out, { truncated: true });
+}
 
 export const bulkResultSchema = z.object({
   results: z.array(z.object({
@@ -76,20 +104,41 @@ const createdIds = z.unknown().transform((raw) => {
 export function createLiveTeamApi(http: HttpClient): TeamApi {
   const post = (path: string, body: unknown, idempotencyKey: string) => http.request<unknown>(path, { method: 'POST', body, idempotencyKey });
   return {
-    teamLive: async (q) => must(teamLiveSchema, await http.request('/mobile/team/live', { query: { rootUserId: q?.rootUserId ?? undefined, pageSize: 200 } }), 'team'),
+    teamLive: async (q) => {
+      // Review M16: every level (depth) and every page of the tree.
+      const first = must(teamLiveSchema, await http.request('/mobile/team/live', { query: { rootUserId: q?.rootUserId ?? undefined, depth: TEAM_DEPTH, page: 1, pageSize: 200 } }), 'team');
+      const people = [...first.people];
+      let page = 1;
+      while (people.length < first.total && page < MAX_PAGES) {
+        page++;
+        const next = must(teamLiveSchema, await http.request('/mobile/team/live', { query: { rootUserId: q?.rootUserId ?? undefined, depth: TEAM_DEPTH, page, pageSize: 200 } }), 'team');
+        if (!next.people.length) break;
+        for (const p of next.people) if (!people.some((x) => x.userId === p.userId)) people.push(p);
+      }
+      return { ...first, people, page: 1, pageSize: people.length, truncated: people.length < first.total };
+    },
     teamMemberDay: async (userId, date) => must(memberDaySchema, await http.request(`/mobile/team/members/${enc(userId)}/day`, { query: { date: date ?? undefined } }), 'member day'),
     liveTracking: async () => livePositionsSchema.parse(await http.request('/mobile/tracking/live')),
     trackingTimeline: async (userId, date) => must(timelineSchema, await http.request('/mobile/tracking/timeline', { query: { userId, date } }), 'timeline'),
     teamExceptions: async (q) =>
-      exceptionListSchema.parse(await http.request('/mobile/exceptions', { query: { status: q?.status ?? undefined, kind: q?.kind ?? undefined, userId: q?.userId ?? undefined, replanningEventId: q?.replanningEventId ?? undefined, ...PAGE } })),
+      readAllPages(
+        (page) => http.request('/mobile/exceptions', { query: { status: q?.status ?? undefined, kind: q?.kind ?? undefined, userId: q?.userId ?? undefined, replanningEventId: q?.replanningEventId ?? undefined, page, pageSize: LIST_PAGE_SIZE }, envelope: true }),
+        (d) => exceptionListSchema.parse(d),
+        (x) => x.id,
+      ),
     teamException: async (id) => must(exceptionDetailSchema, await http.request(`/mobile/exceptions/${enc(id)}`), 'exception'),
     exceptionAction: async (id, body, key) => must(exceptionDetailSchema, await post(`/mobile/exceptions/${enc(id)}/actions`, body, key), 'exception'),
-    replanningEvents: async (q) => replanListSchema.parse(await http.request('/mobile/replanning-events', { query: { status: q?.status ?? undefined, ...PAGE } })),
-    replanningEvent: async (id) => must(replanDetailSchema, await http.request(`/mobile/replanning-events/${enc(id)}`, { query: PAGE }), 'replanning event'),
+    replanningEvents: async (q) =>
+      readAllPages((page) => http.request('/mobile/replanning-events', { query: { status: q?.status ?? undefined, page, pageSize: LIST_PAGE_SIZE }, envelope: true }), (d) => replanListSchema.parse(d), (x) => x.id),
+    replanningEvent: async (id) => must(replanDetailSchema, await http.request(`/mobile/replanning-events/${enc(id)}`, { query: { page: 1, pageSize: LIST_PAGE_SIZE } }), 'replanning event'),
     createReplanning: async (body, key) => must(replanDetailSchema, await post('/mobile/replanning-events', body, key), 'replanning event'),
     replanningTransition: async (id, body, key) => must(replanDetailSchema, await post(`/mobile/replanning-events/${enc(id)}/transitions`, body, key), 'replanning event'),
     teamTasks: async (q) =>
-      teamTaskListSchema.parse(await http.request('/mobile/tasks', { query: { scope: q?.scope, status: q?.status, overdue: q?.overdue === undefined ? undefined : String(q.overdue), assigneeUserId: q?.assigneeUserId, q: q?.q, ...PAGE } })),
+      readAllPages(
+        (page) => http.request('/mobile/tasks', { query: { scope: q?.scope, status: q?.status, overdue: q?.overdue === undefined ? undefined : String(q.overdue), assigneeUserId: q?.assigneeUserId, q: q?.q, page, pageSize: LIST_PAGE_SIZE }, envelope: true }),
+        (d) => teamTaskListSchema.parse(d),
+        (x) => x.id,
+      ),
     teamTask: async (id) => must(teamTaskDetailSchema, await http.request(`/mobile/tasks/${enc(id)}`), 'task'),
     createTeamTask: async (body, key) => createdIds.parse(await post('/mobile/tasks', body, key)),
     reassignTeamTask: async (id, body, key) => must(teamTaskRowSchema, await post(`/mobile/tasks/${enc(id)}/reassign`, body, key), 'task'),
