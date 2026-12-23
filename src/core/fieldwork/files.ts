@@ -141,6 +141,11 @@ export function evidenceStateOf(f: Pick<LocalFileRef, 'status'>): EvidenceState 
   }
 }
 
+/** i18n key saying why a file was refused (`files.reason.*`, else the general error text); never the raw code. */
+export function fileReasonKey(code: string, exists: (key: string) => boolean): string {
+  return [`files.reason.${code}`, `errors.${code}`].find(exists) ?? 'errors.UNKNOWN';
+}
+
 /** §11.12 SEC9-L9: the server refuses files of a record whose module the organization switched off. Not an error of the user. */
 export const FILE_MODULE_OFF = 'MODULE_NOT_ENABLED';
 export function isHeldFile(f: Pick<LocalFileRef, 'status' | 'lastError'>): boolean {
