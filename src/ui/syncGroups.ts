@@ -62,6 +62,8 @@ export function opTitle(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | '
     return what ? `${d.recordName} · ${what}` : d.recordName;
   }
   if (op.entity === 'attendance') {
+    // Simulator low: "Start field work" (an ACTION) is not a check-out.
+    if (op.op === 'ACTION' && op.action) return d.t('sync.opTitle.record', { entity: d.opLabel, date: d.date });
     return d.t(op.op === 'CREATE' ? 'sync.opTitle.attendanceIn' : 'sync.opTitle.attendanceOut', { date: d.date });
   }
   if (p.status) return d.statusLabel(p.status);

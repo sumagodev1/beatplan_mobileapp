@@ -62,7 +62,8 @@ export function approvalTransitionText(t: TFunction, d0: ApprovalDisplay): strin
   // Simulator run L1: no server label (the raw key came back) → the phone's own word for the core record type.
   const raw = /^[a-z][a-z0-9_]*$/.test(d0.entity);
   const d = CORE_ENTITY_KEYS.includes(d0.entity) || raw ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`, { defaultValue: d0.entity }) } : d0;
-  return d.from && d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
+  // Simulator low: "Submitted → Submitted" says nothing — a transition to the same state shows the short form.
+  return d.from && d.to && d.from !== d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
 }
 
 /** Titles, amounts and leave type labels of approval requests in the user's language (masters on the phone). */

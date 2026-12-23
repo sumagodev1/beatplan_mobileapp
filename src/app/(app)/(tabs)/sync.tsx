@@ -225,8 +225,10 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   // M3: the customer left the user's scope — Retry only once it is back on the phone; otherwise remove it (confirmed).
   const leftScope = op.status === 'FAILED' && customerLeftScope(op);
   const customerBack = leftScope && recordName !== null;
+  // Simulator low: "The change:" is followed by what the change was — its fields, else the card's title.
+  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k)) || title}`;
   const confirmDiscard = () =>
-    Alert.alert(t('sync.discardConfirmTitle'), `${t('sync.discardConfirmBody')}\n\n${payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))}`, [
+    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardConfirmBody'), changeText()].join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardLeftScopeOp(op.operationId) },
     ]);
@@ -237,7 +239,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
   const online = useApp((s) => s.online);
   const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op));
   const confirmDiscardUnsendable = () =>
-    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, payloadSummary(op.payload, t, i18n.language, (k) => i18n.exists(k))].filter(Boolean).join('\n\n'), [
+    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardUnsendableOp(op.operationId).catch(() => Alert.alert(t('sync.discardConfirmTitle'), t('sync.discardNeedsConnection'))) },
     ]);

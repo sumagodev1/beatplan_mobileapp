@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,8 @@ import { formatDateValue, Sheet } from '../../../../ui/forms/pickers';
 import { useErrorText } from '../../../../ui/hooks';
 import { DateButton, goBackOr, PersonPicker, TeamGate, useOpKey } from '../../../../ui/team';
 import { spacing, useTheme } from '../../../../ui/theme';
+import { useMasters } from '../../../../ui/customers';
+import { MASTER_LIST } from '../../../../core/masterLists';
 
 /**
  * Exception detail (PHASE10 §4 screen 39): facts, carry-forward chain and action history; actions the server offers
@@ -38,6 +40,12 @@ function ExceptionScreen() {
   const [choice, setChoice] = useState<ExceptionOption | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
+  // Simulator low (raw LEAVE / CARRY_FORWARD): the organization's reason label, else the phone's word, else the code.
+  const reasons = useMasters(useMemo(() => [MASTER_LIST.missedReason], []));
+  const reasonLabel = (code: string) => {
+    const org = reasons.labelOf(MASTER_LIST.missedReason, code);
+    return org && org !== code ? org : t(`teamExceptions.reasonCode.${code}`, { defaultValue: code });
+  };
   const header = <ScreenHeader title={t('teamExceptions.detail')} onBack={() => goBackOr()} backTestID="exception-back" />;
   let body;
   if (view.loading && !view.data) body = <Loading variant="list" count={3} />;
@@ -56,7 +64,7 @@ function ExceptionScreen() {
           </Row>
           <Body>{[x.userName, x.customerName].filter(Boolean).join(' · ')}</Body>
           <Body muted>{formatDateValue(x.date, i18n.language)}</Body>
-          {x.reasonCode ? <Body muted>{t('teamExceptions.reason', { reason: x.reasonCode })}</Body> : null}
+          {x.reasonCode ? <Body muted>{t('teamExceptions.reason', { reason: reasonLabel(x.reasonCode) })}</Body> : null}
           {x.remark ? <Body muted>{x.remark}</Body> : null}
           {x.ownerName ? <Body muted>{t('teamExceptions.owner', { name: x.ownerName })}</Body> : null}
         </Card>
@@ -87,7 +95,7 @@ function ExceptionScreen() {
         {!x.actions.length ? <Body muted>{t('teamExceptions.noHistory')}</Body> : null}
         {x.actions.map((a) => (
           <Card key={a.id || a.at}>
-            <Body style={{ fontWeight: '700' }}>{labelOf(x.availableActions.find((o) => o.action === a.action)?.labels, i18n.language, a.action)}</Body>
+            <Body style={{ fontWeight: '700' }}>{labelOf(x.availableActions.find((o) => o.action === a.action)?.labels, i18n.language, t(`teamExceptions.action.${a.action}`, { defaultValue: a.action }))}</Body>
             <Body muted>{[a.actorName, formatDateTime(a.at, i18n.language)].filter(Boolean).join(' · ')}</Body>
             {a.newDate ? <Body muted>{formatDateValue(a.newDate, i18n.language)}</Body> : null}
             {a.reason ? <Body muted>{a.reason}</Body> : null}

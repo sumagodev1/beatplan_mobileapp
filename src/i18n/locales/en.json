@@ -429,7 +429,8 @@
       "REJECT": "Reject",
       "RETURN": "Return",
       "cancel": "Cancelled",
-      "request_reschedule": "Reschedule requested"
+      "request_reschedule": "Reschedule requested",
+      "start_field_work": "Start field work"
     },
     "tab": {
       "queue": "Queue",
@@ -476,13 +477,13 @@
     "customerBackInScope": "This {{customer}} is back in your list. You can send this change again.",
     "discard": "Remove from phone",
     "discardConfirmTitle": "Remove this change?",
-    "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log.",
     "discardConfirm": "Remove",
     "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
     "correctionHelp": "Sending it again will not help. Ask for an attendance correction for that day, then remove this item from the phone.",
     "correctionHelp_date": "Sending it again will not help. Ask for an attendance correction for {{date}}, then remove this item from the phone.",
     "alreadyOnServer": "The server already has this record, or this change was already sent. Sending it again will not help. The server copy arrives with the next sync; you can remove this item from the phone.",
-    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log. The change:",
+    "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log.",
     "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
     "field": {
       "date": "Date",
@@ -509,7 +510,8 @@
     },
     "dependencyRefused": "It waits for a change the server refused, so it cannot be sent. Remove that change (it goes together with this one and its photos).",
     "discardWithDependents_one": "1 change that waits for it (with its photos) is removed too.",
-    "discardWithDependents_other": "{{count}} changes that wait for it (with their photos) are removed too."
+    "discardWithDependents_other": "{{count}} changes that wait for it (with their photos) are removed too.",
+    "theChange": "The change:"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -2063,7 +2065,23 @@
     "reasonRequired": "Reason",
     "reasonOptional": "Reason (optional)",
     "conflict": "Someone changed this just now. The latest copy is shown — check and try again.",
-    "doneMsg": "Done: {{action}}"
+    "doneMsg": "Done: {{action}}",
+    "reasonCode": {
+      "LEAVE": "On leave",
+      "NO_CHECK_IN": "No check-in",
+      "ABSENCE": "Absent",
+      "WEEKLY_OFF": "Weekly off",
+      "HOLIDAY": "Holiday",
+      "NOT_WORKING_DAY": "Not a working day"
+    },
+    "action": {
+      "RESCHEDULE": "Rescheduled",
+      "REASSIGN": "Reassigned",
+      "CARRY_FORWARD": "Carried forward",
+      "CANCEL": "Cancelled",
+      "ESCALATE": "Escalated",
+      "CLOSE": "Closed"
+    }
   },
   "teamTasks": {
     "title": "Team tasks",

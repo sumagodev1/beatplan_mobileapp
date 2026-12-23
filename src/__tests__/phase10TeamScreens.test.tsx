@@ -6,6 +6,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n from '../i18n';
+import { approvalTransitionText } from '../ui/approvals';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -235,6 +236,16 @@ describe('manager behaviour', () => {
     await act(async () => fireEvent.press(screen.getByTestId('exception-sheet-send')));
     expect(screen.getByTestId('exception-sheet-date-error')).toBeTruthy();
     expect(screen.getByTestId('exception-sheet-person-error')).toBeTruthy();
+  });
+  it('simulator low: a closed exception shows words, not codes (reason LEAVE, history CARRY_FORWARD)', async () => {
+    const closed = exceptionDetailSchema.parse({ ...EXC, status: 'ACTIONED', reasonCode: 'LEAVE', availableActions: [], actions: [{ id: 'a-1', action: 'CARRY_FORWARD', newDate: TODAY, newUserId: null, reason: null, remark: null, actorName: 'Meena', at: `${TODAY}T10:00:00.000Z` }] });
+    jest.spyOn(actions, 'teamException').mockResolvedValue(cached(closed) as never);
+    render(<ExceptionDetail />);
+    expect(await screen.findByText(i18n.t('teamExceptions.reason', { reason: i18n.t('teamExceptions.reasonCode.LEAVE') }), {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText(i18n.t('teamExceptions.action.CARRY_FORWARD'))).toBeTruthy();
+    expect(screen.queryByText('CARRY_FORWARD')).toBeNull();
+    expect(approvalTransitionText(i18n.t, { entity: 'Leave', action: 'Submit', from: 'Submitted', to: 'Submitted' } as never)).toBe(i18n.t('approvals.whatShort', { entity: 'Leave', action: 'Submit' }));
+    expect(approvalTransitionText(i18n.t, { entity: 'Leave', action: 'Approve', from: 'Submitted', to: 'Approved' } as never)).toContain('Submitted → Approved');
   });
   it('exception offline: actions disabled, reading still works', async () => {
     useApp.setState({ online: false });

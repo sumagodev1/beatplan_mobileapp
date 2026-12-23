@@ -6,7 +6,7 @@
  */
 import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import i18n, { formatDate, formatDateTime, setOrgFormat, setTenantTerminology } from '../i18n';
+import i18n, { formatDate, formatDateTime, formatDay, setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, engine, repos, useApp } from '../core/app';
 import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings } from '../core/api/mockData';
@@ -275,6 +275,25 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(within(brand).getByText(tr('sync.myValue', { value: lng === 'en' ? 'Zen' : lng === 'hi' ? 'ज़ेन' : 'झेन' }))).toBeTruthy();
     expect(screen.getAllByText(lng === 'en' ? 'Shelf check' : lng === 'hi' ? 'शेल्फ जांच' : 'शेल्फ तपासणी').length).toBeGreaterThan(0);
     expect(screen.queryByText('qty')).toBeNull();
+    expectNoRawKeys();
+  });
+
+  it('simulator low: a refused "Start field work" is titled as such (not Check-out); Remove says what the change was', async () => {
+    const op = {
+      operationId: 'osf', seq: 1, entity: 'attendance', entityId: 'a-1', op: 'ACTION', action: 'start_field_work', payload: { lat: 1, lng: 2 }, baseVersion: 1, dependsOn: null,
+      status: 'FAILED', attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: null,
+    } as unknown as Awaited<ReturnType<typeof engine.listOperations>>[number];
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    const title = tr('sync.opTitle.record', { entity: tr('sync.action.start_field_work'), date: formatDay(new Date(1), lng) });
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(tr('sync.opTitle.attendanceOut', { date: '' }).trim()))).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('discard-op')));
+    const body = String(alert.mock.calls[0]![1]);
+    expect(body.endsWith(`${tr('sync.theChange')}\n${title}`)).toBe(true);
     expectNoRawKeys();
   });
 
