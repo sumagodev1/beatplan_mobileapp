@@ -5,7 +5,7 @@
  */
 import { requireOptionalNativeModule } from 'expo';
 import { BACKGROUND_LOCATION_TASK } from './taskName';
-import { samplesOf } from './samples';
+import { samplesOf, taskErrorCode } from './samples';
 import { deliverError, deliverSamples, setDefaultSampleSink } from '../native/backgroundHub';
 import { handleLocationError } from './sink';
 import { configureHeadless, deliverHeadless } from './headless';
@@ -33,7 +33,7 @@ if (requireOptionalNativeModule('ExpoTaskManager') && requireOptionalNativeModul
     TaskManager.defineTask<{ locations?: Parameters<typeof samplesOf>[0] }>(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
       if (error) {
         // e.g. kCLErrorDenied: location revoked while working (§2.2 "revoked while working").
-        deliverError(error.code ? String(error.code) : 'TASK_ERROR');
+        deliverError(taskErrorCode(error));
         return;
       }
       let battery: number | null = null;

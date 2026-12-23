@@ -22,10 +22,10 @@ export const KEEP_SENT_MS = 36 * 3_600_000;
 
 export interface SampleStore {
   append(samples: readonly BackgroundSample[]): Promise<void>;
-  /** Samples not sent yet. */
-  count(): Promise<number>;
-  /** Oldest unsent first. */
-  oldest(limit: number): Promise<StoredSample[]>;
+  /** Samples not sent yet (recorded before `before`, an ISO time, when given). */
+  count(before?: string): Promise<number>;
+  /** Oldest unsent first (recorded before `before`, an ISO time, when given). */
+  oldest(limit: number, before?: string): Promise<StoredSample[]>;
   byIds(ids: readonly number[]): Promise<StoredSample[]>;
   /** Deletes samples (refused as invalid; never sent ones the server has). */
   remove(ids: readonly number[]): Promise<void>;
@@ -60,10 +60,25 @@ export type BufferState = {
    * batches until none is left — also from the background and after a restart; cleared when the buffer is empty.
    */
   flush?: boolean;
+  /**
+   * Simulator round 4 H1: points recorded from `from` (the time of a check-in still waiting on the phone) are kept
+   * until the server accepted that check-in — sent before it, the server counts them outside the working day and
+   * stores none. `since` = when the hold began; after HOLD_MAX_MS the points go anyway (never wait for ever).
+   */
+  hold?: { from: string; since: number } | null;
+  /** Simulator round 4 H1: when the server last STORED points (an answer with `stored` > 0) — "sent" means accepted. */
+  lastAcceptedAt?: number | null;
 };
 export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
 /** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
 export const RETRY_FIRST_MS = 2 * 60_000;
+/** Simulator round 4 H1: the longest points wait for their check-in to be accepted (then the server decides). */
+export const HOLD_MAX_MS = 48 * 3_600_000;
+/** The ISO time before which points may go now (undefined = no hold, all may go). */
+export function sendableBefore(st: Pick<BufferState, 'hold'>, now: number): string | undefined {
+  const h = st.hold;
+  return h && now - h.since < HOLD_MAX_MS ? h.from : undefined;
+}
 export const retryPauseMs = (failures: number) => Math.min(UPLOAD_EVERY_MS, RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
 
 export type BatchWire = {
@@ -150,9 +165,22 @@ export class GpsBuffer {
     await this.withState(async (st) => ({ next: { ...st, droppedPending: st.droppedPending + n, droppedTotal: st.droppedTotal + n }, out: null }));
   }
 
-  async counts(): Promise<{ waiting: number; lastSentAt: number | null; droppedPending: number; droppedTotal: number; lastResult: BatchAnswer | null; lastError: string | null }> {
+  async counts(): Promise<{ waiting: number; held: number; lastSentAt: number | null; lastAcceptedAt: number | null; droppedPending: number; droppedTotal: number; lastResult: BatchAnswer | null; lastError: string | null }> {
     const [waiting, st] = await Promise.all([this.store.count(), this.store.getState()]);
-    return { waiting, lastSentAt: st.lastSentAt, droppedPending: st.droppedPending, droppedTotal: st.droppedTotal, lastResult: st.lastResult, lastError: st.lastError };
+    const before = sendableBefore(st, this.deps.now());
+    const held = before === undefined || !waiting ? 0 : waiting - (await this.store.count(before));
+    return { waiting, held, lastSentAt: st.lastSentAt, lastAcceptedAt: st.lastAcceptedAt ?? null, droppedPending: st.droppedPending, droppedTotal: st.droppedTotal, lastResult: st.lastResult, lastError: st.lastError };
+  }
+
+  /**
+   * Simulator round 4 H1: keep points recorded from `from` (a check-in waiting to be accepted) on the phone; null ends
+   * the hold (the check-in was accepted, or there is none). The hold's start is kept while `from` stays the same.
+   */
+  async setHold(from: string | null): Promise<void> {
+    await this.withState(async (st) => {
+      if ((st.hold?.from ?? null) === from) return { out: null };
+      return { next: { ...st, hold: from ? { from, since: this.deps.now() } : null }, out: null };
+    });
   }
 
   /**
@@ -162,12 +190,14 @@ export class GpsBuffer {
    * after an upload: those points do not wait another round), and when tracking ended (`flush`).
    */
   async due(): Promise<boolean> {
-    const [waiting, st] = await Promise.all([this.store.count(), this.store.getState()]);
-    if (!waiting) return false;
+    const st = await this.store.getState();
     const now = this.deps.now();
+    const before = sendableBefore(st, now);
+    const waiting = await this.store.count(before);
+    if (!waiting) return false;
     if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
     if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= UPLOAD_EVERY_MS) return true;
-    const oldest = Date.parse((await this.store.oldest(1))[0]?.t ?? '');
+    const oldest = Date.parse((await this.store.oldest(1, before))[0]?.t ?? '');
     return Number.isFinite(oldest) && now - oldest >= UPLOAD_EVERY_MS;
   }
 
@@ -200,14 +230,15 @@ export class GpsBuffer {
     for (let i = 0; i < maxBatches; i++) {
       const flight = await this.withState(async (st) => {
         if (st.inFlight) return { out: st.inFlight };
-        const next = await this.store.oldest(BATCH_MAX);
+        const next = await this.store.oldest(BATCH_MAX, sendableBefore(st, this.deps.now()));
         if (!next.length) return { out: null };
         const f: InFlight = { batchId: this.deps.uuid(), ids: next.map((s) => s.id), dropped: st.droppedPending };
         return { next: { ...st, inFlight: f, droppedPending: 0 }, out: f };
       });
       if (!flight) {
-        // Nothing left: a flush asked for at the end of tracking is done.
-        await this.withState(async (st) => (st.flush ? { next: { ...st, flush: false }, out: null } : { out: null }));
+        // Nothing left: a flush asked for at the end of tracking is done (points kept for a check-in still go later).
+        const left = await this.store.count();
+        await this.withState(async (st) => (st.flush && !left ? { next: { ...st, flush: false }, out: null } : { out: null }));
         break;
       }
       const rows = await this.store.byIds(flight.ids);
@@ -221,7 +252,10 @@ export class GpsBuffer {
         const answer = rows.length ? await send(body) : null;
         const at = this.deps.now();
         await this.store.markSent(flight.ids, at);
-        await this.withState(async (st) => ({ next: { ...st, inFlight: null, lastSentAt: at, lastError: null, retryAt: null, failures: 0, ...(answer ? { lastResult: answer } : {}) }, out: null }));
+        await this.withState(async (st) => ({
+          next: { ...st, inFlight: null, lastSentAt: at, lastError: null, retryAt: null, failures: 0, ...(answer ? { lastResult: answer } : {}), ...(answer && answer.stored > 0 ? { lastAcceptedAt: at } : {}) },
+          out: null,
+        }));
         sent += rows.length;
         batches += 1;
       } catch (e) {
@@ -261,17 +295,18 @@ export class MemorySampleStore implements SampleStore {
   rows: StoredSample[] = [];
   private seq = 0;
   private state: BufferState = { ...EMPTY_STATE };
-  private unsent() {
-    return this.rows.filter((r) => r.sentAt == null);
+  private unsent(before?: string) {
+    const lim = before === undefined ? null : Date.parse(before);
+    return this.rows.filter((r) => r.sentAt == null && (lim === null || Date.parse(r.t) < lim));
   }
   async append(samples: readonly BackgroundSample[]) {
     for (const s of samples) this.rows.push({ ...s, id: ++this.seq, sentAt: null });
   }
-  async count() {
-    return this.unsent().length;
+  async count(before?: string) {
+    return this.unsent(before).length;
   }
-  async oldest(limit: number) {
-    return this.unsent().slice(0, limit);
+  async oldest(limit: number, before?: string) {
+    return this.unsent(before).slice(0, limit);
   }
   async byIds(ids: readonly number[]) {
     const set = new Set(ids);

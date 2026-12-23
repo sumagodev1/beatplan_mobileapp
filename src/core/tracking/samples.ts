@@ -20,3 +20,15 @@ export function samplesOf(locations: readonly OsLocation[] | null | undefined, b
       provider,
     }));
 }
+
+/**
+ * Simulator round 4: the code of a background-task error. iOS sends the CLError number — 0 is kCLErrorLocationUnknown
+ * ("no fix yet, still trying", common on a simulator), which an `error.code ? … : 'TASK_ERROR'` turned into the
+ * meaningless TASK_ERROR. Known numbers get their name; anything else keeps its own code.
+ */
+const CL_ERRORS: Record<string, string> = { '0': 'LOCATION_UNKNOWN', '1': 'kCLErrorDenied', '2': 'NETWORK' };
+export function taskErrorCode(error: { code?: unknown } | null | undefined): string {
+  const c = error?.code;
+  if (typeof c === 'number' || (typeof c === 'string' && c !== '')) return CL_ERRORS[String(c)] ?? String(c);
+  return 'TASK_ERROR';
+}

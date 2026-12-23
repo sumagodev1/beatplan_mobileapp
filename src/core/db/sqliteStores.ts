@@ -242,12 +242,17 @@ export class SqliteSampleStore implements SampleStore {
       }
     });
   }
-  async count() {
-    const r = await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL');
+  // Simulator round 4 H1: `before` (ISO) keeps points of a check-in not accepted yet (t is an ISO time, UTC 'Z').
+  async count(before?: string) {
+    const r = before === undefined
+      ? await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL')
+      : await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL AND t < ?', [before]);
     return r?.n ?? 0;
   }
-  async oldest(limit: number) {
-    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL ORDER BY id LIMIT ?', [limit])).map(sampleOf);
+  async oldest(limit: number, before?: string) {
+    return before === undefined
+      ? (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL ORDER BY id LIMIT ?', [limit])).map(sampleOf)
+      : (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL AND t < ? ORDER BY id LIMIT ?', [before, limit])).map(sampleOf);
   }
   async markSent(ids: readonly number[], at: number) {
     const db = await this.db();
