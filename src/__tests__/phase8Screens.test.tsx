@@ -852,6 +852,14 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     expect(formFiles).toEqual([]);
   });
 
+  it('the needs line is there before check-in too (planned visit)', async () => {
+    const v = openVisit(true);
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...v, status: 'PLANNED', checkInAt: null });
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-needs', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('visitForm.needs', { list: i18n.t('visitForm.needForm') }));
+  });
+
   it('an optional form left empty is not sent; one started must be valid', async () => {
     openVisit(false);
     jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });

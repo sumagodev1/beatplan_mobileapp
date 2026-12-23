@@ -121,7 +121,7 @@ function VisitScreen() {
   const needs = useMemo(() => {
     const v = data?.visit;
     if (!v || !wf) return null;
-    return withTransitionForm(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), transitionFor(wf, v.status, 'complete')?.evidence?.form);
+    return withTransitionForm(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), (transitionFor(wf, v.status, 'complete') ?? wf.transitions.find((x) => x.action === 'complete'))?.evidence?.form);
   }, [data, wf, visitRules, visitPolicy]);
   const formKey = needs?.form?.key ?? null;
   const formRequired = needs?.form?.required ?? false;
@@ -461,7 +461,7 @@ function VisitScreen() {
         <RecordFlags flags={data?.flags ?? []} testID="visit-flags" />
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
         <FollowUpResultLine result={data?.askedResult ?? null} />
-        {acts.includes('complete') && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
+        {(acts.includes('complete') || acts.includes('check_in')) && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
       {!own && !data?.joint ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
