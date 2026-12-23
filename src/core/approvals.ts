@@ -109,8 +109,34 @@ export const approvalSummarySchema = z.object({
     })
     .nullable()
     .catch(null),
+  /**
+   * Backend f7bdeee: the title in parts (person, customer, number, period kind, free text) so the phone builds it in its
+   * own language; null = an older server (the server's `title` is shown).
+   */
+  titleParts: z
+    .object({
+      personName: strOrNullCatch, customerName: strOrNullCatch, number: strOrNullCatch,
+      periodKind: z.enum(['DAY', 'WEEK', 'MONTH', 'RANGE']).nullable().catch(null), text: strOrNullCatch,
+    })
+    .nullable()
+    .catch(null),
 });
 export type ApprovalSummary = z.infer<typeof approvalSummarySchema>;
+/** Backend f7bdeee (simulator part 2 N4): one outlet of a plan request, by day then sequence. */
+export const planStopSchema = z.object({
+  itemId: z.string(),
+  date: strOrNullCatch,
+  sequence: z.number().int().nullable().catch(null),
+  customerId: strOrNullCatch,
+  customerName: strOrNullCatch,
+  customerCode: strOrNullCatch,
+  city: strOrNullCatch,
+  areaName: strOrNullCatch,
+  purposeCode: strOrNullCatch,
+  timeFrom: strOrNullCatch,
+  timeTo: strOrNullCatch,
+});
+export type PlanStop = z.infer<typeof planStopSchema>;
 
 /** `ApproverReason` — why a person is an approver; the sentence is rendered from the code. */
 const reasonSchema = z.object({ code: str, params: z.record(z.string(), z.unknown()).catch({}) }).catch({ code: '', params: {} });
@@ -201,6 +227,14 @@ export const approvalDetailSchema = approvalSummarySchema.extend({
   steps: z.array(stepSchema).catch([]),
   history: z.array(historySchema).catch([]),
   can: canSchema,
+  /** N4: the plan's outlets (plan requests, for the approver / participants); null = not a plan or an older server. */
+  planStops: z
+    .array(z.unknown())
+    .nullable()
+    .catch(null)
+    .transform((a) => (a ? a.flatMap((x) => { const r = planStopSchema.safeParse(x); return r.success ? [r.data] : []; }) : null)),
+  /** More than the 500 listed. */
+  planStopsTruncated: z.boolean().catch(false),
 });
 export type ApprovalDetail = z.infer<typeof approvalDetailSchema>;
 

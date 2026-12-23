@@ -196,7 +196,7 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
 }
 
 /** PHASE9 §11.9: period / amount / subject from the request's snapshot data (same rules as the server). */
-function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject' | 'facts'> {
+function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject' | 'facts' | 'titleParts'> {
   const d = (r.snapshot?.data ?? r.record.data) as Record<string, unknown>;
   const str = (k: string) => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : null);
   const start = str('periodStart') ?? str('periodFrom') ?? str('fromDate') ?? str('date');
@@ -216,7 +216,27 @@ function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' 
       kindCode: r.entityKey === 'attendance_correction' ? str('kind') : null,
       reasonCode: str('reasonCode'), categoryCode: str('categoryCode'), purposeCode: str('purposeCode'), dueAt: str('dueAt'), number: str('number'),
     },
+    // backend f7bdeee (same rule as the server)
+    titleParts: {
+      personName: person(r.requesterId)?.name ?? str('ownerName') ?? str('userName'),
+      customerName: str('customerName') ?? (r.entityKey === 'customer_verification' ? str('name') : null),
+      number: str('number'),
+      periodKind: !start ? null : ((['DAY', 'WEEK', 'MONTH'] as const).find((k) => k === (str('kind') ?? str('planKind') ?? str('periodKind'))) ?? 'RANGE'),
+      text: DERIVED_TITLE.has(r.entityKey) ? null : r.title || null,
+    },
   };
+}
+const DERIVED_TITLE = new Set(['leave_request', 'attendance_correction', 'plan', 'plan_change', 'visit', 'carry_forward', 'target', 'customer_verification', 'expense_claim']);
+/** Backend f7bdeee N4: the outlets of a plan request (the server reads the plan's items; the mock lists a few). */
+function mockPlanStops(r: MockRequest): ApprovalDetail['planStops'] {
+  if (r.entityKey !== 'plan') return null;
+  const d = (r.snapshot?.data ?? r.record.data) as { periodStart?: string };
+  const start = typeof d.periodStart === 'string' ? d.periodStart : null;
+  const outlets = [['Shree Ganesh Traders', 'OUT-PUN-0012', 'Kothrud', 'Pune', 'ORDER'], ['Patil General Store', 'OUT-PUN-0054', 'Baner', 'Pune', 'COLLECTION'], ['Om Sai Kirana', 'OUT-PUN-0031', 'Aundh', 'Pune', null]] as const;
+  return outlets.map(([customerName, customerCode, areaName, city, purposeCode], i) => ({
+    itemId: `${r.id}-stop-${i + 1}`, date: start, sequence: i + 1, customerId: `c-${customerCode}`, customerName, customerCode, city, areaName, purposeCode,
+    timeFrom: i === 0 ? '10:00' : null, timeTo: i === 0 ? '10:30' : null,
+  }));
 }
 
 function detail(r: MockRequest, userId: string, permissions: string[]): ApprovalDetail {
@@ -232,6 +252,8 @@ function detail(r: MockRequest, userId: string, permissions: string[]): Approval
   return {
     ...summary(r, userId),
     ruleVersion: r.ruleVersion, comment: r.comment, decidedAt: r.decidedAt,
+    planStops: participant(r, userId) ? mockPlanStops(r) : null,
+    planStopsTruncated: false,
     record: {
       id: r.recordId, entityKey: r.entityKey, title: dataSource === 'LIVE' ? r.title : snap.title, dataSource, data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
       stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1,

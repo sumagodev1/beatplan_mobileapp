@@ -518,6 +518,7 @@ const inboxItem: Required<ApprovalSummary> = {
   step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
   period: { start: '', end: '', label: '' }, amount: { value: 0, currency: '' }, subject: { id: '', name: '' },
   facts: { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null },
+  titleParts: { personName: null, customerName: null, number: null, periodKind: null, text: null },
 };
 const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
 const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', startedAt: null, dueAt: null, escalationLevel: 0, approvers: [approver] };
@@ -529,6 +530,8 @@ const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
 const requestDetail: Required<ApprovalDetail> = {
   ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },
   steps: [stepView], history: [historyEntry], can: { approve: true, reject: true, return: true, delegate: true, comment: true, cancel: true },
+  planStops: [{ itemId: '', date: null, sequence: null, customerId: null, customerName: null, customerCode: null, city: null, areaName: null, purposeCode: null, timeFrom: null, timeTo: null }],
+  planStopsTruncated: false,
 };
 const actionResult: Required<ApprovalActionResult> = { requestId: '', action: '', status: '', stepIndex: 0, replayed: false, version: 1 };
 const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '', delegateToUserId: '' };
@@ -554,6 +557,7 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(inboxItem.subject!)).toEqual(nested('ApprovalInboxItem', 'subject'));
     expect(sorted(inboxItem.facts!)).toEqual(keysOf('ApprovalFacts'));
     expect(requiredOf('ApprovalFacts')).toEqual(sorted(inboxItem.facts!));
+    expect(sorted(inboxItem.titleParts!)).toEqual(keysOf('ApprovalTitleParts'));
   });
 
   it('ApprovalRequestDetail: same fields (record / form / workflow / can)', () => {
@@ -562,6 +566,7 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(detailForm)).toEqual(nested('ApprovalRequestDetail', 'form'));
     expect(sorted(requestDetail.workflow)).toEqual(nested('ApprovalRequestDetail', 'workflow'));
     expect(sorted(requestDetail.can)).toEqual(nested('ApprovalRequestDetail', 'can'));
+    expect(sorted(requestDetail.planStops![0]!)).toEqual(Object.keys(schemas().ApprovalPlanStops?.items?.properties ?? {}).sort());
     // §11.8.4: record.dataSource values are the phone's (LIVE / SNAPSHOT / HIDDEN).
     const ds = ref(propsOf('ApprovalRequestDetail', 'record'))?.properties?.dataSource as Schema | undefined;
     expect([...(ds?.enum ?? [])].sort()).toEqual([...RECORD_DATA_SOURCES].sort());

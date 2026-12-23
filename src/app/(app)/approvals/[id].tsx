@@ -8,13 +8,15 @@ import { cancelText, SYSTEM_CANCEL_REASONS } from '../../../core/ownPlan';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
   APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
-  type ApprovalAction, type ApprovalCan, type ApprovalDetail, type ApprovalOtherAction, type ApprovalSummary, type PendingDecision,
+  type ApprovalAction, type ApprovalCan, type ApprovalDetail, type ApprovalOtherAction, type ApprovalSummary, type PendingDecision, type PlanStop,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
 import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
-import { formatCount, formatDate, formatDateTime } from '../../../i18n';
+import { formatClock, formatCount, formatDate, formatDateTime } from '../../../i18n';
+import { MASTER_LIST } from '../../../core/masterLists';
+import { useMasters } from '../../../ui/customers';
 import { planApprovalPeriod, planApprovalRows, type PlanApprovalLine } from '../../../core/plans';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
@@ -342,7 +344,10 @@ function ApprovalDetailScreen() {
               testIDPrefix="record"
             />
           ) : planApprovalRows(s.entityKey, d.record.data) ? (
-            <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
+            <>
+              <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
+              {d.planStops ? <PlanStopsList stops={d.planStops} truncated={d.planStopsTruncated} /> : null}
+            </>
           ) : (
             <RecordSummary data={d.record.data} rawSchema={rawSchema} entityKey={s.entityKey} />
             )}
@@ -488,6 +493,51 @@ function PlanApprovalSummary({ entityKey, data }: { entityKey: string; data: Rec
     </View>
   );
 }
+
+/**
+ * Simulator part 2 N4: the outlets of a plan request (backend f7bdeee `planStops`, by day then sequence, at most 500), so
+ * the approver sees where the person will go, not only how many stops: day, sequence, name and code, area / city,
+ * purpose and time window.
+ */
+function PlanStopsList({ stops, truncated }: { stops: readonly PlanStop[]; truncated: boolean }) {
+  const { t, i18n } = useTranslation();
+  const masters = useMasters(PLAN_STOP_LISTS);
+  const days = useMemo(() => {
+    const out = new Map<string, PlanStop[]>();
+    for (const st of stops) {
+      const k = st.date ?? '';
+      out.set(k, [...(out.get(k) ?? []), st]);
+    }
+    return [...out.entries()];
+  }, [stops]);
+  return (
+    <View testID="approval-plan-outlets" style={{ gap: spacing.sm }}>
+      <SectionLabel text={t('plan.approval.outlets')} />
+      {!stops.length ? <Body muted testID="approval-plan-outlets-none">{t('plan.approval.outletsNone')}</Body> : null}
+      {days.map(([date, list]) => (
+        <View key={date || 'none'} style={{ gap: spacing.xs }}>
+          {date ? <Body style={{ fontWeight: '700' }}>{formatDate(date, i18n.language)}</Body> : null}
+          {list.map((st) => {
+            const name = [st.customerName ?? t('plan.approval.someone'), st.customerCode ? `(${st.customerCode})` : null].filter(Boolean).join(' ');
+            const place = [st.areaName, st.city].filter(Boolean).join(', ');
+            const purpose = st.purposeCode ? masters.labelOf(MASTER_LIST.visitPurpose, st.purposeCode) : null;
+            const time = st.timeFrom ? [formatClock(st.timeFrom, i18n.language), st.timeTo ? formatClock(st.timeTo, i18n.language) : null].filter(Boolean).join('–') : null;
+            const detail = [place, purpose, time].filter(Boolean).join(' · ');
+            const seq = st.sequence !== null ? `${formatCount(st.sequence, i18n.language)}. ` : '';
+            return (
+              <View key={st.itemId} testID={`approval-plan-outlet-${st.itemId}`} accessible accessibilityLabel={[`${seq}${name}`, detail].filter(Boolean).join(', ')}>
+                <Body>{`${seq}${name}`}</Body>
+                {detail ? <Body muted>{detail}</Body> : null}
+              </View>
+            );
+          })}
+        </View>
+      ))}
+      {truncated ? <Body muted testID="approval-plan-outlets-truncated">{t('plan.approval.outletsTruncated', { n: formatCount(stops.length, i18n.language) })}</Body> : null}
+    </View>
+  );
+}
+const PLAN_STOP_LISTS = [MASTER_LIST.visitPurpose];
 
 /** What happened to the decision just sent: applied / request moved on (server wins) / refused / no answer. */
 function OutcomeCard({ outcome }: { outcome: Outcome }) {

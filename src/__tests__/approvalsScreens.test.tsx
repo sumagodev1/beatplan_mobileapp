@@ -222,6 +222,34 @@ describe('approval detail', () => {
     expect(screen.queryByText('Rahul Patil · 2027-W01')).toBeNull();
   });
 
+  it('simulator part 2 N4: a daily plan request lists its outlets by day (name, code, area, purpose, time), not only a count', async () => {
+    const data = { kind: 'DAY', periodStart: '2027-01-05', periodEnd: '2027-01-05', ownerName: 'Rahul Patil', itemCount: 2, visitCount: 2, days: [{ date: '2027-01-05', count: 2 }] };
+    const planStops = [
+      { itemId: 's1', date: '2027-01-05', sequence: 1, customerId: 'c1', customerName: 'Shree Traders', customerCode: 'OUT-1', city: 'Pune', areaName: 'Kothrud', purposeCode: null, timeFrom: '10:00', timeTo: '10:30' },
+      { itemId: 's2', date: '2027-01-05', sequence: 2, customerId: 'c2', customerName: 'Patil Store', customerCode: null, city: null, areaName: null, purposeCode: null, timeFrom: null, timeTo: null },
+    ];
+    const d = { ...detail, entityKey: 'plan', record: { ...detail.record!, entityKey: 'plan', data }, form: null, planStops, planStopsTruncated: true };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'plan' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    const list = await screen.findByTestId('approval-plan-outlets');
+    expect(within(list).getByText(formatDate('2027-01-05', 'en'))).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s1')).getByText('1. Shree Traders (OUT-1)')).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s1')).getByText(/^Kothrud, Pune · 10:00/)).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s2')).getByText('2. Patil Store')).toBeTruthy();
+    expect(screen.getByTestId('approval-plan-outlets-truncated')).toBeTruthy();
+  });
+
+  it('N4: an older server (no planStops) keeps the count only', async () => {
+    const data = { kind: 'DAY', periodStart: '2027-01-05', periodEnd: '2027-01-05', ownerName: 'Rahul Patil', itemCount: 2, visitCount: 2 };
+    const d = { ...detail, entityKey: 'plan', record: { ...detail.record!, entityKey: 'plan', data }, form: null, planStops: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'plan' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-plan-summary')).toBeTruthy();
+    expect(screen.queryByTestId('approval-plan-outlets')).toBeNull();
+  });
+
   it('decision buttons and the reason field sit in the sticky footer (MM1)', async () => {
     render(<ApprovalDetailScreen />);
     const footer = await screen.findByTestId('approval-screen-footer');
