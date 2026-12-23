@@ -1008,6 +1008,22 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     expect(discard).toHaveBeenCalled();
   });
 
+  it('review 2 #17: a refused Complete keeps autosaving the form answers', async () => {
+    const v = openVisit(true);
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    jest.spyOn(actions, 'completeVisit').mockRejectedValue(new ApiError('VALIDATION_FAILED', 'nope', false));
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    await toComplete();
+    expect(await screen.findByTestId('visit-form-section')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('visit-form-orderValue'), '1200');
+    fireEvent.changeText(screen.getByTestId('visit-form-collectionAmount'), '300');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(screen.getByTestId('visit-submit')).toBeTruthy());
+    save.mockClear();
+    await act(async () => screen.unmount());
+    await waitFor(() => expect(save.mock.calls.some(([k]) => k === `visit:form:${v.id}:visit_order`)).toBe(true));
+  });
+
   it('hi / mr: the needs line and notices are translated', async () => {
     for (const lng of ['hi', 'mr']) {
       await setLang(lng);

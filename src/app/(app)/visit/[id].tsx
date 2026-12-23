@@ -359,8 +359,11 @@ function VisitScreen() {
         ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
       };
       const files = [...photos, ...(signature ? [signature] : []), ...docs];
-      vf.session.settle();
+      // Review 2 #17: autosave stops only once the completion is queued (a refusal here keeps the last edits saved).
       if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files))) {
+        vf.session.settle();
+        // an autosave that ran while the completion was queued must not bring the sent answers back
+        if (form) await vf.session.discard().catch(() => undefined);
         await autosave.clear();
         goBack();
       }
