@@ -1510,8 +1510,8 @@
     "waiting_one": "{{n}} position waiting on this phone",
     "waiting_other": "{{n}} positions waiting on this phone",
     "lastSent": "Last sent {{time}}",
-    "dropped_one": "{{count}} old position was removed (phone storage limit).",
-    "dropped_other": "{{count}} old positions were removed (phone storage limit).",
+    "dropped_one": "{{count}} position could not be kept on this phone (storage limit or an invalid reading). Your organization is told how many.",
+    "dropped_other": "{{count}} positions could not be kept on this phone (storage limit or invalid readings). Your organization is told how many.",
     "reason": {
       "NO_CONFIG": "Tracking is not used for you.",
       "MODE_DISABLED": "Your organization does not track location in the background.",
@@ -1523,7 +1523,8 @@
       "OUTSIDE_HOURS": "Outside tracking hours.",
       "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
       "LOGGED_OUT": "Stopped: signed out."
-    }
+    },
+    "uploadPaused": "Positions are kept on this phone and will be sent later ({{reason}})."
   },
   "team": {
     "title": "My team",

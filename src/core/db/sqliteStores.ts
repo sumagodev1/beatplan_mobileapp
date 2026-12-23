@@ -184,10 +184,10 @@ export class SqliteFileRefStore implements FileRefStore {
 
 // ---- PHASE10 §2.2: GPS buffer (`gps_samples`, encrypted DB) ----
 
-type SampleRow = { id: number; t: string; lat: number; lng: number; acc: number | null; speed: number | null; heading: number | null; is_mock: number; battery: number | null; provider: string };
+type SampleRow = { id: number; t: string; lat: number; lng: number; acc: number | null; speed: number | null; heading: number | null; is_mock: number; battery: number | null; provider: string; sent_at?: number | null };
 const sampleOf = (r: SampleRow): StoredSample => ({
   id: r.id, t: r.t, lat: r.lat, lng: r.lng, acc: r.acc, speed: r.speed, heading: r.heading, isMock: !!r.is_mock, battery: r.battery,
-  provider: r.provider as BackgroundSample['provider'],
+  provider: r.provider as BackgroundSample['provider'], sentAt: r.sent_at ?? null,
 });
 const BUFFER_STATE_KEY = 'gps.buffer';
 
@@ -204,11 +204,22 @@ export class SqliteSampleStore implements SampleStore {
     });
   }
   async count() {
-    const r = await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples');
+    const r = await (await this.db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL');
     return r?.n ?? 0;
   }
   async oldest(limit: number) {
-    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples ORDER BY id LIMIT ?', [limit])).map(sampleOf);
+    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE sent_at IS NULL ORDER BY id LIMIT ?', [limit])).map(sampleOf);
+  }
+  async markSent(ids: readonly number[], at: number) {
+    const db = await this.db();
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      await db.runAsync(`UPDATE gps_samples SET sent_at = ? WHERE id IN (${part.map(() => '?').join(',')})`, [at, ...part]);
+    }
+  }
+  async pruneSent(before: number) {
+    const r = await (await this.db()).runAsync('DELETE FROM gps_samples WHERE sent_at IS NOT NULL AND sent_at < ?', [before]);
+    return r.changes;
   }
   async byIds(ids: readonly number[]) {
     if (!ids.length) return [];
@@ -229,7 +240,8 @@ export class SqliteSampleStore implements SampleStore {
   async dropOldest(n: number, keep: readonly number[]) {
     const db = await this.db();
     const notIn = keep.length ? `WHERE id NOT IN (${keep.map(() => '?').join(',')})` : '';
-    const r = await db.runAsync(`DELETE FROM gps_samples WHERE id IN (SELECT id FROM gps_samples ${notIn} ORDER BY id LIMIT ?)`, [...keep, n]);
+    const notInUnsent = notIn ? `${notIn} AND sent_at IS NULL` : 'WHERE sent_at IS NULL';
+    const r = await db.runAsync(`DELETE FROM gps_samples WHERE id IN (SELECT id FROM gps_samples ${notInUnsent} ORDER BY id LIMIT ?)`, [...keep, n]);
     return r.changes;
   }
   async getState(): Promise<BufferState> {

@@ -28,7 +28,8 @@ export function TrackingStatusCard({ testID, showSend = false }: { testID: strin
       <View style={{ gap: spacing.xs }}>
         <Body muted testID={`${testID}-waiting`}>{t('tracking.waiting', { count: tracker.waiting, n: formatCount(tracker.waiting, i18n.language) })}</Body>
         {tracker.lastSentAt ? <Body muted testID={`${testID}-last`}>{t('tracking.lastSent', { time: formatDateTime(tracker.lastSentAt, i18n.language) })}</Body> : null}
-        {tracker.droppedPending ? <Body muted testID={`${testID}-dropped`}>{t('tracking.dropped', { count: tracker.droppedPending })}</Body> : null}
+        {tracker.droppedTotal ? <Body muted testID={`${testID}-dropped`}>{t('tracking.dropped', { count: tracker.droppedTotal })}</Body> : null}
+        {tracker.uploadError ? <Body muted testID={`${testID}-upload-paused`}>{t('tracking.uploadPaused', { reason: tracker.uploadError })}</Body> : null}
       </View>
       {showSend && tracker.waiting > 0 ? <Button testID={`${testID}-send`} variant="secondary" icon="cloudUpload" title={t('tracking.sendNow')} disabled={!online} onPress={() => void actions.uploadGps(true)} /> : null}
     </Card>

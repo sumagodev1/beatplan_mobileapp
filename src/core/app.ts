@@ -202,8 +202,8 @@ export class PreviousUserDataError extends Error {
 export type AuthNotice = { code: AuthNoticeCode; details?: Record<string, unknown> };
 
 // PHASE10 §2.2 (defined before the store: its initial state uses it).
-export type TrackerState = { running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; lastSentAt: number | null; droppedPending: number };
-export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, lastSentAt: null, droppedPending: 0 };
+export type TrackerState = { running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; lastSentAt: number | null; droppedPending: number; droppedTotal: number; uploadError: string | null };
+export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, lastSentAt: null, droppedPending: 0, droppedTotal: 0, uploadError: null };
 
 export const useApp = create<AppStore>(() => ({
   online: true,
@@ -3105,7 +3105,7 @@ export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean 
 }
 async function refreshGpsCounts() {
   const c = await gpsBuffer().counts().catch(() => null);
-  if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending } }));
+  if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null } }));
 }
 async function stopTracker(reason: string) {
   if (windowTimer && reason === 'LOGGED_OUT') {

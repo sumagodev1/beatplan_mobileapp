@@ -27,12 +27,14 @@ describe('GPS buffer', () => {
     expect(await buf.add([sample(1), sample(2, { lat: 200 }), sample(3, { t: 'nope' })])).toBe(1);
     await buf.add([2, 3, 4, 5, 6, 7].map((i) => sample(i)));
     expect(await store.count()).toBe(5);
-    expect((await buf.counts()).droppedPending).toBe(2);
+    // 2 invalid samples + 2 over the cap: none is lost silently (review H3 / M10).
+    expect((await buf.counts()).droppedPending).toBe(4);
     expect((await store.oldest(1))[0]!.t).toBe(sample(3).t);
     const sent: BatchWire[] = [];
     await buf.upload(async (b) => (sent.push(b), ok(b)), 'mock');
-    expect(sent[0]!.meta).toEqual({ provider: 'mock', droppedOnDevice: 2 });
+    expect(sent[0]!.meta).toEqual({ provider: 'mock', droppedOnDevice: 4 });
     expect((await buf.counts()).droppedPending).toBe(0);
+    expect((await buf.counts()).droppedTotal).toBe(4);
   });
 
   it('splits into ≤ 500 samples per batch, deletes only after the answer', async () => {
@@ -65,17 +67,106 @@ describe('GPS buffer', () => {
     expect(await store.count()).toBe(0);
   });
 
-  it('a 4xx refusal (malformed) drops that batch and continues; 5xx / 429 stop and keep it', async () => {
+  it.each([401, 403, 408, 409, 426, 429, 500, 503])('review H3: HTTP %i stops the upload and keeps the whole batch (same batchId next time)', async (status) => {
     const { store, buf } = mk();
-    await buf.add([1, 2].map((i) => sample(i)));
-    await buf.upload(async () => {
-      throw Object.assign(new Error('busy'), { status: 503 });
+    await buf.add(Array.from({ length: 700 }, (_, i) => sample(i)));
+    const ids: string[] = [];
+    const r = await buf.upload(async (b) => {
+      ids.push(b.batchId);
+      throw Object.assign(new Error('refused'), { status, code: status === 403 ? 'CONSENT_REQUIRED' : undefined });
     }, 'mock');
-    expect(await store.count()).toBe(2);
-    await buf.upload(async () => {
-      throw Object.assign(new Error('bad'), { status: 400 });
-    }, 'mock');
+    expect(r).toMatchObject({ sent: 0, dropped: 0 });
+    expect(ids).toHaveLength(1);
+    expect(await store.count()).toBe(700);
+    const c = await buf.counts();
+    expect(c).toMatchObject({ droppedPending: 0, droppedTotal: 0, lastError: status === 403 ? 'CONSENT_REQUIRED' : `HTTP_${status}` });
+    const again: string[] = [];
+    await buf.upload(async (b) => (again.push(b.batchId), ok(b)), 'mock');
+    expect(again[0]).toBe(ids[0]);
     expect(await store.count()).toBe(0);
+    expect((await buf.counts()).lastError).toBeNull();
+  });
+
+  it.each([400, 413, 422])('review H3: HTTP %i splits the batch to find the bad sample; only it is dropped, counted and reported', async (status) => {
+    const { store, buf } = mk();
+    await buf.add(Array.from({ length: 9 }, (_, i) => sample(i)));
+    const badT = sample(6).t;
+    const accepted: string[] = [];
+    const batchIds = new Set<string>();
+    const bodies: BatchWire[] = [];
+    const r = await buf.upload(async (b) => {
+      bodies.push(b);
+      expect(batchIds.has(b.batchId)).toBe(false); // a refused id is never re-used for other content
+      batchIds.add(b.batchId);
+      if (b.samples.some((x) => x.recordedAt === badT)) throw Object.assign(new Error('bad'), { status });
+      accepted.push(...b.samples.map((x) => x.recordedAt));
+      return ok(b);
+    }, 'mock');
+    expect(r.dropped).toBe(1);
+    expect(accepted.sort()).toEqual(Array.from({ length: 9 }, (_, i) => sample(i).t).filter((t) => t !== badT).sort());
+    expect(await store.count()).toBe(0);
+    expect((await buf.counts()).droppedTotal).toBe(1);
+    // The next batch after the drop reports it (once).
+    const drop = bodies.findIndex((b) => b.samples.length === 1 && b.samples[0]!.recordedAt === badT);
+    const reported = bodies.slice(drop + 1).filter((b) => b.meta?.droppedOnDevice);
+    expect(reported.map((b) => b.meta!.droppedOnDevice)).toEqual([1]);
+    expect((await buf.counts()).droppedPending).toBe(0);
+  });
+
+  it('review M10: two uploads at once share one run — no sample under two batch ids', async () => {
+    const { buf } = mk();
+    await buf.add(Array.from({ length: 600 }, (_, i) => sample(i)));
+    const seen = new Map<string, string>();
+    let calls = 0;
+    const send = async (b: BatchWire) => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 5));
+      for (const x of b.samples) {
+        expect(seen.get(x.recordedAt) ?? b.batchId).toBe(b.batchId);
+        seen.set(x.recordedAt, b.batchId);
+      }
+      return ok(b);
+    };
+    const [a, b2] = await Promise.all([buf.upload(send, 'mock'), buf.upload(send, 'mock')]);
+    expect(a).toBe(b2);
+    expect(calls).toBe(2);
+    expect(seen.size).toBe(600);
+  });
+
+  it('review M10: samples dropped by the cap while a batch is in flight stay counted (the upload does not overwrite the count)', async () => {
+    const { buf } = mk(3);
+    await buf.add([1, 2, 3].map((i) => sample(i)));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const up = buf.upload(async (b) => {
+      await gate;
+      return ok(b);
+    }, 'mock');
+    await new Promise((r) => setTimeout(r, 0));
+    await buf.add([4, 5].map((i) => sample(i)));
+    expect((await buf.counts()).droppedPending).toBe(2); // the in-flight batch is never dropped; the newest go
+    release();
+    await up;
+    expect(await buf.counts()).toMatchObject({ droppedPending: 2, droppedTotal: 2 });
+    await buf.add([sample(6)]);
+    const next: BatchWire[] = [];
+    await buf.upload(async (b) => (next.push(b), ok(b)), 'mock');
+    expect(next[0]!.meta).toEqual({ provider: 'mock', droppedOnDevice: 2 });
+  });
+
+  it('review M15: sent samples stay for the own map (not re-sent), and are pruned after 36 h', async () => {
+    const { store, buf, tick } = mk();
+    await buf.add([1, 2, 3].map((i) => sample(i)));
+    await buf.upload(ok, 'mock');
+    expect(await store.count()).toBe(0);
+    expect(await store.since('2026-12-22T00:00:00Z', 100)).toHaveLength(3);
+    let sends = 0;
+    await buf.upload(async (b) => (sends++, ok(b)), 'mock');
+    expect(sends).toBe(0);
+    tick(37 * 3_600_000);
+    await buf.add([sample(4)]);
+    await buf.upload(ok, 'mock');
+    expect((await store.since('2026-12-22T00:00:00Z', 100)).map((s) => s.t)).toEqual([sample(4).t]);
   });
 
   it('due: at 200 samples, after 15 minutes, or never sent', async () => {

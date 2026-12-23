@@ -12,7 +12,7 @@ let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 /** Set while the database file is being destroyed: nobody may open (or re-create) it until that finishes. */
 let destroying: Promise<void> | null = null;
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS customers (
      id TEXT PRIMARY KEY NOT NULL, code TEXT, name TEXT NOT NULL, phone TEXT, category TEXT,
      address TEXT, lat REAL, lng REAL, version INTEGER, updated_at INTEGER NOT NULL);
@@ -138,6 +138,10 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS gps_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
      acc REAL, speed REAL, heading REAL, is_mock INTEGER NOT NULL DEFAULT 0, battery REAL, provider TEXT NOT NULL);
    CREATE INDEX IF NOT EXISTS idx_gps_samples_t ON gps_samples(t);`,
+  // Review M15: sent samples stay (sent_at set) for the own day map until pruned; NULL = waiting (rows of phones that
+  // already hold Phase 10 data are all unsent, which is what they are).
+  `ALTER TABLE gps_samples ADD COLUMN sent_at INTEGER;
+   CREATE INDEX IF NOT EXISTS idx_gps_samples_sent ON gps_samples(sent_at, id);`,
 ];
 
 async function getKey(): Promise<string> {

@@ -15,26 +15,44 @@ export const BATCH_MAX = 500;
 export const UPLOAD_AT = 200;
 export const UPLOAD_EVERY_MS = 15 * 60_000;
 
-export type StoredSample = BackgroundSample & { id: number };
+export type StoredSample = BackgroundSample & { id: number; sentAt?: number | null };
 export type InFlight = { batchId: string; ids: number[]; dropped: number };
+/** Sent samples stay on the phone this long for the own day map (review M15), then they are pruned. */
+export const KEEP_SENT_MS = 36 * 3_600_000;
 
 export interface SampleStore {
   append(samples: readonly BackgroundSample[]): Promise<void>;
+  /** Samples not sent yet. */
   count(): Promise<number>;
-  /** Oldest first. */
+  /** Oldest unsent first. */
   oldest(limit: number): Promise<StoredSample[]>;
   byIds(ids: readonly number[]): Promise<StoredSample[]>;
+  /** Deletes samples (refused as invalid; never sent ones the server has). */
   remove(ids: readonly number[]): Promise<void>;
-  /** Drops the oldest `n` samples not in `keep`; returns how many were dropped. */
+  /** The server has these: kept for the own map until `pruneSent`, never sent again. */
+  markSent(ids: readonly number[], at: number): Promise<void>;
+  /** Deletes sent samples sent before `before`. */
+  pruneSent(before: number): Promise<number>;
+  /** Drops the oldest `n` UNSENT samples not in `keep`; returns how many were dropped. */
   dropOldest(n: number, keep: readonly number[]): Promise<number>;
   /** Small key/value state (in-flight batch, dropped counter, last upload). */
   getState(): Promise<BufferState>;
   setState(s: BufferState): Promise<void>;
-  /** Samples recorded since an ISO time, oldest first (own map / timeline). */
+  /** Samples recorded since an ISO time (sent or not), oldest first (own map / timeline). */
   since(iso: string, limit: number): Promise<StoredSample[]>;
 }
-export type BufferState = { inFlight: InFlight | null; droppedPending: number; lastSentAt: number | null; lastResult: BatchAnswer | null };
-export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, lastSentAt: null, lastResult: null };
+export type BufferState = {
+  inFlight: InFlight | null;
+  /** Dropped since the last accepted batch — reported to the server as meta.droppedOnDevice. */
+  droppedPending: number;
+  /** Every sample ever dropped on this phone for this session (cap, refused as invalid) — shown to the person. */
+  droppedTotal: number;
+  lastSentAt: number | null;
+  lastResult: BatchAnswer | null;
+  /** Why the last upload stopped (error code / HTTP status), null after a good one. */
+  lastError: string | null;
+};
+export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null };
 
 export type BatchWire = {
   batchId: string;
@@ -50,8 +68,8 @@ export function wireSample(s: BackgroundSample): BatchWire['samples'][number] {
     recordedAt: s.t,
     lat: s.lat,
     lng: s.lng,
-    accuracyM: s.acc != null && Number.isFinite(s.acc) && s.acc >= 0 ? s.acc : 9999,
-    ...(s.speed != null && s.speed >= 0 ? { speedMps: s.speed } : {}),
+    accuracyM: s.acc != null && Number.isFinite(s.acc) && s.acc >= 0 ? Math.min(s.acc, 100_000) : 9999,
+    ...(s.speed != null && s.speed >= 0 && s.speed <= 1000 ? { speedMps: s.speed } : {}),
     ...(s.heading != null && s.heading >= 0 && s.heading < 360 ? { headingDeg: s.heading } : {}),
     ...(s.battery != null && s.battery >= 0 && s.battery <= 100 ? { batteryPct: Math.round(s.battery) } : {}),
     ...(s.isMock ? { isMock: true } : {}),
@@ -60,30 +78,69 @@ export function wireSample(s: BackgroundSample): BatchWire['samples'][number] {
 
 const valid = (s: BackgroundSample) => Number.isFinite(s.lat) && Number.isFinite(s.lng) && Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180 && !Number.isNaN(Date.parse(s.t));
 
+/**
+ * Review H3: the ONLY answers that say "this batch's content will never be accepted" (validation / too large). The
+ * batch is split in halves to find the bad sample; a single refused sample is dropped and counted. Every other answer
+ * (403 consent / module / subscription / device, 401, 409 in progress, 426 update, 429, 5xx, network) stops the
+ * upload and keeps the batch for later with the SAME batchId.
+ */
+export const REFUSED_CONTENT = new Set([400, 413, 422]);
+const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
+const codeOf = (e: unknown) => {
+  const c = (e as { code?: unknown } | null)?.code;
+  if (typeof c === 'string') return c;
+  const st = statusOf(e);
+  return typeof st === 'number' ? `HTTP_${st}` : 'NETWORK_ERROR';
+};
+
+export type UploadResult = { sent: number; batches: number; dropped: number; stoppedBy: unknown };
+
 export class GpsBuffer {
+  private running: Promise<UploadResult> | null = null;
+  private stateLock: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly store: SampleStore,
     private readonly deps: { uuid: () => string; now: () => number; cap?: number },
   ) {}
 
-  /** Keeps valid samples; over the cap the oldest (never the in-flight batch) are dropped and counted. */
+  /** Review M10: every read-modify-write of the state goes through one queue (add / upload never overwrite each other). */
+  private withState<T>(fn: (st: BufferState) => Promise<{ next?: BufferState; out: T }>): Promise<T> {
+    const run = this.stateLock.then(async () => {
+      const { next, out } = await fn(await this.store.getState());
+      if (next) await this.store.setState(next);
+      return out;
+    });
+    this.stateLock = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Keeps valid samples; over the cap the oldest unsent (never the in-flight batch) are dropped and counted. */
   async add(samples: readonly BackgroundSample[]): Promise<number> {
     const ok = samples.filter(valid);
-    if (!ok.length) return 0;
-    await this.store.append(ok);
+    const invalid = samples.length - ok.length;
+    if (ok.length) await this.store.append(ok);
     const cap = this.deps.cap ?? BUFFER_CAP;
-    const over = (await this.store.count()) - cap;
-    if (over > 0) {
-      const st = await this.store.getState();
-      const dropped = await this.store.dropOldest(over, st.inFlight?.ids ?? []);
-      await this.store.setState({ ...st, droppedPending: st.droppedPending + dropped });
-    }
+    await this.withState(async (st) => {
+      const over = (await this.store.count()) - cap;
+      const dropped = invalid + (over > 0 ? await this.store.dropOldest(over, st.inFlight?.ids ?? []) : 0);
+      return dropped ? { next: { ...st, droppedPending: st.droppedPending + dropped, droppedTotal: st.droppedTotal + dropped }, out: null } : { out: null };
+    });
     return ok.length;
   }
 
-  async counts(): Promise<{ waiting: number; lastSentAt: number | null; droppedPending: number; lastResult: BatchAnswer | null }> {
+  /** Samples lost before they reached the buffer (e.g. the OS hand-over overflowed): counted like the cap. */
+  async countDropped(n: number): Promise<void> {
+    if (n <= 0) return;
+    await this.withState(async (st) => ({ next: { ...st, droppedPending: st.droppedPending + n, droppedTotal: st.droppedTotal + n }, out: null }));
+  }
+
+  async counts(): Promise<{ waiting: number; lastSentAt: number | null; droppedPending: number; droppedTotal: number; lastResult: BatchAnswer | null; lastError: string | null }> {
     const [waiting, st] = await Promise.all([this.store.count(), this.store.getState()]);
-    return { waiting, lastSentAt: st.lastSentAt, droppedPending: st.droppedPending, lastResult: st.lastResult };
+    return { waiting, lastSentAt: st.lastSentAt, droppedPending: st.droppedPending, droppedTotal: st.droppedTotal, lastResult: st.lastResult, lastError: st.lastError };
   }
 
   /** Should an upload run now (count threshold or timer)? */
@@ -94,21 +151,29 @@ export class GpsBuffer {
   }
 
   /**
-   * Sends every waiting sample in batches. `send` returns the server answer or throws (network / 5xx → stop, retry
-   * later with the same batch; a 4xx refusal of a malformed batch drops it so the buffer never wedges).
+   * Sends every waiting sample in batches. `send` returns the server answer or throws. Review M10: one upload at a
+   * time — a second call while one runs gets the same promise (no sample is sent under two batch ids).
    */
-  async upload(send: (b: BatchWire) => Promise<BatchAnswer>, provider: BackgroundSample['provider'], maxBatches = 40): Promise<{ sent: number; batches: number; stoppedBy: unknown }> {
+  upload(send: (b: BatchWire) => Promise<BatchAnswer>, provider: BackgroundSample['provider'], maxBatches = 40): Promise<UploadResult> {
+    this.running ??= this.uploadOnce(send, provider, maxBatches).finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async uploadOnce(send: (b: BatchWire) => Promise<BatchAnswer>, provider: BackgroundSample['provider'], maxBatches: number): Promise<UploadResult> {
     let sent = 0;
     let batches = 0;
+    let dropped = 0;
     for (let i = 0; i < maxBatches; i++) {
-      let st = await this.store.getState();
-      if (!st.inFlight) {
+      const flight = await this.withState(async (st) => {
+        if (st.inFlight) return { out: st.inFlight };
         const next = await this.store.oldest(BATCH_MAX);
-        if (!next.length) break;
-        st = { ...st, inFlight: { batchId: this.deps.uuid(), ids: next.map((s) => s.id), dropped: st.droppedPending }, droppedPending: 0 };
-        await this.store.setState(st);
-      }
-      const flight = st.inFlight!;
+        if (!next.length) return { out: null };
+        const f: InFlight = { batchId: this.deps.uuid(), ids: next.map((s) => s.id), dropped: st.droppedPending };
+        return { next: { ...st, inFlight: f, droppedPending: 0 }, out: f };
+      });
+      if (!flight) break;
       const rows = await this.store.byIds(flight.ids);
       const body: BatchWire = {
         batchId: flight.batchId,
@@ -118,22 +183,36 @@ export class GpsBuffer {
       };
       try {
         const answer = rows.length ? await send(body) : null;
-        await this.store.remove(flight.ids);
-        await this.store.setState({ ...(await this.store.getState()), inFlight: null, lastSentAt: this.deps.now(), ...(answer ? { lastResult: answer } : {}) });
+        const at = this.deps.now();
+        await this.store.markSent(flight.ids, at);
+        await this.withState(async (st) => ({ next: { ...st, inFlight: null, lastSentAt: at, lastError: null, ...(answer ? { lastResult: answer } : {}) }, out: null }));
         sent += rows.length;
         batches += 1;
       } catch (e) {
-        const status = (e as { status?: number }).status;
-        if (typeof status === 'number' && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) {
-          // The server will never take this batch (malformed): drop it, keep going.
-          await this.store.remove(flight.ids);
-          await this.store.setState({ ...(await this.store.getState()), inFlight: null });
+        const status = statusOf(e);
+        if (typeof status === 'number' && REFUSED_CONTENT.has(status)) {
+          if (flight.ids.length > 1) {
+            // Split: the first half goes again under a NEW batch id (the server keeps its answer for the old one);
+            // the second half is back in the queue. The count reported as dropped stays with the first half.
+            const half = flight.ids.slice(0, Math.ceil(flight.ids.length / 2));
+            await this.withState(async (st) => ({ next: { ...st, inFlight: { batchId: this.deps.uuid(), ids: half, dropped: flight.dropped } }, out: null }));
+          } else {
+            // One sample the server will never take: dropped, counted, reported with the next batch.
+            await this.store.remove(flight.ids);
+            dropped += flight.ids.length;
+            await this.withState(async (st) => ({
+              next: { ...st, inFlight: null, droppedPending: st.droppedPending + flight.dropped + flight.ids.length, droppedTotal: st.droppedTotal + flight.ids.length, lastError: codeOf(e) },
+              out: null,
+            }));
+          }
           continue;
         }
-        return { sent, batches, stoppedBy: e };
+        await this.withState(async (st) => ({ next: { ...st, lastError: codeOf(e) }, out: null }));
+        return { sent, batches, dropped, stoppedBy: e };
       }
     }
-    return { sent, batches, stoppedBy: null };
+    await this.store.pruneSent(this.deps.now() - KEEP_SENT_MS).catch(() => 0);
+    return { sent, batches, dropped, stoppedBy: null };
   }
 }
 
@@ -142,14 +221,17 @@ export class MemorySampleStore implements SampleStore {
   rows: StoredSample[] = [];
   private seq = 0;
   private state: BufferState = { ...EMPTY_STATE };
+  private unsent() {
+    return this.rows.filter((r) => r.sentAt == null);
+  }
   async append(samples: readonly BackgroundSample[]) {
-    for (const s of samples) this.rows.push({ ...s, id: ++this.seq });
+    for (const s of samples) this.rows.push({ ...s, id: ++this.seq, sentAt: null });
   }
   async count() {
-    return this.rows.length;
+    return this.unsent().length;
   }
   async oldest(limit: number) {
-    return this.rows.slice(0, limit);
+    return this.unsent().slice(0, limit);
   }
   async byIds(ids: readonly number[]) {
     const set = new Set(ids);
@@ -159,11 +241,20 @@ export class MemorySampleStore implements SampleStore {
     const set = new Set(ids);
     this.rows = this.rows.filter((r) => !set.has(r.id));
   }
+  async markSent(ids: readonly number[], at: number) {
+    const set = new Set(ids);
+    this.rows = this.rows.map((r) => (set.has(r.id) ? { ...r, sentAt: at } : r));
+  }
+  async pruneSent(before: number) {
+    const n = this.rows.length;
+    this.rows = this.rows.filter((r) => r.sentAt == null || r.sentAt >= before);
+    return n - this.rows.length;
+  }
   async dropOldest(n: number, keep: readonly number[]) {
     const k = new Set(keep);
     let dropped = 0;
     this.rows = this.rows.filter((r) => {
-      if (dropped < n && !k.has(r.id)) {
+      if (dropped < n && r.sentAt == null && !k.has(r.id)) {
         dropped++;
         return false;
       }
@@ -172,7 +263,7 @@ export class MemorySampleStore implements SampleStore {
     return dropped;
   }
   async getState() {
-    return this.state;
+    return { ...EMPTY_STATE, ...this.state };
   }
   async setState(s: BufferState) {
     this.state = s;

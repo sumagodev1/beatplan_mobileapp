@@ -14,6 +14,7 @@ import type { TrackingConfig } from '../core/fieldwork/contract';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import { MemorySampleStore } from '../core/tracking/buffer';
+import { ApiError } from '../core/api/types';
 import FieldStart from '../app/(app)/field-start';
 import MapScreen from '../app/(app)/map';
 
@@ -170,6 +171,26 @@ describe('field work + tracking', () => {
     expect(screen.getByTestId('map-sample-1')).toBeTruthy();
     expect(screen.getByText(/simulated/)).toBeTruthy();
     expect(screen.getByTestId('map-tracking-send')).toBeTruthy();
+  });
+
+  it('review H3: a 403 (consent changed) keeps every waiting position and says they will be sent later; own map still lists them', async () => {
+    await store.append([0, 1, 2].map((i) => ({ t: new Date(Date.now() - (3 - i) * 60_000).toISOString(), lat: 19.9, lng: 73.7, acc: 10, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' as const })));
+    jest.spyOn(api, 'trackingBatch').mockRejectedValue(new ApiError('CONSENT_REQUIRED', 'Accept first', false, {}, 403));
+    await act(async () => {
+      await actions.uploadGps(true);
+    });
+    expect(await store.count()).toBe(3);
+    expect(useApp.getState().tracker).toMatchObject({ waiting: 3, droppedTotal: 0, uploadError: 'CONSENT_REQUIRED' });
+    render(<MapScreen />);
+    expect(await screen.findByTestId('map-tracking-upload-paused')).toHaveTextContent(/CONSENT_REQUIRED/);
+    expect(screen.queryByTestId('map-tracking-dropped')).toBeNull();
+    jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
+    await act(async () => {
+      await actions.uploadGps(true);
+    });
+    expect(useApp.getState().tracker).toMatchObject({ waiting: 0, uploadError: null });
+    // Review M15: sent positions stay on the own day map.
+    expect(await actions.todaysSamples()).toHaveLength(3);
   });
 
   it('start blocked before check-in: explains and links to attendance', async () => {
