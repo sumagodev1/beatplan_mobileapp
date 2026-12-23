@@ -5,7 +5,7 @@
  */
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import i18n from '../i18n';
+import i18n, { formatDay } from '../i18n';
 import { ApiError } from '../core/api/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -296,6 +296,23 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     expect(out).not.toHaveBeenCalled();
     await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
     await waitFor(() => expect(out).toHaveBeenCalled());
+  });
+
+  it('P10-S1: a day left open past midnight is the one shown and checked out; an automatic check-out says so', async () => {
+    const open = { id: 'a0', date: '2026-12-01', checkInAt: '2026-12-01T16:30:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' };
+    const wd = jest.spyOn(actions, 'workingDay').mockResolvedValue({ day: open, today: '2026-12-02', carried: true } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    const first = render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-open-earlier', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('attendance-day')).toHaveTextContent(formatDay('2026-12-01', 'en'));
+    expect(screen.getByText(i18n.t('attendance.openDayLabel'))).toBeTruthy();
+    expect((await screen.findAllByTestId('attendance-check-out', {}, { timeout: 4000 })).length).toBeGreaterThan(0);
+    first.unmount();
+    wd.mockResolvedValue({ day: { ...open, checkOutAt: '2026-12-01T18:30:00.000Z' }, today: '2026-12-01', carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ flags: ['AUTO_CHECKOUT'] });
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-auto-checkout', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByTestId('attendance-open-earlier')).toBeNull();
   });
 
   it('BLOCK: a cancelled selfie checks nothing in; a taken one goes with the check-in', async () => {

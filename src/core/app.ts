@@ -39,7 +39,7 @@ import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
 import type { PushAdapter } from './native/types';
-import type { Visit } from './db/models';
+import type { Attendance, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
@@ -2249,16 +2249,20 @@ export const actions = {
    */
   async attendanceCheckIn(loc: Coords | null, selfie: NewFileRef | null = null) {
     assertFieldAction('attendance.mark');
-    const date = todayStr();
-    const existing = await repos.attendance.forDate(date);
-    if (existing?.checkInAt) return;
+    // P10-S1: an earlier day still open (night shift / left open past midnight) is checked out first — the server
+    // refuses CONFLICT OPEN_DAY_EXISTS otherwise; never a silent return.
+    const { day: existing, today: date, carried } = await actions.workingDay();
+    if (carried && existing) throw new ApiError('CONFLICT', 'Check out of your earlier day first', false, { reason: 'OPEN_DAY_EXISTS', date: existing.date, dayId: existing.id });
+    if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     const id = existing?.id ?? uuid();
+    // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
+    const earlierOut = (await engine.listOperations()).filter((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.entityId !== id && o.status !== 'SYNCED').at(-1);
     const rec = { id, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
     if (selfie) await refreshCounts();
@@ -2267,8 +2271,10 @@ export const actions = {
   },
   async attendanceCheckOut(loc: Coords | null) {
     assertFieldAction('attendance.mark');
-    const a = await repos.attendance.forDate(todayStr());
-    if (!a?.checkInAt || a.checkOutAt) return;
+    // P10-S1: the open day may be an earlier one (night shift / left open past midnight); it is the one closed.
+    const { day: a } = await actions.workingDay();
+    if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+    if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -2291,7 +2297,7 @@ export const actions = {
   async startFieldWork(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     if (!startFieldWorkStep(get().bootstrap)) throw new ApiError('VALIDATION_FAILED', 'Start field work is off', false, [{ path: 'action', code: 'NOT_ALLOWED' }]);
-    const a = await repos.attendance.forDate(todayStr());
+    const { day: a } = await actions.workingDay();
     if (!a?.checkInAt || a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'The day is not open', false, { reason: a?.checkOutAt ? 'DAY_CHECKED_OUT' : 'ATTENDANCE_REQUIRED' });
     const extras = await repos.attendance.extras(a.id);
     if (extras.fieldWorkStartedAt) return;
@@ -2306,9 +2312,19 @@ export const actions = {
     await afterLocalWrite();
     await actions.syncTracking();
   },
-  /** Today's field-work start (local copy; the server's record replaces it after sync). */
+  /**
+   * P10-S1: the attendance day the actions work on — the latest day still open (a night shift, a day left open past
+   * midnight), else today's row (organization day). `carried` = the open day is an earlier date than today.
+   */
+  async workingDay(): Promise<{ day: WithSync<Attendance> | null; today: string; carried: boolean }> {
+    const today = todayStr();
+    const open = await repos.attendance.openDay(today);
+    if (open) return { day: open, today, carried: open.date < today };
+    return { day: await repos.attendance.forDate(today), today, carried: false };
+  },
+  /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {
-    const a = await repos.attendance.forDate(todayStr());
+    const { day: a } = await actions.workingDay();
     if (!a) return null;
     const v = (await repos.attendance.extras(a.id)).fieldWorkStartedAt;
     return typeof v === 'string' ? v : null;
@@ -2320,7 +2336,8 @@ export const actions = {
     listenToBackground();
     const s = get();
     if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
-    const a = await repos.attendance.forDate(todayStr()).catch(() => null);
+    // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
+    const a = await actions.workingDay().then((w) => w.day, () => null);
     const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
     const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
       startFieldWorkStep: startFieldWorkStep(s.bootstrap),
@@ -2791,7 +2808,7 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
   if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
-    const day = await repos.attendance.forDate(todayStr());
+    const { day } = await actions.workingDay();
     const started = day ? (await repos.attendance.extras(day.id)).fieldWorkStartedAt : null;
     const gate = attendanceGate(boot.policy?.visit, day, { step: startFieldWorkStep(boot), startedAt: typeof started === 'string' ? started : null });
     if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
@@ -3228,7 +3245,7 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     add(task?.customerId);
   }
   if (op.entity === 'visit') {
-    const dayId = (await repos.attendance.forDate(todayStr()))?.id;
+    const dayId = (await actions.workingDay()).day?.id;
     add(dayId);
     // Review M11: a visit waits for today's "Start field work" that has not reached the server yet (never in the
     // same batch: the engine sends a child only after its parent is SYNCED).

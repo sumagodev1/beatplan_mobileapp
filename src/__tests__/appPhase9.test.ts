@@ -4,7 +4,7 @@
  * queued offline with its operation id and sent on the next sync.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, fileQueue, i18n, repos, useApp } from '../core/app';
+import { actions, api, engine, fileQueue, i18n, orgToday, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
@@ -561,6 +561,74 @@ describe('P10-B1: the visit purpose form on the completion', () => {
     expect(await actions.visitForm('visit_order')).toEqual({ status: 'UNAVAILABLE' });
     fetch.mockRejectedValue(Object.assign(new Error('net'), { code: 'NETWORK' }));
     expect(await actions.visitForm('visit_order')).toEqual({ status: 'NOT_CACHED' });
+  });
+});
+
+describe('P10-S1: a day left open past midnight', () => {
+  const day = (over: Record<string, unknown> = {}) => ({
+    id: 'att-y', date: '2026-12-22', checkInAt: '2026-12-22T16:30:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null,
+    version: 2, syncStatus: 'SYNCED', ...over,
+  });
+  async function ready() {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+  }
+
+  it('the working day is the latest open day (asked up to the organization day), else today; carried when earlier', async () => {
+    await ready();
+    const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    const w = await actions.workingDay();
+    expect(open).toHaveBeenCalledWith(orgToday());
+    expect(w).toMatchObject({ day: { id: 'att-y' }, carried: w.today > '2026-12-22' });
+    open.mockResolvedValue(null);
+    expect(await actions.workingDay()).toMatchObject({ day: null, carried: false });
+  });
+
+  it('night shift: check-out after midnight closes the open earlier day (not a silent no-op on today)', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    const upsert = jest.spyOn(repos.attendance, 'upsert').mockResolvedValue(undefined);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.attendanceCheckOut({ lat: 18.5, lng: 73.8 } as never);
+    expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ id: 'att-y', date: '2026-12-22', checkOutAt: expect.any(String) });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'attendance', entityId: 'att-y', op: 'UPDATE', payload: { checkOut: true }, baseVersion: 2 });
+  });
+
+  it('never silent: check-in with an earlier day open, twice, check-out with nothing open or already closed', async () => {
+    await ready();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day({ date: '2000-01-01' }) as never);
+    const forDate = jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'OPEN_DAY_EXISTS', date: '2000-01-01' } });
+    open.mockResolvedValue(null);
+    forDate.mockResolvedValue(day({ date: orgToday() }) as never);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_IN' } });
+    forDate.mockResolvedValue(day({ date: orgToday(), checkOutAt: '2026-12-23T12:00:00.000Z' }) as never);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_OUT' } });
+    await expect(actions.attendanceCheckOut(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_OUT' } });
+    forDate.mockResolvedValue(null);
+    await expect(actions.attendanceCheckOut(null)).rejects.toMatchObject({ details: { reason: 'NOT_CHECKED_IN' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a check-out of the earlier day queued offline goes before the new day check-in', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(null);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    jest.spyOn(repos.attendance, 'upsert').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([{ operationId: 'op-out-y', entity: 'attendance', entityId: 'att-y', op: 'UPDATE', status: 'QUEUED', seq: 3 }] as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.attendanceCheckIn(null);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'attendance', op: 'CREATE', payload: { date: orgToday() }, dependsOn: 'op-out-y' });
+  });
+
+  it('start field work and the visit attendance gate use the open earlier day', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ fieldWorkStartedAt: '2026-12-22T17:00:00.000Z' });
+    expect(await actions.fieldWorkStartedAt()).toBe('2026-12-22T17:00:00.000Z');
   });
 });
 

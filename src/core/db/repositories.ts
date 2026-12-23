@@ -414,6 +414,18 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
       return r ? attendanceFromRow(r) : null;
     },
+    /**
+     * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
+     * one), on or before `maxDate`: a night shift or a day left open past midnight.
+     */
+    async openDay(maxDate: string) {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ? ORDER BY a.date DESC LIMIT 1`,
+        [maxDate],
+      );
+      return r ? attendanceFromRow(r) : null;
+    },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(

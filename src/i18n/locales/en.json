@@ -170,7 +170,13 @@
     "checkOutConfirmTitle": "End your day?",
     "checkOutConfirmBody": "You will be checked out for today.",
     "checkOutConfirmOpen_one": "You will be checked out for today. 1 {{visit}} is still in progress.",
-    "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress."
+    "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress.",
+    "openDayLabel": "Open day",
+    "openEarlierTitle": "Your day of {{date}} is still open",
+    "openEarlierBody": "You checked in at {{time}} on {{date}} and have not checked out. Check out to close that day; you can check in for today after that.",
+    "autoCheckoutTitle": "Checked out automatically",
+    "autoCheckoutBody": "The organization's rule closed this day at {{time}}. If that time is wrong, request a correction.",
+    "checkOutWaiting": "Check-out saved on this phone; it is sent when you are online."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -717,7 +723,10 @@
       "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends.",
       "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}.",
       "NO_FIX": "This check-in needs your location. Turn on location and check in again.",
-      "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again."
+      "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again.",
+      "ALREADY_CHECKED_IN": "You have already checked in for this day.",
+      "ALREADY_CHECKED_OUT": "This day is already checked out.",
+      "NOT_CHECKED_IN": "You have not checked in, so there is nothing to check out."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",

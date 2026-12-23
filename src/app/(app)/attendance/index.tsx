@@ -9,7 +9,7 @@ import { Body, Button, Card, CtaBar, Divider, ErrorView, IconChip, ListRow, Load
 import { font, headingLineHeight, radius, shadow, spacing, useTheme } from '../../../ui/theme';
 import { InlineError } from '../../../ui/authComponents';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
-import { ModuleGate } from '../../../ui/moduleGate';
+import { InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { attendanceOfflineAllowed, canRequestCorrection, policyValue } from '../../../core/authz';
 import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clock';
@@ -42,9 +42,13 @@ function AttendanceScreen() {
   const canMark = useCan('attendance.mark');
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
-  const { data: att, loading, error: loadError, reload } = useLocalQuery(() => repos.attendance.forDate(todayStr()));
+  // P10-S1: the day the actions work on — an earlier day still open (night shift / left open past midnight) first.
+  const { data: work, loading, error: loadError, reload } = useLocalQuery(() => actions.workingDay());
+  const att = work?.day ?? null;
+  const carried = !!work?.carried;
+  const dayLabel = att ? formatDay(att.date, i18n.language) : formatDay(new Date(), i18n.language);
   // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
-  const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus]);
+  const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus, att?.checkOutAt]);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
@@ -92,7 +96,7 @@ function AttendanceScreen() {
   async function confirmCheckOut() {
     const meId = useApp.getState().bootstrap?.user.id;
     const wf = useApp.getState().bootstrap?.workflows?.visit;
-    const visits = await repos.visits.listForDate(todayStr(), meId ? { mine: meId } : undefined).catch(() => []);
+    const visits = await repos.visits.listForDate(att?.date ?? todayStr(), meId ? { mine: meId } : undefined).catch(() => []);
     const open = wf ? visits.filter((v) => stateOf(wf, v.status)?.category === 'IN_PROGRESS').length : 0;
     Alert.alert(t('attendance.checkOutConfirmTitle'), open ? t('attendance.checkOutConfirmOpen', { count: open }) : t('attendance.checkOutConfirmBody'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -129,9 +133,9 @@ function AttendanceScreen() {
   }
 
   const action = !canMark ? undefined : !att?.checkInAt ? (
-    <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('in'))} />
+    <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={dayLabel} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('in'))} />
   ) : !att.checkOutAt ? (
-    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={formatDay(new Date(), i18n.language)} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => void confirmCheckOut())} />
+    <CtaBar testID="attendance-check-out" icon="logout" title={t('attendance.checkOut')} subtitle={dayLabel} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => void confirmCheckOut())} />
   ) : undefined;
 
   return (
@@ -140,8 +144,8 @@ function AttendanceScreen() {
       <View style={{ backgroundColor: theme.hero, borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg, ...shadow(theme, 'float') }}>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ gap: 2 }}>
-            <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{t('common.today')}</Text>
-            <Text style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{formatDay(new Date(), i18n.language)}</Text>
+            <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{carried ? t('attendance.openDayLabel') : t('common.today')}</Text>
+            <Text testID="attendance-day" style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{dayLabel}</Text>
           </View>
           {att ? <SyncBadge status={att.syncStatus} /> : null}
         </Row>
@@ -151,6 +155,13 @@ function AttendanceScreen() {
         </Row>
       </View>
       <RecordFlags flags={flags ?? []} testID="attendance-flags" />
+      {carried && att?.checkInAt ? (
+        <InfoNotice testID="attendance-open-earlier" title={t('attendance.openEarlierTitle', { date: dayLabel })} body={t('attendance.openEarlierBody', { time: formatTime(att.checkInAt, i18n.language), date: dayLabel })} />
+      ) : null}
+      {att?.checkOutAt && (flags ?? []).includes('AUTO_CHECKOUT') ? (
+        <InfoNotice testID="attendance-auto-checkout" title={t('attendance.autoCheckoutTitle')} body={t('attendance.autoCheckoutBody', { time: formatTime(att.checkOutAt, i18n.language) })} />
+      ) : null}
+      {att?.checkOutAt && att.syncStatus !== 'SYNCED' ? <Body muted testID="attendance-checkout-waiting">{t('attendance.checkOutWaiting')}</Body> : null}
       {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
       {captureSheet}
       {perm === 'undetermined' ? (

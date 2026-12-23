@@ -109,6 +109,8 @@ export const FIELD_REASONS = [
   'FIELD_WORK_NOT_STARTED',
   // PHASE10 §11.8 / simulator H8: radius rule BLOCK and the check-in had no position.
   'NO_FIX',
+  // P10-S1: phone checks of check-in / check-out (never a silent no-op).
+  'ALREADY_CHECKED_IN', 'ALREADY_CHECKED_OUT', 'NOT_CHECKED_IN',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;
