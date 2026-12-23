@@ -241,6 +241,30 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     expect(discard).toHaveBeenCalledWith('visit:form:v-6');
   });
 
+  it('review 2 #5: a new completion without a follow-up takes the old request away; keep server takes it away too', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ id: 'v-5', customerId: 'c-1', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ _followUpRequested: { kind: 'VISIT', date: '2026-12-28', at: 'x' } });
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    await actions.completeVisit('v-5', 'ORDER', null, null, {});
+    expect(JSON.parse(JSON.stringify(setExtras.mock.calls.at(-1)![1]))).not.toHaveProperty('_followUpRequested');
+
+    const op = { operationId: 'op-fu', entity: 'visit', entityId: 'v-5', op: 'ACTION', action: 'complete', status: 'CONFLICT', payload: { followUp: { kind: 'VISIT', date: '2026-12-28' } }, serverRecord: { id: 'v-5', version: 4 } };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op] as never);
+    jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
+    mockDb.getFirstAsync.mockImplementation((async (sql: string) => (sql.includes('SELECT data FROM visits') ? { data: JSON.stringify({ id: 'v-5', _followUpRequested: { kind: 'VISIT', date: '2026-12-28' } }) } : null)) as never);
+    mockDb.runAsync.mockClear();
+    await actions.resolveConflict('op-fu', 'KEEP_SERVER');
+    mockDb.getFirstAsync.mockImplementation((async () => null) as never);
+    const write = mockDb.runAsync.mock.calls.find((c) => String(c[0]).startsWith('UPDATE visits SET data'));
+    expect(write).toBeTruthy();
+    expect(JSON.parse(String((write![1] as unknown[])[0]))).not.toHaveProperty('_followUpRequested');
+  });
+
   it('limits are checked before anything is queued', async () => {
     await signIn();
     await actions.acceptLocationDisclosure();

@@ -7,8 +7,9 @@
  *
  * The phone keeps what the person asked for next to the visit (`_followUpRequested`, phone-only, kept across pulls) and,
  * once the completion is on the server, looks for the record the server made among the pulled data: the task whose
- * `visitId` is this visit, or the plan item that follows this visit's plan item (else the next item for the same
- * customer on / after the asked day). The visit's event trail is a web read, so an adjusted date is told by comparing
+ * `visitId` is this visit, or the plan item that follows this visit's plan item (else the next FOLLOW_UP item for the
+ * same customer on / after the asked day). A new completion replaces the request; a completion the server's copy
+ * replaced (keep server / removed) takes it away. The visit's event trail is a web read, so an adjusted date is told by comparing
  * the record's day with the asked day.
  */
 import type { VisitFollowUpWire } from './visitWire';
@@ -53,7 +54,7 @@ export function requestedFollowUp(extras: Record<string, unknown> | null | undef
 }
 
 type TaskLike = { id: string; visitId: string | null; dueAt: string | null };
-type ItemLike = { id: string; date: string | null; customerId: string | null; originItemId: string | null; sourceItemId: string | null; origin: { itemId?: string | null } | null; visitId: string | null };
+type ItemLike = { id: string; date: string | null; customerId: string | null; originItemId: string | null; sourceItemId: string | null; origin: { itemId?: string | null } | null; visitId: string | null; source?: string | null };
 
 export type FollowUpResult =
   | { state: 'WAITING'; kind: FollowUpKind; date: string }
@@ -78,7 +79,9 @@ export function followUpResult(
   // The server only moves the day later, so earlier items of the same chain are not this follow-up.
   const others = ctx.items.filter((i) => i.date && i.date >= req.date && i.visitId !== ctx.visitId && !roots.has(i.id));
   const chained = roots.size ? others.filter((i) => (i.originItemId && roots.has(i.originItemId)) || (i.origin?.itemId && roots.has(i.origin.itemId))) : [];
-  const pool = chained.length ? chained : others.filter((i) => i.customerId === ctx.customerId);
+  // Review 2 #5: never an ordinary (recurring) visit of the same customer — only the chained item, or one the server
+  // marks as a follow-up (source FOLLOW_UP, backend 1947570).
+  const pool = chained.length ? chained : others.filter((i) => i.customerId === ctx.customerId && i.source === 'FOLLOW_UP');
   const best = [...pool].sort((a, b) => a.date!.localeCompare(b.date!))[0];
   return best ? done(best.id, best.date!) : { state: 'NOT_ON_PHONE', kind: req.kind, date: req.date };
 }

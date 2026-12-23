@@ -1736,6 +1736,7 @@ export const actions = {
       const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
       for (const f of files) await store.remove(f.id);
       if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
+      for (const r of removed) await forgetFollowUp(r);
       for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
       for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
     }
@@ -2518,6 +2519,8 @@ export const actions = {
   async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE') {
     const closed = choice === 'KEEP_SERVER' ? ((await engine.listOperations()).find((o) => o.operationId === operationId && o.status === 'CONFLICT') ?? null) : null;
     await engine.resolveConflict(operationId, choice);
+    // Review 2 #5: the server's copy won over a completion that asked for a follow-up: it was never asked.
+    if (closed) await forgetFollowUp(closed);
     // Review LOW 9: the server's copy won, so the photos / files only that change carried would upload with no record
     // using them. They go (row + local copy) unless the server's copy, another waiting change or a draft names them.
     if (closed) {
@@ -2958,7 +2961,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
   const extras: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
   // P10-B2: what the person asked for stays next to the visit (phone-only, kept across pulls) to show what the server did.
+  // Review 2 #5: each completion replaces it (none asked → none shown).
   if (patch.followUp) extras[FOLLOW_UP_REQUESTED_KEY] = { ...patch.followUp, at: new Date().toISOString() };
+  else if (action === 'complete' || patch.completedAt !== undefined) extras[FOLLOW_UP_REQUESTED_KEY] = undefined;
   for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {
@@ -3603,6 +3608,15 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/** Review 2 #5: a completion that asked for a follow-up was replaced by the server's copy / removed: no request left. */
+async function forgetFollowUp(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>) {
+  if (op.entity !== 'visit' || !(op.payload as { followUp?: unknown }).followUp) return;
+  const ex = await syncRepos.visits.extras(op.entityId).catch(() => null);
+  if (!ex || ex[FOLLOW_UP_REQUESTED_KEY] === undefined) return;
+  const { [FOLLOW_UP_REQUESTED_KEY]: _gone, ...rest } = ex;
+  void _gone;
+  await syncRepos.visits.setExtras(op.entityId, rest);
 }
 /**
  * Review 2 #2: a check-in an older build made wait for an earlier check-out that can never be sent (refused for good,
