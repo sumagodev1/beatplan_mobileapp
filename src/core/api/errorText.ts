@@ -70,6 +70,8 @@ export function describeError(e: unknown): ErrorText {
       if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
     }
     if (hit) return { key: `errors.field.${hit.code}` };
+    const named = validationIssues(e).map(namedFieldIssue).find((k) => k !== null);
+    if (named) return { key: named };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
     const available = detailNumber(e, 'available');
@@ -158,12 +160,21 @@ export function policyFailures(e: unknown): PasswordRule[] {
   return Array.isArray(rules) ? rules.filter(isPasswordRule) : [];
 }
 
+/** Issues whose text depends on the field (§11.9.8: what a refused task action names): a missing comment, a file that may not be attached. */
+function namedFieldIssue(i: ValidationIssue): string | null {
+  const field = i.path.split('.').at(-1);
+  if (field === 'comment' && i.code === 'REQUIRED') return 'errors.EVIDENCE_REQUIRED_comment';
+  if (/^(fileIds|evidenceFileIds)(\.|$)/.test(i.path.replace(/^payload\./, '')) && i.code === 'NOT_ALLOWED') return 'errors.field.FILE_NOT_ALLOWED';
+  return null;
+}
+
 /** One field-level problem of a 400 VALIDATION_FAILED (PHASE6_CONTRACT §11.8.5: details are always this list). */
 export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
 
 /**
  * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. `details` is the list itself (HTTP errors) or an object with
- * `issues` (sync push results, simulator run M1). Entries without a string path / code are skipped; any other error (or
+ * `issues` (sync push results, simulator run M1; task operations since backend §11.9.8 — older servers sent the bare list,
+ * and such refusals may still be stored on the phone). Entries without a string path / code are skipped; any other error (or
  * another details shape) gives []. Clients translate `code`, never the server's English text.
  */
 export function validationIssues(e: unknown): ValidationIssue[] {

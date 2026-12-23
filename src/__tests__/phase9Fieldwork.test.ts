@@ -505,6 +505,14 @@ describe('§11.1–§11.4 refusal texts', () => {
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: 3.7, required: 10 } }]))).toEqual({ key: 'errors.field.MIN_DURATION_n', params: { minutes: 3, required: 10 } });
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload.purposeCode', code: 'OPTION' }])).key).toBe('errors.field.OPTION');
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'items', code: 'EMPTY' }])).key).toBe('errors.field.EMPTY');
+    // §11.9.8: a field with its own text; any other field or code keeps the general one
+    for (const wrap of [(x: unknown) => x, (x: unknown) => ({ issues: x })]) {
+      const key = (path: string, code: string) => describeError(new ApiError('VALIDATION_FAILED', 'x', false, wrap([{ path, code }]))).key;
+      expect(key('comment', 'REQUIRED')).toBe('errors.EVIDENCE_REQUIRED_comment');
+      expect(key('payload.evidenceFileIds.0', 'NOT_ALLOWED')).toBe('errors.field.FILE_NOT_ALLOWED');
+      expect(key('comment', 'TOO_LONG')).toBe('errors.VALIDATION_FAILED');
+      expect(key('lat', 'NOT_ALLOWED')).toBe('errors.VALIDATION_FAILED');
+    }
     for (const kind of ['photo', 'signature', 'form', 'outcome', 'gps', 'comment']) {
       expect(describeError(new ApiError('EVIDENCE_REQUIRED', 'x', false, { missing: [kind] })).key).toBe(`errors.EVIDENCE_REQUIRED_${kind}`);
     }
