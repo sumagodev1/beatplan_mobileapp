@@ -4,7 +4,7 @@
  * REAL files in an iOS-shaped app container (Documents / Library/Caches / tmp) with a Node implementation of the same
  * LocalFs the app uses (nativeFs is expo-file-system, which only runs on a device).
  */
-import { deleteTempSource, sweepEvidence, tmpRootOf, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
+import { clearLegacyUrlCache, deleteTempSource, sweepEvidence, tmpRootOf, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
 
 type Dirent = { name: string; parentPath: string; isFile(): boolean };
 /* eslint-disable @typescript-eslint/no-require-imports -- Node built-ins, test only (no @types/node in this app) */
@@ -95,5 +95,23 @@ describe('simulator H3: a wipe leaves no capture behind (real files)', () => {
   it('tmp root: iOS container only', () => {
     expect(tmpRootOf('file:///var/mobile/Containers/Data/Application/X/Library/Caches/')).toBe('file:///var/mobile/Containers/Data/Application/X/tmp/');
     expect(tmpRootOf('file:///data/user/0/com.sumago.beatplan/cache/')).toBeNull();
+  });
+});
+
+describe('simulator low: the older build\'s URL cache goes on upgrade (real files)', () => {
+  it('removes Library/Caches/<bundle id> and http-cache once; captures waiting in the cache folder stay', () => {
+    const c = container();
+    const old = c.put(path.join(c.cache, 'com.sumago.beatplan.dev', 'Cache.db'));
+    const blob = c.put(path.join(c.cache, 'com.sumago.beatplan.dev', 'fsCachedData', 'signed-url-response'));
+    const ok = c.put(path.join(c.cache, 'http-cache', 'journal'));
+    const capture = c.put(path.join(c.cache, 'ImagePicker', 'just-taken.jpg'));
+    expect(clearLegacyUrlCache(c.nodeFs, 'com.sumago.beatplan.dev')).toBe(0);
+    for (const f of [old, blob, ok]) expect(fs.existsSync(f)).toBe(false);
+    expect(fs.existsSync(capture)).toBe(true);
+    // a strange id never reaches the file system (no path tricks)
+    const spy = jest.spyOn(c.nodeFs, 'deleteDirectory');
+    clearLegacyUrlCache(c.nodeFs, '../Documents');
+    expect(spy.mock.calls.map((x) => x[1])).toEqual(['http-cache']);
+    fs.rmSync(c.root, { recursive: true, force: true });
   });
 });

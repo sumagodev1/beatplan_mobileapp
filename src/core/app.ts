@@ -73,7 +73,7 @@ import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
+import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
@@ -821,6 +821,10 @@ export const actions = {
       kv.getItem(KEYS.pendingLocationDisclosure),
     ]);
     setPhoneCountry(country);
+    // Simulator low: an older build's HTTP cache (signed URLs with tokens) goes once, signed in or not.
+    if (!(await kv.getItem(KEYS.legacyUrlCacheCleared).catch(() => null))) {
+      if (!clearLegacyUrlCache(nativeFs, env.appId ?? null)) await kv.setItem(KEYS.legacyUrlCacheCleared, '1').catch(() => undefined);
+    }
     const signedIn = !!(at && boot);
     accessToken = signedIn ? at : null;
     const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };

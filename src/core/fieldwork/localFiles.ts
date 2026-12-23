@@ -105,6 +105,24 @@ export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[], opt
 }
 
 /**
+ * Simulator low: the HTTP response cache an older build left behind (iOS NSURLCache keeps it in
+ * `Library/Caches/<bundle id>/`, OkHttp in `cache/http-cache`) may hold signed file URLs with tokens. Removed once on
+ * upgrade (logout and wipe already empty the whole cache folder). Never throws; returns how many deletions failed.
+ */
+export function clearLegacyUrlCache(fs: LocalFs, appId: string | null): number {
+  let failed = 0;
+  for (const name of [appId, 'http-cache']) {
+    if (!name || !/^[\w.-]+$/.test(name)) continue;
+    try {
+      fs.deleteDirectory('cache', name);
+    } catch {
+      failed += 1;
+    }
+  }
+  return failed;
+}
+
+/**
  * Review M8: files in `<documents>/evidence` that nothing refers to any more (a cancelled capture, a removed photo, a
  * discarded draft, an upload whose local copy could not be deleted). Run at app start, before any screen can be
  * capturing. `keep` = every local URI still referenced (file rows not uploaded yet, drafts). Returns how many went.

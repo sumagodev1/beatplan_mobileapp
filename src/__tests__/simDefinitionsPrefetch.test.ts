@@ -25,7 +25,7 @@ jest.mock('../core/security/biometric', () => ({
   authenticateBiometric: jest.fn(async () => 'success'),
 }));
 jest.mock('../config/env', () => ({
-  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0, appId: 'com.sumago.beatplan.test' },
 }));
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted'), getLocation: jest.fn(async () => null) }));
@@ -63,4 +63,23 @@ it('simulator M14: a cold start while signed in sends waiting work at once (not 
   expect(useApp.getState().session).toBe('signedIn');
   expect(sync).toHaveBeenCalled();
   sync.mockRestore();
+});
+
+it('simulator low: the older build\'s URL cache is cleared once per install at start, not at every start', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const files = require('../core/fieldwork/localFiles') as typeof import('../core/fieldwork/localFiles');
+  const clear = jest.spyOn(files, 'clearLegacyUrlCache').mockReturnValue(0);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { kv, KEYS } = require('../core/storage') as typeof import('../core/storage');
+  await kv.removeItem(KEYS.legacyUrlCacheCleared);
+  const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null);
+  actions.dispose();
+  await actions.start();
+  expect(clear).toHaveBeenCalledTimes(1);
+  expect(clear.mock.calls[0]![1]).toBe('com.sumago.beatplan.test');
+  actions.dispose();
+  await actions.start();
+  expect(clear).toHaveBeenCalledTimes(1);
+  sync.mockRestore();
+  clear.mockRestore();
 });

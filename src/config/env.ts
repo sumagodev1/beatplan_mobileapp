@@ -36,6 +36,8 @@ export const env = {
   /** EAS project id (absent → Expo push tokens unavailable, push forced to MOCK). */
   easProjectId: extra.eas?.projectId ?? null,
   appVersion: Constants.expoConfig?.version ?? '0.0.0',
+  /** Bundle id / package of this build (null in Expo Go / web). */
+  appId: Constants.executionEnvironment !== ExecutionEnvironment.StoreClient && Platform.OS !== 'web' ? (Application.applicationId ?? null) : null,
   /** Mock server latency (undefined = realistic default). Tests set 0. */
   mockLatencyMs: undefined as number | undefined,
   get buildNumber() {
