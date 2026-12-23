@@ -7,7 +7,7 @@ import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
 import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
-import { DROPPED_OWN_PLAN } from '../ownPlan';
+import { DROPPED_OWN_PLAN, dropNote } from '../ownPlan';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { FIELD_ENTITY_DATASET, fieldRowOfServerRecord, isFieldDataset, parseStoredRecord, planFieldChange, type FieldRecordRow } from '../fieldwork/records';
@@ -100,6 +100,9 @@ export function plansWindow(v: unknown): number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366 ? v : PLANS_WINDOW_DAYS;
 }
 
+/** Only active customers assigned to `userId` or in `beatIds` (the ones on this person's beats that day). */
+export type OwnCustomers = { userId: string; beatIds: readonly string[] };
+
 export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
@@ -107,7 +110,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * Limited search (review M15 / L11): the first `limit` live customers whose name or code contains `needle`, in name
      * order — one indexed query, nothing else loaded into memory. Empty needle → [].
      */
-    async search(needle: string, limit = 5, excludeIds: readonly string[] = []): Promise<{ id: string; name: string; code: string | null }[]> {
+    async search(needle: string, limit = 5, excludeIds: readonly string[] = [], own?: OwnCustomers): Promise<{ id: string; name: string; code: string | null }[]> {
       const q = needle.trim().toLowerCase();
       if (!q) return [];
       const d = await db();
@@ -116,8 +119,10 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const rows = await d.getAllAsync<R>(
         `SELECT id, name, code FROM customers
          WHERE (lower(name) LIKE ? ESCAPE '\\' OR lower(coalesce(code,'')) LIKE ? ESCAPE '\\')${ex.length ? ` AND id NOT IN (${ex.map(() => '?').join(',')})` : ''}
+           ${own ? `AND coalesce(active, 1) <> 0
+             AND ((CASE WHEN json_valid(data) THEN json_extract(data, '$.assignedUserId') END) = ? OR id IN (SELECT value FROM json_each(?)))` : ''}
          ORDER BY name LIMIT ?`,
-        [like, like, ...ex, Math.max(1, Math.min(50, limit))],
+        [like, like, ...ex, ...(own ? [own.userId, JSON.stringify(own.beatIds)] : []), Math.max(1, Math.min(50, limit))],
       );
       return rows.map((r) => ({ id: String(r.id), name: String(r.name), code: str(r.code) }));
     },
@@ -726,9 +731,11 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             if (ch.deleted) {
               const old = await d.getFirstAsync<{ data: string }>('SELECT data FROM plans WHERE id = ?', [ch.id]);
               const was = old ? parsePlan({ ...JSON.parse(old.data), items: [] }) : null;
-              if (was?.ownPlan && was.kind === 'DAY' && !was.published) {
+              const at = Date.now();
+              const note = dropNote(was, ch.cancellation, at);
+              if (note) {
                 await d.runAsync('INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?,?,?,?,?,?)', [
-                  DROPPED_OWN_PLAN, ch.id, DROPPED_OWN_PLAN, null, JSON.stringify({ date: was.periodEnd, at: Date.now() }), Date.now(),
+                  DROPPED_OWN_PLAN, ch.id, DROPPED_OWN_PLAN, null, JSON.stringify(note), at,
                 ]);
               }
             }

@@ -78,6 +78,30 @@ describe('database (real SQLite)', () => {
     expect(await repos.fieldRecords.list(DROPPED_OWN_PLAN)).toMatchObject([{ id: 'own', record: { date: '2026-12-23', at: expect.any(Number) } }]);
   });
 
+  it('§11.9.7: the tombstone says why; also for a published plan, and for one this phone never had', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const why = { status: 'CANCELLED', reason: 'WEEK_PLAN_COVERS', kind: 'DAY', date: '2026-12-24', weekPlanId: 'w1' };
+    const record = { id: 'own', kind: 'DAY', periodStart: '2026-12-24', periodEnd: '2026-12-24', statusCategory: 'OPEN', ownPlan: true, version: 1, items: [] };
+    await repos.applier.applyChanges('plans', [{ entity: 'plan', id: 'own', version: 1, deleted: false, record }]);
+    await repos.applier.applyChanges('plans', ['own', 'new'].map((id) => ({ entity: 'plan', id, version: 2, deleted: true, cancellation: why })));
+    const notes = await repos.fieldRecords.list(DROPPED_OWN_PLAN);
+    expect(notes.map((n) => n.id).sort()).toEqual(['new', 'own']);
+    expect(notes[0]!.record).toMatchObject({ date: '2026-12-24', status: 'CANCELLED', reason: 'WEEK_PLAN_COVERS', weekPlanId: 'w1' });
+  });
+
+  it('§11.9.7: the search for an own plan finds active customers assigned to me or on my beat, not the team\'s', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const shop = (id: string, over: object) => ({ entity: 'customer', id, version: 1, deleted: false, record: { id, name: `Shop ${id}`, version: 1, active: true, ...over } });
+    await repos.applier.applyChanges('customers', [shop('mine', { assignedUserId: 'u-1' }), shop('team', { assignedUserId: 'u-9' }), shop('beat', { assignedUserId: 'u-9' }), shop('closed', { assignedUserId: 'u-1', active: false })]);
+    expect((await repos.customers.search('shop')).length).toBe(4);
+    const own = async (beatIds: string[]) => (await repos.customers.search('shop', 5, [], { userId: 'u-1', beatIds })).map((c) => c.id);
+    expect(await own(['beat'])).toEqual(['beat', 'mine']);
+    expect(await own([])).toEqual(['mine']);
+    expect((await repos.customers.search('shop', 5, ['mine'], { userId: 'u-1', beatIds: ['beat'] })).map((c) => c.id)).toEqual(['beat']);
+  });
+
   it('H6: a GPS append overlapping a visit save — both commit, nothing half-written', async () => {
     await wipeDatabase();
     const store = new SqliteSampleStore(getDb);

@@ -7,6 +7,7 @@ import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
 import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
 import { holdsKey, LOCATION_DISCLOSURE_REASON, phase9GateSet, PHASE9_PULL_GATE, pushPermissionsFor, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION } from '../authz';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
+import { isBeatAssignedOn, parseBeat } from '../beats';
 import type { PullChange, PushRequestItem, PushResult } from '../sync/types';
 import { canTransition, initialState, needsComment, needsGps, stateOf, transitionFor } from '../workflow/workflow';
 import { createMockApprovals } from './mockApprovals';
@@ -94,6 +95,7 @@ export function createMockApi(deps: {
     kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
     visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
     policy: async () => demoBootstrap.policy as Record<string, unknown>,
+    notify: (templateKey, eventCode, day, link) => field.notify(templateKey, eventCode, day, link),
   });
 
   // PHASE9: tracking consent, notifications, push tokens, files and the Phase 9 datasets / entities.
@@ -218,11 +220,13 @@ export function createMockApi(deps: {
   /** The demo plans of today (this week of the organization's week start). */
   const demoPlansNow = () => demoPlans(deps.today(), weekOf(deps.today(), 'MON'));
 
-  /** A customer I may plan a visit to (§11.9.1): null = not mine / unknown. */
-  const visitCustomer = async (id: string) => {
+  /** §11.9.7: a customer for my own plan is assigned to me or on my beat that day; my team's is not (null). */
+  const visitCustomer = async (id: string, date: string) => {
     const s = await load();
     const c = s.records.customer[id];
-    return c && visitAllowedFor(s, id) ? { name: String(c.name ?? ''), code: typeof c.code === 'string' ? c.code : null, active: c.active !== false } : null;
+    const me = (await currentUser()).id;
+    const mine = !!c && !c._deleted && (c.assignedUserId === me || demoBeats().some((b) => b.customerIds.includes(id) && isBeatAssignedOn(parseBeat(b)!, date)));
+    return mine ? { name: String(c.name ?? ''), code: typeof c.code === 'string' ? c.code : null, active: c.active !== false } : null;
   };
 
   /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
@@ -708,7 +712,7 @@ export function createMockApi(deps: {
       online();
       await wait();
       await guardMobileRoute();
-      return planning.transition(planId, body, operationId, demoPlansNow());
+      return planning.transition(planId, body, operationId, demoPlansNow(), visitCustomer);
     },
     myDayPlan: async (date) => {
       online();
@@ -977,7 +981,11 @@ export function createMockApi(deps: {
         if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
         const before = cursor?.startsWith('p1:') ? (cursor.split(':')[2]?.split(',').filter(Boolean) ?? []).map((x) => x.split('@')[0]!) : [];
         const ids = new Set(current.map((p) => p.id));
-        const gone: PullChange[] = before.filter((id) => !ids.has(id)).map((id) => ({ entity: 'plan', id, version: 0, deleted: true }));
+        const gone: PullChange[] = [];
+        for (const id of before.filter((x) => !ids.has(x))) {
+          const cancellation = await planning.cancellationOf(id, demoPlansNow());
+          gone.push({ entity: 'plan', id, version: 0, deleted: true, ...(cancellation ? { cancellation } : {}) });
+        }
         const changes: PullChange[] = [...gone, ...current.map((p) => ({ entity: 'plan', id: p.id, version: p.version, deleted: false, record: p as unknown as Record<string, unknown> }))];
         return { changes, nextCursor: next, hasMore: false, resetRequired: false };
       }

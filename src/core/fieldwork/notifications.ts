@@ -81,10 +81,12 @@ export type AppLink = { pathname: string; params?: Record<string, string> };
  * Notifications whose recipient acts somewhere else than the link's own screen (app structure, not a business rule),
  * keyed by catalogue template key (or event code): the link names the record, the recipient's audience picks the
  * screen. `plan.submitted` → the owner's manager, whose work is the approvals inbox; a submitted / escalated task →
- * its creator's team task screen; tracking alerts → the person's day on the team screens.
+ * its creator's team task screen; tracking alerts → the person's day on the team screens; `plan.cancelled` → my own
+ * daily plan, whose screen says why it is gone.
  */
 const EVENT_SCREENS: Record<string, (params: Record<string, string>) => AppLink> = {
   'plan.submitted': () => ({ pathname: '/(app)/approvals' }),
+  'plan.cancelled': (p) => (p.id ? { pathname: '/(app)/day-plan', params: { id: p.id } } : { pathname: '/(app)/plans' }),
   'task.submitted': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
   'task.escalated': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
   'tracking.offline': (p) => memberOrTeam(p),

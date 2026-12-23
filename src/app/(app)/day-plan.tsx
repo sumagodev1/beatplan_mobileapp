@@ -3,13 +3,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, repos, useApp, useOrgToday, uuid } from '../../core/app';
-import { canPlanOwnDay, canRequestPlanChange } from '../../core/authz';
+import { canPlanOwnDay, canRequestPlanChange, canViewApprovals } from '../../core/authz';
 import { addDays, dayInfo, parseCalendar, parseOrgSettings } from '../../core/calendar';
 import { MASTER_LIST } from '../../core/masterLists';
 import { isLiveItem, type Plan } from '../../core/plans';
 import {
   createDayPlanBody, DAY_PLAN_MAX_ITEMS, DAY_PLAN_NOTES_MAX, DAY_PLAN_REASON_MAX, DAY_PLAN_TITLE_MAX, editDayPlanBody, knownDayConflict, linesOf,
-  DROPPED_KEEP_DAYS, DROPPED_OWN_PLAN, ownPlanPassed, ownPlanRefusal, ownPlanSteps, passedNotes, type DayPlanLine,
+  DROPPED_KEEP_DAYS, DROPPED_OWN_PLAN, droppedNotes, droppedOf, ownPlanRefusal, ownPlanSteps, type DayPlanLine, type DroppedPlan,
 } from '../../core/ownPlan';
 import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { label } from '../../core/workflow/workflow';
@@ -19,6 +19,7 @@ import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Scree
 import { useMasters } from '../../ui/customers';
 import { useDraftAutosave } from '../../ui/forms/draftAutosave';
 import { useCustomerSearch } from '../../ui/customerSearch';
+import { DroppedWhy } from '../../ui/ownPlans';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
@@ -68,8 +69,8 @@ function DayPlan({ id }: { id: string | null }) {
   const { data, loading, error, reload } = useLocalQuery(async () => {
     const plans = await repos.plans.overlapping(addDays(today, -LOOK_BACK_DAYS), addDays(today, LOOK_AHEAD_DAYS));
     const zone = orgTimeZone(useApp.getState().bootstrap);
-    const notes = id ? passedNotes(await repos.fieldRecords.list(DROPPED_OWN_PLAN), addDays(today, -DROPPED_KEEP_DAYS), (at) => orgDayOf(zone, new Date(at))) : [];
-    return { plans, passed: notes.find((n) => n.id === id) ?? null, draft: ((await actions.loadDraft(dKey))?.values ?? null) as Draft | null };
+    const notes = id ? droppedNotes(await repos.fieldRecords.list(DROPPED_OWN_PLAN), addDays(today, -DROPPED_KEEP_DAYS), (at) => orgDayOf(zone, new Date(at))) : [];
+    return { plans, dropped: notes.find((n) => n.id === id) ?? null, draft: ((await actions.loadDraft(dKey))?.values ?? null) as Draft | null };
   }, [today, dKey]);
   // The server's answer to my last step, until the phone's copy is as new.
   const [answer, setAnswer] = useState<Plan | null>(null);
@@ -77,6 +78,7 @@ function DayPlan({ id }: { id: string | null }) {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
   const online = useApp((s) => s.online);
+  const mayDecide = useApp((s) => canViewApprovals(s.bootstrap));
   const ops = useRef(new Map<string, string>());
 
   const stored = id ? data?.plans.find((p) => p.id === id) ?? null : null;
@@ -105,7 +107,7 @@ function DayPlan({ id }: { id: string | null }) {
   const header = <ScreenHeader title={t('fieldScreens.plan.title')} onBack={goBack} backTestID="day-plan-back" />;
   if (loading && !data) return <Screen testID="day-plan-screen" header={header}><Loading variant="list" /></Screen>;
   if (error || !data) return <Screen testID="day-plan-screen" header={header}><ErrorView message={t('common.loadFailed')} onRetry={reload} /></Screen>;
-  if (id && !stored && data.passed) return <Screen testID="day-plan-screen" header={header}><Passed date={data.passed.date} /></Screen>;
+  if (id && !stored && data.dropped) return <Screen testID="day-plan-screen" header={header}><Dropped plan={data.dropped} /></Screen>;
   if (id && !plan) {
     return (
       <Screen testID="day-plan-screen" header={header}>
@@ -135,10 +137,11 @@ function DayPlan({ id }: { id: string | null }) {
   };
 
   const can = plan ? ownPlanSteps(plan, today, plan === answer) : null;
-  if (plan && ownPlanPassed(plan, today)) {
+  const dropped = plan ? droppedOf(plan, today) : null;
+  if (plan && dropped) {
     return (
       <Screen testID="day-plan-screen" header={header}>
-        <Passed date={plan.periodStart} />
+        <Dropped plan={dropped} />
         <Stops plan={plan} />
       </Screen>
     );
@@ -150,6 +153,10 @@ function DayPlan({ id }: { id: string | null }) {
         <Stops plan={plan} />
         {plan.lockedReason === 'LOCK_TIME' && !can?.withdraw ? <Body muted testID="day-plan-time-locked">{t('fieldScreens.plan.refused.LOCK_TIME')}</Body> : null}
         <Refusal failure={failure} />
+        {/* §11.9.7: the server says I may decide this request myself; approve and reject are on the request's screen. */}
+        {plan === answer && plan.canDecide && plan.approvalRequestId && mayDecide ? (
+          <Button testID="day-plan-decide" icon="approvals" title={t('fieldScreens.plan.decide')} onPress={() => router.push({ pathname: '/(app)/approvals/[id]', params: { id: plan.approvalRequestId! } })} />
+        ) : null}
         {can?.withdraw ? (
           <>
             {!online ? <Body muted testID="day-plan-offline">{t('fieldScreens.plan.offlineStep')}</Body> : null}
@@ -187,17 +194,20 @@ function Stops({ plan }: { plan: Plan }) {
   return (
     <Card testID="day-plan-stops">
       {plan.items.filter(isLiveItem).map((i) => <Body key={i.id}>{i.customerName ?? i.title ?? t('plan.activity')}</Body>)}
+      {plan.ownPlan && plan.leftOut
+        ? plan.items.filter((i) => i.state === 'CANCELLED').map((i) => <Body muted key={i.id} testID={`day-plan-left-out-${i.id}`}>{t('fieldScreens.plan.leftOut', { name: i.customerName ?? i.title ?? t('plan.activity') })}</Body>)
+        : null}
     </Card>
   );
 }
 
-/** The day ended before the plan was approved: no state of the workflow and no steps, only what happened. */
-function Passed({ date }: { date: string }) {
-  const { t, i18n } = useTranslation();
+/** The plan is over: no state of the workflow and no steps, only what happened. */
+function Dropped({ plan }: { plan: DroppedPlan }) {
+  const { i18n } = useTranslation();
   return (
-    <Card testID="day-plan-passed">
-      <Body style={{ fontWeight: '700' }}>{formatDay(date, i18n.language)}</Body>
-      <Body>{t('fieldScreens.plan.dayPassed')}</Body>
+    <Card testID="day-plan-dropped">
+      <Body style={{ fontWeight: '700' }}>{formatDay(plan.date, i18n.language)}</Body>
+      <DroppedWhy plan={plan} testID="day-plan-dropped-week" />
     </Card>
   );
 }
@@ -281,7 +291,7 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
   const [open, setOpen] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ date?: string; lines?: string }>({});
   const [busy, setBusy] = useState<'save' | 'send' | null>(null);
-  const search = useCustomerSearch(lines.flatMap((l) => (l.customerId ? [l.customerId] : [])));
+  const search = useCustomerSearch(lines.flatMap((l) => (l.customerId ? [l.customerId] : [])), date);
   const values = useMemo<Draft>(() => ({ date, notes, reason, lines, base, op }), [date, notes, reason, lines, base, op]);
   const snapshot = useMemo(() => ({ values: values as Record<string, unknown>, files: [] }), [values]);
   const autosave = useDraftAutosave(dKey, snapshot, true, { auto: true });
@@ -324,9 +334,9 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
       try {
         onSaved(await submit(saved));
       } catch (error) {
-        // The changes are on the server; only the sending failed.
+        // The changes are on the server; only the sending failed. It names the stops by the ids they have there.
         if (body) onSaved(saved);
-        fail(error);
+        setFailure({ error, items: linesOf(saved), add: [] });
       }
     } catch (error) {
       fail(error);
@@ -341,6 +351,7 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
     void actions.syncNow(true);
   };
 
+  const wrong = failure ? ownPlanRefusal(failure.error, failure)?.lines : undefined;
   const purposes = masters.options(MASTER_LIST.visitPurpose);
   const priorities = masters.options(MASTER_LIST.priority);
   return (
@@ -377,6 +388,7 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
           <Card key={l.key} testID={`day-plan-line-${n}`}>
             <Body style={{ fontWeight: '700' }}>{`${n + 1}. ${name}`}</Body>
             {about ? <Body muted>{about}</Body> : null}
+            {wrong?.[l.key] ? <InlineError testID={`day-plan-line-error-${n}`} message={t(wrong[l.key]!.key, wrong[l.key]!.params)} /> : null}
             {open === l.key ? (
               <>
                 {purposes.length ? <Choice label={t('fieldScreens.plan.purpose')} testIDPrefix={`day-plan-purpose-${n}`} value={l.purpose} options={purposes} onChange={(v) => patch(l.key, { purpose: v === l.purpose ? null : v })} /> : null}

@@ -21,8 +21,8 @@ function routeFileExists(pathname: string): boolean {
 const entries = NOTIFICATION_CATALOGUE.entries;
 
 describe('deep-link coverage (§5)', () => {
-  it('the generated catalogue has the 61 events', () => {
-    expect(entries.length).toBe(61);
+  it('the generated catalogue has the 62 events', () => {
+    expect(entries.length).toBe(62);
   });
 
   it.each(entries.map((e) => [e.key, e] as const))('%s opens a screen or is inbox-only', (_k, e) => {
@@ -44,6 +44,13 @@ describe('deep-link coverage (§5)', () => {
       const link = linkOf({ route: r, params: {} });
       expect([r, link && routeFileExists(link.pathname)]).toEqual([r, true]);
     }
+  });
+
+  it('§11.9.7 plan.cancelled opens my daily plan, whose screen says why it is gone', () => {
+    const link = { route: 'plans', params: { id: 'p1' } };
+    expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/day-plan', params: { id: 'p1' } });
+    expect(linkOf({ route: 'plans', params: {} }, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/plans' });
+    expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.published')).toEqual({ pathname: '/(app)/plans' });
   });
 
   it('inbox-only keys are real catalogue keys (no stale names)', () => {

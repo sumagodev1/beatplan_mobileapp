@@ -287,14 +287,14 @@ describe('approval detail', () => {
     expect(detail.record!.dataSource).toBe('LIVE');
   });
 
-  it('PHASE10 §11.9.6: a request the system cancelled because the day passed says so in words, not as a code', async () => {
-    const h = { ...detail.history[0]!, id: 'h9', action: 'CANCEL', actor: null, comment: 'DAY_PASSED' };
+  it.each([['DAY_PASSED', 'fieldScreens.plan.dayPassed'], ['WEEK_PLAN_COVERS', 'fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'], ['NON_WORKING_DAY', 'fieldScreens.plan.cancelled.NON_WORKING_DAY']])('PHASE10 §11.9.6 / 7: a request the system cancelled (%s) says why in words, not as a code', async (code, key) => {
+    const h = { ...detail.history[0]!, id: 'h9', action: 'CANCEL', actor: null, comment: code };
     const d = { ...detail, history: [...detail.history, h] };
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
     jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
     render(<ApprovalDetailScreen />);
-    expect(await screen.findByText(tr('fieldScreens.plan.dayPassed'))).toBeTruthy();
-    expect(screen.queryByText(/DAY_PASSED/)).toBeNull();
+    expect(await screen.findByText(tr(key))).toBeTruthy();
+    expect(screen.queryByText(new RegExp(code))).toBeNull();
   });
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);

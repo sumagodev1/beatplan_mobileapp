@@ -7,6 +7,8 @@ import { CommentQueue, SENT_KEEP_MS, type CommentQueueDeps } from '../core/mine/
 import { commentsOf, linksExpired, localSubmission, mergeSubmissions, mySubmissionSchema, parseSubmissionPage } from '../core/mine/reads';
 import { createMockApi } from '../core/api/mockApi';
 import { MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
+import { demoBeats } from '../core/api/mockData';
+import { MOCK_OWN_PLAN_CANCEL_KEY } from '../core/api/mockPlanning';
 import { MOCK_SURVEY_FORM } from '../core/api/mockEntities';
 import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
 import { ApiError, type ErrorCode } from '../core/api/types';
@@ -191,13 +193,12 @@ it('live paths, limits and the idempotency key', async () => {
 
 describe('mock server', () => {
   const TASK = '00000000-0000-4000-9000-000000000002';
-  async function server(login = '9876543210') {
-    const m = new Map<string, string>();
+  async function server(login = '9876543210', m = new Map<string, string>()) {
     const kv = { getItem: async (k: string) => m.get(k) ?? null, setItem: async (k: string, v: string) => void m.set(k, v) };
     const api = createMockApi({ kv, platform: 'android', buildNumber: 5, isOnline: () => true, today: () => '2026-12-23', latencyMs: 0 });
     await api.passwordLogin('DEMO', login, 'Demo@1234');
     await api.acceptLocationDisclosure({ accepted: true, textVersion: SEED_LOCATION_DISCLOSURE_VERSION ?? '1' }, 'd');
-    return { api, kv };
+    return { api, kv, m };
   }
   it('comments: thread, replayed key, a task that is not mine', async () => {
     const { api } = await server();
@@ -213,6 +214,28 @@ describe('mock server', () => {
     await expect(api.customerPhotos('nope')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await kv.setItem(MOCK_REVOKED_PERMISSIONS_KEY, JSON.stringify(['customer.record.view']));
     await expect(api.customerTimeline('c-1')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+  it('§11.9.7 own plan: a customer of someone else is refused; a system cancel comes as a tombstone with the reason and tells me', async () => {
+    const { api, kv, m } = await server();
+    await api.syncPull('customers', null);
+    const [key, raw] = [...m].find(([, v]) => v.includes('"records"') && v.includes('"customer"'))!;
+    const state = JSON.parse(raw) as { records: { customer: Record<string, Record<string, unknown>> } };
+    const onBeat = new Set(demoBeats().flatMap((b) => b.customerIds));
+    const free = Object.keys(state.records.customer).filter((id) => !onBeat.has(id));
+    const id = free[0] ?? 'c-x';
+    state.records.customer[id] = { ...Object.values(state.records.customer)[0]!, id, assignedUserId: 'u-9' };
+    m.set(key, JSON.stringify(state));
+    const { api: again } = await server('9876543210', m);
+    const body = (customerId: string) => ({ date: '2026-12-29', items: [{ itemType: 'VISIT' as const, customerId }], submit: false });
+    await expect(again.createDayPlan(body(id), 'k1')).rejects.toMatchObject({ details: [{ path: 'items.0.customerId', code: 'NOT_FOUND' }] });
+    const { plan } = await again.createDayPlan(body(demoBeats()[0]!.customerIds[0]!), 'k2');
+    const first = await again.syncPull('plans', null);
+    const row = first.changes.find((c) => c.id === plan.id)!;
+    expect(row.record).not.toHaveProperty('canDecide');
+    await kv.setItem(MOCK_OWN_PLAN_CANCEL_KEY, 'NON_WORKING_DAY');
+    const next = await again.syncPull('plans', first.nextCursor);
+    expect(next.changes.find((c) => c.id === plan.id)).toMatchObject({ deleted: true, cancellation: { reason: 'NON_WORKING_DAY', kind: 'DAY', date: '2026-12-29', weekPlanId: null } });
+    expect((await again.notifications({ status: 'all' })).items[0]).toMatchObject({ templateKey: 'plan.cancelled', link: { route: 'plans', params: { id: plan.id } } });
   });
   it('a form sent through sync is in my submissions under the id of the phone', async () => {
     const { api } = await server();

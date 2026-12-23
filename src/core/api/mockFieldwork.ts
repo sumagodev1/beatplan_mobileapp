@@ -380,6 +380,15 @@ export function createMockFieldwork(deps: {
 
   return {
     trackingConfig,
+    /** A notification of another mock module for the current user (plan.cancelled, texts of the server's templates). */
+    async notify(templateKey: string, eventCode: string, day: string, link: NonNullable<NotificationItem['link']>) {
+      const s = await load();
+      const u = await deps.user();
+      const title = L('Plan cancelled', 'प्लान रद्द', 'प्लॅन रद्द');
+      const body = L(`Your plan from ${day} was cancelled`, `${day} से आपका प्लान रद्द हुआ`, `${day} पासूनचा तुमचा प्लॅन रद्द झाला`);
+      s.notifications[u.id] = [{ ...note(templateKey, eventCode, title.en!, body.en!, link, false, 0, { title, body }), id: `n-${templateKey}-${link.params?.id ?? day}` }, ...(s.notifications[u.id] ?? [])];
+      await save();
+    },
     /** Bootstrap blocks (§10.1 team, §5.1 tracking) — null when the module is off. */
     async bootstrapExtras(userId: string): Promise<{ team: TeamBlock; tracking: TrackingConfig | null }> {
       const team: TeamBlock = userId === 'u-2' ? { hasTeam: true, directCount: 1, subtreeCount: 1 } : userId === 'u-3' ? { hasTeam: true, directCount: 1, subtreeCount: 2 } : { hasTeam: false, directCount: 0, subtreeCount: 0 };

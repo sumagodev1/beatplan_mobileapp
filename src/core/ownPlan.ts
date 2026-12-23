@@ -4,6 +4,7 @@
  */
 import { validationIssues, type ErrorText } from './api/errorText';
 import { ApiError, detailString } from './api/types';
+import type { PullChange } from './sync/types';
 import { isLiveItem, type Plan, type PlanItemInputWire, type PlanItemPatchWire } from './plans';
 
 export const DAY_PLAN_MAX_ITEMS = 100;
@@ -25,8 +26,19 @@ export type DayPlanLine = { key: string; id: string | null; itemType: 'VISIT' | 
 type OwnPlanFields = Pick<Plan, 'kind' | 'ownPlan' | 'statusCategory' | 'locked' | 'lockedReason' | 'pendingApproval' | 'periodEnd' | 'published' | 'actions' | 'cancelReason'>;
 /** Locked by the clock, not by sending: a draft and a sent plan look alike then, and neither can be sent again. */
 const TIME_LOCKS: readonly (string | null)[] = ['LOCK_TIME', 'PERIOD_ENDED'];
-/** Reason code the server gives when it cancels an own plan whose day is over (§11.9.6). */
 export const DAY_PASSED = 'DAY_PASSED';
+/** Reason codes of the system when it cancels an own plan (§11.9.7); any other reason is what a person wrote. */
+export const SYSTEM_CANCEL_REASONS: readonly string[] = ['WEEK_PLAN_COVERS', 'NON_WORKING_DAY', 'NO_VALID_ITEMS', DAY_PASSED];
+/** State the seeded plan workflow gives a refused plan; any other state gets the neutral text. */
+const REJECTED = 'REJECTED';
+
+/** Why a plan is gone, in plain words. */
+export function cancelText(reason: string | null, status: string | null = null): ErrorText {
+  if (reason === DAY_PASSED) return { key: 'fieldScreens.plan.dayPassed' };
+  if (reason && SYSTEM_CANCEL_REASONS.includes(reason)) return { key: `fieldScreens.plan.cancelled.${reason}` };
+  const key = `fieldScreens.plan.cancelled.${status === REJECTED ? 'rejected' : 'other'}`;
+  return reason?.trim() ? { key: `${key}Because`, params: { reason: reason.trim() } } : { key };
+}
 
 /** Its day ended before it was approved: the server cancels it (every 30 min), the phone says so at once. */
 export function ownPlanPassed(p: OwnPlanFields, today: string): boolean {
@@ -56,20 +68,42 @@ export function ownPlanClosedForGood(p: OwnPlanFields, today: string): boolean {
 }
 
 /**
- * The pull only says "removed" for a cancelled plan. An own plan that never went into force leaves this note on the phone
- * (entity of `field_records`, wiped with the session), so it does not vanish without a word.
+ * A plan leaves the phone as a tombstone. For an own daily plan this note stays (entity of `field_records`, wiped with
+ * the session), so it does not vanish without a word: with the server's `cancellation` (§11.9.7), or — from a server
+ * without it — only the day and when it went.
  */
 export const DROPPED_OWN_PLAN = 'own_plan_dropped';
 export const DROPPED_KEEP_DAYS = 7;
-export type DroppedPlan = { id: string; date: string };
-/** Notes of plans whose day was already over when they went; one removed earlier was cancelled by someone. */
-export function passedNotes(rows: readonly { id: string; record: Record<string, unknown> }[], since: string, dayOf: (at: number) => string): DroppedPlan[] {
-  return rows.flatMap(({ id, record: { date, at } }) => (typeof date === 'string' && typeof at === 'number' && date >= since && date < dayOf(at) ? [{ id, date }] : []));
+export type DroppedPlan = { id: string; date: string; reason: string | null; status: string | null; weekPlanId: string | null };
+
+/** The note for a tombstone, null = none. `was` = the plan the phone had. The system cancels only own daily plans. */
+export function dropNote(was: Plan | null, c: PullChange['cancellation'], at: number): Record<string, unknown> | null {
+  const own = !!was?.ownPlan && was.kind === 'DAY';
+  if (c) return c.kind === 'DAY' && (own || (!!c.reason && SYSTEM_CANCEL_REASONS.includes(c.reason))) ? { date: c.date, at, status: c.status, reason: c.reason, weekPlanId: c.weekPlanId } : null;
+  return own && !was.published ? { date: was.periodEnd, at } : null;
+}
+
+const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
+/** Notes to show. Without the server's reason only a plan whose day was over when it went is explained (day passed). */
+export function droppedNotes(rows: readonly { id: string; record: Record<string, unknown> }[], since: string, dayOf: (at: number) => string): DroppedPlan[] {
+  return rows.flatMap(({ id, record: r }) => {
+    if (typeof r.date !== 'string' || typeof r.at !== 'number' || r.date < since) return [];
+    if (text(r.status)) return [{ id, date: r.date, reason: text(r.reason), status: text(r.status), weekPlanId: text(r.weekPlanId) }];
+    return r.date < dayOf(r.at) ? [{ id, date: r.date, reason: DAY_PASSED, status: null, weekPlanId: null }] : [];
+  });
+}
+
+/** An own plan still on the phone (or in the server's answer) that is over: cancelled, or its day passed. */
+export function droppedOf(p: Plan, today: string): DroppedPlan | null {
+  if (!p.ownPlan || p.kind !== 'DAY') return null;
+  const base = { id: p.id, date: p.periodStart, status: p.status, weekPlanId: null };
+  if (p.statusCategory === 'CANCELLED') return { ...base, reason: p.cancelReason };
+  return ownPlanPassed(p, today) ? { ...base, reason: DAY_PASSED } : null;
 }
 
 /** My own daily plans from `today` on, soonest first. */
 export function ownDayPlans(plans: readonly Plan[], today: string): Plan[] {
-  return plans.filter((p) => p.ownPlan && p.kind === 'DAY' && p.periodEnd >= today).sort((a, b) => (a.periodStart < b.periodStart ? -1 : a.periodStart > b.periodStart ? 1 : a.id.localeCompare(b.id)));
+  return plans.filter((p) => p.ownPlan && p.kind === 'DAY' && p.periodEnd >= today && !droppedOf(p, today)).sort((a, b) => (a.periodStart < b.periodStart ? -1 : a.periodStart > b.periodStart ? 1 : a.id.localeCompare(b.id)));
 }
 
 export function linesOf(p: Pick<Plan, 'items'>): DayPlanLine[] {
@@ -123,7 +157,7 @@ export function knownDayConflict(plans: readonly Plan[], date: string): ApiError
 }
 
 const NON_WORKING = ['LEAVE', 'ABSENCE', 'HOLIDAY', 'WEEKLY_OFF', 'NOT_WORKING_DAY'];
-export type OwnPlanRefusal = { text: ErrorText; existingId?: string; weekPlan?: boolean; stale?: boolean };
+export type OwnPlanRefusal = { text: ErrorText; existingId?: string; weekPlan?: boolean; stale?: boolean; /** by line key: what is wrong with that stop */ lines?: Record<string, ErrorText> };
 
 /** Refusals of own-plan calls with their own text; null = the app's general error text. `sent` = the lines of the body. */
 export function ownPlanRefusal(e: unknown, sent: { items: readonly DayPlanLine[]; add: readonly DayPlanLine[] } = { items: [], add: [] }): OwnPlanRefusal | null {
@@ -141,6 +175,8 @@ export function ownPlanRefusal(e: unknown, sent: { items: readonly DayPlanLine[]
       if (detailString(e, 'lockedReason') !== 'LOCK_TIME') return { text: k('PLAN_LOCKED') };
       return { text: time ? k('LOCK_TIME_at', { time }) : k('LOCK_TIME') };
     }
+    case 'APPROVAL_REQUIRED':
+      return { text: k('APPROVAL_REQUIRED') };
     case 'NO_APPROVER':
       return { text: k('NO_APPROVER') };
     case 'PERIOD_CLOSED':
@@ -149,15 +185,19 @@ export function ownPlanRefusal(e: unknown, sent: { items: readonly DayPlanLine[]
       return { text: k('VERSION_CONFLICT'), stale: true };
   }
   if (e.code !== 'VALIDATION_FAILED') return null;
+  const lines: Record<string, ErrorText> = {};
   for (const i of validationIssues(e)) {
     if (i.code === 'NON_WORKING_DAY') {
       const reason = String(i.params?.reason ?? '');
       return { text: k(`NON_WORKING_${NON_WORKING.includes(reason) ? reason : 'NOT_WORKING_DAY'}`) };
     }
     if (i.code === 'PAST_PERIOD') return { text: k('PAST_PERIOD') };
-    const m = /^(items|add)\.(\d+)\.customerId$/.exec(i.path);
-    const line = m ? sent[m[1] as 'items' | 'add'][Number(m[2])] : undefined;
-    if (line && (i.code === 'NOT_FOUND' || i.code === 'INACTIVE')) return { text: k(`CUSTOMER_${i.code}`, { name: line.name }) };
+    // Create / edit name the place in the body; submit names the item's id (§11.9.7).
+    const m = /^(items|add)\.([^.]+)\.customerId$/.exec(i.path);
+    const list = m ? sent[m[1] as 'items' | 'add'] : [];
+    const line = m ? (list.find((l) => l.id === m[2]) ?? list[Number(m[2])]) : undefined;
+    if (line && (i.code === 'NOT_FOUND' || i.code === 'INACTIVE')) lines[line.key] ??= k(`CUSTOMER_${i.code}`, { name: line.name });
   }
-  return null;
+  const [first] = Object.values(lines);
+  return first ? { text: first, lines } : null;
 }

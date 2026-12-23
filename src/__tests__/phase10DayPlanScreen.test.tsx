@@ -6,6 +6,7 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
+import { parseBeat } from '../core/beats';
 import { addDays } from '../core/calendar';
 import { orgDayOf, orgTimeZone } from '../core/orgTime';
 import { ApiError } from '../core/api/types';
@@ -71,6 +72,7 @@ beforeEach(() => {
   useApp.setState({ bootstrap: { ...demoBootstrap, permissions: ['plan.own.create', 'plan.record.view', 'visit.record.create'] } as unknown as Bootstrap, online: true, session: 'signedIn' });
   jest.spyOn(repos.plans, 'overlapping').mockImplementation(async () => plans);
   jest.spyOn(repos.customers, 'search').mockResolvedValue([{ id: 'c9', name: 'Shop Nine', code: null }]);
+  jest.spyOn(repos.beats, 'list').mockResolvedValue([]);
   jest.spyOn(repos.masters, 'list').mockImplementation(async (k) => (k === 'visit_purpose' ? [{ listKey: k, code: 'ORDER', labels: { en: 'Order', hi: 'ऑर्डर', mr: 'ऑर्डर' }, active: true, sortOrder: 1 }] : []) as never);
   jest.spyOn(actions, 'ownDayPlan').mockRejectedValue(new ApiError('NOT_FOUND', '', false)); // older server: the state decides
   jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([]);
@@ -93,6 +95,14 @@ describe('new plan', () => {
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith({ pathname: '/(app)/day-plan', params: { id: 'p1' } }));
     expect(create.mock.calls[0]![0]).toMatchObject({ submit: true, items: [{ itemType: 'VISIT', customerId: 'c9', purposeCode: 'ORDER' }] });
     expect(actions.discardDraft).toHaveBeenCalled();
+  });
+
+  it('§11.9.7 offers only my customers: assigned to me, or on a beat that is mine on the chosen day', async () => {
+    const beat = (id: string, effectiveTo: string | null) => parseBeat({ id, name: id, active: true, customerIds: [`c-${id}`], customers: [], assignments: [{ effectiveFrom: '2020-01-01', effectiveTo, via: 'EMPLOYEE' }] })!;
+    jest.mocked(repos.beats.list).mockResolvedValue([beat('now', null), beat('past', '2020-02-01')]);
+    render(<DayPlanRoute />);
+    await addShop();
+    expect(jest.mocked(repos.customers.search).mock.lastCall).toEqual(['shop', 5, [], { userId: demoBootstrap.user.id, beatIds: ['c-now'] }]);
   });
 
   it('a retry of the same plan keeps its key (also saved with the draft); a changed plan gets a new one', async () => {
@@ -264,16 +274,72 @@ describe('a plan I made', () => {
     const day = addDays(today(), -1);
     plans = [plan({ ...SENT, pendingApproval: true, periodStart: day, periodEnd: day })];
     const view = render(<View><DayPlanRoute /><OwnDayPlans /></View>);
-    expect(await screen.findByTestId('day-plan-passed')).toHaveTextContent(t('fieldScreens.plan.dayPassed'), { exact: false });
-    expect(await screen.findByTestId('own-day-plan-passed-p1')).toBeTruthy();
+    expect(await screen.findByTestId('day-plan-dropped')).toHaveTextContent(t('fieldScreens.plan.dayPassed'), { exact: false });
+    expect(await screen.findByTestId('own-day-plan-dropped-p1')).toBeTruthy();
     expect(screen.queryByTestId('day-plan-withdraw')).toBeNull();
     view.unmount();
     plans = [];
     jest.mocked(repos.fieldRecords.list).mockResolvedValue([{ id: 'p1', record: { date: day, at: Date.now() } }] as never);
     render(<View><DayPlanRoute /><OwnDayPlans /></View>);
-    expect(await screen.findByTestId('day-plan-passed')).toBeTruthy();
-    expect(await screen.findByTestId('own-day-plan-passed-p1')).toBeTruthy();
+    expect(await screen.findByTestId('day-plan-dropped')).toBeTruthy();
+    expect(await screen.findByTestId('own-day-plan-dropped-p1')).toBeTruthy();
     expect(screen.queryByTestId('day-plan-sync')).toBeNull();
+  });
+
+  it('§11.9.7 cancelled because my weekly plan covers the day: says so and leads to the weekly plan', async () => {
+    jest.mocked(repos.fieldRecords.list).mockResolvedValue([{ id: 'p1', record: { date: DAY, at: 1, status: 'CANCELLED', reason: 'WEEK_PLAN_COVERS', weekPlanId: 'w1' } }] as never);
+    render(<View><DayPlanRoute /><OwnDayPlans /></View>);
+    expect(await screen.findByTestId('day-plan-dropped')).toHaveTextContent(t('fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'), { exact: false });
+    expect(await screen.findByTestId('own-day-plan-dropped-p1')).toHaveTextContent(t('fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'), { exact: false });
+    fireEvent.press(screen.getByTestId('day-plan-dropped-week'));
+    expect(router.push).toHaveBeenCalledWith('/(app)/plans');
+  });
+
+  it('§11.9.7 refused by a person: their words, no weekly plan button', async () => {
+    jest.mocked(repos.fieldRecords.list).mockResolvedValue([{ id: 'p1', record: { date: DAY, at: 1, status: 'REJECTED', reason: 'Too far', weekPlanId: null } }] as never);
+    render(<DayPlanRoute />);
+    expect(await screen.findByText(t('fieldScreens.plan.cancelled.rejectedBecause', { reason: 'Too far' }))).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-dropped-week')).toBeNull();
+  });
+
+  it('§11.9.7 submit refuses stops: each says it on its own card, also one that was just added', async () => {
+    plans = [plan()];
+    const saved2 = plan({ version: 2, items: [...plan().items, { id: 'i9', date: DAY, customerId: 'c9', customerName: 'Shop Nine', sequence: 3 }] });
+    jest.spyOn(actions, 'editOwnDayPlan').mockResolvedValue(saved2);
+    jest.spyOn(actions, 'ownPlanStep').mockRejectedValue(new ApiError('VALIDATION_FAILED', '', false, [{ path: 'items.i2.customerId', code: 'INACTIVE' }, { path: 'items.i9.customerId', code: 'NOT_FOUND' }]));
+    render(<DayPlanRoute />);
+    await addShop();
+    await screen.findByTestId('day-plan-line-2');
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    expect(await screen.findByTestId('day-plan-line-error-1')).toHaveTextContent(t('fieldScreens.plan.refused.CUSTOMER_INACTIVE', { name: 'Shop Two' }));
+    expect(screen.getByTestId('day-plan-line-error-2')).toHaveTextContent(t('fieldScreens.plan.refused.CUSTOMER_NOT_FOUND', { name: 'Shop Nine' }));
+    expect(screen.queryByTestId('day-plan-line-error-0')).toBeNull();
+  });
+
+  it('§11.9.7 canDecide: approve / reject on the request, only when the answer says so and I may see approvals', async () => {
+    const waiting = { ...SENT, pendingApproval: true, approvalRequestId: 'r1' };
+    const view = async (canDecide: boolean, permissions: string[]) => {
+      useApp.setState({ bootstrap: { ...demoBootstrap, permissions } as unknown as Bootstrap });
+      plans = [plan({ ...waiting, canDecide: true })]; // a kept copy never decides
+      jest.mocked(actions.ownDayPlan).mockResolvedValue(plan({ ...waiting, canDecide, actions: [act1('withdraw')] }));
+      const v = render(<DayPlanRoute />);
+      await screen.findByTestId('day-plan-withdraw');
+      await waitFor(() => expect(!!screen.queryByTestId('day-plan-decide')).toBe(canDecide && permissions.includes('approval.inbox.view')));
+      return v;
+    };
+    (await view(false, ['plan.own.create', 'approval.inbox.view'])).unmount();
+    (await view(true, ['plan.own.create'])).unmount();
+    await view(true, ['plan.own.create', 'approval.inbox.view']);
+    fireEvent.press(screen.getByTestId('day-plan-decide'));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/approvals/[id]', params: { id: 'r1' } });
+  });
+
+  it('§11.9.7 in force without some customers: the ones left out are named', async () => {
+    const [a, b] = [{ id: 'i1', date: DAY, customerName: 'Shop One', state: 'PLANNED' }, { id: 'i2', date: DAY, customerName: 'Shop Two', state: 'CANCELLED' }];
+    plans = [plan({ statusCategory: 'IN_PROGRESS', locked: true, publishedAt: '2099-01-01T00:00:00Z', items: [a, b], versions: [{ reason: 'ITEMS_LEFT_OUT' }] })];
+    render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-left-out-i2')).toHaveTextContent(t('fieldScreens.plan.leftOut', { name: 'Shop Two' }));
+    expect(screen.queryByTestId('day-plan-left-out-i1')).toBeNull();
   });
 
   it('§11.9.6 nobody can approve: says so, the plan stays open to send later', async () => {

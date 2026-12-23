@@ -3,12 +3,12 @@
  * refusal, and the mock server's rules.
  */
 import { ApiError } from '../core/api/types';
-import { createMockPlanning, MOCK_NO_APPROVER_KEY } from '../core/api/mockPlanning';
+import { createMockPlanning, MOCK_NO_APPROVER_KEY, MOCK_OWN_PLAN_CANCEL_KEY } from '../core/api/mockPlanning';
 import { demoPlans } from '../core/api/mockData';
 import { canPlanOwnDay } from '../core/authz';
 import { weekOf } from '../core/calendar';
 import {
-  createDayPlanBody, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanPassed, ownPlanRefusal, ownPlanSteps, passedNotes, type DayPlanLine,
+  cancelText, createDayPlanBody, droppedNotes, droppedOf, dropNote, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanPassed, ownPlanRefusal, ownPlanSteps, SYSTEM_CANCEL_REASONS, type DayPlanLine,
 } from '../core/ownPlan';
 import { parsePlan, type Plan } from '../core/plans';
 import en from '../i18n/locales/en.json';
@@ -28,16 +28,18 @@ function server(over: { permissions?: string[]; at?: string; weekly?: boolean } 
   const m = createMockPlanning({
     kv: { getItem: async (k: string) => kv.get(k) ?? null, setItem: async (k: string, v: string) => void kv.set(k, v), removeItem: async (k: string) => void kv.delete(k) } as never,
     now: () => clock.now, today: () => today, user: async () => ({ id: 'u-1', name: 'Rahul', permissions: over.permissions ?? ['plan.own.create'] }),
-    modules: async () => ['beat_planning'], visits: async () => [],
+    modules: async () => ['beat_planning'], visits: async () => [], notify: async (...a) => void told.push(a),
   });
-  const customer = async (id: string) => (id === 'gone' ? null : { name: `Shop ${id}`, code: null, active: id !== 'closed' });
+  const lost = new Set(['gone']);
+  const told: unknown[][] = [];
+  const customer = async (id: string) => (lost.has(id) ? null : { name: `Shop ${id}`, code: null, active: id !== 'closed' });
   const seeded = over.weekly === false ? [] : demoPlans(TODAY, weekOf(TODAY, 'MON'));
   return {
-    m, clock, kv,
+    m, clock, kv, lost, told, seeded,
     setToday: (d: string) => void (today = d),
     create: (date: string, lines: DayPlanLine[], key = 'k1', submit = false) => m.createDay(createDayPlanBody(date, lines, '', submit), key, seeded, customer),
     edit: (id: string, body: NonNullable<ReturnType<typeof editDayPlanBody>>, key: string) => m.editDay(id, body, key, customer),
-    step: (id: string, action: string, version: number, key: string) => m.transition(id, { action, version }, key, seeded),
+    step: (id: string, action: string, version: number, key: string) => m.transition(id, { action, version }, key, seeded, customer),
   };
 }
 const refusal = async (p: Promise<unknown>, sent?: Parameters<typeof ownPlanRefusal>[1]) => ownPlanRefusal(await p.then(() => null, (e: unknown) => e), sent);
@@ -109,10 +111,52 @@ describe('what may be done', () => {
     expect(ownPlanPassed(cancelled, TODAY)).toBe(true);
     expect(ownPlanPassed(parsePlan({ ...plan, statusCategory: 'CANCELLED', versions: [{ reason: 'Other' }] })!, NEXT)).toBe(false);
   });
-  it('notes of removed plans: only those whose day was over when they went, for a week', () => {
+  it('notes without a reason (older server): only plans whose day was over when they went, for a week', () => {
     const at = Date.parse('2026-12-24T05:00:00Z');
     const rows = [['over', '2026-12-23'], ['cancelledBefore', '2026-12-24'], ['old', '2026-12-01']].map(([id, date]) => ({ id: id!, record: { date, at } }));
-    expect(passedNotes([...rows, { id: 'bad', record: {} }], '2026-12-17', (x) => new Date(x).toISOString().slice(0, 10))).toEqual([{ id: 'over', date: '2026-12-23' }]);
+    const dayOf = (x: number) => new Date(x).toISOString().slice(0, 10);
+    expect(droppedNotes([...rows, { id: 'bad', record: {} }], '2026-12-17', dayOf)).toEqual([{ id: 'over', date: '2026-12-23', reason: 'DAY_PASSED', status: null, weekPlanId: null }]);
+  });
+  it('§11.9.7 the reason of the tombstone wins over the guess, whatever the day', async () => {
+    const { plan } = await server().create(NEXT, [line('a')]);
+    const c = { status: 'CANCELLED', reason: 'WEEK_PLAN_COVERS', kind: 'DAY', date: NEXT, weekPlanId: 'w1' };
+    const show = (record: Record<string, unknown> | null) => droppedNotes(record ? [{ id: 'p', record }] : [], TODAY, () => TODAY);
+    expect(show(dropNote(plan, c, 1))).toEqual([{ id: 'p', date: NEXT, reason: 'WEEK_PLAN_COVERS', status: 'CANCELLED', weekPlanId: 'w1' }]);
+    expect(show(dropNote(plan, { ...c, status: 'REJECTED', reason: null, weekPlanId: null }, 1))).toEqual([{ id: 'p', date: NEXT, reason: null, status: 'REJECTED', weekPlanId: null }]);
+    expect(dropNote({ ...plan, published: true }, c, 1)).not.toBeNull();
+    // Not seen on this phone: a system reason still means it was an own plan; a person's comment could be on any plan.
+    expect(dropNote(null, c, 1)).not.toBeNull();
+    expect(dropNote(null, { ...c, reason: 'Changed my mind' }, 1)).toBeNull();
+    expect(dropNote({ ...plan, ownPlan: false }, { ...c, reason: 'By the manager' }, 1)).toBeNull();
+    expect(dropNote(plan, { ...c, kind: 'WEEK' }, 1)).toBeNull();
+    expect(dropNote(plan, undefined, 1)).toEqual({ date: NEXT, at: 1 });
+    expect(dropNote({ ...plan, published: true }, undefined, 1)).toBeNull();
+  });
+  it('§11.9.7 every system reason has its own text; a person\'s words are quoted; a refusal is not "cancelled"', () => {
+    const texts = new Set(SYSTEM_CANCEL_REASONS.map((r) => cancelText(r).key));
+    expect(texts.size).toBe(SYSTEM_CANCEL_REASONS.length);
+    for (const key of [...texts, cancelText(null).key, cancelText('x').key, cancelText(null, 'REJECTED').key, cancelText('x', 'REJECTED').key]) {
+      expect([key, typeof key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en)]).toEqual([key, 'string']);
+    }
+    expect(cancelText(' Too many stops ', 'REJECTED')).toEqual({ key: 'fieldScreens.plan.cancelled.rejectedBecause', params: { reason: 'Too many stops' } });
+  });
+  it.each(['WEEK_PLAN_COVERS', 'NON_WORKING_DAY', 'NO_VALID_ITEMS'])('§11.9.7 the system cancels a draft (%s): out of the pull with the reason, and the owner is told', async (reason) => {
+    const s = server();
+    const { plan } = await s.create(NEXT, [line('a')]);
+    s.kv.set(MOCK_OWN_PLAN_CANCEL_KEY, reason);
+    expect(await s.m.ownPlans()).toEqual([]);
+    expect(await s.m.cancellationOf(plan.id, [{ ...s.seeded.find((p) => p.kind === 'WEEK')!, periodStart: NEXT, periodEnd: NEXT, id: 'w9' }])).toEqual({ status: 'CANCELLED', reason, kind: 'DAY', date: NEXT, weekPlanId: reason === 'WEEK_PLAN_COVERS' ? 'w9' : null });
+    expect(s.told).toEqual([['plan.cancelled', 'WORKFLOW_UPDATE', NEXT, { route: 'plans', params: { id: plan.id } }]]);
+    expect((await s.create(NEXT, [line('b')], 'k2')).plan.status).toBe('DRAFT'); // the day is free again
+  });
+  it('§11.9.7 cancelled in the answer itself (approved at once): over, with the reason; canDecide only when sent', async () => {
+    const { plan } = await server().create(NEXT, [line('a')]);
+    const over = parsePlan({ ...plan, status: 'CANCELLED', statusCategory: 'CANCELLED', versions: [{ reason: 'NO_VALID_ITEMS' }] })!;
+    expect(droppedOf(over, TODAY)).toMatchObject({ reason: 'NO_VALID_ITEMS', status: 'CANCELLED' });
+    expect(ownDayPlans([over], TODAY)).toEqual([]);
+    expect(droppedOf(plan, TODAY)).toBeNull();
+    expect(droppedOf({ ...over, ownPlan: false }, TODAY)).toBeNull();
+    expect([plan.canDecide, parsePlan({ ...plan, canDecide: true })!.canDecide]).toEqual([false, true]);
   });
   it('§11.9.6 NO_APPROVER: said in words; the plan stays a draft and a new one is not made', async () => {
     const s = server();
@@ -151,6 +195,26 @@ describe('server rules and the text for each refusal', () => {
     const add = [line('gone')];
     expect((await refusal(s.edit(plan.id, editDayPlanBody(plan, [...linesOf(plan), ...add], 'r')!, 'e1'), { items: [], add }))?.text.key).toBe('fieldScreens.plan.refused.CUSTOMER_NOT_FOUND');
     expect(await refusal(s.edit(plan.id, { ...editDayPlanBody(plan, [line('b')], 'r')!, version: 9 }, 'e2'))).toMatchObject({ stale: true });
+  });
+  it('§11.9.7 submit checks the create rules again and names the stop by its item id', async () => {
+    const s = server();
+    const { plan } = await s.create(NEXT, [line('a'), line('b'), line('c')]);
+    const lines = linesOf(plan);
+    s.lost.add('b');
+    s.lost.add('c');
+    const r = (await refusal(s.step(plan.id, 'submit', 1, 's1'), { items: lines, add: [] }))!;
+    expect(r.text).toEqual({ key: 'fieldScreens.plan.refused.CUSTOMER_NOT_FOUND', params: { name: 'Shop b' } });
+    expect(Object.keys(r.lines!)).toEqual([lines[1]!.key, lines[2]!.key]);
+    const week = { ...s.seeded.find((p) => p.kind === 'WEEK')!, periodStart: NEXT, periodEnd: NEXT };
+    expect(await refusal(s.m.transition(plan.id, { action: 'submit', version: 1 }, 's2', [week]))).toMatchObject({ text: { key: 'fieldScreens.plan.refused.WEEK_PLAN_COVERS' }, weekPlan: true });
+    expect((await s.m.ownPlans()).map((p) => p.status)).toEqual(['DRAFT']);
+  });
+  it('§11.9.7 a past day is "over", not "locked"; force before approval is refused in words', async () => {
+    const s = server({ at: '2026-12-23T04:00:00Z' });
+    expect((await refusal(s.create('2026-12-22', [line('a')])))?.text.key).toBe('fieldScreens.plan.refused.PAST_PERIOD');
+    const { plan } = await s.create(NEXT, [line('a')], 'k1', true);
+    expect(await refusal(s.step(plan.id, 'publish', 1, 'p1'))).toEqual({ text: { key: 'fieldScreens.plan.refused.APPROVAL_REQUIRED' } });
+    expect(en.fieldScreens.plan.refused.APPROVAL_REQUIRED).toBeTruthy();
   });
   it('create, edit with a new order, send, take back', async () => {
     const s = server();
