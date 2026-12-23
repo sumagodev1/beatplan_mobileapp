@@ -11,6 +11,7 @@
 import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
 import { Button } from '../components';
 import { Icon } from '../icons';
@@ -98,21 +99,25 @@ function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
   return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
 }
 
-export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel }: {
+export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel, scrollEnabled = true }: {
   visible: boolean; title: string; onClose: () => void; testID: string; children: ReactNode; footer: ReactNode;
   /** Text of the dismiss button (default "Cancel"); e.g. "Close" when the sheet itself is about cancelling something. */
   closeLabel?: string;
+  /** Simulator H6: false for a drawing surface (signature) — the sheet must not take vertical strokes as scrolls. */
+  scrollEnabled?: boolean;
 }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
+  // Simulator M13: the title clears the status bar / Dynamic Island, the footer the home indicator.
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
-      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: spacing.xxl }}>
+      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: Math.max(insets.top + spacing.sm, spacing.xxl), paddingBottom: insets.bottom }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>
           <Button testID={`${testID}-cancel`} variant="ghost" title={closeLabel ?? tr('common.cancel')} onPress={onClose} />
         </View>
-        <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
+        <ScrollView testID={`${testID}-scroll`} scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: t.border }}>{footer}</View>
       </View>
     </Modal>

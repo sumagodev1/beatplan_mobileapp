@@ -49,6 +49,11 @@ export function SignatureSheet({
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      // Simulator H6: a vertical stroke is never handed to a scroll view (the pad keeps the gesture to the end).
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (e) => {
         const pt = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
         setStrokes((all) => [...all, [pt]]);
@@ -73,6 +78,7 @@ export function SignatureSheet({
       title={title}
       onClose={onClose}
       testID={testID}
+      scrollEnabled={false}
       footer={
         <Row style={{ flexGrow: 1 }}>
           <Button
