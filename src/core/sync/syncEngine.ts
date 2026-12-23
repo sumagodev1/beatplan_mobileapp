@@ -2,6 +2,7 @@ import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
 import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
+  PullChange,
   CursorStore,
   LocalApplier,
   NewOperation,
@@ -766,7 +767,10 @@ export class SyncEngine {
           if (++resets > 1) break;
           continue;
         }
-        if (res.changes.length) await this.deps.applier.applyChanges(ds, res.changes);
+        if (res.changes.length) {
+          await this.deps.applier.applyChanges(ds, res.changes);
+          await this.refreshConflicts(res.changes);
+        }
         report.pulled += res.changes.length;
         cursor = res.nextCursor;
         await this.deps.cursors.set(ds, cursor);
@@ -822,6 +826,26 @@ export class SyncEngine {
   }
 
   /**
+   * Sim run 2 part 2 N5: a record that changed again on the server while its conflict waits. The pull does not write it
+   * over the local copy (local work is kept), so the conflict takes the newer server copy: the card compares with it,
+   * Discard shows it and Keep mine builds on its version. Nothing else changes (the cursor moves on as usual).
+   */
+  private async refreshConflicts(changes: readonly PullChange[]): Promise<void> {
+    const waiting = (await this.deps.store.listAll()).filter((o) => o.status === 'CONFLICT' && o.serverRecord);
+    if (!waiting.length) return;
+    const t = this.now();
+    for (const ch of changes) {
+      if (ch.deleted || !ch.record) continue;
+      for (const o of waiting) {
+        if (o.entity !== ch.entity || o.entityId !== ch.id) continue;
+        const had = typeof o.serverRecord?.version === 'number' ? o.serverRecord.version : -1;
+        if (ch.version <= had) continue;
+        await this.deps.store.update(o.operationId, { serverRecord: { ...ch.record, id: ch.id, version: ch.version }, updatedAt: t });
+      }
+    }
+  }
+
+  /**
    * Conflict Manager decision, ONE answer for the record (code review 3 A): runs under the sync lock as one transaction
    * (an app killed in between keeps the conflict as it was, or the whole answer).
    *  - KEEP_SERVER (Discard): the conflicting change closes as SERVER_WON; the phone shows the server's copy with every
@@ -847,7 +871,7 @@ export class SyncEngine {
       if (choice === 'KEEP_SERVER') {
         if (server) {
           let shown: Record<string, unknown> = { ...server };
-          for (const f of followers) shown = { ...shown, ...localChangeOf(f) };
+          for (const f of followers) shown = overlay(shown, localChangeOf(f));
           await this.deps.applier.applyServerRecord(op.entity, { ...shown, id: server.id, version: server.version });
         }
         await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: t });
@@ -1040,6 +1064,26 @@ export function wirePayload(o: { entity: string; op: string; payload: Record<str
   const { checkOutAt: _drop, ...rest } = p;
   void _drop;
   return { ...rest, checkOut: true };
+}
+
+const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/**
+ * Sim run 2 part 2 M4: a queued change laid over the server's copy. A nested object (a record's `data`, custom fields)
+ * is merged per field like the server does (null clears that field), never replaced by the few fields one edit sent.
+ */
+function overlay(base: Record<string, unknown>, change: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(change)) {
+    if (plain(v) && plain(base[k])) {
+      const merged: Record<string, unknown> = { ...base[k] };
+      for (const [fk, fv] of Object.entries(v)) {
+        if (fv === null) delete merged[fk];
+        else merged[fk] = fv;
+      }
+      out[k] = merged;
+    } else out[k] = v;
+  }
+  return out;
 }
 
 /** Code review 3 F: what an op changed on the phone when it was queued (older ops: an UPDATE's payload). */

@@ -23,7 +23,7 @@ jest.mock('../core/storage', () => ({
 }));
 
 let n = 0;
-async function setup(opts: { crashOnInsert?: () => boolean } = {}) {
+async function setup(opts: { crashOnInsert?: () => boolean; pull?: SyncTransport['pull'] } = {}) {
   await wipeDatabase();
   const db = await getDb();
   const repos = createRepositories(getDb);
@@ -35,7 +35,7 @@ async function setup(opts: { crashOnInsert?: () => boolean } = {}) {
     },
   });
   const server = new FakeServer();
-  const transport: SyncTransport = { push: async (ops) => server.push(ops), pull: async () => ({ changes: [], nextCursor: 'x', hasMore: false, resetRequired: false }) };
+  const transport: SyncTransport = { push: async (ops) => server.push(ops), pull: opts.pull ?? (async () => ({ changes: [], nextCursor: 'x', hasMore: false, resetRequired: false })) };
   const engine = new SyncEngine({
     store, transport, cursors: new SqliteCursorStore(getDb), applier: repos.applier, uuid: () => `op-${++n}`, jitter: () => 0,
     transaction: async <T,>(fn: () => Promise<T>) => {
@@ -251,5 +251,53 @@ describe('A: a queue an earlier build left in a circle is released at start', ()
     // a second start changes nothing
     await engine.recoverAfterRestart();
     expect(await open()).toEqual([]);
+  });
+});
+
+describe('Sim run 2 part 2: Discard with later edits of a record\'s fields (M4) and a server copy that changed again (N5)', () => {
+  const rec = (version: number, data: Record<string, unknown>) => ({ id: 'er1', entityKey: 'shelf_check', statusCode: 'OPEN', data, version });
+  const shown = async (repos: ReturnType<typeof createRepositories>) => (await repos.fieldRecords.get('entity_record', 'er1'))?.record.data;
+
+  it('M4: Discard keeps the server\'s other fields and lays each later edit over them field by field', async () => {
+    const { repos, server, engine, settle, store } = await setup();
+    server.recs.set('er1', rec(5, { outlet: 'Web outlet', facings: 70, note: 'web' }) as never);
+    await repos.applier.applyServerRecord('entity_record', rec(4, { outlet: 'Main', facings: 70, note: 'old' }));
+    for (const facings of [71, 72, 73]) await engine.enqueue({ entity: 'entity_record', entityId: 'er1', op: 'UPDATE', payload: { data: { facings } }, baseVersion: 4 });
+    await engine.syncNow({ force: true, pull: false });
+    const c = (await store.listAll()).find((o) => o.status === 'CONFLICT')!;
+    await engine.resolveConflict(c.operationId, 'KEEP_SERVER');
+    // the phone shows the server's copy with the newest edit on top — not "Outlet: Not filled", not an older value
+    expect(await shown(repos)).toEqual({ outlet: 'Web outlet', facings: 73, note: 'web' });
+    expect(await settle('KEEP_SERVER')).toBe(0);
+    expect(server.recs.get('er1')!.data).toEqual({ outlet: 'Web outlet', facings: 73, note: 'web' });
+    expect(await shown(repos)).toEqual({ outlet: 'Web outlet', facings: 73, note: 'web' });
+  });
+
+  const pulling = (server: { current?: FakeServer }) => async (ds: string) => {
+    const r = ds === 'customers' ? server.current?.recs.get('c1') : undefined;
+    return { changes: r ? [{ entity: 'customer', id: 'c1', version: r.version, deleted: false, record: { ...r } }] : [], nextCursor: 'x', hasMore: false, resetRequired: false };
+  };
+
+  it.each(['KEEP_SERVER', 'KEEP_MINE'] as const)('N5: the server changes the record again while its conflict waits — %s is judged by the newest copy', async (choice) => {
+    const ref: { current?: FakeServer } = {};
+    const { repos, server, engine, store } = await setup({ pull: pulling(ref) as never });
+    ref.current = server;
+    server.recs.set('c1', customer('c1', 5, '09:30') as never);
+    await repos.applier.applyServerRecord('customer', customer('c1', 4, 'old'));
+    await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { phone: 'mine' }, baseVersion: 4 });
+    await engine.syncNow({ force: true, pull: false });
+    const c = (await store.listAll()).find((o) => o.status === 'CONFLICT')!;
+    expect(c.serverRecord).toMatchObject({ phone: '09:30', version: 5 });
+    server.touch('c1', { phone: '10:00' }); // the web changes it again: version 6
+    await engine.syncNow({ force: true });
+    // the card compares with the newest server copy
+    expect((await store.get(c.operationId))!.serverRecord).toMatchObject({ phone: '10:00', version: 6 });
+    expect((await repos.customers.get('c1'))!.phone).toBe('old'); // the local copy (my side) is untouched until the answer
+    await engine.resolveConflict(c.operationId, choice);
+    await engine.syncNow({ force: true });
+    expect((await store.listAll()).filter((o) => o.status !== 'SYNCED')).toEqual([]); // no second question
+    const want = choice === 'KEEP_SERVER' ? '10:00' : 'mine';
+    expect(server.recs.get('c1')!.phone).toBe(want);
+    expect(await repos.customers.get('c1')).toMatchObject({ phone: want, version: server.recs.get('c1')!.version });
   });
 });

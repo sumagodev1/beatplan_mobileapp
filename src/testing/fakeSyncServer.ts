@@ -37,7 +37,19 @@ export class FakeServer {
     if (op.baseVersion !== rec.version) return { operationId: id, status: 'CONFLICT', serverVersion: rec.version, serverRecord: { ...rec }, error: { code: 'CONFLICT', message: 'changed' } };
     if (op.op === 'UPDATE') {
       if (op.entity === 'attendance' && op.payload.checkOut) Object.assign(rec, { checkOutAt: op.clientTime, checkOutLat: op.payload.checkOutLat ?? null });
-      else Object.assign(rec, op.payload);
+      else {
+        // Like the server: a record's `data` is merged per field (null clears a field).
+        const { data, ...rest } = op.payload as Record<string, unknown>;
+        Object.assign(rec, rest);
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          const merged: Record<string, unknown> = { ...((rec.data as Record<string, unknown> | undefined) ?? {}) };
+          for (const [k, v] of Object.entries(data)) {
+            if (v === null) delete merged[k];
+            else merged[k] = v;
+          }
+          rec.data = merged;
+        } else if (data !== undefined) rec.data = data;
+      }
     } else if (op.action === 'break_start') rec.onBreakSince = op.clientTime;
     else if (op.action === 'break_end') rec.onBreakSince = null;
     else if (op.action === 'check_in') Object.assign(rec, { status: 'IN_PROGRESS', checkInAt: op.clientTime });
