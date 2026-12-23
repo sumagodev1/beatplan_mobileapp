@@ -1969,7 +1969,10 @@
     "description": "वर्णन (ऐच्छिक)",
     "receiptsLabel": "पावत्या",
     "keptReceipts_one": "{{count}} पावती आधीच जोडली आहे.",
-    "keptReceipts_other": "{{count}} पावत्या आधीच जोडल्या आहेत."
+    "keptReceipts_other": "{{count}} पावत्या आधीच जोडल्या आहेत.",
+    "customTitle": "अधिक तपशील",
+    "customOffline": "या {{claim}} ची आणखी फील्ड फोन ऑनलाइन झाल्यावर दिसतील.",
+    "customFix": "चिन्हांकित तपशील तपासा."
   },
   "leave": {
     "title": "{{leave}}",

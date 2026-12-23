@@ -1969,7 +1969,10 @@
     "description": "Description (optional)",
     "receiptsLabel": "Receipts",
     "keptReceipts_one": "{{count}} receipt already added.",
-    "keptReceipts_other": "{{count}} receipts already added."
+    "keptReceipts_other": "{{count}} receipts already added.",
+    "customTitle": "More details",
+    "customOffline": "More fields for this {{claim}} appear once the phone has been online.",
+    "customFix": "Check the highlighted details."
   },
   "leave": {
     "title": "{{leave}}",

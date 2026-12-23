@@ -1,6 +1,6 @@
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
-import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
+import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoClaimCustomFields, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateRow } from '../customers/duplicates';
 import { createMockAuth, MOCK_CONFIG_VERSION_KEY, mockAuthzVersion, mockDisclosureVersion, mockDeactivatedCustomers, mockDisabledModules, mockOutOfScopeCustomers, mockSubscriptionActive, mockTenantConfigVersion } from './mockAuth';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled } from '../modules';
@@ -555,6 +555,7 @@ export function createMockApi(deps: {
     async customFields(target) {
       online();
       await wait();
+      if (target === 'claim') return JSON.parse(JSON.stringify(demoClaimCustomFields));
       if (target !== 'customer') return { target, version: 0, schema: { schemaVersion: 1, fields: [] }, publishedAt: null, wired: true };
       return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },

@@ -24,7 +24,7 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -690,7 +690,7 @@ export const CUSTOMER_FIELDS_FORM_KEY = 'custom-fields:customer';
 /** Published form by key, or a custom-field schema (`custom-fields:<target>`) in the same stored shape. */
 async function fetchFormOrCustomFields(key: string): Promise<PublishedForm> {
   if (key.startsWith('custom-fields:')) {
-    const target = key.slice('custom-fields:'.length) as 'customer' | 'user';
+    const target = key.slice('custom-fields:'.length) as CustomFieldTarget;
     const v = await api.customFields(target);
     return { key, version: v.version, schema: v.schema, purpose: 'custom_fields' };
   }
@@ -1732,7 +1732,14 @@ export const actions = {
    * configuration version: refetched online when the version moved; offline → the stored copy (or none).
    */
   async customerCustomFields(): Promise<{ schema: unknown; version: number } | null> {
-    const key = CUSTOMER_FIELDS_FORM_KEY;
+    return actions.customFieldsFor('customer');
+  },
+  /**
+   * Published custom fields of a core object (GET /custom-fields/:target; P10 §3.3: `claim` for expense claims), same
+   * offline rule as the customer's: stored with the configuration version, refetched online when it moved.
+   */
+  async customFieldsFor(target: CustomFieldTarget): Promise<{ schema: unknown; version: number } | null> {
+    const key = target === 'customer' ? CUSTOMER_FIELDS_FORM_KEY : `custom-fields:${target}`;
     const cv = get().bootstrap?.tenant.configVersion ?? null;
     const stored = await repos.forms.get(key).catch(() => null);
     if (stored && (stored.configVersion === cv || !get().online)) return { schema: stored.schema, version: stored.version };

@@ -285,7 +285,7 @@ export interface BeatplanApi extends TeamApi {
   approvalAction(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult>;
   // ---- PHASE7_CONTRACT §4 ----
   /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
-  customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
+  customFields(target: CustomFieldTarget): Promise<CustomFieldsView>;
   // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
   /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
@@ -373,6 +373,8 @@ export interface BeatplanApi extends TeamApi {
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
+/** Core objects with custom fields the phone renders (server WIRED_TARGETS it reads). */
+export type CustomFieldTarget = 'customer' | 'user' | 'claim';
 export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };
 
 /** PHASE10 §11.2 bootstrap form entry. */
