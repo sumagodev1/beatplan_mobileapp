@@ -22,7 +22,8 @@ import type { BackgroundSample } from '../native/types';
 import { GpsBuffer, type SampleStore } from './buffer';
 
 export const TRACKING_WINDOW_KEY = 'tracking.window';
-export type TrackingWindow = { active: boolean; until: number | null };
+/** `userId`: the person the window was decided for (P10-S8: a background upload sends only for that person). */
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -58,7 +59,9 @@ export async function saveTrackingWindow(w: TrackingWindow): Promise<void> {
 export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
-  return w && typeof w.active === 'boolean' ? { active: w.active, until: typeof w.until === 'number' ? w.until : null } : { active: false, until: null };
+  return w && typeof w.active === 'boolean'
+    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null }
+    : { active: false, until: null, userId: null };
 }
 
 /** Samples inside the window vs recorded after it ended / while tracking is off. */
@@ -82,7 +85,7 @@ export async function persistSamples(samples: readonly BackgroundSample[], now =
   const stored = inside.length ? await trackingBuffer().add(inside) : 0;
   const windowEnded = !w.active || (w.until !== null && now >= w.until);
   if (windowEnded) {
-    await saveTrackingWindow({ active: false, until: w.until });
+    await saveTrackingWindow({ active: false, until: w.until, userId: w.userId ?? null });
     await native()
       .background.stop()
       .catch(() => undefined);

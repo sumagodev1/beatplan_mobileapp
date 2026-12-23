@@ -130,15 +130,12 @@ describe('field work + tracking', () => {
     // P10-S7: on iPhone (the Jest platform) the card says points follow movement, not the interval
     expect(await screen.findByTestId('field-start-tracking-ios-movement')).toHaveTextContent(i18n.t('tracking.iosMovement', { metres: 50 }));
 
+    // P10-S8: the first points of the day go at once (no 200 to wait for)
+    const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
     await act(async () => {
       await mocks.background.emitSamples(3);
     });
-    await waitFor(() => expect(useApp.getState().tracker.waiting).toBe(3));
-    const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
-    await act(async () => {
-      await actions.uploadGps(true);
-    });
-    expect(batch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
     expect(batch.mock.calls[0]![0]).toMatchObject({ meta: { provider: 'mock' } });
     expect(batch.mock.calls[0]![0].samples).toHaveLength(3);
     expect(useApp.getState().tracker.waiting).toBe(0);
@@ -167,6 +164,43 @@ describe('field work + tracking', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('P10-S8: app in the background (alive): one point every 5 minutes goes up every 15 minutes; offline waits, back online sends', async () => {
+    let clock = Date.parse('2026-12-23T04:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    extras = { fieldWorkStartedAt: new Date(clock - 60_000).toISOString() };
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(useApp.getState().tracker.running).toBe(true);
+    const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }));
+    const emit = async () => {
+      await act(async () => {
+        await mocks.background.emitSamples(1, new Date(clock));
+      });
+      await act(async () => new Promise((r) => setTimeout(r, 0)));
+    };
+    await emit();
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 6; i++) {
+      clock += 5 * 60_000;
+      await emit();
+    }
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(3)); // at 15 and 30 minutes
+    expect(await store.count()).toBe(0);
+    // offline: kept, nothing tried; back online: sent with the reconnect
+    useApp.setState({ online: false });
+    clock += 15 * 60_000;
+    await emit();
+    expect(batch).toHaveBeenCalledTimes(3);
+    expect(await store.count()).toBe(1);
+    useApp.setState({ online: true });
+    await act(async () => {
+      await actions.uploadGps();
+    });
+    expect(batch).toHaveBeenCalledTimes(4);
+    expect(await store.count()).toBe(0);
   });
 
   it.each([['dispose', () => actions.dispose()], ['sign-out', () => actions.logout()]])('P10-MS22: a syncTracking() still under way at %s does not set the timer again', async (_n, end) => {

@@ -85,7 +85,8 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import { UPLOAD_AT, type GpsBuffer, type SampleStore, type StoredSample } from './tracking/buffer';
+import type { GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
+import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
@@ -821,6 +822,8 @@ export const actions = {
   async start() {
     if (started) return;
     started = true;
+    // P10-S8: the app runs and handles what stopped background uploads (revoke, update, session) itself.
+    void clearHeadlessBlock();
     if (LIVE_API_BLOCKED_ON_WEB) {
       // Nothing is restored or stored: the root layout shows "use the phone app" instead.
       set({ session: 'signedOut', gateChecked: true });
@@ -996,6 +999,8 @@ export const actions = {
 
   async onReconnect() {
     await actions.checkGate();
+    // P10-S8: back online — the points wait no longer than the next sync (the pause after a failed upload ends).
+    await gpsBuffer().clearPause().catch(() => undefined);
     if (get().session === 'signedIn') {
       void actions.heartbeat();
       await actions.flushProfileConfirm();
@@ -2559,7 +2564,7 @@ export const actions = {
       const st = await bg.status();
       // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
       // for the OS task (it may run without the app).
-      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)) });
+      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null });
       await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
       if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
       trackerKey = JSON.stringify(cfg);
@@ -2574,7 +2579,7 @@ export const actions = {
       );
       const allowed = !!fg.perm && isUsable(fg.perm.state);
       const error = (e as Error)?.message ?? 'START_FAILED';
-      if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null });
+      if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
       if (allowed) {
         trackerKey = fg.st.running ? trackerKey : null;
         set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
@@ -2586,6 +2591,8 @@ export const actions = {
   async uploadGps(force = false) {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
     const buffer = gpsBuffer();
+    // Send now (the person tapped it): the pause after a failed upload ends.
+    if (force) await buffer.clearPause();
     if (!force && !(await buffer.due())) return refreshGpsCounts();
     await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
     await refreshGpsCounts();
@@ -3866,7 +3873,8 @@ async function stopTracker(reason: string) {
   }
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
-  await saveTrackingWindow({ active: false, until: null });
+  // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
+  await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
 }
 function clearWindowTimer() {
@@ -3899,7 +3907,9 @@ function listenToBackground() {
       await refreshGpsCounts();
       // Review M6: the window ended while JS timers were paused — re-decide now (stops and says why).
       if (r?.windowEnded) void actions.syncTracking();
-      else if (get().tracker.waiting >= UPLOAD_AT) void actions.uploadGps();
+      // P10-S8: every delivery checks the 15 minutes as well as the 200 points (a phone in a pocket with one point per
+      // 15 minutes reaches 200 only after two days); uploadGps checks due() and the pause after a failure.
+      void actions.uploadGps().catch(() => undefined);
     }),
     bg.onError((code) => {
       // Review M13: only a missing permission stops tracking; a temporary error ("location unknown") is only noted.

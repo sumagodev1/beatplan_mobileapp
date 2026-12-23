@@ -7,13 +7,21 @@ import { requireOptionalNativeModule } from 'expo';
 import { BACKGROUND_LOCATION_TASK } from './taskName';
 import { samplesOf } from './samples';
 import { deliverError, deliverSamples, setDefaultSampleSink } from '../native/backgroundHub';
-import { handleLocationError, persistSamples } from './sink';
+import { handleLocationError } from './sink';
+import { configureHeadless, deliverHeadless } from './headless';
+import { liveHeadlessDeps } from './headlessLive';
 
 // Review H5: with no listener (headless start) samples go straight to the encrypted GPS buffer, and an error is
 // checked against the permission (M13 / M14). Set at module load, before the OS can deliver anything.
+// P10-S8: …and are sent from here when due (15 minutes or 200 points), with the rules of core/tracking/headless.ts.
+let configured = false;
 setDefaultSampleSink(
   async (samples) => {
-    await persistSamples(samples);
+    if (!configured) {
+      configured = true;
+      configureHeadless(liveHeadlessDeps());
+    }
+    await deliverHeadless(samples);
   },
   (_code) => void handleLocationError(),
 );

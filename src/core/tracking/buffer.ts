@@ -51,8 +51,15 @@ export type BufferState = {
   lastResult: BatchAnswer | null;
   /** Why the last upload stopped (error code / HTTP status), null after a good one. */
   lastError: string | null;
+  /** P10-S8: after a failed upload (offline, server down) the next try waits until then (no try on every point). */
+  retryAt?: number | null;
+  /** Failed uploads in a row (the pause doubles: 2, 4, 8, 15 minutes). */
+  failures?: number;
 };
-export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null };
+export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
+/** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
+export const RETRY_FIRST_MS = 2 * 60_000;
+export const retryPauseMs = (failures: number) => Math.min(UPLOAD_EVERY_MS, RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
 
 export type BatchWire = {
   batchId: string;
@@ -143,11 +150,21 @@ export class GpsBuffer {
     return { waiting, lastSentAt: st.lastSentAt, droppedPending: st.droppedPending, droppedTotal: st.droppedTotal, lastResult: st.lastResult, lastError: st.lastError };
   }
 
-  /** Should an upload run now (count threshold or timer)? */
+  /**
+   * Should an upload run now? PHASE10 §2.2: at 200 waiting points or 15 minutes after the last upload (the first point
+   * of a day goes at once) — except during the pause after a failed upload (P10-S8).
+   */
   async due(): Promise<boolean> {
-    const { waiting, lastSentAt } = await this.counts();
+    const [waiting, st] = await Promise.all([this.store.count(), this.store.getState()]);
     if (!waiting) return false;
-    return waiting >= UPLOAD_AT || lastSentAt === null || this.deps.now() - lastSentAt >= UPLOAD_EVERY_MS;
+    const now = this.deps.now();
+    if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
+    return waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= UPLOAD_EVERY_MS;
+  }
+
+  /** Back online (or the person tapped Send now): the pause after a failed upload ends. */
+  async clearPause(): Promise<void> {
+    await this.withState(async (st) => ({ next: { ...st, retryAt: null, failures: 0 }, out: null }));
   }
 
   /**
@@ -185,7 +202,7 @@ export class GpsBuffer {
         const answer = rows.length ? await send(body) : null;
         const at = this.deps.now();
         await this.store.markSent(flight.ids, at);
-        await this.withState(async (st) => ({ next: { ...st, inFlight: null, lastSentAt: at, lastError: null, ...(answer ? { lastResult: answer } : {}) }, out: null }));
+        await this.withState(async (st) => ({ next: { ...st, inFlight: null, lastSentAt: at, lastError: null, retryAt: null, failures: 0, ...(answer ? { lastResult: answer } : {}) }, out: null }));
         sent += rows.length;
         batches += 1;
       } catch (e) {
@@ -207,7 +224,11 @@ export class GpsBuffer {
           }
           continue;
         }
-        await this.withState(async (st) => ({ next: { ...st, lastError: codeOf(e) }, out: null }));
+        // Kept with the SAME batch id; the next try waits (P10-S8: no try on every point while offline).
+        await this.withState(async (st) => {
+          const failures = (st.failures ?? 0) + 1;
+          return { next: { ...st, lastError: codeOf(e), failures, retryAt: this.deps.now() + retryPauseMs(failures) }, out: null };
+        });
         return { sent, batches, dropped, stoppedBy: e };
       }
     }
