@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -51,10 +51,21 @@ function Submissions() {
   const older = more && more.base === q.fetchedAt ? more : null;
   const server = useMemo(() => [...(q.data?.items ?? []), ...(older?.items ?? [])], [q.data, older]);
   const next = older ? older.next : (q.data?.nextCursor ?? null);
+  // Review 2 no. 22: one look per form and list read. A form the phone does not have is asked from the server, and without
+  // this every change of local data asked again.
+  const formsOf = useRef<{ at: number | null; forms: Map<string, PublishedFormView | null> }>({ at: null, forms: new Map() });
   const rows = useLocalQuery(async () => {
     const list = await actions.submissionRows(server);
     const forms: Record<string, PublishedFormView | null> = {};
-    for (const key of new Set(list.map((x) => x.item.formKey))) forms[key] = await actions.formFor(key).catch(() => null);
+    if (formsOf.current.at !== q.fetchedAt) formsOf.current = { at: q.fetchedAt, forms: new Map() };
+    const known = formsOf.current.forms;
+    for (const key of new Set(list.map((x) => x.item.formKey))) {
+      if (!known.has(key)) {
+        const form = await actions.formFor(key).catch(() => null);
+        if (form || useApp.getState().online) known.set(key, form); // offline: not looked up yet
+      }
+      forms[key] = known.get(key) ?? null;
+    }
     return { list, forms };
   }, [server.map((s) => s.id).join('|'), q.fetchedAt]);
 
