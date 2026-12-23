@@ -265,6 +265,27 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     expect(added).toEqual([{ id: 'r-1', ownerEntityId: id, inTx: true }]);
   });
 
+  it('review LOW 7: attendance and tracking take today from the organization\'s zone, not the phone\'s', async () => {
+    await signIn();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { todayStr } = require('../core/app') as typeof import('../core/app');
+    const forDate = jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    const boot = useApp.getState().bootstrap!;
+    jest.useFakeTimers({ now: new Date('2026-12-22T20:00:00.000Z'), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    try {
+      // 20:00 UTC = 01:30 on the 23rd in India, 09:00 on the 23rd in Kiritimati, 12:00 on the 22nd in Los Angeles
+      useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'America/Los_Angeles' } } as never });
+      expect(todayStr()).toBe('2026-12-22');
+      await actions.syncTracking();
+      expect(forDate).toHaveBeenLastCalledWith('2026-12-22');
+      useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'Pacific/Kiritimati' } } as never });
+      expect(todayStr()).toBe('2026-12-23');
+    } finally {
+      jest.useRealTimers();
+      useApp.setState({ bootstrap: boot });
+    }
+  });
+
   it('review LOW 6: a read answered after logout is not written into the vault (no data for the next person)', async () => {
     await signIn();
     // eslint-disable-next-line @typescript-eslint/no-require-imports

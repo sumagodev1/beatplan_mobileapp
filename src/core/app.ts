@@ -111,10 +111,11 @@ function assertIssues() {
   if (!canUseIssues(useApp.getState().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: ISSUE_PERMISSIONS[0], anyOf: [...ISSUE_PERMISSIONS] });
   if (!useApp.getState().online) throw new ApiError('NETWORK_ERROR', 'Issues need a connection', true);
 }
-export const todayStr = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+/**
+ * Today in the organization's time zone (review LOW 7: attendance and tracking used the phone's own date, so a phone
+ * set to another zone saw the wrong day around midnight). Same as `orgToday()`.
+ */
+export const todayStr = () => orgToday();
 
 type AppStore = {
   online: boolean;
