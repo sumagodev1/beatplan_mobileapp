@@ -47,7 +47,7 @@ import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, t
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
-import type { GateDecision } from './version/versionPolicy';
+import { gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -637,7 +637,7 @@ function pushSession(): OpenSession {
   return {
     signedIn,
     uid: signedIn && boot ? pushUid(boot.tenant.id, boot.user.id) : null,
-    blocked: s.locked || !!s.gate || !!s.authNotice || s.needsProfileConfirm,
+    blocked: s.locked || gateBlocks(s.gate) || !!s.authNotice || s.needsProfileConfirm,
     online: s.online,
   };
 }
@@ -839,8 +839,7 @@ export const actions = {
 
   async syncNow(force = false) {
     if (!get().online || get().session !== 'signedIn') return null;
-    const gate = get().gate;
-    if (gate && (gate.kind === 'FORCE_UPDATE' || gate.kind === 'MAINTENANCE')) return null;
+    if (gateBlocks(get().gate)) return null;
     set({ syncing: true });
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();

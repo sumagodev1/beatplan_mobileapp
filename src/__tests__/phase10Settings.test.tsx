@@ -14,6 +14,7 @@ import { createMockAdapters, type MockPush, type MockPermissions } from '../core
 import { setNativeAdapters } from '../core/native/registry';
 import { refreshPermissions } from '../core/native/permissionStore';
 import { pushUid } from '../core/push/payload';
+import { gateBlocks } from '../core/version/versionPolicy';
 import { kv, KEYS } from '../core/storage';
 import type { NotificationPreferences } from '../core/fieldwork/contract';
 import Settings from '../app/(app)/settings';
@@ -167,6 +168,26 @@ describe('push in the app', () => {
     expect(useApp.getState().pushNav).toEqual({ pathname: '/(app)/tasks/[id]', params: { id: 'tk-1' } });
     expect(useApp.getState().pushToast).toBeNull();
     expect((adapters.push as MockPush & { badge?: number }).badge ?? null).not.toBeUndefined();
+  });
+
+  it.each([
+    [{ kind: 'OK' } as const, true],
+    [{ kind: 'RECOMMENDED_UPDATE', latestBuild: 9, storeUrl: '', latestVersionName: '9' } as const, true],
+    [{ kind: 'FORCE_UPDATE', reason: 'BELOW_MINIMUM', storeUrl: '', latestVersionName: '9' } as const, false],
+    [{ kind: 'MAINTENANCE' } as const, false],
+  ])('review H2: a tap opens with the real gate value %o → opens=%s (blocking gates wait, then resume)', async (gate, opens) => {
+    jest.spyOn(api, 'notification').mockRejectedValue(new ApiError('NETWORK_ERROR', 'x', true));
+    useApp.setState({ gate, gateChecked: true, online: false });
+    expect(gateBlocks(gate)).toBe(!opens);
+    await actions.pushOpened({ v: 1, kind: 'notification', notificationId: 'n3', eventCode: 'X', route: 'expenses', params: { id: 'c-9' }, uid: uid() });
+    const want = { pathname: '/(app)/expenses/[id]', params: { id: 'c-9' } };
+    if (opens) expect(useApp.getState().pushNav).toEqual(want);
+    else {
+      expect(useApp.getState().pushNav).toBeNull();
+      useApp.setState({ gate: { kind: 'OK' } });
+      await actions.resumePushOpen();
+      expect(useApp.getState().pushNav).toEqual(want);
+    }
   });
 
   it('a push for another person on this phone shows nothing', async () => {

@@ -13,6 +13,7 @@ import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
+import { gateBlocks } from '../core/version/versionPolicy';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
 import '../core/tracking/task';
 import { setMockFileResolver } from '../core/native/registry';
@@ -88,7 +89,7 @@ function Gatekeeper() {
   // PHASE10 §5: a push link waits for the session, lock and gates; then it opens (once).
   const pushNav = useApp((s) => s.pushNav);
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
-  const clear = session === 'signedIn' && !locked && !gate && !notice && !needsProfileConfirm;
+  const clear = session === 'signedIn' && !locked && !gateBlocks(gate) && !notice && !needsProfileConfirm;
   useEffect(() => {
     if (clear) void actions.resumePushOpen().catch(() => null);
   }, [clear]);

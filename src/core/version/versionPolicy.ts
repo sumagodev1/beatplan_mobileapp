@@ -26,6 +26,11 @@ export type GateDecision =
   | { kind: 'FORCE_UPDATE'; reason: 'BELOW_MINIMUM' | 'BLOCKED_BUILD' | 'SERVER_REJECTED'; storeUrl: string; latestVersionName: string }
   | { kind: 'MAINTENANCE'; message?: Partial<Record<string, string>> };
 
+/** True only for gates that stop the app (force update, maintenance); OK and RECOMMENDED_UPDATE never block. */
+export function gateBlocks(gate: GateDecision | null | undefined): boolean {
+  return !!gate && (gate.kind === 'FORCE_UPDATE' || gate.kind === 'MAINTENANCE');
+}
+
 export function evaluateVersionPolicy(currentBuild: number, policy: PlatformVersionPolicy): GateDecision {
   // Force update outranks maintenance: an unsupported binary must never run, even after maintenance ends.
   if (currentBuild < policy.minimumSupportedBuild) {
