@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useMemo, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
@@ -173,6 +173,9 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
  */
 export const HEADING_MAX_FONT_SCALE = 1.4;
 
+/** Simulator M4: true inside the dark brand header — ghost buttons there use the on-hero colour. */
+const OnHeroContext = createContext(false);
+
 export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right, children }: {
   title: string; subtitle?: string | null; onBack?: () => void; backTestID?: string; menu?: boolean; right?: ReactNode; children?: ReactNode;
 }) {
@@ -191,7 +194,7 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
         <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
-      {children}
+      <OnHeroContext.Provider value>{children}</OnHeroContext.Provider>
     </View>
   );
 }
@@ -314,7 +317,8 @@ type ButtonProps = {
 export function Button({ title, onPress, variant = 'primary', disabled, loading, testID, style, accessibilityHint, icon }: ButtonProps) {
   const t = useTheme();
   const bg = { primary: t.primary, secondary: t.surface, danger: t.danger, ghost: 'transparent' }[variant];
-  const fg = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.onDanger : variant === 'ghost' ? t.primaryText : t.primaryText;
+  const onHero = useContext(OnHeroContext);
+  const fg = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.onDanger : variant === 'ghost' ? (onHero ? t.onHero : t.primaryText) : t.primaryText;
   const inactive = disabled || loading;
   return (
     <Pressable
@@ -329,6 +333,7 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
         styles.button,
         { backgroundColor: bg, opacity: inactive ? 0.5 : pressed ? 0.85 : 1 },
         variant === 'secondary' && { borderWidth: 1.5, borderColor: t.primarySoft },
+        variant === 'ghost' && onHero && { borderWidth: 1, borderColor: t.onHeroMuted },
         style,
       ]}
     >

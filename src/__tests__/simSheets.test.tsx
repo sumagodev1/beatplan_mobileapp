@@ -6,6 +6,8 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { SignatureSheet } from '../ui/signaturePad';
 import { Sheet } from '../ui/forms/pickers';
+import { Button, ScreenHeader } from '../ui/components';
+import { buildTheme } from '../ui/theme';
 import { warmUpReactNative } from '../testing/warmUp';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() }, useLocalSearchParams: jest.fn(() => ({})) }));
@@ -46,5 +48,20 @@ describe('simulator M13: sheets clear the Dynamic Island', () => {
     expect(style.paddingTop).toBeGreaterThanOrEqual(59);
     expect(style.paddingBottom).toBe(34);
     expect(screen.getByTestId('s-scroll').props.scrollEnabled).toBe(true);
+  });
+});
+
+describe('simulator M4: ghost buttons on the dark header are readable', () => {
+  it('inside ScreenHeader a ghost button uses the on-hero colour; elsewhere the primary text colour', () => {
+    const theme = buildTheme('light', null);
+    render(
+      <>
+        <ScreenHeader title="Approvals"><Button testID="in-header" variant="ghost" title="Select" onPress={() => undefined} /></ScreenHeader>
+        <Button testID="in-body" variant="ghost" title="Select" onPress={() => undefined} />
+      </>,
+    );
+    const colour = (id: string) => screen.getByTestId(id).findAllByType(Text).find((n) => n.props.children === 'Select')!.props.style.color;
+    expect(colour('in-header')).toBe(theme.onHero);
+    expect(colour('in-body')).toBe(theme.primaryText);
   });
 });
