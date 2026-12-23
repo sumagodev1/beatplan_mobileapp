@@ -70,6 +70,7 @@
     "lint": "expo lint",
     "test": "jest",
     "test:coverage": "jest --coverage",
+    "test:dates": "bash scripts/test-dates.sh",
     "test:e2e": "maestro test e2e/",
     "bump:build": "node scripts/bump-build.js",
     "gen:api": "node scripts/gen-api.js",

@@ -13,6 +13,7 @@ import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSetting
 import type { Bootstrap } from '../core/api/contracts';
 import { customerFromServer } from '../core/customers/record';
 import { orgDayOf, orgTimeZone } from '../core/orgTime';
+import { shiftClockTo } from '../testing/fixedClock';
 import { addDays, weekOf } from '../core/calendar';
 import { itemsByVisit, parsePlan, type Plan } from '../core/plans';
 import type { MasterValue } from '../core/db/models';
@@ -68,6 +69,10 @@ jest.mock('../core/location', () => ({
 }));
 
 const { useLocalSearchParams } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock };
+// The week list renders its first rows only in Jest (FlatList initialNumToRender 14: Monday onwards); from Friday
+// on today's day row is past them and tests that look at today failed by weekday (sim round 4, date matrix). This file
+// runs on a fixed working Tuesday of its own.
+shiftClockTo('2027-01-12T06:30:00Z');
 const TODAY = orgDayOf(orgTimeZone(demoBootstrap));
 const WEEK = weekOf(TODAY, 'MON');
 const plans = demoPlans(TODAY, WEEK).map((p) => parsePlan(p)!) as Plan[];
@@ -474,6 +479,10 @@ describe('Phase 8 simulator run fixes (2026-12-21)', () => {
     expect(spy).not.toHaveBeenCalled();
   });
   it('a plain planned stop has no empty chip row; a carried / moved stop keeps its badge row', async () => {
+    // The week list renders its first rows only (FlatList initialNumToRender 14 = Monday… onwards). With the demo's
+    // earlier lives on TODAY's items, from Thursday on none of them was among those rows and the test failed by weekday
+    // (sim round 4). The plan of this test puts that day first in the week: the same items, always rendered.
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue(demoPlans(WEEK[0]!, WEEK).map((p) => parsePlan(p)!) as Plan[]);
     jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(visits.map((v) => v.id)));
     jest.spyOn(actions, 'myWeekSummary').mockResolvedValue(summary);
     render(<PlansScreen />);
