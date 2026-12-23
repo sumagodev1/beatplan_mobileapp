@@ -192,7 +192,11 @@
     "breakWaiting": "Saved on this phone; sent when you are online.",
     "breakContinues": "Your {{visits}} and location tracking continue as usual during a break.",
     "checkOutConfirmOnBreak": "You are on a break. Checking out ends the break and closes the day.",
-    "closedDayTitle": "Day already closed"
+    "closedDayTitle": "Day already closed",
+    "checkOutConfirmBodyDay": "You will be checked out for {{date}}.",
+    "checkOutConfirmOpenDay_one": "You will be checked out for {{date}}. 1 {{visit}} is still in progress.",
+    "checkOutConfirmOpenDay_other": "You will be checked out for {{date}}. {{count}} {{visits}} are still in progress.",
+    "breaksNoTimes": "The times of this day's breaks are not on this phone; the total above is from the server."
   },
   "beat": {
     "title": "{{beat}} — Today",

@@ -192,7 +192,11 @@
     "breakWaiting": "या फोनवर जतन केले; ऑनलाइन झाल्यावर पाठवले जाईल.",
     "breakContinues": "ब्रेकदरम्यान तुमच्या {{visits}} आणि लोकेशन ट्रॅकिंग नेहमीप्रमाणे सुरू राहतात.",
     "checkOutConfirmOnBreak": "तुम्ही ब्रेकवर आहात. चेक-आउट केल्याने ब्रेक संपेल आणि दिवस बंद होईल.",
-    "closedDayTitle": "दिवस आधीच बंद झाला"
+    "closedDayTitle": "दिवस आधीच बंद झाला",
+    "checkOutConfirmBodyDay": "{{date}} साठी तुमचे चेक-आउट होईल.",
+    "checkOutConfirmOpenDay_one": "{{date}} साठी तुमचे चेक-आउट होईल. 1 {{visit}} अजून सुरू आहे.",
+    "checkOutConfirmOpenDay_other": "{{date}} साठी तुमचे चेक-आउट होईल. {{count}} {{visits}} अजून सुरू आहेत.",
+    "breaksNoTimes": "या दिवसाच्या ब्रेकच्या वेळा या फोनवर नाहीत; वरचा एकूण वेळ सर्व्हरकडून आहे."
   },
   "beat": {
     "title": "{{beat}} — आज",

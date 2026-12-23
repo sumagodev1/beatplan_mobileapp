@@ -111,7 +111,13 @@ function AttendanceScreen() {
     const open = wf ? visits.filter((v) => stateOf(wf, v.status)?.category === 'IN_PROGRESS').length : 0;
     // The server ends a running break with the check-out (its minutes count as break time).
     const onBreak = breaksOn && !!(await actions.dayBreaks().catch(() => null))?.onBreakSince;
-    const body = [onBreak ? t('attendance.checkOutConfirmOnBreak') : null, open ? t('attendance.checkOutConfirmOpen', { count: open }) : onBreak ? null : t('attendance.checkOutConfirmBody')].filter(Boolean).join('\n\n');
+    // Sim run 2 L5: a day left open from an earlier date is named by its date, never "today".
+    const earlier = !!att?.date && att.date !== todayStr();
+    const date = earlier ? formatDay(att!.date, i18n.language) : '';
+    const body = [
+      onBreak ? t('attendance.checkOutConfirmOnBreak') : null,
+      open ? (earlier ? t('attendance.checkOutConfirmOpenDay', { count: open, date }) : t('attendance.checkOutConfirmOpen', { count: open })) : onBreak ? null : earlier ? t('attendance.checkOutConfirmBodyDay', { date }) : t('attendance.checkOutConfirmBody'),
+    ].filter(Boolean).join('\n\n');
     Alert.alert(t('attendance.checkOutConfirmTitle'), body, [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('attendance.checkOut'), style: 'destructive', onPress: () => void mark('out') },

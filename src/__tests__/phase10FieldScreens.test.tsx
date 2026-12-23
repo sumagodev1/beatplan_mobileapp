@@ -9,7 +9,7 @@ import i18n, { formatDay, formatTime } from '../i18n';
 import { ApiError } from '../core/api/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
-import { actions, engine, repos, useApp } from '../core/app';
+import { actions, engine, repos, todayStr, useApp } from '../core/app';
 import { demoBootstrap, demoMasters } from '../core/api/mockData';
 import type { Bootstrap, WorkflowDef } from '../core/api/contracts';
 import type { MasterValue } from '../core/db/models';
@@ -324,7 +324,8 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, attendance: { ...(demoBootstrap.policy?.attendance as object), selfieRequired: true, selfieMissingAction } } as never }) });
 
   it('simulator M12: Check out asks first and says how many visits are still in progress; nothing ends without the yes', async () => {
-    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a1', date: '2026-12-22', checkInAt: '2026-12-22T04:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
+    const today = todayStr();
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'a1', date: today, checkInAt: `${today}T04:00:00.000Z`, checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
     jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
     const wf = useApp.getState().bootstrap!.workflows.visit;
     const inProgress = wf.states.find((x) => x.category === 'IN_PROGRESS')!.code;
@@ -390,6 +391,33 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     await act(async () => fireEvent.press((await screen.findAllByTestId('attendance-check-out'))[0]!));
     await waitFor(() => expect(alert).toHaveBeenCalled());
     expect(alert.mock.calls[0]![1]).toBe(i18n.t('attendance.checkOutConfirmOnBreak'));
+  });
+
+  it('sim run 2 L5: an open day of an earlier date is named by its date in the check-out question, never "today"', async () => {
+    const day = { id: 'a0', date: '2026-12-01', checkInAt: '2026-12-01T04:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' };
+    jest.spyOn(actions, 'workingDay').mockResolvedValue({ day, today: todayStr(), carried: true } as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(day as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([]);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    render(<AttendanceScreen />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    await act(async () => fireEvent.press((await screen.findAllByTestId('attendance-check-out', {}, { timeout: 4000 }))[0]!));
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    expect(alert.mock.calls[0]![1]).toBe(i18n.t('attendance.checkOutConfirmBodyDay', { date: formatDay('2026-12-01', 'en') }));
+  });
+
+  it('sim run 2 L5: break minutes from the server without their times here: no "No breaks" next to the total', async () => {
+    const day = { id: 'a1', date: todayStr(), checkInAt: `${todayStr()}T03:00:00.000Z`, checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 2, syncStatus: 'SYNCED' };
+    jest.spyOn(actions, 'workingDay').mockResolvedValue({ day, today: todayStr(), carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    jest.spyOn(actions, 'dayBreaks').mockResolvedValue({ onBreakSince: null, minutes: 4, pending: false, history: [] });
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-breaks-none', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('attendance.breaksNoTimes'));
+    expect(screen.queryByText(i18n.t('attendance.breaksNone'))).toBeNull();
   });
 
   it('PHASE9 §3.3 breaks: hidden when the policy is off; Start break when not on a break', async () => {

@@ -72,7 +72,9 @@ export function BreaksCard({ state, canAct, busy, disabled, onStart, onEnd }: { 
           );
         })
       ) : (
-        <Body testID="attendance-breaks-none" muted>{t('attendance.breaksNone')}</Body>
+        // Sim run 2 L5: break minutes known (from the server) without their times on this phone (new sign-in): said so,
+        // never "no breaks" next to a break total.
+        <Body testID="attendance-breaks-none" muted>{t(state.minutes > 0 ? 'attendance.breaksNoTimes' : 'attendance.breaksNone')}</Body>
       )}
       {state.pending ? <Body testID="attendance-break-waiting" muted>{t('attendance.breakWaiting')}</Body> : null}
       <Body testID="attendance-break-continues" muted>{t('attendance.breakContinues')}</Body>
