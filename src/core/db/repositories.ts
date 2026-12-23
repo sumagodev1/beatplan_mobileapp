@@ -646,6 +646,15 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       }
       if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);
       else if (result.serverVersion != null) await setVersion(op.entity, op.entityId, result.serverVersion);
+      // Breaks: the server's running break / total are never edited on the phone (its unsent actions are folded on top),
+      // so they are taken even while later changes of the day wait (the folded view stays right in between).
+      if (op.entity === 'attendance' && result.serverRecord && (await hasNewerOps(op))) {
+        const keep = await attendance.extras(op.entityId).catch(() => null);
+        if (keep) {
+          const s = result.serverRecord;
+          await attendance.setExtras(op.entityId, { ...keep, onBreakSince: s.onBreakSince ?? null, breakMinutes: s.breakMinutes ?? keep.breakMinutes ?? 0 });
+        }
+      }
     },
     async applyChanges(dataset: PullDataset, changes: PullChange[]) {
       const d = await db();

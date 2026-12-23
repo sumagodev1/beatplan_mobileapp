@@ -73,6 +73,7 @@ import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
+import { BREAK_END, BREAK_START, breakState, closedDayOp, isBreakOp, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
@@ -2320,6 +2321,31 @@ export const actions = {
     await actions.syncTracking();
   },
   /**
+   * PHASE9 §3.3 breaks: ACTION `break_start` | `break_end` on the open day (also one carried past midnight), after its
+   * check-in reaches the server. Only when policy `attendance.trackBreaks` is on. Visits, field work and tracking are
+   * not changed by a break (the server and policies set no rule for them during a break — P10-MF20).
+   */
+  async attendanceBreak(kind: 'start' | 'end', loc: Coords | null = null) {
+    // One break action at a time: a second tap waits for the first and then sees its break (never two starts).
+    return serialBreak(() => recordBreak(kind, loc));
+  },
+  /** The working day's breaks (server values + this phone's unsent break actions). */
+  async dayBreaks(): Promise<BreakState | null> {
+    const { day: a } = await actions.workingDay();
+    if (!a?.checkInAt) return null;
+    return breakState(await repos.attendance.extras(a.id), await engine.listOperations(), { id: a.id, checkOutAt: a.checkOutAt });
+  },
+  /**
+   * A check-out / break sent for a day the server had already closed (automatic check-out): nothing more is needed.
+   * CONFLICT → the server's closed day is kept (works offline); a refusal → removed like any refused change.
+   */
+  async clearClosedDayOp(operationId: string) {
+    const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    if (!op || !closedDayOp(op)) return null;
+    if (op.status === 'CONFLICT') return actions.resolveConflict(operationId, 'KEEP_SERVER');
+    return actions.discardUnsendableOp(operationId);
+  },
+  /**
    * P10-S1: the attendance day the actions work on — the latest day still open (a night shift, a day left open past
    * midnight), else today's row (organization day). `carried` = the open day is an earlier date than today.
    */
@@ -3440,6 +3466,35 @@ function gpsBuffer(): GpsBuffer {
 export function setGpsStoreForTests(store: SampleStore | null) {
   configureTrackingSink({ store });
 }
+
+let breakChain: Promise<unknown> = Promise.resolve();
+function serialBreak<T>(fn: () => Promise<T>): Promise<T> {
+  const run = breakChain.then(fn, fn);
+  breakChain = run.catch(() => undefined);
+  return run;
+}
+async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
+  assertFieldAction('attendance.mark');
+  if (!trackBreaks(get().bootstrap)) throw new ApiError('INVALID_TRANSITION', 'Breaks are not tracked', false, { reason: 'BREAKS_OFF' });
+  const { day: a } = await actions.workingDay();
+  if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+  if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    const ops = await engine.listOperations();
+    const st = breakState(await repos.attendance.extras(a.id), ops, { id: a.id, checkOutAt: a.checkOutAt });
+    if (kind === 'start' && st.onBreakSince) throw new ApiError('INVALID_TRANSITION', 'Already on a break', false, { reason: 'ALREADY_ON_BREAK' });
+    if (kind === 'end' && !st.onBreakSince) throw new ApiError('INVALID_TRANSITION', 'Not on a break', false, { reason: 'NOT_ON_BREAK' });
+    // Waits for the day's last unsent break action (an end refused with its start), else the check-in; never on a
+    // change already refused for good (it would hold this one forever).
+    const unsent = ops.filter((o) => o.entityId === a.id && o.status !== 'SYNCED' && (o.op === 'CREATE' || isBreakOp(o)) && !(o.status === 'FAILED' && isFinalRefusal(o)));
+    const dep = unsent.sort((x, y) => x.seq - y.seq).at(-1);
+    const payload = loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {};
+    await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
+  });
+  await afterLocalWrite();
+}
+export { trackBreaks } from './fieldwork/breaks';
 export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {
   return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
 }

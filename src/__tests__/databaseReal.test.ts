@@ -200,6 +200,21 @@ describe('entity_records resetRequired (offline availability / view permission c
     expect(await repos.visits.extras('v-f')).toMatchObject({ version: 5, flags: ['EVIDENCE_MISSING'], _followUpRequested: { kind: 'TASK', date: '2026-12-24' } });
     expect(await repos.visits.extras('v-f')).not.toHaveProperty('purposeCode');
   });
+  it('breaks: an accepted break keeps the server running break / total even while later changes of the day wait', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const d = await getDb();
+    const rec = { id: 'a-b', date: '2026-12-23', checkInAt: '2026-12-23T03:00:00.000Z', checkOutAt: null, version: 2, onBreakSince: null, breakMinutes: 0 };
+    await repos.applier.applyServerRecord('attendance', rec);
+    const ins = (id: string, seq: number, action: string) =>
+      d.runAsync("INSERT INTO outbox (operation_id, seq, entity, entity_id, op, action, payload, status, client_time, created_at, updated_at) VALUES (?, ?, 'attendance', 'a-b', 'ACTION', ?, '{}', 'QUEUED', 'x', 1, 1)", [id, seq, action]);
+    await ins('bs', 1, 'break_start');
+    await ins('be', 2, 'break_end');
+    const start = { operationId: 'bs', seq: 1, entity: 'attendance', entityId: 'a-b', op: 'ACTION', action: 'break_start', payload: {}, status: 'SYNCING', attempts: 0, clientTime: 'x', createdAt: 1, updatedAt: 1, baseVersion: 2 } as never;
+    await repos.applier.onAccepted(start, { operationId: 'bs', status: 'ACCEPTED', serverVersion: 3, serverRecord: { ...rec, version: 3, onBreakSince: '2026-12-23T08:00:00.000Z' } } as never);
+    expect(await repos.attendance.extras('a-b')).toMatchObject({ onBreakSince: '2026-12-23T08:00:00.000Z', breakMinutes: 0 });
+    expect((await repos.attendance.forDate('2026-12-23'))?.version).toBe(3);
+  });
   it('P10-S1: openDay = the latest checked-in day without a check-out on or before the day asked', async () => {
     await wipeDatabase();
     const repos = createRepositories(getDb);

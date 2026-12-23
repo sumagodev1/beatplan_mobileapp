@@ -284,6 +284,8 @@ export function createMockApi(deps: {
         // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
         if (!deviceTime) payload.flags = ['NO_DEVICE_TIME'];
       }
+      // The server's new attendance day: no break yet.
+      if (op.entity === 'attendance') Object.assign(payload, { onBreakSince: null, breakMinutes: 0 });
       // PHASE7 §11.7.4 (mirrors sync-push.service applyVisit): the start state is the first OPEN state, or another OPEN
       // state no transition leads to (UNPLANNED) — that one needs visit.unplanned.create.
       if (op.entity === 'visit') {
@@ -379,7 +381,26 @@ export function createMockApi(deps: {
       if (current.checkOutAt) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Already checked out' } };
       }
-      put(op.entity, { ...current, checkOutAt: new Date().toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, id: current.id, version: current.version + 1, _seq: 0 });
+      // Mirrors the server: a check-out during a break ends it and adds its minutes.
+      const outAt = new Date(deps.now?.() ?? Date.now());
+      const brk = typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((outAt.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
+      put(op.entity, { ...current, checkOutAt: outAt.toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, onBreakSince: null, breakMinutes: Number(current.breakMinutes ?? 0) + brk, id: current.id, version: current.version + 1, _seq: 0 });
+      const out = table[op.entityId]!;
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
+    }
+    // PHASE9 §3.3: breaks (only when policy attendance.trackBreaks is on), same refusals as the server.
+    if (op.entity === 'attendance' && op.op === 'ACTION' && (op.action === 'break_start' || op.action === 'break_end')) {
+      if ((demoBootstrap.policy?.attendance as { trackBreaks?: unknown } | undefined)?.trackBreaks !== true) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Breaks are not tracked by your organization', details: { issues: [{ path: 'action', code: 'NOT_ALLOWED' }] } } };
+      }
+      if (!current.checkInAt || current.checkOutAt) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Not checked in' } };
+      const start = op.action === 'break_start';
+      if (start === (typeof current.onBreakSince === 'string')) {
+        return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: start ? 'Already on a break' : 'Not on a break' } };
+      }
+      const at = new Date(deps.now?.() ?? Date.now());
+      const add = !start && typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((at.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
+      put(op.entity, { ...current, onBreakSince: start ? at.toISOString() : null, breakMinutes: Number(current.breakMinutes ?? 0) + add, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }

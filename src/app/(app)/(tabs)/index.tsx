@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp, useOrgToday, startFieldWorkStep } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday, startFieldWorkStep, trackBreaks } from '../../../core/app';
 import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
@@ -54,13 +54,16 @@ export default function Home() {
   const theme = useTheme();
   const meId = boot?.user.id ?? null;
   const fieldStep = startFieldWorkStep(boot);
+  const breaksOn = trackBreaks(boot);
   const trackerProblem = useApp((s) => s.tracker.reason === 'PERMISSION');
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
     const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
     const fieldStartedAt = att && fieldStep ? await actions.fieldWorkStartedAt().catch(() => null) : null;
-    return { att, visits, fieldStartedAt };
-  }, [today, meId, fieldStep]);
+    // PHASE9 §3.3: a running break on the open day (policy attendance.trackBreaks).
+    const onBreakSince = breaksOn && att?.checkInAt && !att.checkOutAt ? ((await actions.dayBreaks().catch(() => null))?.onBreakSince ?? null) : null;
+    return { att, visits, fieldStartedAt, onBreakSince };
+  }, [today, meId, fieldStep, breaksOn]);
   const fieldStartedAt = data?.fieldStartedAt ?? null;
 
   const visits = data?.visits ?? [];
@@ -191,7 +194,7 @@ export default function Home() {
           <Card
             onPress={() => router.push('/(app)/attendance')}
             testID="home-attendance"
-            accessibilityLabel={`${t('home.attendance')}, ${attStatus}`}
+            accessibilityLabel={[t('home.attendance'), attStatus, data?.onBreakSince ? t('home.onBreakSince', { time: formatTime(data.onBreakSince, i18n.language) }) : null].filter(Boolean).join(', ')}
             accessibilityHint={!att?.checkInAt ? t('home.openAttendance') : undefined}
           >
             <Row style={{ gap: spacing.md }}>
@@ -199,6 +202,7 @@ export default function Home() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Body style={{ fontWeight: '700' }}>{t('home.attendance')}</Body>
                 <Body muted style={{ fontSize: font.sm }}>{attStatus}</Body>
+                {data?.onBreakSince ? <Body testID="home-on-break" style={{ color: theme.warning, fontWeight: '700', fontSize: font.sm }}>{t('home.onBreakSince', { time: formatTime(data.onBreakSince, i18n.language) })}</Body> : null}
                 {!att?.checkInAt ? <Body style={{ color: theme.primaryText, fontWeight: '700', fontSize: font.sm }}>{t('home.openAttendance')}</Body> : null}
               </View>
               <Icon name="chevronRight" size={16} color={theme.textMuted} />

@@ -5,11 +5,11 @@
  */
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import i18n, { formatDay } from '../i18n';
+import i18n, { formatDay, formatTime } from '../i18n';
 import { ApiError } from '../core/api/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
-import { actions, repos, useApp } from '../core/app';
+import { actions, engine, repos, useApp } from '../core/app';
 import { demoBootstrap, demoMasters } from '../core/api/mockData';
 import type { Bootstrap, WorkflowDef } from '../core/api/contracts';
 import type { MasterValue } from '../core/db/models';
@@ -314,6 +314,68 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     render(<AttendanceScreen />);
     expect(await screen.findByTestId('attendance-auto-checkout', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByTestId('attendance-open-earlier')).toBeNull();
+  });
+
+  it('PHASE9 §3.3 breaks: running break with its time, total and history; End break; check-out during a break says it ends it', async () => {
+    const day = { id: 'a1', date: '2026-12-22', checkInAt: '2026-12-22T03:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 2, syncStatus: 'SYNCED' };
+    jest.spyOn(actions, 'workingDay').mockResolvedValue({ day, today: '2026-12-22', carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    const state = { onBreakSince: '2026-12-22T08:00:00.000Z', minutes: 15, pending: true, history: [
+      { start: '2026-12-22T05:00:00.000Z', end: '2026-12-22T05:15:00.000Z', endedByCheckOut: false, pending: false },
+      { start: '2026-12-22T08:00:00.000Z', end: null, endedByCheckOut: false, pending: true },
+    ] };
+    jest.spyOn(actions, 'dayBreaks').mockResolvedValue(state);
+    jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([]);
+    const brk = jest.spyOn(actions, 'attendanceBreak').mockResolvedValue(undefined as never);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-break-running', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('attendance-break-total')).toHaveTextContent(i18n.t('attendance.breakTotal', { minutes: 15 }));
+    expect(screen.getByTestId('attendance-break-row-0')).toBeTruthy();
+    expect(screen.getByTestId('attendance-break-row-1')).toBeTruthy();
+    expect(screen.getByTestId('attendance-break-waiting')).toBeTruthy();
+    expect(screen.queryByTestId('attendance-break-start')).toBeNull();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    await act(async () => fireEvent.press((await screen.findAllByTestId('attendance-break-end', {}, { timeout: 4000 }))[0]!));
+    await waitFor(() => expect(brk).toHaveBeenCalledWith('end', expect.anything()));
+    await act(async () => fireEvent.press((await screen.findAllByTestId('attendance-check-out'))[0]!));
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    expect(alert.mock.calls[0]![1]).toBe(i18n.t('attendance.checkOutConfirmOnBreak'));
+  });
+
+  it('PHASE9 §3.3 breaks: hidden when the policy is off; Start break when not on a break', async () => {
+    const day = { id: 'a1', date: '2026-12-22', checkInAt: '2026-12-22T03:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 2, syncStatus: 'SYNCED' };
+    jest.spyOn(actions, 'workingDay').mockResolvedValue({ day, today: '2026-12-22', carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    jest.spyOn(actions, 'dayBreaks').mockResolvedValue({ onBreakSince: null, minutes: 0, pending: false, history: [] });
+    const first = render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-breaks-none', {}, { timeout: 4000 })).toBeTruthy();
+    expect((await screen.findAllByTestId('attendance-break-start', {}, { timeout: 4000 })).length).toBeGreaterThan(0);
+    first.unmount();
+    useApp.setState({ bootstrap: boot({ policy: { ...demoBootstrap.policy, attendance: { ...(demoBootstrap.policy?.attendance as object), trackBreaks: false } } as never }) });
+    render(<AttendanceScreen />);
+    expect((await screen.findAllByTestId('attendance-check-out', {}, { timeout: 4000 })).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('attendance-breaks')).toBeNull();
+  });
+
+  it('a check-out queued offline for a day the server closed automatically: said plainly, with Clear', async () => {
+    const day = { id: 'a1', date: '2026-12-22', checkInAt: '2026-12-22T03:00:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: '2026-12-22T19:00:00.000Z', checkOutLat: null, checkOutLng: null, version: 2, syncStatus: 'CONFLICT' };
+    jest.spyOn(actions, 'workingDay').mockResolvedValue({ day, today: '2026-12-22', carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    const op = { operationId: 'op-out', seq: 3, entity: 'attendance', entityId: 'a1', op: 'UPDATE', action: null, payload: { checkOut: true }, baseVersion: 2, status: 'CONFLICT', attempts: 1, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1,
+      lastErrorCode: 'CONFLICT', lastErrorDetails: null, serverRecord: { id: 'a1', checkOutAt: '2026-12-22T16:30:00.000Z', autoCheckedOut: true, version: 3 } };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op] as never);
+    const clear = jest.spyOn(actions, 'clearClosedDayOp').mockResolvedValue(null);
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-closed-day', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('attendance-closed-day-checkout-text')).toHaveTextContent(i18n.t('sync.dayClosedAuto', { time: formatTime('2026-12-22T16:30:00.000Z', 'en') }));
+    expect(screen.queryByTestId('attendance-checkout-waiting')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('attendance-closed-day-checkout-clear')));
+    expect(clear).toHaveBeenCalledWith('op-out');
   });
 
   it('BLOCK: a cancelled selfie checks nothing in; a taken one goes with the check-in', async () => {

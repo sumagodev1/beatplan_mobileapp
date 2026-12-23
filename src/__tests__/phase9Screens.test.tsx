@@ -6,7 +6,7 @@
  */
 import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import i18n, { formatDate, formatDateTime, formatDay, setOrgFormat, setTenantTerminology } from '../i18n';
+import i18n, { formatDate, formatDateTime, formatDay, formatTime, setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, engine, repos, useApp } from '../core/app';
 import { demoBootstrap, demoCalendar, demoCustomers, demoMasters, demoOrgSettings } from '../core/api/mockData';
@@ -365,6 +365,35 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     await act(async () => fireEvent.press(within(att).getByTestId('discard-op')));
     expect(alert.mock.calls[0]![1]).toContain(tr('sync.discardWithDependents', { count: 1 }));
     expect(discard).toHaveBeenCalledWith('op-ci');
+    expectNoRawKeys();
+  });
+
+  it('breaks + auto-closed day in Sync: the closed check-out says so with Clear (no keep mine), a refused break in words', async () => {
+    const base = { entity: 'attendance', entityId: 'att-1', baseVersion: 2, attempts: 1, nextAttemptAt: 0, clientTime: '2026-12-22T10:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, dependsOn: null };
+    const ops = [
+      { ...base, operationId: 'op-out', seq: 1, op: 'UPDATE', action: null, payload: { checkOut: true }, status: 'CONFLICT', lastErrorCode: 'CONFLICT', lastErrorMessage: null, lastErrorDetails: null,
+        serverRecord: { id: 'att-1', checkOutAt: '2026-12-22T16:30:00.000Z', autoCheckedOut: true, version: 3 } },
+      { ...base, operationId: 'op-brk', seq: 2, op: 'ACTION', action: 'break_start', payload: {}, status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED', lastErrorMessage: 'Breaks are not tracked by your organization',
+        lastErrorDetails: { issues: [{ path: 'action', code: 'NOT_ALLOWED' }] }, serverRecord: null },
+    ] as unknown as Awaited<ReturnType<typeof engine.listOperations>>;
+    jest.spyOn(engine, 'listOperations').mockResolvedValue(ops);
+    const clear = jest.spyOn(actions, 'clearClosedDayOp').mockResolvedValue(null);
+    const { unmount } = render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-conflicts')));
+    const card = await screen.findByTestId('op-CONFLICT');
+    expect(within(card).getByTestId('op-day-closed-text')).toHaveTextContent(tr('sync.dayClosedAuto', { time: formatTime('2026-12-22T16:30:00.000Z', i18n.language) }));
+    expect(within(card).queryByTestId('keep-mine')).toBeNull();
+    expect(within(card).queryByTestId('keep-server')).toBeNull();
+    await act(async () => fireEvent.press(within(card).getByTestId('op-day-closed-clear')));
+    expect(clear).toHaveBeenCalledWith('op-out');
+    expectNoRawKeys();
+    unmount();
+    render(<SyncCentre />);
+    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+    const refused = await screen.findByTestId('op-FAILED');
+    expect(within(refused).getByTestId('op-break-refused')).toHaveTextContent(tr('errors.field.BREAKS_OFF'));
+    expect(within(refused).getByText(tr('sync.action.break_start'))).toBeTruthy();
+    expect(within(refused).queryByTestId('retry-op')).toBeNull();
     expectNoRawKeys();
   });
 

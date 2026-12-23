@@ -1,0 +1,149 @@
+/**
+ * PHASE9 §3.3 / PHASE10 #13: breaks on the open attendance day — ACTION `break_start` | `break_end` (payload
+ * `{ lat?, lng?, accuracyM?, isMock? }`), only when policy `attendance.trackBreaks` is on (the server refuses
+ * VALIDATION_FAILED issue NOT_ALLOWED otherwise). The server keeps `onBreakSince` (running break) and `breakMinutes`
+ * (total of ended breaks); a check-out during a break ends it and adds its minutes; an automatic check-out clears it.
+ *
+ * The phone shows the server's values with its own unsent break actions folded on top (phone time; the server's
+ * corrected time replaces them once accepted). Refused actions are left out (they wait under Sync › Issues).
+ */
+import type { Bootstrap } from '../api/contracts';
+import { isFinalRefusal } from '../sync/refusals';
+import type { OutboxOperation } from '../sync/types';
+
+export const BREAK_START = 'break_start';
+export const BREAK_END = 'break_end';
+
+export type BreakOp = Pick<OutboxOperation, 'operationId' | 'seq' | 'entity' | 'entityId' | 'op' | 'action' | 'status' | 'clientTime' | 'resolution' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>;
+
+export type BreakEntry = {
+  /** Phone time of the start (the server's for a break the phone did not record). */
+  start: string;
+  /** Null = still running. */
+  end: string | null;
+  /** The break ended with the check-out (the server ends a running break there). */
+  endedByCheckOut: boolean;
+  /** One of its actions is not on the server yet. */
+  pending: boolean;
+};
+
+export type BreakState = {
+  /** The running break's start, else null. */
+  onBreakSince: string | null;
+  /** Minutes of ended breaks (the server's total, plus unsent ended breaks). */
+  minutes: number;
+  history: BreakEntry[];
+  /** A break action is waiting to be sent. */
+  pending: boolean;
+};
+
+/** Policy `attendance.trackBreaks` (effective policy in the bootstrap; off when missing, as on the server). */
+export function trackBreaks(boot: Pick<Bootstrap, 'policy'> | null | undefined): boolean {
+  return (boot?.policy?.attendance as { trackBreaks?: unknown } | undefined)?.trackBreaks === true;
+}
+
+export function isBreakOp(op: Pick<OutboxOperation, 'entity' | 'op' | 'action'>): boolean {
+  return op.entity === 'attendance' && op.op === 'ACTION' && (op.action === BREAK_START || op.action === BREAK_END);
+}
+
+/** Still counts: not closed by a resolution and not refused for good. */
+function live(op: BreakOp): boolean {
+  if (op.resolution) return false;
+  return !(op.status === 'FAILED' && isFinalRefusal(op));
+}
+
+const minutesBetween = (from: string, to: string) => Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
+
+/**
+ * The day's break state. `server` = the stored server record of the day (`onBreakSince`, `breakMinutes`); `ops` = this
+ * phone's operations (any entity — the day's break actions are picked here); `day.checkOutAt` = the day's check-out
+ * (local or server).
+ */
+export function breakState(
+  server: { onBreakSince?: unknown; breakMinutes?: unknown } | null | undefined,
+  ops: readonly BreakOp[],
+  day: { id: string; checkOutAt: string | null },
+): BreakState {
+  const mine = ops.filter((o) => o.entityId === day.id && isBreakOp(o) && live(o)).sort((a, b) => a.seq - b.seq);
+  const pendingOps = mine.filter((o) => o.status !== 'SYNCED');
+  let on = typeof server?.onBreakSince === 'string' && server.onBreakSince ? server.onBreakSince : null;
+  let minutes = typeof server?.breakMinutes === 'number' && server.breakMinutes > 0 ? Math.floor(server.breakMinutes) : 0;
+  for (const o of pendingOps) {
+    if (o.action === BREAK_START) {
+      if (!on) on = o.clientTime;
+    } else if (on) {
+      minutes += minutesBetween(on, o.clientTime);
+      on = null;
+    }
+  }
+  // A check-out during a break ends it (server: break minutes up to the check-out).
+  if (on && day.checkOutAt) {
+    minutes += minutesBetween(on, day.checkOutAt);
+    on = null;
+  }
+
+  // History: the phone's own break actions in order; a running break the phone did not record comes from the server.
+  const history: BreakEntry[] = [];
+  for (const o of mine) {
+    const last = history.at(-1);
+    if (o.action === BREAK_START) {
+      if (!last || last.end !== null) history.push({ start: o.clientTime, end: null, endedByCheckOut: false, pending: o.status !== 'SYNCED' });
+    } else if (last && last.end === null) {
+      last.end = o.clientTime;
+      last.pending = last.pending || o.status !== 'SYNCED';
+    }
+  }
+  const open = history.at(-1);
+  const serverOn = typeof server?.onBreakSince === 'string' && server.onBreakSince ? server.onBreakSince : null;
+  if (serverOn && (!open || open.end !== null) && !pendingOps.length) history.push({ start: serverOn, end: null, endedByCheckOut: false, pending: false });
+  const tail = history.at(-1);
+  if (tail && tail.end === null && day.checkOutAt) {
+    tail.end = day.checkOutAt;
+    tail.endedByCheckOut = true;
+  }
+  return { onBreakSince: on, minutes, history, pending: pendingOps.length > 0 };
+}
+
+/** Minutes of a break (running: up to `now`). */
+export function breakMinutesOf(e: Pick<BreakEntry, 'start' | 'end'>, now: number): number {
+  return minutesBetween(e.start, e.end ?? new Date(now).toISOString());
+}
+
+/**
+ * The server's refusal of a break action, in its own words (the server sends no reason code: VALIDATION_FAILED issue
+ * NOT_ALLOWED when breaks are off; INVALID_TRANSITION 'Already on a break' / 'Not on a break' / 'Not checked in').
+ * Returns a FIELD_REASONS code, or null for any other op / refusal.
+ */
+export function breakRefusalReason(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'status' | 'lastErrorCode' | 'lastErrorDetails'> & { lastErrorMessage?: string | null }): BreakReason | null {
+  if (!isBreakOp(op) || op.status !== 'FAILED') return null;
+  const d = (op.lastErrorDetails ?? {}) as { reason?: unknown; issues?: unknown };
+  if (typeof d.reason === 'string' && (BREAK_REASONS as readonly string[]).includes(d.reason)) return d.reason as BreakReason;
+  if (op.lastErrorCode === 'VALIDATION_FAILED' && Array.isArray(d.issues) && d.issues.some((i) => (i as { code?: unknown })?.code === 'NOT_ALLOWED')) return 'BREAKS_OFF';
+  if (op.lastErrorCode !== 'INVALID_TRANSITION') return null;
+  const m = (op.lastErrorMessage ?? '').toLowerCase();
+  if (m.includes('already on a break')) return 'ALREADY_ON_BREAK';
+  if (m.includes('not on a break')) return 'NOT_ON_BREAK';
+  return 'BREAK_DAY_NOT_OPEN';
+}
+export const BREAK_REASONS = ['BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN'] as const;
+export type BreakReason = (typeof BREAK_REASONS)[number];
+
+/**
+ * A check-out (or break action) sent for a day the server had already closed — the automatic check-out at the day's
+ * end, or a check-out from elsewhere. Real server: the closing bumped the day's version, so the op comes back
+ * CONFLICT with the server's closed record; after "keep mine" (or a server without the version check) it is refused
+ * INVALID_TRANSITION 'Already checked out'. Nothing more is needed: the person clears it. Null for any other op.
+ */
+export function closedDayOp(op: Pick<OutboxOperation, 'entity' | 'op' | 'action' | 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'serverRecord'> & { lastErrorMessage?: string | null }): { auto: boolean; at: string | null } | null {
+  if (op.entity !== 'attendance' || !(op.op === 'UPDATE' || isBreakOp(op))) return null;
+  if (op.status === 'CONFLICT') {
+    const s = (op.serverRecord ?? {}) as { checkOutAt?: unknown; autoCheckedOut?: unknown; flags?: unknown };
+    if (typeof s.checkOutAt !== 'string' || !s.checkOutAt) return null;
+    const auto = s.autoCheckedOut === true || (Array.isArray(s.flags) && s.flags.includes('AUTO_CHECKOUT'));
+    return { auto, at: s.checkOutAt };
+  }
+  if (op.status !== 'FAILED' || op.op !== 'UPDATE') return null;
+  const reason = (op.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason;
+  if (reason === 'ALREADY_CHECKED_OUT' || (op.lastErrorCode === 'INVALID_TRANSITION' && /already checked out/i.test(op.lastErrorMessage ?? ''))) return { auto: false, at: null };
+  return null;
+}

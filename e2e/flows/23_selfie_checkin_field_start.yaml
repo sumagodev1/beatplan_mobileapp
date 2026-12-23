@@ -1,5 +1,5 @@
 appId: ${APP_ID}
-name: PHASE10 #11/#12 — selfie check-in (policy) then start field work
+name: PHASE10 #11/#12/#13 — selfie check-in (policy), a break (policy trackBreaks, on in the demo), then start field work
 ---
 - launchApp:
     clearState: true
@@ -25,6 +25,45 @@ name: PHASE10 #11/#12 — selfie check-in (policy) then start field work
     visible:
       id: "attendance-saved-msg"
     timeout: 10000
+# PHASE10 #13 breaks: start a break, see it on Home, end it; the history and total stay on the day.
+- scrollUntilVisible:
+    element:
+      id: "attendance-break-start"
+    direction: DOWN
+- tapOn:
+    id: "attendance-break-start"
+- extendedWaitUntil:
+    visible:
+      id: "attendance-break-running"
+    timeout: 10000
+- assertVisible:
+    id: "attendance-break-total"
+- tapOn:
+    id: "attendance-back"
+- extendedWaitUntil:
+    visible:
+      id: "home-on-break"
+    timeout: 10000
+- tapOn:
+    id: "home-attendance"
+- extendedWaitUntil:
+    visible:
+      id: "attendance-screen"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "attendance-break-end"
+    direction: DOWN
+- tapOn:
+    id: "attendance-break-end"
+- extendedWaitUntil:
+    visible:
+      id: "attendance-break-row-0"
+    timeout: 10000
+- assertNotVisible:
+    id: "attendance-break-running"
+- assertVisible:
+    id: "attendance-break-start"
 - tapOn:
     id: "attendance-back"
 - tapOn:

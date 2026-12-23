@@ -63,7 +63,8 @@ export const demoNavigation: Navigation = seedMobileNavigation();
 /** Effective policy seed (PHASE4_CONTRACT §6; section / field names as the web policy editor). */
 export const demoEffectivePolicy: EffectivePolicy = {
   gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
-  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
+  // trackBreaks on in the demo so breaks can be tried (server default: off).
+  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false, trackBreaks: true },
   visit: { radiusM: 200, allowUnplanned: true, requireAttendance: true, minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK' },
   beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },

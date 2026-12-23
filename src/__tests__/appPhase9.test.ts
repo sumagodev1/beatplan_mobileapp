@@ -632,6 +632,105 @@ describe('P10-S1: a day left open past midnight', () => {
   });
 });
 
+describe('PHASE9 §3.3: breaks on the open day', () => {
+  const day = (over: Record<string, unknown> = {}) => ({
+    id: 'att-b', date: '2026-12-22', checkInAt: '2026-12-22T03:30:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null,
+    version: 2, syncStatus: 'SYNCED', ...over,
+  });
+  async function ready(open: ReturnType<typeof day> | null = day()) {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(open as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ onBreakSince: null, breakMinutes: 0 });
+  }
+  const setPolicy = (on: boolean) => {
+    const b = useApp.getState().bootstrap!;
+    useApp.setState({ bootstrap: { ...b, policy: { ...b.policy, attendance: { ...(b.policy?.attendance ?? {}), trackBreaks: on } } } as never });
+  };
+
+  it('start: ACTION break_start on the open day (also one carried past midnight), after its unsent check-in', async () => {
+    await ready();
+    setPolicy(true);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([{ operationId: 'op-ci', entity: 'attendance', entityId: 'att-b', op: 'CREATE', status: 'QUEUED', seq: 4 }] as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.attendanceBreak('start', { lat: 18.5, lng: 73.8, accuracyM: 12 } as never);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'attendance', entityId: 'att-b', op: 'ACTION', action: 'break_start', payload: { lat: 18.5, lng: 73.8 }, baseVersion: 2, dependsOn: 'op-ci' });
+  });
+
+  it('end waits for its unsent start; double taps and wrong order are refused on the phone with the reason', async () => {
+    await ready();
+    setPolicy(true);
+    const start = { operationId: 'op-bs', entity: 'attendance', entityId: 'att-b', op: 'ACTION', action: 'break_start', status: 'QUEUED', seq: 7, clientTime: '2026-12-22T08:00:00.000Z', payload: {} };
+    const list = jest.spyOn(engine, 'listOperations').mockResolvedValue([start] as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await expect(actions.attendanceBreak('start')).rejects.toMatchObject({ details: { reason: 'ALREADY_ON_BREAK' } });
+    await actions.attendanceBreak('end');
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ action: 'break_end', payload: {}, dependsOn: 'op-bs' });
+    list.mockResolvedValue([] as never);
+    enqueue.mockClear();
+    await expect(actions.attendanceBreak('end')).rejects.toMatchObject({ details: { reason: 'NOT_ON_BREAK' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('two quick taps on Start break queue one start', async () => {
+    await ready();
+    setPolicy(true);
+    const queued: unknown[] = [];
+    jest.spyOn(engine, 'listOperations').mockImplementation(async () => queued as never);
+    jest.spyOn(engine, 'enqueue').mockImplementation(async (o) => {
+      const row = { ...o, operationId: `q-${queued.length}`, seq: queued.length + 1, status: 'QUEUED', clientTime: new Date().toISOString() };
+      queued.push(row);
+      return row as never;
+    });
+    const r = await Promise.allSettled([actions.attendanceBreak('start'), actions.attendanceBreak('start')]);
+    expect(queued).toHaveLength(1);
+    expect(r.filter((x) => x.status === 'rejected')).toHaveLength(1);
+  });
+
+  it('policy off, no check-in, day closed → refused, nothing queued', async () => {
+    await ready();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([] as never);
+    setPolicy(false);
+    await expect(actions.attendanceBreak('start')).rejects.toMatchObject({ details: { reason: 'BREAKS_OFF' } });
+    setPolicy(true);
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(null);
+    await expect(actions.attendanceBreak('start')).rejects.toMatchObject({ details: { reason: 'NOT_CHECKED_IN' } });
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(day({ date: orgToday(), checkOutAt: '2026-12-22T12:00:00.000Z' }) as never);
+    await expect(actions.attendanceBreak('start')).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_OUT' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('dayBreaks: the server values with the unsent actions folded on top', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ onBreakSince: null, breakMinutes: 12 });
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([{ operationId: 'b1', entity: 'attendance', entityId: 'att-b', op: 'ACTION', action: 'break_start', status: 'QUEUED', seq: 1, clientTime: '2026-12-22T09:00:00.000Z' }] as never);
+    expect(await actions.dayBreaks()).toMatchObject({ onBreakSince: '2026-12-22T09:00:00.000Z', minutes: 12, pending: true });
+  });
+
+  it('a check-out for an auto-closed day: CONFLICT → server day kept (offline); refusal → removed (online)', async () => {
+    await ready();
+    const conflict = { operationId: 'op-out', entity: 'attendance', entityId: 'att-b', op: 'UPDATE', status: 'CONFLICT', seq: 3, payload: { checkOut: true }, serverRecord: { id: 'att-b', checkOutAt: '2026-12-22T16:30:00.000Z', autoCheckedOut: true, version: 3 } };
+    const list = jest.spyOn(engine, 'listOperations').mockResolvedValue([conflict] as never);
+    const resolve = jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
+    await actions.clearClosedDayOp('op-out');
+    expect(resolve).toHaveBeenCalledWith('op-out', 'KEEP_SERVER');
+    list.mockResolvedValue([{ ...conflict, status: 'FAILED', serverRecord: null, lastErrorCode: 'INVALID_TRANSITION', lastErrorMessage: 'Already checked out' }] as never);
+    const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null as never);
+    await actions.clearClosedDayOp('op-out');
+    expect(discard).toHaveBeenCalledWith('op-out');
+    // any other op is never cleared this way
+    list.mockResolvedValue([{ ...conflict, entity: 'visit' }] as never);
+    discard.mockClear();
+    resolve.mockClear();
+    expect(await actions.clearClosedDayOp('op-out')).toBeNull();
+    expect(discard).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+});
+
 describe('simulator run M3: logout wipe removes the evidence files', () => {
   it('own files of the local references and the evidence folders go; files outside the app are never touched', async () => {
     await signIn();

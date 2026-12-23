@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, todayStr, useApp } from '../../../core/app';
+import { actions, engine, repos, todayStr, trackBreaks, useApp } from '../../../core/app';
+import { closedDayOp } from '../../../core/fieldwork/breaks';
+import { BreaksCard, ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { getLocation, locationPermission } from '../../../core/location';
 import { formatDay, formatTime } from '../../../i18n';
 import { Body, Button, Card, CtaBar, Divider, ErrorView, IconChip, ListRow, Loading, Row, Screen, ScreenHeader, SyncBadge } from '../../../ui/components';
@@ -49,12 +51,20 @@ function AttendanceScreen() {
   const dayLabel = att ? formatDay(att.date, i18n.language) : formatDay(new Date(), i18n.language);
   // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
   const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus, att?.checkOutAt]);
+  // PHASE9 §3.3: breaks of the open day (only when policy attendance.trackBreaks is on).
+  const breaksOn = useApp((s) => trackBreaks(s.bootstrap));
+  const dayDeps = [att?.id, att?.version, att?.syncStatus, att?.checkOutAt];
+  const { data: breaks } = useLocalQuery(async () => (breaksOn && att?.checkInAt ? actions.dayBreaks() : null), [breaksOn, ...dayDeps, att?.checkInAt]);
+  // A check-out / break sent for a day the server had already closed: said plainly, with a way to clear it.
+  const { data: closedOps } = useLocalQuery(async () => (att?.id ? (await engine.listOperations()).filter((o) => o.entityId === att.id && closedDayOp(o)) : []), dayDeps);
   const [perm, setPerm] = useState<Perm | null>(null);
   const [busy, setBusy] = useState(false);
   /** Location notice (no fix / permission denied) — kept separate so other messages never overwrite it. */
   const [locationMsg, setLocationMsg] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** What Retry repeats: the last action that failed (check in / out, or a break). */
+  const [retryKind, setRetryKind] = useState<'in' | 'out' | 'start' | 'end' | null>(null);
   // PHASE10 N.9: check-in selfie by policy (front camera, never the gallery).
   const attPolicy = useApp((s) => s.bootstrap?.policy?.attendance as { selfieRequired?: unknown; selfieMissingAction?: unknown } | undefined);
   const selfieRequired = attPolicy?.selfieRequired === true;
@@ -98,17 +108,40 @@ function AttendanceScreen() {
     const wf = useApp.getState().bootstrap?.workflows?.visit;
     const visits = await repos.visits.listForDate(att?.date ?? todayStr(), meId ? { mine: meId } : undefined).catch(() => []);
     const open = wf ? visits.filter((v) => stateOf(wf, v.status)?.category === 'IN_PROGRESS').length : 0;
-    Alert.alert(t('attendance.checkOutConfirmTitle'), open ? t('attendance.checkOutConfirmOpen', { count: open }) : t('attendance.checkOutConfirmBody'), [
+    // The server ends a running break with the check-out (its minutes count as break time).
+    const onBreak = breaksOn && !!(await actions.dayBreaks().catch(() => null))?.onBreakSince;
+    const body = [onBreak ? t('attendance.checkOutConfirmOnBreak') : null, open ? t('attendance.checkOutConfirmOpen', { count: open }) : onBreak ? null : t('attendance.checkOutConfirmBody')].filter(Boolean).join('\n\n');
+    Alert.alert(t('attendance.checkOutConfirmTitle'), body, [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('attendance.checkOut'), style: 'destructive', onPress: () => void mark('out') },
     ]);
   }
 
+  /** Start / end a break: one action at a time (double taps), location when it comes (optional for the server). */
+  async function markBreak(kind: 'start' | 'end') {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const loc = perm === 'granted' ? await getLocation(false).catch(() => null) : null;
+      setRetryKind(kind);
+      await actions.attendanceBreak(kind, loc);
+      if (!online) setSavedMsg(t('attendance.savedOffline'));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function mark(kind: 'in' | 'out') {
+    if (busy) return;
     setBusy(true);
     setError(null);
     setSavedMsg(null);
     setLocationMsg(null);
+    setRetryKind(kind);
     try {
       const loc = await getLocation(true);
       const nextPerm = await locationPermission().catch(() => perm);
@@ -161,7 +194,17 @@ function AttendanceScreen() {
       {att?.checkOutAt && (flags ?? []).includes('AUTO_CHECKOUT') ? (
         <InfoNotice testID="attendance-auto-checkout" title={t('attendance.autoCheckoutTitle')} body={t('attendance.autoCheckoutBody', { time: formatTime(att.checkOutAt, i18n.language) })} />
       ) : null}
-      {att?.checkOutAt && att.syncStatus !== 'SYNCED' ? <Body muted testID="attendance-checkout-waiting">{t('attendance.checkOutWaiting')}</Body> : null}
+      {closedOps?.length ? (
+        <Card testID="attendance-closed-day">
+          <Body style={{ fontWeight: '700' }}>{t('attendance.closedDayTitle')}</Body>
+          {closedOps.map((o) => <ClosedDayNotice key={o.operationId} op={o} testID={`attendance-closed-day-${o.op === 'UPDATE' ? 'checkout' : 'break'}`} />)}
+        </Card>
+      ) : att?.checkOutAt && att.syncStatus !== 'SYNCED' ? (
+        <Body muted testID="attendance-checkout-waiting">{t('attendance.checkOutWaiting')}</Body>
+      ) : null}
+      {breaksOn && att?.checkInAt && breaks ? (
+        <BreaksCard state={breaks} canAct={canMark && !att.checkOutAt} busy={busy} disabled={blockedOffline} onStart={() => fieldAction(() => markBreak('start'))} onEnd={() => fieldAction(() => markBreak('end'))} />
+      ) : null}
       {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
       {captureSheet}
       {perm === 'undetermined' ? (
@@ -208,7 +251,7 @@ function AttendanceScreen() {
           {savedMsg}
         </Body>
       ) : null}
-      <InlineError testID="attendance-error" message={error} onRetry={error ? () => mark(att?.checkInAt ? 'out' : 'in') : null} />
+      <InlineError testID="attendance-error" message={error} onRetry={error ? () => (retryKind === 'start' || retryKind === 'end' ? markBreak(retryKind) : mark(retryKind ?? (att?.checkInAt ? 'out' : 'in'))) : null} />
       <AttendanceLinks />
     </Screen>
   );

@@ -23,6 +23,8 @@ import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTI
 import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
 import { candidatesFromDetails } from '../../../core/customers/duplicates';
 import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/customers';
+import { breakRefusalReason, closedDayOp } from '../../../core/fieldwork/breaks';
+import { ClosedDayNotice } from '../../../ui/attendanceBreaks';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -257,10 +259,14 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
     ]);
   // §11.12: refusals a retry never fixes — the day needs an attendance correction, or the server already has it.
   const correction = correctionNeeded(op);
+  // A check-out / break for a day the server had already closed (automatic check-out): nothing more is needed.
+  const closedDay = closedDayOp(op);
+  // PHASE9 §3.3: the server's break refusals carry no reason code — said in words here.
+  const breakReason = breakRefusalReason(op);
   const onServer = alreadyOnServer(op);
   // M1: any refused op may be removed (confirmed; the server's copy is loaded again) — except the flows of their own.
   const online = useApp((s) => s.online);
-  const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op));
+  const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op);
   const confirmDiscardUnsendable = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -354,6 +360,13 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
             </Row>
           ) : null}
         </>
+      ) : closedDay ? (
+        <ClosedDayNotice op={op} />
+      ) : breakReason ? (
+        <>
+          <Body testID="op-break-refused">{t(`errors.field.${breakReason}`)}</Body>
+          <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+        </>
       ) : correction ? (
         <>
           <Body testID="op-correction-needed">{errorText(op.lastErrorCode ?? '', op.lastErrorDetails)}</Body>
@@ -402,7 +415,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
           <Button testID="discard-op" icon="close" title={t('sync.discard')} variant="secondary" disabled={!online} onPress={confirmDiscardUnsendable} />
         </>
       ) : null}
-      {op.status === 'CONFLICT' ? (
+      {op.status === 'CONFLICT' && !closedDay ? (
         <>
           <Body>{t('sync.conflictHelp')}</Body>
           {recordLines ? (

@@ -30,7 +30,7 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows
 | 20_notifications | Phase 9 §2: inbox with unread badge, open one = read, mark all read, offline shows the saved list |
 | 21_unplanned_visit_purpose | Phase 9 §6: unplanned visit from the outlet page — purpose sheet (cancel keeps nothing), start with a purpose, check-in on the new visit |
 | 22_permission_centre | Phase 10 §2.7: permission centre — allow / settings path, approximate (foreground only), revoked while working → Home warning |
-| 23_selfie_checkin_field_start | Phase 10 #11/#12: selfie check-in by policy, start field work |
+| 23_selfie_checkin_field_start | Phase 10 #11/#12/#13: selfie check-in by policy, a break (start, shown on Home, end, history), start field work |
 | 24_visit_full_form_offline | Phase 10 §3 / P10-B1 / P10-B2: what Complete needs shown first; the visit purpose form with every field type (number, currency, dropdown, chips, checkbox, rating, date / time / date-time, QR, photo, signature, geo, lookup, repeat, text), offline, app killed mid-form and restored, a follow-up task, visit evidence, synced once; then the follow-up as sent |
 | 25_task_photo_offline | Phase 10 #14: task accept → start → submit with a photo offline |
 | 26_expense_receipt_distance | Phase 10 #15: expense claim with distance and a receipt |

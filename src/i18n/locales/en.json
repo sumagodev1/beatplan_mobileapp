@@ -139,7 +139,8 @@
     "visitsWaitingSync_one": "1 {{visit}} waiting to sync",
     "visitsWaitingSync_other": "{{count}} {{visits}} waiting to sync",
     "visitsRefused_one": "1 {{visit}} not accepted — open Sync",
-    "visitsRefused_other": "{{count}} {{visits}} not accepted — open Sync"
+    "visitsRefused_other": "{{count}} {{visits}} not accepted — open Sync",
+    "onBreakSince": "On a break since {{time}}"
   },
   "attendance": {
     "title": "{{attendance}}",
@@ -176,7 +177,22 @@
     "openEarlierBody": "You checked in at {{time}} on {{date}} and have not checked out. Check out to close that day; you can check in for today after that.",
     "autoCheckoutTitle": "Checked out automatically",
     "autoCheckoutBody": "The organization's rule closed this day at {{time}}. If that time is wrong, request a correction.",
-    "checkOutWaiting": "Check-out saved on this phone; it is sent when you are online."
+    "checkOutWaiting": "Check-out saved on this phone; it is sent when you are online.",
+    "breakStart": "Start break",
+    "breakEnd": "End break",
+    "breakOnTitle": "On a break",
+    "breakOnSince": "Since {{time}} · {{minutes}} min",
+    "breakOnSinceDay": "Since {{time}} on {{date}} · {{minutes}} min",
+    "breaksTitle": "Breaks",
+    "breakTotal": "Break time on this day: {{minutes}} min",
+    "breaksNone": "No breaks on this day yet.",
+    "breakRow": "{{from}} – {{to}} · {{minutes}} min",
+    "breakRowRunning": "{{from}} – now · {{minutes}} min",
+    "breakEndedByCheckOut": "ended with the check-out",
+    "breakWaiting": "Saved on this phone; sent when you are online.",
+    "breakContinues": "Your {{visits}} and location tracking continue as usual during a break.",
+    "checkOutConfirmOnBreak": "You are on a break. Checking out ends the break and closes the day.",
+    "closedDayTitle": "Day already closed"
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -443,7 +459,9 @@
       "start": "Started",
       "submit": "Submitted",
       "withdraw": "Withdrawn",
-      "transition": "Status change"
+      "transition": "Status change",
+      "break_start": "Break started",
+      "break_end": "Break ended"
     },
     "tab": {
       "queue": "Queue",
@@ -532,7 +550,11 @@
     "dependencyRefused": "It waits for a change the server refused, so it cannot be sent. Remove that change (it goes together with this one and its photos).",
     "discardWithDependents_one": "1 change that waits for it (with its photos) is removed too.",
     "discardWithDependents_other": "{{count}} changes that wait for it (with their photos) are removed too.",
-    "theChange": "The change:"
+    "theChange": "The change:",
+    "dayClosedAuto": "This {{attendance}} day was already closed automatically at {{time}}. Nothing more is needed.",
+    "dayClosed": "This {{attendance}} day was already closed on the server — automatically at the end of the day, or from another device. Nothing more is needed.",
+    "dayClosedHelp": "Clear it to remove it from this phone; the day stays as the server closed it. If that time is wrong, request a correction.",
+    "clearClosed": "Clear"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -726,7 +748,11 @@
       "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again.",
       "ALREADY_CHECKED_IN": "You have already checked in for this day.",
       "ALREADY_CHECKED_OUT": "This day is already checked out.",
-      "NOT_CHECKED_IN": "You have not checked in, so there is nothing to check out."
+      "NOT_CHECKED_IN": "You have not checked in, so there is nothing to check out.",
+      "BREAKS_OFF": "Your organization does not track breaks, so a break cannot be recorded.",
+      "ALREADY_ON_BREAK": "You are already on a break.",
+      "NOT_ON_BREAK": "You are not on a break, so there is no break to end.",
+      "BREAK_DAY_NOT_OPEN": "This break could not be recorded: the {{attendance}} day was not open on the server (not checked in, or already checked out)."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
