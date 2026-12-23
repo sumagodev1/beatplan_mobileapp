@@ -859,6 +859,8 @@ export const actions = {
       // Review H5: subscribe to the OS task (and re-decide the tracker) at every cold start, offline too — not only
       // when a later sync or check-in happens to call it.
       void actions.syncTracking().catch(() => undefined);
+      // Simulator M14: waiting work goes right after a cold start, not at the first 60 s tick.
+      void actions.syncNow().catch(() => null);
     } else {
       // Simulator H2: signed out (logout / revoke / session end, maybe before the OS task was stopped): the OS location
       // updates are stopped again at every start, so nothing keeps recording on a phone nobody is signed in to.
@@ -1098,6 +1100,8 @@ export const actions = {
         disclosureQueued: !!queuedDisclosure,
       });
       registerKey = null;
+      // Review LOW 5: an upload cut off by the sign-out / app kill starts again (UPLOADING → waiting).
+      await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
       engine.resume();
     } catch (caught) {
       // A /mobile/* route refused for the missing mobile access permission = this role cannot use the app (M5).
@@ -1124,6 +1128,9 @@ export const actions = {
     void actions.syncLanguage();
     void actions.refreshUnreadCount();
     await actions.syncNow(true);
+    // Simulator M7: the first sync brought today's attendance; the tracker decides again with it (was "not checked in"
+    // until the app was reopened).
+    await actions.syncTracking().catch(() => undefined);
   },
 
   /** Where to go after sign-in / unlock: profile confirmation (MB-05) → biometric offer (MB-04) → home. */

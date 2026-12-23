@@ -198,3 +198,21 @@ describe('biometric lock', () => {
     expect(wipeDatabase).not.toHaveBeenCalled();
   });
 });
+
+describe('simulator M7 / M14, review LOW 5: what runs after sign-in and after a cold start', () => {
+  it('sign-in: interrupted uploads are reset, and the tracker decides again AFTER the first sync (attendance is on the phone)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SqliteFileRefStore } = require('../core/db/sqliteStores') as typeof import('../core/db/sqliteStores');
+    const reset = jest.spyOn(SqliteFileRefStore.prototype, 'resetInFlight');
+    const order: string[] = [];
+    const sync = jest.spyOn(actions, 'syncNow').mockImplementation(async () => void order.push('sync') as never);
+    const track = jest.spyOn(actions, 'syncTracking').mockImplementation(async () => void order.push('track'));
+    await signIn();
+    expect(reset).toHaveBeenCalled();
+    expect(order.lastIndexOf('track')).toBeGreaterThan(order.indexOf('sync'));
+    sync.mockRestore();
+    track.mockRestore();
+    reset.mockRestore();
+  });
+
+});

@@ -53,3 +53,14 @@ it('after one online sync, Records and forms work offline without having been op
   if (forms[0]) expect(await actions.formFor(forms[0].key)).not.toBeNull();
   useApp.setState({ online: true });
 });
+
+it('simulator M14: a cold start while signed in sends waiting work at once (not at the first 60 s tick)', async () => {
+  expect(useApp.getState().session).toBe('signedIn');
+  const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null);
+  actions.dispose();
+  await actions.start();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(useApp.getState().session).toBe('signedIn');
+  expect(sync).toHaveBeenCalled();
+  sync.mockRestore();
+});
