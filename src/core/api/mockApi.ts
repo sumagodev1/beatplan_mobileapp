@@ -994,6 +994,7 @@ export function createMockApi(deps: {
           planned: visits.filter((v) => !v.unplanned).length, completed: visits.filter((v) => status(v) === 'COMPLETED').length,
           missed: visits.filter((v) => status(v) === 'MISSED').length, pending: visits.filter((v) => ['PLANNED', 'IN_PROGRESS', 'CHECKED_IN'].includes(status(v))).length,
           unplanned: visits.filter((v) => !!v.unplanned).length, productive: visits.filter((v) => status(v) === 'COMPLETED' && v.productive !== false).length,
+          plannedDone: visits.filter((v) => !v.unplanned && status(v) === 'COMPLETED').length, unplannedDone: visits.filter((v) => !!v.unplanned && status(v) === 'COMPLETED').length,
         },
         tasks: parts.tasks, distanceKm: checkIn ? 18.4 : null, openExceptions: 0, draftExpenseAmount: parts.draftExpenseAmount,
       };

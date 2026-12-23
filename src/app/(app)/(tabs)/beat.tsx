@@ -4,7 +4,8 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
-import { dayProgress, visitPhase } from '../../../core/visitProgress';
+import { ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { visitCountsText } from '../../../ui/visitCounts';
 import { formatDay } from '../../../i18n';
 import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
@@ -81,7 +82,7 @@ function Beat() {
   // shown with its own state, neither done nor pending; everything else is pending.
   // H3: closed on the phone but not taken by the server yet → waiting / refused, never done.
   const phase = (v: { status: string; syncStatus?: string | null }) => visitPhase(wf, v.status, v.syncStatus);
-  const doneCount = dayProgress(wf, all).done;
+  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(wf, all), i18n.language) });
   const needle = q.trim().toLowerCase();
   const shown = all
     .map((v, index) => ({ v, index }))
@@ -100,7 +101,7 @@ function Beat() {
     <ScreenHeader
       menu
       title={t('beat.title')}
-      subtitle={all.length ? `${formatDay(new Date(), i18n.language)} · ${t('home.visitsProgress', { done: doneCount, total: all.length })}` : formatDay(new Date(), i18n.language)}
+      subtitle={all.length ? `${formatDay(new Date(), i18n.language)} · ${progress}` : formatDay(new Date(), i18n.language)}
     >
       <SearchBar
         testID="beat-search"

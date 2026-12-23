@@ -6,6 +6,8 @@
  *
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
+import { livePositionSchema, teamPersonSchema, teamSummarySchema } from '../core/team/reads';
+import { daySummarySchema } from '../core/fieldwork/reads';
 import type {
   BeatplanApi,
   Bootstrap,
@@ -1204,5 +1206,28 @@ d('PHASE9 §11.6–§11.11 ↔ docs/openapi.json + authz-seed.json', () => {
     const pushed = Object.entries(push).filter(([k]) => k.startsWith('task') || k.startsWith('expense_claim'));
     expect(pushed.length).toBeGreaterThan(0);
     for (const [key, gate] of pushed) expect([key, gate]).toEqual([key, PHASE9_PUSH_GATE[key.split('/')[0]!]]);
+  });
+});
+
+d('backend 3e8f562: visits done split (decision on sim run 2 "8 of 13")', () => {
+  const nestedKeys = (name: string, path: string) => Object.keys(propsAt(name, path)?.properties ?? {}).sort();
+  const propsAt = (name: string, path: string) => {
+    let cur: Schema | undefined = schemas()[name];
+    for (const p of path.split('.').filter(Boolean)) {
+      cur = cur?.properties?.[p];
+      if (cur?.$ref) cur = schemas()[cur.$ref.split('/').pop()!];
+    }
+    return cur;
+  };
+  it('team summary, team people, live positions and day summary: the phone reads every visits field', () => {
+    const split = { plannedDone: 1, unplannedDone: 1 };
+    const sum = teamSummarySchema.parse({ generatedAt: 'x', total: 1, visits: { planned: 1, done: 2, ...split, missed: 0, inProgress: 0 } });
+    expect(sorted(sum.visits!)).toEqual(nestedKeys('TeamLiveSummary', 'visits'));
+    const person = teamPersonSchema.parse({ userId: 'p', name: 'P', depth: 1, directReports: 0, visits: { planned: 1, done: 2, ...split, missed: 0, inProgress: 0 }, flags: [] });
+    expect(sorted(person.visits!)).toEqual(nestedKeys('TeamLivePerson', 'visits'));
+    const pos = livePositionSchema.parse({ userId: 'p', userName: 'P', status: 'LIVE', attendanceState: 'CHECKED_IN', visits: { done: 2, planned: 1, ...split } });
+    expect(sorted(pos.visits)).toEqual(nestedKeys('LivePosition', 'visits'));
+    const day = daySummarySchema.parse({ date: 'd', visits: { planned: 1, completed: 2, missed: 0, pending: 0, unplanned: 1, productive: 1, ...split }, openExceptions: 0 });
+    expect(sorted(day.visits)).toEqual(nestedKeys('DaySummary', 'visits'));
   });
 });

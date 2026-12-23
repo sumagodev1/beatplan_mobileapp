@@ -51,12 +51,17 @@ function DaySummaryScreen() {
         <SectionLabel text={t('daySummary.visitsTitle')} />
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <StatTile testID="day-visits-planned" icon="beat" value={n(data.visits.planned)} label={t('daySummary.planned')} />
-          <StatTile testID="day-visits-completed" icon="check" value={n(data.visits.completed)} label={t('daySummary.completed')} />
+          {/* One definition with "visits done" elsewhere: planned ones done beside planned; unplanned apart (+N). */}
+          {data.visits.plannedDone != null ? (
+            <StatTile testID="day-visits-completed" icon="check" value={n(data.visits.plannedDone)} label={t('daySummary.plannedDone')} />
+          ) : (
+            <StatTile testID="day-visits-completed" icon="check" value={n(data.visits.completed)} label={t('daySummary.completed')} />
+          )}
           <StatTile testID="day-visits-missed" icon="warning" value={n(data.visits.missed)} label={t('daySummary.missed')} tone={data.visits.missed ? 'warning' : 'primary'} />
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <StatTile testID="day-visits-pending" icon="pending" value={n(data.visits.pending)} label={t('daySummary.pending')} />
-          <StatTile testID="day-visits-unplanned" icon="add" value={n(data.visits.unplanned)} label={t('daySummary.unplanned')} />
+          <StatTile testID="day-visits-unplanned" icon="add" value={n(data.visits.unplanned)} label={data.visits.unplannedDone != null ? t('daySummary.unplannedDone', { n: n(data.visits.unplannedDone) }) : t('daySummary.unplanned')} />
           <StatTile testID="day-visits-productive" icon="star" value={n(data.visits.productive)} label={t('daySummary.productive')} />
         </View>
         {data.tasks ? (

@@ -1795,7 +1795,8 @@
     },
     "listCut": "Showing {{count}} of {{total}}. Use the filters to see the rest.",
     "listCutNoTotal": "Showing the first {{count}}. Use the filters to see the rest.",
-    "searchPeople": "Search by name or code"
+    "searchPeople": "Search by name or code",
+    "visitsDone": "{{visits}} done: {{counts}}"
   },
   "files": {
     "pending_one": "1 photo or file waiting to upload",
@@ -2565,7 +2566,9 @@
     "draftExpenses": "Expenses in draft today",
     "empty": "Nothing recorded today yet.",
     "offlineEmpty": "The day summary shows when you are online.",
-    "note": "Counted by the server from what has synced."
+    "note": "Counted by the server from what has synced.",
+    "plannedDone": "Planned done",
+    "unplannedDone": "Unplanned ({{n}} done)"
   },
   "attHistory": {
     "title": "{{attendance}} history",
@@ -2759,5 +2762,12 @@
     "sent": "{{kind}} on {{day}} sent. It appears here after the next sync.",
     "created": "{{kind}} created for {{day}}.",
     "adjusted": "You asked for {{requested}}, which is before the day of completion, so it was moved to {{day}}."
+  },
+  "visitCount": {
+    "ofPlanned": "{{done}} of {{planned}} planned",
+    "unplanned_one": "+{{n}} unplanned",
+    "unplanned_other": "+{{n}} unplanned",
+    "plain": "{{done}} · {{planned}} planned",
+    "done": "Done: {{counts}}"
   }
 }

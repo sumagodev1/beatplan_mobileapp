@@ -10,6 +10,8 @@ const str = z.string().catch('');
 const nStr = z.string().nullable().catch(null);
 const nNum = z.number().nullable().catch(null);
 const int = z.number().int().catch(0);
+/** Decision on sim run 2 "8 of 13" (additive): done split by planned / unplanned; null from an older server. */
+const splitDone = { plannedDone: z.number().int().nullable().optional().catch(null), unplannedDone: z.number().int().nullable().optional().catch(null) };
 const strArr = z.array(z.string()).catch([]);
 const labels = z.record(z.string(), z.string()).catch({});
 
@@ -29,7 +31,7 @@ export const teamPersonSchema = z.object({
   directReports: int,
   attendance: z.object({ state: attState, checkInAt: nStr, lateMinutes: nNum }).nullable().catch(null),
   tracking: z.object({ status: trackStatus, lastSeenAt: nStr, batteryPct: nNum }).nullable().catch(null),
-  visits: z.object({ planned: int, done: int, missed: int, inProgress: int }).nullable().catch(null),
+  visits: z.object({ planned: int, done: int, ...splitDone, missed: int, inProgress: int }).nullable().catch(null),
   tasks: z.object({ overdue: int }).nullable().catch(null),
   exceptions: z.object({ open: int }).nullable().catch(null),
   flags: strArr,
@@ -53,7 +55,7 @@ export const teamSummarySchema = z.object({
   total: int,
   attendance: z.object({ checkedIn: int, onBreak: int, checkedOut: int, notCheckedIn: int, late: int }).nullable().catch(null),
   tracking: z.object({ live: int, stale: int, offline: int, gpsOff: int, notTracking: int }).nullable().catch(null),
-  visits: z.object({ planned: int, done: int, missed: int, inProgress: int }).nullable().catch(null),
+  visits: z.object({ planned: int, done: int, ...splitDone, missed: int, inProgress: int }).nullable().catch(null),
   tasks: z.object({ overdue: int }).nullable().catch(null),
   exceptions: z.object({ open: int }).nullable().catch(null),
 });
@@ -100,7 +102,7 @@ export const livePositionSchema = z.object({
   userId: z.string(), userName: str, employeeCode: nStr, nodeName: nStr, lat: nNum, lng: nNum, accuracyM: nNum, recordedAt: nStr,
   status: trackStatus, notTrackingReason: nStr, attendanceState: attState, batteryPct: nNum, isMock: z.boolean().catch(false),
   currentVisit: z.object({ visitId: str, customerId: str, customerName: str }).nullable().catch(null),
-  visits: z.object({ done: int, planned: int }).catch({ done: 0, planned: 0 }),
+  visits: z.object({ done: int, planned: int, ...splitDone }).catch({ done: 0, planned: 0 }),
   speedKmh: nNum,
 });
 export type LivePosition = z.infer<typeof livePositionSchema>;

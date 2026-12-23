@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../../core/app';
+import { countsOf, visitCountsText } from '../../../ui/visitCounts';
 import { hasAnyPermission } from '../../../core/authz';
 import { TRACKING_STATUSES, type LivePosition } from '../../../core/team/reads';
 import { formatTime } from '../../../i18n';
@@ -93,7 +94,7 @@ function TeamMap() {
 const STATUS_TONE: Record<LivePosition['status'], MapTone> = { LIVE: 'success', STALE: 'warning', OFFLINE: 'danger', GPS_OFF: 'danger', NOT_TRACKING: 'neutral' };
 
 function PositionCard({ p, onPress, lang }: { p: LivePosition; onPress?: () => void; lang: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   return (
     <Card testID={`team-map-${p.userId}`} onPress={onPress}>
       <Body style={{ fontWeight: '700' }}>{p.userName}</Body>
@@ -106,7 +107,7 @@ function PositionCard({ p, onPress, lang }: { p: LivePosition; onPress?: () => v
       {p.notTrackingReason ? <Body muted>{t(`team.notTracking.${p.notTrackingReason}`, { defaultValue: p.notTrackingReason })}</Body> : null}
       {p.recordedAt ? <Body muted>{t('team.lastSeen', { time: formatTime(p.recordedAt, lang) })}</Body> : null}
       {p.currentVisit ? <Body>{t('team.map.atCustomer', { name: p.currentVisit.customerName })}</Body> : null}
-      <Body muted>{t('team.visits', { done: p.visits.done, planned: p.visits.planned })}</Body>
+      <Body muted>{t('team.visitsDone', { counts: visitCountsText(t, countsOf(p.visits), i18n.language) })}</Body>
     </Card>
   );
 }

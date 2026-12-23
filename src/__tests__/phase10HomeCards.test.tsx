@@ -141,10 +141,15 @@ describe('figures', () => {
     expect(within(await screen.findByTestId('home-leave-CL')).getByText('4.5')).toBeTruthy();
     expect(within(screen.getByTestId('home-team-checkedIn')).getByText('1 of 3')).toBeTruthy();
     expect(within(screen.getByTestId('home-team-exceptions')).getByText('1')).toBeTruthy();
-    expect(within(screen.getByTestId('home-team-visits')).getByText('4 of 9')).toBeTruthy();
+    expect(within(screen.getByTestId('home-team-visits')).getByText('4 · 9 planned')).toBeTruthy(); // older server: no "of"
     expect(screen.queryByTestId('home-team-offline')).toBeNull(); // no tracking permission: no line, not 0
     expect(within(await screen.findByTestId('home-approvals-waiting')).getByText('1')).toBeTruthy();
     expect(screen.getByTestId('home-leave').props.accessibilityLabel).toBe('Leave balance, Casual leave 4.5');
+  });
+  it('backend 3e8f562: team visits done = planned done of planned, unplanned apart', async () => {
+    jest.mocked(actions.teamSummary).mockResolvedValue(cached({ ...TEAM, visits: { ...TEAM.visits!, done: 6, plannedDone: 4, unplannedDone: 2 } }));
+    render(<HomeScreen />);
+    expect(within(await screen.findByTestId('home-team-visits')).getByText('4 of 9 planned · +2 unplanned')).toBeTruthy();
   });
   it.each([
     ['home-tasks', '/(app)/tasks'], ['home-claims', '/(app)/expenses'], ['home-leave', '/(app)/leave'], ['home-team', '/(app)/(tabs)/team'], ['home-approvals', '/(app)/approvals'],

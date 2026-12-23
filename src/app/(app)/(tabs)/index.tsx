@@ -20,7 +20,8 @@ import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/ty
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
-import { dayProgress, visitPhase } from '../../../core/visitProgress';
+import { dayProgress, ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { visitCountsText } from '../../../ui/visitCounts';
 import { useTargetName, useTargetFormat } from '../../../ui/targets';
 
 /** Split a list into rows of `n`. */
@@ -72,6 +73,8 @@ export default function Home() {
   // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
   // H3: a visit closed on the phone counts as done only once the server took it (waiting / refused are not done).
   const { done, waiting, refused } = dayProgress(boot?.workflows.visit, visits);
+  // One definition with the team counts: planned done of planned, unplanned apart (sim run 2 "8 of 13").
+  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(boot?.workflows.visit, visits), i18n.language) });
   const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
@@ -95,7 +98,7 @@ export default function Home() {
           ? t('home.allDone')
           : t('beat.empty');
   const heroCaption = next ? t('home.nextVisit') : t('home.todayVisits');
-  const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? t('home.visitsProgress', { done, total: visits.length }) : null].filter(Boolean).join(', ');
+  const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? progress : null].filter(Boolean).join(', ');
 
   return (
     <Screen testID="home-screen">
@@ -183,7 +186,7 @@ export default function Home() {
               <Row style={{ flex: 1 }}>
                 <Icon name="checklist" size={16} color={theme.onHeroMuted} />
                 <Text style={{ flex: 1, color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>
-                  {visits.length ? t('home.visitsProgress', { done, total: visits.length }) : t('home.noNext')}
+                  {visits.length ? progress : t('home.noNext')}
                 </Text>
               </Row>
               <ArrowCircle />

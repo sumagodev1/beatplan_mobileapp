@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { countsOf, visitCountsText } from '../../../ui/visitCounts';
 import { actions, useApp } from '../../../core/app';
 import { TEAM_FILTERS, matchesTeamFilter, type TeamFilter, type TeamPerson } from '../../../core/team/reads';
 import { formatTime } from '../../../i18n';
@@ -103,7 +104,7 @@ function TeamLive() {
 function PersonCard({ p }: { p: TeamPerson }) {
   const { t, i18n } = useTranslation();
   const facts = [
-    p.visits ? t('team.visits', { done: p.visits.done, planned: p.visits.planned }) : null,
+    p.visits ? t('team.visitsDone', { counts: visitCountsText(t, countsOf(p.visits), i18n.language) }) : null,
     p.visits?.inProgress ? t('team.inProgress', { count: p.visits.inProgress }) : null,
     p.visits?.missed ? t('team.missed', { count: p.visits.missed }) : null,
   ].filter(Boolean);

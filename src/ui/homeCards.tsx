@@ -7,6 +7,7 @@
  * One tappable card = one touch target; its label carries title and figures. Loading, empty, "as of" / offline and
  * error (with its own Retry) are states of the card, never of the whole Home screen.
  */
+import { countsOf, visitCountsText } from './visitCounts';
 import { memo, useCallback, useEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { router, useFocusEffect, type Href } from 'expo-router';
 import { Text, View } from 'react-native';
@@ -210,7 +211,7 @@ const TeamCard = memo(function TeamCard() {
     ? [
         ...(d.attendance ? [{ key: 'checkedIn', label: t('fieldScreens.home.team.checkedIn'), value: t('fieldScreens.home.ofTotal', { n: d.attendance.checkedIn + d.attendance.onBreak, total: d.total }), tone: 'success' as const }] : []),
         ...row('notCheckedIn', d.attendance?.notCheckedIn, 'warning'),
-        ...(d.visits ? [{ key: 'visits', label: t('fieldScreens.home.team.visits'), value: t('fieldScreens.home.ofTotal', { n: d.visits.done, total: d.visits.planned }) }] : []),
+        ...(d.visits ? [{ key: 'visits', label: t('fieldScreens.home.team.visits'), value: visitCountsText(t, countsOf(d.visits), i18n.language) }] : []),
         ...row('offline', d.tracking ? d.tracking.offline + d.tracking.gpsOff : 0, 'neutral'),
         ...row('tasksOverdue', d.tasks?.overdue, 'danger'),
         ...row('exceptions', d.exceptions?.open, 'danger'),

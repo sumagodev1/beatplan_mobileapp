@@ -495,14 +495,14 @@ describe('Phase 8 simulator run fixes, second round (2026-12-21)', () => {
     render(<BeatScreen />);
     expect(await screen.findByTestId('visit-mark-0-closed')).toBeTruthy();
     expect(screen.getByTestId('visit-mark-1-done')).toBeTruthy();
-    expect(screen.getByText(new RegExp(`1 of ${visits.length} done`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`Done: 1 of ${visits.length} planned`))).toBeTruthy();
   });
   it('Home: the next visit skips a missed one; progress counts completed only; asks for my own visits', async () => {
     const list = jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([{ ...visits[0]!, status: 'MISSED' }, visits[1]!]);
     jest.spyOn(actions, 'cachedTargets').mockResolvedValue(null);
     render(<HomeScreen />);
     expect(await screen.findByText(visits[1]!.customerName!)).toBeTruthy();
-    expect(screen.getByText('0 of 2 done')).toBeTruthy();
+    expect(screen.getByText('Done: 0 of 2 planned')).toBeTruthy();
     expect(list).toHaveBeenCalledWith(TODAY, { mine: ME });
   });
   it('B4: a team member\'s visit is read-only — no check-in, no actions, and the action refuses it', async () => {
@@ -779,7 +779,7 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     const { unmount } = render(<BeatScreen />);
     expect(await screen.findByTestId('visit-mark-0-waiting')).toBeTruthy();
     expect(screen.getByTestId('visit-mark-1-refused')).toBeTruthy();
-    expect(screen.getByText(/0 of 2 done/)).toBeTruthy();
+    expect(screen.getByText(/Done: 0 of 2 planned/)).toBeTruthy();
     unmount();
     render(<HomeScreen />);
     expect(await screen.findByText(i18n.t('home.visitsRefused', { count: 1 }))).toBeTruthy();

@@ -148,8 +148,12 @@ export const daySummarySchema = z.object({
   checkInAt: strOrNull,
   workedMinutes: numOrNull,
   visits: z
-    .object({ planned: num, completed: num, missed: num, pending: num, unplanned: num, productive: num })
-    .catch({ planned: 0, completed: 0, missed: 0, pending: 0, unplanned: 0, productive: 0 }),
+    .object({
+      planned: num, completed: num, missed: num, pending: num, unplanned: num, productive: num,
+      // backend 3e8f562 (decision on sim run 2 "8 of 13"): completed split; null from an older server.
+      plannedDone: z.number().nullable().optional().catch(null), unplannedDone: z.number().nullable().optional().catch(null),
+    })
+    .catch({ planned: 0, completed: 0, missed: 0, pending: 0, unplanned: 0, productive: 0, plannedDone: null, unplannedDone: null }),
   tasks: z.object({ due: num, done: num, overdue: num }).nullable().catch(null),
   distanceKm: numOrNull,
   openExceptions: num,

@@ -58,6 +58,16 @@ type State = {
   seededFor?: string;
 };
 const KEY = 'mock-team-v1';
+/** As the server (decision on sim run 2 "8 of 13"): planned = source PLANNED; done split into planned / unplanned. */
+const splitOf = (visits: readonly Record<string, unknown>[]) => {
+  const unplanned = (v: Record<string, unknown>) => (v.source ? v.source === 'UNPLANNED' : v.sequence == null);
+  const done = (v: Record<string, unknown>) => v.status === 'COMPLETED';
+  return {
+    planned: visits.filter((v) => !unplanned(v)).length,
+    plannedDone: visits.filter((v) => !unplanned(v) && done(v)).length,
+    unplannedDone: visits.filter((v) => unplanned(v) && done(v)).length,
+  };
+};
 
 const notFound = () => new ApiError('NOT_FOUND', 'Not found', false, undefined, 404);
 const forbidden = (permission: string) => new ApiError('FORBIDDEN', 'Missing permission', false, { permission }, 403);
@@ -176,7 +186,7 @@ export function createMockTeam(deps: {
         generatedAt: iso(), total,
         attendance: seen((p) => p.attendance) ? { checkedIn: att('CHECKED_IN'), onBreak: att('ON_BREAK'), checkedOut: att('CHECKED_OUT'), notCheckedIn: att('NOT_CHECKED_IN'), late: n((p) => (p.attendance?.lateMinutes ?? 0) > 0) } : null,
         tracking: seen((p) => p.tracking) ? { live: tr('LIVE'), stale: tr('STALE'), offline: tr('OFFLINE'), gpsOff: tr('GPS_OFF'), notTracking: tr('NOT_TRACKING') } : null,
-        visits: seen((p) => p.visits) ? { planned: n((p) => p.visits?.planned), done: n((p) => p.visits?.done), missed: n((p) => p.visits?.missed), inProgress: n((p) => p.visits?.inProgress) } : null,
+        visits: seen((p) => p.visits) ? { planned: n((p) => p.visits?.planned), done: n((p) => p.visits?.done), plannedDone: n((p) => p.visits?.plannedDone ?? 0), unplannedDone: n((p) => p.visits?.unplannedDone ?? 0), missed: n((p) => p.visits?.missed), inProgress: n((p) => p.visits?.inProgress) } : null,
         tasks: seen((p) => p.tasks) ? { overdue: n((p) => p.tasks?.overdue) } : null,
         exceptions: seen((p) => p.exceptions) ? { open: n((p) => p.exceptions?.open) } : null,
       });
@@ -192,6 +202,7 @@ export function createMockTeam(deps: {
         const { att, visits } = await dayOf(p.id, deps.today());
         const state = attState(att);
         const done = visits.filter((v) => v.status === 'COMPLETED').length;
+        const split = splitOf(visits);
         const missed = visits.filter((v) => v.status === 'MISSED').length;
         const inProgress = visits.filter((v) => v.status === 'IN_PROGRESS').length;
         const overdue = s.tasks.filter((t) => (t.assignee as { id: string }).id === p.id && taskView(t).overdue).length;
@@ -206,7 +217,7 @@ export function createMockTeam(deps: {
           userId: p.id, name: p.name, employeeCode: p.employeeCode, levelName: p.levelName, managerUserId: p.managerId, depth: p.depth, directReports: MOCK_TEAM.filter((x) => x.managerId === p.id).length,
           attendance: can(u.permissions, 'att.record.view') ? { state, checkInAt: (att?.checkInAt as string | null) ?? null, lateMinutes: null } : null,
           tracking: can(u.permissions, 'gps.live.view') ? tracking : null,
-          visits: can(u.permissions, 'visit.record.view') ? { planned: visits.length, done, missed, inProgress } : null,
+          visits: can(u.permissions, 'visit.record.view') ? { ...split, done, missed, inProgress } : null,
           tasks: can(u.permissions, 'task.record.view') ? { overdue } : null,
           exceptions: can(u.permissions, 'exception.record.view') ? { open } : null,
           flags,
@@ -245,7 +256,7 @@ export function createMockTeam(deps: {
         out.push({
           userId: p.id, userName: p.name, employeeCode: p.employeeCode, nodeName: 'Nashik Team 1', lat: on ? 19.9975 : null, lng: on ? 73.7898 : null, accuracyM: on ? 12 : null, recordedAt: on ? iso(60_000) : null,
           status: on ? 'LIVE' : 'NOT_TRACKING', notTrackingReason: on ? null : 'NOT_CHECKED_IN', attendanceState: attState(att), batteryPct: on ? 76 : null, isMock: false, currentVisit: null,
-          visits: { done: visits.filter((v) => v.status === 'COMPLETED').length, planned: visits.length }, speedKmh: null,
+          visits: { done: visits.filter((v) => v.status === 'COMPLETED').length, ...splitOf(visits) }, speedKmh: null,
         });
       }
       return livePositionsSchema.parse(out);

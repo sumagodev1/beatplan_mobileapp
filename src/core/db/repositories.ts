@@ -376,11 +376,12 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT ${jointSql}`;
       const rows = await d.getAllAsync<R>(
         // Sim run 2 L8: a team member's customer not on this phone: the name the visit itself carries, when it does.
-        `SELECT v.*, COALESCE(c.name, CASE WHEN json_valid(v.data) THEN COALESCE(json_extract(v.data, '$.customerName'), json_extract(v.data, '$.customer.name')) END) AS customer_name, c.address AS customer_address, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
+        `SELECT v.*, COALESCE(c.name, CASE WHEN json_valid(v.data) THEN COALESCE(json_extract(v.data, '$.customerName'), json_extract(v.data, '$.customer.name')) END) AS customer_name, c.address AS customer_address, CASE WHEN json_valid(v.data) THEN json_extract(v.data, '$.source') END AS source, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
         me ? [me, date, me, me] : [date],
       );
-      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1 }));
+      // `source` (PLANNED / UNPLANNED, the server's copy): "visits done" counts planned and unplanned apart.
+      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1, source: str(r.source) }));
     },
     async get(id: string) {
       const d = await db();
