@@ -262,7 +262,8 @@
       "body": "The visit stays with its owner. You can leave it any time.",
       "leaving": "Leaving — waiting to sync.",
       "leave": "Leave joint visit"
-    }
+    },
+    "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later."
   },
   "customers": {
     "title": "{{customers}}",

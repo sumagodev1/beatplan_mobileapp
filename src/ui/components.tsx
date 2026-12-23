@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
@@ -24,8 +24,10 @@ import { useFocusStatusBar } from './statusBar';
  * rounded top corners that overlaps the header.
  * `padded={false}` + `scroll={false}` hands the full sheet to a list (FlatList screens).
  */
-export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true }: {
+export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef }: {
   children: ReactNode; scroll?: boolean; edges?: Edge[]; testID?: string; footer?: ReactNode; header?: ReactNode; padded?: boolean;
+  /** Lets a screen bring a section into view (simulator M11: the Complete form opening below the fold). */
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -34,6 +36,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   const pad = padded ? spacing.lg : 0;
   const body = scroll ? (
     <ScrollView
+      ref={scrollRef}
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: pad, paddingTop: header ? spacing.xl : pad, gap: spacing.md, paddingBottom: footer ? spacing.lg : spacing.xxl }}
       keyboardShouldPersistTaps="handled"

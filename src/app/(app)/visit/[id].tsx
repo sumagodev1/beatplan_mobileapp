@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Linking, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, repos, useApp } from '../../../core/app';
@@ -98,6 +98,19 @@ function VisitScreen() {
   const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
   // H3a: the duration warning is measured when the Complete form opens (render stays pure).
   const [completeOpenedAt, setCompleteOpenedAt] = useState(0);
+  // Simulator H10: the duration is measured live while the form is open (a ticking clock), not frozen at opening.
+  const [clock, setClock] = useState(0);
+  // Simulator M11: the opened form (and any error after Submit) is scrolled into view.
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const showForm = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80);
+  useEffect(() => {
+    if (mode) showForm();
+  }, [mode]);
+  useEffect(() => {
+    if (mode !== 'complete') return;
+    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [mode]);
   const openComplete = () => {
     setCompleteOpenedAt(Date.now());
     setMode('complete');
@@ -210,14 +223,24 @@ function VisitScreen() {
   };
 
   const requirements = () => visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
-  const warnings = () => completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: completeOpenedAt, photos: photos.length, signature: !!signature });
+  const warnings = (at = Math.max(completeOpenedAt, clock)) => completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: at, photos: photos.length, signature: !!signature });
 
   async function submit() {
     if (mode === 'complete') {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
-      if (!v.ok) return setErrors(v.errors);
+      if (!v.ok) {
+        showForm();
+        return setErrors(v.errors);
+      }
       // Evidence the policy BLOCKs on is asked for here, before anything is queued (the server checks again).
-      if (warnings().some((w) => w.blocking)) return setErrors({ evidence: { key: 'visit.evidenceMissing' } } as FieldErrors);
+      // Simulator H10: measured at the moment of Submit; the message names what blocks (time, photos, signature).
+      const blocking = warnings(Date.now()).filter((w) => w.blocking);
+      setClock(Date.now());
+      if (blocking.length) {
+        showForm();
+        const shortOnly = blocking.every((w) => w.key.startsWith('visit.warn.short'));
+        return setErrors({ evidence: { key: shortOnly ? 'visit.tooShort' : 'visit.evidenceMissing' } } as FieldErrors);
+      }
       setErrors({});
       const extras = {
         ...(photos.length ? { photoFileIds: photos.map((f) => f.id) } : {}),
@@ -296,6 +319,7 @@ function VisitScreen() {
   return (
     <Screen
       testID="visit-screen"
+      scrollRef={scroller}
       footer={footer}
       header={
         <ScreenHeader
@@ -416,7 +440,7 @@ function VisitScreen() {
           ) : null}
           {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
           {mode === 'complete'
-            ? completionWarnings(requirements(), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: photos.length, signature: !!signature }).map((w) => (
+            ? warnings().map((w) => (
                 <Body key={w.key} testID={`visit-warn-${w.key.split('.').pop()}`} style={{ color: w.blocking ? theme.danger : theme.warning }}>
                   {t(w.key, w.params)}
                 </Body>

@@ -712,5 +712,29 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     expect(complete.mock.calls[0]![5]![0]).not.toHaveProperty('slot');
     await waitFor(() => expect(discard).toHaveBeenCalledWith(key));
   });
+  it('simulator H10: the duration is measured at Submit, not frozen when the form opened; a too-short refusal says so (not photos)', async () => {
+    useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 5, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false } }) });
+    const t0 = Date.now();
+    const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(t0 - 3 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    fireEvent.press(await screen.findByTestId('outcome-ORDER'));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    expect(String(screen.getByTestId('visit-evidence-error').props.children)).toMatch(/minimum time/);
+    expect(String(screen.getByTestId('visit-evidence-error').props.children)).not.toMatch(/photo/i);
+    expect(complete).not.toHaveBeenCalled();
+    // Three minutes later, with the SAME form still open:
+    const now = jest.spyOn(Date, 'now').mockReturnValue(t0 + 3 * 60_000);
+    try {
+      await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+      await waitFor(() => expect(complete).toHaveBeenCalled());
+    } finally {
+      now.mockRestore();
+    }
+  });
 });
 
