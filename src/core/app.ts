@@ -41,7 +41,7 @@ import { devicePermissionReport } from './native/report';
 import type { PushAdapter } from './native/types';
 import type { Visit } from './db/models';
 import { createRepositories } from './db/repositories';
-import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore, SqliteSampleStore } from './db/sqliteStores';
+import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
