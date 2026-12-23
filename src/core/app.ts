@@ -1002,6 +1002,7 @@ export const actions = {
       // go as the same operations in the next run (never in the same batch as the start).
       if (!report.error && (await releaseForbiddenOps()) > 0) setTimeout(() => void actions.syncNow(), 0);
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
+      if (!report.error) await releaseRefusedFormFiles().catch(() => 0);
       if (!report.error) await fileQueue.run().catch(() => undefined);
       // PHASE10 §11.9.3: comments after the changes of their tasks.
       if (!report.error) await sendComments().catch(() => undefined);
@@ -1479,7 +1480,10 @@ export const actions = {
     const issues = completionExtrasIssues(extras);
     if (extras.followUp && !followUpKinds(followUpModules(get().bootstrap)).includes(extras.followUp.kind)) issues.push({ path: 'followUp.kind', code: 'NOT_ALLOWED' });
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
-    const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
+    // Sim run 2 C1: the server attaches the form's files to the form submission it makes (forms.service submit), never
+    // to the visit, and refuses an upload naming the visit (VALIDATION_FAILED parent MISMATCH). They go without a
+    // parent (the server's reference keeps its own) and wait for the visit's completion (owner).
+    const named = extras.form ? formFilesOfVisit(filesFor(formFiles, extras.form.values, 'visit', visitId), visitId) : [];
     await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
     // Review 2 #4: the form's draft goes only when its answers went with the completion (a form that could not be
     // shown keeps its saved answers).
@@ -3612,6 +3616,25 @@ export function visitFormDraftKey(visitId: string, formKey: string | null): stri
   return formKey === null ? draftKey('visit', 'form', visitId) : draftKey('visit', 'form', `${visitId}:${formKey}`);
 }
 /** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */
+/**
+ * Sim run 2 C1: purpose-form files an older build uploaded with the visit as parent were refused (VALIDATION_FAILED,
+ * parent MISMATCH). They go again without a parent, still waiting for the visit's completion. Returns how many.
+ */
+async function releaseRefusedFormFiles(): Promise<number> {
+  const store = new SqliteFileRefStore(syncDb);
+  let n = 0;
+  for (const f of await store.listAll()) {
+    if (f.status !== 'FAILED' || f.purpose !== 'FORM_FILE' || f.parentType !== 'visit' || !f.parentId || f.lastError !== 'VALIDATION_FAILED') continue;
+    await store.update(f.id, { parentType: null, parentId: null, ownerEntityId: f.ownerEntityId ?? f.parentId, status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0 });
+    n += 1;
+  }
+  if (n) await refreshCounts();
+  return n;
+}
+/** Sim run 2 C1: visit purpose-form files — no parent on upload, owned (waited for) by the visit's completion. */
+export function formFilesOfVisit(files: readonly NewFileRef[], visitId: string): NewFileRef[] {
+  return files.map((f) => ({ ...f, parentType: null, parentId: null, ownerEntityId: visitId }));
+}
 function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>, parentType: string, parentId: string): NewFileRef[] {
   const used = new Set<string>();
   const walk = (v: unknown) => {

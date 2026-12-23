@@ -1785,10 +1785,10 @@
     "more_other": "and {{count}} more",
     "reason": {
       "QUARANTINED": "The server is holding this file for a safety check.",
-      "REJECTED": "The server refused this file. Take it again.",
+      "REJECTED": "The server refused this file after its safety check. It stays on this phone; ask your {{manager}}.",
       "MISSING": "The file did not reach the server. Try again.",
       "DELETED": "This file was deleted on the server.",
-      "VALIDATION_FAILED": "The server cannot accept this file. Take it again.",
+      "VALIDATION_FAILED": "The server could not accept this file. It stays on this phone and is tried again after an app update; if it does not clear, ask your {{manager}}.",
       "CONFLICT": "The server already has a different file in its place.",
       "FORBIDDEN": "You are not allowed to add a file here.",
       "NOT_FOUND": "The record this file belongs to was not found on the server."

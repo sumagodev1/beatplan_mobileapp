@@ -1038,7 +1038,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(requiredOf('FileUploadTicket')).toEqual(sorted(ticket));
     expect(enumOf('FileUploadTicket', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
     expect(enumOf('FileMeta', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
-    const meta: Required<FileMetaLite> = { id: '', purpose: '', status: '', flags: [] };
+    const meta: Required<FileMetaLite> = { id: '', purpose: '', status: '', flags: [], parent: null };
     expect(sorted(meta).filter((k) => !keysOf('FileMeta').includes(k))).toEqual([]);
     expect(keysOf('FileCompleteRequest')).toEqual(['sha256']);
     expect(spec().paths['/api/v1/files/{id}/complete']?.post).toBeDefined();

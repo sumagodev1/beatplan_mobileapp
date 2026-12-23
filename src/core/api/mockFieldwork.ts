@@ -37,7 +37,8 @@ type State = {
   /** PHASE10 settings: per user, channels switched off (`EVENT:CHANNEL`) + version. */
   prefs?: Record<string, { version: number; off: string[] }>;
   pushTokens: Record<string, { id: string; userId: string; provider: string; token: string }>;
-  files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string }>;
+  /** `parentType` / `parentId`: set by the first presign that names one, or by a record that attaches it (a form submission). */
+  files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string; parentType?: string | null; parentId?: string | null }>;
 };
 
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
@@ -534,7 +535,15 @@ export function createMockFieldwork(deps: {
       if (parentModule) await requireModule(parentModule);
       // §11.1: the parent must be visible to the caller (404 while its record has not reached the server).
       if (!prev && body.parent && !parentVisible(s, u.id, body.parent)) throw new ApiError('NOT_FOUND', 'Parent record not found', false, { parent: body.parent.type }, 404);
-      s.files[id] = prev ?? { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD' };
+      // Mirrors files.service presignUpload: a file already attached elsewhere (a form's files belong to the submission)
+      // refuses another parent — VALIDATION_FAILED parent MISMATCH; no parent keeps the one it has.
+      if (prev && body.parent && prev.parentId && (prev.parentType !== body.parent.type || prev.parentId !== body.parent.id)) {
+        throw new ApiError('VALIDATION_FAILED', 'Validation failed', false, [{ path: 'parent', code: 'MISMATCH' }], 400);
+      }
+      if (prev && prev.purpose !== body.purpose) throw new ApiError('VALIDATION_FAILED', 'Validation failed', false, [{ path: 'purpose', code: 'MISMATCH', params: { expected: prev.purpose } }], 400);
+      s.files[id] = prev
+        ? { ...prev, sha256: prev.status === 'PENDING_UPLOAD' ? body.sha256 : prev.sha256, ...(body.parent && !prev.parentId ? { parentType: body.parent.type, parentId: body.parent.id } : {}) }
+        : { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD', parentType: body.parent?.type ?? null, parentId: body.parent?.id ?? null };
       await save();
       return { fileId: id, method: 'PUT', url: `mock://files/blob/${id}`, headers: { 'Content-Type': body.mime }, expiresAt: new Date(deps.now() + 600_000).toISOString(), maxBytes: 20 * 1024 * 1024, status: s.files[id]!.status };
     },
@@ -549,12 +558,29 @@ export function createMockFieldwork(deps: {
       await save();
       return { id, purpose: f.purpose, status: 'READY', flags: [] };
     },
+    /**
+     * Mirrors forms.service submit: the form's file ids become this user's PENDING_UPLOAD references (when unknown) and
+     * are attached to the submission (parent form_submission) — never to the visit.
+     */
+    async attachFiles(ids: readonly string[], purpose: string, parent: { type: string; id: string }) {
+      const s = await load();
+      const u = await deps.user();
+      for (const id of ids) {
+        const f = s.files[id] ?? { id, userId: u.id, sha256: '', purpose, status: 'PENDING_UPLOAD' };
+        s.files[id] = { ...f, parentType: parent.type, parentId: parent.id };
+      }
+      await save();
+    },
+    async fileParent(id: string) {
+      const f = (await load()).files[id];
+      return f ? { type: f.parentType ?? null, id: f.parentId ?? null, status: f.status } : null;
+    },
     async getFile(id: string): Promise<FileMetaLite> {
       const s = await load();
       const f = s.files[id];
       const u = await deps.user();
       if (!f || f.userId !== u.id) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
-      return { id, purpose: f.purpose, status: f.status, flags: [] };
+      return { id, purpose: f.purpose, status: f.status, flags: [], parent: f.parentType && f.parentId ? { type: f.parentType, id: f.parentId } : null };
     },
 
     // ---- PHASE10 N.11: online reads of the field screens (PHASE9 §11 shapes) ----

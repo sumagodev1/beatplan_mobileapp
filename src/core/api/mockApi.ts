@@ -34,6 +34,9 @@ import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
  * Customers (PHASE7 §4): a CREATE / UPDATE that looks like an existing active customer (exact phone / tax ID / code, or
  * a similar name within 200 m) is refused with DUPLICATE_SUSPECTED { candidates } unless it carries `duplicateOverride`. Auth/device states: see mockAuth.ts (MOCK_SCENARIOS).
  */
+/** A file id as the phone makes them (crypto UUID). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
 /** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
@@ -492,6 +495,14 @@ export function createMockApi(deps: {
       else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
       if (category === 'DONE') {
         payload.completedAt = now;
+        // forms.service submit (visit-execution): the purpose form's file values are attached to the submission.
+        const form = payload.form as { values?: unknown } | undefined;
+        if (form?.values) {
+          const ids: string[] = [];
+          const walk = (v: unknown) => (typeof v === 'string' ? (UUID.test(v) && ids.push(v)) : Array.isArray(v) ? v.forEach(walk) : v && typeof v === 'object' ? Object.values(v).forEach(walk) : undefined);
+          walk(form.values);
+          if (ids.length) await field.attachFiles(ids, 'FORM_FILE', { type: 'form_submission', id: `fs-${op.operationId}` });
+        }
         // §11.12 (mirrors visit-execution): shorter than visit.minDurationMin → refused (BLOCK, details for the phone's
         // "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG).
         const pol = (demoBootstrap.visitRules ?? demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;

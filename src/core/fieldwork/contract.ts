@@ -193,6 +193,8 @@ export const fileMetaSchema = z.object({
   purpose: z.string(),
   status: z.string(),
   flags: z.array(z.string()).catch([]),
+  /** The record the file is attached to (FileView.parent); a visit form's files hang under the form submission. */
+  parent: z.object({ type: z.string(), id: z.string() }).nullable().optional().catch(null),
 });
 export type FileMetaLite = z.infer<typeof fileMetaSchema>;
 

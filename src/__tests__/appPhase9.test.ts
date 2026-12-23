@@ -554,7 +554,7 @@ describe('P10-B1: the visit purpose form on the completion', () => {
     const op = enqueue.mock.calls.at(-1)![0];
     expect(op).toMatchObject({ entity: 'visit', entityId: 'v-7', action: 'complete' });
     expect(op.payload.form).toEqual(form);
-    expect(added).toEqual([{ id: 'ph-1', owner: 'v-7', parentId: 'v-7', inTx: true }]);
+    expect(added).toEqual([{ id: 'ph-1', owner: 'v-7', parentId: null, inTx: true }]); // sim run 2 C1: the server attaches them to the submission
     expect(discard).toHaveBeenCalledWith('visit:form:v-7');
   });
 
