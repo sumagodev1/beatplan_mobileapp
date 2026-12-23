@@ -1,20 +1,24 @@
 /**
- * Code review H1 #1 — work that needs the day's check-in on the server.
+ * Code review H1 #1 (re-check P1, P4) — work that needs the day's check-in on the server.
  *
- * The server refuses a visit action into an IN_PROGRESS state with FORBIDDEN { reason: ATTENDANCE_REQUIRED } when no
- * attendance day covers its recorded time (visit-execution.service.ts, policy `visit.requireAttendance`). On the phone:
- *  1. such an op never overtakes the day's check-in still on the phone (`checkInWaitedFor`, the engine's
- *     `alsoWaitsFor`) — also when its own `dependsOn` is the visit's CREATE (a visit added on the spot);
+ * The server refuses a visit action into an IN_PROGRESS state when no attendance day covers its recorded time
+ * (visit-execution.service.ts, policy `visit.requireAttendance`): FORBIDDEN { reason: ATTENDANCE_REQUIRED }, or
+ * DAY_CHECKED_OUT when the day that began before it was already checked out. On the phone:
+ *  1. such an op never overtakes the check-in of ITS day still on the phone (`checkInWaitedFor`, the engine's
+ *     `alsoWaitsFor`): the latest check-in at or before the op among all of them (sent ones included), and only while
+ *     that one is unsent — never when the server already has a day covering the op's time. An older check-in stuck on
+ *     another day holds nothing of a later day. The Sync card says which check-in a waiting op waits for;
  *  2. once refused that way, the later ops of its record are held on it (`attendanceRefused`, engine `holdsFollowers`);
- *  3. when the day has a check-in on the server (accepted, or given by an approved correction), the refused ops and
- *     everything that followed them go again, in order, ONCE per check-in (`requeueAfterCheckIn`: the check-in is named
- *     in `retriedFor`, which the engine keeps across refusals). Phones already in that state are repaired the same way.
+ *  3. when a day the server has covers the op's time (accepted, or given / changed by an approved correction), or when
+ *     the organization no longer requires attendance, the refused ops and everything that followed them go again, in
+ *     order, ONCE per such day (`requeueAfterCheckIn`: the day — id, check-in and check-out — is named in `retriedFor`,
+ *     which the engine keeps across refusals). Phones already in that state are repaired the same way.
  */
 import type { OutboxOperation } from './types';
 import { DEPENDENCY_REFUSED } from './types';
 
-/** Refusal reasons a check-in of the day lifts by itself. */
-export const DAY_CHECK_IN_REASONS: ReadonlySet<string> = new Set(['ATTENDANCE_REQUIRED']);
+/** Refusal reasons a day on the server covering the op's time lifts by itself (a check-in, or a corrected check-out). */
+export const DAY_CHECK_IN_REASONS: ReadonlySet<string> = new Set(['ATTENDANCE_REQUIRED', 'DAY_CHECKED_OUT']);
 /** Codes of the ops that followed such a refusal and were refused only because of it. */
 const FOLLOWER_CODES: ReadonlySet<string> = new Set(['INVALID_TRANSITION', DEPENDENCY_REFUSED]);
 const FOLLOWER_REASONS: ReadonlySet<string> = new Set(['NOT_FROM_STATE', ...DAY_CHECK_IN_REASONS]);
@@ -43,18 +47,26 @@ const isCheckIn = (o: Op) => o.entity === 'attendance' && o.op === 'CREATE';
 const checkInAtOf = (o: Op) => (typeof o.payload?.checkInAt === 'string' ? (o.payload.checkInAt as string) : null);
 
 /**
- * The day's check-in still on this phone that `op` must not overtake: the latest unsent check-in recorded at or before
- * `op` was recorded. Null when there is none (the op goes; the server decides).
+ * The check-in still on this phone that `op` must not overtake: the latest check-in recorded at or before `op` among
+ * ALL of them (sent ones and the server's days included) — only when that one is still unsent. Null when the server
+ * already has a day covering the op's time, or when the op's own day is on the server: the op goes; the server decides.
  */
-export function checkInWaitedFor(op: Op, all: readonly Op[]): string | null {
+export function checkInWaitedFor(op: Op, all: readonly Op[], serverDays: readonly ServerDay[] = []): string | null {
+  if (dayCovering(serverDays, op.clientTime)) return null;
   let best: Op | null = null;
   for (const o of all) {
-    if (!isCheckIn(o) || o.status === 'SYNCED') continue;
+    if (!isCheckIn(o)) continue;
     const at = checkInAtOf(o);
     if (!at || at > op.clientTime) continue;
     if (!best || at > (checkInAtOf(best) ?? '')) best = o;
   }
-  return best?.operationId ?? null;
+  if (!best || best.status === 'SYNCED') return null;
+  // A day of the server that began after that check-in and before the op (its outbox row since cleaned away) is the
+  // op's own day: nothing of the phone's to wait for.
+  const from = Date.parse(checkInAtOf(best)!);
+  const until = Date.parse(op.clientTime);
+  if (serverDays.some((d) => Date.parse(d.checkInAt) >= from && Date.parse(d.checkInAt) <= until)) return null;
+  return best.operationId;
 }
 
 /** A day the server has a check-in for (the phone's copy: accepted, or pulled — e.g. given by a correction). */
@@ -65,18 +77,18 @@ export function dayCovering(days: readonly ServerDay[], at: string): ServerDay |
   if (Number.isNaN(t)) return null;
   return days.find((d) => Date.parse(d.checkInAt) <= t && (!d.checkOutAt || Date.parse(d.checkOutAt) >= t)) ?? null;
 }
-/** Names a check-in: an automatic resend is made once for it (a corrected time is a new one). */
-export const checkInToken = (d: ServerDay) => `${d.id}@${d.checkInAt}`;
-/** No attendance rule (policy `visit.requireAttendance` false): ops held on a refused check-in go without it. */
+/** Names a day: an automatic resend is made once for it (a corrected check-in or check-out is a new one). */
+export const checkInToken = (d: ServerDay) => `${d.id}@${d.checkInAt}~${d.checkOutAt ?? ''}`;
+/** No attendance rule (policy `visit.requireAttendance` false): refused ops, and ops held on a refused check-in, go without it. */
 export const NO_ATTENDANCE_RULE = 'NO_ATTENDANCE_RULE';
 
 export type Requeue = { operationId: string; patch: Partial<OutboxOperation> };
 
 /**
- * The ops to queue again now, in order. A head is an op refused ATTENDANCE_REQUIRED, or a visit op an older build held
- * DEPENDENCY_REFUSED on a check-in refused for good; it goes again when a day the server has checked in covers its
- * recorded time (or without a day when the policy needs no attendance), with every later op of its record refused
- * because of it (each waiting on the one before). Never twice for the same check-in.
+ * The ops to queue again now, in order. A head is an op refused ATTENDANCE_REQUIRED / DAY_CHECKED_OUT, or a visit op an
+ * older build held DEPENDENCY_REFUSED on a check-in refused for good; it goes again when a day the server has covers
+ * its recorded time, or at once when the organization does not require attendance (any more), with every later op of
+ * its record refused because of it (each waiting on the one before). Never twice for the same day (or rule change).
  */
 export function requeueAfterCheckIn(all: readonly Op[], days: readonly ServerDay[], requireAttendance: boolean): Requeue[] {
   const byId = new Map(all.map((o) => [o.operationId, o]));
@@ -92,7 +104,7 @@ export function requeueAfterCheckIn(all: readonly Op[], days: readonly ServerDay
     const held = !refused && heldOnCheckIn(o);
     if (!refused && !held) continue;
     let token: string | null = null;
-    if (held && !requireAttendance) token = NO_ATTENDANCE_RULE;
+    if (!requireAttendance) token = NO_ATTENDANCE_RULE;
     else {
       const day = dayCovering(days, o.clientTime);
       if (day) token = checkInToken(day);

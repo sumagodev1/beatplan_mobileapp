@@ -219,9 +219,14 @@ export class GpsBuffer {
     return Number.isFinite(oldest) && now - oldest >= UPLOAD_EVERY_MS;
   }
 
-  /** Simulator round 3 T2: tracking ended — send everything waiting at the next chance (see `flush`). */
+  /** The days held now (code review H1 #6). */
+  async holds(): Promise<HeldDay[]> {
+    return activeHolds(await this.store.getState(), this.deps.now());
+  }
+
+  /** Simulator round 3 T2: tracking ended — send everything waiting at the next chance (see `flush`). Held points do not count. */
   async requestFlush(): Promise<void> {
-    if (!(await this.store.count())) return;
+    if (!(await this.store.count(activeHolds(await this.store.getState(), this.deps.now())))) return;
     await this.withState(async (st) => ({ next: { ...st, flush: true }, out: null }));
   }
 
@@ -254,9 +259,9 @@ export class GpsBuffer {
         return { next: { ...st, inFlight: f, droppedPending: 0 }, out: f };
       });
       if (!flight) {
-        // Nothing left: a flush asked for at the end of tracking is done (points kept for a check-in still go later).
-        const left = await this.store.count();
-        await this.withState(async (st) => (st.flush && !left ? { next: { ...st, flush: false }, out: null } : { out: null }));
+        // Nothing left to send: a flush asked for at the end of tracking is done. Code review re-check P3: held points
+        // (they go later, when their day is on the server) do not keep it on — else every new point went on its own.
+        await this.withState(async (st) => (st.flush && !(await this.store.count(activeHolds(st, this.deps.now()))) ? { next: { ...st, flush: false }, out: null } : { out: null }));
         break;
       }
       const rows = await this.store.byIds(flight.ids);

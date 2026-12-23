@@ -1089,9 +1089,10 @@ export class SyncEngine {
 
   /**
    * Code review H1 #1: refused ops go back to the queue with the given patches (their order / waits), as ONE transaction
-   * under the sync lock, each under a NEW operationId (the server remembers its refusal under the old one and would
-   * answer it again); what waited on them follows the new ids. An op that is no longer FAILED (changed meanwhile) is
-   * left as it is. Returns how many changed.
+   * under the sync lock, each under a NEW operationId; what waited on them follows the new ids. The server records only
+   * the operations it applied (a refused one is judged again when sent again), so the new id is not needed for it — it
+   * is harmless and keeps the resend apart from the refusal in the server's log. An op that is no longer FAILED (changed meanwhile) is left as it is. Returns how
+   * many changed.
    */
   async requeue(plan: readonly { operationId: string; patch: Partial<OutboxOperation> }[]): Promise<number> {
     if (!plan.length) return 0;

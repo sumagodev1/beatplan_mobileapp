@@ -63,8 +63,8 @@ import {
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
-import { trackingHolds } from './tracking/holds';
-import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn } from './sync/dayCheckIn';
+import { correctionState, trackingHolds } from './tracking/holds';
+import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
@@ -98,10 +98,10 @@ import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
-  type LeavePreview, type LeavePreviewQuery,
+  type CorrectionRow, type LeavePreview, type LeavePreviewQuery,
 } from './fieldwork/reads';
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
-import type { FieldRecordRow } from './fieldwork/records';
+import { LOCAL_CORRECTIONS, type FieldRecordRow } from './fieldwork/records';
 import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
@@ -492,10 +492,11 @@ export const engine = new SyncEngine({
     await d.runAsync("UPDATE files SET parent_id = ? WHERE parent_id = ? AND parent_type = 'attendance_day'", [toId, fromId]);
     await d.runAsync('UPDATE files SET owner_entity_id = ? WHERE owner_entity_id = ?', [toId, fromId]);
   },
-  // Code review H1 #1: a visit action the server checks attendance for never overtakes the day's check-in still on this
-  // phone (also a visit added on the spot, whose own CREATE it waits on); refused ATTENDANCE_REQUIRED, it holds the later
-  // ops of its visit until the day has a check-in (requeueAfterDayCheckIn).
-  alsoWaitsFor: (op, all) => (visitNeedsAttendance(op) ? checkInWaitedFor(op, all) : null),
+  // Code review H1 #1 / re-check P1: a visit action the server checks attendance for never overtakes the check-in of its
+  // own day still on this phone (also a visit added on the spot, whose own CREATE it waits on) — never one of another
+  // day, never when the server already has a day covering it; refused ATTENDANCE_REQUIRED / DAY_CHECKED_OUT, it holds
+  // the later ops of its visit until a day covers it (requeueAfterDayCheckIn).
+  alsoWaitsFor: (op, all) => visitWaitsFor(op, all),
   holdsFollowers: (op) => attendanceRefused(op),
   // Simulator round 3 T3: after "Keep server copy" a break action that no longer fits the server's day closes quietly.
   obsoleteAfterServerWin: (server, followers) => obsoleteBreakFollowers(server, followers),
@@ -1066,6 +1067,8 @@ export const actions = {
     const epoch = syncRunEpoch;
     try {
       await releaseStuckCheckIns().catch(() => 0);
+      await releaseCorrectionsHeldOnCheckIn().catch(() => 0);
+      await loadServerDays().catch(() => undefined);
       await requeueAfterDayCheckIn().catch(() => 0);
       const report = await engine.syncNow({ force });
       await reopenEarlyCheckOuts().catch(() => 0);
@@ -1089,6 +1092,9 @@ export const actions = {
       if (!report.error) await fileQueue.run().catch(() => undefined);
       // PHASE10 §11.9.3: comments after the changes of their tasks.
       if (!report.error) await sendComments().catch(() => undefined);
+      // Code review re-check P2: a decision on a correction whose day's points wait on the phone is read with the sync
+      // (an approval also comes as the day itself with the attendance pull; a rejection only from this list).
+      if (!report.error) await refreshCorrectionsForHolds().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
       if (!report.error) await actions.uploadGps().catch(() => undefined);
       // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
@@ -2224,7 +2230,29 @@ export const actions = {
     cachedRead(`expenseDistance:${date}`, canViewExpenses(get().bootstrap), () => api.expenseDistance(date), (r) => parseWith(expenseDistanceSchema, r)),
   daySummary: (date: string) => cachedRead(`daySummary:${date}`, true, () => api.daySummary(date), (r) => parseWith(daySummarySchema, r)),
   attendanceHistory: (month: string) => cachedRead(`attendanceHistory:${month}`, true, () => api.attendanceHistory(month), (r) => (Array.isArray(r) ? parseAttendanceHistory(r) : null)),
-  myCorrections: () => cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (r) => (Array.isArray(r) ? parseCorrections(r) : null)),
+  async myCorrections() {
+    const r = await cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (x) => (Array.isArray(x) ? parseCorrections(x) : null));
+    // Code review re-check P2: the server's rows are kept with the phone's own (field_records), so a decision is known
+    // to the rules that use it (held location points) — never over a request with changes still waiting to be sent.
+    if (!r.error && r.cached) await storeCorrections(r.cached.data).catch(() => undefined);
+    return r;
+  },
+  /**
+   * Code review re-check P1: the check-in a queued visit action waits for before it is sent (the Sync card says so),
+   * with its date; null when it waits for none.
+   */
+  async checkInWaits(ops: readonly OutboxOperation[]): Promise<Record<string, { date: string | null }>> {
+    await loadServerDays().catch(() => undefined);
+    const byId = new Map(ops.map((o) => [o.operationId, o]));
+    const out: Record<string, { date: string | null }> = {};
+    for (const o of ops) {
+      if (o.status !== 'QUEUED') continue;
+      const w = visitWaitsFor(o, ops);
+      const ci = w ? byId.get(w) : null;
+      if (ci) out[o.operationId] = { date: typeof ci.payload.date === 'string' ? ci.payload.date : null };
+    }
+    return out;
+  },
   // ---------- PHASE10 N.10: custom records, standalone forms, drafts (§11.2, §3.3) ----------
   /** Published entities (`GET /entities`), last good copy offline. */
   entities: () => cachedRead('entities', canUseRecords(get().bootstrap), () => api.publishedEntities(), parsePublishedEntities),
@@ -3571,7 +3599,13 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     const start = dayId ? (await engine.unsyncedOpsFor(dayId)).filter((o) => o.op === 'ACTION' && o.action === START_FIELD_WORK).at(-1) : undefined;
     if (start) candidates.push(start);
   }
-  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date, get().bootstrap?.user.id ?? null))?.id);
+  // A correction waits for its day's check-in still on its way — never for one refused for good: that is what it fixes
+  // (code review H1 re-check: else the correction the Sync card asks for was refused DEPENDENCY_REFUSED on it).
+  if (op.entity === 'attendance_correction' && typeof p.date === 'string') {
+    const dayId = (await repos.attendance.forDate(p.date, get().bootstrap?.user.id ?? null))?.id;
+    const dayCreate = dayId ? (await engine.unsyncedOpsFor(dayId)).find((o) => o.op === 'CREATE') : undefined;
+    if (dayCreate && !refusedForGood(dayCreate)) candidates.push(dayCreate);
+  }
   let newest: OutboxOperation | null = null;
   for (const c of candidates) if (!newest || c.seq > newest.seq) newest = c;
   for (const id of refs) {
@@ -3937,8 +3971,23 @@ function visitNeedsAttendance(op: Pick<OutboxOperation, 'entity' | 'payload'>): 
   return needsDayCheckIn(op, (status) => stateOf(boot.workflows.visit, status)?.category === 'IN_PROGRESS');
 }
 /**
- * Code review H1 #1: visit ops refused ATTENDANCE_REQUIRED (or held by an older build on a check-in refused for good)
- * go again, with what followed them, once the day has a check-in on the server — once per check-in. Returns how many.
+ * Code review re-check P1: my days the server has a check-in for (accepted, or pulled), read before each sync run and
+ * when the Sync card asks — the waits of visit actions use them (a visit its day covers never waits).
+ */
+let serverDays: ServerDay[] = [];
+async function loadServerDays(): Promise<void> {
+  const zone = orgTimeZone(get().bootstrap, get().me);
+  const all = await engine.listOperations();
+  const since = all.reduce((m, o) => (o.status !== 'SYNCED' && o.clientTime < m ? o.clientTime : m), new Date().toISOString());
+  serverDays = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, orgDayOf(zone, new Date(Date.parse(since) - 86_400_000)));
+}
+function visitWaitsFor(op: OutboxOperation, all: readonly OutboxOperation[]): string | null {
+  return visitNeedsAttendance(op) ? checkInWaitedFor(op, all, serverDays) : null;
+}
+/**
+ * Code review H1 #1 / re-check P4: visit ops refused ATTENDANCE_REQUIRED / DAY_CHECKED_OUT (or held by an older build
+ * on a check-in refused for good) go again, with what followed them, once a day on the server covers them — or once
+ * the organization no longer requires attendance — once per day (check-in and check-out) / rule change. Returns how many.
  */
 async function requeueAfterDayCheckIn(): Promise<number> {
   const all = await engine.listOperations();
@@ -3949,6 +3998,24 @@ async function requeueAfterDayCheckIn(): Promise<number> {
   if (!plan.length) return 0;
   const n = await engine.requeue(plan);
   if (n) await refreshCounts();
+  return n;
+}
+const refusedForGood = (o: OutboxOperation) => o.status === 'FAILED' && isFinalRefusal(o);
+/**
+ * Code review H1 re-check: a correction request an earlier build made wait for its day's check-in, refused
+ * DEPENDENCY_REFUSED when that check-in was refused for good — it goes now, on its own (the correction fixes that day).
+ */
+async function releaseCorrectionsHeldOnCheckIn(): Promise<number> {
+  const all = await engine.listOperations();
+  const byId = new Map(all.map((o) => [o.operationId, o]));
+  let n = 0;
+  for (const o of all) {
+    if (o.entity !== 'attendance_correction' || o.status !== 'FAILED' || o.lastErrorCode !== DEPENDENCY_REFUSED || !o.dependsOn) continue;
+    const dep = byId.get(o.dependsOn);
+    if (!dep || dep.entity !== 'attendance' || dep.op !== 'CREATE' || !refusedForGood(dep)) continue;
+    await outboxStore.update(o.operationId, { dependsOn: null, status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: Date.now() });
+    n++;
+  }
   return n;
 }
 async function releaseStuckCheckIns(): Promise<number> {
@@ -3973,13 +4040,50 @@ export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean 
   return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
 }
 /**
- * Code review H1 #6: the days whose points stay on the phone (core/tracking/holds.ts) — from the outbox, my correction
- * requests and the server's retention (tracking config `rawRetentionDays`).
+ * Code review H1 #6 / re-check P2, P6: the days whose points stay on the phone (core/tracking/holds.ts) — from the
+ * outbox, the server's days (a correction approved arrives as the day), my correction requests and the server's
+ * retention (tracking config `rawRetentionDays`). Rebuilt only when one of them changed (a cheap fingerprint of the
+ * attendance ops, the attendance days and the corrections), not for every delivery of points.
  */
+let holdsKey: string | null = null;
+async function holdInputsKey(): Promise<string | null> {
+  const d = await getDb();
+  const r = await d.getFirstAsync<{ k: string | null }>(
+    `SELECT (SELECT IFNULL(group_concat(operation_id || ':' || status || ':' || IFNULL(last_error_code, '') || ':' || updated_at, ','), '') FROM outbox WHERE entity = 'attendance')
+       || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) || ':' || IFNULL(SUM(IFNULL(version, 0)), 0) FROM attendance)
+       || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) FROM field_records WHERE entity = 'attendance_correction') AS k`,
+  );
+  return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}` : null;
+}
 async function reconcileTrackingHold(): Promise<void> {
+  const key = await holdInputsKey().catch(() => null);
+  if (key !== null && key === holdsKey) return;
   const [ops, rows] = await Promise.all([engine.listOperations(), repos.fieldRecords.list('attendance_correction').catch(() => [])]);
-  const corrections = rows.map((r) => ({ date: typeof r.record.date === 'string' ? r.record.date : '', status: typeof r.record.status === 'string' ? r.record.status : null }));
-  await gpsBuffer().setHolds(trackingHolds(ops, corrections, get().trackingConfig?.rawRetentionDays ?? null, Date.now()));
+  const checkInDates = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED').map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
+  const days = checkInDates.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, checkInDates[0]!) : [];
+  await gpsBuffer().setHolds(trackingHolds(ops, rows.map((r) => correctionState(r.record)), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now()));
+  holdsKey = key;
+}
+/** Code review re-check P2: the server's rows of my corrections, kept with the phone's own (not over unsent work). */
+async function storeCorrections(rows: readonly CorrectionRow[]): Promise<void> {
+  const pending = new Set((await engine.listOperations()).filter((o) => o.entity === 'attendance_correction' && o.status !== 'SYNCED').map((o) => o.entityId));
+  for (const r of rows) {
+    if (pending.has(r.id)) continue;
+    await repos.fieldRecords.put({ entity: 'attendance_correction', id: r.id, dataset: LOCAL_CORRECTIONS, version: r.version ?? null, record: r as unknown as Record<string, unknown> });
+  }
+}
+/**
+ * Code review re-check P2: while a day's points are held for a correction, its decision is read with the sync (at most
+ * every 30 minutes) — so a rejection or cancellation releases them although the corrections screen is never opened.
+ */
+let correctionsReadAt = 0;
+const CORRECTIONS_READ_EVERY_MS = 30 * 60_000;
+async function refreshCorrectionsForHolds(): Promise<void> {
+  if (Date.now() - correctionsReadAt < CORRECTIONS_READ_EVERY_MS) return;
+  await reconcileTrackingHold().catch(() => undefined);
+  if (!(await gpsBuffer().holds()).some((h) => h.reason === 'CORRECTION')) return;
+  correctionsReadAt = Date.now();
+  await actions.myCorrections();
 }
 async function refreshGpsCounts() {
   await reconcileTrackingHold().catch(() => undefined);
