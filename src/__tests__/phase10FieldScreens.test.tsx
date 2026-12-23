@@ -6,6 +6,7 @@
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import i18n from '../i18n';
+import { ApiError } from '../core/api/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -290,5 +291,46 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     await act(async () => fireEvent.press(screen.getByTestId('attendance-check-in')));
     await waitFor(() => expect(checkIn).toHaveBeenCalled());
     expect(checkIn.mock.calls[0]![1]).toBeNull();
+  });
+  it('review M5: a new claim is autosaved and restored with its receipts; a refused submit shows its error', async () => {
+    useLocalSearchParams.mockReturnValue({ id: 'new' });
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const first = render(<Claim />);
+    fireEvent.changeText(await screen.findByTestId('claim-title'), 'Pune trip');
+    first.unmount();
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    const [key, values] = save.mock.calls.at(-1)!;
+    expect(key).toBe('expense:claim:new');
+    expect(values).toMatchObject({ title: 'Pune trip', items: [] });
+    const receipt = { id: '00000000-0000-4000-8000-0000000000r1', purpose: 'EXPENSE_RECEIPT', localUri: 'bp-doc://evidence/r1.jpg', mime: 'image/jpeg', sizeBytes: 3, sha256: 'h' };
+    const items = [{ id: 'i1', typeCode: 'TA_DA', date: '2026-12-22', amount: 120, receiptFileIds: [receipt.id] }];
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { ...values, items }, files: [receipt] as never, savedAt: 1, base: null });
+    const saveClaim = jest.spyOn(actions, 'saveExpenseDraft').mockResolvedValue('c-9');
+    jest.spyOn(actions, 'expenseAction').mockRejectedValue(new ApiError('FORBIDDEN', 'no', false));
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined);
+    jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-draft-restored')).toBeTruthy();
+    expect(screen.getByTestId('claim-title').props.value).toBe('Pune trip');
+    await act(async () => fireEvent.press(screen.getByTestId('claim-action-submit')));
+    await waitFor(() => expect(saveClaim).toHaveBeenCalled());
+    expect(saveClaim.mock.calls[0]![2]).toEqual([receipt]); // the receipt captured before the kill goes with the claim
+    expect(discard).toHaveBeenCalledWith('expense:claim:new');
+    expect(await screen.findByTestId('claim-error')).toBeTruthy();
+  });
+
+  it('review M5: a leave request and its document are autosaved and restored', async () => {
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const first = render(<LeaveNew />);
+    fireEvent.changeText(await screen.findByTestId('leave-reason'), 'Family function');
+    first.unmount();
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    const [key, values] = save.mock.calls.at(-1)!;
+    expect(key).toBe('leave:request:new');
+    expect(values).toMatchObject({ reason: 'Family function' });
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values, files: [], savedAt: 1, base: null });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-draft-restored')).toBeTruthy();
+    expect(screen.getByTestId('leave-reason').props.value).toBe('Family function');
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp, useOrgToday } from '../../../core/app';
+import { actions, draftKey, useApp, useOrgToday } from '../../../core/app';
 import { canUseLeave } from '../../../core/authz';
 import type { NewFileRef } from '../../../core/fieldwork/files';
 import { FieldOpError } from '../../../core/fieldwork/ops';
@@ -14,6 +14,7 @@ import { formatDate, formatDecimal } from '../../../i18n';
 import { Body, Button, Card, Choice, Screen, ScreenHeader, TextField } from '../../../ui/components';
 import { useMasters } from '../../../ui/customers';
 import { EvidenceStrip, Fact, useCachedRead } from '../../../ui/fieldwork';
+import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { DatePickerSheet } from '../../../ui/forms/pickers';
 import { useErrorText } from '../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
@@ -58,6 +59,36 @@ function LeaveForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ key: string; value: LeavePreview | null; error: unknown } | null>(null);
+  // Review M5: the request and its document are autosaved (an app kill while the camera is open loses nothing).
+  const [loaded, setLoaded] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const dKey = draftKey('leave', 'request', 'new');
+  const snapshot = useMemo(() => ({ values: { typeCode, from, to, fromHalf, toHalf, reason }, files: doc }), [typeCode, from, to, fromHalf, toHalf, reason, doc]);
+  const autosave = useDraftAutosave(dKey, snapshot, loaded, { auto: true });
+  useEffect(() => {
+    let alive = true;
+    void actions.loadDraft(dKey).then(
+      (d) => {
+        if (!alive) return;
+        if (d) {
+          const v = d.values as { typeCode?: string | null; from?: string; to?: string; fromHalf?: Half; toHalf?: Half; reason?: string };
+          if (v.typeCode !== undefined) setTypeCode(v.typeCode);
+          if (v.from) setFrom(v.from);
+          if (v.to) setTo(v.to);
+          if (v.fromHalf) setFromHalf(v.fromHalf);
+          if (v.toHalf) setToHalf(v.toHalf);
+          if (typeof v.reason === 'string') setReason(v.reason);
+          setDoc(d.files);
+          setRestored(true);
+        }
+        setLoaded(true);
+      },
+      () => alive && setLoaded(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [dKey]);
 
   const types = view.data?.types.length
     ? view.data.types.map((x) => ({ value: x.code, label: label(x.labels, i18n.language, x.code), halfDayAllowed: x.halfDayAllowed, documentAfterDays: x.documentAfterDays }))
@@ -105,6 +136,7 @@ function LeaveForm() {
     setBusy(true);
     try {
       await actions.requestLeave({ typeCode, fromDate: from, toDate: to, ...halves, reason }, doc);
+      await autosave.clear();
       router.back();
     } catch (err) {
       if (err instanceof FieldOpError) setErrors({ [err.path]: t('leave.err.invalid') });
@@ -134,6 +166,7 @@ function LeaveForm() {
       footer={<View style={{ padding: spacing.lg }}><Button testID="leave-submit" title={online ? t('leave.send') : t('leave.queue')} loading={busy} onPress={() => void submit()} /></View>}
     >
       {!online ? <InfoNotice testID="leave-offline" title={t('leave.offlineNote')} /> : null}
+      {restored ? <InfoNotice testID="leave-draft-restored" title={t('forms.draft.restored')} /> : null}
       <Choice label={t('leave.type')} testIDPrefix="leave-type" value={typeCode} onChange={setTypeCode} options={types.map(({ value, label: l }) => ({ value, label: l }))} error={errors.typeCode} />
       {!types.length ? <Body muted testID="leave-no-types">{t('leave.noTypes')}</Body> : null}
       <View style={{ flexDirection: 'row', gap: spacing.sm }}>

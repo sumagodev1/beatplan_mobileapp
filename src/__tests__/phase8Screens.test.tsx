@@ -682,5 +682,35 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
     expect(extras).toEqual({ photoFileIds: ['00000000-0000-4000-8000-000000000001'], signatureFileId: '00000000-0000-4000-8000-000000000002' });
     expect((files ?? []).map((f) => [f.purpose, f.parentType, f.parentId])).toEqual([['VISIT_PHOTO', 'visit', v.id], ['VISIT_SIGNATURE', 'visit', v.id]]);
   });
+  it('review M5: the completion form and its evidence survive an app kill (autosaved draft reopens the form)', async () => {
+    useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: false, evidenceMissingAction: 'FLAG' } }) });
+    const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+    useLocalSearchParams.mockReturnValue({ id: v.id });
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    jest.spyOn(actions, 'captureMedia').mockResolvedValue({ id: '00000000-0000-4000-8000-0000000000p1', purpose: 'VISIT_PHOTO', localUri: 'bp-doc://evidence/p1.jpg', mime: 'image/jpeg', sizeBytes: 5, sha256: 'h', parentType: 'visit', parentId: v.id } as never);
+    const first = render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    fireEvent.press(await screen.findByTestId('outcome-ORDER'));
+    fireEvent.press(screen.getByTestId('visit-photos-add-library'));
+    expect(await screen.findByTestId('visit-photos-file-0')).toBeTruthy();
+    first.unmount(); // the app is killed: the unmount flush stands for the 2 s autosave tick
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    const [key, values, files] = save.mock.calls.at(-1)!;
+    expect(key).toBe(`visit:complete:${v.id}`);
+    expect(values).toMatchObject({ choice: 'ORDER' });
+    jest.spyOn(actions, 'loadDraft').mockImplementation(async (k) => (k === key ? { values, files: [...files], savedAt: 1, base: null } : null));
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined);
+    render(<VisitScreen />);
+    expect(await screen.findByTestId('visit-draft-restored', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('visit-photos-file-0')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toEqual({ photoFileIds: ['00000000-0000-4000-8000-0000000000p1'] });
+    expect(complete.mock.calls[0]![5]![0]).not.toHaveProperty('slot');
+    await waitFor(() => expect(discard).toHaveBeenCalledWith(key));
+  });
 });
 

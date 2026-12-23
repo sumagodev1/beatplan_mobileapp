@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp } from '../../../core/app';
+import { actions, draftKey, repos, useApp } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -10,6 +10,7 @@ import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButto
 import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
+import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { Sheet } from '../../../ui/forms/pickers';
 import { InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
@@ -114,6 +115,45 @@ function VisitScreen() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fieldError = useFieldError(errors);
+  // Review M5: the completion form and its evidence are autosaved while it is open (an app kill while the camera is
+  // open loses nothing); reopening the visit reopens the form with what was captured.
+  const dKey = draftKey('visit', 'complete', id);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const completeSnap = useMemo(
+    () => (mode === 'complete' ? { values: { choice, notes }, files: [...photos, ...(signature ? [signature] : []), ...docs].map((f) => ({ ...f, slot: photos.includes(f) ? 'photo' : docs.includes(f) ? 'doc' : 'signature' })) } : null),
+    [mode, choice, notes, photos, signature, docs],
+  );
+  const autosave = useDraftAutosave(dKey, completeSnap, draftLoaded && mode === 'complete', { auto: true });
+  useEffect(() => {
+    let alive = true;
+    void actions.loadDraft(dKey).then(
+      (d) => {
+        if (!alive) return;
+        if (d) {
+          const v = d.values as { choice?: string | null; notes?: string };
+          const of = (want: string) =>
+            d.files.filter((f) => (f as NewFileRef & { slot?: string }).slot === want).map((f) => {
+              const { slot: _slot, ...ref } = f as NewFileRef & { slot?: string };
+              return ref as NewFileRef;
+            });
+          setChoice(v.choice ?? null);
+          setNotes(v.notes ?? '');
+          setPhotos(of('photo'));
+          setDocs(of('doc'));
+          setSignature(of('signature')[0] ?? null);
+          setCompleteOpenedAt(Date.now());
+          setMode('complete');
+          setDraftRestored(true);
+        }
+        setDraftLoaded(true);
+      },
+      () => alive && setDraftLoaded(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [dKey]);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/beat'));
   const bare = (body: ReactNode) => (
@@ -185,7 +225,10 @@ function VisitScreen() {
         ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
       };
       const files = [...photos, ...(signature ? [signature] : []), ...docs];
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files))) goBack();
+      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files))) {
+        await autosave.clear();
+        goBack();
+      }
     } else if (mode === 'missed') {
       // PHASE8 §3: the remark is required when the chosen reason's master metadata says so (tenant data).
       const needsRemark = (code: string) => remarkRequired(data?.reasons.find((r) => r.code === code));
@@ -228,7 +271,14 @@ function VisitScreen() {
     ) : mode !== null ? (
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
-        <Button title={t('common.cancel')} variant="ghost" onPress={() => setMode(null)} />
+        <Button
+          title={t('common.cancel')}
+          variant="ghost"
+          onPress={() => {
+            if (mode === 'complete') void autosave.clear();
+            setMode(null);
+          }}
+        />
       </>
     ) : primary === 'check_in' ? (
       <CtaBar
@@ -330,6 +380,7 @@ function VisitScreen() {
           />
           {mode === 'complete' ? (
             <View style={{ gap: spacing.md }}>
+              {draftRestored ? <InfoNotice testID="visit-draft-restored" title={t('forms.draft.restored')} /> : null}
               <EvidenceStrip
                 testID="visit-photos"
                 label={t('visit.evidence.photos')}

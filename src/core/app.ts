@@ -3137,7 +3137,7 @@ async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
 /** Local entity of form drafts (never synced, never pulled; wiped with the database). */
 const DRAFT_ENTITY = 'form_draft';
 /** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
-export function draftKey(kind: 'record' | 'form', key: string, id: string): string {
+export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave', key: string, id: string): string {
   return `${kind}:${key}:${id}`;
 }
 /** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, uuid, useApp, useOrgToday } from '../../../core/app';
+import { actions, draftKey, uuid, useApp, useOrgToday } from '../../../core/app';
 import { canSubmitExpenses, canViewExpenses } from '../../../core/authz';
 import { expenseClaimSchema, parseWith } from '../../../core/fieldwork/contract';
 import type { NewFileRef } from '../../../core/fieldwork/files';
@@ -15,6 +15,7 @@ import { formatDate, formatMoney } from '../../../i18n';
 import { Body, Button, Card, Choice, Empty, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { useMasters } from '../../../ui/customers';
 import { AsOfNotice, EvidenceStrip, Fact, RecordSyncState, StatusPill, useCachedRead } from '../../../ui/fieldwork';
+import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { DatePickerSheet, Sheet } from '../../../ui/forms/pickers';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
@@ -57,20 +58,43 @@ function Claim() {
   const record = stored.data?.row?.record ?? null;
   const claim = record ? parseWith(expenseClaimSchema, record) : null;
 
-  const [draft, setDraft] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[] } | null>(null);
-  const [files, setFiles] = useState<NewFileRef[]>([]);
+  const [draft, setDraftState] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[] } | null>(null);
+  const [files, setFilesState] = useState<NewFileRef[]>([]);
+  const [restored, setRestored] = useState(false);
+  // Review M5: the editable copy and its receipts are autosaved (an app kill while the camera is open loses nothing).
+  const dKey = draftKey('expense', 'claim', claimId ?? 'new');
+  const snapshot = useMemo(() => (draft ? { values: draft as unknown as Record<string, unknown>, files } : null), [draft, files]);
+  const autosave = useDraftAutosave(dKey, snapshot, !!draft);
+  const setDraft = (d: NonNullable<typeof draft>) => {
+    autosave.touch();
+    setDraftState(d);
+  };
+  const setFiles = (f: NewFileRef[]) => {
+    autosave.touch();
+    setFilesState(f);
+  };
   const [editing, setEditing] = useState<Item | null>(null);
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // The form starts from the stored claim (or an empty month-to-date claim) once, then holds the person's edits.
+  const seeding = useRef(false);
   useEffect(() => {
-    if (draft || (!isNew && stored.loading)) return;
-    const items = expenseItemsOf(record).map((i) => ({ ...i, description: i.description ?? undefined, distanceKm: i.distanceKm ?? undefined, customerId: i.customerId ?? undefined, visitId: i.visitId ?? undefined }));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time seed of the editable copy from storage
-    setDraft({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items });
-  }, [draft, isNew, stored.loading, record, claim, today]);
+    if (draft || seeding.current || (!isNew && stored.loading)) return;
+    seeding.current = true;
+    void (async () => {
+      const saved = await actions.loadDraft(dKey).catch(() => null);
+      if (saved && Array.isArray(saved.values.items)) {
+        setDraftState(saved.values as unknown as NonNullable<typeof draft>);
+        setFilesState(saved.files);
+        setRestored(true);
+        return;
+      }
+      const items = expenseItemsOf(record).map((i) => ({ ...i, description: i.description ?? undefined, distanceKm: i.distanceKm ?? undefined, customerId: i.customerId ?? undefined, visitId: i.visitId ?? undefined }));
+      setDraftState({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items });
+    })();
+  }, [draft, isNew, stored.loading, record, claim, today, dKey]);
 
   const policy = useCachedRead(() => actions.expensePolicy(draft?.periodTo ?? today), [draft?.periodTo ?? today]);
   const masters = useMasters(useMemo(() => [MASTER_LIST.expenseType], []));
@@ -100,7 +124,9 @@ function Claim() {
     try {
       const used = new Set(draft.items.flatMap((i) => i.receiptFileIds));
       const id = await actions.saveExpenseDraft(claimId, { title: draft.title, periodFrom: draft.periodFrom, periodTo: draft.periodTo, items: draft.items }, files.filter((f) => used.has(f.id)));
-      setFiles([]);
+      await autosave.clear();
+      setFilesState([]);
+      setRestored(false);
       setClaimId(id);
       return id;
     } catch (e) {
@@ -121,6 +147,9 @@ function Claim() {
       setBusy(action);
       try {
         await actions.expenseAction(id, action);
+      } catch (e) {
+        // Review M5: a refused action is shown, never swallowed.
+        setFormError(errorText(e));
       } finally {
         setBusy(null);
       }
@@ -197,6 +226,7 @@ function Claim() {
       </Card>
       <AsOfNotice testID="claim-policy-as-of" fetchedAt={policy.fetchedAt} error={policy.error} />
       {!policy.data && !types.length ? <InfoNotice testID="claim-no-policy" title={t('expenses.noTypes')} /> : null}
+      {restored ? <InfoNotice testID="claim-draft-restored" title={t('forms.draft.restored')} /> : null}
       {formError ? <Body testID="claim-error">{formError}</Body> : null}
 
       {editable ? <Button testID="claim-save" variant="secondary" title={t('expenses.saveDraft')} loading={busy === 'save'} onPress={() => void save()} /> : null}
