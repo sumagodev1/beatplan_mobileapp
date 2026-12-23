@@ -6,9 +6,9 @@ import { ApiError } from '../core/api/types';
 import { createMockPlanning, MOCK_NO_APPROVER_KEY, MOCK_OWN_PLAN_CANCEL_KEY } from '../core/api/mockPlanning';
 import { demoPlans } from '../core/api/mockData';
 import { canPlanOwnDay } from '../core/authz';
-import { weekOf } from '../core/calendar';
+import { weekOf, weekParam } from '../core/calendar';
 import {
-  cancelText, createDayPlanBody, droppedNotes, droppedOf, dropNote, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanPassed, ownPlanRefusal, ownPlanSteps, SYSTEM_CANCEL_REASONS, type DayPlanLine,
+  cancelText, createDayPlanBody, droppedNotes, droppedOf, droppedWeeks, dropNote, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanPassed, ownPlanRefusal, ownPlanSteps, SYSTEM_CANCEL_REASONS, type DayPlanLine,
 } from '../core/ownPlan';
 import { parsePlan, type Plan } from '../core/plans';
 import en from '../i18n/locales/en.json';
@@ -115,14 +115,14 @@ describe('what may be done', () => {
     const at = Date.parse('2026-12-24T05:00:00Z');
     const rows = [['over', '2026-12-23'], ['cancelledBefore', '2026-12-24'], ['old', '2026-12-01']].map(([id, date]) => ({ id: id!, record: { date, at } }));
     const dayOf = (x: number) => new Date(x).toISOString().slice(0, 10);
-    expect(droppedNotes([...rows, { id: 'bad', record: {} }], '2026-12-17', dayOf)).toEqual([{ id: 'over', date: '2026-12-23', reason: 'DAY_PASSED', status: null, weekPlanId: null }]);
+    expect(droppedNotes([...rows, { id: 'bad', record: {} }], '2026-12-17', dayOf)).toEqual([{ id: 'over', kind: 'DAY', date: '2026-12-23', end: '2026-12-23', reason: 'DAY_PASSED', status: null, weekPlanId: null }]);
   });
   it('§11.9.7 the reason of the tombstone wins over the guess, whatever the day', async () => {
     const { plan } = await server().create(NEXT, [line('a')]);
     const c = { status: 'CANCELLED', reason: 'WEEK_PLAN_COVERS', kind: 'DAY', date: NEXT, weekPlanId: 'w1' };
     const show = (record: Record<string, unknown> | null) => droppedNotes(record ? [{ id: 'p', record }] : [], TODAY, () => TODAY);
-    expect(show(dropNote(plan, c, 1))).toEqual([{ id: 'p', date: NEXT, reason: 'WEEK_PLAN_COVERS', status: 'CANCELLED', weekPlanId: 'w1' }]);
-    expect(show(dropNote(plan, { ...c, status: 'REJECTED', reason: null, weekPlanId: null }, 1))).toEqual([{ id: 'p', date: NEXT, reason: null, status: 'REJECTED', weekPlanId: null }]);
+    expect(show(dropNote(plan, c, 1))).toEqual([{ id: 'p', kind: 'DAY', date: NEXT, end: NEXT, reason: 'WEEK_PLAN_COVERS', status: 'CANCELLED', weekPlanId: 'w1' }]);
+    expect(show(dropNote(plan, { ...c, status: 'REJECTED', reason: null, weekPlanId: null }, 1))).toEqual([{ id: 'p', kind: 'DAY', date: NEXT, end: NEXT, reason: null, status: 'REJECTED', weekPlanId: null }]);
     expect(dropNote({ ...plan, published: true }, c, 1)).not.toBeNull();
     // Not seen on this phone: a system reason still means it was an own plan; a person's comment could be on any plan.
     expect(dropNote(null, c, 1)).not.toBeNull();
@@ -131,6 +131,24 @@ describe('what may be done', () => {
     expect(dropNote(plan, { ...c, kind: 'WEEK' }, 1)).toBeNull();
     expect(dropNote(plan, undefined, 1)).toEqual({ date: NEXT, at: 1 });
     expect(dropNote({ ...plan, published: true }, undefined, 1)).toBeNull();
+  });
+  it('§11.9.7 a weekly plan: noted with the reason when the phone had it, until a week after its last day, unless replaced', () => {
+    const week = parsePlan({ id: 'w1', kind: 'WEEK', periodStart: '2026-12-21', periodEnd: '2026-12-27', statusCategory: 'OPEN', version: 1, items: [] })!;
+    const c = { status: 'REJECTED', reason: 'Too few stops', kind: 'WEEK', date: '2026-12-21', weekPlanId: null };
+    const record = dropNote(week, c, 1)!;
+    const gone = { id: 'w1', kind: 'WEEK', date: '2026-12-21', end: '2026-12-27', reason: 'Too few stops', status: 'REJECTED', weekPlanId: null };
+    const show = (since: string) => droppedNotes([{ id: 'w1', record }], since, () => TODAY);
+    expect(show('2026-12-27')).toEqual([gone]);
+    expect(show('2026-12-28')).toEqual([]);
+    expect(dropNote(null, c, 1)).toBeNull();
+    expect(dropNote(week, undefined, 1)).toBeNull(); // no reason from the server: nothing is guessed
+    const notes = show(TODAY);
+    expect(droppedWeeks(notes, [{ ...week, id: 'w0', periodStart: '2026-12-14', periodEnd: '2026-12-20' }])).toEqual(notes);
+    expect(droppedWeeks(notes, [{ ...week, id: 'w2' }])).toEqual([]);
+  });
+  it('week parameter: a real day near today, else null', () => {
+    expect(weekParam('2026-12-29', TODAY)).toBe('2026-12-29');
+    for (const bad of [undefined, null, '', 'w1', '2026-13-01', '2026-02-30', '2026-12-29T00:00', '1999-01-01', '9999-01-01', ['2026-12-29']]) expect([bad, weekParam(bad, TODAY)]).toEqual([bad, null]);
   });
   it('§11.9.7 every system reason has its own text; a person\'s words are quoted; a refusal is not "cancelled"', () => {
     const texts = new Set(SYSTEM_CANCEL_REASONS.map((r) => cancelText(r).key));

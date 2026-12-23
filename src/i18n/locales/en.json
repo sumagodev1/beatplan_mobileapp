@@ -2259,7 +2259,9 @@
         "rejectedBecause": "This plan was not approved. Reason: {{reason}}"
       },
       "leftOut": "{{name}}: left out, not available to you any more",
-      "decide": "Approve or reject"
+      "decide": "Approve or reject",
+      "weekGone": "Weekly plans no longer in use",
+      "thisWeek": "Go to this week"
     }
   },
   "teamExceptions": {

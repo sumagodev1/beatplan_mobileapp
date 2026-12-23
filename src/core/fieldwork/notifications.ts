@@ -82,11 +82,15 @@ export type AppLink = { pathname: string; params?: Record<string, string> };
  * keyed by catalogue template key (or event code): the link names the record, the recipient's audience picks the
  * screen. `plan.submitted` → the owner's manager, whose work is the approvals inbox; a submitted / escalated task →
  * its creator's team task screen; tracking alerts → the person's day on the team screens; `plan.cancelled` → my own
- * daily plan, whose screen says why it is gone.
+ * daily plan, whose screen says why it is gone;
+ * when the link names my weekly plan (`weekPlanId`), that week.
  */
 const EVENT_SCREENS: Record<string, (params: Record<string, string>) => AppLink> = {
   'plan.submitted': () => ({ pathname: '/(app)/approvals' }),
-  'plan.cancelled': (p) => (p.id ? { pathname: '/(app)/day-plan', params: { id: p.id } } : { pathname: '/(app)/plans' }),
+  'plan.cancelled': (p): AppLink => {
+    if (p.weekPlanId) return { pathname: '/(app)/plans', params: { plan: p.weekPlanId } };
+    return p.id ? { pathname: '/(app)/day-plan', params: { id: p.id } } : { pathname: '/(app)/plans' };
+  },
   'task.submitted': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
   'task.escalated': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
   'tracking.offline': (p) => memberOrTeam(p),

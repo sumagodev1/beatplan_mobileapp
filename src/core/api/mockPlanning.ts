@@ -56,6 +56,8 @@ type CustomerLookup = (id: string, date: string) => Promise<{ name: string; code
 export const MOCK_NO_APPROVER_KEY = 'mock-no-approver-v1';
 /** Set to a system reason: at the next read the system cancels my plans that are not in force (§11.9.7). */
 export const MOCK_OWN_PLAN_CANCEL_KEY = 'mock-own-plan-cancel-v1';
+/** `{status, reason}` JSON: my weekly plan is cancelled / rejected and leaves the pull with that reason. */
+export const MOCK_WEEK_PLAN_GONE_KEY = 'mock-week-plan-gone-v1';
 const STATE_KEY = 'mock-planning-state-v2';
 /** Reporting line of the DEMO seed (field → manager → admin). */
 const MANAGER: Record<string, { id: string; name: string }> = { 'u-1': { id: 'u-2', name: 'Sneha Kulkarni' }, 'u-2': { id: 'u-3', name: 'Org Admin' } };

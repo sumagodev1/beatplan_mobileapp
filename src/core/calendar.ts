@@ -128,6 +128,16 @@ export function weekOf(date: string, weekStart: Weekday = 'MON'): string[] {
   return Array.from({ length: 7 }, (_, i) => addDays(first, i));
 }
 
+/** How far from today a week named in a link may be. */
+const WEEK_PARAM_MAX_DAYS = 366;
+/** Route parameter "the week of this day" (YYYY-MM-DD); null = missing, not a real date, or absurdly far. */
+export function weekParam(v: unknown, today: string): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const at = new Date(`${v}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== v) return null;
+  return v >= addDays(today, -WEEK_PARAM_MAX_DAYS) && v <= addDays(today, WEEK_PARAM_MAX_DAYS) ? v : null;
+}
+
 export type DayInfo = {
   date: string; weekday: Weekday; holiday: Holiday | null;
   /** FULL / HALF weekly off of the calendar (or FULL on a non-working weekday of the org when there is no calendar). */

@@ -352,6 +352,36 @@ describe('Phase 8 review fixes on screens', () => {
     expect(screen.getByTestId('plan-state-odd')).toBeTruthy();
     expect(screen.getByText('Other status')).toBeTruthy();
   });
+  describe('"My plan" at a named week (PHASE10 §11.9.7)', () => {
+    const NEXT_WEEK = weekOf(addDays(TODAY, 7), 'MON');
+    const next = { ...plans.find((p) => p.kind === 'WEEK')!, id: 'w-next', periodStart: NEXT_WEEK[0]!, periodEnd: NEXT_WEEK[6]!, items: [] };
+    const open = async (params: Record<string, unknown>) => {
+      useLocalSearchParams.mockReturnValue(params);
+      jest.spyOn(repos.plans, 'overlapping').mockImplementation(async (from, to) => [...plans, next].filter((p) => p.periodStart <= to && p.periodEnd >= from));
+      render(<PlansScreen />);
+      await screen.findByTestId('week-plan');
+    };
+    afterEach(() => useLocalSearchParams.mockReturnValue({}));
+    it.each([['a day of it', { week: NEXT_WEEK[3] }], ['the id of my weekly plan', { plan: 'w-next' }]])('opens the week by %s, and goes back to this week', async (_n, params) => {
+      await open(params);
+      expect(await screen.findByTestId(`plan-day-${NEXT_WEEK[0]}`)).toBeTruthy();
+      expect(screen.queryByTestId('plan-change-open')).toBeNull();
+      fireEvent.press(screen.getByTestId('week-plan-current'));
+      expect(await screen.findByTestId(`plan-day-${WEEK[0]}`)).toBeTruthy();
+      expect(screen.queryByTestId('week-plan-other')).toBeNull();
+    });
+    it.each([['not a day', { week: '2026-02-31' }], ['an unknown plan', { plan: 'nope' }], ['nothing', {}]])('%s: the current week', async (_n, params) => {
+      await open(params);
+      expect(await screen.findByTestId(`plan-day-${WEEK[0]}`)).toBeTruthy();
+      expect(screen.queryByTestId('week-plan-other')).toBeNull();
+    });
+    it('a weekly plan that was not approved: its days and the reason, also without the own-plan permission', async () => {
+      jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([{ id: 'w-gone', record: { kind: 'WEEK', date: addDays(TODAY, 21), end: addDays(TODAY, 27), at: 1, status: 'REJECTED', reason: 'Too few stops' } }] as never);
+      await open({});
+      expect(await screen.findByTestId('dropped-week-plan-w-gone')).toHaveTextContent(/This plan was not approved\. Reason: Too few stops/);
+      expect(screen.queryByTestId('own-day-plan-dropped-w-gone')).toBeNull();
+    });
+  });
   it('"My plan" screen is denied without the plans gate', async () => {
     useApp.setState({ bootstrap: boot({ permissions: [] }) });
     render(<PlansScreen />);

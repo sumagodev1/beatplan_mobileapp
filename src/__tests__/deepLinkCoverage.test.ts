@@ -49,6 +49,7 @@ describe('deep-link coverage (§5)', () => {
   it('§11.9.7 plan.cancelled opens my daily plan, whose screen says why it is gone', () => {
     const link = { route: 'plans', params: { id: 'p1' } };
     expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/day-plan', params: { id: 'p1' } });
+    expect(linkOf({ route: 'plans', params: { id: 'p1', weekPlanId: 'w1' } }, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/plans', params: { plan: 'w1' } });
     expect(linkOf({ route: 'plans', params: {} }, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/plans' });
     expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.published')).toEqual({ pathname: '/(app)/plans' });
   });

@@ -68,17 +68,22 @@ export function ownPlanClosedForGood(p: OwnPlanFields, today: string): boolean {
 }
 
 /**
- * A plan leaves the phone as a tombstone. For an own daily plan this note stays (entity of `field_records`, wiped with
+ * A plan leaves the phone as a tombstone. For an own daily plan and for my weekly plan this note stays (entity of `field_records`, wiped with
  * the session), so it does not vanish without a word: with the server's `cancellation` (§11.9.7), or — from a server
  * without it — only the day and when it went.
  */
 export const DROPPED_OWN_PLAN = 'own_plan_dropped';
 export const DROPPED_KEEP_DAYS = 7;
-export type DroppedPlan = { id: string; date: string; reason: string | null; status: string | null; weekPlanId: string | null };
+/** `date` … `end` = the plan's period (one day for a daily plan). */
+export type DroppedPlan = { id: string; kind: 'DAY' | 'WEEK'; date: string; end: string; reason: string | null; status: string | null; weekPlanId: string | null };
 
-/** The note for a tombstone, null = none. `was` = the plan the phone had. The system cancels only own daily plans. */
+/**
+ * The note for a tombstone, null = none. `was` = the plan the phone had. The system cancels only own daily plans; a
+ * weekly plan is noted when this phone showed it and the server says why it went.
+ */
 export function dropNote(was: Plan | null, c: PullChange['cancellation'], at: number): Record<string, unknown> | null {
   const own = !!was?.ownPlan && was.kind === 'DAY';
+  if (c?.kind === 'WEEK') return was?.kind === 'WEEK' ? { kind: 'WEEK', date: c.date, end: was.periodEnd, at, status: c.status, reason: c.reason, weekPlanId: null } : null;
   if (c) return c.kind === 'DAY' && (own || (!!c.reason && SYSTEM_CANCEL_REASONS.includes(c.reason))) ? { date: c.date, at, status: c.status, reason: c.reason, weekPlanId: c.weekPlanId } : null;
   return own && !was.published ? { date: was.periodEnd, at } : null;
 }
@@ -87,16 +92,23 @@ const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
 /** Notes to show. Without the server's reason only a plan whose day was over when it went is explained (day passed). */
 export function droppedNotes(rows: readonly { id: string; record: Record<string, unknown> }[], since: string, dayOf: (at: number) => string): DroppedPlan[] {
   return rows.flatMap(({ id, record: r }) => {
-    if (typeof r.date !== 'string' || typeof r.at !== 'number' || r.date < since) return [];
-    if (text(r.status)) return [{ id, date: r.date, reason: text(r.reason), status: text(r.status), weekPlanId: text(r.weekPlanId) }];
-    return r.date < dayOf(r.at) ? [{ id, date: r.date, reason: DAY_PASSED, status: null, weekPlanId: null }] : [];
+    if (typeof r.date !== 'string' || typeof r.at !== 'number') return [];
+    const base = { id, kind: r.kind === 'WEEK' ? ('WEEK' as const) : ('DAY' as const), date: r.date, end: text(r.end) ?? r.date };
+    if (base.end < since) return [];
+    if (text(r.status)) return [{ ...base, reason: text(r.reason), status: text(r.status), weekPlanId: text(r.weekPlanId) }];
+    return r.date < dayOf(r.at) ? [{ ...base, reason: DAY_PASSED, status: null, weekPlanId: null }] : [];
   });
+}
+
+/** Weekly plans that went and have no successor: a new weekly plan for those days makes the note pointless. */
+export function droppedWeeks(notes: readonly DroppedPlan[], plans: readonly Plan[]): DroppedPlan[] {
+  return notes.filter((n) => n.kind === 'WEEK' && !plans.some((p) => p.kind === 'WEEK' && p.id !== n.id && p.statusCategory !== 'CANCELLED' && p.periodStart <= n.end && p.periodEnd >= n.date));
 }
 
 /** An own plan still on the phone (or in the server's answer) that is over: cancelled, or its day passed. */
 export function droppedOf(p: Plan, today: string): DroppedPlan | null {
   if (!p.ownPlan || p.kind !== 'DAY') return null;
-  const base = { id: p.id, date: p.periodStart, status: p.status, weekPlanId: null };
+  const base = { id: p.id, kind: 'DAY' as const, date: p.periodStart, end: p.periodEnd, status: p.status, weekPlanId: null };
   if (p.statusCategory === 'CANCELLED') return { ...base, reason: p.cancelReason };
   return ownPlanPassed(p, today) ? { ...base, reason: DAY_PASSED } : null;
 }

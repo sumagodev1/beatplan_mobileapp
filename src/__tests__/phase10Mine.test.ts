@@ -8,7 +8,7 @@ import { commentsOf, linksExpired, localSubmission, mergeSubmissions, mySubmissi
 import { createMockApi } from '../core/api/mockApi';
 import { MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
 import { demoBeats } from '../core/api/mockData';
-import { MOCK_OWN_PLAN_CANCEL_KEY } from '../core/api/mockPlanning';
+import { MOCK_OWN_PLAN_CANCEL_KEY, MOCK_WEEK_PLAN_GONE_KEY } from '../core/api/mockPlanning';
 import { MOCK_SURVEY_FORM } from '../core/api/mockEntities';
 import { SEED_LOCATION_DISCLOSURE_VERSION } from '../core/authz';
 import { ApiError, type ErrorCode } from '../core/api/types';
@@ -236,6 +236,14 @@ describe('mock server', () => {
     const next = await again.syncPull('plans', first.nextCursor);
     expect(next.changes.find((c) => c.id === plan.id)).toMatchObject({ deleted: true, cancellation: { reason: 'NON_WORKING_DAY', kind: 'DAY', date: '2026-12-29', weekPlanId: null } });
     expect((await again.notifications({ status: 'all' })).items[0]).toMatchObject({ templateKey: 'plan.cancelled', link: { route: 'plans', params: { id: plan.id } } });
+  });
+  it('§11.9.7 a rejected weekly plan leaves the pull with the reason', async () => {
+    const { api, kv } = await server();
+    const first = await api.syncPull('plans', null);
+    const week = first.changes.find((c) => c.record?.kind === 'WEEK')!;
+    await kv.setItem(MOCK_WEEK_PLAN_GONE_KEY, JSON.stringify({ status: 'REJECTED', reason: 'Too few stops' }));
+    const next = await api.syncPull('plans', first.nextCursor);
+    expect(next.changes.find((c) => c.id === week.id)).toMatchObject({ deleted: true, cancellation: { status: 'REJECTED', reason: 'Too few stops', kind: 'WEEK', date: week.record!.periodStart, weekPlanId: null } });
   });
   it('a form sent through sync is in my submissions under the id of the phone', async () => {
     const { api } = await server();

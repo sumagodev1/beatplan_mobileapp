@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, repos, useApp, useOrgToday, uuid } from '../../core/app';
 import { canPlanOwnDay, canRequestPlanChange, canViewApprovals } from '../../core/authz';
-import { addDays, dayInfo, parseCalendar, parseOrgSettings } from '../../core/calendar';
+import { addDays, dayInfo, parseCalendar, parseOrgSettings, weekOf } from '../../core/calendar';
 import { MASTER_LIST } from '../../core/masterLists';
 import { isLiveItem, type Plan } from '../../core/plans';
 import {
@@ -152,7 +152,7 @@ function DayPlan({ id }: { id: string | null }) {
         <PlanState plan={plan} />
         <Stops plan={plan} />
         {plan.lockedReason === 'LOCK_TIME' && !can?.withdraw ? <Body muted testID="day-plan-time-locked">{t('fieldScreens.plan.refused.LOCK_TIME')}</Body> : null}
-        <Refusal failure={failure} />
+        <Refusal failure={failure} date={plan.periodStart} />
         {/* §11.9.7: the server says I may decide this request myself; approve and reject are on the request's screen. */}
         {plan === answer && plan.canDecide && plan.approvalRequestId && mayDecide ? (
           <Button testID="day-plan-decide" icon="approvals" title={t('fieldScreens.plan.decide')} onPress={() => router.push({ pathname: '/(app)/approvals/[id]', params: { id: plan.approvalRequestId! } })} />
@@ -238,10 +238,12 @@ function OwnPlanPills({ plan }: { plan: Plan }) {
 }
 
 /** What the server (or the phone's own copy) says against it, with the way on where there is one. */
-function Refusal({ failure, testID = 'day-plan-error', onFresh }: { failure: Failure | null; testID?: string; onFresh?: () => void }) {
+function Refusal({ failure, date, testID = 'day-plan-error', onFresh }: { failure: Failure | null; date: string | null; testID?: string; onFresh?: () => void }) {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
-  const mayChange = useApp((s) => canRequestPlanChange(s.bootstrap));
+  const today = useOrgToday();
+  // A change can be asked for in the current week only; another week is opened to look at.
+  const mayChange = useApp((s) => canRequestPlanChange(s.bootstrap) && (!date || weekOf(today, parseOrgSettings(s.bootstrap?.orgSettings)?.weekStart ?? 'MON').includes(date)));
   if (!failure) return null;
   const r = ownPlanRefusal(failure.error, failure);
   // The server's lock time is a wall clock ('18:30'): shown in the organization's 12 / 24 h format like every other time.
@@ -253,7 +255,7 @@ function Refusal({ failure, testID = 'day-plan-error', onFresh }: { failure: Fai
       {r?.weekPlan ? (
         <Button
           testID={`${testID}-week`} variant="secondary" title={mayChange ? t('plan.change.open') : t('plan.viewWeek')}
-          onPress={() => router.push(mayChange ? '/(app)/plan-change' : '/(app)/plans')}
+          onPress={() => router.push(mayChange ? '/(app)/plan-change' : { pathname: '/(app)/plans', params: date ? { week: date } : {} })}
         />
       ) : null}
       {r?.existingId ? (
@@ -367,13 +369,13 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
     >
       {!online ? <InfoNotice testID="day-plan-offline" title={t('fieldScreens.plan.offline')} /> : null}
       {draft?.lines ? <InfoNotice testID="day-plan-restored" title={t('forms.draft.restored')} /> : null}
-      <Refusal failure={failure} onFresh={() => void fresh()} />
+      <Refusal failure={failure} date={date} onFresh={() => void fresh()} />
       {plan ? (
         <PlanState plan={plan} />
       ) : (
         <View style={{ gap: spacing.sm }}>
           <DateButton testID="day-plan-date" label={t('fieldScreens.plan.day')} value={date} today={today} min={today} error={errors.date ?? null} onChange={(d) => { setDate(d); setFailure(null); }} />
-          {known && !failure ? <Refusal testID="day-plan-known" failure={{ error: known, items: [], add: [] }} /> : null}
+          {known && !failure ? <Refusal testID="day-plan-known" date={date} failure={{ error: known, items: [], add: [] }} /> : null}
           {off && !failure ? <Body testID="day-plan-day-off">{t('fieldScreens.plan.dayOff', { day: formatDay(date, lang) })}</Body> : null}
         </View>
       )}

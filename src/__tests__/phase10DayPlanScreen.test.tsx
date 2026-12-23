@@ -138,6 +138,16 @@ describe('new plan', () => {
     expect(router.push).toHaveBeenLastCalledWith('/(app)/plan-change');
   });
 
+  it('a covered day of another week opens that week (a change can be asked for in this week only)', async () => {
+    plans = [plan()];
+    useLocalSearchParams.mockReturnValue({ id: 'p1' });
+    jest.spyOn(actions, 'ownPlanStep').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'WEEK_PLAN_COVERS', weekPlanId: 'w' }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-send'));
+    fireEvent.press(await screen.findByTestId('day-plan-error-week'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(app)/plans', params: { week: DAY } });
+  });
+
   it('offline: says so, keeps what was typed and does not send; it comes back later', async () => {
     useApp.setState({ online: false });
     const create = jest.spyOn(actions, 'createOwnDayPlan');
@@ -292,7 +302,7 @@ describe('a plan I made', () => {
     expect(await screen.findByTestId('day-plan-dropped')).toHaveTextContent(t('fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'), { exact: false });
     expect(await screen.findByTestId('own-day-plan-dropped-p1')).toHaveTextContent(t('fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'), { exact: false });
     fireEvent.press(screen.getByTestId('day-plan-dropped-week'));
-    expect(router.push).toHaveBeenCalledWith('/(app)/plans');
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/plans', params: { week: DAY } });
   });
 
   it('§11.9.7 refused by a person: their words, no weekly plan button', async () => {
