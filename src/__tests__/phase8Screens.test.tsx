@@ -962,6 +962,28 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     expect(complete.mock.calls[0]![4]).toEqual({});
   });
 
+  it('review 2 #13: a version published while filling never replaces the opened form; the draft key names the form', async () => {
+    const v = openVisit(true);
+    const vf = jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    await toComplete();
+    expect(await screen.findByTestId('visit-form-section')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('visit-form-orderValue'), '700');
+    // a new version without orderValue arrives and any data change re-reads the form
+    vf.mockResolvedValue({ status: 'READY', form: { ...(form as object), version: 2, schema: { schemaVersion: 1, fields: [{ key: 'note', type: 'text', labels: { en: 'Note' } }] } } as never, newer: false });
+    await act(async () => useApp.setState((st) => ({ dataVersion: st.dataVersion + 1 })));
+    await act(async () => undefined);
+    expect(screen.getByTestId('visit-form-orderValue').props.value).toBe('700');
+    expect(screen.queryByTestId('visit-form-note')).toBeNull();
+    fireEvent.changeText(screen.getByTestId('visit-form-collectionAmount'), '10');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toMatchObject({ form: { formKey: 'visit_order', formVersion: 1, values: expect.objectContaining({ orderValue: 700 }) } });
+    expect(save.mock.calls.every(([k]) => k !== `visit:form:${v.id}`)).toBe(true);
+    if (save.mock.calls.length) expect(save.mock.calls[0]![0]).toBe(`visit:form:${v.id}:visit_order`);
+  });
+
   it('hi / mr: the needs line and notices are translated', async () => {
     for (const lng of ['hi', 'mr']) {
       await setLang(lng);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import { Alert, Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, draftKey, followUpModules, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, draftKey, followUpModules, repos, useApp, useOrgToday, visitFormDraftKey } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -321,7 +321,7 @@ function VisitScreen() {
       // Review 2 #4: an optional form that cannot be shown here, with answers saved earlier: they are not sent — asked
       // first; the saved answers stay on the phone either way.
       if (vf.need && vf.status !== 'READY' && !formDraftAsked.current) {
-        const saved = await actions.loadDraft(draftKey('visit', 'form', visit!.id)).catch(() => null);
+        const saved = (await actions.loadDraft(visitFormDraftKey(visit!.id, vf.need.key)).catch(() => null)) ?? (await actions.loadDraft(visitFormDraftKey(visit!.id, null)).catch(() => null));
         if (saved && Object.keys(saved.values).length) {
           Alert.alert(t('visitForm.savedNotSentTitle'), t('visitForm.savedNotSentBody'), [
             { text: t('common.cancel'), style: 'cancel' },

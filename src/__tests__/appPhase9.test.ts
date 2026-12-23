@@ -238,7 +238,8 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     expect(discard).not.toHaveBeenCalledWith('visit:form:v-7');
     jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visit, id: 'v-6' } as never);
     await actions.completeVisit('v-6', 'ORDER', null, null, { form: { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1 } } });
-    expect(discard).toHaveBeenCalledWith('visit:form:v-6');
+    expect(discard).toHaveBeenCalledWith('visit:form:v-6:visit_order'); // review 2 #13: the key names the form
+    expect(discard).toHaveBeenCalledWith('visit:form:v-6'); // and an older build's draft goes too
   });
 
   it('review 2 #5: a new completion without a follow-up takes the old request away; keep server takes it away too', async () => {

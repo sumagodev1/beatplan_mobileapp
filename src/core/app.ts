@@ -1476,7 +1476,10 @@ export const actions = {
     await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
     // Review 2 #4: the form's draft goes only when its answers went with the completion (a form that could not be
     // shown keeps its saved answers).
-    if (extras.form) await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
+    if (extras.form) {
+      await actions.discardDraft(visitFormDraftKey(visitId, extras.form.formKey)).catch(() => undefined);
+      await actions.discardDraft(visitFormDraftKey(visitId, null)).catch(() => undefined);
+    }
   },
   /**
    * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and
@@ -3552,6 +3555,10 @@ const DRAFT_ENTITY = 'form_draft';
 /** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
 export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave' | 'plan', key: string, id: string): string {
   return `${kind}:${key}:${id}`;
+}
+/** Review 2 #13: the visit purpose form's draft names the form; null = the key builds before that used (no form key). */
+export function visitFormDraftKey(visitId: string, formKey: string | null): string {
+  return formKey === null ? draftKey('visit', 'form', visitId) : draftKey('visit', 'form', `${visitId}:${formKey}`);
 }
 /** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */
 function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>, parentType: string, parentId: string): NewFileRef[] {
