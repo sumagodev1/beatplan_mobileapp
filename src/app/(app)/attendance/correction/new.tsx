@@ -63,6 +63,9 @@ function CorrectionForm() {
   const [picker, setPicker] = useState<'date' | 'in' | 'out' | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  /** Simulator round 5 L4: a message about a value goes as soon as that value is changed (checked again on Send). */
+  const clearErrors = (...keys: string[]) =>
+    setErrors((e) => (keys.some((k) => k in e) ? Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k) && k !== 'form')) : e));
   // Code review re-check P5: a night shift (22:00 → 06:00) — a check-out not later than the check-in is on the next day;
   // with no check-in time in the request, the day's own check-in on the phone decides.
   const me = useApp((s) => s.bootstrap?.user.id ?? null);
@@ -138,7 +141,7 @@ function CorrectionForm() {
     >
       {!online ? <InfoNotice testID="correction-offline" title={t('correction.offlineNote')} /> : null}
       {pickBox('correction-date', t('correction.date'), formatDate(date, i18n.language), () => setPicker('date'))}
-      <Choice label={t('correction.kindLabel')} testIDPrefix="correction-kind" value={kind} onChange={(v) => setKind(v as Kind)} error={errors.kind}
+      <Choice label={t('correction.kindLabel')} testIDPrefix="correction-kind" value={kind} onChange={(v) => { setKind(v as Kind); clearErrors('kind', 'requestedCheckInAt', 'requestedCheckOutAt'); }} error={errors.kind}
         options={CORRECTION_KINDS.map((k) => ({ value: k, label: t(`correction.kind.${k}`) }))} />
       {wantsIn || wantsOut ? (
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -147,20 +150,20 @@ function CorrectionForm() {
         </View>
       ) : null}
       {kind === 'WORK_TYPE' ? (
-        <Choice label={t('correction.workType')} testIDPrefix="correction-work-type" value={workType} onChange={setWorkType} options={masters.options(MASTER_LIST.workType)} error={errors.workTypeCode} />
+        <Choice label={t('correction.workType')} testIDPrefix="correction-work-type" value={workType} onChange={(v) => { setWorkType(v); clearErrors('workTypeCode'); }} options={masters.options(MASTER_LIST.workType)} error={errors.workTypeCode} />
       ) : null}
-      <Choice label={t('correction.reason')} testIDPrefix="correction-reason" value={reason} onChange={setReason} options={masters.options(MASTER_LIST.attendanceCorrectionReason)} error={errors.reasonCode} />
+      <Choice label={t('correction.reason')} testIDPrefix="correction-reason" value={reason} onChange={(v) => { setReason(v); clearErrors('reasonCode', 'remark'); }} options={masters.options(MASTER_LIST.attendanceCorrectionReason)} error={errors.reasonCode} />
       {!masters.options(MASTER_LIST.attendanceCorrectionReason).length && !masters.loading ? <Body muted testID="correction-no-reasons">{t('correction.noReasons')}</Body> : null}
-      <TextField testID="correction-remark" label={needsRemark ? t('correction.remarkRequired') : t('correction.remark')} multiline maxLength={1000} value={remark} onChangeText={setRemark} error={errors.remark} />
+      <TextField testID="correction-remark" label={needsRemark ? t('correction.remarkRequired') : t('correction.remark')} multiline maxLength={1000} value={remark} onChangeText={(v) => { setRemark(v); clearErrors('remark'); }} error={errors.remark} />
       <EvidenceStrip testID="correction-evidence" label={t('correction.evidence')} files={files} onChange={setFiles} request={{ purpose: 'CORRECTION_EVIDENCE' }} sources={['camera', 'library', 'document']} max={MAX_EVIDENCE} />
       {errors.form ? <Body testID="correction-err-form">{errors.form}</Body> : null}
       {errors.date ? <Body testID="correction-err-date">{errors.date}</Body> : null}
 
       <DatePickerSheet testID="correction-date-picker" visible={picker === 'date'} title={t('correction.date')} value={date} today={today} lang={i18n.language} max={today} clearable={false}
-        onClose={() => setPicker(null)} onPick={(v) => { if (v) setDate(v); setPicker(null); }} />
+        onClose={() => setPicker(null)} onPick={(v) => { if (v) { setDate(v); clearErrors('date', 'requestedCheckInAt', 'requestedCheckOutAt'); } setPicker(null); }} />
       <TimePickerSheet testID="correction-time-picker" visible={picker === 'in' || picker === 'out'} title={picker === 'out' ? t('correction.outTime') : t('correction.inTime')}
         value={picker === 'out' ? outTime : inTime} now={() => new Date().toTimeString().slice(0, 5)} lang={i18n.language} clearable
-        onClose={() => setPicker(null)} onPick={(v) => { if (picker === 'out') setOutTime(v); else setInTime(v); setPicker(null); }} />
+        onClose={() => setPicker(null)} onPick={(v) => { if (picker === 'out') { setOutTime(v); clearErrors('requestedCheckOutAt'); } else { setInTime(v); clearErrors('requestedCheckInAt', 'requestedCheckOutAt'); } setPicker(null); }} />
     </Screen>
   );
 }
