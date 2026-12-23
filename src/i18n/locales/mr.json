@@ -562,7 +562,12 @@
     "draftsDropped_one": "1 जतन केलेला मसुदा काढला",
     "draftsDropped_other": "{{count}} जतन केलेले मसुदे काढले",
     "draftsDroppedBody": "त्यांची {{visit}} किंवा योजना बंद झाली होती, त्यामुळे ते आता पाठवता येत नव्हते.",
-    "draftsDroppedOk": "ठीक आहे"
+    "draftsDroppedOk": "ठीक आहे",
+    "att": {
+      "in": "चेक-इन {{time}}",
+      "out": "चेक-आउट {{time}}",
+      "notOut": "चेक-आउट झाले नाही"
+    }
   },
   "status": {
     "NOT_SYNCED": "सिंक झाले नाही",

@@ -211,7 +211,7 @@ export class SyncEngine {
       status: 'QUEUED',
       attempts: 0,
       nextAttemptAt: 0,
-      clientTime: new Date(t).toISOString(),
+      clientTime: input.clientTime ?? new Date(t).toISOString(),
       createdAt: t,
       updatedAt: t,
       resolution: null,
@@ -754,14 +754,23 @@ export class SyncEngine {
       return null;
     }
     await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: this.now() });
-    return this.enqueue({
+    // Sim run 2 C2: the change keeps the moment the person made it (the server stamps check-out / completion times
+    // from clientTime — resolving next morning must not move a check-out), and what waited on the old operation (the
+    // next day's check-in) now waits on this one, so it never overtakes it (OPEN_DAY_EXISTS).
+    const next = await this.enqueue({
       entity: op.entity,
       entityId: op.entityId,
       op: op.op === 'CREATE' ? 'UPDATE' : op.op,
       action: op.action,
       payload: op.payload,
       baseVersion: serverVersion,
+      clientTime: op.clientTime,
     });
+    for (const o of await this.deps.store.listAll()) {
+      if (o.dependsOn === operationId && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: next.operationId, updatedAt: this.now() });
+    }
+    this.emit();
+    return next;
   }
 
   /**

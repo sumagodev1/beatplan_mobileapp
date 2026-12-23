@@ -148,12 +148,34 @@ export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'l
  * What the Conflict Manager shows for each copy. A customer edit compares the fields the edit changed (its payload),
  * never the customer's status code; visits keep notes / workflow state.
  */
+/**
+ * Sim run 2 C2: an attendance conflict names the times on both sides (it showed nothing). My side: the check-in /
+ * check-out I made (its own time, the operation's clientTime when the payload has none). Server side: its check-in and
+ * check-out, or that the day is still open.
+ */
+export type AttendanceConflictText = { when: (iso: string) => string; mineAt: string; t: (key: string, o?: Record<string, unknown>) => string };
+export function attendanceConflictValue(payload: Record<string, unknown>, record: Record<string, unknown>, a: AttendanceConflictText): string {
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  if (record === payload) {
+    const parts: string[] = [];
+    const inAt = str(payload.checkInAt);
+    if (inAt) parts.push(a.t('sync.att.in', { time: a.when(inAt) }));
+    if (payload.checkOut === true || str(payload.checkOutAt)) parts.push(a.t('sync.att.out', { time: a.when(str(payload.checkOutAt) ?? a.mineAt) }));
+    return parts.join(' · ') || a.when(a.mineAt);
+  }
+  const inAt = str(record.checkInAt);
+  const outAt = str(record.checkOutAt);
+  return [inAt ? a.t('sync.att.in', { time: a.when(inAt) }) : null, outAt ? a.t('sync.att.out', { time: a.when(outAt) }) : a.t('sync.att.notOut')].filter(Boolean).join(' · ');
+}
+
 export function conflictValue(
   entity: string,
   payload: Record<string, unknown>,
   record: Record<string, unknown>,
   statusLabel: (code: unknown) => string,
+  att?: AttendanceConflictText,
 ): string {
+  if (entity === 'attendance' && att) return attendanceConflictValue(payload, record, att);
   if (entity === 'customer') {
     const keys = Object.keys(payload).filter((k) => k !== 'duplicateOverride' && k !== 'version' && (payload[k] === null || typeof payload[k] !== 'object'));
     if (keys.length) return keys.map((k) => (record[k] === null || record[k] === undefined || record[k] === '' ? '—' : String(record[k]))).join(' · ');

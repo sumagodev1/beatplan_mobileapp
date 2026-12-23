@@ -562,7 +562,12 @@
     "draftsDropped_one": "1 saved draft was removed",
     "draftsDropped_other": "{{count}} saved drafts were removed",
     "draftsDroppedBody": "Their {{visit}} or plan was closed, so they could no longer be sent.",
-    "draftsDroppedOk": "OK"
+    "draftsDroppedOk": "OK",
+    "att": {
+      "in": "Check-in {{time}}",
+      "out": "Check-out {{time}}",
+      "notOut": "not checked out"
+    }
   },
   "status": {
     "NOT_SYNCED": "Not synced",

@@ -100,3 +100,60 @@ describe('C1: a refused file never asks for a retake that is impossible', () => 
     expect(reasons('mr').VALIDATION_FAILED).not.toMatch(/पुन्हा घ्या/);
   });
 });
+
+describe('C2: check-out offline after a check-in whose selfie raised the day version', () => {
+  it('the conflict card has values; keep mine keeps the original check-out time; the next check-in never overtakes it', async () => {
+    const d = await getDb();
+    await d.runAsync('DELETE FROM outbox', []);
+    await d.runAsync('DELETE FROM attendance', []);
+    useApp.setState({ online: true });
+    const selfieId = uuid();
+    await actions.attendanceCheckIn(here, { id: selfieId, purpose: 'ATTENDANCE_SELFIE', localUri: `file:///evidence/${selfieId}.jpg`, mime: 'image/jpeg', sizeBytes: 900, sha256: 'c'.repeat(64) });
+    await actions.syncNow(true); // check-in pushed, pulled; then the selfie uploads → server day version + 1
+    expect((await files()).find((f) => f.id === selfieId)?.status).toBe('UPLOADED');
+    useApp.setState({ online: false });
+    const t0 = Date.now();
+    await actions.attendanceCheckOut(here);
+    const out = (await engine.listOperations()).find((o) => o.entity === 'attendance' && o.op === 'UPDATE')!;
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    const conflict = (await engine.listOperations()).find((o) => o.operationId === out.operationId)!;
+    expect(conflict.status).toBe('CONFLICT'); // the server cause is the backend's (C2); the phone must cope
+
+    // values on the card
+    const { conflictValue } = jest.requireActual('../ui/syncGroups') as typeof import('../ui/syncGroups');
+    const text = { when: (iso: string) => iso.slice(11, 19), mineAt: conflict.clientTime, t: (k: string, o?: Record<string, unknown>) => `${k}:${String(o?.time ?? '')}` };
+    expect(conflictValue('attendance', conflict.payload, conflict.payload, () => '', text)).toBe(`sync.att.out:${conflict.clientTime.slice(11, 19)}`);
+    expect(conflictValue('attendance', conflict.payload, conflict.serverRecord!, () => '', text)).toMatch(/^sync\.att\.in:\d\d:\d\d:\d\d · sync\.att\.notOut:$/);
+
+    // next day: a check-in queued while the conflict waits must not overtake the check-out
+    const later = jest.spyOn(Date, 'now').mockReturnValue(t0 + 95_000); // resolved 95 s later
+    try {
+      const mine = await actions.resolveConflict(out.operationId, 'KEEP_MINE');
+      void mine;
+      const again = (await engine.listOperations()).find((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.status !== 'SYNCED')!;
+      expect(again.clientTime).toBe(conflict.clientTime);
+      await actions.syncNow(true);
+    } finally {
+      later.mockRestore();
+    }
+    const day = (await repos.attendance.forDate((await actions.workingDay()).today, useApp.getState().bootstrap!.user.id))!;
+    expect(day.checkOutAt).toBeTruthy();
+    expect(Math.abs(Date.parse(day.checkOutAt!) - Date.parse(conflict.clientTime))).toBeLessThan(5_000);
+  });
+
+  it('keep mine: what waited on the conflicted change waits on the new one', async () => {
+    const { SyncEngine } = jest.requireActual('../core/sync/syncEngine') as typeof import('../core/sync/syncEngine');
+    const { MemoryOutboxStore } = jest.requireActual('../core/sync/memoryStores') as typeof import('../core/sync/memoryStores');
+    void SyncEngine;
+    const store = new MemoryOutboxStore();
+    const base = { entity: 'attendance', op: 'UPDATE', action: null, payload: { checkOut: true }, baseVersion: 2, attempts: 1, nextAttemptAt: 0, createdAt: 1, updatedAt: 1, resolution: null, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null };
+    await store.insert({ ...base, operationId: 'out', seq: 1, entityId: 'd1', dependsOn: null, status: 'CONFLICT', clientTime: '2026-12-22T16:45:38.000Z', serverRecord: { id: 'd1', version: 3 } } as never);
+    await store.insert({ ...base, operationId: 'in', seq: 2, entityId: 'd2', op: 'CREATE', payload: {}, dependsOn: 'out', status: 'QUEUED', clientTime: '2026-12-23T03:00:00.000Z', serverRecord: null } as never);
+    const eng = Object.create(engine) as typeof engine;
+    (eng as unknown as { deps: unknown }).deps = { ...(engine as unknown as { deps: object }).deps, store };
+    const next = await eng.resolveConflict('out', 'KEEP_MINE');
+    expect(next!.clientTime).toBe('2026-12-22T16:45:38.000Z');
+    expect((await store.get('in'))!.dependsOn).toBe(next!.operationId);
+  });
+});

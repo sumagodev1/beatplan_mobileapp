@@ -109,6 +109,15 @@ export function createMockApi(deps: {
       await authApi.acceptLocationDisclosure({ accepted: true, textVersion });
     },
     gpsPolicy: () => (demoBootstrap.policy.gps ?? {}) as Record<string, unknown>,
+    // Mirrors attendance.service (sim run 2 C2): a finished selfie upload is stored on the day and raises its version.
+    fileReady: async (parent) => {
+      if (parent.type !== 'attendance_day') return;
+      const s = await load();
+      const day = s.records.attendance[parent.id];
+      if (!day || day._deleted) return;
+      put('attendance', { ...day, version: day.version + 1 });
+      await save();
+    },
   });
 
   // PHASE10 §11.3: manager mirrors (team live, member day, exceptions, replanning, team tasks, bulk / delegations).
@@ -410,8 +419,9 @@ export function createMockApi(deps: {
       if (current.checkOutAt) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Already checked out' } };
       }
-      // Mirrors the server: a check-out during a break ends it and adds its minutes.
-      const outAt = new Date(deps.now?.() ?? Date.now());
+      // Mirrors the server: the check-out is stamped from the operation's clientTime (the moment the person acted,
+      // skew-corrected; the mock has no skew); a check-out during a break ends it and adds its minutes.
+      const outAt = new Date(op.clientTime ? Date.parse(op.clientTime) : (deps.now?.() ?? Date.now()));
       const brk = typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((outAt.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
       put(op.entity, { ...current, checkOutAt: outAt.toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, onBreakSince: null, breakMinutes: Number(current.breakMinutes ?? 0) + brk, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;

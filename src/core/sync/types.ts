@@ -62,6 +62,8 @@ export type OutboxOperation = {
 export type NewOperation = Pick<OutboxOperation, 'entity' | 'entityId' | 'op' | 'payload' | 'baseVersion'> & {
   action?: string | null;
   dependsOn?: string | null;
+  /** Sim run 2 C2: the moment the person acted (kept when a conflict is resolved "keep mine"); default now. */
+  clientTime?: string;
 };
 
 export type PushRequestItem = {

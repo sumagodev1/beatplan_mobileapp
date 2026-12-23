@@ -322,7 +322,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, errorText
     date: formatDay(new Date(op.createdAt), i18n.language),
     t: (k, o) => t(k, o),
   });
-  const valueOf = (r: Record<string, unknown>) => conflictValue(op.entity, p, r, statusLabel);
+  const valueOf = (r: Record<string, unknown>) => conflictValue(op.entity, p, r, statusLabel, { when: (iso) => formatDateTime(iso, i18n.language), mineAt: op.clientTime, t: (k, o) => t(k, o) });
   // KEEP_SERVER throws my change away: never on a single tap.
   const confirmKeepServer = () =>
     Alert.alert(t('sync.keepServerConfirmTitle'), t('sync.keepServerConfirmBody'), [

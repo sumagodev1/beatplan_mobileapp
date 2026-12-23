@@ -179,6 +179,8 @@ export function createMockFieldwork(deps: {
   /** Accepting the tracking consent also records the Phase 4 acceptance (same server table, §5.1 alias). */
   acceptPhase4Disclosure: (textVersion: string) => Promise<void>;
   gpsPolicy: () => Record<string, unknown>;
+  /** files.service complete → the parent resolver's onReady (an attendance day takes its selfie: version + 1). */
+  fileReady?: (parent: { type: string; id: string }) => Promise<void>;
 }) {
   let state: State | null = null;
   const iso = () => new Date(deps.now()).toISOString();
@@ -556,6 +558,7 @@ export function createMockFieldwork(deps: {
       if (f.status !== 'PENDING_UPLOAD') throw new ApiError('CONFLICT', 'File is not pending', false, { reason: 'NOT_PENDING', status: f.status }, 409);
       f.status = 'READY';
       await save();
+      if (f.parentType && f.parentId) await deps.fileReady?.({ type: f.parentType, id: f.parentId });
       return { id, purpose: f.purpose, status: 'READY', flags: [] };
     },
     /**
