@@ -12,11 +12,12 @@ import { actions, repos, useApp, useOrgToday, uuid } from '../core/app';
 import { canRequestPlanChange, canSubmitOwnPlan } from '../core/authz';
 import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf, weekParam } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
+import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
-import { formatClock, formatCount, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { formatClock, formatCount, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { cancelText } from '../core/ownPlan';
 import type { MyWeekSummary } from '../core/weekSummary';
-import { Button, Card, Empty, ErrorView, Loading, Pill, Row } from './components';
+import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, SectionLabel } from './components';
 import { useMasters } from './customers';
 import { useErrorText, useLocalQuery } from './hooks';
 import { Icon } from './icons';
@@ -114,6 +115,7 @@ export function WeekPlan({ at }: { at?: { week?: unknown; plan?: unknown } }) {
           {data?.any ? <WeekSummaryCard date={current ? today : week[0]!} /> : null}
           {data?.lastChange ? <ChangeRequestLine change={data.lastChange} testID="plan-last-change" /> : null}
           {changeButton}
+          {named ? <ClosedPlansOn date={named} /> : null}
           <DroppedWeekPlans />
           <OwnDayPlans />
           <UpcomingPlans week={week} />
@@ -177,6 +179,49 @@ export function WeekPlan({ at }: { at?: { week?: unknown; plan?: unknown } }) {
         );
       }}
     />
+  );
+}
+
+/**
+ * Simulator part 2 N6 (backend f7bdeee): opened from a notification for a day — my plans of that day that were
+ * rejected or cancelled and have no live successor, with the reason and who decided. Online only (the plans pull only
+ * sends a tombstone); nothing is shown offline or when there is none.
+ */
+export function ClosedPlansOn({ date }: { date: string }) {
+  const { t, i18n } = useTranslation();
+  const online = useApp((s) => s.online);
+  const dataVersion = useApp((s) => s.dataVersion);
+  const [closed, setClosed] = useState<{ key: string; list: ClosedPlan[] } | null>(null);
+  const key = `${date}:${online}:${dataVersion}`;
+  useEffect(() => {
+    let live = true;
+    actions.plansOn(date).then(
+      (r) => live && setClosed({ key, list: r ? [r.closedWeek, r.closedDay].filter((x): x is ClosedPlan => !!x) : [] }),
+      () => live && setClosed({ key, list: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [date, key]);
+  const list = closed?.key === key ? closed.list : [];
+  if (!list.length) return null;
+  return (
+    <View testID="plans-closed" style={{ gap: spacing.sm }}>
+      <SectionLabel text={t('plan.closed.title')} />
+      {list.map((p) => {
+        const why = cancelText(p.reason, p.status);
+        const head = p.kind === 'WEEK'
+          ? t('plan.closed.week', { from: formatDay(p.periodStart, i18n.language), to: formatDay(p.periodEnd, i18n.language) })
+          : t('plan.closed.day', { day: formatDay(p.periodStart, i18n.language) });
+        return (
+          <Card key={p.id} testID={`plans-closed-${p.kind.toLowerCase()}`}>
+            <Body style={{ fontWeight: '700' }}>{head}</Body>
+            <Body testID={`plans-closed-${p.kind.toLowerCase()}-why`}>{t(why.key, why.params)}</Body>
+            {p.decidedBy ? <Body muted>{t('plan.closed.by', { name: p.decidedBy.name, at: p.decidedAt ? formatDateTime(p.decidedAt, i18n.language) : '' }).replace(/, $/, '')}</Body> : null}
+          </Card>
+        );
+      })}
+    </View>
   );
 }
 

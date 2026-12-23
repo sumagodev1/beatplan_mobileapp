@@ -785,6 +785,13 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.myDay(date);
     },
+    myPlansOn: async (date) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      const weekGone = JSON.parse((await deps.kv.getItem(MOCK_WEEK_PLAN_GONE_KEY)) || 'null') as { status: string; reason: string | null } | null;
+      return planning.plansOn(date, demoPlansNow(), weekGone);
+    },
     createDayPlan: async (body, operationId) => {
       online();
       await wait();

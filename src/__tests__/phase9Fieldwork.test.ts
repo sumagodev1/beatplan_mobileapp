@@ -118,7 +118,7 @@ describe('§2 notifications helpers', () => {
     expect(linkOf(null)).toBeNull();
     // backend 80324c8: plan.submitted reaches the owner's manager → the approvals inbox (not "My plan")
     expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.submitted')).toEqual({ pathname: '/(app)/approvals' });
-    expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.published')).toEqual({ pathname: '/(app)/plans' });
+    expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.published')).toEqual({ pathname: '/(app)/plans', params: { plan: 'p-1' } });
   });
   it('mock push token: per device, registered again only when token or user changed', () => {
     const t = mockPushToken('dev-1');

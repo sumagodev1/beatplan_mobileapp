@@ -29,7 +29,7 @@ import {
   type IssueDetail, type IssueDetailWire, type IssuePage, type IssueTransitionInput, type NewIssueInput,
 } from '../issues';
 import { parseWeekSummary, type MyWeekSummary } from '../weekSummary';
-import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemWire, type WorkPlanDetailWire } from '../plans';
+import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemWire, type WorkPlanDetailWire, type ClosedPlan, type PlansOnDay } from '../plans';
 import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_OWN_PERMISSIONS, PLAN_SUBMIT_PERMISSION, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
 import { addDays, dayInfo, parseCalendar, parseOrgSettings, weekOf } from '../calendar';
 import { DAY_PLAN_MAX_ITEMS, type DayPlanCreateBody, type PlanEditBody } from '../ownPlan';
@@ -431,6 +431,38 @@ export function createMockPlanning(deps: {
       return { status: p.status, reason, kind: p.kind, date: p.periodStart, weekPlanId: week?.id ?? null };
     },
     /** `GET /mobile/plans?date=` → `day` with my actions; a cancelled plan is not returned. */
+    /**
+     * Backend f7bdeee: `GET /mobile/plans?date=` closed plans of the day (only while no live plan of that kind is left)
+     * and where "Plan my day" starts (same rules as create). `weekGone`: MOCK_WEEK_PLAN_GONE_KEY.
+     */
+    async plansOn(date: string, myPlans: readonly WorkPlanDetailWire[], weekGone: { status: string; reason: string | null } | null): Promise<PlansOnDay> {
+      const u = await guard('beat_planning', [...PLAN_VIEW_PERMISSIONS, ...PLAN_OWN_PERMISSIONS]);
+      const s = await load();
+      await expireOwn(s);
+      const mine = (p: WorkPlanDetailWire) => p.ownerUserId === u.id && p.periodStart <= date && date <= p.periodEnd;
+      const all = [...myPlans, ...Object.values(s.dayPlans)].filter(mine);
+      const closed = (p: WorkPlanDetailWire | undefined, status: string, reason: string | null): ClosedPlan | null =>
+        p ? { id: p.id, kind: p.kind === 'WEEK' ? 'WEEK' : 'DAY', status, workflowVersion: 1, action: status === 'REJECTED' ? 'reject' : 'cancel', periodStart: p.periodStart, periodEnd: p.periodEnd, reason, decidedBy: status === 'REJECTED' ? (MANAGER[u.id] ?? null) : null, decidedAt: p.updatedAt ?? iso() } : null;
+      const liveWeek = weekGone ? null : all.find((p) => p.kind === 'WEEK' && p.statusCategory !== 'CANCELLED');
+      const goneWeek = weekGone ? all.find((p) => p.kind === 'WEEK') : undefined;
+      const liveDay = all.find((p) => p.kind === 'DAY' && p.statusCategory !== 'CANCELLED');
+      const goneDay = liveDay ? undefined : Object.values(s.dayPlans).filter((p) => mine(p) && p.statusCategory === 'CANCELLED').sort((a, b) => b.version - a.version)[0];
+      const own = PLAN_OWN_PERMISSIONS.some((k) => u.permissions.includes(k));
+      const live = (d: string) => [...myPlans, ...Object.values(s.dayPlans)].some((p) => p.ownerUserId === u.id && p.statusCategory !== 'CANCELLED' && p.periodStart <= d && d <= p.periodEnd && !(weekGone && p.kind === 'WEEK'));
+      const horizonEnd = addDays(deps.today(), PLAN_DAYS_AHEAD);
+      const settings = parseOrgSettings(demoOrgSettings);
+      const cal = parseCalendar(demoCalendar(deps.today()));
+      let firstDay: string | null = null;
+      for (let d = deps.today(); d <= horizonEnd && !firstDay; d = addDays(d, 1)) {
+        if (isTimeLocked(d) || !dayInfo(d, settings, cal).workingDay || live(d)) continue;
+        firstDay = d;
+      }
+      return {
+        closedWeek: liveWeek ? null : closed(goneWeek, weekGone?.status ?? 'CANCELLED', weekGone?.reason ?? null),
+        closedDay: closed(goneDay, goneDay?.status ?? 'CANCELLED', (goneDay?.versions[0] as { reason?: string | null } | undefined)?.reason ?? null),
+        ownDay: own ? { firstDay, lockTime: PLAN_LOCK_TIME, todayLocked: isTimeLocked(deps.today()), horizonEnd } : null,
+      };
+    },
     async myDay(date: string): Promise<Plan | null> {
       const u = await guard('beat_planning', PLAN_OWN_PERMISSIONS);
       const s = await load();

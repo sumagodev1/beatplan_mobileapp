@@ -174,7 +174,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     await act(async () => fireEvent.press(screen.getByTestId('notification-n7')));
     expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/team/task/[id]', params: { id: 't-1' } });
     await act(async () => fireEvent.press(screen.getByTestId('notification-n8')));
-    expect(router.push).toHaveBeenCalledWith('/(app)/plans');
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/plans', params: { plan: 'p-1' } });
   });
 
   it('backend 80324c8: a manager taps plan.submitted → the approvals inbox', async () => {

@@ -72,7 +72,7 @@ import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
 import { isOwnVisit, visitPhase } from './visitProgress';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
-import { changeRequestBody, type Plan, type PlanChange } from './plans';
+import { changeRequestBody, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
@@ -2885,6 +2885,15 @@ export const actions = {
   async editOwnDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<Plan> {
     assertOwnPlan();
     return keepPlanAnswer(() => api.editDayPlan(planId, body, operationId));
+  },
+  /**
+   * Backend f7bdeee: my plans of a day that closed (rejected / cancelled, N6) and where "Plan my day" starts. Online only;
+   * null offline or without a plan permission (the screens then keep their offline view).
+   */
+  async plansOn(date: string): Promise<PlansOnDay | null> {
+    const b = get().bootstrap;
+    if (!get().online || !(canViewPlans(b) || canPlanOwnDay(b))) return null;
+    return api.myPlansOn(date);
   },
   /** My daily plan of a day as the server sees it now, with what I may do (§11.9.6). */
   async ownDayPlan(date: string): Promise<Plan | null> {

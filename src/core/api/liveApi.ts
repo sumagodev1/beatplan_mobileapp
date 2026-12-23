@@ -8,7 +8,7 @@ import { approvalActionResultSchema, approvalCountSchema, parseApprovalDetail, p
 import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
-import { parseChangeRequestRow, parsePlan } from '../plans';
+import { parseChangeRequestRow, parsePlan, parsePlansOnDay } from '../plans';
 import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
 import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
 import { fileMetaSchema, fileUploadTicketSchema, notificationItemSchema, notificationPreferencesSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
@@ -88,6 +88,7 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     },
     planTransition: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, body, operationId),
     myDayPlan: async (date) => parsePlan((await http.request<{ day?: unknown } | null>('/mobile/plans', { query: { date } }))?.day),
+    myPlansOn: async (date) => parsePlansOnDay(await http.request<unknown>('/mobile/plans', { query: { date } })),
     createDayPlan: (body, operationId) => planCall('/mobile/plans/day', body, operationId),
     editDayPlan: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/edit`, body, operationId),
     myIssues: async (box, page) => {

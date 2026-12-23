@@ -1514,7 +1514,10 @@
       "dayLine_one": "{{day}}: {{n}} थांबा",
       "dayLine_other": "{{day}}: {{n}} थांबे",
       "more_one": "आणखी {{n}}",
-      "more_other": "आणखी {{n}}"
+      "more_other": "आणखी {{n}}",
+      "outlets": "या प्लॅनमधील {{customers}}",
+      "outletsTruncated": "फक्त पहिले {{n}} दाखवले आहेत.",
+      "outletsNone": "या प्लॅनमध्ये {{customers}} नाहीत."
     },
     "summary": {
       "title": "या आठवड्यात आतापर्यंत",
@@ -1533,6 +1536,12 @@
       "send": "{{approval_obl}}साठी पाठवा",
       "sent": "{{approval_obl}}साठी तुमच्या {{manager_obl}}कडे पाठवले.",
       "needsOnline": "योजना पाठवण्यासाठी इंटरनेटशी कनेक्ट व्हा."
+    },
+    "closed": {
+      "title": "या दिवसाचे बंद प्लॅन",
+      "week": "साप्ताहिक प्लॅन {{from}} – {{to}}",
+      "day": "{{day}} चा दिवसाचा प्लॅन",
+      "by": "{{name}}, {{at}}"
     }
   },
   "targets": {

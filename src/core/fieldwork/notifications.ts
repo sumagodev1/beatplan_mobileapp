@@ -131,6 +131,12 @@ export function linkOf(link: NotificationItem['link'], eventCode?: string | null
     if (entity) return { pathname: '/(app)/records/[entity]', params: { entity } };
     return { pathname: r.list };
   }
+  // My plans: the week of the link's day (`date`, backend f7bdeee: a rejected / cancelled plan is shown there with its
+  // reason) or one of my weekly plans (`id`).
+  if (key === 'plans' || key === 'my-plan') {
+    const p = { ...(params.date ? { week: params.date } : {}), ...(params.id ? { plan: params.id } : {}) };
+    return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
+  }
   const name = r.param ?? 'id';
   const rawId = params[name] ?? params.id ?? params.recordId ?? parts[parts.indexOf(key) + 1];
   if (rawId && r.detail) return { pathname: r.detail, params: { [name]: rawId } };

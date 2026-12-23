@@ -51,7 +51,31 @@ describe('deep-link coverage (§5)', () => {
     expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/day-plan', params: { id: 'p1' } });
     expect(linkOf({ route: 'plans', params: { id: 'p1', weekPlanId: 'w1' } }, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/plans', params: { plan: 'w1' } });
     expect(linkOf({ route: 'plans', params: {} }, 'WORKFLOW_UPDATE', 'plan.cancelled')).toEqual({ pathname: '/(app)/plans' });
-    expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.published')).toEqual({ pathname: '/(app)/plans' });
+    // a published / approved weekly plan opens its week
+    expect(linkOf(link, 'WORKFLOW_UPDATE', 'plan.published')).toEqual({ pathname: '/(app)/plans', params: { plan: (link.params as { id: string }).id } });
+  });
+
+  it('simulator part 2 N6: plan.rejected opens the plans of its first day (the closed plan is shown there with its reason)', () => {
+    expect(linkOf({ route: 'plans', params: { id: 'w9', date: '2027-01-18' } }, 'PLAN_REJECTED', 'plan.rejected')).toEqual({ pathname: '/(app)/plans', params: { week: '2027-01-18', plan: 'w9' } });
+    expect(linkOf({ route: 'plans', params: { date: '2027-01-18' } }, 'PLANNING', 'planning.reschedule')).toEqual({ pathname: '/(app)/plans', params: { week: '2027-01-18' } });
+  });
+
+  it('simulator part 2 N3: approval.decided opens the requester\'s own item, never the approvals inbox', () => {
+    const decided = (route: string, params: Record<string, string>) => linkOf({ route, params: { requestId: 'apr-1', ...params } }, 'APPROVAL_DECIDED', 'approval.decided');
+    expect(decided('leave', { id: 'l1' })).toEqual({ pathname: '/(app)/leave' });
+    expect(decided('expenses', { id: 'e1' })).toEqual({ pathname: '/(app)/expenses/[id]', params: { id: 'e1' } });
+    expect(decided('attendance', { date: '2027-01-04' })).toEqual({ pathname: '/(app)/attendance' });
+    expect(decided('plans', { id: 'p1', date: '2027-01-04' })).toEqual({ pathname: '/(app)/plans', params: { week: '2027-01-04', plan: 'p1' } });
+    expect(decided('visit', { id: 'v1' })).toEqual({ pathname: '/(app)/visit/[id]', params: { id: 'v1' } });
+    expect(decided('tasks', { id: 't1' })).toEqual({ pathname: '/(app)/tasks/[id]', params: { id: 't1' } });
+    expect(decided('targets', {})).toEqual({ pathname: '/(app)/targets' });
+    expect(decided('customer', { id: 'c1' })).toEqual({ pathname: '/(app)/customer/[id]', params: { id: 'c1' } });
+    expect(decided('record', { entityKey: 'shelf_check', id: 'r1' })).toEqual({ pathname: '/(app)/records/[entity]/[id]', params: { entity: 'shelf_check', id: 'r1' } });
+    for (const route of ['leave', 'expenses', 'attendance', 'plans', 'visit', 'tasks', 'targets', 'customer', 'record', 'exceptions']) {
+      expect(decided(route, { id: 'x', date: '2027-01-04', entityKey: 'k' })?.pathname).not.toMatch(/approvals/);
+    }
+    // an old notification keeps its approvals link
+    expect(linkOf({ route: 'approvals', params: { id: 'apr-1' } }, 'APPROVAL_DECIDED', 'approval.decided')).toEqual({ pathname: '/(app)/approvals/[id]', params: { id: 'apr-1' } });
   });
 
   it('inbox-only keys are real catalogue keys (no stale names)', () => {

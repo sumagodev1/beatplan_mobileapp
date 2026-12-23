@@ -14,6 +14,7 @@ import type { Bootstrap } from '../core/api/contracts';
 import { parsePlan, type Plan } from '../core/plans';
 import { OwnDayPlans } from '../ui/ownPlans';
 import DayPlanRoute from '../app/(app)/day-plan';
+import PlansRoute from '../app/(app)/plans';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -75,6 +76,7 @@ beforeEach(() => {
   jest.spyOn(repos.beats, 'list').mockResolvedValue([]);
   jest.spyOn(repos.masters, 'list').mockImplementation(async (k) => (k === 'visit_purpose' ? [{ listKey: k, code: 'ORDER', labels: { en: 'Order', hi: 'ऑर्डर', mr: 'ऑर्डर' }, active: true, sortOrder: 1 }] : []) as never);
   jest.spyOn(actions, 'ownDayPlan').mockRejectedValue(new ApiError('NOT_FOUND', '', false)); // older server: the state decides
+  jest.spyOn(actions, 'plansOn').mockResolvedValue(null); // older server: no first plannable day
   jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([]);
   jest.spyOn(actions, 'loadDraft').mockImplementation(async () => (draft ? { values: draft, files: [], savedAt: 1, base: null } : null));
   jest.spyOn(actions, 'saveDraft').mockImplementation(async (_k, v) => void saved.push(v));
@@ -82,6 +84,33 @@ beforeEach(() => {
 });
 
 describe('new plan', () => {
+  it('simulator part 2: after the lock time today is not offered; the server\'s first day is the default, the horizon the end', async () => {
+    const today = orgDayOf(orgTimeZone(useApp.getState().bootstrap), new Date());
+    const firstDay = addDays(today, 2);
+    jest.mocked(actions.plansOn).mockResolvedValue({ closedWeek: null, closedDay: null, ownDay: { firstDay, lockTime: '09:00', todayLocked: true, horizonEnd: addDays(today, 7) } });
+    const create = jest.spyOn(actions, 'createOwnDayPlan').mockResolvedValue(plan(SENT));
+    render(<DayPlanRoute />);
+    await addShop();
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]![0]).toMatchObject({ date: firstDay });
+    // the calendar: today and days after the horizon cannot be picked
+    fireEvent.press(screen.getByTestId('day-plan-date'));
+    expect(screen.getByTestId('day-plan-date-sheet-today')).toBeDisabled();
+  });
+
+  it('a draft for today made before the lock time moves to the first day I may plan', async () => {
+    const today = orgDayOf(orgTimeZone(useApp.getState().bootstrap), new Date());
+    draft = { date: today, lines: [] };
+    jest.mocked(actions.plansOn).mockResolvedValue({ closedWeek: null, closedDay: null, ownDay: { firstDay: addDays(today, 1), lockTime: '09:00', todayLocked: true, horizonEnd: addDays(today, 7) } });
+    const create = jest.spyOn(actions, 'createOwnDayPlan').mockResolvedValue(plan(SENT));
+    render(<DayPlanRoute />);
+    await addShop();
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]![0]).toMatchObject({ date: addDays(today, 1) });
+  });
+
   it('asks for a stop, then sends the plan and opens it', async () => {
     const create = jest.spyOn(actions, 'createOwnDayPlan').mockResolvedValue(plan(SENT));
     render(<DayPlanRoute />);
@@ -395,4 +424,44 @@ it.each(MATRIX)('%s / %s: no raw keys, labelled, large enough targets', async (l
   expect(smallTouchTargets()).toEqual([]);
   await act(async () => void (await i18n.changeLanguage('en')));
   mockScheme = 'light';
+});
+
+describe('simulator part 2 N6: a rejected or cancelled plan opened from its notification', () => {
+  const closed = (kind: 'WEEK' | 'DAY', status: string, reason: string | null) => ({
+    id: `x-${kind}`, kind, status, workflowVersion: 1, action: 'reject', periodStart: '2027-01-18', periodEnd: kind === 'WEEK' ? '2027-01-24' : '2027-01-18', reason,
+    decidedBy: { id: 'u-2', name: 'Sneha Kulkarni' }, decidedAt: '2027-01-15T10:00:00Z',
+  });
+  it.each(MATRIX)('%s / %s: the week shows the rejected weekly plan with its reason and who decided', async (lang, scheme) => {
+    mockScheme = scheme;
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    useLocalSearchParams.mockReturnValue({ week: '2027-01-18', plan: 'x-WEEK' });
+    const on = jest.mocked(actions.plansOn).mockResolvedValue({ closedWeek: closed('WEEK', 'REJECTED', 'Too few outlets on Monday'), closedDay: closed('DAY', 'CANCELLED', null), ownDay: null });
+    render(<PlansRoute />);
+    expect(await screen.findByTestId('plans-closed-week')).toBeTruthy();
+    expect(on).toHaveBeenCalledWith('2027-01-18');
+    expect(screen.getByTestId('plans-closed-week-why')).toHaveTextContent(t('fieldScreens.plan.cancelled.rejectedBecause', { reason: 'Too few outlets on Monday' }));
+    expect(screen.getAllByText(/Sneha Kulkarni/)).toHaveLength(2);
+    expect(screen.getByTestId('plans-closed-day-why')).toHaveTextContent(t('fieldScreens.plan.cancelled.other'));
+    expect(rawKeysOnScreen()).toEqual([]);
+    mockScheme = 'light';
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+  it('nothing closed, offline, or opened without a day: no card', async () => {
+    useLocalSearchParams.mockReturnValue({ week: '2027-01-18' });
+    const first = render(<PlansRoute />);
+    expect(await screen.findByTestId('plans-screen')).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.queryByTestId('plans-closed')).toBeNull();
+    first.unmount();
+    useLocalSearchParams.mockReturnValue({});
+    const on = jest.mocked(actions.plansOn);
+    on.mockClear();
+    render(<PlansRoute />);
+    expect(await screen.findByTestId('plans-screen')).toBeTruthy();
+    expect(on).not.toHaveBeenCalled();
+  });
 });

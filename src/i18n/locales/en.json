@@ -1514,7 +1514,10 @@
       "dayLine_one": "{{day}}: {{n}} stop",
       "dayLine_other": "{{day}}: {{n}} stops",
       "more_one": "and {{n}} more",
-      "more_other": "and {{n}} more"
+      "more_other": "and {{n}} more",
+      "outlets": "{{customers}} in this plan",
+      "outletsTruncated": "Only the first {{n}} are listed.",
+      "outletsNone": "No {{customers}} in this plan."
     },
     "summary": {
       "title": "This week so far",
@@ -1533,6 +1536,12 @@
       "send": "Send for {{approval}}",
       "sent": "Sent to your {{manager}} for {{approval}}.",
       "needsOnline": "Connect to the internet to send the plan."
+    },
+    "closed": {
+      "title": "Closed plans for this day",
+      "week": "Weekly plan {{from}} – {{to}}",
+      "day": "Day plan for {{day}}",
+      "by": "{{name}}, {{at}}"
     }
   },
   "targets": {

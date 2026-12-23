@@ -15,7 +15,7 @@ import { resolveUploadUrl } from '../core/fieldwork/uploadPut';
 import { MASTER_LIST } from '../core/masterLists';
 import { linksExpired, type CustomerPhoto, type CustomerTimelineItem } from '../core/mine/reads';
 import { label, stateOf } from '../core/workflow/workflow';
-import { formatDateTime } from '../i18n';
+import { formatDate, formatDateTime } from '../i18n';
 import { Body, Button, Card, Loading, Pill, Row, SectionLabel } from './components';
 import { useMasters } from './customers';
 import { AsOfNotice, StatusPill, useCachedRead } from './fieldwork';
@@ -216,7 +216,7 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
       {items.map((x, i) => {
         const title = titleOf(x);
         const status = statusOf(x);
-        const when = formatDateTime(x.at, i18n.language);
+        const when = x.dateOnly ? formatDate(x.date ?? x.at.slice(0, 10), i18n.language) : formatDateTime(x.at, i18n.language);
         const canOpen = x.kind === 'VISIT' && !!onPhone.data?.has(x.refId);
         return (
           <Card key={`${x.kind}:${x.refId}:${x.at}`} testID={`customer-activity-${i}`} onPress={canOpen ? () => router.push(`/(app)/visit/${x.refId}`) : undefined} accessibilityLabel={[kindText(x.kind), title, status?.text, x.actorName, when].filter(Boolean).join(', ')}>

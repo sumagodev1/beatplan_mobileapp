@@ -1514,7 +1514,10 @@
       "dayLine_one": "{{day}}: {{n}} स्टॉप",
       "dayLine_other": "{{day}}: {{n}} स्टॉप",
       "more_one": "और {{n}} और",
-      "more_other": "और {{n}} और"
+      "more_other": "और {{n}} और",
+      "outlets": "इस प्लान में {{customers}}",
+      "outletsTruncated": "केवल पहले {{n}} दिखाए गए हैं।",
+      "outletsNone": "इस प्लान में कोई {{customers}} नहीं।"
     },
     "summary": {
       "title": "इस हफ़्ते अब तक",
@@ -1533,6 +1536,12 @@
       "send": "{{approval}} के लिए भेजें",
       "sent": "{{approval}} के लिए आपके {{manager}} को भेजा गया।",
       "needsOnline": "योजना भेजने के लिए इंटरनेट से जुड़ें।"
+    },
+    "closed": {
+      "title": "इस दिन के बंद प्लान",
+      "week": "साप्ताहिक प्लान {{from}} – {{to}}",
+      "day": "{{day}} का दिन का प्लान",
+      "by": "{{name}}, {{at}}"
     }
   },
   "targets": {

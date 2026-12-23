@@ -4,7 +4,7 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { View } from 'react-native';
-import i18n from '../i18n';
+import i18n, { formatDate, formatDateTime } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -168,6 +168,18 @@ describe('customer activity', () => {
     await settle();
     fireEvent.press(screen.getByTestId('customer-activity-0'));
     expect(router.push).toHaveBeenCalledWith('/(app)/visit/v1');
+  });
+
+  it('simulator part 2 (backend f7bdeee): a planned visit shows its day, never a time made up from midnight', async () => {
+    jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([
+      item({ kind: 'VISIT', at: '2027-01-17T18:30:00.000Z', dateOnly: true, date: '2027-01-18', title: '', statusCode: 'PLANNED', refId: 'v1' }),
+      item({ kind: 'VISIT', at: '2027-01-15T06:15:00.000Z', title: '', statusCode: 'COMPLETED', refId: 'v2' }),
+    ]));
+    ui();
+    const planned = await screen.findByTestId('customer-activity-0');
+    expect(planned).toHaveTextContent(formatDate('2027-01-18', 'en'), { exact: false });
+    expect(planned).not.toHaveTextContent(/\d{1,2}:\d{2}/);
+    expect(screen.getByTestId('customer-activity-1')).toHaveTextContent(formatDateTime('2027-01-15T06:15:00.000Z', 'en'), { exact: false });
   });
 
   it('loads earlier items after the first page', async () => {

@@ -6,7 +6,7 @@ import { actions, draftKey, repos, useApp, useOrgToday, uuid } from '../../core/
 import { canPlanOwnDay, canRequestPlanChange, canViewApprovals } from '../../core/authz';
 import { addDays, dayInfo, parseCalendar, parseOrgSettings, weekOf } from '../../core/calendar';
 import { MASTER_LIST } from '../../core/masterLists';
-import { isLiveItem, type Plan } from '../../core/plans';
+import { isLiveItem, type OwnDayStart, type Plan } from '../../core/plans';
 import {
   createDayPlanBody, DAY_PLAN_MAX_ITEMS, DAY_PLAN_NOTES_MAX, DAY_PLAN_REASON_MAX, DAY_PLAN_TITLE_MAX, editDayPlanBody, knownDayConflict, linesOf,
   DROPPED_KEEP_DAYS, DROPPED_OWN_PLAN, droppedNotes, droppedOf, ownPlanRefusal, ownPlanSteps, type DayPlanLine, type DroppedPlan,
@@ -103,9 +103,24 @@ function DayPlan({ id }: { id: string | null }) {
     };
   }, [online, date, id, stored?.version, failed]);
 
+  // Backend f7bdeee: where a new plan starts — the first day I may plan (never today after the lock time) and the
+  // horizon; asked once online. Offline (or an older server) the phone's calendar picks the day, the server still decides.
+  const [start, setStart] = useState<{ value: OwnDayStart | null } | null>(null);
+  useEffect(() => {
+    if (id || !online) return;
+    let alive = true;
+    void actions.plansOn(today).then(
+      (r) => alive && setStart({ value: r?.ownDay ?? null }),
+      () => alive && setStart({ value: null }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [id, online, today]);
+
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const header = <ScreenHeader title={t('fieldScreens.plan.title')} onBack={goBack} backTestID="day-plan-back" />;
-  if (loading && !data) return <Screen testID="day-plan-screen" header={header}><Loading variant="list" /></Screen>;
+  if ((loading && !data) || (!id && online && !start)) return <Screen testID="day-plan-screen" header={header}><Loading variant="list" /></Screen>;
   if (error || !data) return <Screen testID="day-plan-screen" header={header}><ErrorView message={t('common.loadFailed')} onRetry={reload} /></Screen>;
   if (id && !stored && data.dropped) return <Screen testID="day-plan-screen" header={header}><Dropped plan={data.dropped} /></Screen>;
   if (id && !plan) {
@@ -175,6 +190,7 @@ function DayPlan({ id }: { id: string | null }) {
       plan={plan}
       plans={data.plans}
       today={today}
+      start={id ? null : (start?.value ?? null)}
       canSend={can?.send ?? true}
       draft={round ? null : data.draft}
       failure={failure}
@@ -266,8 +282,8 @@ function Refusal({ failure, date, testID = 'day-plan-error', onFresh }: { failur
   );
 }
 
-function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, setFailure, submit, onSaved, lang }: {
-  dKey: string; header: React.ReactElement; plan: Plan | null; plans: Plan[]; today: string; canSend: boolean; draft: Draft | null;
+function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failure, setFailure, submit, onSaved, lang }: {
+  dKey: string; header: React.ReactElement; plan: Plan | null; plans: Plan[]; today: string; start: OwnDayStart | null; canSend: boolean; draft: Draft | null;
   failure: Failure | null; setFailure: (f: Failure | null) => void; submit: (p: Plan) => Promise<Plan>; onSaved: (p: Plan) => void; lang: string;
 }) {
   const { t } = useTranslation();
@@ -276,9 +292,13 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
   const masters = useMasters(LISTS);
   // The copy this edit started from: a newer plan on the server is refused as a conflict, never overwritten.
   const [base] = useState<Plan | null>(() => (plan ? (draft?.base ?? plan) : null));
+  // Simulator part 2: today is never offered after the lock time (the server's word when online).
+  const first = start?.todayLocked ? addDays(today, 1) : today;
+  const last = start?.horizonEnd ?? undefined;
   const [date, setDate] = useState<string | null>(() => {
     if (plan) return plan.periodStart;
-    if (draft?.date) return draft.date;
+    if (draft?.date && draft.date >= first && (!last || draft.date <= last)) return draft.date;
+    if (start) return start.firstDay;
     for (let n = 0; n < DEFAULT_DAY_SEARCH; n++) {
       const d = addDays(today, n);
       if (day(d).workingDay && !knownDayConflict(plans, d)) return d;
@@ -374,7 +394,7 @@ function Editor({ dKey, header, plan, plans, today, canSend, draft, failure, set
         <PlanState plan={plan} />
       ) : (
         <View style={{ gap: spacing.sm }}>
-          <DateButton testID="day-plan-date" label={t('fieldScreens.plan.day')} value={date} today={today} min={today} error={errors.date ?? null} onChange={(d) => { setDate(d); setFailure(null); }} />
+          <DateButton testID="day-plan-date" label={t('fieldScreens.plan.day')} value={date} today={today} min={plan ? today : first} max={plan ? undefined : last} error={errors.date ?? null} onChange={(d) => { setDate(d); setFailure(null); }} />
           {known && !failure ? <Refusal testID="day-plan-known" date={date} failure={{ error: known, items: [], add: [] }} /> : null}
           {off && !failure ? <Body testID="day-plan-day-off">{t('fieldScreens.plan.dayOff', { day: formatDay(date, lang) })}</Body> : null}
         </View>

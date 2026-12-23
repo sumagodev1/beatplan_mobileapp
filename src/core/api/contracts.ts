@@ -18,7 +18,7 @@ import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } fro
 import type { MyTargets, TargetPeriodKind } from '../targets';
 import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
 import type { MyWeekSummary } from '../weekSummary';
-import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
+import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult, PlansOnDay } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -307,6 +307,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   /** GET /mobile/plans?date= — my daily plan of that day with what I may do now (`actions`, §11.9.6); null = none. */
   myDayPlan(date: string): Promise<Plan | null>;
+  /** Backend f7bdeee: the same call's closed plans of that day (N6) and the first day I may plan ("Plan my day"). */
+  myPlansOn(date: string): Promise<PlansOnDay>;
   /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
   createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;

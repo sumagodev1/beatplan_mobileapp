@@ -98,8 +98,8 @@ export function useReasonLabel(): (reason: string) => string {
 const REASON_LISTS = [MASTER_LIST.missedReason];
 
 /** A labelled field that opens the month calendar. */
-export function DateButton({ label, value, onChange, today, min, testID, error }: {
-  label: string; value: string | null; onChange: (v: string | null) => void; today: string; min?: string; testID: string; error?: string | null;
+export function DateButton({ label, value, onChange, today, min, max, testID, error }: {
+  label: string; value: string | null; onChange: (v: string | null) => void; today: string; min?: string; max?: string; testID: string; error?: string | null;
 }) {
   const theme = useTheme();
   const { t, i18n } = useTranslation();
@@ -118,7 +118,7 @@ export function DateButton({ label, value, onChange, today, min, testID, error }
       </Pressable>
       {error ? <Text testID={`${testID}-error`} style={{ color: theme.danger, fontSize: font.sm }}>{error}</Text> : null}
       <DatePickerSheet
-        visible={open} title={label} value={value} today={today} lang={i18n.language} min={min} clearable={false} testID={`${testID}-sheet`}
+        visible={open} title={label} value={value} today={today} lang={i18n.language} min={min} max={max} clearable={false} testID={`${testID}-sheet`}
         onClose={() => setOpen(false)}
         onPick={(v) => {
           onChange(v);

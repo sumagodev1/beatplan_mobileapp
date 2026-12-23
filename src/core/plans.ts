@@ -662,3 +662,42 @@ export function latestChangeRequest(plans: readonly Pick<Plan, 'changeRequests'>
   for (const p of plans) for (const c of p.changeRequests ?? []) if (!best || c.createdAt > best.createdAt) best = c;
   return best;
 }
+
+/**
+ * Backend f7bdeee (simulator part 2 N6): a plan of mine that closed (rejected / cancelled) on a day where no live plan of
+ * that kind is left — shown with its reason when a notification opens the plans for that date.
+ */
+export const closedPlanSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['WEEK', 'DAY']),
+  status: z.string(),
+  workflowVersion: z.number().int().catch(0),
+  action: z.string().catch(''),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  reason: z.string().nullable().catch(null),
+  decidedBy: z.object({ id: z.string(), name: z.string() }).nullable().catch(null),
+  decidedAt: z.string().nullable().catch(null),
+});
+export type ClosedPlan = z.infer<typeof closedPlanSchema>;
+/**
+ * Backend f7bdeee "Plan my day": the first day I may plan (not past, not today after the lock time, a working day,
+ * no live plan of mine, within the horizon); null without plan.own.create.
+ */
+export const ownDayStartSchema = z.object({
+  firstDay: z.string().nullable().catch(null),
+  lockTime: z.string().catch(''),
+  todayLocked: z.boolean().catch(false),
+  horizonEnd: z.string().nullable().catch(null),
+});
+export type OwnDayStart = z.infer<typeof ownDayStartSchema>;
+export type PlansOnDay = { closedWeek: ClosedPlan | null; closedDay: ClosedPlan | null; ownDay: OwnDayStart | null };
+const orNull = <T,>(schema: z.ZodType<T>, v: unknown): T | null => {
+  const r = schema.safeParse(v);
+  return r.success ? r.data : null;
+};
+/** `GET /mobile/plans?date=` beyond the plans themselves (older server: all null). */
+export function parsePlansOnDay(raw: unknown): PlansOnDay {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return { closedWeek: orNull(closedPlanSchema, r.closedWeek), closedDay: orNull(closedPlanSchema, r.closedDay), ownDay: orNull(ownDayStartSchema, r.ownDay) };
+}

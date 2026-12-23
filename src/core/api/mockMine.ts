@@ -77,8 +77,8 @@ export function createMockMine(deps: {
       await customer(id);
       const all: CustomerTimelineItem[] = (await deps.visits())
         .filter((v) => v.customerId === id)
-        .map((v) => ({ kind: 'VISIT', at: String(v.checkInAt ?? `${String(v.plannedDate)}T04:30:00.000Z`), title: String(v.purposeCode ?? v.status ?? ''), statusCode: String(v.status ?? ''), actorName: u.name, refId: v.id }));
-      all.push({ kind: 'VERIFICATION', at: '2026-01-05T06:00:00.000Z', title: 'VERIFIED', statusCode: null, actorName: 'Sneha Kulkarni', refId: `${id}-verified` });
+        .map((v) => ({ kind: 'VISIT', at: String(v.checkInAt ?? `${String(v.plannedDate)}T04:30:00.000Z`), dateOnly: !v.checkInAt, date: v.checkInAt ? null : String(v.plannedDate), title: String(v.purposeCode ?? v.status ?? ''), statusCode: String(v.status ?? ''), actorName: u.name, refId: v.id }));
+      all.push({ kind: 'VERIFICATION', at: '2026-01-05T06:00:00.000Z', dateOnly: false, date: null, title: 'VERIFIED', statusCode: null, actorName: 'Sneha Kulkarni', refId: `${id}-verified` });
       all.sort((a, b) => b.at.localeCompare(a.at));
       return page(all, (x) => x.refId, cursor, TIMELINE_PAGE);
     },

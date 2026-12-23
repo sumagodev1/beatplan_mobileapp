@@ -25,6 +25,9 @@ export function linksExpired(photos: readonly Pick<CustomerPhoto, 'expiresAt'>[]
 // ---- Customer activity (`GET /mobile/customers/:id/timeline`) ----------------------------------------------------
 export const customerTimelineItemSchema = z.object({
   kind: z.string(), at: z.string(), title: z.string().catch(''), statusCode: nStr, actorName: nStr, refId: z.string().catch(''),
+  /** Backend f7bdeee: only a day is known (a planned visit) — show `date`, never a time from `at` (it was 05:30). */
+  dateOnly: z.boolean().catch(false).default(false),
+  date: nStr.default(null),
 });
 export type CustomerTimelineItem = z.infer<typeof customerTimelineItemSchema>;
 export const customerTimelineSchema = z.object({ items: rows(customerTimelineItemSchema), nextCursor: nStr });
