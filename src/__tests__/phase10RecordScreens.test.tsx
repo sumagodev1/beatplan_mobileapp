@@ -3,7 +3,8 @@
  * forms list / fill) in en / hi / mr × light / dark, their loading / offline / pending-approval / permission-denied
  * states, the newer field types (photo, signature, qr, geo, datetime, repeat) and draft autosave / restore.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { useFormSession } from '../ui/forms/formSession';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -206,13 +207,55 @@ describe('records + forms: states and behaviour', () => {
 
   it('draft: restored after a kill with a notice; discard removes it', async () => {
     useLocalSearchParams.mockReturnValue({ entity: 'asset' });
-    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { name: 'Half done' }, files: [], savedAt: 1 });
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { name: 'Half done' }, files: [], savedAt: 1, base: null });
     const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined);
     render(<RecordEdit />);
     expect(await screen.findByTestId('record-draft-restored')).toBeTruthy();
     expect(screen.getByTestId('record-form-name').props.value).toBe('Half done');
     fireEvent.press(screen.getByTestId('record-draft-discard'));
     await waitFor(() => expect(discard).toHaveBeenCalledWith('record:asset:new'));
+  });
+
+  it('review M4: a draft restored over a newer server copy warns and saves against the copy it started from', async () => {
+    useLocalSearchParams.mockReturnValue({ entity: 'asset', id: 'r1' });
+    stub({ ...REC, version: 3, data: { ...REC.data, name: 'Changed on server' } });
+    const base = { version: 1, values: { ...REC.data } };
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { ...REC.data, quantity: 9 }, files: [], savedAt: 1, base });
+    const update = jest.spyOn(actions, 'updateEntityRecord').mockResolvedValue(true);
+    render(<RecordEdit />);
+    expect(await screen.findByTestId('record-draft-stale')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('record-save'));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0]![3]).toEqual(base); // diffed against version 1 → the server answers CONFLICT, shown to the person
+  });
+
+  it('review M4: no stale warning when the draft started from the current copy; a fresh edit records its base', async () => {
+    useLocalSearchParams.mockReturnValue({ entity: 'asset', id: 'r1' });
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { ...REC.data }, files: [], savedAt: 1, base: { version: 1, values: { ...REC.data } } });
+    const v = render(<RecordEdit />);
+    expect(await screen.findByTestId('record-draft-restored')).toBeTruthy();
+    expect(screen.queryByTestId('record-draft-stale')).toBeNull();
+    v.unmount();
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const w = render(<RecordEdit />);
+    fireEvent.changeText(await screen.findByTestId('record-form-name'), 'New name');
+    w.unmount(); // unmount flushes
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls.at(-1)![3]).toEqual({ version: 1, values: REC.data });
+  });
+
+  it('review M17: a failed autosave keeps the form dirty and is saved on the next flush', async () => {
+    useLocalSearchParams.mockReturnValue({ entity: 'asset' });
+    const save = jest.spyOn(actions, 'saveDraft').mockRejectedValueOnce(new Error('disk full')).mockResolvedValue(undefined);
+    const { result } = renderHook(() => useFormSession({ draftKey: 'k', initial: {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: true }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.set('name', 'A'));
+    await act(async () => result.current.flush());
+    await act(async () => result.current.flush());
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => result.current.flush());
+    expect(save).toHaveBeenCalledTimes(2); // clean now: nothing more to save
   });
 
   it('edit: offline for a works-offline entity; an online-only entity needs network', async () => {

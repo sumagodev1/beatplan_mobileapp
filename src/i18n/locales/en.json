@@ -1007,7 +1007,9 @@
     "sentOffline": "Saved on your phone. It will be sent when you are online.",
     "draft": {
       "restored": "We restored your unsaved entries.",
-      "discard": "Discard draft"
+      "discard": "Discard draft",
+      "stale": "This record was changed after your draft was saved",
+      "staleBody": "Only the fields you changed are sent. If they clash with the newer copy, you will see a conflict to resolve."
     },
     "media": {
       "notHere": "Files can be added when you fill this form.",

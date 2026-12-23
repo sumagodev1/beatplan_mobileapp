@@ -47,7 +47,7 @@ function RecordEdit() {
   const parsed = existing.data?.row ? entityRecordSchema.safeParse(existing.data.row.record) : null;
   const record = parsed?.success ? parsed.data : null;
   const ready = !!ent.entity && !!schema && (!id || !existing.loading);
-  const session = useFormSession({ draftKey: draftKey('record', key, id ?? 'new'), initial: record?.data ?? {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: ready && (!id || !!record) });
+  const session = useFormSession({ draftKey: draftKey('record', key, id ?? 'new'), initial: record?.data ?? {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: ready && (!id || !!record), ...(id ? { version: existing.data?.row?.version ?? null } : {}) });
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -77,7 +77,7 @@ function RecordEdit() {
     try {
       session.settle();
       if (id) {
-        await actions.updateEntityRecord(id, session.values, session.files);
+        await actions.updateEntityRecord(id, session.values, session.files, session.base());
         back();
       } else {
         const newId = await actions.createEntityRecord(key, session.values, session.files);
@@ -109,6 +109,7 @@ function RecordEdit() {
         {session.restored ? (
           <View style={{ gap: spacing.xs }}>
             <InfoNotice testID="record-draft-restored" title={t('forms.draft.restored')} />
+            {session.staleBase ? <InfoNotice testID="record-draft-stale" title={t('forms.draft.stale')} body={t('forms.draft.staleBody')} /> : null}
             <Button testID="record-draft-discard" variant="ghost" title={t('forms.draft.discard')} onPress={() => void discard()} />
           </View>
         ) : null}
