@@ -223,6 +223,49 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2', _followUpRequested: { ...followUp, at: expect.any(String) } });
   });
 
+  it('review 2 #4: the form draft goes only when the form went with the completion', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    const visit = { id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me };
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visit as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
+    await actions.completeVisit('v-7', 'ORDER', null, null, {});
+    expect(discard).not.toHaveBeenCalledWith('visit:form:v-7');
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ ...visit, id: 'v-6' } as never);
+    await actions.completeVisit('v-6', 'ORDER', null, null, { form: { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1 } } });
+    expect(discard).toHaveBeenCalledWith('visit:form:v-6:visit_order'); // review 2 #13: the key names the form
+    expect(discard).toHaveBeenCalledWith('visit:form:v-6'); // and an older build's draft goes too
+  });
+
+  it('review 2 #5: a new completion without a follow-up takes the old request away; keep server takes it away too', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue({ id: 'v-5', customerId: 'c-1', plannedDate: '2026-12-21', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 3, userId: me } as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ _followUpRequested: { kind: 'VISIT', date: '2026-12-28', at: 'x' } });
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    await actions.completeVisit('v-5', 'ORDER', null, null, {});
+    expect(JSON.parse(JSON.stringify(setExtras.mock.calls.at(-1)![1]))).not.toHaveProperty('_followUpRequested');
+
+    const op = { operationId: 'op-fu', entity: 'visit', entityId: 'v-5', op: 'ACTION', action: 'complete', status: 'CONFLICT', payload: { followUp: { kind: 'VISIT', date: '2026-12-28' } }, serverRecord: { id: 'v-5', version: 4 } };
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op] as never);
+    jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
+    mockDb.getFirstAsync.mockImplementation((async (sql: string) => (sql.includes('SELECT data FROM visits') ? { data: JSON.stringify({ id: 'v-5', _followUpRequested: { kind: 'VISIT', date: '2026-12-28' } }) } : null)) as never);
+    mockDb.runAsync.mockClear();
+    await actions.resolveConflict('op-fu', 'KEEP_SERVER');
+    mockDb.getFirstAsync.mockImplementation((async () => null) as never);
+    const write = (mockDb.runAsync.mock.calls as unknown as unknown[][]).find((c) => String(c[0]).startsWith('UPDATE visits SET data'));
+    expect(write).toBeTruthy();
+    expect(JSON.parse(String((write![1] as unknown[])[0]))).not.toHaveProperty('_followUpRequested');
+  });
+
   it('limits are checked before anything is queued', async () => {
     await signIn();
     await actions.acceptLocationDisclosure();
@@ -277,7 +320,7 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
       useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'America/Los_Angeles' } } as never });
       expect(todayStr()).toBe('2026-12-22');
       await actions.syncTracking();
-      expect(forDate).toHaveBeenLastCalledWith('2026-12-22');
+      expect(forDate).toHaveBeenLastCalledWith('2026-12-22', useApp.getState().bootstrap!.user.id);
       useApp.setState({ bootstrap: { ...boot, tenant: { ...(boot as { tenant?: object }).tenant, timezone: 'Pacific/Kiritimati' } } as never });
       expect(todayStr()).toBe('2026-12-23');
     } finally {
@@ -580,7 +623,7 @@ describe('P10-S1: a day left open past midnight', () => {
     const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
     const w = await actions.workingDay();
-    expect(open).toHaveBeenCalledWith(orgToday());
+    expect(open).toHaveBeenCalledWith(orgToday(), useApp.getState().bootstrap!.user.id);
     expect(w).toMatchObject({ day: { id: 'att-y' }, carried: w.today > '2026-12-22' });
     open.mockResolvedValue(null);
     expect(await actions.workingDay()).toMatchObject({ day: null, carried: false });
@@ -710,17 +753,15 @@ describe('PHASE9 §3.3: breaks on the open day', () => {
     expect(await actions.dayBreaks()).toMatchObject({ onBreakSince: '2026-12-22T09:00:00.000Z', minutes: 12, pending: true });
   });
 
-  it('a check-out for an auto-closed day: CONFLICT → server day kept (offline); refusal → removed (online)', async () => {
+  it('a check-out for an auto-closed day: CONFLICT → server day kept (offline); other ops never cleared this way', async () => {
     await ready();
     const conflict = { operationId: 'op-out', entity: 'attendance', entityId: 'att-b', op: 'UPDATE', status: 'CONFLICT', seq: 3, payload: { checkOut: true }, serverRecord: { id: 'att-b', checkOutAt: '2026-12-22T16:30:00.000Z', autoCheckedOut: true, version: 3 } };
     const list = jest.spyOn(engine, 'listOperations').mockResolvedValue([conflict] as never);
     const resolve = jest.spyOn(engine, 'resolveConflict').mockResolvedValue(null);
     await actions.clearClosedDayOp('op-out');
     expect(resolve).toHaveBeenCalledWith('op-out', 'KEEP_SERVER');
-    list.mockResolvedValue([{ ...conflict, status: 'FAILED', serverRecord: null, lastErrorCode: 'INVALID_TRANSITION', lastErrorMessage: 'Already checked out' }] as never);
+    // a refusal is closed on its own (review 2 #3: never with what waits on it) — see review2Attendance.test.ts
     const discard = jest.spyOn(actions, 'discardUnsendableOp').mockResolvedValue(null as never);
-    await actions.clearClosedDayOp('op-out');
-    expect(discard).toHaveBeenCalledWith('op-out');
     // any other op is never cleared this way
     list.mockResolvedValue([{ ...conflict, entity: 'visit' }] as never);
     discard.mockClear();
@@ -789,6 +830,29 @@ describe('simulator re-test (1): attendance first and removing a refused check-i
     expect(discarded).toEqual(['op-ci', 'op-done']);
     expect(mockDb.runAsync).toHaveBeenCalledWith('DELETE FROM files WHERE id = ?', ['ph-1']);
     expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/ph-1.jpg']);
+  });
+  it('review 2 #12: a removed refused completion gives its form answers back to the draft (not those naming removed files; never over a newer draft)', async () => {
+    await signIn();
+    const done = {
+      entity: 'visit', entityId: 'v-4', op: 'ACTION', baseVersion: 1, attempts: 1, nextAttemptAt: 0, clientTime: '', createdAt: 1, updatedAt: 1, resolution: null, lastErrorMessage: null,
+      operationId: 'op-c', seq: 1, action: 'complete', dependsOn: null, status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: null,
+      payload: { status: 'COMPLETED', form: { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1200, shelfPhoto: 'ff-1' } } },
+    } as unknown as OutboxOperation;
+    jest.spyOn(engine, 'dependentsOf').mockResolvedValue([]);
+    jest.spyOn(engine, 'discard').mockResolvedValue(done);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    jest.spyOn(engine, 'refetchDataset').mockResolvedValue(undefined as never);
+    const file = { id: 'ff-1', parentId: 'v-4', ownerEntityId: null, status: 'PENDING_UPLOAD', localUri: 'file:///app/Documents/evidence/ff-1.jpg' };
+    mockDb.getAllAsync.mockImplementation((async (sql: string) => (sql.includes('FROM files') ? [{ ...file, local_uri: file.localUri, parent_id: 'v-4' }] : [])) as never);
+    const load = jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    await actions.discardUnsendableOp('op-c');
+    expect(save).toHaveBeenCalledWith('visit:form:v-4:visit_order', { orderValue: 1200 }, []);
+    save.mockClear();
+    load.mockResolvedValue({ values: { orderValue: 5 }, files: [], savedAt: 2, base: null });
+    await actions.discardUnsendableOp('op-c');
+    mockDb.getAllAsync.mockImplementation((async () => []) as never);
+    expect(save).not.toHaveBeenCalled();
   });
 });
 

@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp } from '../core/app';
+import { actions } from '../core/app';
 import { breakMinutesOf, closedDayOp, type BreakState } from '../core/fieldwork/breaks';
 import type { OutboxOperation } from '../core/sync/types';
 import { formatDay, formatTime } from '../i18n';
@@ -89,16 +89,14 @@ export function BreaksCard({ state, canAct, busy, disabled, onStart, onEnd }: { 
 
 /**
  * A check-out (or break) refused / in conflict because the server had already closed the day: says so, that nothing
- * more is needed, and clears it (CONFLICT: the server's day is kept, works offline; refusal: removed, needs a connection).
+ * more is needed, and clears it — only that change (review 2 #3: what waits on it goes on its own); works offline.
  */
 export function ClosedDayNotice({ op, testID = 'op-day-closed' }: { op: OutboxOperation; testID?: string }) {
   const { t, i18n } = useTranslation();
-  const online = useApp((s) => s.online);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const closed = closedDayOp(op);
   if (!closed) return null;
-  const needsConnection = op.status !== 'CONFLICT' && !online;
   const clear = async () => {
     setBusy(true);
     setFailed(false);
@@ -114,8 +112,8 @@ export function ClosedDayNotice({ op, testID = 'op-day-closed' }: { op: OutboxOp
     <View testID={testID} style={{ gap: spacing.xs }}>
       <Body testID={`${testID}-text`}>{closed.auto && closed.at ? t('sync.dayClosedAuto', { time: formatTime(closed.at, i18n.language) }) : t('sync.dayClosed')}</Body>
       <Body testID={`${testID}-help`} muted>{t('sync.dayClosedHelp')}</Body>
-      {needsConnection || failed ? <Body testID={`${testID}-offline`} muted>{t('sync.discardNeedsConnection')}</Body> : null}
-      <Button testID={`${testID}-clear`} icon="check" title={t('sync.clearClosed')} variant="secondary" loading={busy} disabled={busy || needsConnection} onPress={() => void clear()} />
+      {failed ? <Body testID={`${testID}-failed`} muted>{t('errors.UNKNOWN')}</Body> : null}
+      <Button testID={`${testID}-clear`} icon="check" title={t('sync.clearClosed')} variant="secondary" loading={busy} disabled={busy} onPress={() => void clear()} />
     </View>
   );
 }

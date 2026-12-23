@@ -1999,7 +1999,8 @@
     "keptReceipts_other": "{{count}} receipts already added.",
     "customTitle": "More details",
     "customOffline": "More fields for this {{claim}} appear once the phone has been online.",
-    "customFix": "Check the highlighted details."
+    "customFix": "Check the highlighted details.",
+    "customLoading": "The extra fields are still opening. Wait a moment, then save."
   },
   "leave": {
     "title": "{{leave}}",
@@ -2651,7 +2652,11 @@
     "needPhotos_other": "{{count}} photos",
     "needSignature": "signature",
     "needMinutes_one": "at least 1 minute",
-    "needMinutes_other": "at least {{count}} minutes"
+    "needMinutes_other": "at least {{count}} minutes",
+    "blockedLoading": "The form is still opening. Wait a moment, then complete.",
+    "savedNotSentTitle": "Saved answers will not be sent",
+    "savedNotSentBody": "You filled part of this form earlier, but it cannot be shown now, so those answers will not go with this {{visit}}. They stay saved on this phone.",
+    "completeWithout": "Complete without them"
   },
   "followUp": {
     "title": "Follow-up",

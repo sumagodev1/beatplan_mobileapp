@@ -235,7 +235,7 @@ describe('entity_records resetRequired (offline availability / view permission c
     const start = { operationId: 'bs', seq: 1, entity: 'attendance', entityId: 'a-b', op: 'ACTION', action: 'break_start', payload: {}, status: 'SYNCING', attempts: 0, clientTime: 'x', createdAt: 1, updatedAt: 1, baseVersion: 2 } as never;
     await repos.applier.onAccepted(start, { operationId: 'bs', status: 'ACCEPTED', serverVersion: 3, serverRecord: { ...rec, version: 3, onBreakSince: '2026-12-23T08:00:00.000Z' } } as never);
     expect(await repos.attendance.extras('a-b')).toMatchObject({ onBreakSince: '2026-12-23T08:00:00.000Z', breakMinutes: 0 });
-    expect((await repos.attendance.forDate('2026-12-23'))?.version).toBe(3);
+    expect((await repos.attendance.forDate('2026-12-23', null))?.version).toBe(3);
   });
   it('P10-S1: openDay = the latest checked-in day without a check-out on or before the day asked', async () => {
     await wipeDatabase();
@@ -244,10 +244,10 @@ describe('entity_records resetRequired (offline availability / view permission c
     await repos.attendance.upsert(row('a-20', '2026-12-20', null));
     await repos.attendance.upsert(row('a-21', '2026-12-21', '2026-12-21T23:00:00.000Z'));
     await repos.attendance.upsert(row('a-22', '2026-12-22', null));
-    expect((await repos.attendance.openDay('2026-12-23'))?.id).toBe('a-22');
-    expect((await repos.attendance.openDay('2026-12-21'))?.id).toBe('a-20');
+    expect((await repos.attendance.openDay('2026-12-23', 'me'))?.id).toBe('a-22');
+    expect((await repos.attendance.openDay('2026-12-21', 'me'))?.id).toBe('a-20');
     // a check-out queued offline closes it on the phone
     await repos.attendance.upsert({ ...row('a-22', '2026-12-22', '2026-12-23T01:30:00.000Z') });
-    expect((await repos.attendance.openDay('2026-12-23'))?.id).toBe('a-20');
+    expect((await repos.attendance.openDay('2026-12-23', 'me'))?.id).toBe('a-20');
   });
 });

@@ -60,7 +60,12 @@ function Claim() {
   const record = stored.data?.row?.record ?? null;
   const claim = record ? parseWith(expenseClaimSchema, record) : null;
 
-  const [draft, setDraftState] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[]; customData?: Record<string, unknown> } | null>(null);
+  /**
+   * Review 2 #6: `base` = the stored copy this edit started from (its version and custom values), autosaved with the
+   * draft. The custom-field difference is taken against it and the save carries its version, so a value added on the
+   * web meanwhile is a visible conflict, never erased.
+   */
+  const [draft, setDraftState] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[]; customData?: Record<string, unknown>; base?: ClaimBase } | null>(null);
   // P10 §3.3: claim custom fields (target `claim`), autosaved with the draft, validated by the engine before a save.
   const customFields = useClaimCustomFields();
   const [customErrors, setCustomErrors] = useState(false);
@@ -97,9 +102,10 @@ function Claim() {
         return;
       }
       const items = expenseItemsOf(record).map((i) => ({ ...i, description: i.description ?? undefined, distanceKm: i.distanceKm ?? undefined, customerId: i.customerId ?? undefined, visitId: i.visitId ?? undefined }));
-      setDraftState({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items, customData: storedCustom(record) });
+      const base = stored.data?.row ? { version: stored.data.row.version ?? null, customData: storedCustom(record) } : undefined;
+      setDraftState({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items, customData: storedCustom(record), ...(base ? { base } : {}) });
     })();
-  }, [draft, isNew, stored.loading, record, claim, today, dKey]);
+  }, [draft, isNew, stored.loading, record, claim, today, dKey, stored.data?.row]);
 
   const policy = useCachedRead(() => actions.expensePolicy(draft?.periodTo ?? today), [draft?.periodTo ?? today]);
   const masters = useMasters(useMemo(() => [MASTER_LIST.expenseType], []));
@@ -126,6 +132,12 @@ function Claim() {
   const save = async (): Promise<string | null> => {
     setFormError(null);
     const custom = draft.customData ?? {};
+    const baseCustom = draft.base ? draft.base.customData : storedCustom(record);
+    // Review 2 #6: the fields are still opening — wait (the custom values would not be sent).
+    if (customFields.status === 'loading') {
+      setFormError(t('expenses.customLoading'));
+      return null;
+    }
     if (customFields.status === 'ready' && validateForm(customFields.schema, custom, { today, masters: customFields.masters }).length) {
       setCustomErrors(true);
       setFormError(t('expenses.customFix'));
@@ -134,11 +146,23 @@ function Claim() {
     setBusy('save');
     try {
       const used = new Set(draft.items.flatMap((i) => i.receiptFileIds));
-      const customData = customFields.status === 'ready' ? claimCustomPatch(customFields.schema, custom, storedCustom(record)) : undefined;
-      const id = await actions.saveExpenseDraft(claimId, { title: draft.title, periodFrom: draft.periodFrom, periodTo: draft.periodTo, items: draft.items, ...(customData ? { customData } : {}) }, files.filter((f) => used.has(f.id)));
-      await autosave.clear();
+      const customData = customFields.status === 'ready' ? claimCustomPatch(customFields.schema, custom, baseCustom) : undefined;
+      const id = await actions.saveExpenseDraft(
+        claimId, { title: draft.title, periodFrom: draft.periodFrom, periodTo: draft.periodTo, items: draft.items, ...(customData ? { customData } : {}) }, files.filter((f) => used.has(f.id)),
+        draft.base ? { baseVersion: draft.base.version } : {},
+      );
+      // Review 2 #6: custom values typed while their fields could not be shown were not sent: they stay as a draft.
+      const unsent = customFields.status !== 'ready' && JSON.stringify(custom) !== JSON.stringify(baseCustom);
+      // The next save starts from what was just queued (the local copy now holds it).
+      const next = { ...draft, base: undefined };
       setFilesState([]);
-      setRestored(false);
+      if (unsent) {
+        setDraft(next);
+      } else {
+        await autosave.clear();
+        setDraftState(next);
+        setRestored(false);
+      }
       setClaimId(id);
       return id;
     } catch (e) {
@@ -299,6 +323,8 @@ function Claim() {
 }
 
 /** The claim's stored custom values (the server's record, or the local copy of a queued draft). */
+type ClaimBase = { version: number | null; customData: Record<string, unknown> };
+
 function storedCustom(record: Record<string, unknown> | null): Record<string, unknown> {
   const c = record?.customData;
   return c && typeof c === 'object' && !Array.isArray(c) ? (c as Record<string, unknown>) : {};

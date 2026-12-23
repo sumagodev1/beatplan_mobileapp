@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Linking, View, type ScrollView } from 'react-native';
+import { Alert, Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, draftKey, followUpModules, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, draftKey, followUpModules, repos, useApp, useOrgToday, visitFormDraftKey } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -209,6 +209,8 @@ function VisitScreen() {
   }, [dKey]);
 
   const vf = useVisitForm(id, formNeed, mode === 'complete', today);
+  /** Review 2 #4: the person already said to complete without the saved answers of a form that cannot be shown. */
+  const formDraftAsked = useRef(false);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/beat'));
   const bare = (body: ReactNode) => (
@@ -308,9 +310,31 @@ function VisitScreen() {
       }
       // P10-B1: the purpose's form — a required one that is not on the phone / not offered blocks; its engine errors
       // (required, ranges, required-if …) are shown on the fields before anything is queued.
+      if (vf.opening) {
+        showForm();
+        return setErrors({ evidence: { key: 'visitForm.blockedLoading' } } as FieldErrors);
+      }
       if (vf.blocked) {
         showForm();
         return setErrors({ evidence: { key: vf.status === 'UNAVAILABLE' ? 'visitForm.blockedUnavailable' : 'visitForm.blockedNotCached' } } as FieldErrors);
+      }
+      // Review 2 #4: an optional form that cannot be shown here, with answers saved earlier: they are not sent — asked
+      // first; the saved answers stay on the phone either way.
+      if (vf.need && vf.status !== 'READY' && !formDraftAsked.current) {
+        const saved = (await actions.loadDraft(visitFormDraftKey(visit!.id, vf.need.key)).catch(() => null)) ?? (await actions.loadDraft(visitFormDraftKey(visit!.id, null)).catch(() => null));
+        if (saved && Object.keys(saved.values).length) {
+          Alert.alert(t('visitForm.savedNotSentTitle'), t('visitForm.savedNotSentBody'), [
+            { text: t('common.cancel'), style: 'cancel' },
+            {
+              text: t('visitForm.completeWithout'),
+              onPress: () => {
+                formDraftAsked.current = true;
+                void submit();
+              },
+            },
+          ]);
+          return;
+        }
       }
       const formIssues = vf.errors();
       if (formIssues.length) {

@@ -1,4 +1,6 @@
 import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
+import { closedDayOp } from '../fieldwork/breaks';
+import { isFinalRefusal } from '../sync/refusals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
@@ -71,6 +73,7 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
     id: String(r.id), date: String(r.date), checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat),
     checkInLng: num(r.check_in_lng), checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat),
     checkOutLng: num(r.check_out_lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+    userId: str(r.user_id),
   };
 }
 
@@ -409,32 +412,39 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /**
+   * Review 2 #1: a manager's phone also holds the team's attendance days (the pull covers the visible scope). The person's
+   * own day = rows of `me`, or rows created on this phone before the server named the person (user_id NULL).
+   */
+  const mineSql = (me: string | null | undefined) => (me ? { sql: ' AND (a.user_id = ? OR a.user_id IS NULL)', args: [me] } : { sql: '', args: [] as string[] });
   const attendance = {
-    async forDate(date: string) {
+    async forDate(date: string, me: string | null | undefined) {
       const d = await db();
-      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
+      const m = mineSql(me);
+      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql} ORDER BY a.user_id IS NULL, a.updated_at DESC LIMIT 1`, [date, ...m.args]);
       return r ? attendanceFromRow(r) : null;
     },
     /**
      * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
-     * one), on or before `maxDate`: a night shift or a day left open past midnight.
+     * one), on or before `maxDate`: a night shift or a day left open past midnight. Only the person's own days.
      */
-    async openDay(maxDate: string) {
+    async openDay(maxDate: string, me: string | null | undefined) {
       const d = await db();
+      const m = mineSql(me);
       const r = await d.getFirstAsync<R>(
-        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ? ORDER BY a.date DESC LIMIT 1`,
-        [maxDate],
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ?${m.sql} ORDER BY a.date DESC LIMIT 1`,
+        [maxDate, ...m.args],
       );
       return r ? attendanceFromRow(r) : null;
     },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(
-        `INSERT INTO attendance (id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
+        `INSERT INTO attendance (id, user_id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET user_id=COALESCE(excluded.user_id, attendance.user_id), check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
          check_in_lng=excluded.check_in_lng, check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat,
          check_out_lng=excluded.check_out_lng, version=excluded.version, updated_at=excluded.updated_at`,
-        [a.id, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
+        [a.id, a.userId ?? null, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
       );
     },
     /** PHASE9 §3.3: the extended AttendanceRecord as last sent by the server (status codes, flags, geofence …). */
@@ -616,6 +626,28 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     return (r?.n ?? 0) > 0;
   }
 
+  /**
+   * Review 2 #11: the only unsent work on this attendance day is what the server can never take (final refusals,
+   * a check-out / break on a day it already closed) — its closed copy may replace the local one (the refusals stay
+   * under Sync). Otherwise one refused break kept the auto-closed day open on the phone past the cursor.
+   */
+  async function onlyDeadOps(entityId: string) {
+    const d = await db();
+    const rows = await d.getAllAsync<R>(
+      "SELECT entity, op, action, status, payload, server_record, last_error_code, last_error_message, last_error_details FROM outbox WHERE entity_id = ? AND status IN ('QUEUED','SYNCING','FAILED','CONFLICT','BLOCKED_BY_POLICY')",
+      [entityId],
+    );
+    const json = (v: unknown) => (typeof v === 'string' && v ? (JSON.parse(v) as R) : null);
+    return rows.length > 0 && rows.every((r) => {
+      const op = {
+        entity: String(r.entity), op: String(r.op), action: (r.action as string | null) ?? null, status: String(r.status), payload: json(r.payload) ?? {},
+        serverRecord: json(r.server_record), lastErrorCode: (r.last_error_code as string | null) ?? null, lastErrorMessage: (r.last_error_message as string | null) ?? null,
+        lastErrorDetails: json(r.last_error_details),
+      } as unknown as OutboxOperation & { lastErrorMessage: string | null };
+      return isFinalRefusal(op) || !!closedDayOp(op);
+    });
+  }
+
   async function writeRecord(entity: SyncEntity | string, rec: R) {
     if (entity === 'customer') return customers.upsert(customerFromServer(rec));
     if (entity === 'visit') {
@@ -751,7 +783,8 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             // more: it left the caller's scope with unsent edits (§11.8.7, issues kept under Sync) and is now back
             // (reassigned back) — there is no local copy to protect, and skipping it would lose it past the cursor.
             const gone = dataset === 'customers' && !ch.deleted && !!ch.record && !(await d.getFirstAsync('SELECT 1 AS x FROM customers WHERE id = ?', [ch.id]));
-            if (!gone) continue;
+            const closedDay = dataset === 'attendance' && !ch.deleted && typeof ch.record?.checkOutAt === 'string' && !!ch.record.checkOutAt && (await onlyDeadOps(ch.id));
+            if (!gone && !closedDay) continue;
           }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
@@ -873,6 +906,7 @@ function fromCamelAttendance(r: R): Attendance {
   return {
     id: String(r.id), date: String(r.date), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng), version: num(r.version),
+    userId: str(r.userId),
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;

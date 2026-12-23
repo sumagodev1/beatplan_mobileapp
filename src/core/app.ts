@@ -77,7 +77,7 @@ import type { DayPlanCreateBody, PlanEditBody } from './ownPlan';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { BREAK_END, BREAK_START, breakState, closedDayOp, isBreakOp, trackBreaks, type BreakState } from './fieldwork/breaks';
+import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, isBreakOp, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
@@ -454,8 +454,9 @@ export const repos = createRepositories(getDb, { today: () => orgToday(), plansW
 /** The sync engine's own view of the database: every access is checked against the session epoch. */
 const syncRepos = createRepositories(syncDb, { today: () => orgToday(), plansWindowDays });
 
+const outboxStore = new SqliteOutboxStore(syncDb);
 export const engine = new SyncEngine({
-  store: new SqliteOutboxStore(syncDb),
+  store: outboxStore,
   cursors: new SqliteCursorStore(syncDb),
   applier: syncRepos.applier,
   isFinalRefusal,
@@ -981,6 +982,7 @@ export const actions = {
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
     try {
+      await releaseStuckCheckIns().catch(() => 0);
       const report = await engine.syncNow({ force });
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
@@ -1473,7 +1475,12 @@ export const actions = {
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
     const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
     await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
-    await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
+    // Review 2 #4: the form's draft goes only when its answers went with the completion (a form that could not be
+    // shown keeps its saved answers).
+    if (extras.form) {
+      await actions.discardDraft(visitFormDraftKey(visitId, extras.form.formKey)).catch(() => undefined);
+      await actions.discardDraft(visitFormDraftKey(visitId, null)).catch(() => undefined);
+    }
   },
   /**
    * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and
@@ -1733,6 +1740,8 @@ export const actions = {
       const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
       for (const f of files) await store.remove(f.id);
       if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
+      for (const r of removed) await forgetFollowUp(r);
+      for (const r of removed) await keepFormAnswers(r, new Set(files.map((f) => f.id)));
       for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
       for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
     }
@@ -2064,12 +2073,13 @@ export const actions = {
   },
   /** Expense claim draft: CREATE the first time, UPDATE (whole draft) after. Returns the claim id. */
   /** `files`: new receipts (parent expense_item; they wait for the claim op — review H6 / M9). */
-  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = []): Promise<string> {
+  /** Review 2 #6: `baseVersion` = the version the edit started from (a draft restored after the claim changed conflicts). */
+  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = [], opts: { baseVersion?: number | null } = {}): Promise<string> {
     if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
     const claimId = id ?? uuid();
     const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
     const known = !!row || (await engine.unsyncedOpsFor(claimId)).length > 0;
-    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null), files);
+    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) } : null), files);
     return claimId;
   },
   async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {
@@ -2338,13 +2348,15 @@ export const actions = {
     if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     const id = existing?.id ?? uuid();
     // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
-    const earlierOut = (await engine.listOperations()).filter((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.entityId !== id && o.status !== 'SYNCED').at(-1);
-    const rec = { id, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
+    // Review 2 #2: only the newest one the server can still take (never a refused / closed-day one: it would hold the
+    // check-in for ever).
+    const earlierOut = earlierCheckOut(await engine.listOperations(), id);
+    const rec = { id, userId: get().bootstrap?.user.id ?? null, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...omitKey(rec, 'userId'), ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
     if (selfie) await refreshCounts();
@@ -2417,7 +2429,15 @@ export const actions = {
     const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
     if (!op || !closedDayOp(op)) return null;
     if (op.status === 'CONFLICT') return actions.resolveConflict(operationId, 'KEEP_SERVER');
-    return actions.discardUnsendableOp(operationId);
+    // Review 2 #3: only this change is closed (server won); what waits on it (the next day's check-in, its visits) is
+    // never taken with it — it goes on its own. Works offline; the server's day comes with the next pull.
+    await outboxStore.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: Date.now() });
+    await syncRepos.opLog.add('CLOSED_DAY_CLEARED', op, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: op.lastErrorCode ?? null, details: op.lastErrorDetails ?? null });
+    await releaseStuckCheckIns();
+    if (get().online) await engine.refetchDataset('attendance').catch(() => undefined);
+    await afterLocalWrite();
+    if (get().online) void actions.syncNow();
+    return null;
   },
   /**
    * P10-S1: the attendance day the actions work on — the latest day still open (a night shift, a day left open past
@@ -2425,9 +2445,11 @@ export const actions = {
    */
   async workingDay(): Promise<{ day: WithSync<Attendance> | null; today: string; carried: boolean }> {
     const today = todayStr();
-    const open = await repos.attendance.openDay(today);
+    // Review 2 #1: only my own days (a manager's phone holds the team's too).
+    const me = get().bootstrap?.user.id ?? null;
+    const open = await repos.attendance.openDay(today, me);
     if (open) return { day: open, today, carried: open.date < today };
-    return { day: await repos.attendance.forDate(today), today, carried: false };
+    return { day: await repos.attendance.forDate(today, me), today, carried: false };
   },
   /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {
@@ -2511,6 +2533,10 @@ export const actions = {
   async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE') {
     const closed = choice === 'KEEP_SERVER' ? ((await engine.listOperations()).find((o) => o.operationId === operationId && o.status === 'CONFLICT') ?? null) : null;
     await engine.resolveConflict(operationId, choice);
+    // Review 2 #5: the server's copy won over a completion that asked for a follow-up: it was never asked.
+    if (closed) await forgetFollowUp(closed);
+    // Review 2 #12: …and the answers of its form are back in the form's draft.
+    if (closed) await keepFormAnswers(closed, new Set());
     // Review LOW 9: the server's copy won, so the photos / files only that change carried would upload with no record
     // using them. They go (row + local copy) unless the server's copy, another waiting change or a draft names them.
     if (closed) {
@@ -2959,7 +2985,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
   const extras: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
   // P10-B2: what the person asked for stays next to the visit (phone-only, kept across pulls) to show what the server did.
+  // Review 2 #5: each completion replaces it (none asked → none shown).
   if (patch.followUp) extras[FOLLOW_UP_REQUESTED_KEY] = { ...patch.followUp, at: new Date().toISOString() };
+  else if (action === 'complete' || patch.completedAt !== undefined) extras[FOLLOW_UP_REQUESTED_KEY] = undefined;
   for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {
@@ -3379,7 +3407,7 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     const start = dayId ? (await engine.unsyncedOpsFor(dayId)).filter((o) => o.op === 'ACTION' && o.action === START_FIELD_WORK).at(-1) : undefined;
     if (start) candidates.push(start);
   }
-  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date))?.id);
+  if (op.entity === 'attendance_correction' && typeof p.date === 'string') add((await repos.attendance.forDate(p.date, get().bootstrap?.user.id ?? null))?.id);
   let newest: OutboxOperation | null = null;
   for (const c of candidates) if (!newest || c.seq > newest.seq) newest = c;
   for (const id of refs) {
@@ -3568,6 +3596,10 @@ const DRAFT_ENTITY = 'form_draft';
 export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave' | 'plan', key: string, id: string): string {
   return `${kind}:${key}:${id}`;
 }
+/** Review 2 #13: the visit purpose form's draft names the form; null = the key builds before that used (no form key). */
+export function visitFormDraftKey(visitId: string, formKey: string | null): string {
+  return formKey === null ? draftKey('visit', 'form', visitId) : draftKey('visit', 'form', `${visitId}:${formKey}`);
+}
 /** Only the captured files still referenced by the values are queued (a removed photo is not uploaded). */
 function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>, parentType: string, parentId: string): NewFileRef[] {
   const used = new Set<string>();
@@ -3624,6 +3656,50 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/**
+ * Review 2 #12: a completion that will not be sent (removed after a refusal, or the server's copy kept) gives its form
+ * answers back to the form's draft, so the person can fix them and complete again. Values that name a file removed
+ * with it are left out; a draft already there (edited since) is never overwritten.
+ */
+async function keepFormAnswers(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>, removedFiles: ReadonlySet<string>) {
+  const form = (op.payload as { form?: { formKey?: unknown; values?: unknown } }).form;
+  if (op.entity !== 'visit' || !form || typeof form.formKey !== 'string' || !form.values || typeof form.values !== 'object') return;
+  const key = visitFormDraftKey(op.entityId, form.formKey);
+  if (await actions.loadDraft(key).catch(() => null)) return;
+  const names = (v: unknown): boolean => (typeof v === 'string' ? removedFiles.has(v) : Array.isArray(v) ? v.some(names) : false);
+  const values = Object.fromEntries(Object.entries(form.values as Record<string, unknown>).filter(([, v]) => !names(v)));
+  if (Object.keys(values).length) await actions.saveDraft(key, values, []).catch(() => undefined);
+}
+/** Review 2 #5: a completion that asked for a follow-up was replaced by the server's copy / removed: no request left. */
+async function forgetFollowUp(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>) {
+  if (op.entity !== 'visit' || !(op.payload as { followUp?: unknown }).followUp) return;
+  const ex = await syncRepos.visits.extras(op.entityId).catch(() => null);
+  if (!ex || ex[FOLLOW_UP_REQUESTED_KEY] === undefined) return;
+  const { [FOLLOW_UP_REQUESTED_KEY]: _gone, ...rest } = ex;
+  void _gone;
+  await syncRepos.visits.setExtras(op.entityId, rest);
+}
+/**
+ * Review 2 #2: a check-in an older build made wait for an earlier check-out that can never be sent (refused for good,
+ * removed, or a day the server already closed) goes on its own; a DEPENDENCY_REFUSED one is queued again.
+ */
+async function releaseStuckCheckIns(): Promise<number> {
+  const all = await engine.listOperations();
+  const byId = new Map(all.map((o) => [o.operationId, o]));
+  const stuck = stuckCheckIns(all, (id) => byId.get(id));
+  for (const o of stuck) {
+    await outboxStore.update(o.operationId, o.status === 'FAILED'
+      ? { dependsOn: null, status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: Date.now() }
+      : { dependsOn: null, updatedAt: Date.now() });
+  }
+  return stuck.length;
+}
+/** A copy without one key (the person's id is the server's, never sent). */
+function omitKey<T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> {
+  const c = { ...o };
+  delete c[k];
+  return c;
 }
 export { trackBreaks } from './fieldwork/breaks';
 export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {

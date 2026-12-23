@@ -1,7 +1,7 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, draftKey } from '../core/app';
+import { actions, visitFormDraftKey } from '../core/app';
 import type { VisitFormWire } from '../core/fieldwork/visitWire';
 import type { FormSchema, FormValues } from '../core/forms/types';
 import type { PublishedFormView } from '../core/records/reads';
@@ -16,7 +16,7 @@ import { spacing, useTheme } from './theme';
 
 /**
  * P10-B1 — the visit purpose's form inside Complete (PHASE10 §3.3). The published copy on the phone is rendered with
- * the shared engine, autosaved as its own draft (`visit:form:<visitId>`, restored after an app kill) and sent with the
+ * the shared engine, autosaved as its own draft (`visit:form:<visitId>:<formKey>`, restored after an app kill) and sent with the
  * completion as `form { formKey, formVersion, values }`. Its files (purpose FORM_FILE, parent the visit) upload after
  * the completion op. KPI fields such as `orderValue` / `collectionAmount` and QR codes are ordinary fields of that form
  * (the server's KPIs read the submission's values), so the phone adds no fields of its own.
@@ -34,26 +34,39 @@ export function visitFormValues(schema: FormSchema, values: FormValues): FormVal
 
 export function useVisitForm(visitId: string, need: VisitFormNeed | null, active: boolean, today: string) {
   const q = useLocalQuery(async () => (need && active ? actions.visitForm(need.key) : null), [need?.key, active]);
-  const form: PublishedFormView | null = q.data?.status === 'READY' ? q.data.form : null;
+  const fresh: PublishedFormView | null = q.data?.status === 'READY' ? q.data.form : null;
+  // Review 2 #13: the version opened is held until Complete closes (a newer one published meanwhile never replaces the
+  // form under the person's fingers; its answers would be dropped without notice). Derived state, set while rendering.
+  const [held, setHeld] = useState<{ key: string; form: PublishedFormView } | null>(null);
+  if (active && need && fresh && held?.key !== need.key) setHeld({ key: need.key, form: fresh });
+  else if (!active && held) setHeld(null);
+  const form: PublishedFormView | null = active && need && held?.key === need.key ? held.form : null;
   const schema = useMemo(() => (form ? parseSchema(form.schema) : null), [form]);
   const masters = useSchemaMasters(schema);
   const session = useFormSession({
-    draftKey: draftKey('visit', 'form', visitId),
+    // Review 2 #13: the key names the form (another form of the same version never gets these answers).
+    draftKey: visitFormDraftKey(visitId, need?.key ?? ''),
+    legacyKey: visitFormDraftKey(visitId, null),
     initial: {},
     purpose: 'FORM_FILE',
     parentType: 'visit',
     enabled: active && !!schema,
     version: form?.version ?? null,
   });
-  const status: Status = !need ? 'NONE' : q.loading ? 'LOADING' : q.data?.status === 'READY' ? (schema ? 'READY' : 'NOT_CACHED') : (q.data?.status ?? (q.error ? 'NOT_CACHED' : 'LOADING'));
+  const status: Status = !need ? 'NONE' : form ? (schema ? 'READY' : 'NOT_CACHED') : q.loading ? 'LOADING' : q.data?.status === 'READY' ? 'LOADING' : (q.data?.status ?? (q.error ? 'NOT_CACHED' : 'LOADING'));
   const filled = !!schema && Object.keys(visitFormValues(schema, session.values)).length > 0;
   /** Errors that block Complete: a required form, or an optional one the person started filling. */
   const errors = useCallback(() => (schema && (need?.required || filled) ? formErrors(schema, session.values, today, masters) : []), [schema, need?.required, filled, session.values, today, masters]);
   /** What goes on the wire (null = nothing to send: optional and untouched). */
   const wire = useCallback((): VisitFormWire | null => (schema && form && (need?.required || filled) ? { formKey: form.key, formVersion: form.version, values: visitFormValues(schema, session.values) } : null), [schema, form, need?.required, filled, session.values]);
-  /** A required form that cannot be shown blocks Complete (the server would refuse EVIDENCE_REQUIRED form). */
-  const blocked = !!need?.required && (status === 'NOT_CACHED' || status === 'UNAVAILABLE' || (status === 'READY' && !session.ready));
-  return { need, status, form, schema, masters, session, newer: q.data?.status === 'READY' ? q.data.newer : false, retry: q.reload, errors, wire, blocked };
+  /**
+   * Review 2 #4: still opening — the form (any, required or not) or its draft is not on screen yet. Complete waits: a
+   * required form would go missing (EVIDENCE_REQUIRED), and saved answers could not be sent.
+   */
+  const opening = !!need && (status === 'LOADING' || (status === 'READY' && !session.ready));
+  /** A required form that is not ready to send blocks Complete (the server would refuse EVIDENCE_REQUIRED form). */
+  const blocked = !!need?.required && !(status === 'READY' && session.ready);
+  return { need, status, form, schema, masters, session, newer: !!form && ((q.data?.status === 'READY' && q.data.newer) || (!!fresh && fresh.version > form.version)), retry: q.reload, errors, wire, blocked, opening };
 }
 export type VisitFormState = ReturnType<typeof useVisitForm>;
 

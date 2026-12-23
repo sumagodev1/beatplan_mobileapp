@@ -32,10 +32,13 @@ describe('followUpResult', () => {
     expect(followUpResult(ask('TASK', '2026-12-25'), { ...base, tasks })).toMatchObject({ adjusted: false });
     expect(followUpResult(ask('TASK'), { ...base, tasks: [tasks[0]!] })).toEqual({ state: 'NOT_ON_PHONE', kind: 'TASK', date: '2026-12-24' });
   });
-  it('VISIT: the item chained to this visit plan item wins; else the next item of the customer on / after the day', () => {
+  it('VISIT: the item chained to this visit plan item wins; else the next FOLLOW_UP item of the customer on / after the day', () => {
     const items = [item('x-0', '2026-12-20', { originItemId: 'w-1' }), item('x-1', '2026-12-26', { originItemId: 'w-1' }), item('x-2', '2026-12-24', { customerId: 'c-1' })];
     expect(followUpResult(ask('VISIT'), { ...base, items })).toMatchObject({ state: 'CREATED', recordId: 'x-1', date: '2026-12-26', adjusted: true });
-    expect(followUpResult(ask('VISIT'), { ...base, planItemIds: [], items })).toMatchObject({ recordId: 'x-2', adjusted: false });
+    // review 2 #5: an ordinary (recurring) visit of the same customer is never taken for the follow-up
+    expect(followUpResult(ask('VISIT'), { ...base, planItemIds: [], items })).toMatchObject({ state: 'NOT_ON_PHONE' });
+    const marked = [...items, item('x-3', '2026-12-25', { customerId: 'c-1', source: 'FOLLOW_UP' })];
+    expect(followUpResult(ask('VISIT'), { ...base, planItemIds: [], items: marked })).toMatchObject({ recordId: 'x-3', adjusted: true });
     expect(followUpResult(ask('VISIT'), { ...base, planItemIds: [], items: [item('y', '2026-12-24', { customerId: 'c-2' })] })).toMatchObject({ state: 'NOT_ON_PHONE' });
   });
   it('a stored request that is not one reads as none', () => {

@@ -50,6 +50,8 @@ export type Visit = {
 export type Attendance = {
   id: string; date: string; checkInAt: string | null; checkInLat: number | null; checkInLng: number | null;
   checkOutAt: string | null; checkOutLat: number | null; checkOutLng: number | null; version: number | null;
+  /** Whose day (review 2 #1: a manager's phone holds the team's days too); null = created on this phone (mine). */
+  userId?: string | null;
 };
 /**
  * A tenant master value (pulled `masters` dataset). Phase 6 fields are optional: rows pulled before the upgrade and

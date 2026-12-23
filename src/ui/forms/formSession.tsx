@@ -44,7 +44,8 @@ export function parseSchema(raw: unknown): FormSchema | null {
  * Values + files of a form with autosave. `initial` seeds the values when no draft exists (an existing record's
  * data). `restored` says a draft was found (the screen tells the person).
  */
-export function useFormSession(opts: { draftKey: string; initial: FormValues | null; purpose: FilePurpose; parentType: string; enabled: boolean; version?: number | null }) {
+/** `legacyKey`: where an older build kept this draft — read when `draftKey` has none, then saved under `draftKey`. */
+export function useFormSession(opts: { draftKey: string; initial: FormValues | null; purpose: FilePurpose; parentType: string; enabled: boolean; version?: number | null; legacyKey?: string }) {
   const { draftKey, initial, purpose, parentType, enabled } = opts;
   /** Review M4: the stored copy this edit started from (a restored draft keeps its own). */
   const base = useRef<DraftBase | null>(null);
@@ -63,7 +64,9 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
     if (!enabled) return;
     let alive = true;
     void (async () => {
-      const draft = await actions.loadDraft(draftKey).catch(() => null);
+      const own = await actions.loadDraft(draftKey).catch(() => null);
+      const legacy = !own && opts.legacyKey ? await actions.loadDraft(opts.legacyKey).catch(() => null) : null;
+      const draft = own ?? legacy;
       if (!alive) return;
       const current: DraftBase | null = opts.version !== undefined ? { version: opts.version, values: initial ?? {} } : null;
       if (draft) {
@@ -73,6 +76,7 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
         // A draft from before this field existed has no base: the current copy is the best we know.
         base.current = draft.base ?? current;
         setStaleBase(!!current && !!draft.base && draft.base.version !== current.version);
+        if (legacy) dirty.current = true; // moved to the new key by the next autosave
       } else {
         setValues(initial ?? {});
         base.current = current;
@@ -129,7 +133,8 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
   const discard = useCallback(async () => {
     dirty.current = false;
     await actions.discardDraft(draftKey);
-  }, [draftKey]);
+    if (opts.legacyKey) await actions.discardDraft(opts.legacyKey).catch(() => undefined);
+  }, [draftKey, opts.legacyKey]);
   /** Stop autosaving (the record was queued: the action removed the draft). */
   const settle = useCallback(() => {
     dirty.current = false;

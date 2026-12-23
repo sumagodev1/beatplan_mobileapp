@@ -4,6 +4,7 @@
  * metadata, My targets (cached copy with "as of" offline), issues (online-only list / raise) and the change request
  * form. en / hi / mr.
  */
+import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -289,6 +290,15 @@ describe('Phase 8 review fixes on screens', () => {
   });
   beforeEach(() => {
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+  });
+
+  it('review 2 #8: Home shows the open day carried past midnight as checked in (not "Not checked in")', async () => {
+    const yesterday = addDays(TODAY, -1);
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue({ id: 'a-night', date: yesterday, userId: demoBootstrap.user.id, checkInAt: `${yesterday}T14:00:00.000Z`, checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
+    render(<HomeScreen />);
+    const card = await screen.findByTestId('home-attendance');
+    await waitFor(() => expect(card.props.accessibilityHint).toBeUndefined()); // checked in: no "open attendance" hint
+    expect(screen.queryByText(i18n.t('home.openAttendance'))).toBeNull();
   });
 
   it('Home targets: one figure per type (no invented average), with "as of" (client review M10)', async () => {
@@ -919,6 +929,59 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
     await waitFor(() => expect(complete).toHaveBeenCalled());
     expect(complete.mock.calls[0]![4]).toEqual({ form: { formKey: 'visit_order', formVersion: 2, values: expect.objectContaining({ orderValue: 900 }) } });
+  });
+
+  it('review 2 #4: a form still opening (required or optional) blocks Complete; nothing is queued', async () => {
+    for (const required of [true, false]) {
+      openVisit(required);
+      jest.spyOn(actions, 'visitForm').mockImplementation(() => new Promise(() => undefined));
+      const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+      await toComplete();
+      expect(await screen.findByTestId('visit-form-loading')).toBeTruthy();
+      await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+      expect(await screen.findByTestId('visit-evidence-error')).toHaveTextContent(i18n.t('visitForm.blockedLoading'));
+      expect(complete).not.toHaveBeenCalled();
+      screen.unmount();
+    }
+  });
+
+  it('review 2 #4: an optional form that cannot be shown, with saved answers: asked first, then completed without them', async () => {
+    const v = openVisit(false);
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'NOT_CACHED' });
+    jest.spyOn(actions, 'loadDraft').mockImplementation(async (k) => (k === `visit:form:${v.id}` ? { values: { orderValue: 900 }, files: [], savedAt: 1, base: null } : null));
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await toComplete();
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    expect(alert.mock.calls[0]![0]).toBe(i18n.t('visitForm.savedNotSentTitle'));
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toEqual({});
+  });
+
+  it('review 2 #13: a version published while filling never replaces the opened form; the draft key names the form', async () => {
+    const v = openVisit(true);
+    const vf = jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const complete = jest.spyOn(actions, 'completeVisit').mockResolvedValue(undefined as never);
+    await toComplete();
+    expect(await screen.findByTestId('visit-form-section')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('visit-form-orderValue'), '700');
+    // a new version without orderValue arrives and any data change re-reads the form
+    vf.mockResolvedValue({ status: 'READY', form: { ...(form as object), version: 2, schema: { schemaVersion: 1, fields: [{ key: 'note', type: 'text', labels: { en: 'Note' } }] } } as never, newer: false });
+    await act(async () => useApp.setState((st) => ({ dataVersion: st.dataVersion + 1 })));
+    await act(async () => undefined);
+    expect(screen.getByTestId('visit-form-orderValue').props.value).toBe('700');
+    expect(screen.queryByTestId('visit-form-note')).toBeNull();
+    fireEvent.changeText(screen.getByTestId('visit-form-collectionAmount'), '10');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(complete).toHaveBeenCalled());
+    expect(complete.mock.calls[0]![4]).toMatchObject({ form: { formKey: 'visit_order', formVersion: 1, values: expect.objectContaining({ orderValue: 700 }) } });
+    expect(save.mock.calls.every(([k]) => k !== `visit:form:${v.id}`)).toBe(true);
+    if (save.mock.calls.length) expect(save.mock.calls[0]![0]).toBe(`visit:form:${v.id}:visit_order`);
   });
 
   it('hi / mr: the needs line and notices are translated', async () => {

@@ -147,3 +147,38 @@ export function closedDayOp(op: Pick<OutboxOperation, 'entity' | 'op' | 'action'
   if (reason === 'ALREADY_CHECKED_OUT' || (op.lastErrorCode === 'INVALID_TRANSITION' && /already checked out/i.test(op.lastErrorMessage ?? ''))) return { auto: false, at: null };
   return null;
 }
+
+type DepOp = Pick<OutboxOperation, 'operationId' | 'seq' | 'entity' | 'entityId' | 'op' | 'action' | 'status' | 'resolution' | 'lastErrorCode' | 'lastErrorDetails' | 'payload' | 'serverRecord' | 'dependsOn'> & { lastErrorMessage?: string | null };
+
+/**
+ * Review 2 #2: an earlier day's check-out a new check-in may wait for — one the server can still take: waiting,
+ * being sent, held, a retryable failure or an ordinary conflict. Not a refusal for good, not a removed / closed one,
+ * and not a check-out of a day the server already closed (nothing to wait for).
+ */
+export function checkOutStillSendable(op: DepOp): boolean {
+  if (op.entity !== 'attendance' || op.op !== 'UPDATE' || op.resolution) return false;
+  if (op.status === 'SYNCED') return false;
+  if (closedDayOp(op)) return false;
+  if (op.status === 'FAILED') return !isFinalRefusal(op);
+  return true;
+}
+
+/** The newest earlier check-out still sendable (the check-in goes after it), else null. */
+export function earlierCheckOut<T extends DepOp>(ops: readonly T[], dayId: string): T | null {
+  return ops.filter((o) => o.entityId !== dayId && checkOutStillSendable(o)).sort((a, b) => b.seq - a.seq)[0] ?? null;
+}
+
+/**
+ * Check-ins held by an earlier day's check-out that can never be sent (refused for good, removed, or a day the server
+ * already closed) — built by older builds (review 2 #2): they are released to go on their own.
+ */
+export function stuckCheckIns<T extends DepOp>(ops: readonly T[], lookup: (id: string) => DepOp | undefined): T[] {
+  return ops.filter((o) => {
+    if (o.entity !== 'attendance' || o.op !== 'CREATE' || o.status === 'SYNCED' || !o.dependsOn) return false;
+    if (o.status === 'FAILED' && o.lastErrorCode !== 'DEPENDENCY_REFUSED') return false;
+    const dep = lookup(o.dependsOn);
+    if (!dep || dep.entity !== 'attendance' || dep.op !== 'UPDATE' || dep.entityId === o.entityId) return false;
+    if (dep.status === 'SYNCED') return dep.resolution === 'DISCARDED';
+    return !checkOutStillSendable(dep);
+  });
+}
