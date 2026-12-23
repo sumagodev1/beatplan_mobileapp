@@ -397,6 +397,20 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
+  it('merged head: a queued break and a waiting task comment show together in the Sync queue; nothing reads "all synced"', async () => {
+    const op = { operationId: 'op-bq', seq: 1, entity: 'attendance', entityId: 'att-1', op: 'ACTION', action: 'break_start', payload: {}, baseVersion: 2, status: 'QUEUED', attempts: 0, nextAttemptAt: 0,
+      clientTime: '2026-12-22T08:00:00Z', createdAt: 1, updatedAt: 1, resolution: null, dependsOn: null, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null } as unknown as Awaited<ReturnType<typeof engine.listOperations>>[number];
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+    jest.spyOn(actions, 'queuedComments').mockResolvedValue([{ id: 'cm1', taskId: 't1', body: 'On my way', createdAt: '2026-12-22T08:01:00Z', state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null }] as never);
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('sync-comments')).toBeTruthy();
+    expect(await screen.findByTestId('sync-comment-cm1')).toBeTruthy();
+    const card = await screen.findByTestId('op-QUEUED');
+    expect(within(card).getByText(tr('sync.action.break_start'))).toBeTruthy();
+    expect(screen.queryByTestId('op-day-closed')).toBeNull();
+    expectNoRawKeys();
+  });
+
   it('simulator run L4: notification times follow the organization 24 h setting', async () => {
     useApp.setState({ bootstrap: boot({ orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays], timeFormat: 'HH:mm' } }) });
     setOrgFormat({ dateFormat: demoOrgSettings.dateFormat, timeFormat: 'HH:mm' });

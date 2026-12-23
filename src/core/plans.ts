@@ -16,7 +16,7 @@ import { z } from 'zod';
 import type { Labels } from './api/contracts';
 
 /** Where a plan item came from (`PlanItem.source`, §11.1). */
-export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE', 'TASK', 'ISSUE'] as const;
+export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE', 'TASK', 'ISSUE', 'FOLLOW_UP'] as const;
 export type PlanItemSource = (typeof PLAN_ITEM_SOURCES)[number];
 /** What happened to the item (`PlanItem.state`, §11.4). */
 export const PLAN_ITEM_STATES = ['PLANNED', 'EXECUTED', 'MISSED', 'PENDING', 'CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED'] as const;
@@ -384,6 +384,8 @@ export function sourceBadge(i: Pick<PlanItem, 'source'>): { key: string; tone: '
   // PHASE10 §11.4: visits planned for an open task / plannable issue.
   if (i.source === 'TASK') return { key: 'plan.source.TASK', tone: 'primary' };
   if (i.source === 'ISSUE') return { key: 'plan.source.ISSUE', tone: 'warning' };
+  // Backend 1947570: a visit planned as the follow-up the person asked for at a visit's completion (P10-B2).
+  if (i.source === 'FOLLOW_UP') return { key: 'plan.source.FOLLOW_UP', tone: 'primary' };
   return null;
 }
 

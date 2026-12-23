@@ -1374,7 +1374,8 @@
       "REASSIGNED": "Reassigned",
       "RESCHEDULED": "Rescheduled",
       "TASK": "For a {{task}}",
-      "ISSUE": "For an open issue"
+      "ISSUE": "For an open issue",
+      "FOLLOW_UP": "Follow-up {{visit}}"
     },
     "history": {
       "carried": "Carried from {{day}}",
