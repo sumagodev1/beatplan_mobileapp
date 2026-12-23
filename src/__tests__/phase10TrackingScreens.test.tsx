@@ -3,7 +3,8 @@
  * work start the background tracker (mock adapter) when the policy allows; samples land in the GPS buffer and go up
  * as batches; check-out stops it. en / hi / mr × light / dark for the new screens.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -18,6 +19,10 @@ import { ApiError } from '../core/api/types';
 import { saveTrackingWindow } from '../core/tracking/sink';
 import FieldStart from '../app/(app)/field-start';
 import MapScreen from '../app/(app)/map';
+import PermissionCentre from '../app/(app)/permissions';
+import { refusedBackgroundLocation, withoutCapabilities } from '../core/native/refused';
+import { TrackingStatusCard } from '../ui/tracking';
+import { useCapture } from '../ui/fieldwork';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -72,6 +77,7 @@ beforeEach(() => {
   jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ ...DAY, syncStatus: 'SYNCED' } as never);
   jest.spyOn(repos.attendance, 'extras').mockImplementation(async () => extras as never);
 });
+afterEach(() => jest.useRealTimers());
 afterAll(() => {
   setNativeAdapters(null);
   setGpsStoreForTests(null);
@@ -161,6 +167,66 @@ describe('field work + tracking', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it.each([['dispose', () => actions.dispose()], ['sign-out', () => actions.logout()]])('P10-MS22: a syncTracking() still under way at %s does not set the timer again', async (_n, end) => {
+    // only the date is fixed (the next edge is hours away); the timers are real
+    jest.useFakeTimers({ now: new Date('2026-12-22T06:00:00Z'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'] });
+    useApp.setState({ bootstrap: boot(false), trackingConfig: { ...CONFIG, trackingStart: '09:00', trackingEnd: '18:00' } });
+    let answer!: (d: never) => void;
+    const read = jest.spyOn(repos.attendance, 'forDate').mockReturnValueOnce(new Promise((r) => { answer = r as never; }));
+    const timers = jest.spyOn(globalThis, 'setTimeout');
+    const edgeTimers = () => timers.mock.calls.filter(([, ms]) => (ms ?? 0) > 3600_000).length;
+    await act(async () => {
+      const late = actions.syncTracking();
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      await end();
+      answer({ ...DAY, syncStatus: 'SYNCED' } as never);
+      await late;
+    });
+    expect(edgeTimers()).toBe(0);
+    // later runs decide and set it as before
+    useApp.setState({ session: 'signedIn', bootstrap: boot(false), trackingConfig: { ...CONFIG, trackingStart: '09:00', trackingEnd: '18:00' } });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(edgeTimers()).toBe(1);
+    actions.dispose();
+  });
+
+  it.each(['en', 'hi', 'mr'])('P10-MS22 (%s): simulated positions refused (live API): tracking off with the reason, card and Permission centre say it', async (lang) => {
+    await act(async () => {
+      await i18n.changeLanguage(lang);
+    });
+    setNativeAdapters({ ...mocks, background: refusedBackgroundLocation, permissions: withoutCapabilities(mocks.permissions, ['backgroundLocation']) });
+    useApp.setState({ bootstrap: boot(false) });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(useApp.getState().tracker).toMatchObject({ running: false, reason: 'SIMULATION_REFUSED', error: null });
+    expect(mocks.background.config).toBeNull(); // the simulated provider was not started behind it
+    const card = render(<TrackingStatusCard testID="tr" />);
+    expect(screen.getByTestId('tr-reason')).toHaveTextContent(i18n.t('tracking.reason.SIMULATION_REFUSED'));
+    expect(rawKeysOnScreen()).toEqual([]);
+    card.unmount();
+    render(<PermissionCentre />);
+    expect(await screen.findByTestId('perm-refused-backgroundLocation')).toHaveTextContent(i18n.t('perm.simulationRefused'));
+    expect(screen.getByTestId('perm-state-backgroundLocation')).toHaveTextContent(i18n.t('perm.state.unavailable'));
+    expect(screen.queryByTestId('perm-allow-backgroundLocation')).toBeNull();
+    expect(screen.queryByTestId('perm-refused-location')).toBeNull();
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+
+  it('P10-MS22: no camera (simulator, live API): the capture button says so instead of doing nothing', async () => {
+    setNativeAdapters({ ...mocks, permissions: withoutCapabilities(mocks.permissions, ['camera']) });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const media = jest.spyOn(actions, 'captureMedia');
+    const { result } = renderHook(() => useCapture());
+    await act(async () => {
+      await expect(result.current.capture({ source: 'camera', purpose: 'ATTENDANCE_SELFIE' })).resolves.toBeNull();
+    });
+    expect(alert).toHaveBeenCalledWith(i18n.t('media.refusedTitle'), i18n.t('media.refused.NO_CAMERA'));
+    expect(media).not.toHaveBeenCalled();
   });
 
   it('no step: tracker starts at check-in; check-out / consent withdrawn stop it; the off state explains', async () => {

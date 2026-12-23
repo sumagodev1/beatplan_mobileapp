@@ -93,6 +93,7 @@ function CapabilityCard({ row }: { row: CapabilityRow }) {
           <Pill testID={`perm-state-${row.cap}`} label={label} tone={tone} />
           <Text style={{ color: theme.textMuted, fontSize: font.sm, lineHeight: font.sm * 1.5 }}>{why(row.cap)}</Text>
           {row.cap === 'batteryOptimization' && row.status.state !== 'granted' ? <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t('perm.batterySteps')}</Text> : null}
+          {row.status.simulationRefused ? <Text testID={`perm-refused-${row.cap}`} style={{ color: theme.warning, fontSize: font.sm }}>{t('perm.simulationRefused')}</Text> : null}
           {row.cap === 'location' && row.status.state === 'reduced' ? <Text style={{ color: theme.warning, fontSize: font.sm }}>{t('perm.preciseOff')}</Text> : null}
         </View>
       </Row>

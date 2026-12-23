@@ -6,12 +6,17 @@
  * - background location by `EXPO_PUBLIC_BG_LOCATION` (expo | licensed | mock, D-1);
  * - push by `EXPO_PUBLIC_PUSH` (mock | expo | fcm-apns, D-2; expo without an EAS project id → mock);
  * - the camera on a simulator (no camera hardware) → the bundled test photo; the photo library stays real.
+ *
+ * Against a live API nothing made up is sent as evidence (P10-MS22): simulated background positions and the test photo
+ * are refused, and tracking / the camera say they are not available (refused.ts). A mock push token stays allowed: it
+ * is not evidence, and the server knows it by its provider `MOCK`.
  */
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { env } from '../../config/env';
 import { createMockAdapters, MockBackgroundLocation, MockCamera, MockPermissions, MockPush, type MockFileResolver } from './mocks';
-import type { CameraAdapter, FileStoreAdapter, NativeAdapters } from './types';
+import { refusedBackgroundLocation, withoutCamera, withoutCapabilities } from './refused';
+import type { CameraAdapter, DeviceCapability, FileStoreAdapter, NativeAdapters } from './types';
 
 /** Native modules the real adapters need (the Android-only intent launcher is checked on Android only). */
 export const REQUIRED_NATIVE_MODULES = [
@@ -80,17 +85,32 @@ function build(): NativeAdapters {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const x = require('./expo') as typeof import('./expo');
   const device = x.expoDevice;
-  const permissions = x.expoPermissions;
+  const live = env.apiMode !== 'mock';
+  const isDevice = device.facts().isDevice;
+  const refused: DeviceCapability[] = [];
+  if (live && env.bgLocation === 'mock') {
+    refused.push('backgroundLocation');
+    console.warn('[native] EXPO_PUBLIC_BG_LOCATION=mock is refused against a live API — background tracking is not available. Use expo or licensed.');
+  }
+  if (live && !isDevice) {
+    refused.push('camera');
+    console.warn('[native] no camera on a simulator and the test photo is refused against a live API — the camera is not available. Use the photo library or a phone.');
+  }
+  const permissions = withoutCapabilities(x.expoPermissions, refused);
   const simCamera = new MockCamera(permissions, mockFiles);
-  const camera: CameraAdapter = device.facts().isDevice
+  const camera: CameraAdapter = isDevice
     ? x.expoCamera
-    : { capture: (o) => (o.source === 'camera' ? simCamera.capture(o) : x.expoCamera.capture(o)) };
+    : live
+      ? withoutCamera(x.expoCamera)
+      : { capture: (o) => (o.source === 'camera' ? simCamera.capture(o) : x.expoCamera.capture(o)) };
   const background =
     env.bgLocation === 'licensed'
       ? // eslint-disable-next-line @typescript-eslint/no-require-imports
         (require('./licensedSdk') as typeof import('./licensedSdk')).licensedSdkLocation
       : env.bgLocation === 'mock'
-        ? new MockBackgroundLocation(new MockPermissions(), true)
+        ? live
+          ? refusedBackgroundLocation
+          : new MockBackgroundLocation(new MockPermissions(), true)
         : // eslint-disable-next-line @typescript-eslint/no-require-imports
           (require('./expo/backgroundLocation') as typeof import('./expo/backgroundLocation')).expoBackgroundLocation;
   const useExpoToken = env.push === 'expo' && !!env.easProjectId;

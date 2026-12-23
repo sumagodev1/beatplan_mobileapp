@@ -32,6 +32,8 @@ export type PermissionStatus = {
   scope?: 'whenInUse' | 'always' | 'none';
   /** iOS / Android 12+: precise (true) or approximate (false) location. */
   precise?: boolean;
+  /** `unavailable` because only made-up data could come from it and the API is live (registry.ts, P10-MS22). */
+  simulationRefused?: true;
 };
 
 export interface PermissionAdapter {
@@ -90,6 +92,8 @@ export type BackgroundStatus = { running: boolean; provider: BackgroundSample['p
 
 export interface BackgroundLocationAdapter {
   readonly provider: BackgroundSample['provider'];
+  /** Never runs in this build, and why (shown as the tracker's reason); absent = it can run. */
+  readonly unavailable?: 'SIMULATION_REFUSED';
   start(config: BackgroundConfig): Promise<void>;
   stop(): Promise<void>;
   status(): Promise<BackgroundStatus>;

@@ -13,7 +13,7 @@ import { useErrorText } from './hooks';
 import { IOS_DISTANCE_FILTER_M } from '../core/fieldwork/tracking';
 import { spacing } from './theme';
 
-const REASON_KEYS = ['NO_CONFIG', 'MODE_DISABLED', 'CONSENT_REQUIRED', 'NOT_CHECKED_IN', 'CHECKED_OUT', 'FIELD_WORK_NOT_STARTED', 'NOT_TRACKING_DAY', 'OUTSIDE_HOURS', 'PERMISSION', 'LOGGED_OUT'] as const;
+const REASON_KEYS = ['NO_CONFIG', 'MODE_DISABLED', 'CONSENT_REQUIRED', 'NOT_CHECKED_IN', 'CHECKED_OUT', 'FIELD_WORK_NOT_STARTED', 'NOT_TRACKING_DAY', 'OUTSIDE_HOURS', 'PERMISSION', 'SIMULATION_REFUSED', 'LOGGED_OUT'] as const;
 
 export function TrackingStatusCard({ testID, showSend = false }: { testID: string; showSend?: boolean }) {
   const { t, i18n } = useTranslation();

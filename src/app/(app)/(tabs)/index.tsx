@@ -56,7 +56,7 @@ export default function Home() {
   const meId = boot?.user.id ?? null;
   const fieldStep = startFieldWorkStep(boot);
   const breaksOn = trackBreaks(boot);
-  const trackerProblem = useApp((s) => s.tracker.reason === 'PERMISSION');
+  const trackerProblem = useApp((s) => (s.tracker.reason === 'PERMISSION' || s.tracker.reason === 'SIMULATION_REFUSED' ? s.tracker.reason : null));
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
     // Review 2 #8: the working day — an open day carried past midnight (P10-MF17 / MF20) — not only today's row.
@@ -226,8 +226,8 @@ export default function Home() {
             </Card>
           ) : null}
           {trackerProblem ? (
-            <Card testID="home-tracking-off" onPress={() => router.push('/(app)/permissions')} accessibilityLabel={t('tracking.reason.PERMISSION')}>
-              <Body style={{ color: theme.danger, fontWeight: '700' }}>{t('tracking.reason.PERMISSION')}</Body>
+            <Card testID="home-tracking-off" onPress={() => router.push('/(app)/permissions')} accessibilityLabel={t(`tracking.reason.${trackerProblem}`)}>
+              <Body style={{ color: theme.danger, fontWeight: '700' }}>{t(`tracking.reason.${trackerProblem}`)}</Body>
             </Card>
           ) : null}
 

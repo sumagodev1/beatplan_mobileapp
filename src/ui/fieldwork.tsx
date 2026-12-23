@@ -14,6 +14,7 @@ import type { Labels } from '../core/api/contracts';
 import type { NewFileRef } from '../core/fieldwork/files';
 import type { LocalSyncInfo } from '../core/fieldwork/views';
 import { CaptureRefused, type CaptureRequest, type CaptureSource } from '../core/media/capture';
+import { native } from '../core/native/registry';
 import { DevicePermissionError } from '../core/native/types';
 import { label as labelOf } from '../core/workflow/workflow';
 import { formatDateTime } from '../i18n';
@@ -114,7 +115,12 @@ export function useCapture() {
   const [busy, setBusy] = useState(false);
   const capture = useCallback(
     async (req: CaptureRequest): Promise<NewFileRef | null> => {
-      if (req.source === 'camera' && !(await camera.ensure())) return null;
+      if (req.source === 'camera' && !(await camera.ensure())) {
+        // No sheet can help here (a simulator against a live API, P10-MS22): say it instead of doing nothing.
+        const st = await native().permissions.status('camera').catch(() => null);
+        if (st?.state === 'unavailable') Alert.alert(t('media.refusedTitle'), t('media.refused.NO_CAMERA'));
+        return null;
+      }
       if (req.source === 'library' && !(await photos.ensure())) return null;
       setBusy(true);
       try {

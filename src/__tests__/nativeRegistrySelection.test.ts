@@ -78,32 +78,63 @@ it('a build without a native module: refused against a live API, simulated with 
 });
 
 it('background location follows its setting; the licensed SDK refuses until it is configured', async () => {
-  expect(load({ bgLocation: 'mock' }).native().background.provider).toBe('mock');
+  const sim = load({ apiMode: 'mock', bgLocation: 'mock' }).native().background;
+  expect(sim.provider).toBe('mock');
+  expect(sim.unavailable).toBeUndefined();
   const licensed = load({ bgLocation: 'licensed' }).native().background;
   expect(licensed.provider).toBe('licensed');
   await expect(licensed.start({} as never)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
 });
 
-it('push: device tokens by default; Expo tokens only with a project id, else the mock with a warning', () => {
+it('P10-MS22: simulated positions against a live API are refused, said in the log, and nothing else takes over', async () => {
+  const n = load({ bgLocation: 'mock' }).native();
+  expect(n.kind).toBe('real');
+  expect(n.background).toMatchObject({ unavailable: 'SIMULATION_REFUSED' });
+  const got = jest.fn();
+  n.background.onSamples(got);
+  await expect(n.background.start({ intervalSec: 5 } as never)).rejects.toThrow(/unavailable/);
+  await expect(n.background.status()).resolves.toMatchObject({ running: false, lastError: 'SIMULATION_REFUSED' });
+  expect(got).not.toHaveBeenCalled();
+  // no OS prompt for something that cannot run; the other capabilities are untouched
+  await expect(n.permissions.request('backgroundLocation')).resolves.toMatchObject({ state: 'unavailable', simulationRefused: true });
+  await expect(n.permissions.status('location')).resolves.toMatchObject({ state: 'granted' });
+  expect(n.location).toEqual({ real: 'location' }); // foreground positions are always the phone's own
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/EXPO_PUBLIC_BG_LOCATION=mock is refused/));
+});
+
+it('push: device tokens by default; Expo tokens only with a project id, else the mock with a warning', async () => {
   load().native();
   expect(mockExpoPush).toHaveBeenLastCalledWith({ expoProjectId: null, useExpoToken: false });
   load({ push: 'expo', easProjectId: 'proj' }).native();
   expect(mockExpoPush).toHaveBeenLastCalledWith({ expoProjectId: 'proj', useExpoToken: true });
   mockExpoPush.mockClear();
-  load({ push: 'mock' }).native();
+  // allowed against a live API: no evidence, and the token says openly that it is a mock
+  await expect(load({ push: 'mock' }).native().push.getToken()).resolves.toMatchObject({ provider: 'MOCK' });
   expect(warn).not.toHaveBeenCalled();
   load({ push: 'expo' }).native();
   expect(mockExpoPush).not.toHaveBeenCalled();
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('EAS_PROJECT_ID'));
 });
 
-it('a simulator has no camera: the camera gives the test photo, the photo library stays real', async () => {
+it('a simulator with the mock API: the camera gives the test photo, the photo library stays real', async () => {
   mockIsDevice = false;
-  const { camera } = load().native();
-  await camera.capture({ source: 'camera' } as never);
+  const { camera } = load({ apiMode: 'mock' }).native();
+  await expect(camera.capture({ source: 'camera' })).resolves.toMatchObject({ mime: 'image/jpeg' });
   expect(mockCapture).not.toHaveBeenCalled();
-  await expect(camera.capture({ source: 'library' } as never)).resolves.toEqual({ uri: 'file:///real.jpg' });
+  await expect(camera.capture({ source: 'library' })).resolves.toEqual({ uri: 'file:///real.jpg' });
+});
+
+it('P10-MS22: a simulator with a live API: no test photo as evidence; the library works, a phone has its camera', async () => {
+  mockIsDevice = false;
+  const n = load().native();
+  await expect(n.camera.capture({ source: 'camera' })).rejects.toMatchObject({ capability: 'camera', state: 'unavailable' });
+  expect(mockCapture).not.toHaveBeenCalled();
+  await expect(n.permissions.status('camera')).resolves.toMatchObject({ state: 'unavailable', simulationRefused: true });
+  await expect(n.camera.capture({ source: 'library' })).resolves.toEqual({ uri: 'file:///real.jpg' });
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/test photo is refused/));
   mockIsDevice = true;
-  await load().native().camera.capture({ source: 'camera' } as never);
+  const phone = load().native();
+  await phone.camera.capture({ source: 'camera' });
   expect(mockCapture).toHaveBeenCalledTimes(2);
+  await expect(phone.permissions.status('camera')).resolves.toMatchObject({ state: 'granted' });
 });

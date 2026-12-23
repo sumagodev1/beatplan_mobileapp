@@ -918,7 +918,7 @@ export const actions = {
   /** Stops timers and listeners started by start() (tests / fast refresh). */
   dispose() {
     while (disposers.length) disposers.pop()?.();
-    clearWindowTimer();
+    endWindowTimer();
     started = false;
   },
 
@@ -2470,6 +2470,7 @@ export const actions = {
   // ---------- PHASE10 §2.2 background tracking + GPS buffer ----------
   /** Starts / stops the background tracker from the policy, consent and today's day (idempotent). */
   async syncTracking() {
+    const epoch = windowTimerEpoch;
     listenToBackground();
     const s = get();
     if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
@@ -2481,9 +2482,10 @@ export const actions = {
       now: new Date(),
       timeZone: orgTimeZone(s.bootstrap, s.me),
     });
-    scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
+    if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
     if (!decision.run) return stopTracker(decision.reason);
     const bg = native().background;
+    if (bg.unavailable) return stopTracker(bg.unavailable);
     const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
     try {
       const st = await bg.status();
@@ -3624,6 +3626,7 @@ function filesFor(files: readonly NewFileRef[], values: Record<string, unknown>,
 // ---- PHASE10 §2.2 tracker plumbing ----
 let trackerKey: string | null = null;
 let windowTimer: ReturnType<typeof setTimeout> | null = null;
+let windowTimerEpoch = 0;
 let bgUnsub: (() => void)[] | null = null;
 let bgSource: unknown = null;
 // Review H5: one GPS buffer shared with the headless task sink (core/tracking/sink.ts).
@@ -3744,7 +3747,7 @@ async function refreshGpsCounts() {
   if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null } }));
 }
 async function stopTracker(reason: string) {
-  if (reason === 'LOGGED_OUT') clearWindowTimer();
+  if (reason === 'LOGGED_OUT') endWindowTimer();
   try {
     const bg = native().background;
     if ((await bg.status()).running) await bg.stop();
@@ -3759,6 +3762,11 @@ async function stopTracker(reason: string) {
 function clearWindowTimer() {
   if (windowTimer) clearTimeout(windowTimer);
   windowTimer = null;
+}
+/** Sign-out / dispose: also a syncTracking() still under way must not set the timer again. */
+function endWindowTimer() {
+  windowTimerEpoch += 1;
+  clearWindowTimer();
 }
 /** Re-decide at the next window edge (start / end of tracking hours) while the app is alive. */
 function scheduleWindowCheck(config: TrackingConfig | null, zone: string) {

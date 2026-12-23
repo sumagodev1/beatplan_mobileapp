@@ -1618,6 +1618,7 @@
       "NOT_TRACKING_DAY": "Not a tracking day.",
       "OUTSIDE_HOURS": "Outside tracking hours.",
       "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
+      "SIMULATION_REFUSED": "Tracking is not available: this test build makes up its location points, and those are never sent to a real server.",
       "LOGGED_OUT": "Stopped: signed out."
     },
     "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}",
@@ -1870,6 +1871,7 @@
     "revokedBanner": "{{capability}} was turned off. Some work cannot be recorded until you turn it on again.",
     "trackingPaused": "Location is off — tracking paused",
     "trackingPausedBody": "Turn location back on to continue your work day.",
+    "simulationRefused": "Not available in this test build: made-up data is never sent to a real server.",
     "foregroundOnly": "Tracking works only while the app is open (\"Always\" is not allowed).",
     "batterySteps": "Open the battery settings, find Beatplan and choose \"Don't optimise\" (or \"Unrestricted\").",
     "iosLowPower": "Low Power Mode can delay background location. Turn it off on working days if tracking stops.",
@@ -2483,6 +2485,7 @@
     "refused": {
       "MIME_NOT_ALLOWED": "This type of file is not allowed here.",
       "TOO_LARGE": "The file is too large (up to {{mb}} MB).",
+      "NO_CAMERA": "This device has no camera.",
       "SELFIE_CAMERA_ONLY": "A selfie must be taken with the camera.",
       "STORAGE": "The phone could not save the file. Free some space and try again."
     },
