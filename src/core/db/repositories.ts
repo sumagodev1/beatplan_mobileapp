@@ -414,6 +414,30 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const d = await db();
       await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
     },
+    /**
+     * Simulator round 5 H3: a visit created on this phone before the purpose was kept with it has its purpose only in
+     * its CREATE: taken from there into the stored record (where a pulled visit has it), so the purpose's rules apply
+     * on the phone. Only where the stored record does not name a purpose at all (a server copy that says none — JSON
+     * null — wins). Returns how many visits were repaired.
+     */
+    async restorePurposesFromCreates(): Promise<number> {
+      const d = await db();
+      const rows = await d.getAllAsync<R>(
+        `SELECT v.id AS id, v.data AS data, json_extract(o.payload, '$.purposeCode') AS purpose
+           FROM outbox o JOIN visits v ON v.id = o.entity_id
+          WHERE o.entity = 'visit' AND o.op = 'CREATE' AND json_valid(o.payload) AND json_type(o.payload, '$.purposeCode') = 'text'
+            AND (v.data IS NULL OR NOT json_valid(v.data) OR json_type(v.data, '$.purposeCode') IS NULL)
+          ORDER BY o.seq DESC`,
+      );
+      const done = new Set<string>();
+      for (const r of rows) {
+        const id = String(r.id);
+        if (done.has(id)) continue;
+        done.add(id);
+        await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify({ ...parseStoredRecord(r.data), purposeCode: String(r.purpose) }), id]);
+      }
+      return done.size;
+    },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
       const d = await db();

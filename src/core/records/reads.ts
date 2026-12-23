@@ -10,7 +10,7 @@ const labels = z.record(z.string(), z.string()).catch({});
 const strOrNull = z.string().nullable().catch(null);
 const num = z.number().catch(0);
 
-export const workflowStateSchema = z.object({ code: z.string().min(1), labels, category: z.string().catch('OPEN'), color: strOrNull.optional().catch(null) });
+export const workflowStateSchema = z.object({ code: z.string().min(1), labels, category: z.string().catch('OPEN'), color: strOrNull.optional().catch(null), initial: z.boolean().optional().catch(undefined) });
 export const publishedTransitionSchema = z.object({ action: z.string().min(1), from: z.string(), to: z.string(), labels });
 export const publishedWorkflowSchema = z.object({
   key: z.string(),
@@ -91,6 +91,15 @@ export const publishedFormSchema = z.object({
   schema: z.unknown(),
 });
 export type PublishedFormView = z.infer<typeof publishedFormSchema>;
+
+/**
+ * Simulator round 5 H3 audit: the state a new record starts in (the server's `initialStateOf`: the state marked initial,
+ * else the first) — what form rules on `$ctx.state` see for a record not on the server yet. Null without a workflow.
+ */
+export function initialRecordState(wf: PublishedWorkflow | null | undefined): string | null {
+  if (!wf?.states.length) return null;
+  return (wf.states.find((s) => s.initial === true) ?? wf.states[0]!).code;
+}
 
 /** Transitions a record may take offline: the published workflow from its state (the server checks permission / guard). */
 export function offlineTransitions(wf: PublishedWorkflow | null | undefined, stateKey: string | null): PublishedWorkflow['transitions'] {

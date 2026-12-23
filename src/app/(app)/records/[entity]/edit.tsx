@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, useApp, useOrgToday } from '../../../../core/app';
 import { canUseRecords } from '../../../../core/authz';
-import { entityRecordSchema } from '../../../../core/records/reads';
+import { entityRecordSchema, initialRecordState } from '../../../../core/records/reads';
 import { InlineError } from '../../../../ui/authComponents';
 import { Body, Button, ErrorView, Loading, Screen, ScreenHeader } from '../../../../ui/components';
 import { InfoNotice, ModuleGate } from '../../../../ui/moduleGate';
@@ -123,7 +123,7 @@ function RecordEdit() {
         {refusedNote && !err ? <InlineError testID="record-edit-refused" message={refusedNote} /> : null}
         {!online ? <Body muted testID="record-edit-offline">{t('records.savedOnPhone')}</Body> : null}
         <FormFilesProvider value={session.fileCtx}>
-          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors || !!refused} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? null }} autoNumberField={ent.entity.definition.autoNumber?.field} />
+          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors || !!refused} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? initialRecordState(ent.entity.workflow) }} autoNumberField={ent.entity.definition.autoNumber?.field} />
         </FormFilesProvider>
       </View>
     </Screen>

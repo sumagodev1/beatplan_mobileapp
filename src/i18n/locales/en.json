@@ -318,7 +318,13 @@
       "flagBody": "You can still check in; the {{visit}} will be marked as away from the location.",
       "checkInAnyway": "Check in anyway"
     },
-    "customerNotHere": "{{customer}} not on this phone yet"
+    "customerNotHere": "{{customer}} not on this phone yet",
+    "fix": {
+      "title": "Not completed — more is needed",
+      "body": "The server did not complete this {{visit}}. Add what is missing and send it again; what you entered is kept.",
+      "open": "Add and send again",
+      "formNote": "Add what is missing. Submit sends this {{visit}} again."
+    }
   },
   "customers": {
     "title": "{{customers}}",
@@ -511,7 +517,9 @@
         "photo": "Photo needed",
         "signature": "Signature needed",
         "form": "Form needed",
-        "other": "More details needed ({{code}})"
+        "other": "More details needed ({{code}})",
+        "outcome": "Outcome needed",
+        "minimum_time": "The {{visit}} was shorter than the minimum time"
       },
       "commentLabel": "Comment",
       "commentRequired": "Enter a comment.",
@@ -591,7 +599,17 @@
     "checkInMarkedByCorrection": "{{date}} was marked by a correction without times, so this check-in cannot be added. It is the only copy of your times, so it stays on this phone: ask for an {{attendance}} correction with them.",
     "requestCorrection": "Ask for a correction",
     "waitsForCheckIn": "Waits until your {{attendance}} check-in of {{date}} reaches the server.",
-    "waitsForCheckInNoDate": "Waits until your {{attendance}} check-in reaches the server."
+    "waitsForCheckInNoDate": "Waits until your {{attendance}} check-in reaches the server.",
+    "completionFix": {
+      "help": "This {{visit}} was not completed on the server. It needs:",
+      "kept": "Open it, add what is missing and send it again. Everything you entered is kept.",
+      "open": "Open the {{visit}}"
+    },
+    "checkOutMarkedByCorrection": "{{date}} was marked by a correction without times, so this check-out at {{time}} cannot be added on its own. It is the only copy of that time, so it stays on this phone: ask for an {{attendance}} correction with it — the time is filled in.",
+    "checkOutMarkedByCorrectionNoTime": "{{date}} was marked by a correction without times, so this check-out cannot be added on its own. It stays on this phone: ask for an {{attendance}} correction with your check-out time.",
+    "correctionWaiting": "A correction for {{date}} is waiting for {{approval}}.",
+    "correctionWaitingSend": "A correction for {{date}} is on this phone, waiting to be sent.",
+    "openRecord": "Open {{record}}"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -1819,7 +1837,9 @@
     "listCut": "Showing {{count}} of {{total}}. Use the filters to see the rest.",
     "listCutNoTotal": "Showing the first {{count}}. Use the filters to see the rest.",
     "searchPeople": "Search by name or code",
-    "visitsDone": "{{visits}} done: {{counts}}"
+    "visitsDone": "{{visits}} done: {{counts}}",
+    "lastSeenOn": "Last seen {{date}}, {{time}}",
+    "mockLocationOn": "Fake location ({{date}})"
   },
   "files": {
     "pending_one": "1 photo or file waiting to upload",

@@ -1133,22 +1133,39 @@ export class SyncEngine {
    * remembers the refusal under the old one), keeping its place in the queue. Returns the op as it is now, or null when
    * it is not a refused (FAILED) op.
    */
-  resubmitWithPayload(operationId: string, patch: Record<string, unknown>): Promise<OutboxOperation | null> {
+  resubmitWithPayload(
+    operationId: string,
+    patch: Record<string, unknown>,
+    opts: {
+      /** Simulator round 5 H3: the payload is replaced, not merged (a completion entered again). */
+      replace?: boolean;
+      /** A new recorded time (a completion refused as too short is made again now). */
+      clientTime?: string;
+      localChange?: Record<string, unknown> | null;
+      /** Local writes that go with it, in the same transaction (the visit's copy, its evidence files). */
+      alongside?: (op: OutboxOperation) => Promise<void>;
+    } = {},
+  ): Promise<OutboxOperation | null> {
     return this.atomically(async () => {
       const op = await this.deps.store.get(operationId);
       if (!op || op.status !== 'FAILED') return null;
       const newId = this.deps.uuid();
       await this.deps.store.rekey(operationId, newId);
       await this.deps.store.update(newId, {
-        payload: { ...op.payload, ...patch },
+        payload: opts.replace ? { ...patch } : { ...op.payload, ...patch },
         status: 'QUEUED',
+        ...(opts.replace ? { attempts: 0 } : {}),
         nextAttemptAt: 0,
         lastErrorCode: null,
         lastErrorMessage: null,
         lastErrorDetails: null,
+        ...(opts.clientTime ? { clientTime: opts.clientTime } : {}),
+        ...(opts.localChange !== undefined ? { localChange: opts.localChange } : {}),
         updatedAt: this.now(),
       });
-      return this.deps.store.get(newId);
+      const next = await this.deps.store.get(newId);
+      if (next && opts.alongside) await opts.alongside(next);
+      return next;
     });
   }
 

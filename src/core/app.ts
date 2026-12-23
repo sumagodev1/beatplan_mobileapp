@@ -26,7 +26,7 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isNoAccess, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -51,7 +51,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
+import { initialState, needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
 import {
@@ -67,7 +67,7 @@ import { correctionState, trackingHolds } from './tracking/holds';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
-import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitCompletionExtras } from './fieldwork/visitWire';
+import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitActionWire, type VisitCompletionExtras, type VisitFollowUpWire, type VisitFormWire } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
@@ -79,7 +79,7 @@ import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from 
 import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
+import { canDiscard, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
@@ -106,7 +106,7 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
+import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
   leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
@@ -750,6 +750,12 @@ async function writePendingDecision(key: string, value: PendingDecision | null) 
 async function refreshCounts() {
   try {
     const counts = await engine.counts();
+    // Simulator round 5 L2: a customer that left the list with several edits is ONE issue on the Sync screen; the
+    // badges count it once too.
+    if (counts.failed > 1) {
+      const also = collapseLeftScope((await engine.listOperations()).filter((o) => o.status === 'FAILED')).also;
+      counts.failed -= [...also.values()].reduce((n, l) => n + l.length, 0);
+    }
     set({ counts });
     set({ fileCounts: fileCounts(await new SqliteFileRefStore(syncDb).listAll()) });
   } catch {
@@ -946,6 +952,8 @@ export const actions = {
       await migrateLegacyApprovals();
       await loadTerminology();
       await restoreFieldworkState();
+      // Simulator round 5 H3: also offline, before any visit is opened.
+      await repos.visits.restorePurposesFromCreates().catch(() => 0);
       await migrateStoredFileUris(await getDb(), DRAFT_ENTITY).catch(() => undefined);
       // Sim run 2 M5: files an older build lost through an old container path, but present now, upload again.
       await releaseFoundFiles(await getDb(), evidenceNamesOnPhone(), Date.now()).catch(() => 0);
@@ -1066,6 +1074,8 @@ export const actions = {
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
     try {
+      // Simulator round 5 H3: visits made before the purpose was kept with them take it from their CREATE.
+      await repos.visits.restorePurposesFromCreates().catch(() => 0);
       await releaseStuckCheckIns().catch(() => 0);
       await releaseCorrectionsHeldOnCheckIn().catch(() => 0);
       await loadServerDays().catch(() => undefined);
@@ -1582,6 +1592,113 @@ export const actions = {
     }
   },
   /**
+   * Simulator round 5 H3: the visit's completion the server refused for something added on the visit (photos,
+   * signature, the purpose's form, an outcome, the minimum time), or null. `missing` = the server's items
+   * (`minimum_time` for a too-short visit); `minutes` = lasted / required when the server said.
+   */
+  async refusedCompletion(visitId: string): Promise<{ operationId: string; missing: string[]; minutes: { lasted: number; required: number } | null; gps: boolean } | null> {
+    const wf = get().bootstrap?.workflows.visit;
+    for (const op of (await engine.unsyncedOpsFor(visitId)).filter((o) => o.entity === 'visit')) {
+      const r = completionRefusal(op, isCompletionOp(wf, op));
+      if (r) return { operationId: op.operationId, ...r, gps: r.missing.includes('gps') || needsGps(completionTransition(wf, op)) };
+    }
+    return null;
+  },
+  /**
+   * Simulator round 5 H3: "add what is missing and send again" — everything the refused completion carried goes back
+   * into the visit's Complete form (outcome, notes, follow-up, photos, signature, documents) and into the purpose
+   * form's draft (its answers and files), so the person sees it all again, adds what is missing and sends it. Nothing
+   * is removed: the op stays refused until it is sent again (`resendCompletion`). False when there is no such op.
+   */
+  async reopenRefusedCompletion(operationId: string): Promise<boolean> {
+    const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    if (!op || !completionRefusal(op, isCompletionOp(get().bootstrap?.workflows.visit, op))) return false;
+    const p = op.payload as Omit<VisitActionWire, 'form' | 'followUp'> & { form?: Partial<VisitFormWire>; followUp?: VisitFollowUpWire };
+    const stored = new Map((await new SqliteFileRefStore(syncDb).listAll()).map((f) => [f.id, f]));
+    const ref = (id: unknown, slot: 'photo' | 'signature' | 'doc') => {
+      const f = typeof id === 'string' ? stored.get(id) : undefined;
+      return f ? { ...newFileRefOf(f), slot } : null;
+    };
+    const files = [
+      ...(p.photoFileIds ?? []).map((id) => ref(id, 'photo')),
+      ref(p.signatureFileId, 'signature'),
+      ...(p.documentFileIds ?? []).map((id) => ref(id, 'doc')),
+    ].filter((f): f is NonNullable<typeof f> => !!f);
+    const fu = p.followUp;
+    const followUp = fu ? { kind: fu.kind, date: fu.date, note: fu.note ?? '', purposeCode: fu.purposeCode ?? null, taskCategoryCode: fu.taskCategoryCode ?? null } : null;
+    await actions.saveDraft(draftKey('visit', 'complete', op.entityId), { choice: p.outcome ?? null, notes: p.notes ?? '', ...(followUp ? { followUp } : {}) }, files as NewFileRef[]);
+    if (p.form && typeof p.form.formKey === 'string' && p.form.values && typeof p.form.values === 'object') {
+      const named = new Set<string>();
+      const walk = (v: unknown): void => (typeof v === 'string' ? void named.add(v) : Array.isArray(v) ? v.forEach(walk) : undefined);
+      Object.values(p.form.values).forEach(walk);
+      const formFiles = [...named].map((id) => stored.get(id)).filter((f): f is LocalFileRef => !!f).map(newFileRefOf);
+      await actions.saveDraft(visitFormDraftKey(op.entityId, p.form.formKey), p.form.values, formFiles);
+    }
+    return true;
+  },
+  /**
+   * Simulator round 5 H3: the refused completion goes again with what the person has now (the whole completion as
+   * entered, under a NEW operationId; the server judges it again). Files new since are queued with it, files taken out
+   * are dropped (never uploaded); the visit's copy shows the new completion. A completion refused as too short is
+   * made again now (its recorded time is now). One transaction with the outbox.
+   */
+  async resendCompletion(
+    operationId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}, files: readonly NewFileRef[] = [],
+    formFiles: readonly NewFileRef[] = [],
+  ) {
+    assertFieldAction('visit.execute');
+    const issues = completionExtrasIssues(extras);
+    if (extras.followUp && !followUpKinds(followUpModules(get().bootstrap)).includes(extras.followUp.kind)) issues.push({ path: 'followUp.kind', code: 'NOT_ALLOWED' });
+    if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
+    const wf = get().bootstrap?.workflows.visit;
+    const old = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    const refusal = old ? completionRefusal(old, isCompletionOp(wf, old)) : null;
+    if (!old || !refusal) throw new ApiError('NOT_FOUND', 'This completion is no longer waiting to be sent again', false);
+    const v = await repos.visits.get(old.entityId);
+    if (!v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
+    const tr = completionTransition(wf, old);
+    const missing: string[] = [];
+    if (needsGps(tr) && !loc) missing.push('gps');
+    if (needsComment(tr) && !notes?.trim()) missing.push('comment');
+    if (missing.length) throw new ApiError('EVIDENCE_REQUIRED', 'Add the required evidence', false, { missing });
+    const to = String((old.payload as { status?: unknown }).status ?? v.status);
+    const again = refusal.missing.includes('minimum_time');
+    const now = new Date().toISOString();
+    const named = extras.form ? formFilesOfVisit(filesFor(formFiles, extras.form.values, 'visit', v.id), v.id) : [];
+    const payload = visitActionWire({
+      ...extras, status: to, outcome, notes,
+      ...(needsComment(tr) && notes?.trim() ? { comment: notes.trim() } : {}),
+      ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}),
+    });
+    const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
+    const shown: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.map((k) => [k, extras[k] ?? null]));
+    shown[FOLLOW_UP_REQUESTED_KEY] = extras.followUp ? { ...extras.followUp, at: now } : undefined;
+    const local = { outcome, notes, ...(again || !v.completedAt ? { completedAt: now } : {}), ...(loc ? visitGpsPatch(to, loc) : {}) };
+    // Files of the refused completion that are not in this one: never uploaded now.
+    const keep = new Set([...(extras.photoFileIds ?? []), ...(extras.signatureFileId ? [extras.signatureFileId] : []), ...(extras.documentFileIds ?? []), ...named.map((f) => f.id)]);
+    const store = new SqliteFileRefStore(syncDb);
+    const before = await store.listAll();
+    const dropped = filesOfRemovedOps(before, [old.payload], new Set()).filter((f) => !keep.has(f.id));
+    const known = new Set(before.map((f) => f.id));
+    await engine.resubmitWithPayload(operationId, payload as Record<string, unknown>, {
+      replace: true,
+      ...(again ? { clientTime: now } : {}),
+      localChange: { ...local, ...Object.fromEntries(Object.entries(shown).map(([k, x]) => [k, x === undefined ? null : x])) },
+      alongside: async () => {
+        await repos.visits.upsert({ ...v, ...local });
+        await repos.visits.setExtras(v.id, Object.fromEntries(Object.entries({ ...(await repos.visits.extras(v.id)), ...shown }).filter(([, x]) => x !== undefined)));
+        for (const f of dropped) await store.remove(f.id);
+        for (const file of [...files, ...named]) if (!known.has(file.id)) await fileQueue.add({ ...file, ownerEntityId: file.ownerEntityId ?? v.id });
+      },
+    });
+    if (dropped.length) wipeEvidenceFiles(nativeFs, dropped.map((f) => resolveUri(f.localUri)), { folders: false });
+    if (extras.form) {
+      await actions.discardDraft(visitFormDraftKey(v.id, extras.form.formKey)).catch(() => undefined);
+      await actions.discardDraft(visitFormDraftKey(v.id, null)).catch(() => undefined);
+    }
+    await afterLocalWrite();
+  },
+  /**
    * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and
    * missing / older); NOT_CACHED = no copy and no connection (or the fetch failed); UNAVAILABLE = the organization does
    * not offer it to this person (not in the bootstrap's forms, or the server answers 403 / 404). `newer` = the phone
@@ -1655,6 +1772,11 @@ export const actions = {
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.visits.upsert(visit);
+      // Simulator round 5 H3: the purpose (and that the visit is unplanned) is kept with the visit where a pulled visit
+      // has it (its stored record), in the same transaction: the purpose's rules (form, photos, signature, minimum time,
+      // outcome) apply on the phone at once, as after a sync. Later local writes merge into this record; the server's
+      // copy (with the same purpose) replaces it once nothing of the visit waits.
+      await repos.visits.setExtras(visit.id, { purposeCode: purposeCode || null, source: 'UNPLANNED' });
       // H2: a customer created on this phone may not be on the server yet (queued, or refused as a duplicate): the
       // visit waits for that CREATE (like updateCustomer); "use existing" repoints and re-keys it.
       const ops = await engine.listOperations();
@@ -2163,7 +2285,9 @@ export const actions = {
     const wf = get().bootstrap?.workflows?.task;
     const status = typeof row?.record.status === 'string' ? row.record.status : null;
     const to = wf && status ? nextStateFor(wf, status, action) : null;
-    const next = row && to ? { current: row.record, status: to, statusCategory: stateOf(wf!, to)?.category ?? null } : null;
+    // Simulator round 5 H3 audit: the new state's own labels and category (never the old state's under the new code).
+    const toState = wf && to ? stateOf(wf, to) : undefined;
+    const next = row && to ? { current: row.record, status: to, statusCategory: toState?.category ?? null, statusLabels: (toState?.labels as Record<string, unknown> | undefined) ?? null } : null;
     await queueFieldOp(taskActionOp(id, action, row?.version ?? null, { ...evidence, ...(ids.length ? { evidenceFileIds: ids } : {}) }, next), files);
   },
   async taskProgress(id: string, note: string) {
@@ -2184,6 +2308,17 @@ export const actions = {
     const onItsWay = unsent.some((o) => o.op === 'CREATE' && o.status !== 'FAILED');
     const fresh = row?.version == null && !onItsWay;
     const op = expenseDraftOp(claimId, draft, fresh ? null : { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) });
+    // Simulator round 5 H3 audit: a claim made on this phone shows what the server's copy will say — the workflow's
+    // first state (so Submit is offered offline) and the policy's currency (list and Home totals) — until it comes.
+    if (op.local && !(typeof row?.record.status === 'string' && row.record.status)) {
+      const first = initialState(get().bootstrap?.workflows.expense_claim ?? { states: [], transitions: [] } as unknown as WorkflowDef);
+      const currency = typeof row?.record.currency === 'string' && row.record.currency ? row.record.currency : await storedExpenseCurrency(draft.periodTo);
+      op.local.record = {
+        ...op.local.record,
+        ...(first ? { status: first.code, statusCategory: first.category ?? null, statusLabels: first.labels ?? null } : {}),
+        ...(currency ? { currency } : {}),
+      };
+    }
     await queueFieldOp(op, files, fresh && unsent.length ? () => engine.closeForRecreate(unsent) : undefined);
     return claimId;
   },
@@ -2230,6 +2365,21 @@ export const actions = {
     cachedRead(`expenseDistance:${date}`, canViewExpenses(get().bootstrap), () => api.expenseDistance(date), (r) => parseWith(expenseDistanceSchema, r)),
   daySummary: (date: string) => cachedRead(`daySummary:${date}`, true, () => api.daySummary(date), (r) => parseWith(daySummarySchema, r)),
   attendanceHistory: (month: string) => cachedRead(`attendanceHistory:${month}`, true, () => api.attendanceHistory(month), (r) => (Array.isArray(r) ? parseAttendanceHistory(r) : null)),
+  /**
+   * Simulator round 5 L3: a correction of `date` already asked for — SENDING (on this phone, not sent yet) or PENDING
+   * (waiting for approval) — or null. The server takes one pending correction per day, so a second is not offered.
+   */
+  async correctionWaitingFor(date: string): Promise<'SENDING' | 'PENDING' | null> {
+    const unsent = new Set((await engine.listOperations()).filter((o) => o.entity === 'attendance_correction' && o.op === 'CREATE' && o.status !== 'SYNCED' && !(o.status === 'FAILED' && isFinalRefusal(o))).map((o) => o.entityId));
+    let found: 'SENDING' | 'PENDING' | null = null;
+    for (const r of await repos.fieldRecords.list('attendance_correction')) {
+      if (r.record.date !== date) continue;
+      if (unsent.has(r.id)) return 'SENDING';
+      const st = typeof r.record.status === 'string' ? r.record.status : null;
+      if (st === 'PENDING') found = 'PENDING';
+    }
+    return found;
+  },
   async myCorrections() {
     const r = await cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (x) => (Array.isArray(x) ? parseCorrections(x) : null));
     // Code review re-check P2: the server's rows are kept with the phone's own (field_records), so a decision is known
@@ -2654,7 +2804,10 @@ export const actions = {
       const st = await bg.status();
       // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
       // for the OS task (it may run without the app).
-      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null });
+      // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
+      const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
+      const from = begun ? Date.parse(begun) : NaN;
+      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from: Number.isFinite(from) ? from : null });
       await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
       if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
       trackerKey = JSON.stringify(cfg);
@@ -3129,6 +3282,24 @@ export const actions = {
  * §11.8.7: where a transition's position is kept, like the server — check-in GPS when the target state's category is
  * IN_PROGRESS, check-out GPS (with the time) for any other transition.
  */
+/** Simulator round 5 H3: the transition a queued visit ACTION makes (its action into the state it sends). */
+function completionTransition(wf: WorkflowDef | null | undefined, op: Pick<OutboxOperation, 'action' | 'payload'>): WorkflowTransition | undefined {
+  const to = (op.payload as { status?: unknown }).status;
+  return wf?.transitions.find((t) => t.action === op.action && t.to === to);
+}
+/** The op completes the visit: it moves it into a DONE-category state of the tenant's workflow. */
+function isCompletionOp(wf: WorkflowDef | null | undefined, op: Pick<OutboxOperation, 'entity' | 'action' | 'payload'>): boolean {
+  if (op.entity !== 'visit' || !wf) return false;
+  const to = (op.payload as { status?: unknown }).status;
+  return typeof to === 'string' && stateOf(wf, to)?.category === 'DONE';
+}
+/** A stored file reference as the screens hold it (to put it back into a draft). */
+function newFileRefOf(f: LocalFileRef): NewFileRef {
+  return {
+    id: f.id, purpose: f.purpose, localUri: f.localUri, mime: f.mime, sizeBytes: f.sizeBytes, sha256: f.sha256, parentType: f.parentType, parentId: f.parentId,
+    ownerEntityId: f.ownerEntityId, fileName: f.fileName, capturedAt: f.capturedAt, lat: f.lat, lng: f.lng,
+  };
+}
 function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
   const wf = get().bootstrap?.workflows.visit;
   const category = wf ? stateOf(wf, targetState)?.category : undefined;
@@ -3711,6 +3882,21 @@ async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise
     if (epoch === sessionEpoch) await forgetRead(key).catch(() => undefined);
     return { cached: null, error: e };
   }
+}
+/** The currency of the expense policy kept on the phone (for that date, else the latest kept), or null. */
+async function storedExpenseCurrency(date: string): Promise<string | null> {
+  const of = async (key: string) => {
+    const raw = await sessionVault.getJSON<{ data: unknown }>(FIELD_READ_PREFIX + key).catch(() => null);
+    const p = raw ? parseExpensePolicy(raw.data) : null;
+    return p && typeof p.currency === 'string' && p.currency ? p.currency : null;
+  };
+  const exact = await of(`expensePolicy:${date}`);
+  if (exact) return exact;
+  for (const key of (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:expensePolicy:`).catch(() => null)) ?? []) {
+    const c = await of(key);
+    if (c) return c;
+  }
+  return null;
 }
 async function forgetRead(key: string) {
   await sessionVault.remove(FIELD_READ_PREFIX + key);

@@ -135,3 +135,73 @@ export function correctionPrefill(
   const inAt = typeof p.checkInAt === 'string' ? p.checkInAt : null;
   return { date, kind: checkOutAt ? 'WRONG_TIME' : 'MISSED_CHECK_IN', in: inAt ? clock(inAt) : null, out: checkOutAt ? clock(checkOutAt) : null };
 }
+
+/** PHASE7 §11.7.4: the server refused an op until evidence is added (`details.missing`: gps / comment / …). */
+export const EVIDENCE_REQUIRED = 'EVIDENCE_REQUIRED';
+/** Evidence kinds the phone can add from Sync › Issues (others — photo, signature, form — arrive in Phase 9). */
+export const RESOLVABLE_EVIDENCE: ReadonlySet<string> = new Set(['gps', 'comment']);
+
+/**
+ * What an op refused with EVIDENCE_REQUIRED lacks (`details.missing`, else `details.anyOf`), or null for any other op.
+ * An empty list = the server named nothing (the generic text applies).
+ */
+export function evidenceMissing(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): string[] | null {
+  if (op.status !== 'FAILED' || op.lastErrorCode !== EVIDENCE_REQUIRED) return null;
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const list = Array.isArray(d.missing) && d.missing.length ? d.missing : Array.isArray(d.anyOf) ? d.anyOf : [];
+  return [...new Set(list.filter((k): k is string => typeof k === 'string' && k.length > 0))];
+}
+
+/** The user can add everything that is missing on the phone (comment typed, GPS captured) and send again. */
+export function evidenceResolvable(missing: readonly string[] | null): boolean {
+  return !!missing && missing.length > 0 && missing.every((k) => RESOLVABLE_EVIDENCE.has(k));
+}
+
+/**
+ * Simulator round 5 H3: a refused completion of a visit that the person fixes ON THE VISIT (photos, signature, the
+ * purpose's form, an outcome, the minimum time — what the Sync card cannot add): the missing items (server words:
+ * `details.missing`, or `minimum_time` for a MIN_DURATION refusal), or null for any other op. `isCompletion` = the op
+ * moves the visit to a DONE-category state (the tenant's workflow decides). Never only "Remove": the visit opens with
+ * everything entered before, the person adds what is missing and sends it again.
+ */
+export function completionRefusal(
+  op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
+  isCompletion: boolean,
+): { missing: string[]; minutes: { lasted: number; required: number } | null } | null {
+  if (op.entity !== 'visit' || op.op !== 'ACTION' || op.status !== 'FAILED' || !isCompletion) return null;
+  const evidence = evidenceMissing(op);
+  if (evidence) return evidenceResolvable(evidence) ? null : { missing: evidence, minutes: null };
+  if (op.lastErrorCode !== 'VALIDATION_FAILED') return null;
+  const issues = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
+  const hit = Array.isArray(issues) ? (issues as { code?: unknown; params?: Record<string, unknown> }[]).find((i) => i?.code === 'MIN_DURATION') : undefined;
+  if (!hit) return null;
+  const p = hit.params ?? {};
+  const lasted = typeof p.actualMinutes === 'number' ? p.actualMinutes : typeof p.minutes === 'number' ? p.minutes : null;
+  const required = typeof p.minMinutes === 'number' ? p.minMinutes : typeof p.required === 'number' ? p.required : null;
+  return { missing: ['minimum_time'], minutes: lasted !== null && required !== null ? { lasted: Math.floor(lasted), required } : null };
+}
+
+/** §11.8.7: the op's customer left the user's list (the pull tombstoned it); the change was kept, not sent. */
+export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
+}
+
+/**
+ * Simulator round 3: a customer that left the user's list with several edits waiting is ONE issue (it was one card per
+ * edit). The oldest edit stands for the customer; `also` = its later edits, retried or removed with it.
+ */
+export function collapseLeftScope(failed: readonly OutboxOperation[]): { shown: OutboxOperation[]; also: Map<string, OutboxOperation[]> } {
+  const head = new Map<string, OutboxOperation>();
+  const also = new Map<string, OutboxOperation[]>();
+  const shown: OutboxOperation[] = [];
+  for (const o of [...failed].sort((a, b) => a.seq - b.seq)) {
+    if (o.entity !== 'customer' || !customerLeftScope(o)) continue;
+    const h = head.get(o.entityId);
+    if (h) also.set(h.operationId, [...(also.get(h.operationId) ?? []), o]);
+    else head.set(o.entityId, o);
+  }
+  const extra = new Set([...also.values()].flat().map((o) => o.operationId));
+  for (const o of failed) if (!extra.has(o.operationId)) shown.push(o);
+  return { shown, also };
+}

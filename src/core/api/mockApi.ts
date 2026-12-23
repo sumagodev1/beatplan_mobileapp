@@ -417,6 +417,10 @@ export function createMockApi(deps: {
         const rec = {
           id: op.entityId, customerId: payload.customerId, plannedDate: payload.plannedDate, sequence: payload.sequence ?? 0, status: wanted ?? first?.code ?? 'PLANNED',
           outcome: null, notes: payload.notes ?? null, missedReason: null, checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, _seq: 0,
+          // Simulator round 5 H3 (visit-execution.service create): the purpose and source are stored with the visit and
+          // sent back with it — the completion rules read them (the mock dropped them, so its rules were too soft).
+          purposeCode: typeof payload.purposeCode === 'string' && payload.purposeCode ? payload.purposeCode : null,
+          source: wanted && wanted !== first?.code ? 'UNPLANNED' : 'PLANNED',
         } as Rec;
         put('visit', rec);
         return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
@@ -591,10 +595,32 @@ export function createMockApi(deps: {
           return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'The attendance day is already checked out', details: { reason: 'DAY_CHECKED_OUT', permanent: true } } };
         }
       }
-      if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: now, checkInLat: lat ?? null, checkInLng: lng ?? null });
-      else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: now, checkOutLat: lat, checkOutLng: lng });
+      // The recorded time (the server's recordedTime): the phone's time of the action, never in the future.
+      const at = typeof op.clientTime === 'string' && op.clientTime && op.clientTime <= now ? op.clientTime : now;
+      if (category === 'IN_PROGRESS') Object.assign(payload, { checkInAt: at, checkInLat: lat ?? null, checkInLng: lng ?? null });
+      else if (lat != null && lng != null) Object.assign(payload, { checkOutAt: at, checkOutLat: lat, checkOutLng: lng });
       if (category === 'DONE') {
-        payload.completedAt = now;
+        // Simulator round 5 H3 (mirrors visit-execution + visit-rules missingEvidence): the purpose's rules (else the
+        // policy's) — photos / signature (soft: refused under evidenceMissingAction BLOCK), the purpose's required form
+        // and an outcome (hard: always refused). Evidence already on the visit counts (the server counts its files).
+        const pol = (demoBootstrap.visitRules ?? demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
+        const purposes = Array.isArray(pol.purposes) ? (pol.purposes as Record<string, unknown>[]) : [];
+        const purpose = typeof current.purposeCode === 'string' ? (purposes.find((x) => x.code === current.purposeCode) ?? null) : null;
+        const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+        const photos = new Set([...ids(current.photoFileIds), ...ids(payload.photoFileIds)]).size;
+        const signed = !!(payload.signatureFileId ?? current.signatureFileId);
+        const formSent = !!payload.form || !!current.formSubmissionId;
+        const outcomes = ids((payload.outcomes as { code?: unknown }[] | undefined)?.map((o) => o?.code)).length + (payload.outcome || current.outcome ? 1 : 0);
+        const photoMin = typeof purpose?.photoMin === 'number' ? purpose.photoMin : pol.photoRequired === true ? 1 : 0;
+        const sigNeeded = typeof purpose?.signatureRequired === 'boolean' ? purpose.signatureRequired : pol.signatureRequired === true;
+        const ev = tr?.evidence ?? {};
+        const soft = [...(photos < Math.max(photoMin, ev.photo ? 1 : 0) ? ['photo'] : []), ...((sigNeeded || ev.signature) && !signed ? ['signature'] : [])];
+        const hard = [...((purpose?.formRequired === true || !!ev.form) && !formSent ? ['form'] : []), ...(purpose?.outcomeRequired === true && outcomes === 0 ? ['outcome'] : [])];
+        const refuse = [...hard, ...(pol.evidenceMissingAction === 'FLAG' ? [] : soft)];
+        if (refuse.length) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'EVIDENCE_REQUIRED', message: 'Add the required evidence', details: { missing: refuse } } };
+        if (soft.length) payload.flags = [...new Set([...((current.flags as string[] | undefined) ?? []), 'EVIDENCE_MISSING'])];
+        if (payload.form) payload.formSubmissionId = `fs-${op.operationId}`;
+        payload.completedAt = at;
         // forms.service submit (visit-execution): the purpose form's file values are attached to the submission.
         const form = payload.form as { values?: unknown } | undefined;
         if (form?.values) {
@@ -603,11 +629,11 @@ export function createMockApi(deps: {
           walk(form.values);
           if (ids.length) await field.attachFiles(ids, 'FORM_FILE', { type: 'form_submission', id: `fs-${op.operationId}` });
         }
-        // §11.12 (mirrors visit-execution): shorter than visit.minDurationMin → refused (BLOCK, details for the phone's
-        // "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG).
-        const pol = (demoBootstrap.visitRules ?? demoBootstrap.policy?.visit ?? {}) as Record<string, unknown>;
-        const minDur = typeof pol.minDurationMin === 'number' ? pol.minDurationMin : null;
-        const lasted = typeof current.checkInAt === 'string' ? Math.floor((Date.now() - Date.parse(current.checkInAt)) / 60_000) : null;
+        // §11.12 (mirrors visit-execution): shorter than the purpose's / visit.minDurationMin → refused (BLOCK, details
+        // for the phone's "lasted X min; minimum Y min") or completed with SHORT_DURATION (FLAG). Measured to the
+        // recorded completion time (the op's clientTime), like the server.
+        const minDur = typeof purpose?.minDurationMin === 'number' ? purpose.minDurationMin : typeof pol.minDurationMin === 'number' ? pol.minDurationMin : null;
+        const lasted = typeof current.checkInAt === 'string' ? Math.max(0, Math.floor((Date.parse(at) - Date.parse(current.checkInAt)) / 60_000)) : null;
         if (minDur !== null && lasted !== null && lasted < minDur) {
           if (pol.shortDurationAction !== 'FLAG') {
             return {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Alert, Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -115,7 +115,9 @@ function VisitScreen() {
       : null;
     // Sim run 2 L8: a team member's customer that is not on this phone: the name the visit carries, if any.
     const carriedName = typeof extras.customerName === 'string' && extras.customerName ? extras.customerName : null;
-    return { visit, customer, carriedName, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+    // Simulator round 5 H3: a completion the server refused for something added here (photos, form, minimum time …).
+    const fix = visit ? await actions.refusedCompletion(visit.id) : null;
+    return { visit, customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
   }, [id, plansOn, meId, zone]);
   const today = useOrgToday();
   const online = useApp((s) => s.online);
@@ -184,36 +186,43 @@ function VisitScreen() {
     [mode, choice, notes, followUp, photos, signature, docs],
   );
   const autosave = useDraftAutosave(dKey, completeSnap, draftLoaded && mode === 'complete', { auto: true });
+  /** Puts a saved Complete draft back on screen (after an app kill, or a refused completion opened again). */
+  const applyDraft = useCallback((d: Awaited<ReturnType<typeof actions.loadDraft>>) => {
+    if (d) {
+      const v = d.values as { choice?: string | null; notes?: string; followUp?: FollowUpDraft };
+      const of = (want: string) =>
+        d.files.filter((f) => (f as NewFileRef & { slot?: string }).slot === want).map((f) => {
+          const { slot: _slot, ...ref } = f as NewFileRef & { slot?: string };
+          return ref as NewFileRef;
+        });
+      setChoice(v.choice ?? null);
+      setNotes(v.notes ?? '');
+      setFollowUp(v.followUp ? { ...EMPTY_FOLLOW_UP, ...v.followUp } : EMPTY_FOLLOW_UP);
+      setPhotos(of('photo'));
+      setDocs(of('doc'));
+      setSignature(of('signature')[0] ?? null);
+      setCompleteOpenedAt(Date.now());
+      setMode('complete');
+      setDraftRestored(true);
+    }
+    setDraftLoaded(true);
+  }, []);
   useEffect(() => {
     let alive = true;
     void actions.loadDraft(dKey).then(
-      (d) => {
-        if (!alive) return;
-        if (d) {
-          const v = d.values as { choice?: string | null; notes?: string; followUp?: FollowUpDraft };
-          const of = (want: string) =>
-            d.files.filter((f) => (f as NewFileRef & { slot?: string }).slot === want).map((f) => {
-              const { slot: _slot, ...ref } = f as NewFileRef & { slot?: string };
-              return ref as NewFileRef;
-            });
-          setChoice(v.choice ?? null);
-          setNotes(v.notes ?? '');
-          setFollowUp(v.followUp ? { ...EMPTY_FOLLOW_UP, ...v.followUp } : EMPTY_FOLLOW_UP);
-          setPhotos(of('photo'));
-          setDocs(of('doc'));
-          setSignature(of('signature')[0] ?? null);
-          setCompleteOpenedAt(Date.now());
-          setMode('complete');
-          setDraftRestored(true);
-        }
-        setDraftLoaded(true);
-      },
+      (d) => alive && applyDraft(d),
       () => alive && setDraftLoaded(true),
     );
     return () => {
       alive = false;
     };
-  }, [dKey]);
+  }, [dKey, applyDraft]);
+  /** Simulator round 5 H3: the refused completion comes back into Complete with all it carried. */
+  const reopenFix = async () => {
+    if (!data?.fix) return;
+    setErr(null);
+    if (await actions.reopenRefusedCompletion(data.fix.operationId).catch(() => false)) applyDraft(await actions.loadDraft(dKey).catch(() => null));
+  };
 
   const vf = useVisitForm(id, formNeed, mode === 'complete', today);
   /** Review 2 #4: the person already said to complete without the saved answers of a form that cannot be shown. */
@@ -388,7 +397,11 @@ function VisitScreen() {
       };
       const files = [...photos, ...(signature ? [signature] : []), ...docs];
       // Review 2 #17: autosave stops only once the completion is queued (a refusal here keeps the last edits saved).
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files))) {
+      const fix = data?.fix ?? null;
+      const send = fix
+        ? async () => actions.resendCompletion(fix.operationId, v.data.outcome, v.data.notes, await locate(fix.gps), extras, files, vf.session.files)
+        : async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files);
+      if (await run(send)) {
         vf.session.settle();
         // an autosave that ran while the completion was queued must not bring the sent answers back
         if (form) await vf.session.discard().catch(() => undefined);
@@ -557,6 +570,18 @@ function VisitScreen() {
         </Card>
       ) : null}
 
+      {data?.fix && own ? (
+        <Card testID="visit-fix">
+          <Body style={{ color: theme.danger, fontWeight: '700' }}>{t('visit.fix.title')}</Body>
+          <Body>{mode === 'complete' ? t('visit.fix.formNote') : t('visit.fix.body')}</Body>
+          {data.fix.missing.map((k) => (
+            <Body key={k} testID={`visit-fix-kind-${k}`} muted>
+              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+            </Body>
+          ))}
+          {mode === null ? <Button testID="visit-fix-open" icon="checklist" title={t('visit.fix.open')} onPress={() => fieldAction(() => void reopenFix())} /> : null}
+        </Card>
+      ) : null}
       {mode === null ? (
         <>
           {acts.includes('check_in') && primary !== 'check_in' ? (

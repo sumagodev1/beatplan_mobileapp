@@ -11,16 +11,17 @@ import { router } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
 import { checkInMarkedByCorrection, correctionPrefill } from '../../../core/sync/refusals';
 import { orgTimeZone, zonedParts } from '../../../core/orgTime';
-import { ALERT_TABS, alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, collapseLeftScope, conflictValue, customerConflictLines, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
+import { ALERT_TABS, alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, collapseLeftScope, conflictValue, customerConflictLines, recordConflictLines, completionRefusal, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
-import { parseSchema } from '../../../ui/forms/formSession';
+import { fieldLabelOf, parseSchema } from '../../../ui/forms/formSession';
 import { WaitingComments } from '../../../ui/taskComments';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
-import { formatDate, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../../../i18n';
+import { refusedFieldLabels } from '../../../core/api/errorText';
+import { formatDate, formatDateTime, formatDay, formatTime, isSupported, LOCALE_TAG } from '../../../i18n';
 import { actionLabel as transitionLabel, label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
@@ -177,6 +178,7 @@ export default function SyncCentre() {
           laterEdits={laterEditsOf(op, ops)}
           sameCustomer={leftScopeGroups.also.get(op.operationId) ?? []}
           dependents={dependentsCount(op, ops)}
+          head={op.lastErrorCode === DEPENDENCY_REFUSED ? (ops.find((o) => o.operationId === ((op.lastErrorDetails as { dependsOn?: unknown } | null)?.dependsOn ?? op.dependsOn)) ?? null) : null}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
       ))}
@@ -242,18 +244,30 @@ const CODE_LISTS = [...Object.values(CODE_FIELDS), MASTER_LIST.attendanceCorrect
  * Code review H1 #5: a check-in refused because the day was marked present by a correction without times. It is the
  * only copy of the person's times (no Remove, no Retry): they go into a correction request, filled in from the phone.
  */
-function MarkedByCorrection({ op }: { op: OutboxOperation }) {
+function MarkedByCorrection({ op, checkOut = null }: { op: OutboxOperation; checkOut?: OutboxOperation | null }) {
   const { t, i18n } = useTranslation();
   const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
   const me = useApp((s) => s.bootstrap?.user.id ?? null);
   const date = String((op.lastErrorDetails as { date?: unknown } | null)?.date ?? op.payload.date ?? '');
   const day = useLocalQuery(async () => (date ? repos.attendance.forDate(date, me) : null), [op.operationId, date]);
-  const out = day.data && day.data.id === op.entityId ? day.data.checkOutAt : null;
-  const prefill = correctionPrefill(op, out ?? null, (iso) => zonedParts(iso, zone)?.time ?? null);
+  // Simulator round 5 M1: the check-out card carries its own time (the only copy of it) into the same request.
+  const outAt = checkOut ? checkOutTimeOf(checkOut) : day.data && day.data.id === op.entityId ? day.data.checkOutAt : null;
+  const prefill = correctionPrefill(op, outAt ?? null, (iso) => zonedParts(iso, zone)?.time ?? null);
+  // Simulator round 5 L3: a correction of that day already asked for is said, and not asked for twice.
+  const waiting = useLocalQuery(async () => (date ? actions.correctionWaitingFor(date) : null), [op.operationId, date, checkOut?.operationId]);
+  const when = formatDate(date, i18n.language);
   return (
     <>
-      <Body testID="op-check-in-marked-by-correction">{t('sync.checkInMarkedByCorrection', { date: formatDate(date, i18n.language) })}</Body>
-      {prefill ? (
+      {checkOut ? (
+        <Body testID="op-check-out-marked-by-correction">
+          {outAt ? t('sync.checkOutMarkedByCorrection', { date: when, time: formatTime(outAt, i18n.language) }) : t('sync.checkOutMarkedByCorrectionNoTime', { date: when })}
+        </Body>
+      ) : (
+        <Body testID="op-check-in-marked-by-correction">{t('sync.checkInMarkedByCorrection', { date: when })}</Body>
+      )}
+      {waiting.data ? (
+        <Body testID="op-correction-waiting" muted>{t(waiting.data === 'SENDING' ? 'sync.correctionWaitingSend' : 'sync.correctionWaiting', { date: when })}</Body>
+      ) : prefill && !waiting.loading ? (
         <Button
           testID="op-request-correction"
           icon="attendance"
@@ -267,12 +281,26 @@ function MarkedByCorrection({ op }: { op: OutboxOperation }) {
           }
         />
       ) : null}
-      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: checkOut ? `${DEPENDENCY_REFUSED} · ${String((op.lastErrorDetails as { reason?: unknown } | null)?.reason ?? op.lastErrorCode)}` : op.lastErrorCode })}</Body>
     </>
   );
 }
+/** Simulator round 5 L1: the screen of the record a refused change belongs to (null = none on the phone). */
+function recordLink(op: OutboxOperation, entityKey: string | null): { pathname: string; params: Record<string, string> } | null {
+  if (op.entity === 'entity_record') return entityKey ? { pathname: '/(app)/records/[entity]/edit', params: { entity: entityKey, id: op.entityId } } : null;
+  if (op.entity === 'customer') return { pathname: '/(app)/customer/[id]', params: { id: op.entityId } };
+  if (op.entity === 'visit') return { pathname: '/(app)/visit/[id]', params: { id: op.entityId } };
+  if (op.entity === 'task') return { pathname: '/(app)/tasks/[id]', params: { id: op.entityId } };
+  if (op.entity === 'expense_claim') return { pathname: '/(app)/expenses/[id]', params: { id: op.entityId } };
+  return null;
+}
+/** The time of a queued check-out: what the phone recorded (its local change), else when it was made. */
+function checkOutTimeOf(op: OutboxOperation): string | null {
+  const at = op.localChange?.checkOutAt;
+  return typeof at === 'string' && at ? at : op.clientTime || null;
+}
 
-function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; waitsForCheckIn?: { date: string | null } | null; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; errorText: (code: string, details?: unknown) => string }) {
+function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], head = null, errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; waitsForCheckIn?: { date: string | null } | null; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; head?: OutboxOperation | null; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   const taskWf = useApp((s) => s.bootstrap?.workflows.task);
@@ -317,7 +345,9 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
     return l && l !== v ? l : null;
   };
   // Simulator low: "The change:" is followed by what the change was — its fields, else the card's title.
-  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(Object.assign({}, op.payload, ...sameCustomer.map((o) => o.payload)), t, i18n.language, (k) => i18n.exists(k), codeLabel) || title}`;
+  // Simulator round 5 M1: a check-out is said with its time ("Check-out: 18:57"), never "Check-out: Yes".
+  const shownPayload = (o: OutboxOperation) => (o.entity === 'attendance' && o.payload.checkOut === true ? { ...o.payload, checkOut: checkOutTimeOf(o) ?? o.payload.checkOut } : o.payload);
+  const changeText = () => `${t('sync.theChange')}\n${payloadSummary(Object.assign({}, shownPayload(op), ...sameCustomer.map(shownPayload)), t, i18n.language, (k) => i18n.exists(k), codeLabel) || title}`;
   const confirmDiscard = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardConfirmBody'), changeText()].join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -339,7 +369,12 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
   const onServer = alreadyOnServer(op);
   // M1: any refused op may be removed (confirmed; the server's copy is loaded again) — except the flows of their own.
   const online = useApp((s) => s.online);
-  const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op);
+  // Simulator round 5 H3: a refused completion is fixed on the visit (everything entered is kept): never only Remove.
+  const completion = completionRefusal(op, op.entity === 'visit' && !!wf && stateOf(wf, String((op.payload as { status?: unknown }).status ?? ''))?.category === 'DONE');
+  // Simulator round 5 M1: a check-out behind a check-in refused because a correction marked the day: the only copy of
+  // its time — never removed from here, taken into the same correction request.
+  const behindCorrection = op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_REFUSED && op.entity === 'attendance' && !!head && checkInMarkedByCorrection(head) ? head : null;
+  const removable = canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op) && !completion && !behindCorrection;
   const confirmDiscardUnsendable = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -357,6 +392,14 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
     const ent = key ? (await actions.storedEntities()).find((e) => e.key === key) ?? null : null;
     return { ent, schema: parseSchema(ent?.definition.schema) };
   }, [op.operationId]);
+  // Simulator round 5 L1: a record refused for its fields names them here and opens the record (its screen marks them).
+  const refusedFields =
+    op.status === 'FAILED' && op.lastErrorCode === 'VALIDATION_FAILED'
+      ? refusedFieldLabels(new ApiError('VALIDATION_FAILED', '', false, op.lastErrorDetails ?? undefined), (k) =>
+          op.entity === 'entity_record' ? fieldLabelOf(recordInfo.data?.schema, k, i18n.language) : i18n.exists(`sync.field.${k}`) ? t(`sync.field.${k}`) : null,
+        )
+      : [];
+  const link = recordLink(op, recordInfo.data?.ent?.key ?? (typeof p.entityKey === 'string' ? p.entityKey : null));
   const entityName = recordInfo.data?.ent ? label(recordInfo.data.ent.labels, i18n.language, recordInfo.data.ent.key) : t(`sync.entity.${op.entity}`, { defaultValue: t('sync.entity.record') });
   const recordLines =
     op.status !== 'CONFLICT'
@@ -430,6 +473,8 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
           <Button testID="resolve-duplicate" icon="checklist" title={t('sync.resolveDuplicate')} loading={dupBusy} onPress={() => setDupOpen(true)} />
           <DuplicateSheet visible={dupOpen} candidates={candidates} source="server" laterEdits={laterEdits} onChoose={(c) => void chooseDuplicate(c)} onClose={() => setDupOpen(false)} />
         </>
+      ) : completion ? (
+        <CompletionFix op={op} refusal={completion} />
       ) : missing ? (
         <EvidenceFix op={op} missing={missing} />
       ) : customerLeftScope(op) ? (
@@ -491,6 +536,8 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
           <Body testID="op-already-on-server">{t('sync.alreadyOnServer')}</Body>
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
         </>
+      ) : behindCorrection ? (
+        <MarkedByCorrection op={behindCorrection} checkOut={op} />
       ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_REFUSED ? (
         <>
           <Body testID="op-dependency-refused">{t('sync.dependencyRefused')}</Body>
@@ -513,12 +560,14 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
       ) : op.lastErrorCode && op.status !== 'CONFLICT' ? (
         <>
           <Body muted>{errorText(op.lastErrorCode, op.lastErrorDetails)}</Body>
+          {refusedFields.length ? <Body testID="op-refused-fields">{t('field.refusedFields', { count: refusedFields.length, fields: refusedFields.join(', ') })}</Body> : null}
+          {refusedFields.length && link ? <Button testID="op-open-record" variant="secondary" icon="edit" title={t('sync.openRecord', { record: entityName })} onPress={() => router.push(link as never)} /> : null}
           {op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY' ? (
             <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           ) : null}
         </>
       ) : null}
-      {(op.status === 'FAILED' && !duplicate && !leftScope && !retryUseless(op) && !evidenceResolvable(missing)) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
+      {(op.status === 'FAILED' && !duplicate && !leftScope && !retryUseless(op) && !evidenceResolvable(missing) && !completion && !behindCorrection) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />
       ) : null}
       {removable ? (
@@ -605,6 +654,31 @@ function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }
           onPress={() => (needsGps ? fieldAction(() => void send()) : void send())}
         />
       ) : null}
+    </>
+  );
+}
+
+/**
+ * Simulator round 5 H3 — a completion the server refused for something added on the visit (photos, signature, the
+ * purpose's form, an outcome, the minimum time): what is missing in words, and the visit opened to add it; everything
+ * entered before (outcome, notes, photos, form answers, follow-up) comes back with it and is sent again from there.
+ */
+function CompletionFix({ op, refusal }: { op: OutboxOperation; refusal: NonNullable<ReturnType<typeof completionRefusal>> }) {
+  const { t } = useTranslation();
+  const kinds = refusal.missing;
+  const code = op.lastErrorCode === EVIDENCE_REQUIRED ? (kinds.length ? `${EVIDENCE_REQUIRED} · ${kinds.join(', ')}` : EVIDENCE_REQUIRED) : `${op.lastErrorCode ?? ''} · MIN_DURATION`;
+  return (
+    <>
+      <Body testID="op-completion-fix">{t('sync.completionFix.help')}</Body>
+      {kinds.map((k) => (
+        <Body key={k} testID={`op-evidence-kind-${k}`} muted>
+          {`• ${k === 'minimum_time' && refusal.minutes ? t('errors.field.MIN_DURATION_n', { minutes: refusal.minutes.lasted, required: refusal.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+        </Body>
+      ))}
+      {kinds.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
+      <Body testID="op-completion-fix-kept" muted>{t('sync.completionFix.kept')}</Body>
+      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code })}</Body>
+      <Button testID="op-completion-open" icon="visit" title={t('sync.completionFix.open')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id: op.entityId } })} />
     </>
   );
 }

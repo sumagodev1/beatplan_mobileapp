@@ -5,9 +5,12 @@ import { FIELD_REASONS } from '../core/api/errorText';
  * never an issue (red) and never in alert badges.
  */
 import { isModuleEnabled, showsSubscriptionInactive, type ModuleSet } from '../core/modules';
-import { CUSTOMER_LEFT_SCOPE, isHeldOp, permanentForbidden, type OutboxOperation } from '../core/sync/types';
+import { isHeldOp, permanentForbidden, type OutboxOperation } from '../core/sync/types';
 import { forbiddenInfo, LOCATION_DISCLOSURE_REASON } from '../core/authz';
-export { alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, correctionNeeded, DUPLICATE, leftScopeIssue, retryUseless } from '../core/sync/refusals';
+export {
+  alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, completionRefusal, correctionNeeded, DUPLICATE, EVIDENCE_REQUIRED, evidenceMissing,
+  evidenceResolvable, leftScopeIssue, RESOLVABLE_EVIDENCE, retryUseless, collapseLeftScope, customerLeftScope,
+} from '../core/sync/refusals';
 
 export type SyncTab = 'queue' | 'conflicts' | 'failed' | 'hold';
 export const SYNC_TABS: readonly SyncTab[] = ['queue', 'conflicts', 'failed', 'hold'];
@@ -25,25 +28,6 @@ export function syncTabCounts(lists: Record<SyncTab, readonly unknown[]>, files:
     failed: lists.failed.length + files.failed + files.missing,
     hold: lists.hold.length + files.held,
   };
-}
-
-/**
- * Simulator round 3: a customer that left the user's list with several edits waiting is ONE issue (it was one card per
- * edit). The oldest edit stands for the customer; `also` = its later edits, retried or removed with it.
- */
-export function collapseLeftScope(failed: readonly OutboxOperation[]): { shown: OutboxOperation[]; also: Map<string, OutboxOperation[]> } {
-  const head = new Map<string, OutboxOperation>();
-  const also = new Map<string, OutboxOperation[]>();
-  const shown: OutboxOperation[] = [];
-  for (const o of [...failed].sort((a, b) => a.seq - b.seq)) {
-    if (o.entity !== 'customer' || !customerLeftScope(o)) continue;
-    const h = head.get(o.entityId);
-    if (h) also.set(h.operationId, [...(also.get(h.operationId) ?? []), o]);
-    else head.set(o.entityId, o);
-  }
-  const extra = new Set([...also.values()].flat().map((o) => o.operationId));
-  for (const o of failed) if (!extra.has(o.operationId)) shown.push(o);
-  return { shown, also };
 }
 
 export function groupOperations(ops: readonly OutboxOperation[]): Record<SyncTab, OutboxOperation[]> {
@@ -149,32 +133,6 @@ export function forbiddenText(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
   };
 }
 
-/** PHASE7 §11.7.4: the server refused an op until evidence is added (`details.missing`: gps / comment / …). */
-export const EVIDENCE_REQUIRED = 'EVIDENCE_REQUIRED';
-/** Evidence kinds the phone can add from Sync › Issues (others — photo, signature, form — arrive in Phase 9). */
-export const RESOLVABLE_EVIDENCE: ReadonlySet<string> = new Set(['gps', 'comment']);
-
-/**
- * What an op refused with EVIDENCE_REQUIRED lacks (`details.missing`, else `details.anyOf`), or null for any other op.
- * An empty list = the server named nothing (the generic text applies).
- */
-export function evidenceMissing(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): string[] | null {
-  if (op.status !== 'FAILED' || op.lastErrorCode !== EVIDENCE_REQUIRED) return null;
-  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
-  const list = Array.isArray(d.missing) && d.missing.length ? d.missing : Array.isArray(d.anyOf) ? d.anyOf : [];
-  return [...new Set(list.filter((k): k is string => typeof k === 'string' && k.length > 0))];
-}
-
-/** The user can add everything that is missing on the phone (comment typed, GPS captured) and send again. */
-export function evidenceResolvable(missing: readonly string[] | null): boolean {
-  return !!missing && missing.length > 0 && missing.every((k) => RESOLVABLE_EVIDENCE.has(k));
-}
-
-/** §11.8.7: the op's customer left the user's list (the pull tombstoned it); the change was kept, not sent. */
-export function customerLeftScope(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastErrorDetails'>): boolean {
-  const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
-  return op.lastErrorCode === CUSTOMER_LEFT_SCOPE.code && d.reason === CUSTOMER_LEFT_SCOPE.reason;
-}
 
 /**
  * What the Conflict Manager shows for each copy. A customer edit compares the fields the edit changed (its payload),

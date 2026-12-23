@@ -23,7 +23,12 @@ import { GpsBuffer, type SampleStore } from './buffer';
 
 export const TRACKING_WINDOW_KEY = 'tracking.window';
 /** `userId`: the person the window was decided for (P10-S8: a background upload sends only for that person). */
-export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null };
+/**
+ * `from` (simulator round 5 L5): the start of the day's work window (check-in, or field-work start) — the server keeps
+ * only points inside [start, check-out]; the OS's first delivery is often its last fix from before the check-in, which
+ * the server would always drop: not kept, not sent, not counted.
+ */
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -60,17 +65,18 @@ export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
   return w && typeof w.active === 'boolean'
-    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null }
+    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null }
     : { active: false, until: null, userId: null };
 }
 
 /** Samples inside the window vs recorded after it ended / while tracking is off. */
 export function splitByWindow(samples: readonly BackgroundSample[], w: TrackingWindow): { inside: BackgroundSample[]; outside: number } {
   if (!w.active) return { inside: [], outside: samples.length };
-  if (w.until === null) return { inside: [...samples], outside: 0 };
+  const from = typeof w.from === 'number' ? w.from : null;
+  if (w.until === null && from === null) return { inside: [...samples], outside: 0 };
   const inside = samples.filter((s) => {
     const t = Date.parse(s.t);
-    return Number.isNaN(t) || t < w.until!;
+    return Number.isNaN(t) || ((w.until === null || t < w.until) && (from === null || t >= from));
   });
   return { inside, outside: samples.length - inside.length };
 }
