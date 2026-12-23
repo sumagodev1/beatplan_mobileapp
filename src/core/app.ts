@@ -80,6 +80,7 @@ import { captureMedia, type CaptureRequest, type PurposeRule } from './media/cap
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { UPLOAD_AT, type GpsBuffer, type SampleStore, type StoredSample } from './tracking/buffer';
+import { migrateStoredFileUris, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
@@ -475,7 +476,7 @@ const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
 async function wipeLocalEvidence(): Promise<void> {
   let uris: string[] = [];
   try {
-    uris = (await new SqliteFileRefStore(syncDb).listAll()).map((f) => f.localUri);
+    uris = (await new SqliteFileRefStore(syncDb).listAll()).map((f) => resolveUri(f.localUri));
   } catch {
     // Database already gone / locked: the folders are still removed.
   }
@@ -490,7 +491,7 @@ const fileTransport: FileTransport = {
     if (ticket.url.startsWith('mock://')) return;
     let blob: Blob;
     try {
-      blob = await (await fetch(file.localUri)).blob();
+      blob = await (await fetch(resolveUri(file.localUri))).blob();
     } catch {
       throw new FileReadError();
     }
@@ -765,6 +766,7 @@ export const actions = {
       await migrateLegacyApprovals();
       await loadTerminology();
       await restoreFieldworkState();
+      await migrateStoredFileUris(await getDb(), DRAFT_ENTITY).catch(() => undefined);
       await refreshCounts();
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
@@ -1532,7 +1534,7 @@ export const actions = {
       const store = new SqliteFileRefStore(syncDb);
       const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
       for (const f of files) await store.remove(f.id);
-      if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => f.localUri), { folders: false });
+      if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
       for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
       for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
     }

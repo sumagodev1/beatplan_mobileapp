@@ -4,6 +4,7 @@
  * and the evidence capture strip (camera / library / document through the native adapters, permission sheets,
  * thumbnails, remove before queueing).
  */
+import { resolveUri } from '../core/fieldwork/fileUri';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Alert, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -170,7 +171,7 @@ export function EvidenceStrip({ files, onChange, request, sources, max, testID, 
         {files.map((f, i) => (
           <View key={f.id} testID={`${testID}-file-${i}`} style={{ width: 88, gap: 4 }}>
             {f.mime.startsWith('image/') ? (
-              <Image source={{ uri: f.localUri }} accessibilityIgnoresInvertColors style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg }} />
+              <Image source={{ uri: resolveUri(f.localUri) }} accessibilityIgnoresInvertColors style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg }} />
             ) : (
               <View style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="document" size={28} color={theme.primaryText} />

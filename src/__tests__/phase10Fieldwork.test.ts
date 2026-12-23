@@ -27,7 +27,7 @@ describe('capture pipeline (§2.3)', () => {
   it('photo: re-encoded within the profile, stored under evidence/, hashed, parent + position kept', async () => {
     const n = createMockAdapters();
     const ref = await captureMedia({ purpose: 'TASK_EVIDENCE', source: 'camera', parentType: 'task', parentId: 't1', position: { lat: 1, lng: 2 } }, { native: n, uuid, now });
-    expect(ref).toMatchObject({ id: 'f-1', purpose: 'TASK_EVIDENCE', mime: 'image/jpeg', localUri: 'file:///mock/documents/evidence/f-1.jpg', parentType: 'task', parentId: 't1', lat: 1, lng: 2, capturedAt: '2026-12-22T05:00:00.000Z' });
+    expect(ref).toMatchObject({ id: 'f-1', purpose: 'TASK_EVIDENCE', mime: 'image/jpeg', localUri: 'bp-doc://evidence/f-1.jpg', parentType: 'task', parentId: 't1', lat: 1, lng: 2, capturedAt: '2026-12-22T05:00:00.000Z' });
     expect(ref!.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(n.camera.calls[0]).toEqual({ source: 'camera', facing: 'back' });
   });

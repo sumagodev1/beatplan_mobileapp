@@ -11,6 +11,7 @@
  * The record names the file id at once; the upload follows the data (existing FileUploadQueue). Nothing here talks
  * to the network. Every native step goes through `native()` so Jest and the simulator run on the mocks.
  */
+import { toStoredUri } from '../fieldwork/fileUri';
 import type { FilePurpose } from '../fieldwork/contract';
 import type { NewFileRef } from '../fieldwork/files';
 import type { MediaAsset, NativeAdapters } from '../native/types';
@@ -114,7 +115,8 @@ export async function captureMedia(
   return {
     id,
     purpose: req.purpose,
-    localUri: stored.uri,
+    // Review H8: own files are kept as bp-doc:// (resolved against the documents folder of the day).
+    localUri: toStoredUri(stored.uri),
     mime: asset.mime,
     sizeBytes: stored.sizeBytes,
     sha256,

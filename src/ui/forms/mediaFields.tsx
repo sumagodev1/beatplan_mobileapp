@@ -4,6 +4,7 @@
  * instants, rows). Captured files live in the form's FormFiles context until the record / submission is queued; a
  * file id the phone does not hold (already on the server) shows as "uploaded".
  */
+import { resolveUri } from '../../core/fieldwork/fileUri';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { FlatList, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,7 @@ function Thumb({ file, testID, onRemove, removeLabel }: { id: string; file: NewF
   return (
     <View testID={testID} style={{ width: 88, gap: 4 }}>
       {file?.mime.startsWith('image/') ? (
-        <Image source={{ uri: file.localUri }} accessibilityIgnoresInvertColors style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg }} />
+        <Image source={{ uri: resolveUri(file.localUri) }} accessibilityIgnoresInvertColors style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg }} />
       ) : (
         <View accessible accessibilityLabel={file?.fileName ?? t('forms.media.uploaded')} style={{ width: 88, height: 88, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
           <Icon name={file ? 'document' : 'cloudUpload'} size={26} color={theme.primaryText} />
