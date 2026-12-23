@@ -22,6 +22,10 @@ export type LocalSyncInfo = {
   lastErrorCode: string | null;
   lastErrorDetails: Record<string, unknown> | null;
   count: number;
+  /** Code review 3 B2: the newest action still to be sent (a refused one is not). */
+  waitingAction: string | null;
+  /** Code review 3 B2: the newest action the server refused (or that waited on a refused change). */
+  refusedAction: string | null;
 };
 
 export function syncInfoOf(ops: readonly OutboxOperation[]): LocalSyncInfo {
@@ -30,9 +34,14 @@ export function syncInfoOf(ops: readonly OutboxOperation[]): LocalSyncInfo {
   let worst: OutboxOperation | null = null;
   for (const o of open) if (!worst || SYNC_RANK[o.status] > SYNC_RANK[worst.status]) worst = o;
   const lastAction = [...open].reverse().find((o) => o.op === 'ACTION');
+  // Code review 3 B2: a refused action is not waiting (a claim is editable again and the person submits again).
+  const waiting = [...open].reverse().find((o) => o.op === 'ACTION' && o.status !== 'FAILED');
+  const refused = [...open].reverse().find((o) => o.op === 'ACTION' && o.status === 'FAILED');
   return {
     status: worst?.status ?? null,
     pendingAction: lastAction?.action ?? null,
+    waitingAction: waiting?.action ?? null,
+    refusedAction: refused?.action ?? null,
     localOnly: open.some((o) => o.op === 'CREATE'),
     lastErrorCode: worst && (worst.status === 'FAILED' || worst.status === 'CONFLICT' || worst.status === 'BLOCKED_BY_POLICY') ? (worst.lastErrorCode ?? null) : null,
     lastErrorDetails: worst?.lastErrorDetails ?? null,

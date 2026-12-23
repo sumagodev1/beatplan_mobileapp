@@ -124,8 +124,8 @@ function Claim() {
   const sync = stored.data?.sync ?? null;
   // §11.10 M3: the server refused an extra field (customData.<key>): the claim stays; its fields show what is missing.
   const customRefused = sync?.status === 'FAILED' && validationIssues(new ApiError((sync.lastErrorCode ?? '') as never, '', false, sync.lastErrorDetails ?? undefined)).some((i) => i.path.startsWith('customData.'));
-  const editable = canWrite && (!status || status === initialState(wf ?? { states: [], transitions: [] })?.code) && !(sync?.pendingAction === 'submit');
-  const available = claim && !sync?.pendingAction ? claimActions(claimActionsOf(record), wf, status, PHONE_CLAIM_ACTIONS) : [];
+  const editable = canWrite && (!status || status === initialState(wf ?? { states: [], transitions: [] })?.code) && !(sync?.waitingAction === 'submit');
+  const available = claim && !sync?.waitingAction ? claimActions(claimActionsOf(record), wf, status, PHONE_CLAIM_ACTIONS) : [];
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const header = <ScreenHeader title={isNew && !claimId ? t('expenses.new') : (claim?.number ?? t('expenses.claim'))} onBack={goBack} backTestID="claim-back" />;
 
@@ -210,6 +210,8 @@ function Claim() {
           </Row>
           {claim.approvedAmount != null ? <Fact label={t('expenses.approved')} value={formatMoney(claim.approvedAmount, currency, i18n.language)} /> : null}
           <RecordSyncState sync={sync} actionLabel={(a) => t(`expenses.action.${a}`, { defaultValue: a })} testID="claim-sync" />
+          {/* Code review 3 B2: a refused submit is not pending — the claim is editable and is submitted again. */}
+          {sync?.refusedAction === 'submit' ? <Body testID="claim-submit-again">{t('expenses.submitAgain')}</Body> : null}
         </Card>
       ) : null}
 

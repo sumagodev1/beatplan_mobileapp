@@ -792,18 +792,17 @@ export class SyncEngine {
   }
 
   /**
-   * Sim run 2 M3: a record whose CREATE the server refused (FAILED — nothing was stored) is saved again by the person.
-   * The refused operations of that record are closed as SUPERSEDED (kept in history) and what waited on them now waits
-   * on nothing; the caller then queues a fresh CREATE (new operation id, same record id). True when there was one.
+   * Code review 3 B1: a record the server never had (its CREATE refused, or later saves refused NOT_FOUND) is saved
+   * again as a fresh CREATE. Its unsent operations close as SUPERSEDED (kept in history) and what waited on them waits
+   * on nothing. No lock or transaction of its own: the caller runs it in the SAME transaction that queues the new
+   * CREATE, after the new operation was built and checked, so a refused check never closes anything.
    */
-  async supersedeRefusedCreate(entity: string, entityId: string): Promise<boolean> {
-    const ops = (await this.deps.store.listAll()).filter((o) => o.entity === entity && o.entityId === entityId && o.status !== 'SYNCED');
-    if (!ops.some((o) => o.op === 'CREATE' && o.status === 'FAILED')) return false;
-    const ids = new Set(ops.map((o) => o.operationId));
-    for (const o of ops) await this.deps.store.update(o.operationId, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: this.now() });
-    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: this.now() });
-    this.emit();
-    return true;
+  async closeForRecreate(ops: readonly OutboxOperation[]): Promise<void> {
+    const t = this.now();
+    const ids = new Set(ops.filter((o) => o.status !== 'SYNCED' && o.status !== 'SYNCING').map((o) => o.operationId));
+    for (const id of ids) await this.deps.store.update(id, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: t });
+    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: t });
+    if (ids.size) this.emit();
   }
 
   /**

@@ -5,7 +5,7 @@
  */
 import { actions, api, engine, fileQueue, repos, useApp } from '../core/app';
 import { getDb } from '../core/db/database';
-import { SqliteFileRefStore } from '../core/db/sqliteStores';
+import { SqliteFileRefStore, SqliteOutboxStore } from '../core/db/sqliteStores';
 import { stopApp } from '../testing/stopApp';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MOCK_MANAGER_CORRECTION_KEY } from '../core/api/mockApi';
@@ -193,5 +193,82 @@ describe('sim run 2 M3: an offline claim the server refuses for an extra field',
     } finally {
       delete field.required;
     }
+  });
+});
+
+describe('code review 3 B1 / B2: a refused claim can always be corrected and submitted again', () => {
+  const { demoClaimCustomFields } = jest.requireActual('../core/api/mockData') as typeof import('../core/api/mockData');
+  const field = demoClaimCustomFields.schema.fields[0] as { required?: boolean };
+  beforeEach(() => void (field.required = true));
+  afterEach(() => void delete field.required);
+
+  async function refusedWithSubmit() {
+    useApp.setState({ online: false });
+    const draft = { title: 'Trip', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [{ id: uuid(), typeCode: 'MISC', date: '2026-12-01', amount: 120, receiptFileIds: [] }] };
+    const id = await actions.saveExpenseDraft(null, draft);
+    await actions.expenseAction(id, 'submit');
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    return { id, draft };
+  }
+
+  it('B2: a submit that waited on the refused CREATE is not pending; the person is told to submit again', async () => {
+    const { id } = await refusedWithSubmit();
+    const { sync } = await actions.fieldRecordWithSync('expense_claim', id);
+    expect(sync).toMatchObject({ status: 'FAILED', waitingAction: null, refusedAction: 'submit' });
+  });
+
+  it('B1: a save the phone refuses (end before start) changes nothing; the corrected save is a CREATE and goes through', async () => {
+    const { id, draft } = await refusedWithSubmit();
+    const before = (await engine.unsyncedOpsFor(id)).map((o) => [o.operationId, o.status]);
+    await expect(actions.saveExpenseDraft(id, { ...draft, periodFrom: '2026-12-05', periodTo: '2026-12-02' })).rejects.toMatchObject({ code: 'ORDER' });
+    expect((await engine.unsyncedOpsFor(id)).map((o) => [o.operationId, o.status])).toEqual(before); // the refused CREATE is still there
+    await actions.saveExpenseDraft(id, { ...draft, customData: { tripPurpose: 'Dealer meet' } });
+    const queued = (await engine.unsyncedOpsFor(id)).filter((o) => o.status === 'QUEUED');
+    expect(queued.map((o) => o.op)).toEqual(['CREATE']);
+    await actions.syncNow(true);
+    const after = await actions.fieldRecordWithSync('expense_claim', id);
+    expect(after.sync).toBeNull();
+    expect(after.row?.version).not.toBeNull();
+    await actions.expenseAction(id, 'submit');
+    await actions.syncNow(true);
+    expect((await actions.fieldRecordWithSync('expense_claim', id)).sync).toBeNull();
+  });
+
+  it('B1: a claim an earlier build already damaged (UPDATE refused NOT_FOUND, CREATE closed) becomes a CREATE again', async () => {
+    useApp.setState({ online: false });
+    const draft = { title: 'Fuel', periodFrom: '2026-12-03', periodTo: '2026-12-03', items: [] };
+    const id = await actions.saveExpenseDraft(null, draft);
+    // what the earlier build left: the CREATE closed, an UPDATE the server answered NOT_FOUND
+    const [create] = await engine.unsyncedOpsFor(id);
+    await new SqliteOutboxStore(getDb).update(create!.operationId, { status: 'SYNCED', resolution: 'SUPERSEDED' });
+    const upd = await engine.enqueue({ entity: 'expense_claim', entityId: id, op: 'UPDATE', payload: { ...draft, items: [] }, baseVersion: null });
+    await new SqliteOutboxStore(getDb).update(upd.operationId, { status: 'FAILED', lastErrorCode: 'NOT_FOUND' });
+    useApp.setState({ online: true });
+    await actions.saveExpenseDraft(id, { ...draft, customData: { tripPurpose: 'Depot' } });
+    expect((await engine.unsyncedOpsFor(id)).map((o) => `${o.op}:${o.status}`)).toEqual(['CREATE:QUEUED']);
+    await actions.syncNow(true);
+    expect((await actions.fieldRecordWithSync('expense_claim', id)).sync).toBeNull();
+  });
+});
+
+describe('code review 3 B1, same pattern in custom records', () => {
+  it('a record whose CREATE the server refused is corrected by saving it again (a fresh CREATE), never stuck behind the refusal', async () => {
+    useApp.setState({ online: false });
+    const id = await actions.createEntityRecord('asset', { name: 'Fridge', quantity: 1, purchaseValue: 900 }); // serial missing
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    expect((await actions.fieldRecordWithSync('entity_record', id)).sync).toMatchObject({ status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED' });
+    expect(await actions.updateEntityRecord(id, { name: 'Fridge', quantity: 1, purchaseValue: 900, serial: 'SN-1' })).toBe(true);
+    expect((await engine.unsyncedOpsFor(id)).map((o) => `${o.op}:${o.status}`)).toEqual(['CREATE:QUEUED']);
+    await actions.syncNow(true);
+    const after = await actions.fieldRecordWithSync('entity_record', id);
+    expect(after.sync).toBeNull();
+    // the role may not pull records (the synced copy is not kept): the server's answer to the CREATE has the values
+    const sent = (await engine.listOperations()).find((o) => o.entityId === id && o.op === 'CREATE' && o.status === 'SYNCED' && !o.resolution);
+    expect(sent).toBeTruthy();
+    expect((await api.syncPush([{ operationId: sent!.operationId, entity: 'entity_record', entityId: id, op: 'CREATE', payload: sent!.payload, baseVersion: null, clientTime: sent!.clientTime }])).results[0]).toMatchObject({
+      status: 'DUPLICATE_ALREADY_PROCESSED', serverRecord: { data: { serial: 'SN-1', name: 'Fridge' } },
+    });
   });
 });

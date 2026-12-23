@@ -2114,10 +2114,14 @@ export const actions = {
     if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
     const claimId = id ?? uuid();
     const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
-    // Sim run 2 M3: the server refused the CREATE (an extra field, nothing stored): this save is a fresh CREATE.
-    const refused = id && row?.version == null ? await engine.supersedeRefusedCreate('expense_claim', claimId) : false;
-    const known = !refused && (!!row || (await engine.unsyncedOpsFor(claimId)).length > 0);
-    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) } : null), files);
+    const unsent = id ? await engine.unsyncedOpsFor(claimId) : [];
+    // Sim run 2 M3 / code review 3 B1: a claim the server does not have (no server version) and whose CREATE is not on
+    // its way (refused — an extra field, nothing stored — or closed earlier, leaving UPDATEs refused NOT_FOUND) is saved
+    // as a fresh CREATE; the refused operations close in the same transaction, and only after the new one was checked.
+    const onItsWay = unsent.some((o) => o.op === 'CREATE' && o.status !== 'FAILED');
+    const fresh = row?.version == null && !onItsWay;
+    const op = expenseDraftOp(claimId, draft, fresh ? null : { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) });
+    await queueFieldOp(op, files, fresh && unsent.length ? () => engine.closeForRecreate(unsent) : undefined);
     return claimId;
   },
   async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {
@@ -2308,7 +2312,18 @@ export const actions = {
     const before = base?.values ?? (row.record.data as Record<string, unknown> | undefined) ?? {};
     const changed = changedKeys(before, data);
     if (!Object.keys(changed).length) return false;
-    await queueFieldOp(entityRecordUpdateOp(id, base ? base.version : row.version, changed, row.record), filesFor(files, changed, 'entity_record', id));
+    // Code review 3 B1 (same pattern as a claim): a record the server never took (its CREATE refused — nothing stored)
+    // goes again as a fresh CREATE with the whole record; the refused operations close in the same transaction, after
+    // the new one was built. An UPDATE would wait on the refused CREATE for ever.
+    const unsent = await engine.unsyncedOpsFor(id);
+    const refusedCreate = row.version == null && !unsent.some((o) => o.op === 'CREATE' && o.status !== 'FAILED') && unsent.some((o) => o.status === 'FAILED');
+    if (refusedCreate) {
+      const whole = { ...((row.record.data as Record<string, unknown> | undefined) ?? {}), ...changed };
+      const created = typeof row.record.createdAt === 'string' ? row.record.createdAt : new Date().toISOString();
+      await queueFieldOp(entityRecordCreateOp(id, String(row.record.entityKey ?? ''), whole, created), filesFor(files, changed, 'entity_record', id), () => engine.closeForRecreate(unsent));
+    } else {
+      await queueFieldOp(entityRecordUpdateOp(id, base ? base.version : row.version, changed, row.record), filesFor(files, changed, 'entity_record', id));
+    }
     await actions.discardDraft(draftKey('record', String(row.record.entityKey ?? ''), id));
     return true;
   },
@@ -3596,9 +3611,11 @@ async function refreshPurposes(kept: CachedRead<PurposeRule[]> | null) {
  * Review M9: the local copy, the op and the file references it names are written in ONE transaction (a crash never
  * leaves an op naming a file the phone does not know, nor an orphan reference). Files wait for this op's record.
  */
-async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = []) {
+async function queueFieldOp(f: FieldOp, files: readonly NewFileRef[] = [], before?: () => Promise<void>) {
   const db = await getDb();
   await db.withTransactionAsync(async () => {
+    // Code review 3 B1: what the new op replaces goes in the same transaction (all or nothing).
+    if (before) await before();
     if (f.local) {
       // The local copy keeps the server version it was based on (null until the server has the record).
       const prev = await repos.fieldRecords.get(f.local.entity, f.local.id);

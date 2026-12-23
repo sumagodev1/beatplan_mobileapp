@@ -79,7 +79,7 @@ const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({
   ...over,
 } as Bootstrap);
 const row = (entity: string, record: Record<string, unknown>): FieldRecordRow => ({ entity, id: String(record.id), dataset: entity, version: 1, record, updatedAt: 1 } as FieldRecordRow);
-const sync = (over: Partial<LocalSyncInfo> = {}): LocalSyncInfo => ({ status: 'QUEUED', pendingAction: null, localOnly: false, lastErrorCode: null, lastErrorDetails: null, count: 1, ...over });
+const sync = (over: Partial<LocalSyncInfo> = {}): LocalSyncInfo => ({ status: 'QUEUED', pendingAction: null, localOnly: false, lastErrorCode: null, lastErrorDetails: null, count: 1, waitingAction: over.pendingAction ?? null, refusedAction: null, ...over });
 const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }) as MasterValue);
 const cached = <T,>(data: T) => ({ cached: { data, fetchedAt: Date.now() - 60_000 } });
 const offline = { cached: null, error: Object.assign(new Error('Offline'), { code: 'NETWORK_ERROR' }) };
@@ -504,6 +504,18 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     expect(saveClaim.mock.calls[0]![2]).toEqual([receipt]); // the receipt captured before the kill goes with the claim
     expect(discard).toHaveBeenCalledWith('expense:claim:new');
     expect(await screen.findByTestId('claim-error')).toBeTruthy();
+  });
+
+  it('code review 3 B2: a claim whose submit was refused with its CREATE is editable, offers Submit and says to submit again', async () => {
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    const refused = sync({ status: 'FAILED', pendingAction: 'submit', waitingAction: null, refusedAction: 'submit', lastErrorCode: 'DEPENDENCY_REFUSED', localOnly: true, count: 2 });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-r', dataset: 'expenses', version: null, updatedAt: 1, record: { id: 'c-r', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] } }, sync: refused } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-r' });
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } as never }) });
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-submit-again', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('claim-title')).toBeTruthy(); // editable
+    expect(screen.getByTestId('claim-save')).toBeTruthy();
   });
 
   it('P10 §3.3: claim custom fields render, are validated by the engine and go as customData (a cleared stored value as null)', async () => {

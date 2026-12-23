@@ -2049,7 +2049,8 @@
     "customTitle": "More details",
     "customOffline": "More fields for this {{claim}} appear once the phone has been online.",
     "customFix": "Check the highlighted details.",
-    "customLoading": "The extra fields are still opening. Wait a moment, then save."
+    "customLoading": "The extra fields are still opening. Wait a moment, then save.",
+    "submitAgain": "This {{claim}} was not submitted. Correct it, save it and submit it again."
   },
   "leave": {
     "title": "{{leave}}",
