@@ -1999,7 +1999,8 @@
     "keptReceipts_other": "{{count}} receipts already added.",
     "customTitle": "More details",
     "customOffline": "More fields for this {{claim}} appear once the phone has been online.",
-    "customFix": "Check the highlighted details."
+    "customFix": "Check the highlighted details.",
+    "customLoading": "The extra fields are still opening. Wait a moment, then save."
   },
   "leave": {
     "title": "{{leave}}",

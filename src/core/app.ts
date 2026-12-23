@@ -2068,12 +2068,13 @@ export const actions = {
   },
   /** Expense claim draft: CREATE the first time, UPDATE (whole draft) after. Returns the claim id. */
   /** `files`: new receipts (parent expense_item; they wait for the claim op — review H6 / M9). */
-  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = []): Promise<string> {
+  /** Review 2 #6: `baseVersion` = the version the edit started from (a draft restored after the claim changed conflicts). */
+  async saveExpenseDraft(id: string | null, draft: ExpenseDraftInput, files: readonly NewFileRef[] = [], opts: { baseVersion?: number | null } = {}): Promise<string> {
     if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
     const claimId = id ?? uuid();
     const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
     const known = !!row || (await engine.unsyncedOpsFor(claimId)).length > 0;
-    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: row?.version ?? null } : null), files);
+    await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) } : null), files);
     return claimId;
   },
   async expenseAction(id: string, action: 'submit' | 'withdraw', comment?: string | null) {

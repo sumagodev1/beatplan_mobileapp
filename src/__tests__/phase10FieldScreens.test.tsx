@@ -454,6 +454,56 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     expect(saveClaim.mock.calls[0]![1].customData).toEqual({ tripPurpose: 'Dealer meet', costCentre: null });
   });
 
+  it('review 2 #6: a restored draft compares with the copy it started from and carries its version (a web value is not erased)', async () => {
+    const schema = { schemaVersion: 1, fields: [{ key: 'tripPurpose', type: 'text', labels: { en: 'Trip purpose' } }, { key: 'costCentre', type: 'text', labels: { en: 'Cost centre' } }] };
+    jest.spyOn(actions, 'customFieldsFor').mockResolvedValue({ schema, version: 2 });
+    // the draft was made from version 1 (no cost centre); the web then set one (version 2)
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { title: 'Pune', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [], customData: { tripPurpose: 'Dealer meet' }, base: { version: 1, customData: {} } }, files: [], savedAt: 1, base: null });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-w', dataset: 'expenses', version: 2, updatedAt: 1, record: { id: 'c-w', status: MOCK_FIELD_WORKFLOWS.expense_claim.states[0]!.code, periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [], customData: { costCentre: 'WEB' } } }, sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-w' });
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } as never }) });
+    const saveClaim = jest.spyOn(actions, 'saveExpenseDraft').mockResolvedValue('c-w');
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-custom-section', {}, { timeout: 4000 })).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('claim-save')));
+    await waitFor(() => expect(saveClaim).toHaveBeenCalled());
+    expect(saveClaim.mock.calls[0]![1].customData).toEqual({ tripPurpose: 'Dealer meet' }); // no costCentre: null
+    expect(saveClaim.mock.calls[0]![3]).toEqual({ baseVersion: 1 }); // the server sees the change as a conflict
+  });
+
+  it('review 2 #6: custom values typed while the fields cannot be shown are kept as a draft', async () => {
+    const cf = jest.spyOn(actions, 'customFieldsFor').mockResolvedValue(null);
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values: { title: 'Pune', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [], customData: { tripPurpose: 'Dealer meet' }, base: { version: 1, customData: {} } }, files: [], savedAt: 1, base: null });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-u', dataset: 'expenses', version: 1, updatedAt: 1, record: { id: 'c-u', status: MOCK_FIELD_WORKFLOWS.expense_claim.states[0]!.code, periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] } }, sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-u' });
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } as never }) });
+    const saveClaim = jest.spyOn(actions, 'saveExpenseDraft').mockResolvedValue('c-u');
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
+    const first = render(<Claim />);
+    expect(await screen.findByTestId('claim-custom-unavailable', {}, { timeout: 4000 })).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('claim-save')));
+    await waitFor(() => expect(saveClaim).toHaveBeenCalled());
+    expect(saveClaim.mock.calls[0]![1]).not.toHaveProperty('customData');
+    expect(discard).not.toHaveBeenCalledWith('expense:claim:c-u');
+    first.unmount();
+    void cf;
+  });
+
+  it('review 2 #6: a save waits while the custom fields open', async () => {
+    jest.spyOn(actions, 'customFieldsFor').mockImplementation(() => new Promise(() => undefined));
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-l', dataset: 'expenses', version: 1, updatedAt: 1, record: { id: 'c-l', status: MOCK_FIELD_WORKFLOWS.expense_claim.states[0]!.code, periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] } }, sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-l' });
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } as never }) });
+    const saveClaim = jest.spyOn(actions, 'saveExpenseDraft').mockResolvedValue('c-l');
+    render(<Claim />);
+    const saveBtn = await screen.findByTestId('claim-save', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(saveBtn));
+    expect(await screen.findByTestId('claim-error')).toHaveTextContent(i18n.t('expenses.customLoading'));
+    expect(saveClaim).not.toHaveBeenCalled();
+  });
+
   it('P10 §3.3: a submitted claim shows its custom values read-only; offline without a copy says so', async () => {
     const schema = { schemaVersion: 1, fields: [{ key: 'tripPurpose', type: 'text', labels: { en: 'Trip purpose' } }] };
     const cf = jest.spyOn(actions, 'customFieldsFor').mockResolvedValue({ schema, version: 1 });
