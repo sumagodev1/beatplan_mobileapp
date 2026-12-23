@@ -11,7 +11,7 @@ import type { WorkflowDef, WorkflowState } from './contracts';
 import type { KeyValue } from './mockApi';
 import type { PullChange, PullResponse, PushRequestItem, PushResult } from '../sync/types';
 import type {
-  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock,
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationPreferences, NotificationPreferencesUpdate, NotificationStatusFilter, PushTokenRequest, TeamBlock,
   TrackingConfig, TrackingConsent, TrackingConsentRequest,
 } from '../fieldwork/contract';
 import {
@@ -34,6 +34,8 @@ type State = {
   records: Record<FieldEntity, Record<string, Rec>>;
   consents: Record<string, { disclosureVersion: string; policyHash: string; acceptedAt: string }>;
   notifications: Record<string, NotificationItem[]>;
+  /** PHASE10 settings: per user, channels switched off (`EVENT:CHANNEL`) + version. */
+  prefs?: Record<string, { version: number; off: string[] }>;
   pushTokens: Record<string, { id: string; userId: string; provider: string; token: string }>;
   files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string }>;
 };
@@ -143,6 +145,27 @@ function hash(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return `ph-${(h >>> 0).toString(16)}`;
+}
+
+const MOCK_PREF_EVENTS = [
+  { eventCode: 'APPROVAL_PENDING', labels: { en: 'Approval waiting', hi: 'मंज़ूरी बाकी', mr: 'मंजुरी बाकी' }, mandatory: true },
+  { eventCode: 'TASK_ASSIGNED', labels: { en: 'Task assigned', hi: 'कार्य सौंपा गया', mr: 'काम सोपवले' }, mandatory: false },
+  { eventCode: 'VISIT_MISSED', labels: { en: 'Visit missed', hi: 'विज़िट छूटी', mr: 'भेट चुकली' }, mandatory: false },
+];
+function prefsView(cur: { version: number; off: string[] } | null): NotificationPreferences {
+  const off = new Set(cur?.off ?? []);
+  return {
+    version: cur?.version ?? 1,
+    quietHours: { start: '21:00', end: '08:00', editable: false },
+    events: MOCK_PREF_EVENTS.map((e) => ({
+      ...e,
+      channels: (['IN_APP', 'PUSH', 'EMAIL', 'SMS', 'WHATSAPP'] as const).map((ch) => {
+        const available = ch === 'IN_APP' || ch === 'PUSH' || ch === 'EMAIL';
+        const locked = ch === 'IN_APP' || (e.mandatory && (ch === 'PUSH' || ch === 'EMAIL'));
+        return { channel: ch, available, locked, enabled: available && (locked || !off.has(`${e.eventCode}:${ch}`)) };
+      }),
+    })),
+  };
 }
 
 export function createMockFieldwork(deps: {
@@ -404,6 +427,43 @@ export function createMockFieldwork(deps: {
       const limit = Math.min(params.limit ?? 20, 100);
       const items = list.slice(start, start + limit);
       return { items, nextCursor: start + limit < list.length ? String(start + limit) : null };
+    },
+    /** PHASE10 §11.5: one own notification (404 otherwise); marks it read (first readAt kept). */
+    async notification(id: string): Promise<NotificationItem> {
+      await requireModule('notifications');
+      const s = await load();
+      const n = (s.notifications[(await deps.user()).id] ?? []).find((x) => x.id === id);
+      if (!n) throw new ApiError('NOT_FOUND', 'Notification not found', false, undefined, 404);
+      n.readAt ??= iso();
+      await save();
+      return { ...n };
+    },
+    /** GET / PUT /me/notification-preferences (mock: three events, mandatory one locked, quiet hours from the org). */
+    async notificationPreferences(): Promise<NotificationPreferences> {
+      await requireModule('notifications');
+      const s = await load();
+      return prefsView(s.prefs?.[(await deps.user()).id] ?? null);
+    },
+    async updateNotificationPreferences(body: NotificationPreferencesUpdate): Promise<NotificationPreferences> {
+      await requireModule('notifications');
+      const s = await load();
+      const uid = (await deps.user()).id;
+      const cur = s.prefs?.[uid] ?? { version: 1, off: [] as string[] };
+      if (body.version !== cur.version) throw new ApiError('CONFLICT', 'Changed elsewhere', false, { reason: 'VERSION_CONFLICT', currentVersion: cur.version }, 409);
+      for (const e of body.events) {
+        const ev = MOCK_PREF_EVENTS.find((x) => x.eventCode === e.eventCode);
+        if (!ev) throw new ApiError('VALIDATION_FAILED', 'Unknown event', false, [{ path: 'events', code: 'INVALID' }], 400);
+        if (e.channel === 'IN_APP' || (ev.mandatory && (e.channel === 'PUSH' || e.channel === 'EMAIL'))) {
+          if (!e.enabled) throw new ApiError('CONFLICT', 'Mandatory', false, { reason: 'MANDATORY_EVENT' }, 409);
+          continue;
+        }
+        const k = `${e.eventCode}:${e.channel}`;
+        cur.off = e.enabled ? cur.off.filter((x) => x !== k) : [...new Set([...cur.off, k])];
+      }
+      cur.version += 1;
+      (s.prefs ??= {})[uid] = cur;
+      await save();
+      return prefsView(cur);
     },
     async notificationCount(): Promise<number> {
       await requireModule('notifications');

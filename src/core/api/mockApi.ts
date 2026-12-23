@@ -725,6 +725,21 @@ export function createMockApi(deps: {
       online();
       return field.notificationCount();
     },
+    async notification(id) {
+      online();
+      await wait();
+      return field.notification(id);
+    },
+    async notificationPreferences() {
+      online();
+      await wait();
+      return field.notificationPreferences();
+    },
+    async updateNotificationPreferences(body) {
+      online();
+      await wait();
+      return field.updateNotificationPreferences(body);
+    },
     async markNotificationsRead(body) {
       online();
       await wait();

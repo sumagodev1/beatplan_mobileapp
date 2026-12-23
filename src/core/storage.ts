@@ -79,6 +79,14 @@ export const KEYS = {
   /** Last fetched in-app notifications (session vault: readable offline). */
   notificationsCache: 'notify.cache',
   // ---- PHASE10 ----
+  /** §5: a push opened before sign-in / unlock (ids + uid hash only); applied after sign-in for the same person. */
+  pushPendingOpen: 'notify.pendingOpen',
+  /** §5: notifications opened offline from a push, marked read on the next connection (session). */
+  notificationsReadLater: 'notify.readLater',
+  /** §2.4: the person answered the Home rationale card for notifications ("Not now" or asked) — not shown again. */
+  pushRationaleDone: 'notify.rationaleDone',
+  /** Settings: theme (system | light | dark) — device-level. */
+  themePreference: 'device.theme',
   /** Capabilities that were usable on the last check (§2.7 "revoked" = was usable, now not). Device-level, not personal. */
   permissionsLastUsable: 'device.permissions.lastUsable',
   /** Rationale shown at least once per capability (§2.7). */

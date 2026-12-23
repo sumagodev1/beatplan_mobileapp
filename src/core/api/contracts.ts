@@ -7,7 +7,7 @@ import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePr
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
 import type {
-  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationPreferences, NotificationPreferencesUpdate, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
   TrackingConsentRequest,
 } from '../fieldwork/contract';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalDetail, InboxPage } from '../approvals';
@@ -320,6 +320,12 @@ export interface BeatplanApi extends TeamApi {
   trackingBatch(body: BatchWire): Promise<BatchAnswer>;
   /** GET /me/notifications?status&cursor&limit — own inbox, newest first (keyset paged). */
   notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage>;
+  /** PHASE10 §11.5: GET /me/notifications/:id — own only (404 otherwise), marks read, returns the current link. */
+  notification(id: string): Promise<NotificationItem>;
+  /** GET /me/notification-preferences — channel choices per event (mandatory locked) + effective quiet hours. */
+  notificationPreferences(): Promise<NotificationPreferences>;
+  /** PUT /me/notification-preferences { version, events[] } — 409 VERSION_CONFLICT / MANDATORY_EVENT. */
+  updateNotificationPreferences(body: NotificationPreferencesUpdate): Promise<NotificationPreferences>;
   /** GET /me/notifications/count → { unread }. */
   notificationCount(): Promise<number>;
   /** POST /me/notifications/read { ids? (≤ 500) | all: true } → { updated }. */

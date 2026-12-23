@@ -157,7 +157,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(screen.getByTestId('notifications-read-all').props.accessibilityState?.disabled).toBe(true);
   });
 
-  it('backend 115cb33: new events (task.escalated, plan.published) render with their labels; a link to a screen the phone lacks opens nothing', async () => {
+  it('backend 115cb33: new events (task.escalated, plan.published) render with their labels; PHASE10 §5: task.escalated opens the team task of its creator', async () => {
     const esc = { ...note('n7', null), eventCode: 'task.escalated', eventLabels: { en: 'Task escalated', hi: 'कार्य आगे भेजा गया', mr: 'काम वरिष्ठांकडे पाठवले' }, title: 'Task escalated', body: 'Amit escalated Stock audit: urgent', link: { route: 'tasks', params: { id: 't-1' } },
       // §11.14: the text in every organization language
       titleLabels: { en: 'Task escalated', hi: 'कार्य आगे भेजा गया', mr: 'काम वरिष्ठांकडे पाठवले' }, bodyLabels: { en: 'Amit escalated Stock audit: urgent', hi: 'अमित ने स्टॉक ऑडिट आगे भेजा: तुरंत', mr: 'अमित यांनी स्टॉक ऑडिट वरिष्ठांकडे पाठवले: तातडीचे' } };
@@ -169,7 +169,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(screen.getByTestId('notification-n7')).toHaveTextContent(new RegExp(esc.bodyLabels[lng]));
     expect(await screen.findByTestId('notification-n8')).toHaveTextContent(new RegExp(plan.eventLabels[lng]));
     await act(async () => fireEvent.press(screen.getByTestId('notification-n7')));
-    expect(router.push).not.toHaveBeenCalled();
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/team/task/[id]', params: { id: 't-1' } });
     await act(async () => fireEvent.press(screen.getByTestId('notification-n8')));
     expect(router.push).toHaveBeenCalledWith('/(app)/plans');
   });

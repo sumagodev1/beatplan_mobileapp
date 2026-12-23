@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Stack, router, useSegments } from 'expo-router';
+import { Stack, router, useSegments, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
+import { PushToast } from '../ui/pushToast';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
 import '../core/tracking/task';
 import { setMockFileResolver } from '../core/native/registry';
@@ -84,6 +85,19 @@ function Gatekeeper() {
   const segments = useSegments();
   const top = segments[0] as string | undefined;
 
+  // PHASE10 §5: a push link waits for the session, lock and gates; then it opens (once).
+  const pushNav = useApp((s) => s.pushNav);
+  const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
+  const clear = session === 'signedIn' && !locked && !gate && !notice && !needsProfileConfirm;
+  useEffect(() => {
+    if (clear) void actions.resumePushOpen().catch(() => null);
+  }, [clear]);
+  useEffect(() => {
+    if (!pushNav || !clear) return;
+    actions.clearPushNav();
+    router.push((pushNav.params ? { pathname: pushNav.pathname, params: pushNav.params } : pushNav.pathname) as Href);
+  }, [pushNav, clear]);
+
   useEffect(() => {
     if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
     else if (gate?.kind === 'MAINTENANCE' && top !== 'maintenance') router.replace('/maintenance');
@@ -92,5 +106,10 @@ function Gatekeeper() {
     else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
   }, [gate, session, top, locked, notice]);
 
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }} />
+      {clear ? <PushToast /> : null}
+    </>
+  );
 }

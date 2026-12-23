@@ -6,7 +6,7 @@ import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, member
 import type { ApprovalBulkBody, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamTaskCreateBody, TeamTaskQuery, TeamTaskTransitionBody } from './team/api';
 import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
-import { AppState, Platform } from 'react-native';
+import { Appearance, AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
 import { env } from '../config/env';
@@ -76,6 +76,8 @@ import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
+import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
+import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { GpsBuffer, UPLOAD_AT, type SampleStore, type StoredSample } from './tracking/buffer';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision } from './tracking/tracker';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedFormView, type RecordWorkflow } from './records/reads';
@@ -85,9 +87,9 @@ import {
 } from './fieldwork/reads';
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
 import type { FieldRecordRow } from './fieldwork/records';
-import { parseWith, trackingOf, type NotificationItem, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
+import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
-import { linkOf, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
+import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
 import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, type FileCounts, type FileTransport, type NewFileRef } from './fieldwork/files';
 import {
@@ -167,6 +169,14 @@ type AppStore = {
   consentStale: boolean;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
   notificationsUnread: number;
+  /** PHASE10 §5: where a push open wants to go (the root layout navigates and clears it). */
+  pushNav: AppLink | null;
+  /** PHASE10 §2.4: a notification arrived while the app is in front — shown as an in-app toast. */
+  pushToast: { notificationId: string | null; eventCode: string; link: AppLink | null; at: number } | null;
+  /** PHASE10 §5 hint `team.changed`: bumped so open team screens reload. */
+  teamVersion: number;
+  /** Settings: system | light | dark (device-level, kept across sign-out). */
+  themePreference: ThemePreference;
   /** Phone clock − server clock (ms) at the last heartbeat (§3.2 skew warning); null = unknown. */
   clockOffsetMs: number | null;
   /** PHASE9 §1: local evidence files waiting / refused / missing (Sync centre). */
@@ -228,6 +238,10 @@ export const useApp = create<AppStore>(() => ({
   consentQueued: false,
   consentStale: false,
   notificationsUnread: 0,
+  pushNav: null,
+  pushToast: null,
+  teamVersion: 0,
+  themePreference: 'system',
   clockOffsetMs: null,
   fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
 }));
@@ -600,6 +614,57 @@ async function afterLocalWrite() {
   if (get().online) void actions.syncNow();
 }
 
+let pushStarted = false;
+
+export type ThemePreference = 'system' | 'light' | 'dark';
+const THEME_PREFS: readonly ThemePreference[] = ['system', 'light', 'dark'];
+function applyTheme(pref: ThemePreference) {
+  try {
+    // RN: 'unspecified' (newer) / null (older) = follow the OS.
+    Appearance.setColorScheme((pref === 'system' ? 'unspecified' : pref) as never);
+  } catch {
+    // platform without an override (web): the OS setting applies
+  }
+}
+
+/** The person the phone is signed in as, for push checks (§5). */
+function pushSession(): OpenSession {
+  const s = get();
+  const boot = s.bootstrap;
+  const signedIn = s.session === 'signedIn' && !!boot;
+  return {
+    signedIn,
+    uid: signedIn && boot ? pushUid(boot.tenant.id, boot.user.id) : null,
+    blocked: s.locked || !!s.gate || !!s.authNotice || s.needsProfileConfirm,
+    online: s.online,
+  };
+}
+
+function pushDeps(): OpenDeps {
+  return {
+    session: pushSession,
+    fetchNotification: (id) => api.notification(id),
+    savePending: async (p) => (p ? kv.setJSON(KEYS.pushPendingOpen, p) : kv.removeItem(KEYS.pushPendingOpen)),
+    loadPending: async () => (await kv.getJSON<PushPayload>(KEYS.pushPendingOpen).catch(() => null)) ?? null,
+    async markReadLater(id) {
+      const list = (await kv.getJSON<string[]>(KEYS.notificationsReadLater).catch(() => null)) ?? [];
+      if (!list.includes(id)) await kv.setJSON(KEYS.notificationsReadLater, [...list, id].slice(-500));
+    },
+    navigate: (link) => set({ pushNav: link }),
+    // Signed out: the root layout already shows organization / sign-in; the link waits (savePending).
+    openSignIn: () => undefined,
+    hint: (code) => actions.applyHint(code),
+  };
+}
+
+/** Notifications opened offline from a push: marked read once online (one call, ≤ 500 ids). */
+async function flushReadLater(): Promise<void> {
+  const ids = (await kv.getJSON<string[]>(KEYS.notificationsReadLater).catch(() => null)) ?? [];
+  if (!ids.length) return;
+  await api.markNotificationsRead({ ids: ids.slice(0, 500) });
+  await kv.removeItem(KEYS.notificationsReadLater);
+}
+
 let started = false;
 const disposers: (() => void)[] = [];
 
@@ -615,6 +680,11 @@ export const actions = {
     }
     await ensureDeviceId();
     const devOffline = (await kv.getItem(KEYS.devOffline)) === '1';
+    const theme = (await kv.getItem(KEYS.themePreference).catch(() => null)) as ThemePreference | null;
+    if (theme && THEME_PREFS.includes(theme) && theme !== 'system') {
+      applyTheme(theme);
+      set({ themePreference: theme });
+    }
     // PHASE10 §2.1: Developer tools "Simulated device" (mock mode only) survives a restart.
     if (env.apiMode === 'mock' && (await kv.getItem(KEYS.devSimulatedDevice)) === '1') setSimulatedDevice(true);
     const net = await NetInfo.fetch();
@@ -701,6 +771,8 @@ export const actions = {
       await secure.remove(KEYS.accessToken);
       await secure.remove(KEYS.refreshToken);
     }
+    // PHASE10 §5: push opens / receipts (also signed out: a tap then waits for the same person's sign-in).
+    void actions.startPush().catch(() => undefined);
   },
 
   /** Stops timers and listeners started by start() (tests / fast refresh). */
@@ -1573,8 +1645,10 @@ export const actions = {
     const boot = get().bootstrap;
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(boot?.modules, 'notifications')) return get().notificationsUnread;
     try {
+      await flushReadLater();
       const unread = await api.notificationCount();
       set({ notificationsUnread: unread });
+      void native().push.setBadge(unread).catch(() => undefined);
     } catch {
       // keep the last count (offline / older server)
     }
@@ -1606,10 +1680,73 @@ export const actions = {
     const after = markReadLocally(before, targets, new Date().toISOString());
     await sessionVault.setJSON(KEYS.notificationsCache, after);
     set({ notificationsUnread: Math.max(0, targets ? get().notificationsUnread - (unreadOf(before) - unreadOf(after)) : 0) });
+    void native().push.setBadge(get().notificationsUnread).catch(() => undefined);
     void actions.refreshUnreadCount();
     return after;
   },
   notificationLink: linkOf,
+
+  // ---------- PHASE10 §2.4 / §5: push opens, hints, foreground toast ----------
+  /** The person tapped a push (cold start, background or foreground). */
+  pushOpened: (data: unknown) => handlePush(data, pushDeps(), true),
+  /** A push arrived while the app is in front: hints refresh; a notification refreshes the badge and shows a toast. */
+  async pushReceived(data: unknown): Promise<void> {
+    const p = parsePushData(data);
+    if (!p) return;
+    if (p.kind === 'hint') {
+      await handlePush(data, pushDeps(), false);
+      return;
+    }
+    const s = pushSession();
+    if (!s.signedIn || !samePushUser(p.uid, s.uid)) return;
+    set({ pushToast: { notificationId: p.notificationId, eventCode: p.eventCode, link: linkOf(p.route ? { route: p.route, params: p.params } : null, p.eventCode, null), at: Date.now() } });
+    void actions.refreshUnreadCount();
+  },
+  /** The in-app toast was tapped: open like a push (server check first). */
+  async openPushToast(): Promise<void> {
+    const toast = get().pushToast;
+    set({ pushToast: null });
+    if (!toast) return;
+    const s = pushSession();
+    await handlePush({ v: 1, kind: 'notification', notificationId: toast.notificationId, eventCode: toast.eventCode, route: null, params: {}, uid: s.uid }, { ...pushDeps(), navigate: (l) => set({ pushNav: l.pathname === INBOX_LINK.pathname && toast.link ? toast.link : l }) }, true);
+  },
+  dismissPushToast: () => set({ pushToast: null }),
+  /** This install's device id (Settings › Device; shown shortened). */
+  deviceIdNow: () => deviceId,
+  /** Settings: theme for this phone (system follows the OS). Applied through Appearance; stored device-wide. */
+  async setThemePreference(pref: ThemePreference): Promise<void> {
+    applyTheme(pref);
+    set({ themePreference: pref });
+    await kv.setItem(KEYS.themePreference, pref);
+  },
+  /** Settings: my notification channels per event (online; last copy offline). */
+  notificationPreferences: () =>
+    cachedRead('notificationPreferences', isModuleEnabled(get().bootstrap?.modules, 'notifications'), () => api.notificationPreferences(), (r) => {
+      const p = notificationPreferencesSchema.safeParse(r);
+      return p.success ? p.data : null;
+    }),
+  updateNotificationPreferences: (body: NotificationPreferencesUpdate) => online(() => api.updateNotificationPreferences(body)),
+  /** After sign-in / unlock / a gate cleared: a push link that waited (same person only). */
+  resumePushOpen: () => resumePendingOpen(pushDeps()),
+  clearPushNav: () => set({ pushNav: null }),
+  /** Subscribes to the push adapter once per run (opens, foreground receipts, the push that cold-started the app). */
+  async startPush(): Promise<void> {
+    if (pushStarted) return;
+    pushStarted = true;
+    const push = native().push;
+    const offOpen = push.onOpen((o) => void actions.pushOpened(o.data));
+    const offReceive = push.onReceive((d) => void actions.pushReceived(d));
+    disposers.push(offOpen, offReceive, () => (pushStarted = false));
+    const first = await push.initialOpen().catch(() => null);
+    if (first) await actions.pushOpened(first.data);
+  },
+  /** §5 hints: refresh what changed; nothing is shown. */
+  async applyHint(code: PushHint): Promise<void> {
+    if (code === 'authz.changed' || code === 'config.changed') await actions.heartbeat(true);
+    if (code === 'config.changed') void actions.syncNow();
+    if (code === 'team.changed') set((st) => ({ teamVersion: st.teamVersion + 1 }));
+    if (code === 'approvals.changed') void actions.refreshApprovals();
+  },
   /**
    * Backend 9a47ef3 §11.14: the server sends notifications in the person's language. The phone's language goes to
    * PATCH /me/preferences when it differs from what the server has: after sign-in (read first), on a language switch,
@@ -1638,7 +1775,12 @@ export const actions = {
     const userId = boot?.user?.id;
     if (!get().online || get().session !== 'signedIn' || !userId || !isModuleEnabled(boot.modules, 'notifications')) return;
     try {
-      const req = mockPushToken(await ensureDeviceId());
+      const adapter = native().push;
+      await adapter.ensureChannels({ urgent: i18n.t('push.channel.urgent'), default: i18n.t('push.channel.default') }).catch(() => undefined);
+      // PHASE10 §2.4: the device token from the adapter; the mock provider (simulator, Jest, no keys) has a stable one.
+      const real = await adapter.getToken().catch(() => null);
+      const req: PushTokenRequest | null = real ?? (native().kind === 'mock' || env.push === 'mock' ? mockPushToken(await ensureDeviceId()) : null);
+      if (!req) return; // permission not granted yet / no token (simulator without APNs): tried again later
       const stored = await kv.getJSON<StoredPushToken>(KEYS.pushTokenRegistration);
       if (!pushTokenNeedsRegistration(stored, req.token, userId)) return;
       const { id } = await api.registerPushToken(req);
@@ -2434,14 +2576,14 @@ const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
   sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer],
+    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
 const REVOKE_WIPE_KEYS: WipeKeys = {
   ...SESSION_KEYS,
   wipeSecure: [KEYS.dbKey],
-  wipeKv: [KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild, KEYS.discoverBranding, KEYS.country],
+  wipeKv: [KEYS.pushPendingOpen, KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild, KEYS.discoverBranding, KEYS.country],
 };
 
 function resetSessionState(forgetOrg: boolean) {
@@ -2473,6 +2615,8 @@ function resetSessionState(forgetOrg: boolean) {
     consentQueued: false,
     consentStale: false,
     notificationsUnread: 0,
+    pushNav: null,
+    pushToast: null,
     clockOffsetMs: null,
     fileCounts: { pending: 0, failed: 0, missing: 0, held: 0 },
     ...(forgetOrg ? { orgCode: null, loginMethods: ['OTP'] as LoginMethod[], passwordPolicy: null, discoverBranding: null, country: null } : {}),

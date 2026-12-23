@@ -34,7 +34,9 @@ function TeamLive() {
   const online = useApp((s) => s.online);
   const boot = useApp((s) => s.bootstrap);
   const [filter, setFilter] = useState<TeamFilter>('ALL');
-  const view = useCachedRead(() => actions.teamLive(), []);
+  // PHASE10 §5 hint team.changed bumps teamVersion: the list reloads.
+  const teamVersion = useApp((s) => s.teamVersion);
+  const view = useCachedRead(() => actions.teamLive(), [teamVersion]);
   usePolling(view.reload);
   const people = useMemo(() => (view.data?.people ?? []).filter((p) => matchesTeamFilter(p, filter)), [view.data, filter]);
   const counts = useMemo(() => Object.fromEntries(TEAM_FILTERS.map((f) => [f, (view.data?.people ?? []).filter((p) => matchesTeamFilter(p, f)).length])), [view.data]);

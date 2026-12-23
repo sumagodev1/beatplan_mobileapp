@@ -10,7 +10,7 @@ import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan } from '../plans';
 import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
 import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
-import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
+import { fileMetaSchema, fileUploadTicketSchema, notificationItemSchema, notificationPreferencesSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
@@ -124,6 +124,13 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const next = res.pagination?.hasMore === false ? null : (res.pagination?.nextCursor ?? null);
       return { items: parseNotificationItems(res.data), nextCursor: next };
     },
+    async notification(id) {
+      const r = notificationItemSchema.safeParse(await http.request<unknown>(`/me/notifications/${encodeURIComponent(id)}`));
+      if (!r.success) throw new ApiError('INTERNAL_ERROR', 'Unreadable notification', false);
+      return r.data;
+    },
+    notificationPreferences: async () => notificationPreferencesSchema.parse(await http.request<unknown>('/me/notification-preferences')),
+    updateNotificationPreferences: async (body) => notificationPreferencesSchema.parse(await http.request<unknown>('/me/notification-preferences', { method: 'PUT', body })),
     notificationCount: async () => parseUnreadCount(await http.request<unknown>('/me/notifications/count')),
     markNotificationsRead: (body) => http.request('/me/notifications/read', { method: 'POST', body }),
     registerPushToken: (body) => http.request('/me/push-tokens', { method: 'POST', body, idempotencyKey: uuid() }),

@@ -348,7 +348,7 @@ describe('delegations screen', () => {
     const a = render(<Delegations />);
     expect(await screen.findByText(i18n.t('approvals.delegations.empty'), {}, T)).toBeTruthy();
     a.unmount();
-    jest.spyOn(actions, 'approvalDelegations').mockResolvedValue({ cached: null, error: new ApiError('SERVER_ERROR' as never, 'x', false) } as never);
+    jest.spyOn(actions, 'approvalDelegations').mockResolvedValue({ cached: null, error: new ApiError('INTERNAL_ERROR', 'x', false) } as never);
     const b = render(<Delegations />);
     expect(await screen.findByTestId('error-state', {}, T)).toBeTruthy();
     b.unmount();

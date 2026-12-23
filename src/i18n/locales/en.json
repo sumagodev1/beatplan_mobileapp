@@ -22,7 +22,8 @@
     "comingSoon": "This screen arrives with the next update.",
     "done": "Done",
     "confirm": "Confirm",
-    "required": "Required"
+    "required": "Required",
+    "close": "Close"
   },
   "language": {
     "title": "Choose your language",
@@ -2098,7 +2099,51 @@
     }
   },
   "settings": {
-    "title": "Settings"
+    "title": "Settings",
+    "appearance": "Appearance",
+    "theme": "Theme",
+    "themeOption": {
+      "system": "Phone setting",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "privacy": "Privacy",
+    "privacyBody": "Your work is stored encrypted on this phone until it reaches the server, and removed when you sign out.",
+    "pushPrivacy": "Notifications on the lock screen show no customer names, amounts or locations unless your organization allows it.",
+    "locationDisclosure": "Location use",
+    "notifications": {
+      "title": "Notifications",
+      "permissionOff": "Notifications are off on this phone",
+      "quietHours": "Quiet hours",
+      "quietRange": "{{from}} – {{to}}: only urgent notifications",
+      "quietNone": "No quiet hours",
+      "quietOrg": "Set by your organization.",
+      "mandatory": "Required",
+      "alwaysOn": "Always on",
+      "offline": "You are offline. Connect to change these.",
+      "offlineEmpty": "You are offline. Your choices appear after the phone is online once.",
+      "none": "No notifications to choose."
+    },
+    "channel": {
+      "IN_APP": "In the app",
+      "PUSH": "Phone notification",
+      "EMAIL": "Email",
+      "SMS": "SMS",
+      "WHATSAPP": "WhatsApp"
+    },
+    "device": {
+      "title": "This device",
+      "model": "Model",
+      "os": "System",
+      "app": "App version",
+      "id": "Device id",
+      "push": "Notifications via"
+    },
+    "pushProvider": {
+      "mock": "Test mode",
+      "expo": "Expo",
+      "fcm-apns": "Google / Apple"
+    }
   },
   "field": {
     "asOf": "Shown as of {{time}} — will refresh when online.",
@@ -2255,5 +2300,22 @@
     "day": "{{date}}: {{free}} of {{capacity}} free",
     "close": "Close",
     "cancel": "Cancel event"
+  },
+  "push": {
+    "channel": {
+      "urgent": "Urgent (approvals, security)",
+      "default": "General"
+    },
+    "toast": {
+      "title": "New notification",
+      "body": "Tap to open it.",
+      "openHint": "Opens the notification"
+    },
+    "rationale": {
+      "title": "Turn on notifications?",
+      "body": "Get approvals, tasks and reminders on time, even when the app is closed.",
+      "allow": "Allow",
+      "later": "Not now"
+    }
   }
 }
