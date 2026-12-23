@@ -107,6 +107,9 @@ export type OwnCustomers = { userId: string; beatIds: readonly string[] };
 /** Code review 3 D: sync_cursors row that marks a full pull after resetRequired as under way (`reset:<dataset>`). */
 export const RESET_MARK = 'reset:';
 
+/** A LIKE pattern part that matches the text literally (used with ESCAPE '\'). */
+export const likeEscape = (v: string) => v.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+
 export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
@@ -118,7 +121,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const q = needle.trim().toLowerCase();
       if (!q) return [];
       const d = await db();
-      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      const like = `%${likeEscape(q)}%`;
       const ex = excludeIds.slice(0, IN_CHUNK);
       const rows = await d.getAllAsync<R>(
         `SELECT id, name, code FROM customers
@@ -131,15 +134,23 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       return rows.map((r) => ({ id: String(r.id), name: String(r.name), code: str(r.code) }));
     },
     /** Search by name, code, address or phone (offline). */
+    /**
+     * The customer list search: name, code, address or phone, any case; the text is taken literally (% _ \ are not
+     * wildcards). A phone as typed (spaces, dashes, +91, part of it) is also matched digits-only against the stored
+     * number's last 10 digits. At most 500, in name order.
+     */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
-      const q = `%${search.trim().toLowerCase()}%`;
+      const text = search.trim().toLowerCase();
+      const q = `%${likeEscape(text)}%`;
+      const digits = text.replace(/\D/g, '');
+      const phoneLike = digits.length >= 3 && /^[\d\s+().-]+$/.test(text) ? `%${digits.length > 10 ? digits.slice(-10) : digits}%` : null;
       const rows = await d.getAllAsync<R>(
         `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c
-         WHERE lower(c.name) LIKE ? OR lower(coalesce(c.code,'')) LIKE ? OR lower(coalesce(c.address,'')) LIKE ?
-           OR coalesce(c.phone,'') LIKE ?
+         WHERE lower(c.name) LIKE ? ESCAPE '\\' OR lower(coalesce(c.code,'')) LIKE ? ESCAPE '\\' OR lower(coalesce(c.address,'')) LIKE ? ESCAPE '\\'
+           OR coalesce(c.phone,'') LIKE ? ESCAPE '\\'${phoneLike ? " OR coalesce(c.phone_key, '') LIKE ?" : ''}
          ORDER BY c.name LIMIT 500`,
-        [q, q, q, q],
+        phoneLike ? [q, q, q, q, phoneLike] : [q, q, q, q],
       );
       return rows.map(customerFromRow);
     },
