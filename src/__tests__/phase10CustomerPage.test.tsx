@@ -9,6 +9,7 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
+import { nativeFs } from '../core/fieldwork/localFiles';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
 import { CustomerActivity, CustomerPhotos } from '../ui/customerExtras';
@@ -125,6 +126,16 @@ describe('customer photos', () => {
     fireEvent.press(screen.getByTestId('customer-photo-0'));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     act(() => useApp.setState({ clockOffsetMs: null }));
+  });
+
+  it('review 2 no. 15: downloaded pictures are removed from the image cache when the page opens and closes', async () => {
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
+    const gone = jest.spyOn(nativeFs, 'deleteDirectory').mockImplementation(() => undefined);
+    const view = ui();
+    await screen.findByTestId('customer-photo-0');
+    expect(gone.mock.calls).toEqual([['cache', 'image_cache']]);
+    view.unmount();
+    expect(gone.mock.calls).toEqual([['cache', 'image_cache'], ['cache', 'image_cache']]);
   });
 
   it('empty, error with retry, and offline', async () => {

@@ -10,6 +10,7 @@ import { env } from '../config/env';
 import { actions, repos, useApp } from '../core/app';
 import { isNoAccess, type ApiError } from '../core/api/types';
 import { canViewCustomerActivity } from '../core/authz';
+import { clearPictureCache, nativeFs } from '../core/fieldwork/localFiles';
 import { resolveUploadUrl } from '../core/fieldwork/uploadPut';
 import { MASTER_LIST } from '../core/masterLists';
 import { linksExpired, type CustomerPhoto, type CustomerTimelineItem } from '../core/mine/reads';
@@ -66,6 +67,10 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
   const q = usePhotos(customerId);
   const mine = useLocalQuery(() => actions.waitingCustomerPhotos(customerId), [customerId]);
   const [openId, setOpenId] = useState<string | null>(null);
+  useEffect(() => {
+    clearPictureCache(nativeFs);
+    return () => clearPictureCache(nativeFs);
+  }, []);
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   const known = new Set((q.photos ?? []).map((p) => p.fileId));
   const waiting = (mine.data ?? []).filter((f) => !known.has(f.id));
