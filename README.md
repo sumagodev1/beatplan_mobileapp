@@ -2,8 +2,8 @@
 
 Expo SDK 58 · React Native 0.88 · Expo Router · TypeScript strict · encrypted SQLite · i18next (English / हिन्दी / मराठी).
 
-**Status.** Phase 10 (the complete phone app) is built; final result, merge and tag: <<P10-FINAL>>. Next: Phase 11
-(Insights). A new developer starts with [docs/HANDOVER.md](docs/HANDOVER.md).
+**Status.** Phase 10 (the complete phone app) is built and reviewed; the tag `phase-10` marks its final version.
+Next: Phase 11 (Insights). A new developer starts with [docs/HANDOVER.md](docs/HANDOVER.md).
 
 Architecture: [`../docs/generated/MOBILE_ARCHITECTURE.md`](../docs/generated/MOBILE_ARCHITECTURE.md)
 
@@ -79,9 +79,13 @@ For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
+npm run test:dates                                              # the whole Jest run at 8 dates and times (about 8 minutes)
+BEATPLAN_FAKE_NOW=2027-01-17T06:30:00Z npm test                 # one run at a moment you choose
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-Status at the end of Phase 10 (2026-12-23): **2736 Jest** tests in 132 suites pass, run twice. The mobile tester ran the
+`test:dates` covers a weekday, a Sunday, 25 December, the change of the year, and 00:30 and 23:30 India time.
+
+Status at the end of Phase 10 (2026-12-24, `d25308a`): **2996 Jest** tests in 142 suites pass, run twice and at 8 dates. The mobile tester ran the
 app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TEST_REPORT.md` (round 1) and
 `../docs/generated/PHASE10_TEST_REPORT2.md` (round 2 and later).
 
