@@ -30,6 +30,9 @@ describe('capture pipeline (§2.3)', () => {
     expect(ref).toMatchObject({ id: 'f-1', purpose: 'TASK_EVIDENCE', mime: 'image/jpeg', localUri: 'bp-doc://evidence/f-1.jpg', parentType: 'task', parentId: 't1', lat: 1, lng: 2, capturedAt: '2026-12-22T05:00:00.000Z' });
     expect(ref!.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(n.camera.calls[0]).toEqual({ source: 'camera', facing: 'back' });
+    // Review M8: the camera / picker original (may carry EXIF GPS) is discarded once re-encoded and stored.
+    expect(n.files.discarded).toHaveLength(1);
+    expect(n.files.discarded[0]).not.toBe([...n.files.stored.values()][0]!.uri);
   });
   it('selfie: front camera; library refused (anti-spoof)', async () => {
     const n = createMockAdapters();

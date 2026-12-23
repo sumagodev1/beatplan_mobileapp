@@ -65,7 +65,7 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 
 // Imported after fetch is installed (the HTTP client captures fetch when app.ts loads).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { actions, api, setGpsStoreForTests, useApp } = require('../core/app') as typeof import('../core/app');
+const { actions, api, setGpsStoreForTests, sweepOrphanEvidence, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
 
@@ -313,6 +313,28 @@ describe('device wipe vs a sync run in flight (M8)', () => {
       fetchMock.mockImplementation(real);
       database.destroyDatabase.mockImplementation(async () => undefined);
       dbLock.unlockDatabase();
+    }
+  });
+});
+
+describe('review M8: orphan sweep at start', () => {
+  it('keeps files waiting to upload and files a draft refers to; removes the rest', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { nativeFs } = require('../core/fieldwork/localFiles') as typeof import('../core/fieldwork/localFiles');
+    const D = 'file:///mock/document/evidence/';
+    mockFileRows = [
+      { id: 'w', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/wait.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'PENDING_UPLOAD', attempts: 0, created_at: 1, updated_at: 1 },
+      { id: 'u', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/done.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'UPLOADED', attempts: 1, created_at: 1, updated_at: 1 },
+    ];
+    mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: JSON.stringify({ values: {}, files: [{ localUri: 'bp-doc://evidence/draft.jpg' }] }), updated_at: 1 }];
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue([`${D}wait.jpg`, `${D}done.jpg`, `${D}draft.jpg`, `${D}cancelled.jpg`]);
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    try {
+      expect(await sweepOrphanEvidence()).toBe(2);
+      expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}done.jpg`, `${D}cancelled.jpg`]);
+    } finally {
+      mockFileRows = [];
+      mockDraftRows = [];
     }
   });
 });

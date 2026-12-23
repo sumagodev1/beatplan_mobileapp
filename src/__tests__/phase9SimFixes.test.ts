@@ -16,7 +16,7 @@ import { availableActions, nextStateFor } from '../core/workflow/workflow';
 import { dayProgress, visitPhase } from '../core/visitProgress';
 import { canDiscard, retryUseless } from '../core/sync/refusals';
 import type { OutboxOperation } from '../core/sync/types';
-import { isOwnFile, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
+import { CACHE_TEMP_DIRS, deleteTempSource, isOwnFile, sweepEvidence, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
 import { approvalFactParts, hasFacts, readableApprovalTitle } from '../core/approvals';
 import { isIdRow, recordSummary } from '../ui/forms/recordSummary';
 import { opTitle } from '../ui/syncGroups';
@@ -168,9 +168,37 @@ describe('M3: evidence wipe', () => {
       },
     };
     expect(wipeEvidenceFiles(fs, ['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'file:///D/bad.jpg', 'content://media/1', 'file:///other/c.jpg', 'file:///D/../etc'])).toBe(1);
-    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', 'cache/evidence']);
+    // Review M8: the cache folders other modules write temporary copies to go too.
+    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', ...CACHE_TEMP_DIRS.map((d) => `cache/${d}`)]);
+    expect(CACHE_TEMP_DIRS).toEqual(expect.arrayContaining(['ImagePicker', 'ImageManipulator', 'DocumentPicker', 'evidence']));
     expect(isOwnFile('file:///D/a', ['file:///D'])).toBe(true);
     expect(isOwnFile('file:///Dx/a', ['file:///D'])).toBe(false);
+  });
+});
+
+describe('review M8: evidence bytes are cleaned up', () => {
+  const fsWith = (files: string[]) => {
+    const gone: string[] = [];
+    const fs: LocalFs = {
+      roots: () => ['file:///D/', 'file:///C/'],
+      deleteDirectory: () => undefined,
+      deleteFile: (u) => void gone.push(u),
+      listDirectory: (r, n) => (r === 'document' && n === 'evidence' ? files : []),
+    };
+    return { fs, gone };
+  };
+  it('sweep: files nothing refers to are removed; referenced ones stay', () => {
+    const { fs, gone } = fsWith(['file:///D/evidence/a.jpg', 'file:///D/evidence/b.jpg', 'file:///D/evidence/c.png']);
+    expect(sweepEvidence(fs, ['file:///D/evidence/b.jpg'])).toBe(2);
+    expect(gone).toEqual(['file:///D/evidence/a.jpg', 'file:///D/evidence/c.png']);
+  });
+  it('a capture\'s temporary source is deleted only when it is in our cache', () => {
+    const { fs, gone } = fsWith([]);
+    expect(deleteTempSource(fs, 'file:///C/ImageManipulator/x.jpg', 'file:///D/evidence/x.jpg')).toBe(true);
+    expect(deleteTempSource(fs, 'content://media/external/1', 'file:///D/evidence/y.jpg')).toBe(false);
+    expect(deleteTempSource(fs, 'file:///D/evidence/z.jpg', 'file:///D/evidence/z.jpg')).toBe(false);
+    expect(deleteTempSource(fs, 'file:///D/other/z.jpg', '')).toBe(false); // documents are never a temp source
+    expect(gone).toEqual(['file:///C/ImageManipulator/x.jpg']);
   });
 });
 

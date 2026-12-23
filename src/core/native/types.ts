@@ -146,6 +146,8 @@ export interface SignatureAdapter {
 export interface FileStoreAdapter {
   persist(asset: MediaAsset, id: string, ext: string): Promise<{ uri: string; sizeBytes: number }>;
   sha256(uri: string): Promise<string>;
+  /** Review M8: drop a temporary copy in the app's cache (a picker original); never touches files outside it. */
+  discardTemp?(uri: string): void;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

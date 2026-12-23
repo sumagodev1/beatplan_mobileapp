@@ -4,7 +4,7 @@
  */
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
-import { EVIDENCE_DIR } from '../../fieldwork/localFiles';
+import { deleteTempSource, EVIDENCE_DIR, nativeFs } from '../../fieldwork/localFiles';
 import type { FileStoreAdapter, MediaAsset } from '../types';
 
 const hex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -16,7 +16,12 @@ export const expoFiles: FileStoreAdapter = {
     const target = new File(dir, `${id}.${ext}`);
     if (target.exists) target.delete();
     new File(asset.uri).copySync(target);
+    // Review M8: the picker's / manipulator's / signature pad's temporary copy in our cache goes now.
+    deleteTempSource(nativeFs, asset.uri, target.uri);
     return { uri: target.uri, sizeBytes: target.size ?? asset.sizeBytes ?? 0 };
+  },
+  discardTemp(uri: string) {
+    deleteTempSource(nativeFs, uri, '');
   },
   async sha256(uri: string) {
     const bytes = await new File(uri).bytes();

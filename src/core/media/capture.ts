@@ -110,6 +110,8 @@ export async function captureMedia(
   } catch (e) {
     throw new CaptureRefused('STORAGE', { message: e instanceof Error ? e.message : String(e) });
   }
+  // Review M8: the picker / camera original (it may still carry EXIF GPS) is not kept once re-encoded.
+  if (raw.uri !== asset.uri) n.files.discardTemp?.(raw.uri);
   checkAgainstPurpose(req.purpose, asset.mime, stored.sizeBytes, deps.purposes ?? null);
   const sha256 = await n.files.sha256(stored.uri);
   return {

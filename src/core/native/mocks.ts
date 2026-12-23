@@ -169,7 +169,8 @@ export class MockImageProcessor implements ImageProcessor {
     // Size accounting only: a JPEG at quality q is roughly w·h·q/4 bytes (never larger than the source).
     const estimate = Math.round((width * height * opts.quality) / 4);
     const sizeBytes = asset.sizeBytes ? Math.min(asset.sizeBytes, estimate) : estimate;
-    return { ...asset, mime: 'image/jpeg', width, height, sizeBytes };
+    // A new file, as the real manipulator writes (the original is then discarded by the capture pipeline).
+    return { ...asset, uri: `${asset.uri.replace(/\.[a-z0-9]+$/i, '')}-processed.jpg`, mime: 'image/jpeg', width, height, sizeBytes };
   }
 }
 
@@ -190,7 +191,11 @@ export class MockSignature implements SignatureAdapter {
 /** In-memory evidence store: deterministic uri / hash, size from the asset (Jest + simulated device). */
 export class MockFileStore implements FileStoreAdapter {
   readonly stored = new Map<string, MediaAsset>();
+  readonly discarded: string[] = [];
   failNext = false;
+  discardTemp(uri: string) {
+    this.discarded.push(uri);
+  }
   async persist(asset: MediaAsset, id: string, ext: string) {
     if (this.failNext) {
       this.failNext = false;

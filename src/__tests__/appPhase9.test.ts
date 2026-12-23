@@ -10,6 +10,7 @@ import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mock
 import { KEYS } from '../core/storage';
 import { needsTrackingConsent } from '../core/fieldwork/tracking';
 import type { OutboxOperation } from '../core/sync/types';
+import { CACHE_TEMP_DIRS } from '../core/fieldwork/localFiles';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -350,7 +351,7 @@ describe('simulator run M3: logout wipe removes the evidence files', () => {
       sql.includes('FROM files') ? [row('f1', 'file:///app/Documents/evidence/f1.jpg'), row('f2', 'content://media/external/images/9')] : []) as never);
     await actions.logout(true);
     mockDb.getAllAsync.mockImplementation((async () => []) as never);
-    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', 'dir:cache/evidence']);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', ...CACHE_TEMP_DIRS.map((d) => `dir:cache/${d}`)]);
   });
   it('a logout without wipe keeps them', async () => {
     await signIn();

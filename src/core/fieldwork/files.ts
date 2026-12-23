@@ -166,6 +166,8 @@ export class FileUploadQueue {
       uuid: () => string;
       now?: () => number;
       jitter?: () => number;
+      /** Review M8: the bytes are on the server — the local copy can go (never throws into the queue). */
+      onUploaded?: (f: LocalFileRef) => void | Promise<void>;
     },
   ) {
     this.now = deps.now ?? Date.now;
@@ -213,6 +215,11 @@ export class FileUploadQueue {
           // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
           report.uploaded++;
+          try {
+            await this.deps.onUploaded?.(f);
+          } catch {
+            // a copy left behind is removed by the next sweep
+          }
         } else {
           await this.deps.store.update(f.id, { status: 'FAILED', serverStatus: done.status, attempts: f.attempts + 1, lastError: done.status, updatedAt: this.now() });
           report.failed++;

@@ -336,6 +336,27 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect((await q.run()).uploaded).toBe(1);
     expect((await store.get('r1'))?.status).toBe('UPLOADED');
   });
+  it('review M8: the local copy is released once the server has the bytes (and only then)', async () => {
+    const store = new MemoryFileRefStore();
+    const released: string[] = [];
+    let fail = true;
+    const t = {
+      presign: async (body: { fileId?: string }) => ({ fileId: body.fileId!, method: 'PUT', url: 'mock://x', headers: {}, expiresAt: '', maxBytes: 1e9, status: 'PENDING_UPLOAD' }),
+      put: async () => {
+        if (fail) throw Object.assign(new Error('net'), { code: 'NETWORK_ERROR', retryable: true });
+      },
+      complete: async (id: string) => ({ id, purpose: 'TASK_EVIDENCE', status: 'READY', flags: [] }),
+      get: async () => ({ status: 'READY' }),
+    } as unknown as FileTransport;
+    const q = new FileUploadQueue({ store, transport: t, parentSynced: async () => true, uuid: () => 'u', now: () => 1_000, jitter: () => 1, onUploaded: (f) => void released.push(f.localUri) });
+    await q.add(file('f7', null));
+    await q.run({ force: true });
+    expect(released).toEqual([]);
+    fail = false;
+    await q.run({ force: true });
+    expect(released).toEqual(['file:///f7.jpg']);
+    expect((await store.get('f7'))?.status).toBe('UPLOADED');
+  });
   it('app killed mid-upload → UPLOADING goes back to the queue', async () => {
     const store = new MemoryFileRefStore();
     await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });

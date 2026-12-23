@@ -73,7 +73,7 @@ import { changeRequestBody, type Plan, type PlanChange } from './plans';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
-import { nativeFs, wipeEvidenceFiles } from './fieldwork/localFiles';
+import { nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
 import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewExpenses } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
@@ -536,7 +536,30 @@ export const fileQueue = new FileUploadQueue({
   async parentSynced(ownerId) {
     return (await engine.unsyncedOpsFor(ownerId)).length === 0;
   },
+  // Review M8: once the server has the bytes the local copy goes.
+  onUploaded(f) {
+    wipeEvidenceFiles(nativeFs, [resolveUri(f.localUri)], { folders: false });
+  },
 });
+
+/**
+ * Review M8: evidence files nothing refers to any more (cancelled captures, removed photos, discarded drafts, copies
+ * whose delete failed) are removed at start, before any screen can be capturing. Files still waiting to upload or
+ * referenced by a draft are kept.
+ */
+export async function sweepOrphanEvidence(): Promise<number> {
+  const keep: string[] = [];
+  try {
+    for (const f of await new SqliteFileRefStore(syncDb).listAll()) if (f.status !== 'UPLOADED') keep.push(resolveUri(f.localUri));
+    for (const d of await repos.fieldRecords.list(DRAFT_ENTITY)) {
+      const files = (d.record as { files?: { localUri?: unknown }[] }).files;
+      if (Array.isArray(files)) for (const f of files) if (typeof f?.localUri === 'string') keep.push(resolveUri(f.localUri));
+    }
+  } catch {
+    return 0; // without the references nothing is deleted
+  }
+  return sweepEvidence(nativeFs, keep);
+}
 
 /** Scope resets (review L13): one refresh at a time, never beside a push / pull in flight. */
 const refreshBootstrapOnce = createScopeRefresh({ exclusive: (fn) => engine.exclusive(fn), refresh: refreshBootstrapNow });
@@ -789,6 +812,7 @@ export const actions = {
       await loadTerminology();
       await restoreFieldworkState();
       await migrateStoredFileUris(await getDb(), DRAFT_ENTITY).catch(() => undefined);
+      await sweepOrphanEvidence().catch(() => 0);
       await refreshCounts();
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
