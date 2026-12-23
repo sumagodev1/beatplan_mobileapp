@@ -34,7 +34,13 @@ export function TrackingStatusCard({ testID, showSend = false }: { testID: strin
       <View style={{ gap: spacing.xs }}>
         <Body muted testID={`${testID}-waiting`}>{t('tracking.waiting', { count: tracker.waiting, n: formatCount(tracker.waiting, i18n.language) })}</Body>
         {/* Simulator round 4 H1: points wait for a check-in not accepted yet; "sent" only for what the server kept. */}
-        {tracker.held ? <Body muted testID={`${testID}-held`}>{t('tracking.heldForCheckIn', { count: tracker.held, n: formatCount(tracker.held, i18n.language) })}</Body> : null}
+        {/* Code review H1 #6: held per day — for a check-in still on the phone, or for a correction (possible or pending). */}
+        {(tracker.held ?? 0) - (tracker.heldForCorrection ?? 0) > 0 ? (
+          <Body muted testID={`${testID}-held`}>{t('tracking.heldForCheckIn', { count: tracker.held! - (tracker.heldForCorrection ?? 0), n: formatCount(tracker.held! - (tracker.heldForCorrection ?? 0), i18n.language) })}</Body>
+        ) : null}
+        {tracker.heldForCorrection ? (
+          <Body muted testID={`${testID}-held-correction`}>{t('tracking.heldForCorrection', { count: tracker.heldForCorrection, n: formatCount(tracker.heldForCorrection, i18n.language) })}</Body>
+        ) : null}
         {tracker.lastAcceptedAt ? <Body muted testID={`${testID}-last`}>{t('tracking.lastAccepted', { time: formatDateTime(tracker.lastAcceptedAt, i18n.language) })}</Body> : null}
         {tracker.lastResult && tracker.lastResult.stored < tracker.lastResult.received ? (
           <Body muted testID={`${testID}-last-kept`}>

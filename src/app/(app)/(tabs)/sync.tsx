@@ -8,6 +8,9 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router } from 'expo-router';
+import { attendanceRefused } from '../../../core/sync/dayCheckIn';
+import { checkInMarkedByCorrection, correctionPrefill } from '../../../core/sync/refusals';
+import { orgTimeZone, zonedParts } from '../../../core/orgTime';
 import { ALERT_TABS, alreadyOnServer, canDiscard, checkInDuplicate, checkInOnServer, checkInRefusedAgain, collapseLeftScope, conflictValue, customerConflictLines, recordConflictLines, correctionNeeded, customerLeftScope, leftScopeIssue, retryUseless, EVIDENCE_REQUIRED, evidenceMissing, evidenceResolvable, forbiddenText, groupOperations, hasPermissionRefusals, opTitle, SYNC_TABS as TABS, syncTabCounts, waitsForEarlierChange, type SyncTab } from '../../../ui/syncGroups';
 import { Body, Button, Card, Empty, ErrorView, IconChip, Loading, Pill, Row, Screen, ScreenHeader, SyncBadge, TextField } from '../../../ui/components';
 import { getLocation } from '../../../core/location';
@@ -231,6 +234,40 @@ const CODE_FIELDS: Record<string, string> = {
 };
 const CODE_LISTS = [...Object.values(CODE_FIELDS), MASTER_LIST.attendanceCorrectionReason];
 
+/**
+ * Code review H1 #5: a check-in refused because the day was marked present by a correction without times. It is the
+ * only copy of the person's times (no Remove, no Retry): they go into a correction request, filled in from the phone.
+ */
+function MarkedByCorrection({ op }: { op: OutboxOperation }) {
+  const { t, i18n } = useTranslation();
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const me = useApp((s) => s.bootstrap?.user.id ?? null);
+  const date = String((op.lastErrorDetails as { date?: unknown } | null)?.date ?? op.payload.date ?? '');
+  const day = useLocalQuery(async () => (date ? repos.attendance.forDate(date, me) : null), [op.operationId, date]);
+  const out = day.data && day.data.id === op.entityId ? day.data.checkOutAt : null;
+  const prefill = correctionPrefill(op, out ?? null, (iso) => zonedParts(iso, zone)?.time ?? null);
+  return (
+    <>
+      <Body testID="op-check-in-marked-by-correction">{t('sync.checkInMarkedByCorrection', { date: formatDate(date, i18n.language) })}</Body>
+      {prefill ? (
+        <Button
+          testID="op-request-correction"
+          icon="attendance"
+          variant="secondary"
+          title={t('sync.requestCorrection')}
+          onPress={() =>
+            router.push({
+              pathname: '/(app)/attendance/correction/new',
+              params: { date: prefill.date, kind: prefill.kind, ...(prefill.in ? { in: prefill.in } : {}), ...(prefill.out ? { out: prefill.out } : {}) },
+            })
+          }
+        />
+      ) : null}
+      <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
+    </>
+  );
+}
+
 function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCustomer = [], errorText }: { op: OutboxOperation; recordName: string | null; waiting: boolean; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[]; errorText: (code: string, details?: unknown) => string }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
@@ -425,6 +462,8 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCusto
           </Body>
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: correction.reason })}</Body>
         </>
+      ) : checkInMarkedByCorrection(op) ? (
+        <MarkedByCorrection op={op} />
       ) : checkInDuplicate(op) ? (
         // Simulator round 4 H1: a check-in refused DUPLICATE is the only copy of it — sent again, never "on the server"
         // unless the server really has a check-in for that date.
@@ -456,6 +495,7 @@ function OpCard({ op, recordName, waiting, laterEdits, dependents = 0, sameCusto
       ) : forbidden && op.status !== 'CONFLICT' ? (
         <>
           <Body testID="op-forbidden">{t(forbidden.key)}</Body>
+          {op.entity === 'visit' && attendanceRefused(op) ? <Body testID="op-waits-day-check-in" muted>{t('sync.waitsForDayCheckIn')}</Body> : null}
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: forbidden.code })}</Body>
           {forbidden.disclosure ? (
             <Button testID="op-review-disclosure" icon="location" title={t('disclosure.review')} variant="secondary" onPress={() => router.push({ pathname: '/(app)/location-disclosure', params: { from: 'action' } })} />

@@ -526,8 +526,8 @@
     "discardConfirmBody": "It will never be sent. This cannot be undone. A note of it stays in the phone’s log.",
     "discardConfirm": "Remove",
     "dependencyMissing": "This change waited for an earlier one that is no longer on this phone. Retry sends it on its own.",
-    "correctionHelp": "Sending it again will not help. Ask for a correction of that day's {{attendance}}, then remove this item from the phone.",
-    "correctionHelp_date": "Sending it again will not help. Ask for a correction of the {{attendance}} of {{date}}, then remove this item from the phone.",
+    "correctionHelp": "Sending it again will not help. Ask for a correction of that day's {{attendance}}; remove this item from the phone after the correction is approved.",
+    "correctionHelp_date": "Sending it again will not help. Ask for a correction of the {{attendance}} of {{date}}; remove this item from the phone after the correction is approved.",
     "alreadyOnServer": "The server says it already has this record, or that this change was already sent. Sending it again will not help. The server's copy arrives with the next sync: check that it shows your change before you remove this item from the phone.",
     "discardUnsendableBody": "It will never be sent. The server copy stays as it is. This cannot be undone. A note of it stays in the phone’s log.",
     "discardNeedsConnection": "Connect to the internet to remove it: the server’s copy is loaded right after.",
@@ -586,7 +586,10 @@
     "sameCustomerEdits_other": "{{count}} changes of this {{customer}} wait together: “Retry” and “Remove from phone” apply to all of them.",
     "checkInRetry": "The server refused this check-in as a duplicate, but it may be the only copy of your {{attendance}} for this day. It is kept on this phone; tap “Retry” to send it again. Your check-out and breaks wait for it and go right after.",
     "checkInOnServer": "The server already has a check-in for {{date}}, so this one cannot be added. Ask for an {{attendance}} correction if the server's times are wrong.",
-    "checkInRefusedAgain": "The server refused this check-in again: it may already have a check-in for {{date}}. Sending it once more will not help. Your times stay on this phone; ask for an {{attendance}} correction with them."
+    "checkInRefusedAgain": "The server refused this check-in again: it may already have a check-in for {{date}}. Sending it once more will not help. Your times stay on this phone; ask for an {{attendance}} correction with them.",
+    "waitsForDayCheckIn": "It goes again by itself once your {{attendance}} check-in for that day reaches the server, or once an approved correction gives the day a check-in.",
+    "checkInMarkedByCorrection": "{{date}} was marked by a correction without times, so this check-in cannot be added. It is the only copy of your times, so it stays on this phone: ask for an {{attendance}} correction with them.",
+    "requestCorrection": "Ask for a correction"
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -789,7 +792,8 @@
       "BEFORE_LAST_EVENT": "Your check-out ({{checkOutAt}}) is earlier than something already recorded for this day ({{eventAt}}). Check out again, or request a correction.",
       "BEFORE_LAST_EVENT_BREAK_START": "Your check-out ({{checkOutAt}}) is earlier than the break you started at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
       "BEFORE_LAST_EVENT_BREAK_END": "Your check-out ({{checkOutAt}}) is earlier than the end of your break at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
-      "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction."
+      "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
+      "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
@@ -1689,7 +1693,9 @@
     "heldForCheckIn_other": "{{n}} of them wait until the server has your check-in",
     "lastAccepted": "Last accepted by the server {{time}}",
     "lastKept_one": "Last upload: the server kept {{kept}} of {{n}} point",
-    "lastKept_other": "Last upload: the server kept {{kept}} of {{n}} points"
+    "lastKept_other": "Last upload: the server kept {{kept}} of {{n}} points",
+    "heldForCorrection_one": "{{n}} of them is kept on this phone until your {{attendance}} correction for that day is decided",
+    "heldForCorrection_other": "{{n}} of them are kept on this phone until your {{attendance}} correction for that day is decided"
   },
   "team": {
     "title": "My {{team}}",

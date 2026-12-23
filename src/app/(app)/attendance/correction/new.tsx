@@ -43,15 +43,17 @@ function CorrectionForm() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const errorText = useErrorText();
-  const params = useLocalSearchParams<{ date?: string }>();
+  // Code review H1 #5: opened from a refused check-in, the request comes filled in with the phone's times.
+  const params = useLocalSearchParams<{ date?: string; kind?: string; in?: string; out?: string }>();
+  const hhmm = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
   const today = useOrgToday();
   const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
   const online = useApp((s) => s.online);
   const masters = useMasters(useMemo(() => [MASTER_LIST.attendanceCorrectionReason, MASTER_LIST.workType], []));
   const [date, setDate] = useState(typeof params.date === 'string' && params.date <= today ? params.date : today);
-  const [kind, setKind] = useState<Kind | null>(null);
-  const [inTime, setInTime] = useState<string | null>(null);
-  const [outTime, setOutTime] = useState<string | null>(null);
+  const [kind, setKind] = useState<Kind | null>((CORRECTION_KINDS as readonly string[]).includes(String(params.kind)) ? (params.kind as Kind) : null);
+  const [inTime, setInTime] = useState<string | null>(hhmm(params.in));
+  const [outTime, setOutTime] = useState<string | null>(hhmm(params.out));
   const [workType, setWorkType] = useState<string | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [remark, setRemark] = useState('');
