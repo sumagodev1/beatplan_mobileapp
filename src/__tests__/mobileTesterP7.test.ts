@@ -66,7 +66,7 @@ describe('§11.8.7 tombstone keeps the customer name with the issue', () => {
     const fake = {
       withTransactionAsync: async (fn: () => Promise<void>) => fn(),
       runAsync: async (sql: string, params: unknown[] = []) => void calls.push({ sql, params }),
-      getFirstAsync: async (sql: string) => (sql.startsWith('SELECT name FROM customers') ? { name: 'Laxmi Traders' } : { n: 1 }),
+      getFirstAsync: async (sql: string) => (sql.startsWith('SELECT name FROM customers') ? { name: 'Laxmi Traders' } : sql.includes('sync_cursors') ? null : { n: 1 }),
       getAllAsync: async () => [],
     };
     const repos = createRepositories(async () => fake as never);

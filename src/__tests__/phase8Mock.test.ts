@@ -230,6 +230,7 @@ describe('local applier: plans dataset (read-only, server wins)', () => {
   it('reset clears both plan tables', async () => {
     const { calls, repos } = fakeDb();
     await repos.applier.resetDataset('plans');
-    expect(calls.map((c) => c.sql)).toEqual(['DELETE FROM plan_items', 'DELETE FROM plans']);
+    // code review 3 D: a reset under way ends with it (its notes go first)
+    expect(calls.map((c) => c.sql)).toEqual(['DELETE FROM pull_seen WHERE dataset = ?', 'DELETE FROM sync_cursors WHERE dataset = ?', 'DELETE FROM plan_items', 'DELETE FROM plans']);
   });
 });
