@@ -2098,7 +2098,9 @@ export const actions = {
     if (!canSubmitExpenses(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Missing permission', false, { permission: 'exp.claim.submit' });
     const claimId = id ?? uuid();
     const row = id ? await repos.fieldRecords.get('expense_claim', id) : null;
-    const known = !!row || (await engine.unsyncedOpsFor(claimId)).length > 0;
+    // Sim run 2 M3: the server refused the CREATE (an extra field, nothing stored): this save is a fresh CREATE.
+    const refused = id && row?.version == null ? await engine.supersedeRefusedCreate('expense_claim', claimId) : false;
+    const known = !refused && (!!row || (await engine.unsyncedOpsFor(claimId)).length > 0);
     await queueFieldOp(expenseDraftOp(claimId, draft, known ? { version: opts.baseVersion !== undefined ? opts.baseVersion : (row?.version ?? null) } : null), files);
     return claimId;
   },
@@ -3511,6 +3513,9 @@ async function prefetchDefinitions(now = Date.now()) {
     const stored = await repos.forms.get(f.key).catch(() => null);
     if (!stored || stored.version < f.version) await actions.formFor(f.key).catch(() => null);
   }
+  // Sim run 2 M3: the claim's extra fields are stored with the definitions (sign-in / sync), not on first opening a
+  // claim — a claim started offline before that had no field and was refused at sync.
+  if (canSubmitExpenses(boot)) await actions.customFieldsFor('claim').catch(() => null);
 }
 
 async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise<T>, parse: (raw: unknown) => T | null): Promise<{ cached: CachedRead<T> | null; error?: unknown }> {

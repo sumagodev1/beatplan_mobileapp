@@ -72,6 +72,8 @@ export function describeError(e: unknown): ErrorText {
     if (hit) return { key: `errors.field.${hit.code}` };
     const named = validationIssues(e).map(namedFieldIssue).find((k) => k !== null);
     if (named) return { key: named };
+    // §11.10 M3: an extra (custom) field the organization requires — the fields are marked on the form.
+    if (validationIssues(e).some((i) => i.path.startsWith('customData.'))) return { key: 'errors.customDataInvalid' };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
     const available = detailNumber(e, 'available');

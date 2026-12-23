@@ -778,7 +778,8 @@
     "EVIDENCE_REQUIRED_signature": "A signature is needed. Ask the {{customer}} to sign and try again.",
     "EVIDENCE_REQUIRED_form": "Fill in the {{visit}} form and try again.",
     "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again.",
-    "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone."
+    "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone.",
+    "customDataInvalid": "Some required details of this {{claim}} are missing. Fill in the marked fields and save again."
   },
   "validation": {
     "required": "This field is required.",

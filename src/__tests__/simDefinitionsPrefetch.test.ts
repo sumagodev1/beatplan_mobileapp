@@ -52,6 +52,9 @@ it('after one online sync, Records and forms work offline without having been op
   expect(entities.cached?.data.length).toBeGreaterThan(0); // Records list + schemas, offline
   for (const f of forms) expect(await repos.forms.get(f.key)).not.toBeNull();
   if (forms[0]) expect(await actions.formFor(forms[0].key)).not.toBeNull();
+  // sim run 2 M3: the claim's extra fields too, without the claim screen ever opening online
+  expect(await repos.forms.get('custom-fields:claim')).not.toBeNull();
+  expect(await actions.customFieldsFor('claim')).toMatchObject({ version: expect.any(Number) });
   useApp.setState({ online: true });
 });
 

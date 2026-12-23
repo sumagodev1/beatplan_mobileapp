@@ -14,6 +14,8 @@ import { initialState, label } from '../../../core/workflow/workflow';
 import { formatDate, formatMoney } from '../../../i18n';
 import { Body, Button, Card, Choice, Empty, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { useMasters } from '../../../ui/customers';
+import { ApiError } from '../../../core/api/types';
+import { validationIssues } from '../../../core/api/errorText';
 import { AsOfNotice, EvidenceStrip, Fact, RecordSyncState, StatusPill, useCachedRead } from '../../../ui/fieldwork';
 import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { DatePickerSheet, Sheet } from '../../../ui/forms/pickers';
@@ -120,6 +122,8 @@ function Claim() {
 
   const status = claim?.status ?? '';
   const sync = stored.data?.sync ?? null;
+  // §11.10 M3: the server refused an extra field (customData.<key>): the claim stays; its fields show what is missing.
+  const customRefused = sync?.status === 'FAILED' && validationIssues(new ApiError((sync.lastErrorCode ?? '') as never, '', false, sync.lastErrorDetails ?? undefined)).some((i) => i.path.startsWith('customData.'));
   const editable = canWrite && (!status || status === initialState(wf ?? { states: [], transitions: [] })?.code) && !(sync?.pendingAction === 'submit');
   const available = claim && !sync?.pendingAction ? claimActions(claimActionsOf(record), wf, status, PHONE_CLAIM_ACTIONS) : [];
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
@@ -228,7 +232,7 @@ function Claim() {
         state={customFields}
         values={editable ? (draft.customData ?? {}) : storedCustom(record)}
         readOnly={!editable}
-        showErrors={customErrors}
+        showErrors={customErrors || customRefused}
         today={today}
         onChange={(k, v) => setDraft({ ...draft, customData: { ...(draft.customData ?? {}), [k]: v } })}
       />

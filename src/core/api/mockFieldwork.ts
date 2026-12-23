@@ -20,6 +20,7 @@ import {
 } from '../fieldwork/reads';
 import type { PurposeRule } from '../media/capture';
 import { evaluate, migrate } from '../forms/engine';
+import { demoClaimCustomFields } from './mockData';
 import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM } from './mockEntities';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
@@ -732,6 +733,8 @@ export function createMockFieldwork(deps: {
           return done(table[op.entityId]!);
         }
         if (entity === 'expense_claim') {
+          const bad = claimCustomIssues(p.customData);
+          if (bad.length) return reject('VALIDATION_FAILED', 'Claim custom fields invalid', { issues: bad });
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           const total = items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0);
           put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, number: `CLM-${deps.today().slice(0, 4)}-${String(s.seq + 1).padStart(5, '0')}`, ...withStatus('DRAFT'), currency: 'INR', totalAmount: total, itemCount: items.length, violationCount: 0, approvedAmount: null });
@@ -777,6 +780,9 @@ export function createMockFieldwork(deps: {
           return { operationId: op.operationId, status: 'CONFLICT', serverVersion: existing.version, serverRecord: strip(existing), error: { code: 'CONFLICT', message: 'Only a draft can be edited', details: { reason: 'NOT_DRAFT' } } };
         }
         if (op.op === 'UPDATE') {
+          const merged = Object.fromEntries(Object.entries({ ...((existing.customData as object) ?? {}), ...((p.customData as object) ?? {}) }).filter(([, v]) => v !== null));
+          const bad = claimCustomIssues(merged);
+          if (bad.length) return reject('VALIDATION_FAILED', 'Claim custom fields invalid', { issues: bad });
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           return next({ ...p, itemCount: items.length, totalAmount: items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0) });
         }
@@ -793,6 +799,12 @@ export function createMockFieldwork(deps: {
   };
 }
 export type MockFieldwork = ReturnType<typeof createMockFieldwork>;
+
+/** §11.10 M3 (backend 9fc50cf): a claim's custom fields are checked on every write (paths customData.<key>); nothing is stored when they fail. */
+function claimCustomIssues(customData: unknown): { path: string; code: string }[] {
+  const values = customData && typeof customData === 'object' ? (customData as Record<string, unknown>) : {};
+  return evaluate(migrate(demoClaimCustomFields.schema), values, { today: new Date().toISOString().slice(0, 10) }).errors.map((e) => ({ path: `customData.${e.path}`, code: e.code }));
+}
 
 /** The demo working days of a leave range (Sunday off; first / last half days count 0.5) — preview and CREATE agree. */
 export function leaveDayList(q: Pick<LeavePreviewQuery, 'fromDate' | 'toDate' | 'fromHalf' | 'toHalf'>): { date: string; amount: number }[] {

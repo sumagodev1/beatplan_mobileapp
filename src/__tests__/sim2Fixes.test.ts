@@ -157,3 +157,33 @@ describe('C2: check-out offline after a check-in whose selfie raised the day ver
     expect((await store.get('in'))!.dependsOn).toBe(next!.operationId);
   });
 });
+
+describe('sim run 2 M3: an offline claim the server refuses for an extra field', () => {
+  it('stays on the phone with the field message; saving again with the value goes through', async () => {
+    const { demoClaimCustomFields } = jest.requireActual('../core/api/mockData') as typeof import('../core/api/mockData');
+    const field = demoClaimCustomFields.schema.fields[0] as { required?: boolean };
+    field.required = true;
+    try {
+      useApp.setState({ online: false });
+      const draft = { title: 'Trip', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [] };
+      const id = await actions.saveExpenseDraft(null, draft);
+      useApp.setState({ online: true });
+      await actions.syncNow(true);
+      const { sync } = await actions.fieldRecordWithSync('expense_claim', id);
+      expect(sync).toMatchObject({ status: 'FAILED', lastErrorCode: 'VALIDATION_FAILED' });
+      expect(JSON.stringify(sync!.lastErrorDetails)).toContain('customData.tripPurpose');
+      const { describeError } = jest.requireActual('../core/api/errorText') as typeof import('../core/api/errorText');
+      const { ApiError } = jest.requireActual('../core/api/types') as typeof import('../core/api/types');
+      expect(describeError(new ApiError('VALIDATION_FAILED', '', false, sync!.lastErrorDetails ?? undefined))).toEqual({ key: 'errors.customDataInvalid' });
+      expect(await repos.fieldRecords.get('expense_claim', id)).toMatchObject({ record: { title: 'Trip' } }); // kept
+      await actions.saveExpenseDraft(id, { ...draft, customData: { tripPurpose: 'Dealer meet' } });
+      await actions.syncNow(true);
+      const after = await actions.fieldRecordWithSync('expense_claim', id);
+      expect(after.sync).toBeNull();
+      expect(after.row?.record).toMatchObject({ customData: { tripPurpose: 'Dealer meet' } });
+      expect((await engine.listOperations()).filter((o) => o.entityId === id && o.status === 'FAILED')).toEqual([]);
+    } finally {
+      delete field.required;
+    }
+  });
+});

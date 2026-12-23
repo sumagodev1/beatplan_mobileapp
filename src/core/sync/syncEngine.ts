@@ -738,6 +738,21 @@ export class SyncEngine {
   }
 
   /**
+   * Sim run 2 M3: a record whose CREATE the server refused (FAILED — nothing was stored) is saved again by the person.
+   * The refused operations of that record are closed as SUPERSEDED (kept in history) and what waited on them now waits
+   * on nothing; the caller then queues a fresh CREATE (new operation id, same record id). True when there was one.
+   */
+  async supersedeRefusedCreate(entity: string, entityId: string): Promise<boolean> {
+    const ops = (await this.deps.store.listAll()).filter((o) => o.entity === entity && o.entityId === entityId && o.status !== 'SYNCED');
+    if (!ops.some((o) => o.op === 'CREATE' && o.status === 'FAILED')) return false;
+    const ids = new Set(ops.map((o) => o.operationId));
+    for (const o of ops) await this.deps.store.update(o.operationId, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: this.now() });
+    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: this.now() });
+    this.emit();
+    return true;
+  }
+
+  /**
    * Conflict Manager decision.
    *  - KEEP_SERVER: local record replaced by the server copy; op closed as SERVER_WON.
    *  - KEEP_MINE: a NEW operation (new id) re-applies my change on top of the server version.
