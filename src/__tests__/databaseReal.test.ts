@@ -4,6 +4,7 @@
  */
 import * as SQLite from 'expo-sqlite';
 import { getDb, transactionActive, userTables, wipeDatabase } from '../core/db/database';
+import { MemorySampleStore } from '../core/tracking/buffer';
 import { SqliteOutboxStore, SqliteSampleStore } from '../core/db/sqliteStores';
 import { createRepositories } from '../core/db/repositories';
 import type { BackgroundSample } from '../core/native/types';
@@ -54,6 +55,16 @@ describe('database (real SQLite)', () => {
     expect(await count('gps_samples')).toBe(2);
     await wipeDatabase();
     for (const t of tables) expect([t, await count(t)]).toEqual([t, 0]);
+  });
+
+  it('review 2 no. 18: more samples than the limit — the newest are read, oldest first', async () => {
+    await wipeDatabase();
+    const all = Array.from({ length: 6 }, (_, i) => sample(i));
+    for (const store of [new SqliteSampleStore(getDb), new MemorySampleStore()]) {
+      await store.append(all);
+      expect((await store.since(sample(1).t, 3)).map((s) => s.t)).toEqual([3, 4, 5].map((i) => sample(i).t));
+      expect((await store.since(sample(4).t, 3)).map((s) => s.t)).toEqual([4, 5].map((i) => sample(i).t));
+    }
   });
 
   it('H6: a GPS append overlapping a visit save — both commit, nothing half-written', async () => {

@@ -2489,10 +2489,18 @@ export const actions = {
     await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
     await refreshGpsCounts();
   },
-  /** Today's own samples on the phone (own map, oldest first). */
+  /**
+   * Own samples of the working day on the phone (own map, oldest first). Review 2 no. 18: from its check-in, so a day
+   * carried past midnight keeps its start; when there are too many the newest stay, so "latest" is the latest.
+   */
   async todaysSamples(): Promise<StoredSample[]> {
     const zone = orgTimeZone(get().bootstrap, get().me);
-    return gpsStore().since(zonedInstant(todayStr(), '00:00', zone), 2000);
+    const midnight = zonedInstant(todayStr(), '00:00', zone);
+    const { day } = await actions.workingDay().catch(() => ({ day: null }));
+    if (!day?.checkInAt) return gpsStore().since(midnight, 2000);
+    // The server corrects the check-in to its clock; samples carry the phone's. A phone that is behind starts earlier.
+    const start = Date.parse(day.checkInAt) + Math.min(0, get().clockOffsetMs ?? 0);
+    return gpsStore().since(Number.isFinite(start) ? new Date(start).toISOString() : midnight, 2000);
   },
 
   async retryOp(operationId: string) {

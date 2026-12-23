@@ -285,6 +285,6 @@ export class SqliteSampleStore implements SampleStore {
     await (await this.db()).runAsync('INSERT OR REPLACE INTO session_vault (key, value) VALUES (?, ?)', [BUFFER_STATE_KEY, JSON.stringify(s)]);
   }
   async since(iso: string, limit: number) {
-    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM gps_samples WHERE t >= ? ORDER BY id LIMIT ?', [iso, limit])).map(sampleOf);
+    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM (SELECT * FROM gps_samples WHERE t >= ? ORDER BY id DESC LIMIT ?) ORDER BY id', [iso, limit])).map(sampleOf);
   }
 }

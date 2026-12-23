@@ -217,6 +217,18 @@ describe('field work + tracking', () => {
     expect(await actions.todaysSamples()).toHaveLength(3);
   });
 
+  it('review 2 no. 18: the own map starts at the check-in of the working day, also after midnight', async () => {
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await store.append([30, 26, 20, 1].map((h) => ({ t: at(h), lat: 19.9, lng: 73.7, acc: 10, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' as const })));
+    const day = jest.spyOn(actions, 'workingDay').mockResolvedValue({ day: { id: 'd', checkInAt: at(27) }, today: '', carried: true } as never);
+    expect(await actions.todaysSamples()).toHaveLength(3);
+    // The phone is 4 h behind: the server's check-in time is later than the phone's own times of the same moments.
+    useApp.setState({ clockOffsetMs: -4 * 3_600_000 });
+    expect(await actions.todaysSamples()).toHaveLength(4);
+    useApp.setState({ clockOffsetMs: null });
+    day.mockRestore();
+  });
+
   it('review M6: a delivery after the saved window end (JS timers were paused) is not stored; the app re-decides and stops', async () => {
     useApp.setState({ bootstrap: boot(false) });
     await act(async () => {
