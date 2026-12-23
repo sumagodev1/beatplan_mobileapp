@@ -2085,6 +2085,24 @@
       "approvalsNone": "Nothing waits for your decision.",
       "approvalsOffline": "None saved on this phone. Connect to check for new ones.",
       "approvalsKept": "Saved on this phone. It refreshes when connected."
+    },
+    "map": {
+      "view": "View",
+      "map": "Map",
+      "list": "List",
+      "summary_one": "{{count}} place on the map. The list shows the same information.",
+      "summary_other": "{{count}} places on the map. The list shows the same information.",
+      "missing_one": "{{count}} without a saved location is only in the list.",
+      "missing_other": "{{count}} without a saved location are only in the list.",
+      "osmCredit": "© OpenStreetMap contributors",
+      "blocked": {
+        "OFFLINE": "You are offline. The map needs a connection, so the list is shown.",
+        "NO_POINTS": "No location to show on the map. The list is shown.",
+        "FAILED": "The map could not be loaded. The list is shown."
+      },
+      "start": "First point",
+      "latest": "Latest point",
+      "openPerson": "Open this day"
     }
   },
   "teamExceptions": {

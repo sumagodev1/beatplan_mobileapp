@@ -5,7 +5,7 @@ import { parseBuildNumber } from './buildNumber';
 
 export { parseBuildNumber };
 
-type Extra = { appEnv?: string; buildNumber?: number; apiBaseUrl?: string; apiMode?: string; bgLocation?: string; push?: string; eas?: { projectId?: string | null } };
+type Extra = { appEnv?: string; buildNumber?: number; apiBaseUrl?: string; apiMode?: string; bgLocation?: string; push?: string; mapProvider?: string; mapTileUrl?: string | null; androidMapsKey?: boolean; eas?: { projectId?: string | null } };
 const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
 
 export type AppPlatform = 'android' | 'ios' | 'web';
@@ -33,6 +33,12 @@ export const env = {
   bgLocation: (['expo', 'licensed', 'mock'].includes(process.env.EXPO_PUBLIC_BG_LOCATION ?? extra.bgLocation ?? '') ? (process.env.EXPO_PUBLIC_BG_LOCATION ?? extra.bgLocation) : 'expo') as 'expo' | 'licensed' | 'mock',
   /** PHASE10 §6 / D-2: push transport — mock (default), expo (Expo push tokens), fcm-apns (native device tokens). */
   push: (['mock', 'expo', 'fcm-apns'].includes(process.env.EXPO_PUBLIC_PUSH ?? extra.push ?? '') ? (process.env.EXPO_PUBLIC_PUSH ?? extra.push) : 'mock') as 'mock' | 'expo' | 'fcm-apns',
+  /** PHASE10 D-20: which map draws — osm (development default), native (Apple / Google, owner's key), none. */
+  mapProvider: (['osm', 'native', 'none'].includes(process.env.EXPO_PUBLIC_MAP_PROVIDER ?? extra.mapProvider ?? '') ? (process.env.EXPO_PUBLIC_MAP_PROVIDER ?? extra.mapProvider) : 'none') as 'osm' | 'native' | 'none',
+  /** Tile server of the `osm` provider (absent → the public OpenStreetMap server, light development use only). */
+  mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL ?? extra.mapTileUrl ?? undefined,
+  /** This Android build carries a Google Maps key (without one the Maps SDK stops the app, so no map is mounted). */
+  androidMapsKey: extra.androidMapsKey === true,
   /** EAS project id (absent → Expo push tokens unavailable, push forced to MOCK). */
   easProjectId: extra.eas?.projectId ?? null,
   appVersion: Constants.expoConfig?.version ?? '0.0.0',

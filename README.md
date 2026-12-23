@@ -30,6 +30,12 @@ EXPO_PUBLIC_API_MODE=live EXPO_PUBLIC_API_BASE_URL=http://<mac-ip>:3000/api/v1 n
 ```
 Environment variables (`.env.example`, copy to `.env.local`): `APP_ENV`, `EXPO_PUBLIC_API_MODE` (`mock` = built-in mock
 server, `live` = real backend), `EXPO_PUBLIC_API_BASE_URL`. They are read when Metro bundles, so switching only needs a Metro restart.
+
+Maps (D-20, `src/core/map/provider.ts`): `EXPO_PUBLIC_MAP_PROVIDER` = `osm` (OpenStreetMap tiles, development default),
+`native` (Apple Maps on iOS, Google Maps on Android) or `none` (lists only, default outside development). Production with
+`osm` needs its own `EXPO_PUBLIC_MAP_TILE_URL`. Android draws any map with the Google Maps SDK, so it needs the owner's
+`GOOGLE_MAPS_ANDROID_API_KEY` at prebuild and a rebuild; without it Android shows the lists. Changing `app.config` values
+or these variables needs a Metro restart.
 After any backend contract change run `npm run gen:api` (types from `../beatplan_back/docs/openapi.json` into the
 committed file `src/core/api/generated.ts`); `src/__tests__/contractDrift.test.ts` fails if the app's hand-written API
 types no longer match the backend contract. `npm run gen:api` also writes `src/core/api/authzSeed.generated.ts` from
