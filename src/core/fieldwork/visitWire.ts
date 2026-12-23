@@ -102,11 +102,13 @@ export type VisitRecordExtras = {
   customData?: Record<string, unknown>;
   role?: 'OWNER' | 'JOINT' | null;
   noFixReason?: string | null;
+  /** Backend 4fcf1a7 (§11.10.x): the customer's name, null when the customer no longer exists. */
+  customerName?: string | null;
 };
 const RECORD_EXTRA_KEYS: Record<keyof VisitRecordExtras, true> = {
   purposeCode: true, source: true, planItemId: true, radiusResult: true, checkInDistanceM: true, checkInAccuracyM: true, durationMin: true,
   productive: true, outcomes: true, formSubmissionId: true, photoFileIds: true, signatureFileId: true, documentFileIds: true, participants: true,
-  flags: true, customData: true, role: true, noFixReason: true,
+  flags: true, customData: true, role: true, noFixReason: true, customerName: true,
 };
 export const VISIT_RECORD_EXTRA_KEYS = Object.keys(RECORD_EXTRA_KEYS) as (keyof VisitRecordExtras)[];
 /**

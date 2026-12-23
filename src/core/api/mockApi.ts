@@ -705,6 +705,11 @@ export function createMockApi(deps: {
           s.processed[op.operationId] = r;
           (s.processedBy ??= {})[op.operationId] = user.id;
         }
+        // Backend 4fcf1a7 (§11.10.x): a visit serverRecord carries its customer's name too (accepted, conflict, duplicate).
+        if (op.entity === 'visit' && r.serverRecord) {
+          const cust = s.records.customer[String(r.serverRecord.customerId ?? '')];
+          r.serverRecord = { ...r.serverRecord, customerName: cust && !cust._deleted && typeof cust.name === 'string' ? cust.name : null };
+        }
         results.push(r);
       }
       await save();
@@ -1055,7 +1060,10 @@ export function createMockApi(deps: {
         void _old;
         const active = Array.isArray(r.participants) ? (r.participants as { userId?: unknown; role?: unknown; leftAt?: unknown }[]).filter((p) => !p.leftAt) : r.userId ? [{ userId: r.userId, name: null, role: 'PRIMARY' }] : [];
         const role = r.userId === me ? 'OWNER' : active.some((p) => p.userId === me && p.role === 'JOINT') ? 'JOINT' : null;
-        return { ...rest, participants: active, ...(role ? { role } : {}) };
+        // Backend 4fcf1a7 (§11.10.x): every visit carries its customer's name (null when the customer is gone).
+        const cust = s.records.customer[String(r.customerId ?? '')];
+        const customerName = cust && !cust._deleted && typeof cust.name === 'string' ? cust.name : null;
+        return { ...rest, customerName, participants: active, ...(role ? { role } : {}) };
       };
       const since = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
       if (cursor && !/^\d+$/.test(cursor)) return { changes: [], nextCursor: '0', hasMore: false, resetRequired: true };
