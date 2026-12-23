@@ -4,7 +4,7 @@
  * queued offline with its operation id and sent on the next sync.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, fileQueue, i18n, repos, useApp } from '../core/app';
+import { actions, api, engine, fileQueue, i18n, orgToday, repos, useApp } from '../core/app';
 import { MOCK_AUTH_STATE_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { MOCK_FIELDWORK_KEY, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { KEYS } from '../core/storage';
@@ -220,7 +220,7 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     // The local row keeps the visit columns; the extended record keeps the evidence (shown offline) next to what the server sent.
     expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ status: 'COMPLETED', outcome: 'ORDER' });
     expect(upsert.mock.calls.at(-1)![0]).not.toHaveProperty('form');
-    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2' });
+    expect(setExtras).toHaveBeenCalledWith('v-9', { purposeCode: 'ORDER_TAKING', outcomes: [{ code: 'ORDER', value: 1200 }], photoFileIds: ['f-1'], signatureFileId: 'f-2', _followUpRequested: { ...followUp, at: expect.any(String) } });
   });
 
   it('limits are checked before anything is queued', async () => {
@@ -472,6 +472,163 @@ describe('PHASE9 review M9 / M10 / H6: one transaction, cross-record order, file
     unsynced({});
     await actions.completeVisit('v-8', 'ORDER', null, null, { photoFileIds: ['p-1'] }, [{ ...receipt('p-1', 'v-8'), purpose: 'VISIT_PHOTO', parentType: 'visit' }]);
     expect(added).toEqual([{ id: 'p-1', ownerEntityId: 'v-8', inTx: true }]);
+  });
+});
+
+describe('P10-B1: the visit purpose form on the completion', () => {
+  const visitRow = (me: string) => ({
+    id: 'v-7', customerId: 'c-1', plannedDate: '2026-12-22', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: null, missedReason: null,
+    checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 2, userId: me,
+  });
+  const ref = (id: string) => ({ id, purpose: 'FORM_FILE' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: 'visit' });
+
+  it('form { formKey, formVersion, values } goes in the complete op; only the files its values name are queued, owned by the visit, in the same transaction; the form draft goes', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visitRow(me) as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({ purposeCode: 'ORDER' });
+    jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    let inTx = false;
+    mockDb.withTransactionAsync.mockImplementation(async (fn: () => Promise<void>) => {
+      inTx = true;
+      try {
+        await fn();
+      } finally {
+        inTx = false;
+      }
+    });
+    const added: { id: string; owner: string | null; parentId: string | null | undefined; inTx: boolean }[] = [];
+    jest.spyOn(fileQueue, 'add').mockImplementation(async (f) => (added.push({ id: f.id, owner: f.ownerEntityId ?? null, parentId: f.parentId, inTx }), f as never));
+    const discard = jest.spyOn(actions, 'discardDraft');
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const form = { formKey: 'visit_order', formVersion: 1, values: { orderValue: 1200, collectionAmount: 300, schemeCode: 'QR-77', shelf: ['ph-1'] } };
+    await actions.completeVisit('v-7', 'ORDER', null, null, { form }, [], [ref('ph-1'), ref('ph-dropped')]);
+    const op = enqueue.mock.calls.at(-1)![0];
+    expect(op).toMatchObject({ entity: 'visit', entityId: 'v-7', action: 'complete' });
+    expect(op.payload.form).toEqual(form);
+    expect(added).toEqual([{ id: 'ph-1', owner: 'v-7', parentId: 'v-7', inTx: true }]);
+    expect(discard).toHaveBeenCalledWith('visit:form:v-7');
+  });
+
+  it('P10-B2: the follow-up goes on the wire and its request is kept next to the visit; a task follow-up needs the tasks module', async () => {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+    const me = useApp.getState().bootstrap!.user.id;
+    jest.spyOn(repos.visits, 'get').mockResolvedValue(visitRow(me) as never);
+    jest.spyOn(repos.visits, 'upsert').mockResolvedValue(undefined as never);
+    jest.spyOn(repos.visits, 'extras').mockResolvedValue({});
+    const setExtras = jest.spyOn(repos.visits, 'setExtras').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockResolvedValue([]);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const followUp = { kind: 'TASK' as const, date: '2026-12-24', taskCategoryCode: 'COLLECTION_FOLLOW_UP' };
+    await actions.completeVisit('v-7', 'ORDER', null, null, { followUp });
+    expect(enqueue.mock.calls.at(-1)![0].payload.followUp).toEqual(followUp);
+    expect(setExtras.mock.calls.at(-1)![1]).toMatchObject({ _followUpRequested: { ...followUp, at: expect.any(String) } });
+    const boot = useApp.getState().bootstrap!;
+    useApp.setState({ bootstrap: { ...boot, modules: boot.modules!.filter((m) => m !== 'tasks') } });
+    enqueue.mockClear();
+    await expect(actions.completeVisit('v-7', 'ORDER', null, null, { followUp })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('visitForm: stored copy, fetch when online, not offered (bootstrap list / 403), not cached offline, older copy', async () => {
+    await signIn();
+    const stored = { key: 'visit_order', version: 1, labels: { en: 'Order' }, purpose: 'visit', schema: { schemaVersion: 1, fields: [] }, configVersion: null, fetchedAt: 1 };
+    const boot = useApp.getState().bootstrap!;
+    const getStored = jest.spyOn(repos.forms, 'get').mockResolvedValue(stored as never);
+    jest.spyOn(repos.forms, 'put').mockResolvedValue(undefined);
+    useApp.setState({ bootstrap: { ...boot, forms: [{ key: 'visit_order', version: 1, purpose: 'visit', updatedAt: '2026-12-01T00:00:00Z' }] } });
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { key: 'visit_order', version: 1 }, newer: false });
+    // not in the forms this person may fill
+    expect(await actions.visitForm('other')).toEqual({ status: 'UNAVAILABLE' });
+    // a newer published version: fetched online …
+    useApp.setState({ online: true, bootstrap: { ...boot, forms: [{ key: 'visit_order', version: 2, purpose: 'visit', updatedAt: '2026-12-02T00:00:00Z' }] } });
+    const fetch = jest.spyOn(api, 'publishedForm').mockResolvedValue({ ...stored, version: 2 } as never);
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 2 }, newer: false });
+    // … offline: the older copy, said so
+    useApp.setState({ online: false });
+    expect(await actions.visitForm('visit_order')).toMatchObject({ status: 'READY', form: { version: 1 }, newer: true });
+    // nothing stored, offline → not cached; online and the server says 403 → not offered
+    getStored.mockResolvedValue(null);
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'NOT_CACHED' });
+    useApp.setState({ online: true });
+    fetch.mockRejectedValue(Object.assign(new Error('no'), { code: 'FORBIDDEN' }));
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'UNAVAILABLE' });
+    fetch.mockRejectedValue(Object.assign(new Error('net'), { code: 'NETWORK' }));
+    expect(await actions.visitForm('visit_order')).toEqual({ status: 'NOT_CACHED' });
+  });
+});
+
+describe('P10-S1: a day left open past midnight', () => {
+  const day = (over: Record<string, unknown> = {}) => ({
+    id: 'att-y', date: '2026-12-22', checkInAt: '2026-12-22T16:30:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null,
+    version: 2, syncStatus: 'SYNCED', ...over,
+  });
+  async function ready() {
+    await signIn();
+    await actions.acceptLocationDisclosure();
+    useApp.setState({ online: false });
+  }
+
+  it('the working day is the latest open day (asked up to the organization day), else today; carried when earlier', async () => {
+    await ready();
+    const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    const w = await actions.workingDay();
+    expect(open).toHaveBeenCalledWith(orgToday());
+    expect(w).toMatchObject({ day: { id: 'att-y' }, carried: w.today > '2026-12-22' });
+    open.mockResolvedValue(null);
+    expect(await actions.workingDay()).toMatchObject({ day: null, carried: false });
+  });
+
+  it('night shift: check-out after midnight closes the open earlier day (not a silent no-op on today)', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    const upsert = jest.spyOn(repos.attendance, 'upsert').mockResolvedValue(undefined);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.attendanceCheckOut({ lat: 18.5, lng: 73.8 } as never);
+    expect(upsert.mock.calls.at(-1)![0]).toMatchObject({ id: 'att-y', date: '2026-12-22', checkOutAt: expect.any(String) });
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'attendance', entityId: 'att-y', op: 'UPDATE', payload: { checkOut: true }, baseVersion: 2 });
+  });
+
+  it('never silent: check-in with an earlier day open, twice, check-out with nothing open or already closed', async () => {
+    await ready();
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    const open = jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day({ date: '2000-01-01' }) as never);
+    const forDate = jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'OPEN_DAY_EXISTS', date: '2000-01-01' } });
+    open.mockResolvedValue(null);
+    forDate.mockResolvedValue(day({ date: orgToday() }) as never);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_IN' } });
+    forDate.mockResolvedValue(day({ date: orgToday(), checkOutAt: '2026-12-23T12:00:00.000Z' }) as never);
+    await expect(actions.attendanceCheckIn(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_OUT' } });
+    await expect(actions.attendanceCheckOut(null)).rejects.toMatchObject({ details: { reason: 'ALREADY_CHECKED_OUT' } });
+    forDate.mockResolvedValue(null);
+    await expect(actions.attendanceCheckOut(null)).rejects.toMatchObject({ details: { reason: 'NOT_CHECKED_IN' } });
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a check-out of the earlier day queued offline goes before the new day check-in', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(null);
+    jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
+    jest.spyOn(repos.attendance, 'upsert').mockResolvedValue(undefined);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([{ operationId: 'op-out-y', entity: 'attendance', entityId: 'att-y', op: 'UPDATE', status: 'QUEUED', seq: 3 }] as never);
+    const enqueue = jest.spyOn(engine, 'enqueue');
+    await actions.attendanceCheckIn(null);
+    expect(enqueue.mock.calls.at(-1)![0]).toMatchObject({ entity: 'attendance', op: 'CREATE', payload: { date: orgToday() }, dependsOn: 'op-out-y' });
+  });
+
+  it('start field work and the visit attendance gate use the open earlier day', async () => {
+    await ready();
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue(day() as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ fieldWorkStartedAt: '2026-12-22T17:00:00.000Z' });
+    expect(await actions.fieldWorkStartedAt()).toBe('2026-12-22T17:00:00.000Z');
   });
 });
 

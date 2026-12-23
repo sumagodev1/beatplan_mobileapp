@@ -170,7 +170,13 @@
     "checkOutConfirmTitle": "End your day?",
     "checkOutConfirmBody": "You will be checked out for today.",
     "checkOutConfirmOpen_one": "You will be checked out for today. 1 {{visit}} is still in progress.",
-    "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress."
+    "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress.",
+    "openDayLabel": "Open day",
+    "openEarlierTitle": "Your day of {{date}} is still open",
+    "openEarlierBody": "You checked in at {{time}} on {{date}} and have not checked out. Check out to close that day; you can check in for today after that.",
+    "autoCheckoutTitle": "Checked out automatically",
+    "autoCheckoutBody": "The organization's rule closed this day at {{time}}. If that time is wrong, request a correction.",
+    "checkOutWaiting": "Check-out saved on this phone; it is sent when you are online."
   },
   "beat": {
     "title": "{{beat}} — Today",
@@ -717,7 +723,10 @@
       "DAY_CHECKED_OUT": "Your day is already checked out. A new {{visit}} cannot start after the day ends.",
       "FIELD_WORK_NOT_STARTED": "Start field work before starting a {{visit}}.",
       "NO_FIX": "This check-in needs your location. Turn on location and check in again.",
-      "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again."
+      "NO_FIX_m": "This check-in needs your location (within {{radius}} m of the {{customer}}). Turn on location and check in again.",
+      "ALREADY_CHECKED_IN": "You have already checked in for this day.",
+      "ALREADY_CHECKED_OUT": "This day is already checked out.",
+      "NOT_CHECKED_IN": "You have not checked in, so there is nothing to check out."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
@@ -1536,7 +1545,8 @@
       "interval": "Your location is recorded about every {{minutes}} minutes.",
       "hours": "Only between {{start}} and {{end}}.",
       "days": "Days: {{days}}.",
-      "window": "Only while you are checked in for work."
+      "window": "Only while you are checked in for work.",
+      "intervalIos": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about every {{minutes}} minutes). While you stay in one place, nothing new is recorded."
     },
     "mode": {
       "DISABLED": "Off",
@@ -1575,7 +1585,8 @@
       "PERMISSION": "Location is off — tracking paused. Allow location to resume.",
       "LOGGED_OUT": "Stopped: signed out."
     },
-    "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}"
+    "uploadPaused": "Location points are kept on this phone and will be sent later. {{reason}}",
+    "iosMovement": "On iPhone, location points are recorded when you move about {{metres}} metres, not on a timer. While you stay in one place, no new points are recorded."
   },
   "team": {
     "title": "My {{team}}",
@@ -1958,7 +1969,10 @@
     "description": "Description (optional)",
     "receiptsLabel": "Receipts",
     "keptReceipts_one": "{{count}} receipt already added.",
-    "keptReceipts_other": "{{count}} receipts already added."
+    "keptReceipts_other": "{{count}} receipts already added.",
+    "customTitle": "More details",
+    "customOffline": "More fields for this {{claim}} appear once the phone has been online.",
+    "customFix": "Check the highlighted details."
   },
   "leave": {
     "title": "{{leave}}",
@@ -2193,7 +2207,8 @@
         "NON_WORKING_NOT_WORKING_DAY": "That day is not a working day for you. Choose another day.",
         "CUSTOMER_NOT_FOUND": "{{name}} is not assigned to you for that day. Remove it and try again.",
         "CUSTOMER_INACTIVE": "{{name}} is not active any more. Remove it and try again."
-      }
+      },
+      "send": "Send plan"
     }
   },
   "teamExceptions": {
@@ -2582,5 +2597,53 @@
     "title": "Page not found",
     "body": "This link does not open anything in the app. It may be old or for another version.",
     "home": "Go to home"
+  },
+  "visitForm": {
+    "title": "Form",
+    "optional": "optional",
+    "loading": "Opening the form…",
+    "unavailable": "This form is not offered to you right now.",
+    "notCachedOnline": "The form could not be downloaded.",
+    "notCachedOffline": "The form is not on this phone yet. Connect to the internet once to download it.",
+    "cannotComplete": "It is required, so you cannot complete until it is available.",
+    "canSkip": "It is optional: you can complete without it.",
+    "olderCopy": "A newer version of this form exists; this phone has an older copy. Connect to update it.",
+    "versionChanged": "The form changed since you started",
+    "versionChangedBody": "Your answers were kept. Check them against the new form before you complete.",
+    "blockedUnavailable": "The required form is not offered to you, so this cannot be completed. Ask your {{manager}}.",
+    "blockedNotCached": "The required form is not on this phone yet. Connect to the internet to download it.",
+    "fixErrors_one": "Fix 1 answer in the form.",
+    "fixErrors_other": "Fix {{count}} answers in the form.",
+    "needs": "To complete: {{list}}",
+    "needForm": "form (required)",
+    "needFormOptional": "form (optional)",
+    "needPhotos_one": "1 photo",
+    "needPhotos_other": "{{count}} photos",
+    "needSignature": "signature",
+    "needMinutes_one": "at least 1 minute",
+    "needMinutes_other": "at least {{count}} minutes"
+  },
+  "followUp": {
+    "title": "Follow-up",
+    "none": "None",
+    "kindVisit": "Follow-up {{visit}}",
+    "kindTask": "Follow-up {{task}}",
+    "date": "Follow-up date",
+    "pickDate": "Pick a date",
+    "purpose": "Purpose",
+    "category": "Category",
+    "note": "Note (optional)",
+    "helpVisit": "It is added to your plan on that day. Without a purpose, this one's purpose is used.",
+    "helpTask": "It is due at the end of that day.",
+    "err": {
+      "date": "Pick the follow-up date.",
+      "past": "Pick today or a later date.",
+      "note": "The note is too long (1000 characters at most).",
+      "fix": "Check the follow-up."
+    },
+    "waiting": "{{kind}} on {{day}}: waiting to be sent.",
+    "sent": "{{kind}} on {{day}} sent. It appears here after the next sync.",
+    "created": "{{kind}} created for {{day}}.",
+    "adjusted": "You asked for {{requested}}; it was moved to {{day}} because that date was before the day of completion."
   }
 }

@@ -8,7 +8,7 @@ import { ApiError } from '../core/api/types';
 import { describeError, validationIssues } from '../core/api/errorText';
 import { resolveUploadUrl, verifyPutResponse, type PutResponse } from '../core/fieldwork/uploadPut';
 import { FileUploadQueue, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
-import { completionWarnings, visitRequirementsFor, visitRequirementsOf, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
+import { completionWarnings, visitRequirementsFor, visitRequirementsOf, withTransitionForm, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { CORRECTION_KINDS } from '../core/fieldwork/ops';
 import { planFieldChange } from '../core/fieldwork/records';
 import { taskRecordSchema } from '../core/fieldwork/contract';
@@ -77,10 +77,10 @@ describe('H2: upload PUT', () => {
 
 describe('H3a: visit completion requirements from the bootstrap', () => {
   it('policy + purpose metadata; nothing invented when the bootstrap has none', () => {
-    expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true, shortDurationAction: 'FLAG' })).toEqual({ minDurationMin: 5, photoMin: 1, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'BLOCK' });
+    expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true, shortDurationAction: 'FLAG' })).toEqual({ minDurationMin: 5, photoMin: 1, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'BLOCK', form: null, outcomeRequired: false });
     expect(visitRequirementsOf({ minDurationMinutes: 7 }).minDurationMin).toBe(7);
     expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true }, { photoMin: 2, minDurationMin: 10, signatureRequired: true })).toMatchObject({ minDurationMin: 10, photoMin: 2, signatureRequired: true });
-    expect(visitRequirementsOf(undefined)).toEqual({ minDurationMin: null, photoMin: 0, signatureRequired: false, shortDurationAction: 'BLOCK', evidenceMissingAction: 'BLOCK' });
+    expect(visitRequirementsOf(undefined)).toEqual({ minDurationMin: null, photoMin: 0, signatureRequired: false, shortDurationAction: 'BLOCK', evidenceMissingAction: 'BLOCK', form: null, outcomeRequired: false });
   });
   it('warns before submitting: too short (BLOCK vs FLAG), photo, signature', () => {
     const now = Date.parse('2026-12-22T10:03:00Z');
@@ -254,12 +254,25 @@ describe('backend 115cb33 alignment', () => {
   };
   it('bootstrap visitRules win over policy visit.* / master metadata; purpose rule nulls fall back to the policy values', () => {
     const fallback = { policy: { minDurationMin: 99, photoRequired: true }, purposeMetadata: { photoMin: 9 } };
-    expect(visitRequirementsFor(rules, 'SURVEY', fallback)).toEqual({ minDurationMin: 15, photoMin: 2, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
-    expect(visitRequirementsFor(rules, 'ORDER', fallback)).toEqual({ minDurationMin: 5, photoMin: 0, signatureRequired: true, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
+    expect(visitRequirementsFor(rules, 'SURVEY', fallback)).toEqual({ minDurationMin: 15, photoMin: 2, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG', form: null, outcomeRequired: false });
+    expect(visitRequirementsFor(rules, 'ORDER', fallback)).toEqual({ minDurationMin: 5, photoMin: 0, signatureRequired: true, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG', form: null, outcomeRequired: true });
     expect(visitRequirementsFor(rules, null, fallback).minDurationMin).toBe(5);
     // older server / cached bootstrap: the previous reading
     expect(visitRequirementsFor(undefined, 'SURVEY', fallback)).toMatchObject({ minDurationMin: 99, photoMin: 9 });
     expect(visitRequirementsFor(demoBootstrap.visitRules, 'SURVEY', { policy: undefined }).photoMin).toBe(1);
+  });
+  it('P10-B1: the purpose form (key + required) comes from visitRules, else the purpose metadata; a transition evidence.form makes it required', () => {
+    const withForm: BootstrapVisitRules = { ...rules, purposes: [{ code: 'SURVEY', photoMin: null, signatureRequired: null, formRequired: true, formKey: 'shop_audit', outcomeRequired: false, minDurationMin: null }, { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: 'visit_order', outcomeRequired: false, minDurationMin: null }] };
+    expect(visitRequirementsFor(withForm, 'SURVEY', { policy: undefined }).form).toEqual({ key: 'shop_audit', required: true });
+    expect(visitRequirementsFor(withForm, 'ORDER', { policy: undefined }).form).toEqual({ key: 'visit_order', required: false });
+    expect(visitRequirementsFor(withForm, 'COLLECTION', { policy: undefined }).form).toBeNull();
+    // older server: master metadata (as visit-execution's purposeRuleOf reads it)
+    expect(visitRequirementsFor(undefined, 'SURVEY', { policy: {}, purposeMetadata: { formKey: 'shop_audit', formRequired: true } }).form).toEqual({ key: 'shop_audit', required: true });
+    expect(visitRequirementsFor(undefined, 'SURVEY', { policy: {}, purposeMetadata: { formKey: '  ' } }).form).toBeNull();
+    const optional = visitRequirementsFor(withForm, 'ORDER', { policy: undefined });
+    expect(withTransitionForm(optional, 'other_form').form).toEqual({ key: 'visit_order', required: true });
+    expect(withTransitionForm(visitRequirementsFor(withForm, 'COLLECTION', { policy: undefined }), 'site_check').form).toEqual({ key: 'site_check', required: true });
+    expect(withTransitionForm(optional, null)).toBe(optional);
   });
   it('MIN_DURATION params { minMinutes, actualMinutes } (older { minutes, required } still read)', () => {
     const e = new ApiError('VALIDATION_FAILED', '', false, { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: 10, actualMinutes: 4.2 } }] });

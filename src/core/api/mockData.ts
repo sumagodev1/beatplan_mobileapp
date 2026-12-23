@@ -169,7 +169,7 @@ export const demoBootstrap: Bootstrap = {
   locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
   // PHASE10 §11.2: published standalone forms (demo: mockEntities.ts MOCK_SURVEY_FORM).
-  forms: [{ key: 'site_survey', version: 1, purpose: 'custom', updatedAt: '2026-12-01T00:00:00.000Z' }],
+  forms: [{ key: 'site_survey', version: 1, purpose: 'custom', updatedAt: '2026-12-01T00:00:00.000Z' }, { key: 'visit_order', version: 1, purpose: 'visit', updatedAt: '2026-12-01T00:00:00.000Z' }],
   hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
   workflows: {
     visit: {
@@ -202,7 +202,8 @@ export const demoBootstrap: Bootstrap = {
   visitRules: {
     minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK',
     purposes: [
-      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      // P10-B1: the order form is offered (optional) on ORDER visits — the first demo visit
+      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: 'visit_order', outcomeRequired: false, minDurationMin: null },
       { code: 'COLLECTION', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
       { code: 'SURVEY', photoMin: 1, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
     ],
@@ -422,6 +423,24 @@ export function demoEmployeeProfileFor(userId: string): MeEmployeeProfile | null
 }
 
 /** Published custom fields of customers (PHASE6 §11.3 shape; GET /custom-fields/customer). */
+/** P10 §3.3 demo claim custom fields (custom_field_schemas target `claim`): optional, so the demo flows still submit. */
+export const demoClaimCustomFields = {
+  target: 'claim',
+  version: 1,
+  publishedAt: '2026-12-01T00:00:00.000Z',
+  wired: true,
+  schema: {
+    schemaVersion: 1,
+    fields: [
+      { key: 'tripPurpose', type: 'text', labels: L('Trip purpose', 'यात्रा का उद्देश्य', 'प्रवासाचा उद्देश'), maxLength: 200 },
+      { key: 'costCentre', type: 'dropdown', labels: L('Cost centre', 'लागत केंद्र', 'खर्च केंद्र'), options: [
+        { value: 'SALES', labels: L('Sales', 'बिक्री', 'विक्री') },
+        { value: 'SERVICE', labels: L('Service', 'सेवा', 'सेवा') },
+      ] },
+    ],
+  },
+};
+
 export const demoCustomerCustomFields = {
   target: 'customer',
   version: 1,
@@ -446,6 +465,7 @@ export function demoVisits(today: string) {
     id: `v-${today}-${i + 1}`,
     customerId: `c-${i + 1}`,
     plannedDate: today,
+    purposeCode: i === 0 ? 'ORDER' : null,
     sequence: i + 1,
     status: 'PLANNED',
     outcome: null,

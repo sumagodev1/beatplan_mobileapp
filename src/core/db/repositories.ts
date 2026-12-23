@@ -1,3 +1,4 @@
+import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
@@ -413,6 +414,18 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
       return r ? attendanceFromRow(r) : null;
     },
+    /**
+     * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
+     * one), on or before `maxDate`: a night shift or a day left open past midnight.
+     */
+    async openDay(maxDate: string) {
+      const d = await db();
+      const r = await d.getFirstAsync<R>(
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ? ORDER BY a.date DESC LIMIT 1`,
+        [maxDate],
+      );
+      return r ? attendanceFromRow(r) : null;
+    },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(
@@ -607,7 +620,9 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     if (entity === 'visit') {
       const v = fromCamelVisit(rec);
       await visits.upsert(v);
-      return visits.setExtras(v.id, rec);
+      // P10-B2: the follow-up the person asked for is phone-only; the server's record does not replace it.
+      const asked = (await visits.extras(v.id))[FOLLOW_UP_REQUESTED_KEY];
+      return visits.setExtras(v.id, asked === undefined ? rec : { ...rec, [FOLLOW_UP_REQUESTED_KEY]: asked });
     }
     if (entity === 'attendance') {
       const a = fromCamelAttendance(rec);

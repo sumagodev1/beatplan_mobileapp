@@ -168,7 +168,8 @@ function OwnPlanPills({ plan }: { plan: Plan }) {
   return (
     <>
       {plan.status ? <Pill testID={`own-plan-status-${plan.id}`} tone={tone} label={label(plan.statusLabels ?? undefined, i18n.language, plan.status)} /> : null}
-      {canWithdrawOwnPlan(plan) ? <Pill testID={`own-plan-waiting-${plan.id}`} tone="warning" label={t('plan.upcoming.waiting')} /> : null}
+      {/* Sent without an approval request: the state says it; only a request the server names is "waiting". */}
+      {plan.pendingApproval ? <Pill testID={`own-plan-waiting-${plan.id}`} tone="warning" label={t('plan.upcoming.waiting')} /> : null}
       {plan.published ? <Pill tone="success" label={t('plan.published')} /> : null}
     </>
   );
@@ -293,7 +294,7 @@ function Editor({ dKey, header, plan, plans, today, draft, failure, setFailure, 
       header={header}
       footer={
         <View style={{ gap: spacing.sm }}>
-          <Button testID="day-plan-send" title={t('plan.upcoming.send')} loading={busy === 'send'} disabled={!online || busy !== null} onPress={() => void run('send')} />
+          <Button testID="day-plan-send" title={t('fieldScreens.plan.send')} loading={busy === 'send'} disabled={!online || busy !== null} onPress={() => void run('send')} />
           <Button testID="day-plan-save" variant="secondary" title={t('fieldScreens.plan.save')} loading={busy === 'save'} disabled={!online || busy !== null} onPress={() => void run('save')} />
         </View>
       }

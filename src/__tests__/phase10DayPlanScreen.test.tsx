@@ -192,11 +192,13 @@ describe('a plan I made', () => {
     expect(screen.queryByText('1. Shop Nine')).toBeNull();
   });
 
-  it('sent: read-only with its state, and can be taken back when online', async () => {
-    plans = [plan(SENT)];
+  it.each([[false, SENT], [true, { ...SENT, pendingApproval: true, lockedReason: 'PENDING_APPROVAL' }]])('sent (approval request: %s): read-only with its state, and can be taken back when online', async (request, sent) => {
+    plans = [plan(sent)];
     const step = jest.spyOn(actions, 'ownPlanStep').mockResolvedValue(plan({ version: 3 }));
     render(<DayPlanRoute />);
-    expect(await screen.findByTestId('own-plan-waiting-p1')).toBeTruthy();
+    expect(await screen.findByTestId('own-plan-status-p1')).toHaveTextContent('Submitted', { exact: false });
+    // Who still has to decide shows only when the server says there is a request.
+    expect(!!screen.queryByTestId('own-plan-waiting-p1')).toBe(request);
     expect(screen.queryByTestId('day-plan-send')).toBeNull();
     fireEvent.press(screen.getByTestId('day-plan-withdraw'));
     expect(await screen.findByTestId('day-plan-send')).toBeTruthy();

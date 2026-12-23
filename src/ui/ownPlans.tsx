@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { repos, useApp, useOrgToday } from '../core/app';
 import { canPlanOwnDay } from '../core/authz';
 import { addDays } from '../core/calendar';
-import { canWithdrawOwnPlan, ownDayPlans } from '../core/ownPlan';
+import { ownDayPlans } from '../core/ownPlan';
 import { isLiveItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
 import { formatDay } from '../i18n';
@@ -28,7 +28,7 @@ export function OwnDayPlans() {
       {data?.map((p) => {
         const day = formatDay(p.periodStart, i18n.language);
         const state = label(p.statusLabels ?? undefined, i18n.language, p.status);
-        const waiting = canWithdrawOwnPlan(p) ? t('plan.upcoming.waiting') : null;
+        const waiting = p.pendingApproval ? t('plan.upcoming.waiting') : null;
         const stops = t('plan.stops', { count: p.items.filter(isLiveItem).length });
         return (
           <Card key={p.id} testID={`own-day-plan-${p.id}`} accessibilityLabel={[day, state, waiting, stops].filter(Boolean).join(', ')} onPress={() => router.push({ pathname: '/(app)/day-plan', params: { id: p.id } })}>

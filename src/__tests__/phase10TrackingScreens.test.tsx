@@ -120,7 +120,9 @@ describe('field work + tracking', () => {
     expect(start.mock.calls[0]![0]).toMatchObject({ lat: expect.any(Number), lng: expect.any(Number) });
     expect(await screen.findByTestId('field-start-started')).toBeTruthy();
     expect(useApp.getState().tracker.running).toBe(true);
-    expect(mocks.background.config).toMatchObject({ mode: 'PERIODIC', intervalSec: 600 });
+    expect(mocks.background.config).toMatchObject({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50 });
+    // P10-S7: on iPhone (the Jest platform) the card says points follow movement, not the interval
+    expect(await screen.findByTestId('field-start-tracking-ios-movement')).toHaveTextContent(i18n.t('tracking.iosMovement', { metres: 50 }));
 
     await act(async () => {
       await mocks.background.emitSamples(3);

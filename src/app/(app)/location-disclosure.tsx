@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
@@ -121,7 +121,7 @@ export default function LocationDisclosure() {
       {tracking ? (
         <Card testID="tracking-summary">
           <Body style={{ fontWeight: '700' }}>{t('tracking.summaryTitle')}</Body>
-          {trackingSummary(tracking).map((l) => (
+          {trackingSummary(tracking, Platform.OS).map((l) => (
             <Body key={l.key} testID={`tracking-${l.key}`}>
               {t(`tracking.line.${l.key}`, {
                 ...l.params,

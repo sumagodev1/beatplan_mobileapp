@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, startFieldWorkStep, todayStr, useApp } from '../../core/app';
+import { actions, startFieldWorkStep, useApp } from '../../core/app';
 import { getLocation } from '../../core/location';
 import { formatTime } from '../../i18n';
 import { InlineError } from '../../ui/authComponents';
@@ -46,7 +46,8 @@ function FieldStart() {
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   const q = useLocalQuery(async () => {
-    const day = await repos.attendance.forDate(todayStr());
+    // P10-S1: the open day, also when it began before midnight.
+    const { day } = await actions.workingDay();
     return { day, startedAt: await actions.fieldWorkStartedAt() };
   }, []);
   const [busy, setBusy] = useState(false);

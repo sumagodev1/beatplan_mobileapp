@@ -3,13 +3,14 @@
  * not, samples waiting on the phone, last sent. Wording only; the decision is core/tracking/tracker.ts.
  */
 import { router } from 'expo-router';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
 import { formatCount, formatDateTime } from '../i18n';
 import { Body, Button, Card, Pill, Row } from './components';
 import { useErrorText } from './hooks';
+import { IOS_DISTANCE_FILTER_M } from '../core/fieldwork/tracking';
 import { spacing } from './theme';
 
 const REASON_KEYS = ['NO_CONFIG', 'MODE_DISABLED', 'CONSENT_REQUIRED', 'NOT_CHECKED_IN', 'CHECKED_OUT', 'FIELD_WORK_NOT_STARTED', 'NOT_TRACKING_DAY', 'OUTSIDE_HOURS', 'PERMISSION', 'LOGGED_OUT'] as const;
@@ -27,6 +28,8 @@ export function TrackingStatusCard({ testID, showSend = false }: { testID: strin
         <Pill testID={`${testID}-state`} tone={tracker.running ? 'success' : reason === 'PERMISSION' ? 'danger' : 'neutral'} icon={tracker.running ? 'location' : undefined} label={tracker.running ? t('tracking.on') : t('tracking.off')} />
       </Row>
       {!tracker.running && reason ? <Body muted testID={`${testID}-reason`}>{t(`tracking.reason.${reason}`)}</Body> : null}
+      {/* P10-S7: iOS records by movement (about 50 m), not by the organization's interval. */}
+      {tracker.running && Platform.OS === 'ios' ? <Body muted testID={`${testID}-ios-movement`}>{t('tracking.iosMovement', { metres: IOS_DISTANCE_FILTER_M })}</Body> : null}
       {reason === 'PERMISSION' ? <Button testID={`${testID}-permissions`} variant="secondary" icon="location" title={t('tracking.openPermissions')} onPress={() => router.push('/(app)/permissions')} /> : null}
       <View style={{ gap: spacing.xs }}>
         <Body muted testID={`${testID}-waiting`}>{t('tracking.waiting', { count: tracker.waiting, n: formatCount(tracker.waiting, i18n.language) })}</Body>

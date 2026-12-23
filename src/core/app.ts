@@ -26,7 +26,7 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
+import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens } from './api/contracts';
 import { ApiError, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
@@ -41,7 +41,7 @@ import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
 import type { PushAdapter } from './native/types';
-import type { Visit } from './db/models';
+import type { Attendance, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
@@ -88,6 +88,7 @@ import { configureTrackingSink, handleLocationError, persistSamples, savePausedT
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
+import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -273,6 +274,10 @@ const get = useApp.getState;
  * Phase 7 review H3: "today" of every Phase 7 rule (beat windows, holidays / weekly offs, an unplanned visit's planned
  * date, upcoming / recent visits) is the ORGANIZATION's day (§11.8.6, tenant time zone), never the device date.
  */
+/** P10-B2: modules behind the follow-up kinds (VISIT = visits, TASK = tasks). */
+export function followUpModules(b: Bootstrap | null | undefined) {
+  return { visits: isModuleEnabled(b?.modules, 'visits'), tasks: isModuleEnabled(b?.modules, 'tasks') };
+}
 export const orgToday = (now: Date = new Date()) => orgDayOf(orgTimeZone(get().bootstrap, get().me), now);
 /** The organization's day for screens (re-renders when the bootstrap / profile time zone changes). */
 export function useOrgToday(): string {
@@ -705,7 +710,7 @@ export const CUSTOMER_FIELDS_FORM_KEY = 'custom-fields:customer';
 /** Published form by key, or a custom-field schema (`custom-fields:<target>`) in the same stored shape. */
 async function fetchFormOrCustomFields(key: string): Promise<PublishedForm> {
   if (key.startsWith('custom-fields:')) {
-    const target = key.slice('custom-fields:'.length) as 'customer' | 'user';
+    const target = key.slice('custom-fields:'.length) as CustomFieldTarget;
     const v = await api.customFields(target);
     return { key, version: v.version, schema: v.schema, purpose: 'custom_fields' };
   }
@@ -1451,14 +1456,51 @@ export const actions = {
    * PHASE9 §11.6: `extras` (outcomes, form values, evidence file ids, follow-up, custom data) travel inside the same
    * `complete` op, so an offline completion is atomic; file ids may name files not uploaded yet (§1).
    */
+  /**
+   * P10-B1: `formFiles` = files captured into the visit form; only those its values name go with the completion
+   * (purpose FORM_FILE, parent the visit — the server attaches them to the submission). The form's draft goes once
+   * the completion is queued.
+   */
   async completeVisit(
     visitId: string, outcome: string, notes: string | null, loc: Coords | null = null, extras: VisitCompletionExtras = {}, files: readonly NewFileRef[] = [],
+    formFiles: readonly NewFileRef[] = [],
   ) {
     assertFieldAction('visit.execute');
     const issues = completionExtrasIssues(extras);
+    if (extras.followUp && !followUpKinds(followUpModules(get().bootstrap)).includes(extras.followUp.kind)) issues.push({ path: 'followUp.kind', code: 'NOT_ALLOWED' });
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
-    return transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, files);
+    const named = extras.form ? filesFor(formFiles, extras.form.values, 'visit', visitId) : [];
+    await transitionVisit(visitId, 'complete', { outcome, notes, completedAt: new Date().toISOString(), ...extras }, loc, [...files, ...named]);
+    await actions.discardDraft(draftKey('visit', 'form', visitId)).catch(() => undefined);
   },
+  /**
+   * P10-B1: the visit purpose's form for Complete. READY = a published copy on the phone (fetched when online and
+   * missing / older); NOT_CACHED = no copy and no connection (or the fetch failed); UNAVAILABLE = the organization does
+   * not offer it to this person (not in the bootstrap's forms, or the server answers 403 / 404). `newer` = the phone
+   * has an older copy than the bootstrap lists and could not fetch the new one.
+   */
+  async visitForm(key: string): Promise<{ status: 'READY'; form: PublishedFormView; newer: boolean } | { status: 'NOT_CACHED' | 'UNAVAILABLE' }> {
+    const boot = get().bootstrap;
+    const listed = boot?.forms ? (boot.forms.find((f) => f.key === key) ?? null) : undefined;
+    // A bootstrap that lists forms but not this one: not offered (inactive, unpublished or another purpose).
+    if (listed === null) return { status: 'UNAVAILABLE' };
+    const raw = await repos.forms.get(key).catch(() => null);
+    const stored = raw ? parseWith(publishedFormSchema, { ...raw, key, labels: raw.labels ?? {} }) : null;
+    if (stored && (!listed || stored.version >= listed.version)) return { status: 'READY', form: stored, newer: false };
+    if (get().online) {
+      try {
+        const fetched = await api.publishedForm(key);
+        await repos.forms.put(fetched, boot?.tenant.configVersion ?? null);
+        const form = parseWith(publishedFormSchema, fetched);
+        if (form) return { status: 'READY', form, newer: false };
+      } catch (e) {
+        const code = (e as { code?: string })?.code;
+        if (code === 'FORBIDDEN' || code === 'NOT_FOUND') return { status: 'UNAVAILABLE' };
+      }
+    }
+    return stored ? { status: 'READY', form: stored, newer: true } : { status: 'NOT_CACHED' };
+  },
+
   /**
    * PHASE8 §3: missed visit offline — reason from master `missed_reason`; a remark is needed when the reason's metadata
    * says so (checked here from the offline master list before anything is queued; the server checks again and opens
@@ -1712,7 +1754,14 @@ export const actions = {
    * configuration version: refetched online when the version moved; offline → the stored copy (or none).
    */
   async customerCustomFields(): Promise<{ schema: unknown; version: number } | null> {
-    const key = CUSTOMER_FIELDS_FORM_KEY;
+    return actions.customFieldsFor('customer');
+  },
+  /**
+   * Published custom fields of a core object (GET /custom-fields/:target; P10 §3.3: `claim` for expense claims), same
+   * offline rule as the customer's: stored with the configuration version, refetched online when it moved.
+   */
+  async customFieldsFor(target: CustomFieldTarget): Promise<{ schema: unknown; version: number } | null> {
+    const key = target === 'customer' ? CUSTOMER_FIELDS_FORM_KEY : `custom-fields:${target}`;
     const cv = get().bootstrap?.tenant.configVersion ?? null;
     const stored = await repos.forms.get(key).catch(() => null);
     if (stored && (stored.configVersion === cv || !get().online)) return { schema: stored.schema, version: stored.version };
@@ -2280,16 +2329,20 @@ export const actions = {
    */
   async attendanceCheckIn(loc: Coords | null, selfie: NewFileRef | null = null) {
     assertFieldAction('attendance.mark');
-    const date = todayStr();
-    const existing = await repos.attendance.forDate(date);
-    if (existing?.checkInAt) return;
+    // P10-S1: an earlier day still open (night shift / left open past midnight) is checked out first — the server
+    // refuses CONFLICT OPEN_DAY_EXISTS otherwise; never a silent return.
+    const { day: existing, today: date, carried } = await actions.workingDay();
+    if (carried && existing) throw new ApiError('CONFLICT', 'Check out of your earlier day first', false, { reason: 'OPEN_DAY_EXISTS', date: existing.date, dayId: existing.id });
+    if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     const id = existing?.id ?? uuid();
+    // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
+    const earlierOut = (await engine.listOperations()).filter((o) => o.entity === 'attendance' && o.op === 'UPDATE' && o.entityId !== id && o.status !== 'SYNCED').at(-1);
     const rec = { id, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
       await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...rec, ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
     if (selfie) await refreshCounts();
@@ -2298,8 +2351,10 @@ export const actions = {
   },
   async attendanceCheckOut(loc: Coords | null) {
     assertFieldAction('attendance.mark');
-    const a = await repos.attendance.forDate(todayStr());
-    if (!a?.checkInAt || a.checkOutAt) return;
+    // P10-S1: the open day may be an earlier one (night shift / left open past midnight); it is the one closed.
+    const { day: a } = await actions.workingDay();
+    if (!a?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Not checked in', false, { reason: 'NOT_CHECKED_IN' });
+    if (a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: a.date });
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -2322,7 +2377,7 @@ export const actions = {
   async startFieldWork(loc: Coords | null) {
     assertFieldAction('attendance.mark');
     if (!startFieldWorkStep(get().bootstrap)) throw new ApiError('VALIDATION_FAILED', 'Start field work is off', false, [{ path: 'action', code: 'NOT_ALLOWED' }]);
-    const a = await repos.attendance.forDate(todayStr());
+    const { day: a } = await actions.workingDay();
     if (!a?.checkInAt || a.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'The day is not open', false, { reason: a?.checkOutAt ? 'DAY_CHECKED_OUT' : 'ATTENDANCE_REQUIRED' });
     const extras = await repos.attendance.extras(a.id);
     if (extras.fieldWorkStartedAt) return;
@@ -2337,9 +2392,19 @@ export const actions = {
     await afterLocalWrite();
     await actions.syncTracking();
   },
-  /** Today's field-work start (local copy; the server's record replaces it after sync). */
+  /**
+   * P10-S1: the attendance day the actions work on — the latest day still open (a night shift, a day left open past
+   * midnight), else today's row (organization day). `carried` = the open day is an earlier date than today.
+   */
+  async workingDay(): Promise<{ day: WithSync<Attendance> | null; today: string; carried: boolean }> {
+    const today = todayStr();
+    const open = await repos.attendance.openDay(today);
+    if (open) return { day: open, today, carried: open.date < today };
+    return { day: await repos.attendance.forDate(today), today, carried: false };
+  },
+  /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {
-    const a = await repos.attendance.forDate(todayStr());
+    const { day: a } = await actions.workingDay();
     if (!a) return null;
     const v = (await repos.attendance.extras(a.id)).fieldWorkStartedAt;
     return typeof v === 'string' ? v : null;
@@ -2351,7 +2416,8 @@ export const actions = {
     listenToBackground();
     const s = get();
     if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
-    const a = await repos.attendance.forDate(todayStr()).catch(() => null);
+    // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
+    const a = await actions.workingDay().then((w) => w.day, () => null);
     const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
     const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
       startFieldWorkStep: startFieldWorkStep(s.bootstrap),
@@ -2826,7 +2892,7 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
   if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
-    const day = await repos.attendance.forDate(todayStr());
+    const { day } = await actions.workingDay();
     const started = day ? (await repos.attendance.extras(day.id)).fieldWorkStartedAt : null;
     const gate = attendanceGate(boot.policy?.visit, day, { step: startFieldWorkStep(boot), startedAt: typeof started === 'string' ? started : null });
     if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
@@ -2848,7 +2914,9 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   // §11.6 completion extras live in the visit's extended record (`data`), like the server's VisitRecord, so the phone
   // shows them offline; the server's record replaces them on the next pull.
   const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
-  const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  const extras: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
+  // P10-B2: what the person asked for stays next to the visit (phone-only, kept across pulls) to show what the server did.
+  if (patch.followUp) extras[FOLLOW_UP_REQUESTED_KEY] = { ...patch.followUp, at: new Date().toISOString() };
   for (const k of ['comment', 'form', 'followUp', ...EXTRA_KEYS]) delete (local as Record<string, unknown>)[k];
   const db = await getDb();
   await db.withTransactionAsync(async () => {
@@ -3261,7 +3329,7 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
     add(task?.customerId);
   }
   if (op.entity === 'visit') {
-    const dayId = (await repos.attendance.forDate(todayStr()))?.id;
+    const dayId = (await actions.workingDay()).day?.id;
     add(dayId);
     // Review M11: a visit waits for today's "Start field work" that has not reached the server yet (never in the
     // same batch: the engine sends a child only after its parent is SYNCED).

@@ -21,6 +21,8 @@ import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
+import { ClaimCustomFields, claimCustomPatch, useClaimCustomFields } from '../../../ui/claimCustomFields';
+import { validate as validateForm } from '../../../core/forms/engine';
 
 /** The sync entity accepts these claim actions from the phone (§11.8); decisions stay on the web / approvals. */
 const PHONE_CLAIM_ACTIONS = ['submit', 'withdraw'] as const;
@@ -58,7 +60,10 @@ function Claim() {
   const record = stored.data?.row?.record ?? null;
   const claim = record ? parseWith(expenseClaimSchema, record) : null;
 
-  const [draft, setDraftState] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[] } | null>(null);
+  const [draft, setDraftState] = useState<{ title: string; periodFrom: string; periodTo: string; items: Item[]; customData?: Record<string, unknown> } | null>(null);
+  // P10 §3.3: claim custom fields (target `claim`), autosaved with the draft, validated by the engine before a save.
+  const customFields = useClaimCustomFields();
+  const [customErrors, setCustomErrors] = useState(false);
   const [files, setFilesState] = useState<NewFileRef[]>([]);
   const [restored, setRestored] = useState(false);
   // Review M5: the editable copy and its receipts are autosaved (an app kill while the camera is open loses nothing).
@@ -92,7 +97,7 @@ function Claim() {
         return;
       }
       const items = expenseItemsOf(record).map((i) => ({ ...i, description: i.description ?? undefined, distanceKm: i.distanceKm ?? undefined, customerId: i.customerId ?? undefined, visitId: i.visitId ?? undefined }));
-      setDraftState({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items });
+      setDraftState({ title: claim?.title ?? '', periodFrom: claim?.periodFrom || `${today.slice(0, 8)}01`, periodTo: claim?.periodTo || today, items, customData: storedCustom(record) });
     })();
   }, [draft, isNew, stored.loading, record, claim, today, dKey]);
 
@@ -120,10 +125,17 @@ function Claim() {
   const total = claimTotal(draft.items);
   const save = async (): Promise<string | null> => {
     setFormError(null);
+    const custom = draft.customData ?? {};
+    if (customFields.status === 'ready' && validateForm(customFields.schema, custom, { today, masters: customFields.masters }).length) {
+      setCustomErrors(true);
+      setFormError(t('expenses.customFix'));
+      return null;
+    }
     setBusy('save');
     try {
       const used = new Set(draft.items.flatMap((i) => i.receiptFileIds));
-      const id = await actions.saveExpenseDraft(claimId, { title: draft.title, periodFrom: draft.periodFrom, periodTo: draft.periodTo, items: draft.items }, files.filter((f) => used.has(f.id)));
+      const customData = customFields.status === 'ready' ? claimCustomPatch(customFields.schema, custom, storedCustom(record)) : undefined;
+      const id = await actions.saveExpenseDraft(claimId, { title: draft.title, periodFrom: draft.periodFrom, periodTo: draft.periodTo, items: draft.items, ...(customData ? { customData } : {}) }, files.filter((f) => used.has(f.id)));
       await autosave.clear();
       setFilesState([]);
       setRestored(false);
@@ -187,6 +199,15 @@ function Claim() {
           <Body muted>{t('expenses.period', { from: formatDate(draft.periodFrom, i18n.language), to: formatDate(draft.periodTo, i18n.language) })}</Body>
         </Card>
       )}
+
+      <ClaimCustomFields
+        state={customFields}
+        values={editable ? (draft.customData ?? {}) : storedCustom(record)}
+        readOnly={!editable}
+        showErrors={customErrors}
+        today={today}
+        onChange={(k, v) => setDraft({ ...draft, customData: { ...(draft.customData ?? {}), [k]: v } })}
+      />
 
       <SectionLabel text={t('expenses.itemsTitle')} />
       {!draft.items.length ? <Body muted testID="claim-no-items">{t('expenses.noItems')}</Body> : null}
@@ -275,6 +296,12 @@ function Claim() {
       />
     </Screen>
   );
+}
+
+/** The claim's stored custom values (the server's record, or the local copy of a queued draft). */
+function storedCustom(record: Record<string, unknown> | null): Record<string, unknown> {
+  const c = record?.customData;
+  return c && typeof c === 'object' && !Array.isArray(c) ? (c as Record<string, unknown>) : {};
 }
 
 function DateBox({ testID, title, value, onPress }: { testID: string; title: string; value: string; onPress: () => void }) {

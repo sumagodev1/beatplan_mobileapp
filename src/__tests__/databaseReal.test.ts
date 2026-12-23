@@ -190,4 +190,27 @@ describe('entity_records resetRequired (offline availability / view permission c
     expect(await repos.visits.get('v-a')).toBeNull();
     expect(await repos.visits.get('v-b')).not.toBeNull();
   });
+  it('P10-B2: the follow-up the person asked for survives the server record that replaces the visit extras', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const base = { customerId: 'c-1', plannedDate: '2026-12-23', status: 'COMPLETED', version: 4, userId: 'rahul', sequence: 1 };
+    await repos.applier.applyServerRecord('visit', { id: 'v-f', ...base, purposeCode: 'ORDER' });
+    await repos.visits.setExtras('v-f', { ...(await repos.visits.extras('v-f')), _followUpRequested: { kind: 'TASK', date: '2026-12-24', at: 'x' } });
+    await repos.applier.applyServerRecord('visit', { id: 'v-f', ...base, version: 5, flags: ['EVIDENCE_MISSING'] });
+    expect(await repos.visits.extras('v-f')).toMatchObject({ version: 5, flags: ['EVIDENCE_MISSING'], _followUpRequested: { kind: 'TASK', date: '2026-12-24' } });
+    expect(await repos.visits.extras('v-f')).not.toHaveProperty('purposeCode');
+  });
+  it('P10-S1: openDay = the latest checked-in day without a check-out on or before the day asked', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const row = (id: string, date: string, out: string | null) => ({ id, date, checkInAt: `${date}T16:00:00.000Z`, checkInLat: null, checkInLng: null, checkOutAt: out, checkOutLat: null, checkOutLng: null, version: 1 });
+    await repos.attendance.upsert(row('a-20', '2026-12-20', null));
+    await repos.attendance.upsert(row('a-21', '2026-12-21', '2026-12-21T23:00:00.000Z'));
+    await repos.attendance.upsert(row('a-22', '2026-12-22', null));
+    expect((await repos.attendance.openDay('2026-12-23'))?.id).toBe('a-22');
+    expect((await repos.attendance.openDay('2026-12-21'))?.id).toBe('a-20');
+    // a check-out queued offline closes it on the phone
+    await repos.attendance.upsert({ ...row('a-22', '2026-12-22', '2026-12-23T01:30:00.000Z') });
+    expect((await repos.attendance.openDay('2026-12-23'))?.id).toBe('a-20');
+  });
 });

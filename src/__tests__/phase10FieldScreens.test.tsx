@@ -5,7 +5,7 @@
  */
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import i18n from '../i18n';
+import i18n, { formatDay } from '../i18n';
 import { ApiError } from '../core/api/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -21,6 +21,7 @@ import Leave from '../app/(app)/leave/index';
 import LeaveNew from '../app/(app)/leave/new';
 import Expenses from '../app/(app)/expenses/index';
 import Claim from '../app/(app)/expenses/[id]';
+import { MOCK_FIELD_WORKFLOWS } from '../core/api/mockFieldwork';
 import DaySummary from '../app/(app)/attendance/day';
 import History from '../app/(app)/attendance/history';
 import CorrectionNew from '../app/(app)/attendance/correction/new';
@@ -298,6 +299,23 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     await waitFor(() => expect(out).toHaveBeenCalled());
   });
 
+  it('P10-S1: a day left open past midnight is the one shown and checked out; an automatic check-out says so', async () => {
+    const open = { id: 'a0', date: '2026-12-01', checkInAt: '2026-12-01T16:30:00.000Z', checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' };
+    const wd = jest.spyOn(actions, 'workingDay').mockResolvedValue({ day: open, today: '2026-12-02', carried: true } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({});
+    const first = render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-open-earlier', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('attendance-day')).toHaveTextContent(formatDay('2026-12-01', 'en'));
+    expect(screen.getByText(i18n.t('attendance.openDayLabel'))).toBeTruthy();
+    expect((await screen.findAllByTestId('attendance-check-out', {}, { timeout: 4000 })).length).toBeGreaterThan(0);
+    first.unmount();
+    wd.mockResolvedValue({ day: { ...open, checkOutAt: '2026-12-01T18:30:00.000Z' }, today: '2026-12-01', carried: false } as never);
+    jest.spyOn(repos.attendance, 'extras').mockResolvedValue({ flags: ['AUTO_CHECKOUT'] });
+    render(<AttendanceScreen />);
+    expect(await screen.findByTestId('attendance-auto-checkout', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByTestId('attendance-open-earlier')).toBeNull();
+  });
+
   it('BLOCK: a cancelled selfie checks nothing in; a taken one goes with the check-in', async () => {
     withPolicy('BLOCK');
     const checkIn = jest.spyOn(actions, 'attendanceCheckIn').mockResolvedValue(undefined);
@@ -350,6 +368,44 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     expect(saveClaim.mock.calls[0]![2]).toEqual([receipt]); // the receipt captured before the kill goes with the claim
     expect(discard).toHaveBeenCalledWith('expense:claim:new');
     expect(await screen.findByTestId('claim-error')).toBeTruthy();
+  });
+
+  it('P10 §3.3: claim custom fields render, are validated by the engine and go as customData (a cleared stored value as null)', async () => {
+    const schema = { schemaVersion: 1, fields: [{ key: 'tripPurpose', type: 'text', labels: { en: 'Trip purpose' }, required: true }, { key: 'costCentre', type: 'text', labels: { en: 'Cost centre' } }] };
+    jest.spyOn(actions, 'customFieldsFor').mockResolvedValue({ schema, version: 2 });
+    jest.spyOn(actions, 'loadDraft').mockResolvedValue(null);
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-d', dataset: 'expenses', version: 1, updatedAt: 1, record: { id: 'c-d', status: MOCK_FIELD_WORKFLOWS.expense_claim.states[0]!.code, periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [], customData: { costCentre: 'SALES' } } }, sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-d' });
+    useApp.setState({ bootstrap: boot({ workflows: { ...demoBootstrap.workflows, expense_claim: MOCK_FIELD_WORKFLOWS.expense_claim } as never }) });
+    const saveClaim = jest.spyOn(actions, 'saveExpenseDraft').mockResolvedValue('c-d');
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-custom-section', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByTestId('claim-save')).toBeTruthy();
+    expect(screen.getByTestId('claim-custom-costCentre').props.value).toBe('SALES');
+    await act(async () => fireEvent.press(screen.getByTestId('claim-save')));
+    expect(await screen.findByTestId('claim-error')).toHaveTextContent(i18n.t('expenses.customFix'));
+    expect(saveClaim).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByTestId('claim-custom-tripPurpose'), 'Dealer meet');
+    fireEvent.changeText(screen.getByTestId('claim-custom-costCentre'), '');
+    await act(async () => fireEvent.press(screen.getByTestId('claim-save')));
+    await waitFor(() => expect(saveClaim).toHaveBeenCalled());
+    expect(saveClaim.mock.calls[0]![1].customData).toEqual({ tripPurpose: 'Dealer meet', costCentre: null });
+  });
+
+  it('P10 §3.3: a submitted claim shows its custom values read-only; offline without a copy says so', async () => {
+    const schema = { schemaVersion: 1, fields: [{ key: 'tripPurpose', type: 'text', labels: { en: 'Trip purpose' } }] };
+    const cf = jest.spyOn(actions, 'customFieldsFor').mockResolvedValue({ schema, version: 1 });
+    jest.spyOn(actions, 'fieldRecordWithSync').mockResolvedValue({ row: { entity: 'expense_claim', id: 'c-s', dataset: 'expenses', version: 3, updatedAt: 1, record: { id: 'c-s', status: 'SUBMITTED', periodFrom: '2026-12-01', periodTo: '2026-12-02', items: [], customData: { tripPurpose: 'Dealer meet' } } }, sync: null } as never);
+    useLocalSearchParams.mockReturnValue({ id: 'c-s' });
+    const first = render(<Claim />);
+    expect(await screen.findByTestId('claim-custom-section', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText(/Dealer meet/)).toBeTruthy();
+    expect(screen.queryByTestId('claim-save')).toBeNull();
+    first.unmount();
+    cf.mockResolvedValue(null);
+    useApp.setState({ online: false });
+    render(<Claim />);
+    expect(await screen.findByTestId('claim-custom-unavailable', {}, { timeout: 4000 })).toBeTruthy();
   });
 
   it('review M5: a leave request and its document are autosaved and restored', async () => {
