@@ -292,6 +292,15 @@ describe('Phase 8 review fixes on screens', () => {
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue(null);
   });
 
+  it('review 2 #8: Home shows the open day carried past midnight as checked in (not "Not checked in")', async () => {
+    const yesterday = addDays(TODAY, -1);
+    jest.spyOn(repos.attendance, 'openDay').mockResolvedValue({ id: 'a-night', date: yesterday, userId: demoBootstrap.user.id, checkInAt: `${yesterday}T14:00:00.000Z`, checkInLat: null, checkInLng: null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' } as never);
+    render(<HomeScreen />);
+    const card = await screen.findByTestId('home-attendance');
+    await waitFor(() => expect(card.props.accessibilityHint).toBeUndefined()); // checked in: no "open attendance" hint
+    expect(screen.queryByText(i18n.t('home.openAttendance'))).toBeNull();
+  });
+
   it('Home targets: one figure per type (no invented average), with "as of" (client review M10)', async () => {
     jest.spyOn(actions, 'cachedTargets').mockResolvedValue({ data: monthTargets(addDays(TODAY, -3), addDays(TODAY, 3)), fetchedAt: Date.parse('2026-12-16T05:00:00Z') });
     render(<HomeScreen />);
