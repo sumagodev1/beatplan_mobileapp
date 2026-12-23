@@ -1,12 +1,14 @@
 /**
  * Simulator run 2 (PHASE10_TEST_REPORT2.md) on the real migrations (node:sqlite stand-in), the real sync engine and the
  * mock server, which now follows the real server's rules where the run found Jest blind: a visit form's files belong
- * to the form submission (C1); a finished upload raises its record's version (C2).
+ * to the form submission (C1); a finished upload does not raise its record's version, a manager's correction does (C2, backend 9fc50cf).
  */
 import { actions, api, engine, fileQueue, repos, useApp } from '../core/app';
 import { getDb } from '../core/db/database';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
 import { stopApp } from '../testing/stopApp';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { MOCK_MANAGER_CORRECTION_KEY } from '../core/api/mockApi';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -101,16 +103,22 @@ describe('C1: a refused file never asks for a retake that is impossible', () => 
   });
 });
 
-describe('C2: check-out offline after a check-in whose selfie raised the day version', () => {
-  it('the conflict card has values; keep mine keeps the original check-out time; the next check-in never overtakes it', async () => {
+describe('C2: check-out offline after a check-in with a selfie', () => {
+  it('a manager correction is a real conflict: the card has values; keep mine keeps the original check-out time', async () => {
     const d = await getDb();
     await d.runAsync('DELETE FROM outbox', []);
     await d.runAsync('DELETE FROM attendance', []);
     useApp.setState({ online: true });
     const selfieId = uuid();
     await actions.attendanceCheckIn(here, { id: selfieId, purpose: 'ATTENDANCE_SELFIE', localUri: `file:///evidence/${selfieId}.jpg`, mime: 'image/jpeg', sizeBytes: 900, sha256: 'c'.repeat(64) });
-    await actions.syncNow(true); // check-in pushed, pulled; then the selfie uploads → server day version + 1
+    await actions.syncNow(true); // check-in pushed, pulled; the selfie uploads
     expect((await files()).find((f) => f.id === selfieId)?.status).toBe('UPLOADED');
+    const local = (await repos.attendance.forDate((await actions.workingDay()).today, useApp.getState().bootstrap!.user.id))!;
+    const dayId = local.id;
+    // backend 9fc50cf: the finished selfie upload did not raise the day's version (a check-out queued before it is fine)
+    const pulled = await api.syncPull('attendance', null);
+    expect(pulled.changes.find((c) => c.id === dayId)?.version).toBe(local.version);
+    await AsyncStorage.setItem(MOCK_MANAGER_CORRECTION_KEY, JSON.stringify([dayId])); // the manager corrects the day
     useApp.setState({ online: false });
     const t0 = Date.now();
     await actions.attendanceCheckOut(here);
@@ -118,7 +126,7 @@ describe('C2: check-out offline after a check-in whose selfie raised the day ver
     useApp.setState({ online: true });
     await actions.syncNow(true);
     const conflict = (await engine.listOperations()).find((o) => o.operationId === out.operationId)!;
-    expect(conflict.status).toBe('CONFLICT'); // the server cause is the backend's (C2); the phone must cope
+    expect(conflict.status).toBe('CONFLICT');
 
     // values on the card
     const { conflictValue } = jest.requireActual('../ui/syncGroups') as typeof import('../ui/syncGroups');

@@ -41,7 +41,12 @@ const WORK_FORM_PURPOSES = new Set(['visit', 'task', 'claim']);
 export type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 
 /** `_outOfScope`: a customer moved out of the caller's scope (dev tools) — tombstoned on the delta pull. */
-type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean };
+type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _outOfScope?: boolean; _changedByOther?: boolean };
+/**
+ * Dev tools / tests: attendance day ids a manager corrects before the next push (version + 1, changed by someone else)
+ * — since backend 9fc50cf the only way an own check-out / break / field-work start meets a CONFLICT.
+ */
+export const MOCK_MANAGER_CORRECTION_KEY = 'mock-manager-correction-v1';
 type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
@@ -112,11 +117,13 @@ export function createMockApi(deps: {
     gpsPolicy: () => (demoBootstrap.policy.gps ?? {}) as Record<string, unknown>,
     // Mirrors attendance.service (sim run 2 C2): a finished selfie upload is stored on the day and raises its version.
     fileReady: async (parent) => {
+      // Backend 9fc50cf (§11.10 C2): a finished upload no longer raises the day's version; only its change moves
+      // (the pull still brings the flags).
       if (parent.type !== 'attendance_day') return;
       const s = await load();
       const day = s.records.attendance[parent.id];
       if (!day || day._deleted) return;
-      put('attendance', { ...day, version: day.version + 1 });
+      put('attendance', { ...day });
       await save();
     },
   });
@@ -174,8 +181,9 @@ export function createMockApi(deps: {
     await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
   }
   const strip = (r: Rec) => {
-    const { _seq, _deleted, _outOfScope, ...rest } = r;
+    const { _seq, _deleted, _outOfScope, _changedByOther, ...rest } = r;
     void _outOfScope;
+    void _changedByOther;
     return rest;
   };
   /**
@@ -409,7 +417,10 @@ export function createMockApi(deps: {
       put(op.entity, { ...existing, version: existing.version + 1, notes: 'Updated by your manager' });
     }
     const current = table[op.entityId]!;
-    if (op.baseVersion !== null && op.baseVersion !== current.version) {
+    // Backend 9fc50cf (§11.10 C2): my own check-out / break / field-work start on my own day is judged by the day's
+    // state when nobody else changed it since; a manager's correction (or an automatic check-out) is a real CONFLICT.
+    const ownDay = op.entity === 'attendance' && !current._changedByOther;
+    if (op.baseVersion !== null && op.baseVersion !== current.version && !ownDay) {
       return { operationId: op.operationId, status: 'CONFLICT', serverVersion: current.version, serverRecord: strip(current), error: { code: 'CONFLICT', message: 'Record changed on server' } };
     }
     // Mirrors the server: an attendance UPDATE is a check-out and must say so; the server stamps the time.
@@ -424,7 +435,7 @@ export function createMockApi(deps: {
       // skew-corrected; the mock has no skew); a check-out during a break ends it and adds its minutes.
       const outAt = new Date(op.clientTime ? Date.parse(op.clientTime) : (deps.now?.() ?? Date.now()));
       const brk = typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((outAt.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
-      put(op.entity, { ...current, checkOutAt: outAt.toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, onBreakSince: null, breakMinutes: Number(current.breakMinutes ?? 0) + brk, id: current.id, version: current.version + 1, _seq: 0 });
+      put(op.entity, { ...current, _changedByOther: false, checkOutAt: outAt.toISOString(), checkOutLat: payload.checkOutLat ?? null, checkOutLng: payload.checkOutLng ?? null, onBreakSince: null, breakMinutes: Number(current.breakMinutes ?? 0) + brk, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
@@ -440,7 +451,7 @@ export function createMockApi(deps: {
       }
       const at = new Date(deps.now?.() ?? Date.now());
       const add = !start && typeof current.onBreakSince === 'string' ? Math.max(0, Math.floor((at.getTime() - Date.parse(current.onBreakSince)) / 60_000)) : 0;
-      put(op.entity, { ...current, onBreakSince: start ? at.toISOString() : null, breakMinutes: Number(current.breakMinutes ?? 0) + add, id: current.id, version: current.version + 1, _seq: 0 });
+      put(op.entity, { ...current, _changedByOther: false, onBreakSince: start ? at.toISOString() : null, breakMinutes: Number(current.breakMinutes ?? 0) + add, id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
@@ -452,7 +463,7 @@ export function createMockApi(deps: {
       if (!current.checkInAt || current.checkOutAt || current.fieldWorkStartedAt) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: 'Field work cannot start now' } };
       }
-      put(op.entity, { ...current, fieldWorkStartedAt: new Date(deps.now?.() ?? Date.now()).toISOString(), id: current.id, version: current.version + 1, _seq: 0 });
+      put(op.entity, { ...current, _changedByOther: false, fieldWorkStartedAt: new Date(deps.now?.() ?? Date.now()).toISOString(), id: current.id, version: current.version + 1, _seq: 0 });
       const out = table[op.entityId]!;
       return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: out.version, serverRecord: strip(out) };
     }
@@ -636,6 +647,15 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       const s = await load();
       await applyScope(s);
+      const corrected = JSON.parse((await deps.kv.getItem(MOCK_MANAGER_CORRECTION_KEY)) || '[]') as string[];
+      if (corrected.length) {
+        for (const id of corrected) {
+          const day = s.records.attendance[id];
+          if (day && !day._deleted) put('attendance', { ...day, version: day.version + 1, _changedByOther: true, updatedAt: new Date(deps.now?.() ?? Date.now()).toISOString() });
+        }
+        await deps.kv.setItem(MOCK_MANAGER_CORRECTION_KEY, '[]');
+        await save();
+      }
       const disabled = await mockDisabledModules(deps.kv);
       const subscriptionActive = await mockSubscriptionActive(deps.kv);
       const user = await currentUser();
