@@ -5,7 +5,7 @@
  * no team → permission-denied. en / hi / mr × light / dark, no raw keys.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import i18n from '../i18n';
+import i18n, { formatTime } from '../i18n';
 import { approvalTransitionText } from '../ui/approvals';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
@@ -195,6 +195,14 @@ describe('manager behaviour', () => {
     expect(screen.queryByTestId('member-visit-v1-open')).toBeNull();
     fireEvent.press(open);
     expect(router.push).toHaveBeenCalledWith('/(app)/visit/v2');
+  });
+  it('simulator low: a completed visit without a check-out time shows "In …", never "Out —"', async () => {
+    const at = new Date().toISOString();
+    const day = memberDaySchema.parse({ ...DAY, visits: [{ ...DAY.visits![1]!, checkInAt: at, checkOutAt: null }] });
+    jest.spyOn(actions, 'memberDay').mockResolvedValue(cached(day) as never);
+    render(<MemberDay />);
+    expect(await screen.findByText(i18n.t('team.day.inOnly', { in: formatTime(at, i18n.language) }), {}, { timeout: 4000 })).toBeTruthy();
+    expect(within(screen.getByTestId('member-visit-v2')).queryByText(/—$/)).toBeNull();
   });
   it('member day: waiting / refused join states', async () => {
     jest.spyOn(actions, 'technicalVisitOps').mockResolvedValue({ v1: { action: 'join', status: 'QUEUED', errorCode: null, reason: null }, v2: { action: 'join', status: 'FAILED', errorCode: 'INVALID_TRANSITION', reason: 'NOT_JOINABLE' } });

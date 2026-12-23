@@ -1641,7 +1641,8 @@
       "noTasks": "No tasks due.",
       "exceptions": "Open exceptions ({{count}})",
       "noExceptions": "No open exceptions.",
-      "openVisit": "Open visit"
+      "openVisit": "Open visit",
+      "inOnly": "In {{in}}"
     },
     "timeline": {
       "title": "Timeline",

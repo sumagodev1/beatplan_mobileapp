@@ -43,7 +43,9 @@ export function isUsable(s: PermissionState): boolean {
 /** The state shown to the person: "revoked" when it was usable on the last check and is not any more. */
 export type DisplayState = PermissionState | 'revoked';
 export function displayState(prev: PermissionState | null | undefined, now: PermissionState): DisplayState {
-  if (prev && isUsable(prev) && !isUsable(now) && now !== 'unavailable') return 'revoked';
+  // Simulator low: a permission the phone can ask for again ("not asked yet", e.g. after a privacy reset or a
+  // reinstall) is never shown as "Turned off".
+  if (prev && isUsable(prev) && !isUsable(now) && now !== 'unavailable' && now !== 'undetermined') return 'revoked';
   return now;
 }
 

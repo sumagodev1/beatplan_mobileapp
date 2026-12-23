@@ -128,7 +128,8 @@ function MemberDay() {
                     <Body style={{ fontWeight: '700' }}>{[v.plannedSequence != null ? `${v.plannedSequence}.` : null, v.customerName ?? t('common.notAvailable')].filter(Boolean).join(' ')}</Body>
                     <StatusPill code={v.statusCode} labels={boot?.workflows?.visit?.states?.find((s) => s.code === v.statusCode)?.labels} />
                   </Row>
-                  {v.checkInAt ? <Body muted>{t('team.day.inOut', { in: formatTime(v.checkInAt, i18n.language), out: v.checkOutAt ? formatTime(v.checkOutAt, i18n.language) : '—' })}</Body> : null}
+                  {/* Simulator low: a visit with no check-out time (older server copies of completed visits) shows the check-in only, not "Out —". */}
+                  {v.checkInAt ? <Body muted>{v.checkOutAt ? t('team.day.inOut', { in: formatTime(v.checkInAt, i18n.language), out: formatTime(v.checkOutAt, i18n.language) }) : t('team.day.inOnly', { in: formatTime(v.checkInAt, i18n.language) })}</Body> : null}
                   {v.flags.length ? (
                     <Row style={{ flexWrap: 'wrap' }}>
                       {v.flags.map((f) => <Pill key={f} icon="flag" label={t(`flags.${f}`, { defaultValue: f })} tone="warning" />)}

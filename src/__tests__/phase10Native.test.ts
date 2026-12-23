@@ -125,6 +125,8 @@ describe('permission state machine (§2.7)', () => {
     expect(displayState('undetermined', 'denied')).toBe('denied');
     expect(displayState('granted', 'unavailable')).toBe('unavailable');
     expect(displayState(null, 'granted')).toBe('granted');
+    // simulator low: never asked (again) is not "Turned off"
+    expect(displayState('granted', 'undetermined')).toBe('undetermined');
   });
 
   it.each<[PermissionStatus, boolean, string]>([

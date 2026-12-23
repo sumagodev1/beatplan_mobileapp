@@ -38,7 +38,7 @@ export async function refreshPermissions(): Promise<Partial<Record<DeviceCapabil
   }
   await kv.setJSON(KEYS.permissionsLastUsable, usable);
   // "revoked" stays visible until it is usable again (the person sees it even after a second check).
-  const stillRevoked = usePermissions.getState().revoked.filter((c) => !isUsable(rows[c]!.status.state));
+  const stillRevoked = usePermissions.getState().revoked.filter((c) => !isUsable(rows[c]!.status.state) && rows[c]!.status.state !== 'undetermined');
   const newly = CAPABILITY_KEYS.filter((c) => rows[c]!.display === 'revoked');
   const revoked = [...new Set([...stillRevoked, ...newly])];
   for (const c of revoked) rows[c] = { ...rows[c]!, display: 'revoked' };

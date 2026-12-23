@@ -1641,7 +1641,8 @@
       "noTasks": "कोई कार्य बाकी नहीं।",
       "exceptions": "खुले अपवाद ({{count}})",
       "noExceptions": "कोई खुला अपवाद नहीं।",
-      "openVisit": "विज़िट खोलें"
+      "openVisit": "विज़िट खोलें",
+      "inOnly": "इन {{in}}"
     },
     "timeline": {
       "title": "टाइमलाइन",
