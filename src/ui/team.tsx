@@ -3,7 +3,7 @@
  * idempotency key of one online decision, 60-second refresh while the screen is open (D-10), status pills,
  * a date button and the person picker (people in my scope, from team live).
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -34,9 +34,27 @@ export function TeamGate({ navKey, children }: { navKey: string; children: React
 export const goBackOr = (fallback: () => void = goHome) => (router.canGoBack() ? router.back() : fallback());
 
 /** Idempotency key of the decision being made: kept across retries of the same decision, renewed after success. */
-export function useOpKey(): [string, () => void] {
+/**
+ * One idempotency key per attempt. `keyFor(payload)` (review LOW 8): the same body keeps its key (a retry after a lost
+ * answer is safe), a changed body gets a new one — an edited resend is never refused as CONFLICT for reusing a key.
+ */
+export function useOpKey(): [string, () => void, (payload: unknown) => string] {
   const [key, setKey] = useState(() => uuid());
-  return [key, useCallback(() => setKey(uuid()), [])];
+  const sent = useRef<{ body: string; key: string } | null>(null);
+  const renew = useCallback(() => {
+    sent.current = null;
+    setKey(uuid());
+  }, []);
+  const keyFor = useCallback(
+    (payload: unknown) => {
+      const body = JSON.stringify(payload);
+      if (!sent.current) sent.current = { body, key };
+      else if (sent.current.body !== body) sent.current = { body, key: uuid() };
+      return sent.current.key;
+    },
+    [key],
+  );
+  return [key, renew, keyFor];
 }
 
 /** D-10: refresh every `ms` while the screen is open and the phone is online (no WebSocket on the phone). */

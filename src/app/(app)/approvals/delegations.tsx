@@ -45,7 +45,7 @@ function Delegations() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
-  const [key, renew] = useOpKey();
+  const [, renew, keyFor] = useOpKey();
 
   async function save() {
     const e = { person: !person, range: !from || !to || to < from, reason: !reason.trim() };
@@ -54,7 +54,8 @@ function Delegations() {
     setBusy(true);
     setError(null);
     try {
-      await actions.createDelegation({ toUserId: person!.id, startsOn: from!, endsOn: to!, entityKeys: [], reason: reason.trim() }, key);
+      const body = { toUserId: person!.id, startsOn: from!, endsOn: to!, entityKeys: [], reason: reason.trim() };
+      await actions.createDelegation(body, keyFor(body));
       renew();
       setSaved(true);
       setPerson(null);

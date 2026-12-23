@@ -39,7 +39,7 @@ function Absent() {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [key, renew] = useOpKey();
+  const [, renew, keyFor] = useOpKey();
   const rangeBad = !!from && !!to && to < from;
 
   async function save() {
@@ -47,7 +47,8 @@ function Absent() {
     setBusy(true);
     setError(null);
     try {
-      const ev = await actions.createReplanning({ userId, fromDate: from, toDate: to, ...(reason.trim() ? { reason: reason.trim() } : {}) }, key);
+      const body = { userId, fromDate: from, toDate: to, ...(reason.trim() ? { reason: reason.trim() } : {}) };
+      const ev = await actions.createReplanning(body, keyFor(body));
       renew();
       router.replace({ pathname: '/(app)/team/replanning/[id]', params: { id: ev.id } });
     } catch (e) {

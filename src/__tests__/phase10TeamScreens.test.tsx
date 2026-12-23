@@ -49,7 +49,8 @@ jest.mock('../core/db/database', () => ({
 }));
 jest.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
 jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })), addEventListener: jest.fn(() => () => undefined) }));
-jest.mock('expo-crypto', () => ({ randomUUID: () => 'id-1', getRandomBytesAsync: async () => new Uint8Array(32) }));
+let mockUuidN = 0;
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${++mockUuidN}`, getRandomBytesAsync: async () => new Uint8Array(32) }));
 jest.mock('../core/security/biometric', () => ({ getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })), authenticateBiometric: jest.fn(async () => 'success') }));
 jest.mock('../config/env', () => ({ env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 } }));
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
@@ -313,6 +314,19 @@ describe('manager behaviour', () => {
     await act(async () => fireEvent.press(screen.getByTestId('absent-save')));
     expect(create).toHaveBeenCalledWith({ userId: 'u-1', fromDate: TODAY, toDate: TODAY, reason: 'Sick' }, expect.any(String));
     expect(router.replace).toHaveBeenCalledWith({ pathname: '/(app)/team/replanning/[id]', params: { id: 'rp-1' } });
+  });
+
+  it('review LOW 8: a lost answer resent unchanged keeps its key; an edited resend gets a new one (no CONFLICT)', async () => {
+    const create = jest.spyOn(actions, 'createReplanning').mockRejectedValue(new ApiError('NETWORK_ERROR', 'lost', true));
+    render(<Absent />);
+    fireEvent.changeText(await screen.findByTestId('absent-reason', {}, { timeout: 4000 }), 'Sick');
+    await act(async () => fireEvent.press(screen.getByTestId('absent-save')));
+    await act(async () => fireEvent.press(screen.getByTestId('absent-save')));
+    fireEvent.changeText(screen.getByTestId('absent-reason'), 'Sick (fever)');
+    await act(async () => fireEvent.press(screen.getByTestId('absent-save')));
+    const keys = create.mock.calls.map((c) => c[1]);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
   });
 
   it('team map: list mode, mock location flagged, tap → timeline', async () => {
