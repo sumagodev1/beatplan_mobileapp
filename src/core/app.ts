@@ -504,6 +504,7 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
  * plus the evidence folders. Never throws (logout / revoke must finish).
  */
 async function wipeLocalEvidence(): Promise<void> {
+  resetDefinitionPrefetch(); // H9: the next session fetches its definitions again
   let uris: string[] = [];
   try {
     uris = (await new SqliteFileRefStore(syncDb).listAll()).map((f) => resolveUri(f.localUri));
@@ -949,6 +950,8 @@ export const actions = {
       if (!report.error) await fileQueue.run().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
       if (!report.error) await actions.uploadGps().catch(() => undefined);
+      // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
+      if (!report.error) await prefetchDefinitions().catch(() => undefined);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
@@ -3151,6 +3154,30 @@ async function online<T>(run: () => Promise<T>): Promise<T> {
 }
 async function pendingTechnical(visitId: string, action: string): Promise<boolean> {
   return (await engine.listOperations()).some((o) => o.entity === 'visit' && o.entityId === visitId && o.action === action && (o.status === 'NOT_SYNCED' || o.status === 'QUEUED' || o.status === 'SYNCING'));
+}
+
+/**
+ * Simulator H9 — definitions used offline are fetched after a successful sync: the published entities (with their
+ * schemas, kept like the Records screen keeps them) and every published form the bootstrap lists that is missing or
+ * older on the phone. At most once per PREFETCH_EVERY_MS unless the configuration version changed.
+ */
+export const PREFETCH_EVERY_MS = 30 * 60_000;
+let lastPrefetch: { at: number; config: number | null; user: string | null } | null = null;
+export function resetDefinitionPrefetch() {
+  lastPrefetch = null;
+}
+async function prefetchDefinitions(now = Date.now()) {
+  const boot = get().bootstrap;
+  if (!boot || !get().online || get().session !== 'signedIn') return;
+  const config = boot.tenant?.configVersion ?? null;
+  const user = boot.user?.id ?? null;
+  if (lastPrefetch && lastPrefetch.config === config && lastPrefetch.user === user && now - lastPrefetch.at < PREFETCH_EVERY_MS) return;
+  lastPrefetch = { at: now, config, user };
+  if (canUseRecords(boot)) await actions.entities();
+  for (const f of boot.forms ?? []) {
+    const stored = await repos.forms.get(f.key).catch(() => null);
+    if (!stored || stored.version < f.version) await actions.formFor(f.key).catch(() => null);
+  }
 }
 
 async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise<T>, parse: (raw: unknown) => T | null): Promise<{ cached: CachedRead<T> | null; error?: unknown }> {

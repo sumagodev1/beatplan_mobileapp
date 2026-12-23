@@ -1,0 +1,55 @@
+/**
+ * Simulator H9 — records can be created offline without ever opening Records online: the normal sync fetches the
+ * published entities (with their schemas) and every published form the bootstrap lists. Real SQLite stand-in, mock server.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { actions, repos, useApp } from '../core/app';
+import { MOCK_AUTH_STATE_KEY } from '../core/api/mockAuth';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
+const mockSecure = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+  getItemAsync: jest.fn(async (k: string) => mockSecure.get(k) ?? null),
+  setItemAsync: jest.fn(async (k: string, v: string) => void mockSecure.set(k, v)),
+  deleteItemAsync: jest.fn(async (k: string) => void mockSecure.delete(k)),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  addEventListener: jest.fn(() => () => undefined),
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}`, getRandomBytesAsync: async () => new Uint8Array(32).fill(3) }));
+jest.mock('../core/security/biometric', () => ({
+  getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })),
+  authenticateBiometric: jest.fn(async () => 'success'),
+}));
+jest.mock('../config/env', () => ({
+  env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 },
+}));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => 'granted'), getLocation: jest.fn(async () => null) }));
+
+jest.setTimeout(30_000);
+
+beforeAll(async () => {
+  await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
+  await actions.start();
+});
+afterAll(() => actions.dispose());
+
+it('after one online sync, Records and forms work offline without having been opened', async () => {
+  await actions.discover('DEMO');
+  await actions.passwordLogin('9876543210', 'Demo@1234');
+  expect(useApp.getState().session).toBe('signedIn');
+  const forms = useApp.getState().bootstrap?.forms ?? [];
+  expect(forms.length).toBeGreaterThan(0);
+  await actions.syncNow(true);
+
+  useApp.setState({ online: false });
+  const entities = await actions.entities();
+  expect(entities.cached?.data.length).toBeGreaterThan(0); // Records list + schemas, offline
+  for (const f of forms) expect(await repos.forms.get(f.key)).not.toBeNull();
+  if (forms[0]) expect(await actions.formFor(forms[0].key)).not.toBeNull();
+  useApp.setState({ online: true });
+});
