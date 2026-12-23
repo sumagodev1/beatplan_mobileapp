@@ -274,7 +274,7 @@ describe('#5 on the real store: a day marked present by a correction — the Syn
     const card = screen.getAllByTestId('op-FAILED').find((c) => within(c).queryByTestId('op-check-in-marked-by-correction'))!;
     expect(within(card).queryByTestId('discard-op')).toBeNull();
     expect(within(card).queryByTestId('retry-op')).toBeNull();
-    fireEvent.press(await screen.findByTestId('op-request-correction'));
+    fireEvent.press(await within(card).findByTestId('op-request-correction'));
     const clock = (iso: string) => zonedParts(iso, zone())!.time;
     expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(day.checkInAt!), out: clock(day.checkOutAt!) } });
     await waitFor(() => expect(screen.getByTestId('op-check-in-marked-by-correction')).toBeTruthy());

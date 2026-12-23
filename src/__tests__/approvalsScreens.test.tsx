@@ -4,7 +4,7 @@
  * buttons disabled with a message, inbox still readable), conflict and refusal display, legacy offline decisions
  * note, en / hi / mr. Plus the app actions behind them (online-only send, same operationId on retry, server wins).
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
 import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -734,5 +734,26 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(await screen.findByTestId('approval-record-typeCode')).toHaveProp('accessibilityLabel', `${tr('approvals.field.typeCode')}: Casual`);
     expect(screen.getByTestId('approval-record-plannedVisits')).toHaveProp('accessibilityLabel', `${tr('approvals.field.plannedVisits')}: 2`);
     expect(box).not.toHaveTextContent(/3f2b8c1e|CASUAL/);
+  });
+  it('simulator round 5 L6: a record without a form says nothing is missing; a claim\'s period and amounts by type in words', async () => {
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: leave });
+    const first = render(<ApprovalDetailScreen />);
+    await screen.findByTestId('approval-record-summary');
+    expect(screen.queryByText(tr('approvals.recordWithoutForm'))).toBeNull();
+    first.unmount();
+    const ta = { id: 'm-ta', listKey: 'expense_type', code: 'TA_DA', labels: { en: 'Travel allowance', hi: 'यात्रा भत्ता', mr: 'प्रवास भत्ता' }, sortOrder: 1, parentCode: null, metadata: null, active: true, version: 1 };
+    jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => (list === 'expense_type' ? [ta] : []) as never);
+    const claimData = { number: 'CLM-1', period: '2026-12-01..2026-12-23', currency: 'INR', totalAmount: 1500, byType: { TA_DA: 1200, LODGING: 300 } };
+    const claim = { ...leave, id: 'apr-c', entityKey: 'expense_claim', record: { ...leave.record!, id: 'ec-1', entityKey: 'expense_claim', data: claimData } } as ApprovalDetail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(claim), detail: claim, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: claim });
+    render(<ApprovalDetailScreen />);
+    const box = await screen.findByTestId('approval-record-summary');
+    expect(box).not.toHaveTextContent(/2026-12-01|\.\.|TA_DA/);
+    expect(screen.getByTestId('approval-record-period')).toHaveTextContent(/1 Dec 2026 – .*23 Dec 2026/);
+    await waitFor(() => expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Travel allowance: ${formatMoney(1200, 'INR', 'en')}`)));
+    expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Lodging: ${formatMoney(300, 'INR', 'en')}`));
+    expect(screen.queryByText(tr('approvals.moreOnWeb'))).toBeNull();
   });
 });

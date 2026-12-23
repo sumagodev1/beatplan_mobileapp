@@ -315,7 +315,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expectNoRawKeys();
   });
 
-  it('simulator run M1 / L3: a refused visit completion — titled with the outlet, "lasted X min", Remove (needs a connection), no Retry', async () => {
+  it('simulator run M1 / L3 (round 5 H3): a refused visit completion — titled with the outlet, "lasted X min", opened on the visit, never only Remove, no Retry', async () => {
     const c = customers[0]!;
     const op = {
       operationId: 'ov', seq: 1, entity: 'visit', entityId: 'v-1', op: 'ACTION', action: 'complete', payload: { status: 'COMPLETED', outcome: 'ORDER' }, baseVersion: 1, dependsOn: null,
@@ -328,16 +328,15 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     const { unmount } = render(<SyncCentre />);
     await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
     expect(await screen.findByText(new RegExp(`^${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · `))).toBeTruthy();
-    expect(screen.getByText(tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 }))).toBeTruthy();
+    expect(screen.getByText(`• ${tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 })}`)).toBeTruthy();
     expect(screen.queryByTestId('retry-op')).toBeNull();
-    expect(screen.getByTestId('discard-op').props.accessibilityState?.disabled).toBeFalsy();
+    // Simulator round 5 H3: everything entered is kept — the visit opens to complete it again; no Remove.
+    expect(screen.queryByTestId('discard-op')).toBeNull();
+    expect(screen.getByTestId('op-completion-fix-kept')).toBeTruthy();
     expectNoRawKeys();
+    await act(async () => fireEvent.press(screen.getByTestId('op-completion-open')));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/visit/[id]', params: { id: 'v-1' } });
     unmount();
-    useApp.setState({ online: false });
-    render(<SyncCentre />);
-    await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
-    expect(await screen.findByTestId('discard-op-offline')).toBeTruthy();
-    expect(screen.getByTestId('discard-op').props.accessibilityState?.disabled).toBe(true);
   });
 
   it('simulator re-test: each refused card on its own — attendance refusal readable, waiting completion blocked, MIN_DURATION; none offers Retry', async () => {
@@ -357,12 +356,13 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(cards).toHaveLength(3);
     const att = cards.find((c) => within(c).queryByText(tr('errors.field.ATTENDANCE_REQUIRED')))!;
     const dep = cards.find((c) => within(c).queryByTestId('op-dependency-refused'))!;
-    const short = cards.find((c) => within(c).queryByText(tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 })))!;
+    const short = cards.find((c) => within(c).queryByText(`• ${tr('errors.field.MIN_DURATION_n', { minutes: 1, required: 2 })}`))!;
     expect(att && dep && short).toBeTruthy();
-    for (const c of [att, dep, short]) {
-      expect(within(c).queryByTestId('retry-op')).toBeNull();
-      expect(within(c).getByTestId('discard-op')).toBeTruthy();
-    }
+    for (const c of [att, dep, short]) expect(within(c).queryByTestId('retry-op')).toBeNull();
+    for (const c of [att, dep]) expect(within(c).getByTestId('discard-op')).toBeTruthy();
+    // Simulator round 5 H3: the too-short completion is opened on the visit, not removed.
+    expect(within(short).queryByTestId('discard-op')).toBeNull();
+    expect(within(short).getByTestId('op-completion-open')).toBeTruthy();
     expect(within(att).queryByText(tr('errors.FORBIDDEN'))).toBeNull();
     await act(async () => fireEvent.press(within(att).getByTestId('discard-op')));
     expect(alert.mock.calls[0]![1]).toContain(tr('sync.discardWithDependents', { count: 1 }));

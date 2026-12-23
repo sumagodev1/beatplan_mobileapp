@@ -147,7 +147,7 @@ describe('§10.3 Phase 9 records + ops', () => {
     expect(cancelOp('leave_request', 'l1', 2).op).toMatchObject({ op: 'ACTION', action: 'cancel', baseVersion: 2 });
     expect(taskActionOp('t1', 'submit', 3, { evidenceFileIds: ['f1'] }).op).toMatchObject({ entity: 'task', action: 'submit', baseVersion: 3, payload: { evidenceFileIds: ['f1'] } });
     // simulator M10: the local copy moves to the target state (chain offline); without a target nothing local changes
-    expect(taskActionOp('t1', 'accept', 3, {}, { current: { id: 't1', status: 'OPEN', title: 'x' }, status: 'ACCEPTED', statusCategory: 'IN_PROGRESS' }).local).toEqual({ entity: 'task', id: 't1', dataset: 'tasks', record: { id: 't1', status: 'ACCEPTED', statusCategory: 'IN_PROGRESS', title: 'x' } });
+    expect(taskActionOp('t1', 'accept', 3, {}, { current: { id: 't1', status: 'OPEN', title: 'x' }, status: 'ACCEPTED', statusCategory: 'IN_PROGRESS' }).local).toEqual({ entity: 'task', id: 't1', dataset: 'tasks', record: { id: 't1', status: 'ACCEPTED', statusCategory: 'IN_PROGRESS', statusLabels: null, title: 'x' } });
     expect(taskActionOp('t1', 'accept', 3).local).toBeNull();
     const draft = { periodFrom: '2026-12-01', periodTo: '2026-12-21', items: [] };
     expect(expenseDraftOp('e1', draft, null).op.op).toBe('CREATE');
