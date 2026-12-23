@@ -20,7 +20,7 @@ import { actions, api, engine, repos, setGpsStoreForTests, todayStr, useApp, uui
 import { demoBootstrap } from '../core/api/mockData';
 import { MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
 import { getDb } from '../core/db/database';
-import { orgDayOf, orgTimeZone, zonedParts } from '../core/orgTime';
+import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from '../core/orgTime';
 import { initialRecordState } from '../core/records/reads';
 import { CtaBar } from '../ui/components';
 import { useSeenText } from '../ui/team';
@@ -172,7 +172,8 @@ beforeEach(async () => {
   setGpsStoreForTests(mem);
   // the day's check-in, two hours ago (a visit's check-in moved back below stays inside the day)
   await actions.attendanceCheckIn(LOC);
-  const early = new Date(Date.now() - 120 * MIN).toISOString();
+  // never before the start of today (at 00:30 two hours back is yesterday — the date matrix runs then)
+  const early = new Date(Math.max(Date.now() - 120 * MIN, Date.parse(zonedInstant(todayStr(), '00:00', zone())))).toISOString();
   await d.runAsync('UPDATE attendance SET check_in_at = ?', [early]);
   await d.runAsync("UPDATE outbox SET client_time = ?, payload = json_set(payload, '$.checkInAt', ?) WHERE entity = 'attendance' AND op = 'CREATE' AND json_valid(payload)", [early, early]);
 });
