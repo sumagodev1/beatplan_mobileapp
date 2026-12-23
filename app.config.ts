@@ -185,7 +185,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bgLocation: process.env.EXPO_PUBLIC_BG_LOCATION ?? 'expo',
     push: process.env.EXPO_PUBLIC_PUSH ?? 'mock',
     mapProvider: MAP_PROVIDER,
-    mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL ?? null,
+    // Sim run 2 H3: never null (the embedded iOS config turns null into {}); absent = the default tile server.
+    ...(process.env.EXPO_PUBLIC_MAP_TILE_URL ? { mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL } : {}),
     // Only whether there is a key, never the key itself.
     androidMapsKey: !!GOOGLE_MAPS_ANDROID_API_KEY,
     ...(EAS_PROJECT_ID ? { eas: { projectId: EAS_PROJECT_ID } } : {}),

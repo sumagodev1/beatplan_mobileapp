@@ -5,8 +5,30 @@ import { parseBuildNumber } from './buildNumber';
 
 export { parseBuildNumber };
 
-type Extra = { appEnv?: string; buildNumber?: number; apiBaseUrl?: string; apiMode?: string; bgLocation?: string; push?: string; mapProvider?: string; mapTileUrl?: string | null; androidMapsKey?: boolean; eas?: { projectId?: string | null } };
-const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
+type Extra = { appEnv?: string; buildNumber?: number; apiBaseUrl?: string; apiMode?: string; bgLocation?: string; push?: string; mapProvider?: string; mapTileUrl?: string; androidMapsKey?: boolean; eas?: { projectId?: string } };
+
+/**
+ * Sim run 2 H3: the embedded iOS config turns a null `extra` value into `{}` (a null tile URL became an object and no
+ * map could load). Every value is read by its type; anything else counts as absent.
+ */
+export function readExtra(raw: unknown): Extra {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+  const eas = r.eas && typeof r.eas === 'object' ? text((r.eas as Record<string, unknown>).projectId) : undefined;
+  return {
+    appEnv: text(r.appEnv),
+    buildNumber: typeof r.buildNumber === 'number' && Number.isFinite(r.buildNumber) ? r.buildNumber : typeof r.buildNumber === 'string' ? Number(r.buildNumber) || undefined : undefined,
+    apiBaseUrl: text(r.apiBaseUrl),
+    apiMode: text(r.apiMode),
+    bgLocation: text(r.bgLocation),
+    push: text(r.push),
+    mapProvider: text(r.mapProvider),
+    mapTileUrl: text(r.mapTileUrl),
+    androidMapsKey: r.androidMapsKey === true,
+    ...(eas ? { eas: { projectId: eas } } : {}),
+  };
+}
+const extra = readExtra(Constants.expoConfig?.extra);
 
 export type AppPlatform = 'android' | 'ios' | 'web';
 
@@ -36,7 +58,7 @@ export const env = {
   /** PHASE10 D-20: which map draws — osm (development default), native (Apple / Google, owner's key), none. */
   mapProvider: (['osm', 'native', 'none'].includes(process.env.EXPO_PUBLIC_MAP_PROVIDER ?? extra.mapProvider ?? '') ? (process.env.EXPO_PUBLIC_MAP_PROVIDER ?? extra.mapProvider) : 'none') as 'osm' | 'native' | 'none',
   /** Tile server of the `osm` provider (absent → the public OpenStreetMap server, light development use only). */
-  mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL ?? extra.mapTileUrl ?? undefined,
+  mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL || extra.mapTileUrl || undefined,
   /** This Android build carries a Google Maps key (without one the Maps SDK stops the app, so no map is mounted). */
   androidMapsKey: extra.androidMapsKey === true,
   /** EAS project id (absent → Expo push tokens unavailable, push forced to MOCK). */
