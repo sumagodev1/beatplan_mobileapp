@@ -4,6 +4,7 @@
  */
 import * as SQLite from 'expo-sqlite';
 import { getDb, transactionActive, userTables, wipeDatabase } from '../core/db/database';
+import { DROPPED_OWN_PLAN } from '../core/ownPlan';
 import { MemorySampleStore } from '../core/tracking/buffer';
 import { SqliteOutboxStore, SqliteSampleStore } from '../core/db/sqliteStores';
 import { createRepositories } from '../core/db/repositories';
@@ -65,6 +66,16 @@ describe('database (real SQLite)', () => {
       expect((await store.since(sample(1).t, 3)).map((s) => s.t)).toEqual([3, 4, 5].map((i) => sample(i).t));
       expect((await store.since(sample(4).t, 3)).map((s) => s.t)).toEqual([4, 5].map((i) => sample(i).t));
     }
+  });
+
+  it('§11.9.6: a tombstone of my unpublished day plan leaves a note; any other plan just goes', async () => {
+    await wipeDatabase();
+    const repos = createRepositories(getDb);
+    const plan = (id: string, over = {}) => ({ entity: 'plan', id, version: 1, deleted: false, record: { id, kind: 'DAY', periodStart: '2026-12-23', periodEnd: '2026-12-23', statusCategory: 'OPEN', ownPlan: true, version: 1, items: [], ...over } });
+    await repos.applier.applyChanges('plans', [plan('own'), plan('mgr', { ownPlan: false }), plan('live', { publishedAt: '2026-12-22T05:00:00Z' })]);
+    await repos.applier.applyChanges('plans', ['own', 'mgr', 'live', 'unknown'].map((id) => ({ entity: 'plan', id, version: 2, deleted: true })));
+    expect(await count('plans')).toBe(0);
+    expect(await repos.fieldRecords.list(DROPPED_OWN_PLAN)).toMatchObject([{ id: 'own', record: { date: '2026-12-23', at: expect.any(Number) } }]);
   });
 
   it('H6: a GPS append overlapping a visit save — both commit, nothing half-written', async () => {

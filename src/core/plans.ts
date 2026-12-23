@@ -253,6 +253,7 @@ const planChangeSchema = z.object({
 });
 export type PlanChangeSummary = z.output<typeof planChangeSchema>;
 
+const reasonOf = (v: unknown): string | null => { const r = (v as { reason?: unknown } | null | undefined)?.reason; return typeof r === 'string' ? r : null; };
 const planSchema = z
   .object({
     id: z.string(),
@@ -270,6 +271,8 @@ const planSchema = z
     lockedReason: optStr,
     pendingApproval: z.boolean().nullish().catch(null),
     ownPlan: z.boolean().nullish().catch(null),
+    actions: z.array(z.unknown()).nullish().catch(null),
+    versions: z.array(z.unknown()).nullish().catch(null),
     version: optInt,
     changeRequests: z
       .array(z.unknown())
@@ -302,6 +305,10 @@ const planSchema = z
     pendingApproval: p.pendingApproval ?? false,
     /** I made it for myself (PHASE10 §11.9.1). */
     ownPlan: p.ownPlan ?? false,
+    /** What I may do now (§11.9.6): only true in an answer to me; the `plans` pull always sends []. null = not sent. */
+    actions: p.actions?.flatMap((a) => { const k = (a as { action?: unknown } | null)?.action; return typeof k === 'string' ? [k] : []; }) ?? null,
+    /** Reason of the latest history entry of a cancelled plan (`DAY_PASSED` = cancelled by the system). */
+    cancelReason: p.statusCategory === 'CANCELLED' ? reasonOf(p.versions?.[0]) : null,
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,

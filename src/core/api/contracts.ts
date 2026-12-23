@@ -300,6 +300,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
    * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
    */
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /** GET /mobile/plans?date= — my daily plan of that day with what I may do now (`actions`, §11.9.6); null = none. */
+  myDayPlan(date: string): Promise<Plan | null>;
   /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
   createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;

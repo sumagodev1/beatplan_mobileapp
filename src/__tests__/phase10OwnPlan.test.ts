@@ -3,14 +3,14 @@
  * refusal, and the mock server's rules.
  */
 import { ApiError } from '../core/api/types';
-import { createMockPlanning } from '../core/api/mockPlanning';
+import { createMockPlanning, MOCK_NO_APPROVER_KEY } from '../core/api/mockPlanning';
 import { demoPlans } from '../core/api/mockData';
 import { canPlanOwnDay } from '../core/authz';
 import { weekOf } from '../core/calendar';
 import {
-  canEditOwnPlan, canWithdrawOwnPlan, createDayPlanBody, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanRefusal, type DayPlanLine,
+  createDayPlanBody, editDayPlanBody, knownDayConflict, linesOf, ownDayPlans, ownPlanPassed, ownPlanRefusal, ownPlanSteps, passedNotes, type DayPlanLine,
 } from '../core/ownPlan';
-import { parsePlan } from '../core/plans';
+import { parsePlan, type Plan } from '../core/plans';
 import en from '../i18n/locales/en.json';
 
 jest.mock('expo-sqlite', () => ({}));
@@ -21,18 +21,20 @@ const TODAY = '2026-12-23';
 const NEXT = '2026-12-29'; // Tuesday of next week: no weekly plan
 const line = (key: string, over: Partial<DayPlanLine> = {}): DayPlanLine => ({ key, id: null, itemType: 'VISIT', customerId: key, name: `Shop ${key}`, purpose: null, priority: null, ...over });
 
-function server(over: { permissions?: string[]; at?: string } = {}) {
+function server(over: { permissions?: string[]; at?: string; weekly?: boolean } = {}) {
   const kv = new Map<string, string>();
+  let today = TODAY;
   const clock = { now: Date.parse(over.at ?? '2026-12-23T02:00:00Z') };
   const m = createMockPlanning({
     kv: { getItem: async (k: string) => kv.get(k) ?? null, setItem: async (k: string, v: string) => void kv.set(k, v), removeItem: async (k: string) => void kv.delete(k) } as never,
-    now: () => clock.now, today: () => TODAY, user: async () => ({ id: 'u-1', name: 'Rahul', permissions: over.permissions ?? ['plan.own.create'] }),
+    now: () => clock.now, today: () => today, user: async () => ({ id: 'u-1', name: 'Rahul', permissions: over.permissions ?? ['plan.own.create'] }),
     modules: async () => ['beat_planning'], visits: async () => [],
   });
   const customer = async (id: string) => (id === 'gone' ? null : { name: `Shop ${id}`, code: null, active: id !== 'closed' });
-  const seeded = demoPlans(TODAY, weekOf(TODAY, 'MON'));
+  const seeded = over.weekly === false ? [] : demoPlans(TODAY, weekOf(TODAY, 'MON'));
   return {
-    m, clock,
+    m, clock, kv,
+    setToday: (d: string) => void (today = d),
     create: (date: string, lines: DayPlanLine[], key = 'k1', submit = false) => m.createDay(createDayPlanBody(date, lines, '', submit), key, seeded, customer),
     edit: (id: string, body: NonNullable<ReturnType<typeof editDayPlanBody>>, key: string) => m.editDay(id, body, key, customer),
     step: (id: string, action: string, version: number, key: string) => m.transition(id, { action, version }, key, seeded),
@@ -62,17 +64,65 @@ describe('what may be done', () => {
     expect(canPlanOwnDay({ permissions: ['plan.own.create'], authzVersion: 1 })).toBe(true);
     expect(canPlanOwnDay({ permissions: ['plan.record.view'], authzVersion: 1 })).toBe(false);
   });
-  it('edit a draft, take back a sent one; neither for a plan someone else made or after the lock time', async () => {
+  const steps = (p: Plan, answered: boolean, today = TODAY) => { const c = ownPlanSteps(p, today, answered); return [c.edit, c.send, c.withdraw]; };
+  it('the actions of the answer decide; a synced copy (always []) or an older server falls back to the state', async () => {
     const s = server();
     const draft = (await s.create(NEXT, [line('a')])).plan;
     const sent = (await s.step(draft.id, 'submit', 1, 's1')).plan;
-    const can = (p: typeof draft) => [canEditOwnPlan(p), canWithdrawOwnPlan(p)];
-    expect(can(draft)).toEqual([true, false]);
-    expect(can(sent)).toEqual([false, true]);
-    expect(can({ ...draft, ownPlan: false })).toEqual([false, false]);
-    expect(can({ ...draft, locked: true, lockedReason: 'LOCK_TIME' })).toEqual([false, false]);
-    expect(can({ ...sent, statusCategory: 'IN_PROGRESS' })).toEqual([false, false]);
-    expect(ownDayPlans([sent, { ...sent, id: 'old', periodEnd: '2026-12-01' }, { ...sent, id: 'mgr', ownPlan: false }], TODAY).map((p) => p.id)).toEqual([sent.id]);
+    expect(steps(draft, true)).toEqual([true, true, false]);
+    expect(steps(sent, true)).toEqual([false, false, true]);
+    expect(steps({ ...draft, actions: [] }, true)).toEqual([true, false, false]);
+    expect(steps({ ...sent, actions: [] }, true)).toEqual([false, false, false]);
+    for (const actions of [[], null]) {
+      expect(steps({ ...draft, actions }, false)).toEqual([true, true, false]);
+      expect(steps({ ...sent, actions }, false)).toEqual([false, false, true]);
+    }
+    expect(steps({ ...draft, actions: null }, true)).toEqual([true, true, false]);
+    expect(steps({ ...draft, ownPlan: false }, true)).toEqual([false, false, false]);
+    expect(steps({ ...draft, locked: true, lockedReason: 'LOCK_TIME', actions: null }, false)).toEqual([false, false, false]);
+    expect(steps(draft, false, '2026-12-30')).toEqual([false, false, false]);
+    expect(ownDayPlans([sent, { ...sent, id: 'old', periodEnd: '2026-12-01' }, { ...sent, id: 'mgr', ownPlan: false }], TODAY).map((x) => x.id)).toEqual([sent.id]);
+  });
+  it('§11.9.6 after the lock time: sent = take back, not send; taken back = nothing', async () => {
+    const s = server({ weekly: false });
+    const { plan } = await s.create(TODAY, [line('a')], 'k1', true);
+    s.clock.now = Date.parse('2026-12-23T04:00:00Z');
+    const late = (await s.m.myDay(TODAY))!;
+    expect(late).toMatchObject({ status: 'SUBMITTED', pendingApproval: true, lockedReason: 'LOCK_TIME', actions: ['withdraw'] });
+    expect(steps(late, true)).toEqual([false, false, true]);
+    const back = (await s.step(plan.id, 'withdraw', plan.version!, 'w')).plan;
+    expect(back).toMatchObject({ status: 'DRAFT', actions: [] });
+    expect(steps(back, true)).toEqual([false, false, false]);
+    expect(await refusal(s.step(plan.id, 'submit', back.version!, 's'))).toMatchObject({ text: { key: 'fieldScreens.plan.refused.LOCK_TIME_at' } });
+    expect((await s.m.ownPlans())[0]!.actions).toEqual([]); // the pull never says what I may do
+  });
+  it('§11.9.6 a day that passed: cancelled by the server, gone from the pull and from my day', async () => {
+    const s = server({ weekly: false });
+    const { plan } = await s.create(TODAY, [line('a')], 'k1', true);
+    expect(ownPlanPassed(plan, TODAY)).toBe(false);
+    expect(ownPlanPassed(plan, NEXT)).toBe(true);
+    expect(ownPlanPassed({ ...plan, published: true }, NEXT)).toBe(false);
+    s.setToday(NEXT);
+    expect(await s.m.ownPlans()).toEqual([]);
+    expect(await s.m.myDay(TODAY)).toBeNull();
+    const cancelled = parsePlan({ ...plan, statusCategory: 'CANCELLED', versions: [{ action: 'CANCEL', reason: 'DAY_PASSED' }] })!;
+    expect(ownPlanPassed(cancelled, TODAY)).toBe(true);
+    expect(ownPlanPassed(parsePlan({ ...plan, statusCategory: 'CANCELLED', versions: [{ reason: 'Other' }] })!, NEXT)).toBe(false);
+  });
+  it('notes of removed plans: only those whose day was over when they went, for a week', () => {
+    const at = Date.parse('2026-12-24T05:00:00Z');
+    const rows = [['over', '2026-12-23'], ['cancelledBefore', '2026-12-24'], ['old', '2026-12-01']].map(([id, date]) => ({ id: id!, record: { date, at } }));
+    expect(passedNotes([...rows, { id: 'bad', record: {} }], '2026-12-17', (x) => new Date(x).toISOString().slice(0, 10))).toEqual([{ id: 'over', date: '2026-12-23' }]);
+  });
+  it('§11.9.6 NO_APPROVER: said in words; the plan stays a draft and a new one is not made', async () => {
+    const s = server();
+    const { plan } = await s.create(NEXT, [line('a')]);
+    s.kv.set(MOCK_NO_APPROVER_KEY, '1');
+    const text = { text: { key: 'fieldScreens.plan.refused.NO_APPROVER' } };
+    expect(await refusal(s.step(plan.id, 'submit', 1, 's'))).toEqual(text);
+    expect(await refusal(s.create('2026-12-30', [line('a')], 'k2', true))).toEqual(text);
+    expect((await s.m.ownPlans()).map((p) => p.status)).toEqual(['DRAFT']);
+    expect(en.fieldScreens.plan.refused.NO_APPROVER).toBeTruthy();
   });
 });
 
@@ -110,7 +160,7 @@ describe('server rules and the text for each refusal', () => {
     expect(linesOf(edited).map((l) => l.customerId)).toEqual(['b', 'c', 'a']);
     const sent = (await s.step(plan.id, 'submit', edited.version!, 's1')).plan;
     expect(await refusal(s.edit(plan.id, editDayPlanBody(sent, [a], 'r')!, 'e2'))).toEqual({ text: { key: 'fieldScreens.plan.refused.PLAN_LOCKED' } });
-    expect(canEditOwnPlan((await s.step(plan.id, 'withdraw', sent.version!, 'w1')).plan)).toBe(true);
+    expect(ownPlanSteps((await s.step(plan.id, 'withdraw', sent.version!, 'w1')).plan, TODAY, true).edit).toBe(true);
     expect((await s.m.ownPlans()).map((p) => p.version)).toEqual([4]);
     await expect(server({ permissions: ['plan.record.view'] }).create(NEXT, [line('a')])).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });

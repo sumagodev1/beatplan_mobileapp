@@ -2775,6 +2775,11 @@ export const actions = {
     assertOwnPlan();
     return keepPlanAnswer(() => api.editDayPlan(planId, body, operationId));
   },
+  /** My daily plan of a day as the server sees it now, with what I may do (§11.9.6). */
+  async ownDayPlan(date: string): Promise<Plan | null> {
+    assertOwnPlan();
+    return api.myDayPlan(date);
+  },
   async ownPlanStep(plan: Pick<Plan, 'id' | 'version'>, action: 'submit' | 'withdraw', operationId: string): Promise<Plan> {
     assertOwnPlan();
     return keepPlanAnswer(() => api.planTransition(plan.id, { action, version: plan.version ?? 0 }, operationId));

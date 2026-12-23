@@ -6,6 +6,8 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
+import { addDays } from '../core/calendar';
+import { orgDayOf, orgTimeZone } from '../core/orgTime';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
 import { parsePlan, type Plan } from '../core/plans';
@@ -70,6 +72,8 @@ beforeEach(() => {
   jest.spyOn(repos.plans, 'overlapping').mockImplementation(async () => plans);
   jest.spyOn(repos.customers, 'search').mockResolvedValue([{ id: 'c9', name: 'Shop Nine', code: null }]);
   jest.spyOn(repos.masters, 'list').mockImplementation(async (k) => (k === 'visit_purpose' ? [{ listKey: k, code: 'ORDER', labels: { en: 'Order', hi: 'ऑर्डर', mr: 'ऑर्डर' }, active: true, sortOrder: 1 }] : []) as never);
+  jest.spyOn(actions, 'ownDayPlan').mockRejectedValue(new ApiError('NOT_FOUND', '', false)); // older server: the state decides
+  jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([]);
   jest.spyOn(actions, 'loadDraft').mockImplementation(async () => (draft ? { values: draft, files: [], savedAt: 1, base: null } : null));
   jest.spyOn(actions, 'saveDraft').mockImplementation(async (_k, v) => void saved.push(v));
   jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined);
@@ -219,6 +223,65 @@ describe('a plan I made', () => {
     fireEvent.press(screen.getByTestId('day-plan-withdraw'));
     expect(await screen.findByTestId('day-plan-send')).toBeTruthy();
     expect(step.mock.calls[0]![1]).toBe('withdraw');
+  });
+
+  const today = () => orgDayOf(orgTimeZone(useApp.getState().bootstrap));
+  const now = (over: Record<string, unknown>) => plan({ periodStart: today(), periodEnd: today(), items: [], ...over });
+  const act1 = (action: string) => ({ action, to: 'X', labels: {}, reasonRequired: false });
+
+  it('§11.9.6 sent, after the lock time: the server says withdraw — Take back shows, Send does not', async () => {
+    plans = [now({ ...SENT, pendingApproval: false, lockedReason: 'LOCK_TIME' })]; // the synced copy cannot tell
+    jest.mocked(actions.ownDayPlan).mockResolvedValue(now({ ...SENT, pendingApproval: true, lockedReason: 'LOCK_TIME', actions: [act1('withdraw')] }));
+    const step = jest.spyOn(actions, 'ownPlanStep').mockResolvedValue(now({ version: 3, locked: true, lockedReason: 'LOCK_TIME', actions: [] }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-withdraw'));
+    expect(screen.queryByTestId('day-plan-send')).toBeNull();
+    expect(screen.getByText(t('fieldScreens.plan.withdrawLateHint'))).toBeTruthy();
+    expect(await screen.findByTestId('day-plan-time-locked')).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-withdraw')).toBeNull();
+    expect(step.mock.calls[0]![1]).toBe('withdraw');
+    expect(screen.queryByTestId('day-plan-send')).toBeNull();
+  });
+
+  it('§11.9.6 a draft the server no longer lets me send: the synced copy still looks open', async () => {
+    plans = [now({})];
+    jest.mocked(actions.ownDayPlan).mockResolvedValue(now({ locked: true, lockedReason: 'LOCK_TIME', actions: [] }));
+    render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-time-locked')).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-send')).toBeNull();
+  });
+
+  it('§11.9.6 editable without submit: it can be saved, not sent', async () => {
+    plans = [plan()];
+    jest.mocked(actions.ownDayPlan).mockResolvedValue(plan({ actions: [] }));
+    render(<DayPlanRoute />);
+    await waitFor(() => expect(!!screen.queryByTestId('day-plan-send')).toBe(false)); // a boolean: printing an element is slow
+    expect(screen.getByTestId('day-plan-save')).toBeTruthy();
+  });
+
+  it('§11.9.6 the day passed: plain words and no steps, before and after the sync removed the plan', async () => {
+    const day = addDays(today(), -1);
+    plans = [plan({ ...SENT, pendingApproval: true, periodStart: day, periodEnd: day })];
+    const view = render(<View><DayPlanRoute /><OwnDayPlans /></View>);
+    expect(await screen.findByTestId('day-plan-passed')).toHaveTextContent(t('fieldScreens.plan.dayPassed'), { exact: false });
+    expect(await screen.findByTestId('own-day-plan-passed-p1')).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-withdraw')).toBeNull();
+    view.unmount();
+    plans = [];
+    jest.mocked(repos.fieldRecords.list).mockResolvedValue([{ id: 'p1', record: { date: day, at: Date.now() } }] as never);
+    render(<View><DayPlanRoute /><OwnDayPlans /></View>);
+    expect(await screen.findByTestId('day-plan-passed')).toBeTruthy();
+    expect(await screen.findByTestId('own-day-plan-passed-p1')).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-sync')).toBeNull();
+  });
+
+  it('§11.9.6 nobody can approve: says so, the plan stays open to send later', async () => {
+    plans = [plan()];
+    jest.spyOn(actions, 'ownPlanStep').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'NO_APPROVER' }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-send'));
+    expect(await screen.findByText(t('fieldScreens.plan.refused.NO_APPROVER'))).toBeTruthy();
+    expect(screen.getByTestId('day-plan-send')).toBeTruthy();
   });
 
   it('not on this phone, or not mine: no way to change it', async () => {

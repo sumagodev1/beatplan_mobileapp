@@ -5,6 +5,7 @@ import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
 import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
+import { DROPPED_OWN_PLAN } from '../ownPlan';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { FIELD_ENTITY_DATASET, fieldRowOfServerRecord, isFieldDataset, parseStoredRecord, planFieldChange, type FieldRecordRow } from '../fieldwork/records';
@@ -690,6 +691,15 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
           if (dataset === 'plans') {
             // Read-only dataset: the server copy always wins (tombstone or a record this build cannot read → removed).
             const p = !ch.deleted && ch.record ? parsePlan(ch.record) : null;
+            if (ch.deleted) {
+              const old = await d.getFirstAsync<{ data: string }>('SELECT data FROM plans WHERE id = ?', [ch.id]);
+              const was = old ? parsePlan({ ...JSON.parse(old.data), items: [] }) : null;
+              if (was?.ownPlan && was.kind === 'DAY' && !was.published) {
+                await d.runAsync('INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?,?,?,?,?,?)', [
+                  DROPPED_OWN_PLAN, ch.id, DROPPED_OWN_PLAN, null, JSON.stringify({ date: was.periodEnd, at: Date.now() }), Date.now(),
+                ]);
+              }
+            }
             await d.runAsync('DELETE FROM plan_items WHERE plan_id = ?', [ch.id]);
             await d.runAsync('DELETE FROM plans WHERE id = ?', [ch.id]);
             if (!p) continue;

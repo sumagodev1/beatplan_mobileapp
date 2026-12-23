@@ -710,6 +710,12 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.transition(planId, body, operationId, demoPlansNow());
     },
+    myDayPlan: async (date) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.myDay(date);
+    },
     createDayPlan: async (body, operationId) => {
       online();
       await wait();

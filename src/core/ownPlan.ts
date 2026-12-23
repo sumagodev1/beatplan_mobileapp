@@ -22,12 +22,41 @@ export type PlanEditBody = {
 /** One line of the plan being written. `id` = the server's item (null = added on this phone). */
 export type DayPlanLine = { key: string; id: string | null; itemType: 'VISIT' | 'ACTIVITY'; customerId: string | null; name: string; purpose: string | null; priority: string | null };
 
-type OwnPlanFields = Pick<Plan, 'kind' | 'ownPlan' | 'statusCategory' | 'locked' | 'lockedReason' | 'pendingApproval'>;
-const isOpenOwn = (p: OwnPlanFields) => p.ownPlan && p.kind === 'DAY' && p.statusCategory === 'OPEN';
-export const canEditOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && !p.locked && !p.pendingApproval;
+type OwnPlanFields = Pick<Plan, 'kind' | 'ownPlan' | 'statusCategory' | 'locked' | 'lockedReason' | 'pendingApproval' | 'periodEnd' | 'published' | 'actions' | 'cancelReason'>;
 /** Locked by the clock, not by sending: a draft and a sent plan look alike then, and neither can be sent again. */
 const TIME_LOCKS: readonly (string | null)[] = ['LOCK_TIME', 'PERIOD_ENDED'];
-export const canWithdrawOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && (p.pendingApproval || (p.locked && !TIME_LOCKS.includes(p.lockedReason)));
+/** Reason code the server gives when it cancels an own plan whose day is over (§11.9.6). */
+export const DAY_PASSED = 'DAY_PASSED';
+
+/** Its day ended before it was approved: the server cancels it (every 30 min), the phone says so at once. */
+export function ownPlanPassed(p: OwnPlanFields, today: string): boolean {
+  if (!p.ownPlan || p.kind !== 'DAY') return false;
+  return p.cancelReason === DAY_PASSED || (p.periodEnd < today && !p.published && (p.statusCategory === 'OPEN' || p.statusCategory === 'IN_PROGRESS'));
+}
+
+export type OwnPlanSteps = { edit: boolean; send: boolean; withdraw: boolean };
+/**
+ * What I may do with my plan. `answered` = `p` is the server's answer to me: its `actions` decide. A copy from the sync
+ * pull (always `actions: []`) or an older server without them falls back to the state; the server still decides itself.
+ */
+export function ownPlanSteps(p: OwnPlanFields, today: string, answered: boolean): OwnPlanSteps {
+  if (!p.ownPlan || p.kind !== 'DAY' || p.periodEnd < today) return { edit: false, send: false, withdraw: false };
+  const draft = p.statusCategory === 'OPEN' && !p.locked && !p.pendingApproval;
+  if (answered && p.actions) return { edit: draft, send: draft && p.actions.includes('submit'), withdraw: p.actions.includes('withdraw') };
+  return { edit: draft, send: draft, withdraw: p.statusCategory === 'OPEN' && (p.pendingApproval || (p.locked && !TIME_LOCKS.includes(p.lockedReason))) };
+}
+
+/**
+ * The pull only says "removed" for a cancelled plan. An own plan that never went into force leaves this note on the phone
+ * (entity of `field_records`, wiped with the session), so it does not vanish without a word.
+ */
+export const DROPPED_OWN_PLAN = 'own_plan_dropped';
+export const DROPPED_KEEP_DAYS = 7;
+export type DroppedPlan = { id: string; date: string };
+/** Notes of plans whose day was already over when they went; one removed earlier was cancelled by someone. */
+export function passedNotes(rows: readonly { id: string; record: Record<string, unknown> }[], since: string, dayOf: (at: number) => string): DroppedPlan[] {
+  return rows.flatMap(({ id, record: { date, at } }) => (typeof date === 'string' && typeof at === 'number' && date >= since && date < dayOf(at) ? [{ id, date }] : []));
+}
 
 /** My own daily plans from `today` on, soonest first. */
 export function ownDayPlans(plans: readonly Plan[], today: string): Plan[] {
@@ -103,6 +132,8 @@ export function ownPlanRefusal(e: unknown, sent: { items: readonly DayPlanLine[]
       if (detailString(e, 'lockedReason') !== 'LOCK_TIME') return { text: k('PLAN_LOCKED') };
       return { text: time ? k('LOCK_TIME_at', { time }) : k('LOCK_TIME') };
     }
+    case 'NO_APPROVER':
+      return { text: k('NO_APPROVER') };
     case 'PERIOD_CLOSED':
       return { text: k('PERIOD_CLOSED') };
     case 'VERSION_CONFLICT':

@@ -86,6 +86,7 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
     },
     planTransition: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, body, operationId),
+    myDayPlan: async (date) => parsePlan((await http.request<{ day?: unknown } | null>('/mobile/plans', { query: { date } }))?.day),
     createDayPlan: (body, operationId) => planCall('/mobile/plans/day', body, operationId),
     editDayPlan: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/edit`, body, operationId),
     myIssues: async (box, page) => {
