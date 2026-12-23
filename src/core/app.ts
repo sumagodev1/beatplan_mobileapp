@@ -77,7 +77,7 @@ import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from 
 import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
+import { canDiscard, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
@@ -85,7 +85,7 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import type { GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
+import type { BatchAnswer, GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
@@ -225,8 +225,13 @@ export class PreviousUserDataError extends Error {
 export type AuthNotice = { code: AuthNoticeCode; details?: Record<string, unknown> };
 
 // PHASE10 §2.2 (defined before the store: its initial state uses it).
-export type TrackerState = { running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; lastSentAt: number | null; droppedPending: number; droppedTotal: number; uploadError: string | null };
-export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, lastSentAt: null, droppedPending: 0, droppedTotal: 0, uploadError: null };
+// Simulator round 4 H1: `held` = points kept for a check-in not accepted yet; `lastAcceptedAt` = when the server last
+// stored points; `lastResult` = its last answer (received / stored) — "sent" is said only of what the server kept.
+export type TrackerState = {
+  running: boolean; reason: string | null; error: string | null; provider: string | null; waiting: number; held?: number; lastSentAt: number | null;
+  lastAcceptedAt?: number | null; lastResult?: BatchAnswer | null; droppedPending: number; droppedTotal: number; uploadError: string | null;
+};
+export const IDLE_TRACKER: TrackerState = { running: false, reason: null, error: null, provider: null, waiting: 0, held: 0, lastSentAt: null, lastAcceptedAt: null, lastResult: null, droppedPending: 0, droppedTotal: 0, uploadError: null };
 
 export const useApp = create<AppStore>(() => ({
   online: true,
@@ -474,6 +479,17 @@ export const engine = new SyncEngine({
   applier: syncRepos.applier,
   // Security audit 3 A2: a check-out refused as too early is replaced by the next one: what waits on it keeps waiting.
   isFinalRefusal: (o) => isFinalRefusal(o) && !earlyCheckOut(o),
+  // Simulator round 4 H1: a check-in refused DUPLICATE without a reason (its id cannot be used: an older build reused the
+  // id of the server's row of the day, since changed or removed) goes again once under a new id, with what waits on it.
+  // ALREADY_CHECKED_IN (a real check-in on the server) is final; refused again → final (checkInFinal).
+  rekeyOnDuplicate: (o) => rekeyableCheckIn(o),
+  onRekey: async (entity, fromId, toId) => {
+    if (entity !== 'attendance') return;
+    const d = await getDb();
+    await d.runAsync('UPDATE attendance SET id = ? WHERE id = ?', [toId, fromId]);
+    await d.runAsync("UPDATE files SET parent_id = ? WHERE parent_id = ? AND parent_type = 'attendance_day'", [toId, fromId]);
+    await d.runAsync('UPDATE files SET owner_entity_id = ? WHERE owner_entity_id = ?', [toId, fromId]);
+  },
   // Simulator round 3 T3: after "Keep server copy" a break action that no longer fits the server's day closes quietly.
   obsoleteAfterServerWin: (server, followers) => obsoleteBreakFollowers(server, followers),
   onObsolete: (ops) => set((s) => ({ closedObsolete: s.closedObsolete + ops.length })),
@@ -2432,7 +2448,13 @@ export const actions = {
     const { day: existing, today: date, carried } = await actions.workingDay();
     if (carried && existing) throw new ApiError('CONFLICT', 'Check out of your earlier day first', false, { reason: 'OPEN_DAY_EXISTS', date: existing.date, dayId: existing.id });
     if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
-    const id = existing?.id ?? uuid();
+    // Simulator round 4 H1: a row of today without a check-in is the server's placeholder (approved leave, a day closed
+    // ABSENT / WEEKLY_OFF / HOLIDAY). The check-in is a NEW record (the server refuses an id it already has, and replaces
+    // the placeholder with the new record); the placeholder goes from the phone in the same transaction, its leave
+    // kept on the new day until the server's copy (which keeps the leave too) arrives. Never the placeholder's id.
+    const placeholder = existing && !existing.checkInAt ? existing : null;
+    const placeholderBusy = placeholder ? (await engine.unsyncedOpsFor(placeholder.id)).length > 0 : false;
+    const id = uuid();
     // An earlier day's check-out still on this phone goes first (the server would see that day open otherwise).
     // Review 2 #2: only the newest one the server can still take (never a refused / closed-day one: it would hold the
     // check-in for ever).
@@ -2440,7 +2462,13 @@ export const actions = {
     const rec = { id, userId: get().bootstrap?.user.id ?? null, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
-      await repos.attendance.upsert(rec);
+      if (placeholder) {
+        const was = await repos.attendance.extras(placeholder.id);
+        const leave = typeof was.leaveTypeCode === 'string' && was.leaveTypeCode ? { leaveTypeCode: was.leaveTypeCode } : {};
+        if (!placeholderBusy) await repos.attendance.remove(placeholder.id);
+        await repos.attendance.upsert(rec);
+        await repos.attendance.setExtras(rec.id, { ...leave, replacesDayId: placeholder.id });
+      } else await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
       await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...omitKey(rec, 'userId'), ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
@@ -2605,6 +2633,8 @@ export const actions = {
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
     if (force) await buffer.clearPause();
+    // Simulator round 4 H1: points of a check-in not accepted yet stay on the phone (see trackingHoldFrom).
+    await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return refreshGpsCounts();
     await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
     await refreshGpsCounts();
@@ -3883,9 +3913,36 @@ export { trackBreaks } from './fieldwork/breaks';
 export function startFieldWorkStep(boot: Bootstrap | null | undefined): boolean {
   return (boot?.policy?.attendance as { startFieldWorkStep?: unknown } | undefined)?.startFieldWorkStep === true;
 }
+/**
+ * Simulator round 4 H1: points recorded from a check-in that is still on the phone (queued, sending, or refused in a way
+ * a resend may still fix) wait for it — the server stores points only inside an accepted day. Once the check-in is
+ * accepted, or refused for good, the hold ends (the buffer also ends it by itself after HOLD_MAX_MS).
+ */
+export function trackingHoldFrom(ops: readonly OutboxOperation[]): string | null {
+  let from: string | null = null;
+  for (const o of ops) {
+    if (o.entity !== 'attendance' || o.op !== 'CREATE' || o.status === 'SYNCED') continue;
+    if (o.status === 'FAILED' && isFinalRefusal(o)) continue;
+    const at = typeof o.payload.checkInAt === 'string' ? o.payload.checkInAt : null;
+    if (at && (from === null || at < from)) from = at;
+  }
+  return from;
+}
+async function reconcileTrackingHold(): Promise<void> {
+  const from = trackingHoldFrom(await engine.listOperations());
+  await gpsBuffer().setHold(from);
+}
 async function refreshGpsCounts() {
+  await reconcileTrackingHold().catch(() => undefined);
   const c = await gpsBuffer().counts().catch(() => null);
-  if (c) set((x) => ({ tracker: { ...x.tracker, waiting: c.waiting, lastSentAt: c.lastSentAt, droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null } }));
+  if (c) {
+    set((x) => ({
+      tracker: {
+        ...x.tracker, waiting: c.waiting, held: c.held, lastSentAt: c.lastSentAt, lastAcceptedAt: c.lastAcceptedAt, lastResult: c.lastResult,
+        droppedPending: c.droppedPending, droppedTotal: c.droppedTotal, uploadError: c.waiting ? c.lastError : null,
+      },
+    }));
+  }
 }
 /**
  * Simulator round 3 T1: a point of the route taken now (check-out, break, stop of tracking), stored like an OS delivery
@@ -3954,6 +4011,8 @@ function listenToBackground() {
     bg.onSamples(async (samples) => {
       const r = await persistSamples(samples).catch(() => null);
       if (!r) await gpsBuffer().add(samples).catch(() => undefined);
+      // Simulator round 4: a temporary error (no fix yet) ends with the next positions.
+      if (samples.length && get().tracker.error) set((x) => ({ tracker: { ...x.tracker, error: null } }));
       await gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
       await refreshGpsCounts();
       // Review M6: the window ended while JS timers were paused — re-decide now (stops and says why).

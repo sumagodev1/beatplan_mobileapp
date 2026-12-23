@@ -25,8 +25,42 @@ export function correctionNeeded(op: Pick<OutboxOperation, 'status' | 'lastError
  * used. Sending it again is refused the same way; the server copy arrives with the next pull.
  */
 export const DUPLICATE = 'DUPLICATE';
-export function alreadyOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'>): boolean {
-  return op.status === 'FAILED' && op.lastErrorCode === DUPLICATE;
+export function alreadyOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return op.status === 'FAILED' && op.lastErrorCode === DUPLICATE && !(op.entity === 'attendance' && op.op === 'CREATE');
+}
+
+/**
+ * Simulator round 4 H1: a check-in refused DUPLICATE. Builds before this one reused the id of the server's row of the
+ * day without a check-in (approved leave, a day closed ABSENT / WEEKLY_OFF / HOLIDAY): the server refused it, though
+ * the person never checked in there. It is the only copy of the check-in (and of what waits on it: check-out, breaks):
+ * never "already on the server", never removable — it is sent again (Retry; the server now takes that id over its
+ * placeholder). Only when the server really has a check-in for that date (`details.reason` ALREADY_CHECKED_IN, from the
+ * server or marked by the attendance pull) is it final, with its own words.
+ */
+export const ALREADY_CHECKED_IN = 'ALREADY_CHECKED_IN';
+export function checkInDuplicate(op: Pick<OutboxOperation, 'status' | 'lastErrorCode'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return op.status === 'FAILED' && op.lastErrorCode === DUPLICATE && op.entity === 'attendance' && op.op === 'CREATE';
+}
+export function checkInOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return checkInDuplicate(op) && (op.lastErrorDetails as { reason?: unknown } | null | undefined)?.reason === ALREADY_CHECKED_IN;
+}
+/** Refused DUPLICATE again after it was sent again (the engine marks `repeated`): sending once more never helps. */
+export function checkInRefusedAgain(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return checkInDuplicate(op) && (op.lastErrorDetails as { repeated?: unknown } | null | undefined)?.repeated === true;
+}
+/**
+ * Simulator round 4 H1: a check-in refused DUPLICATE without a reason (the server cannot use its id) that has not been
+ * given a new id yet — FAILED, or queued again by Retry. The engine moves it to a new id before the next push.
+ */
+export function rekeyableCheckIn(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'entity' | 'op'>): boolean {
+  if (op.entity !== 'attendance' || op.op !== 'CREATE' || op.lastErrorCode !== DUPLICATE) return false;
+  if (op.status !== 'FAILED' && op.status !== 'QUEUED') return false;
+  const d = (op.lastErrorDetails ?? {}) as { reason?: unknown; rekeyed?: unknown; repeated?: unknown };
+  return !d.reason && !d.rekeyed && !d.repeated;
+}
+/** The check-in is final (no Retry): the server has a check-in for that date, or refused this one twice. */
+export function checkInFinal(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  return checkInOnServer(op) || checkInRefusedAgain(op);
 }
 
 /**
@@ -34,7 +68,8 @@ export function alreadyOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorC
  * no Retry for them (simulator run M1). Others (FORBIDDEN, SCOPE_VIOLATION, unknown codes …) may pass later.
  */
 export const RETRY_NEVER_HELPS: ReadonlySet<string> = new Set(['VALIDATION_FAILED', 'INVALID_TRANSITION', DUPLICATE, 'NOT_FOUND', 'EVIDENCE_REQUIRED', DEPENDENCY_REFUSED]);
-export function retryUseless(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
+export function retryUseless(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
+  if (checkInDuplicate(op)) return checkInFinal(op);
   return op.status === 'FAILED' && (RETRY_NEVER_HELPS.has(op.lastErrorCode ?? '') || permanentRefusal(op.lastErrorCode, op.lastErrorDetails) || !!correctionNeeded(op));
 }
 
@@ -45,8 +80,10 @@ const OWN_FLOW: ReadonlySet<string> = new Set([DUPLICATE_SUSPECTED, DEPENDENCY_M
  * Ops the user may remove from the phone (confirmed, kept in the local operation log): any op the server refused
  * (FAILED), except those with their own flow; the left-scope marker too. Server wins: the record is loaded again.
  */
-export function canDiscard(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
+export function canDiscard(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   if (op.status !== 'FAILED' || !op.lastErrorCode) return false;
+  // Simulator round 4 H1: the only copy of a check-in is never offered for removal (unless the server has its own).
+  if (checkInDuplicate(op) && !checkInOnServer(op)) return false;
   return !OWN_FLOW.has(op.lastErrorCode);
 }
 
@@ -62,7 +99,7 @@ const FIXABLE_EVIDENCE: ReadonlySet<string> = new Set(['gps', 'comment']);
  * Simulator re-test (1): a refused op that will never be accepted as it is and that the user cannot fix from Sync
  * (no Retry, no evidence to add, no duplicate sheet): the changes waiting on it are shown as blocked by it.
  */
-export function isFinalRefusal(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
+export function isFinalRefusal(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   if (op.status !== 'FAILED' || !retryUseless(op)) return false;
   if (op.lastErrorCode === 'EVIDENCE_REQUIRED') {
     const d = (op.lastErrorDetails ?? {}) as Record<string, unknown>;

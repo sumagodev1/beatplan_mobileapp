@@ -49,6 +49,15 @@ export type SyncEngineDeps = {
    */
   isFinalRefusal?: (op: OutboxOperation) => boolean;
   /**
+   * Simulator round 4 H1: a CREATE the server refused because it cannot use its id (DUPLICATE without a reason — e.g.
+   * a check-in an older build sent with the id of the server's row of the day) is given a NEW id before the next push,
+   * once: every unsent op of that record moves to the new id (their order and dependencies kept), the CREATE goes
+   * again, and `onRekey` moves the phone's own rows in the SAME transaction. Its error code stays (details
+   * `{ rekeyed, from }`), so a second DUPLICATE is marked `repeated` and nothing is tried again.
+   */
+  rekeyOnDuplicate?: (op: OutboxOperation) => boolean;
+  onRekey?: (entity: string, fromId: string, toId: string) => Promise<void>;
+  /**
    * Simulator round 3 T3: after "Keep server copy", the later waiting changes of the record that make no sense against
    * the server's copy as it is now (a break end without its break). Returns their operation ids, oldest first; they are
    * closed quietly (resolution OBSOLETE) and reported to `onObsolete` so the phone can say so.
@@ -381,19 +390,57 @@ export class SyncEngine {
     const t = this.now();
     let changed = false;
     for (const o of all) {
-      if (o.status === 'BLOCKED_BY_POLICY' && permanentRefusal(o.lastErrorCode, o.lastErrorDetails)) {
+      if (o.op === 'CREATE' && (o.status === 'FAILED' || o.status === 'QUEUED') && this.deps.rekeyOnDuplicate?.(o)) {
+        await this.rekeyRecord(o, all, t);
+        changed = true;
+      } else if (o.status === 'BLOCKED_BY_POLICY' && permanentRefusal(o.lastErrorCode, o.lastErrorDetails)) {
         await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
         changed = true;
-      } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
+      }
+    }
+    // Simulator round 4 H1: a whole chain waiting on a dependency queued again goes again in ONE pass (a break end on
+    // its break start on the check-in…), so the record's changes keep their order — never a check-out before the
+    // break end it followed. Repeated until nothing more is released; `byId` follows what was released.
+    const fresh = await this.deps.store.listAll();
+    for (const o of fresh) byId.set(o.operationId, o);
+    for (let again = true; again; ) {
+      again = false;
+      for (const o of byId.values()) {
+        if (!(o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn)) continue;
         // An old SYNCED dependency may be outside the history window of listAll (review H7): read it directly.
         const dep = byId.get(o.dependsOn) ?? (await this.deps.store.get(o.dependsOn));
         if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
-          await this.deps.store.update(o.operationId, { status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t });
-          changed = true;
+          const patch = { status: 'QUEUED' as const, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t };
+          await this.deps.store.update(o.operationId, patch);
+          byId.set(o.operationId, { ...o, ...patch });
+          changed = again = true;
         }
       }
     }
     if (changed) this.emit();
+  }
+
+  /** See `rekeyOnDuplicate`: one transaction (outbox + the phone's rows). */
+  private async rekeyRecord(create: OutboxOperation, all: readonly OutboxOperation[], t: number): Promise<void> {
+    const tx = this.deps.transaction ?? (<R>(f: () => Promise<R>) => f());
+    const fromId = create.entityId;
+    const toId = this.deps.uuid();
+    await tx(async () => {
+      for (const o of all) {
+        if (o.entity !== create.entity || o.entityId !== fromId || o.status === 'SYNCED' || o.status === 'SYNCING') continue;
+        const patch: Partial<OutboxOperation> = { entityId: toId, updatedAt: t };
+        if (o.operationId === create.operationId) {
+          Object.assign(patch, {
+            payload: { ...o.payload, ...('id' in o.payload ? { id: toId } : {}) },
+            status: 'QUEUED',
+            nextAttemptAt: 0,
+            lastErrorDetails: { rekeyed: true, from: fromId },
+          });
+        }
+        await this.deps.store.update(o.operationId, patch);
+      }
+      await this.deps.onRekey?.(create.entity, fromId, toId);
+    });
   }
 
   /** Ops that wait (directly or through a chain) on `operationId` and were not sent: removed together with it. */
@@ -430,6 +477,9 @@ export class SyncEngine {
         if (!cur || o.seq < cur.seq) earliestOpen.set(o.entityId, o);
       }
       let heldNow = 0;
+      // Simulator round 4 H1: ops refused in this pass because what they wait for was refused for good — the next
+      // ops of the same record are looked at again at once (not one per sync run: a check-out left "waiting").
+      let refusedNow = 0;
       for (const op of queued) {
         const prev = earliestOpen.get(op.entityId);
         if (prev && prev.seq < op.seq && prev.dependsOn !== op.operationId) {
@@ -462,6 +512,7 @@ export class SyncEngine {
               lastErrorDetails: { dependsOn: op.dependsOn, refusedCode: dep.lastErrorCode ?? null }, updatedAt: t,
             });
             report.failed++;
+            refusedNow++;
             this.emit();
             continue;
           }
@@ -476,7 +527,10 @@ export class SyncEngine {
         report.blocked += heldNow;
         this.emit();
       }
-      if (ready.length === 0) return;
+      if (ready.length === 0) {
+        if (refusedNow) continue;
+        return;
+      }
 
       for (const op of ready) await this.deps.store.update(op.operationId, { status: 'SYNCING', updatedAt: t });
       this.emit();
@@ -583,17 +637,22 @@ export class SyncEngine {
         });
         report.conflicts++;
         return;
-      case 'REJECTED':
+      case 'REJECTED': {
+        const code = r.error?.code ?? 'VALIDATION_FAILED';
+        // Simulator round 4 H1: refused DUPLICATE again after the user (or the one automatic resend) sent it again —
+        // marked, so the phone stops offering Retry (refusals.ts checkInFinal: never a loop).
+        const again = code === 'DUPLICATE' && op.lastErrorCode === 'DUPLICATE';
         await this.deps.store.update(op.operationId, {
           status: 'FAILED',
           attempts: op.attempts + 1,
-          lastErrorCode: r.error?.code ?? 'VALIDATION_FAILED',
+          lastErrorCode: code,
           lastErrorMessage: r.error?.message ?? null,
-          lastErrorDetails: r.error?.details ?? null,
+          lastErrorDetails: again ? { ...(r.error?.details ?? {}), repeated: true } : (r.error?.details ?? null),
           updatedAt: t,
         });
         report.failed++;
         return;
+      }
       case 'BLOCKED_BY_POLICY': {
         // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
         if (permanentRefusal(r.error?.code, r.error?.details)) {

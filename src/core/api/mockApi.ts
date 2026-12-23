@@ -47,6 +47,11 @@ type Rec = Record<string, unknown> & { id: string; version: number; _seq: number
  * — since backend 9fc50cf the only way an own check-out / break / field-work start meets a CONFLICT.
  */
 export const MOCK_MANAGER_CORRECTION_KEY = 'mock-manager-correction-v1';
+/**
+ * Dev tools / tests: the mock server forgets its attendance days at the next call (a fresh day). Since simulator round 4
+ * it refuses a second check-in on a date (as the server always did), so tests that check in again start clean.
+ */
+export const MOCK_RESET_ATTENDANCE_KEY = 'mock-reset-attendance-v1';
 type ServerState = {
   seq: number;
   records: Record<'customer' | 'visit' | 'attendance', Record<string, Rec>>;
@@ -163,6 +168,11 @@ export function createMockApi(deps: {
     if (!state) {
       const raw = await deps.kv.getItem(STATE_KEY);
       state = raw ? (JSON.parse(raw) as ServerState) : { seq: 0, records: { customer: {}, visit: {}, attendance: {} }, processed: {} };
+    }
+    if (await deps.kv.getItem(MOCK_RESET_ATTENDANCE_KEY)) {
+      state.records.attendance = {};
+      await deps.kv.setItem(MOCK_RESET_ATTENDANCE_KEY, '');
+      await save();
     }
     const today = deps.today();
     if (state.seededFor !== today) {
@@ -310,7 +320,11 @@ export function createMockApi(deps: {
       }
     }
     if (op.op === 'CREATE') {
-      if (existing) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
+      // Simulator round 4 H1 (mirrors attendance.service checkIn): a check-in with the id of the caller's own live row of
+      // that date without a check-in (approved leave, a day closed ABSENT / WEEKLY_OFF / HOLIDAY) is taken in place;
+      // any other existing id → DUPLICATE without details.
+      const inPlace = op.entity === 'attendance' && !!existing && !existing._deleted && !existing.checkInAt && existing.source !== 'CORRECTION' && existing.date === payload.date;
+      if (existing && !inPlace) return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Record already exists' } };
       // §11.12 (mirrors attendance.service H1): the attendance day must be the local day of the recorded check-in, and a
       // past day the server already closed is never replaced — both need an attendance correction.
       if (op.entity === 'attendance' && typeof payload.date === 'string') {
@@ -329,6 +343,17 @@ export function createMockApi(deps: {
             error: { code: 'INVALID_TRANSITION', message: 'This day is already closed. Request an attendance correction instead.', details: { reason: 'DAY_CLOSED', dayId: closed.id, date: payload.date, recordedAt } },
           };
         }
+        // Simulator round 4 H1: the day already has a check-in (or a correction) → DUPLICATE ALREADY_CHECKED_IN.
+        const meId = (await currentUser()).id;
+        const mine = (r: Rec) => !r._deleted && r.id !== op.entityId && r.date === payload.date && (!r.userId || r.userId === meId);
+        const marked = Object.values(table).find((r) => mine(r) && (r.checkInAt || r.source === 'CORRECTION'));
+        if (marked) {
+          return { operationId: op.operationId, status: 'REJECTED', error: { code: 'DUPLICATE', message: 'Attendance already marked for this date', details: { reason: 'ALREADY_CHECKED_IN', date: payload.date, dayId: marked.id } } };
+        }
+        // …a row of the day without a check-in under another id is replaced (soft-deleted → tombstone), its leave kept.
+        const holder = inPlace ? existing : Object.values(table).find((r) => mine(r) && !r.checkInAt);
+        if (holder?.leaveTypeCode) payload.leaveTypeCode = holder.leaveTypeCode;
+        if (holder && !inPlace) put('attendance', { ...holder, version: holder.version + 1, _deleted: true });
         // §11.12 SEC9-L3: an operation pushed without deviceTime cannot be checked against the phone clock → flagged.
         if (!deviceTime) payload.flags = ['NO_DEVICE_TIME'];
       }
@@ -385,9 +410,10 @@ export function createMockApi(deps: {
         );
         if (def) data.visitFrequency = def;
       }
-      const rec = { ...data, ...serverFields, id: op.entityId, version: 1, _seq: 0 } as Rec;
+      const version = inPlace && existing ? existing.version + 1 : 1;
+      const rec = { ...data, ...serverFields, id: op.entityId, version, _seq: 0 } as Rec;
       put(op.entity, rec);
-      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: 1, serverRecord: strip(table[op.entityId]!) };
+      return { operationId: op.operationId, status: 'ACCEPTED', serverVersion: version, serverRecord: strip(table[op.entityId]!) };
     }
     if (!existing || existing._deleted) {
       return { operationId: op.operationId, status: 'REJECTED', error: { code: 'NOT_FOUND', message: 'Record not found' } };

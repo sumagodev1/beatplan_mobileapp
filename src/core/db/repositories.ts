@@ -446,7 +446,13 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async forDate(date: string, me: string | null | undefined) {
       const d = await db();
       const m = mineSql(me);
-      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql} ORDER BY a.user_id IS NULL, a.updated_at DESC LIMIT 1`, [date, ...m.args]);
+      // Simulator round 4 H1: a check-in made on this phone over a server placeholder of the day (approved leave, a day
+      // closed ABSENT / WEEKLY_OFF / HOLIDAY) has its own id; should the placeholder come back with a pull before the
+      // check-in is sent, the row with the check-in is the day (never the placeholder, never two days).
+      const r = await d.getFirstAsync<R>(
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql} ORDER BY a.check_in_at IS NULL, a.user_id IS NULL, a.updated_at DESC LIMIT 1`,
+        [date, ...m.args],
+      );
       return r ? attendanceFromRow(r) : null;
     },
     /**
@@ -481,6 +487,11 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async setExtras(id: string, record: R) {
       const d = await db();
       await d.runAsync('UPDATE attendance SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
+    },
+    /** Simulator round 4 H1: drops a server placeholder of the day this phone's check-in replaces. */
+    async remove(id: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM attendance WHERE id = ?', [id]);
     },
   };
 
@@ -642,6 +653,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /** Simulator round 4 H1: a row of this phone with a check-in on the same date (same person), still waiting to be sent. */
+  async function replacedByLocalCheckIn(id: string, rec: R): Promise<boolean> {
+    const d = await db();
+    const user = typeof rec.userId === 'string' ? rec.userId : null;
+    const r = await d.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM attendance a WHERE a.date = ? AND a.id <> ? AND a.check_in_at IS NOT NULL AND (a.user_id IS NULL OR ? IS NULL OR a.user_id = ?)
+         AND EXISTS (SELECT 1 FROM outbox o WHERE o.entity = 'attendance' AND o.entity_id = a.id AND o.op = 'CREATE' AND o.status <> 'SYNCED')`,
+      [rec.date as string, id, user, user],
+    );
+    return (r?.n ?? 0) > 0;
+  }
   async function hasPendingOps(entityId: string) {
     const d = await db();
     const r = await d.getFirstAsync<{ n: number }>(
@@ -827,6 +849,19 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
               [CUSTOMER_LEFT_SCOPE.code, 'Customer is no longer in your list', JSON.stringify(details), Date.now(), ch.id],
             );
             continue;
+          }
+          // Simulator round 4 H1: the server's placeholder of a day (leave / closed day, no check-in) that this phone's
+          // own check-in replaces — not sent yet — is not stored again: one day per date. The server soft-deletes the
+          // placeholder when the check-in arrives (its tombstone follows).
+          if (dataset === 'attendance' && !ch.deleted && ch.record && !ch.record.checkInAt && typeof ch.record.date === 'string' && (await replacedByLocalCheckIn(ch.id, ch.record))) continue;
+          // …and a check-in of this phone refused DUPLICATE learns here whether the server really has a check-in for that
+          // date (then it is final, with its own words; otherwise Retry sends it again — refusals.ts checkInOnServer).
+          if (dataset === 'attendance' && !ch.deleted && ch.record?.checkInAt && typeof ch.record.date === 'string' && typeof ch.record.userId === 'string') {
+            await d.runAsync(
+              `UPDATE outbox SET last_error_details = ? WHERE entity = 'attendance' AND op = 'CREATE' AND status = 'FAILED' AND last_error_code = 'DUPLICATE'
+                 AND entity_id IN (SELECT a.id FROM attendance a WHERE a.date = ? AND a.user_id = ?)`,
+              [JSON.stringify({ reason: 'ALREADY_CHECKED_IN', date: ch.record.date, dayId: ch.id }), ch.record.date, ch.record.userId],
+            );
           }
           if (await hasPendingOps(ch.id)) {
             // Keep the local edit; the push decides (may CONFLICT). Except a customer that is not on the phone any
