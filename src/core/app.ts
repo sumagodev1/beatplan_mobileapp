@@ -69,10 +69,11 @@ import { duplicateRules, findDuplicates, type DuplicateCandidate, type Duplicate
 import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfile';
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
-import { isOwnVisit } from './visitProgress';
+import { isOwnVisit, visitPhase } from './visitProgress';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
 import { changeRequestBody, type Plan, type PlanChange } from './plans';
-import type { DayPlanCreateBody, PlanEditBody } from './ownPlan';
+import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
+import { draftOwner } from './fieldwork/deadDrafts';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, isFinalRefusal, leftScopeIssue } from './sync/refusals';
@@ -131,6 +132,8 @@ type AppStore = {
   orgCode: string | null;
   bootstrap: Bootstrap | null;
   syncing: boolean;
+  /** Review 2 #20: drafts removed after a sync because their visit / plan closed (the Sync screen says so). */
+  droppedDrafts: number;
   lastSyncAt: number | null;
   lastReport: SyncReport | null;
   counts: SyncCounts;
@@ -230,6 +233,7 @@ export const useApp = create<AppStore>(() => ({
   orgCode: null,
   bootstrap: null,
   syncing: false,
+  droppedDrafts: 0,
   lastSyncAt: null,
   lastReport: null,
   counts: EMPTY_COUNTS,
@@ -1003,6 +1007,7 @@ export const actions = {
       if (!report.error) await actions.uploadGps().catch(() => undefined);
       // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
       if (!report.error) await prefetchDefinitions().catch(() => undefined);
+      if (!report.error) await actions.pruneDeadDrafts().catch(() => 0);
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
@@ -2315,6 +2320,8 @@ export const actions = {
     const base = r.base && typeof r.base === 'object' && r.base.values && typeof r.base.values === 'object' ? { version: typeof r.base.version === 'number' ? r.base.version : null, values: r.base.values } : null;
     return { values: r.values ?? {}, files: Array.isArray(r.files) ? r.files : [], savedAt: r.savedAt ?? 0, base };
   },
+  /** Review 2 #20: after a sync — drafts of visits / plans that closed are removed (the Sync screen says how many). */
+  pruneDeadDrafts: () => pruneDeadDrafts(),
   async discardDraft(key: string) {
     await repos.fieldRecords.remove(DRAFT_ENTITY, key).catch(() => undefined);
   },
@@ -3021,6 +3028,7 @@ function resetSessionState(forgetOrg: boolean) {
     moduleNotice: null,
     ...(lastBranding ? { discoverBranding: lastBranding } : {}),
     lastSyncAt: null,
+    droppedDrafts: 0,
     needsProfileConfirm: false,
     profileConfirmQueued: false,
     biometric: { ...get().biometric, enabled: false },
@@ -3619,6 +3627,31 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
     await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'ACTION', action: kind === 'start' ? BREAK_START : BREAK_END, payload, baseVersion: a.version, dependsOn: dep?.operationId ?? null });
   });
   await afterLocalWrite();
+}
+/** Review 2 #20: removes drafts of visits / plans that closed (see core/fieldwork/deadDrafts.ts); returns how many. */
+async function pruneDeadDrafts(): Promise<number> {
+  const wf = get().bootstrap?.workflows.visit;
+  let plans: Plan[] | null = null;
+  let n = 0;
+  for (const d of await repos.fieldRecords.list(DRAFT_ENTITY)) {
+    const owner = draftOwner(d.id);
+    if (!owner) continue;
+    let dead = false;
+    if (owner.kind === 'visit') {
+      const v = await repos.visits.get(owner.id);
+      const phase = v ? visitPhase(wf, v.status, v.syncStatus) : 'open';
+      dead = (phase === 'done' || phase === 'closed') && !(await engine.unsyncedOpsFor(owner.id)).length;
+    } else {
+      plans ??= await repos.plans.overlapping('0000-01-01', '9999-12-31');
+      const p = plans.find((x) => x.id === owner.id);
+      dead = !!p && ownPlanClosedForGood(p);
+    }
+    if (!dead) continue;
+    await actions.discardDraft(d.id);
+    n += 1;
+  }
+  if (n) set((s) => ({ droppedDrafts: s.droppedDrafts + n }));
+  return n;
 }
 /**
  * Review 2 #12: a completion that will not be sent (removed after a refusal, or the server's copy kept) gives its form

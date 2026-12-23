@@ -21,7 +21,7 @@ import { formatDate, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '
 import { actionLabel as transitionLabel, label, stateOf } from '../../../core/workflow/workflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
-import { HeldNotice, useModuleName } from '../../../ui/moduleGate';
+import { HeldNotice, InfoNotice, useModuleName } from '../../../ui/moduleGate';
 import { candidatesFromDetails } from '../../../core/customers/duplicates';
 import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/customers';
 import { breakRefusalReason, closedDayOp } from '../../../core/fieldwork/breaks';
@@ -68,6 +68,7 @@ export default function SyncCentre() {
   // Derived from the same list shown below so the summary and the list can never disagree.
   // PHASE10 §11.9.3: task comments have their own queue; they are unsent work too.
   const comments = useLocalQuery(() => actions.queuedComments());
+  const droppedDrafts = useApp((s) => s.droppedDrafts);
   const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => lists[k].length === 0);
 
   const header = (
@@ -128,6 +129,12 @@ export default function SyncCentre() {
       </View>
       <FilesCard />
       <WaitingComments comments={comments.data ?? []} />
+      {droppedDrafts > 0 ? (
+        <Card testID="sync-drafts-dropped">
+          <InfoNotice testID="sync-drafts-dropped-notice" title={t('sync.draftsDropped', { count: droppedDrafts })} body={t('sync.draftsDroppedBody')} />
+          <Button testID="sync-drafts-dropped-ok" variant="ghost" title={t('sync.draftsDroppedOk')} onPress={() => useApp.setState({ droppedDrafts: 0 })} />
+        </Card>
+      ) : null}
       {gpsOn ? <TrackingStatusCard testID="sync-gps" showSend /> : null}
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}

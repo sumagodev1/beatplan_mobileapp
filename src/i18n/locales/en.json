@@ -558,7 +558,11 @@
     "dayClosedAuto": "This {{attendance}} day was already closed automatically at {{time}}. Nothing more is needed.",
     "dayClosed": "This {{attendance}} day was already closed on the server — automatically at the end of the day, or from another device. Nothing more is needed.",
     "dayClosedHelp": "Clear it to remove it from this phone; the day stays as the server closed it. If that time is wrong, request a correction.",
-    "clearClosed": "Clear"
+    "clearClosed": "Clear",
+    "draftsDropped_one": "1 saved draft was removed",
+    "draftsDropped_other": "{{count}} saved drafts were removed",
+    "draftsDroppedBody": "Their {{visit}} or plan was closed, so they could no longer be sent.",
+    "draftsDroppedOk": "OK"
   },
   "status": {
     "NOT_SYNCED": "Not synced",

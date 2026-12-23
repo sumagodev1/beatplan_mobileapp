@@ -856,6 +856,30 @@ describe('simulator re-test (1): attendance first and removing a refused check-i
   });
 });
 
+describe('review 2 #20: drafts of a visit / plan that closed', () => {
+  it('are removed after a sync and counted for the Sync notice; open ones, unsent work and other drafts stay', async () => {
+    await signIn();
+    const wf = useApp.getState().bootstrap!.workflows.visit;
+    const doneState = wf.states.find((x) => x.category === 'DONE')!.code;
+    const openState = wf.states.find((x) => x.category !== 'DONE' && x.category !== 'CANCELLED')!.code;
+    const row = (id: string) => ({ entity: 'form_draft', id, dataset: 'form_draft', version: null, record: { values: { a: 1 }, files: [], savedAt: 1 } });
+    jest.spyOn(repos.fieldRecords, 'list').mockResolvedValue([
+      row('visit:complete:v-done'), row('visit:form:v-done:visit_order'), row('visit:form:v-open'), row('visit:complete:v-unsent'), row('visit:complete:v-gone'),
+      row('plan:day:p-closed'), row('plan:day:p-open'), row('plan:day:new'), row('expense:claim:c-1'),
+    ] as never);
+    jest.spyOn(repos.visits, 'get').mockImplementation((async (id: string) =>
+      id === 'v-gone' ? null : { id, status: id === 'v-open' ? openState : doneState, syncStatus: 'SYNCED' }) as never);
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation((async (id: string) => (id === 'v-unsent' ? [{ operationId: 'x' }] : [])) as never);
+    const plan = (id: string, statusCategory: string) => ({ id, kind: 'DAY', ownPlan: true, statusCategory, locked: false, lockedReason: null, pendingApproval: false, items: [] });
+    jest.spyOn(repos.plans, 'overlapping').mockResolvedValue([plan('p-closed', 'CLOSED'), plan('p-open', 'OPEN')] as never);
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
+    useApp.setState({ droppedDrafts: 0 });
+    expect(await actions.pruneDeadDrafts()).toBe(3);
+    expect(discard.mock.calls.map(([k]) => k).sort()).toEqual(['plan:day:p-closed', 'visit:complete:v-done', 'visit:form:v-done:visit_order']);
+    expect(useApp.getState().droppedDrafts).toBe(3);
+  });
+});
+
 describe('backend 9a47ef3 §11.14: the person language goes to the server', () => {
   it('after sign-in: read first, write only when it differs; once confirmed nothing is sent; a switch offline goes on the next try', async () => {
     await signIn();

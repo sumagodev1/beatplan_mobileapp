@@ -489,3 +489,15 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     expect(screen.queryByTestId('profile-team')).toBeNull();
   });
 });
+
+describe('review 2 #20: Sync says how many drafts of closed visits / plans were removed', () => {
+  it('shows the count until OK', async () => {
+    useApp.setState({ droppedDrafts: 2 });
+    render(<SyncCentre />);
+    expect(await screen.findByTestId('sync-drafts-dropped')).toBeTruthy();
+    expect(screen.getByText(i18n.t('sync.draftsDropped', { count: 2 }))).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('sync-drafts-dropped-ok')));
+    expect(screen.queryByTestId('sync-drafts-dropped')).toBeNull();
+    expect(useApp.getState().droppedDrafts).toBe(0);
+  });
+});

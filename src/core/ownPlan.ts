@@ -27,6 +27,8 @@ const isOpenOwn = (p: OwnPlanFields) => p.ownPlan && p.kind === 'DAY' && p.statu
 export const canEditOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && !p.locked && !p.pendingApproval;
 /** Locked by the clock, not by sending: a draft and a sent plan look alike then, and neither can be sent again. */
 const TIME_LOCKS: readonly (string | null)[] = ['LOCK_TIME', 'PERIOD_ENDED'];
+/** Review 2 #20: never editable again (closed, not an own open day plan, or locked by the clock). */
+export const ownPlanClosedForGood = (p: OwnPlanFields) => !isOpenOwn(p) || (p.locked && TIME_LOCKS.includes(p.lockedReason));
 export const canWithdrawOwnPlan = (p: OwnPlanFields) => isOpenOwn(p) && (p.pendingApproval || (p.locked && !TIME_LOCKS.includes(p.lockedReason)));
 
 /** My own daily plans from `today` on, soonest first. */
