@@ -260,7 +260,7 @@ describe('PHASE9 §11.6 visit completion (offline, atomic)', () => {
     mockDb.runAsync.mockClear();
     await actions.resolveConflict('op-fu', 'KEEP_SERVER');
     mockDb.getFirstAsync.mockImplementation((async () => null) as never);
-    const write = mockDb.runAsync.mock.calls.find((c) => String(c[0]).startsWith('UPDATE visits SET data'));
+    const write = (mockDb.runAsync.mock.calls as unknown as unknown[][]).find((c) => String(c[0]).startsWith('UPDATE visits SET data'));
     expect(write).toBeTruthy();
     expect(JSON.parse(String((write![1] as unknown[])[0]))).not.toHaveProperty('_followUpRequested');
   });
