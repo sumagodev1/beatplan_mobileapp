@@ -1919,6 +1919,11 @@ export const actions = {
       // offline / older server (404): tried again on the next heartbeat or language switch
     }
   },
+  /** After a language switch: texts the system holds outside the app (channel names, the tracking notification). */
+  async refreshSystemTexts(): Promise<void> {
+    await native().push.ensureChannels({ urgent: i18n.t('push.channel.urgent'), default: i18n.t('push.channel.default') }).catch(() => undefined);
+    if (get().session === 'signedIn') await actions.syncTracking().catch(() => undefined);
+  },
   /** Mock push provider until FCM / APNs keys and the dev-client build exist (GAPS). Idempotent per device + user. */
   async registerPushToken(): Promise<void> {
     const boot = get().bootstrap;
