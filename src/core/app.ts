@@ -845,7 +845,13 @@ export const actions = {
       // Review H5: subscribe to the OS task (and re-decide the tracker) at every cold start, offline too — not only
       // when a later sync or check-in happens to call it.
       void actions.syncTracking().catch(() => undefined);
-    } else if (at) {
+    } else {
+      // Simulator H2: signed out (logout / revoke / session end, maybe before the OS task was stopped): the OS location
+      // updates are stopped again at every start, so nothing keeps recording on a phone nobody is signed in to.
+      await saveTrackingWindow({ active: false, until: null });
+      void native().background.stop().catch(() => undefined);
+    }
+    if (!signedIn && at) {
       // Tokens without a finished sign-in (app killed mid sign-in): start clean.
       accessToken = null;
       await secure.remove(KEYS.accessToken);

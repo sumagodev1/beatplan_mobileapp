@@ -8,6 +8,8 @@
  *   while JS timers are paused, because every OS delivery runs this code. What the platform does not allow: if the OS
  *   delivers nothing after the window end (phone still, or the OS suspended updates), the OS service and its
  *   notification stay until the next delivery or the next app start; no position is recorded in that time.
+ * - Simulator H2: no saved window (never decided, or wiped by logout / revoke) means "not tracking": a delivery then
+ *   stores nothing (and never re-creates a wiped database) and stops the OS updates.
  * - A location error stops tracking only when the location permission is really gone (M13); then a local
  *   notification says "Location is off — tracking paused" (M14). Other errors (temporary "location unknown") are only
  *   noted.
@@ -56,7 +58,7 @@ export async function saveTrackingWindow(w: TrackingWindow): Promise<void> {
 export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
-  return w && typeof w.active === 'boolean' ? { active: w.active, until: typeof w.until === 'number' ? w.until : null } : { active: true, until: null };
+  return w && typeof w.active === 'boolean' ? { active: w.active, until: typeof w.until === 'number' ? w.until : null } : { active: false, until: null };
 }
 
 /** Samples inside the window vs recorded after it ended / while tracking is off. */

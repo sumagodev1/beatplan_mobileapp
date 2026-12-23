@@ -235,6 +235,21 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(useApp.getState().tracker.running).toBe(false);
   });
 
+  it('simulator H2: after a revoke the OS tracking stays stopped across an app restart (signed-out start stops it again)', async () => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', err(403, 'DEVICE_REVOKED', { wipe: true }));
+    await api.me().catch(() => undefined);
+    await settle();
+    const bg = native().background;
+    // The OS relaunches the task after the "restart" (e.g. iOS significant-change relaunch) …
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    actions.dispose();
+    await actions.start();
+    await settle();
+    expect(useApp.getState().session).toBe('signedOut');
+    expect((await bg.status()).running).toBe(false); // … and the signed-out start stops it again
+  });
+
   it('two calls failing with 401 at the same time share ONE refresh request', async () => {
     mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
     mockRoutes.set('/auth/refresh', err(401, 'UNAUTHENTICATED'));

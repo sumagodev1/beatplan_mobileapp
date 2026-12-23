@@ -5,7 +5,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { deliverError, deliverSamples, onBackgroundSamples, resetBackgroundHub, setDefaultSampleSink, takeOverflowed } from '../core/native/backgroundHub';
 import { createMockAdapters, type MockAdapters, type MockPush } from '../core/native/mocks';
-import { setNativeAdapters } from '../core/native/registry';
+import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { MemorySampleStore, type SampleStore } from '../core/tracking/buffer';
 import { configureTrackingSink, handleLocationError, loadTrackingWindow, persistSamples, saveTrackingWindow, splitByWindow, trackingBuffer, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
@@ -40,6 +40,7 @@ describe('headless delivery (H5)', () => {
     jest.isolateModules(() => require('../core/tracking/task'));
     // The isolated copy registered its sink on ITS hub; use the same wiring on ours.
     setDefaultSampleSink(async (s) => void (await persistSamples(s)));
+    await saveTrackingWindow({ active: true, until: null });
     await deliverSamples([sample('2026-12-23T08:00:00Z'), sample('2026-12-23T08:10:00Z')]);
     expect(await store.count()).toBe(2);
   });
@@ -102,9 +103,12 @@ describe('window end while JS was paused (M6)', () => {
     expect((await mocks.background.status()).running).toBe(false);
   });
 
-  it('nothing saved yet (phone updated from an older build mid-day): keeps everything', async () => {
+  it('simulator H2: nothing saved (wiped by logout / revoke, or never decided) → not tracking: nothing stored, OS updates stopped', async () => {
     await AsyncStorage.removeItem(TRACKING_WINDOW_KEY);
-    expect(splitByWindow([sample('2026-12-23T23:59:00Z')], await loadTrackingWindow()).inside).toHaveLength(1);
+    expect(splitByWindow([sample('2026-12-23T23:59:00Z')], await loadTrackingWindow()).inside).toHaveLength(0);
+    const stop = jest.spyOn(native().background, 'stop');
+    expect(await persistSamples([sample('2026-12-23T08:00:00Z')])).toEqual({ stored: 0, windowEnded: true });
+    expect(stop).toHaveBeenCalled();
   });
 
   it('trackingUntil: the working-hours end, else the organization\'s midnight', () => {
