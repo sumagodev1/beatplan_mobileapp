@@ -1,7 +1,7 @@
 /** PHASE10 §11.9.1 (audit P10-S5): the "Plan my day" screen and the list of my own plans. */
 import { View } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import i18n from '../i18n';
+import i18n, { formatClock, setOrgFormat } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -162,6 +162,22 @@ describe('a plan I made', () => {
     expect(await screen.findByTestId('day-plan-withdraw')).toBeTruthy();
     expect(edit.mock.calls[0]!.slice(0, 2)).toEqual(['p1', expect.objectContaining({ version: 1, remove: ['i1'], reason: t('fieldScreens.plan.defaultReason') })]);
     expect(step.mock.calls[0]!.slice(0, 2)).toEqual([expect.objectContaining({ version: 2 }), 'submit']);
+  });
+
+  it('P10-I18N8: the lock time follows the organization 12 / 24 h setting', async () => {
+    setOrgFormat({ timeFormat: 'hh:mm A' });
+    try {
+      expect(formatClock('18:30', 'en')).toMatch(/^0?6:30/);
+      plans = [plan()];
+      jest.spyOn(actions, 'editOwnDayPlan').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'PLAN_LOCKED', lockedReason: 'LOCK_TIME', lockTime: '18:30' }));
+      render(<DayPlanRoute />);
+      fireEvent.press(await screen.findByTestId('day-plan-remove-0'));
+      fireEvent.press(screen.getByTestId('day-plan-save'));
+      expect(await screen.findByText(t('fieldScreens.plan.refused.LOCK_TIME_at', { time: formatClock('18:30', 'en') }))).toBeTruthy();
+      expect(screen.queryByText(/18:30/)).toBeNull();
+    } finally {
+      setOrgFormat({} as never);
+    }
   });
 
   it('changes saved but sending refused: the reason shows and the saved plan stays open', async () => {

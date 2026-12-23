@@ -12,7 +12,7 @@ import {
   ownPlanRefusal, type DayPlanLine,
 } from '../../core/ownPlan';
 import { label } from '../../core/workflow/workflow';
-import { formatDay } from '../../i18n';
+import { formatClock, formatDay } from '../../i18n';
 import { InlineError } from '../../ui/authComponents';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SectionTitle, TextField } from '../../ui/components';
 import { useMasters } from '../../ui/customers';
@@ -167,7 +167,7 @@ function OwnPlanPills({ plan }: { plan: Plan }) {
   const tone = plan.statusCategory === 'CANCELLED' ? 'danger' : plan.statusCategory === 'OPEN' ? 'neutral' : 'success';
   return (
     <>
-      {plan.status ? <Pill testID={`own-plan-status-${plan.id}`} tone={tone} label={label(plan.statusLabels ?? undefined, i18n.language, plan.status)} /> : null}
+      {plan.status ? <Pill testID={`own-plan-status-${plan.id}`} tone={tone} label={label(plan.statusLabels ?? undefined, i18n.language, t('plan.state.UNKNOWN'))} /> : null}
       {/* Sent without an approval request: the state says it; only a request the server names is "waiting". */}
       {plan.pendingApproval ? <Pill testID={`own-plan-waiting-${plan.id}`} tone="warning" label={t('plan.upcoming.waiting')} /> : null}
       {plan.published ? <Pill tone="success" label={t('plan.published')} /> : null}
@@ -177,14 +177,17 @@ function OwnPlanPills({ plan }: { plan: Plan }) {
 
 /** What the server (or the phone's own copy) says against it, with the way on where there is one. */
 function Refusal({ failure, testID = 'day-plan-error', onFresh }: { failure: Failure | null; testID?: string; onFresh?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const mayChange = useApp((s) => canRequestPlanChange(s.bootstrap));
   if (!failure) return null;
   const r = ownPlanRefusal(failure.error, failure);
+  // The server's lock time is a wall clock ('18:30'): shown in the organization's 12 / 24 h format like every other time.
+  const time = r?.text.params?.time;
+  const params = { ...r?.text.params, ...(typeof time === 'string' ? { time: formatClock(time, i18n.language) } : {}) };
   return (
     <View style={{ gap: spacing.sm }}>
-      <InlineError testID={testID} message={r ? t(r.text.key, r.text.params ?? {}) : errorText(failure.error)} />
+      <InlineError testID={testID} message={r ? t(r.text.key, params) : errorText(failure.error)} />
       {r?.weekPlan ? (
         <Button
           testID={`${testID}-week`} variant="secondary" title={mayChange ? t('plan.change.open') : t('plan.viewWeek')}

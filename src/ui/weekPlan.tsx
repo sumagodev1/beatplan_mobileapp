@@ -110,7 +110,7 @@ export function WeekPlan() {
                 <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{formatDay(r.date, i18n.language)}</Text>
                 {r.date === today ? <Pill tone="primary" label={t('plan.today')} /> : null}
                 {p ? <Pill tone={p.published ? 'success' : 'neutral'} label={p.published ? t('plan.published') : t('plan.notPublished')} /> : null}
-                {p?.plan.status ? <Pill label={label(p.plan.statusLabels ?? undefined, i18n.language, p.plan.status)} /> : null}
+                {p?.plan.status ? <Pill label={label(p.plan.statusLabels ?? undefined, i18n.language, t('plan.state.UNKNOWN'))} /> : null}
               </Row>
               <Text style={{ color: theme.textMuted, fontSize: font.sm }}>
                 {[off, p ? t('plan.stops', { count: p.items.filter(isLiveItem).length }) : t('plan.noPlanDay')].filter(Boolean).join(' · ')}

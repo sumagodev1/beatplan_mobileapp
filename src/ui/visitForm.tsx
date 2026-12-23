@@ -62,7 +62,7 @@ export function VisitFormSection({ state, showErrors, today, online }: { state: 
   const theme = useTheme();
   const { need, status, form, schema, masters, session } = state;
   if (!need || status === 'NONE') return null;
-  const title = form ? pickLabel(form.labels, i18n.language) || need.key : t('visitForm.title');
+  const title = form ? pickLabel(form.labels, i18n.language) || t('visitForm.title') : t('visitForm.title');
   const tag = need.required ? t('media.required') : t('visitForm.optional');
   if (status === 'LOADING' || (status === 'READY' && !session.ready)) return <Body testID="visit-form-loading" muted>{t('visitForm.loading')}</Body>;
   if (status === 'NOT_CACHED' || status === 'UNAVAILABLE') {

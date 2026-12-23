@@ -171,7 +171,7 @@ function LeaveCard() {
   useRefreshOnFocus(view.reload);
   const figures = (view.data?.balances ?? []).slice(0, MAX_BALANCES).map((b) => ({
     key: b.typeCode,
-    label: labelOf(b.typeLabels ?? view.data?.types.find((x) => x.code === b.typeCode)?.labels, i18n.language, b.typeCode),
+    label: labelOf(b.typeLabels ?? view.data?.types.find((x) => x.code === b.typeCode)?.labels, i18n.language, t('leave.title')),
     value: formatDecimal(b.available, i18n.language),
     tone: b.available <= 0 ? ('warning' as const) : ('primary' as const),
   }));
