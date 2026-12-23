@@ -205,9 +205,11 @@ describe('review M8: evidence bytes are cleaned up', () => {
 describe('L1: approvals', () => {
   const f = { date: (d: string) => d.split('-').reverse().join('/'), leaveType: (c: string) => (c === 'CASUAL' ? 'Casual' : null) };
   it('title: leave type label and days in the org format', () => {
-    expect(readableApprovalTitle('Rahul Patil · CASUAL · 2026-12-29–2026-12-29', 'leave_request', f)).toBe('Rahul Patil · Casual · 29/12/2026–29/12/2026');
+    // sim run 2 L8: a one-day range is one day; a code without a master on the phone is a word, never raw
+    expect(readableApprovalTitle('Rahul Patil · CASUAL · 2026-12-29–2026-12-29', 'leave_request', f)).toBe('Rahul Patil · Casual · 29/12/2026');
+    expect(readableApprovalTitle('CASUAL · 2026-12-30–2026-12-31', 'leave_request', f)).toBe('Casual · 30/12/2026–31/12/2026');
     expect(readableApprovalTitle('CLM-2026-DEMO01 · Rahul Patil', 'expense_claim', f)).toBe('CLM-2026-DEMO01 · Rahul Patil');
-    expect(readableApprovalTitle('X · UNKNOWN · 2026-01-02', 'leave_request', f)).toBe('X · UNKNOWN · 02/01/2026');
+    expect(readableApprovalTitle('X · SICK_LEAVE · 2026-01-02', 'leave_request', f)).toBe('X · Sick leave · 02/01/2026');
   });
   it('record rows: no user ids; the caller hides / relabels / reformats', () => {
     const t = ((k: string) => k) as never;

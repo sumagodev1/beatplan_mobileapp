@@ -316,7 +316,8 @@
       "flagTitle": "{{customer}} पासून दूर",
       "flagBody": "तरीही चेक-इन करता येईल; {{visit}} वर लोकेशनपासून दूर असल्याची नोंद होईल.",
       "checkInAnyway": "तरीही चेक-इन करा"
-    }
+    },
+    "customerNotHere": "{{customer}} अजून या फोनवर नाही"
   },
   "customers": {
     "title": "{{customers}}",

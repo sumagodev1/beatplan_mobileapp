@@ -127,6 +127,10 @@ describe('own day', () => {
     await screen.findByTestId('place-map-view', { includeHiddenElements: true });
     expect(screen.getByTestId('polyline', { includeHiddenElements: true }).props.coordinates).toHaveLength(3);
     expect(screen.getByTestId('tiles', { includeHiddenElements: true }).props.urlTemplate).toBe(OSM_TILE_URL);
+    // sim run 2 L8: no Apple / Google place names or buildings over the tile server's map
+    const map = screen.getByTestId('place-map-view', { includeHiddenElements: true });
+    expect(map.props.showsPointsOfInterests).toBe(false);
+    expect(map.props.showsBuildings).toBe(false);
     // Hidden from screen readers, which hear where the same information is.
     expect(screen.queryByTestId('place-map-view')).toBeNull();
     expect(screen.getByText('2 places on the map. The list shows the same information.')).toBeTruthy();

@@ -86,7 +86,7 @@ export default function Home() {
   const name = boot?.user.name ?? '';
 
   const heroTitle = next
-    ? (next.customerName ?? '—')
+    ? (next.customerName ?? t('visit.customerNotHere'))
     : refused
       ? t('home.visitsRefused', { count: refused })
       : waiting

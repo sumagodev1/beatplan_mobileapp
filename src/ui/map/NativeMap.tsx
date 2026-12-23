@@ -29,6 +29,11 @@ export default function NativeMap({ region, points, track, tileUrl, onReady, onS
       initialRegion={region}
       // With tiles the platform's own map is not drawn under them (Android: `none`; iOS: shouldReplaceMapContent).
       mapType={tileUrl && process.env.EXPO_OS === 'android' ? 'none' : 'standard'}
+      // Sim run 2 L8: over the tile server's map the platform's own place names / buildings are not drawn (Apple's
+      // labels appeared on top of the OpenStreetMap tiles).
+      showsPointsOfInterests={!tileUrl}
+      showsBuildings={!tileUrl}
+      showsTraffic={false}
       rotateEnabled={false}
       pitchEnabled={false}
       toolbarEnabled={false}

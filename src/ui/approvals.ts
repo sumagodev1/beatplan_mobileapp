@@ -87,8 +87,9 @@ export function useApprovalText() {
      * The request's heading: the server's plain title when it sent facts (backend 115cb33); a title from an older
      * server / cached copy is made readable (leave type label, org dates).
      */
-    title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) =>
-      hasFacts(a.facts) ? fallbackTitle : readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType }),
+    // Sim run 2 L8: with facts the server's title still carried raw values ("CASUAL · 2026-12-30–2026-12-30"), so it
+    // is made readable in every case.
+    title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) => readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType }),
     /** Facts line ("Casual · 29/12/2026 · 1 day"); null = no facts. */
     facts: (a: Pick<ApprovalSummary, 'facts'>) => (hasFacts(a.facts) ? approvalFactParts(a.facts, fmt).join(' · ') || null : null),
     amount: (a: { value: number; currency: string } | null | undefined) => (a ? formatMoney(a.value, a.currency, lang) : null),

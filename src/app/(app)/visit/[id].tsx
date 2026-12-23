@@ -113,7 +113,9 @@ function VisitScreen() {
           dayOf: (iso) => orgDayOf(zone, new Date(iso)),
         })
       : null;
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+    // Sim run 2 L8: a team member's customer that is not on this phone: the name the visit carries, if any.
+    const carriedName = typeof extras.customerName === 'string' && extras.customerName ? extras.customerName : null;
+    return { visit, customer, carriedName, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
   }, [id, plansOn, meId, zone]);
   const today = useOrgToday();
   const online = useApp((s) => s.online);
@@ -482,7 +484,7 @@ function VisitScreen() {
       footer={footer}
       header={
         <ScreenHeader
-          title={customer?.name ?? '—'}
+          title={customer?.name ?? data?.carriedName ?? t('visit.customerNotHere')}
           subtitle={customer?.address ?? null}
           onBack={goBack}
           backTestID="visit-header-back"

@@ -45,3 +45,12 @@ test('joinedByMe: participants decide; without them the role', () => {
   expect(joinedByMe({ role: 'JOINT' }, 'me')).toBe(true);
   expect(joinedByMe({ role: 'OWNER' }, 'me')).toBe(false);
 });
+
+test("sim run 2 L8: a team visit whose customer is not on this phone uses the name the visit carries; none → null (the screen says so)", async () => {
+  const repos = createRepositories(getDb);
+  const v = (id: string, extra: Record<string, unknown>) => ({ entity: 'visit', id, version: 1, deleted: false, record: { id, userId: 'amit', customerId: `nowhere-${id}`, plannedDate: D, sequence: 2, status: 'PLANNED', version: 1, ...extra } });
+  await repos.applier.applyChanges('visits', [v('named', { customerName: 'Up2 Kirana' }), v('nested', { customer: { name: 'T2 Alpha' } }), v('bare', {})] as never);
+  const rows = await repos.visits.listForDate(D, { team: 'sneha' });
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r.customerName]));
+  expect(byId).toMatchObject({ named: 'Up2 Kirana', nested: 'T2 Alpha', bare: null });
+});

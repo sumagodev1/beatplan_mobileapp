@@ -448,8 +448,14 @@ export function historyShowsDecision(
  * readable — calendar days in the organization's format, a leave type code replaced by its master label.
  */
 export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null }): string {
-  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? p) : p));
-  return parts.join(' · ').replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
+  // Sim run 2 L8: a code without a master on this phone is still not shown raw ("CASUAL" → "Casual"); a one-day range
+  // is one day ("2026-12-30–2026-12-30" → "30/12/2026").
+  const word = (code: string) => code.toLowerCase().replace(/_/g, ' ').replace(/^\p{L}/u, (c) => c.toUpperCase());
+  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? word(p)) : p));
+  return parts
+    .join(' · ')
+    .replace(/(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/g, (all, a: string, b: string) => (a === b ? a : all))
+    .replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
 }
 
 export type ApprovalFacts = NonNullable<ApprovalSummary['facts']>;

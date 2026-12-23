@@ -361,7 +361,8 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const jointSql = me ? JOINED_BY_ME_SQL : '0';
       const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT ${jointSql}`;
       const rows = await d.getAllAsync<R>(
-        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
+        // Sim run 2 L8: a team member's customer not on this phone: the name the visit itself carries, when it does.
+        `SELECT v.*, COALESCE(c.name, CASE WHEN json_valid(v.data) THEN COALESCE(json_extract(v.data, '$.customerName'), json_extract(v.data, '$.customer.name')) END) AS customer_name, c.address AS customer_address, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
         me ? [me, date, me, me] : [date],
       );

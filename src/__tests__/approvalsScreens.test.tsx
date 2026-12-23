@@ -668,7 +668,7 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     render(<ApprovalsInbox />);
     const row = await screen.findByTestId('approval-apr-l');
     const day = formatDate('2026-12-29', lng);
-    expect(row).toHaveTextContent(contains(`Rahul Patil · ${casual.labels[lng]} · ${day}–${day}`));
+    expect(row).toHaveTextContent(contains(`Rahul Patil · ${casual.labels[lng]} · ${day}`)); // sim run 2 L8: one day, once
     expect(row).toHaveTextContent(contains(tr('approvals.coreEntity.leave_request')));
     expect(row).not.toHaveTextContent(/leave_request|CASUAL|2026-12-29/);
     expect(screen.getByTestId('approval-apr-c-amount')).toHaveTextContent(formatMoney(5400, 'INR', lng));
@@ -684,6 +684,16 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(screen.getByTestId('approval-apr-l-facts')).toHaveTextContent(`${casual.labels[lng]} · ${formatDate('2026-12-29', lng)} · ${tr('approvals.facts.days', { count: 1 })}`);
     expect(row).toHaveTextContent(contains(item.entityLabels[lng]));
     expect(row).not.toHaveTextContent(/CASUAL|2026-12-29|leave_request/);
+  });
+  it('sim run 2 L8: facts AND a server title with raw values — the title is still made readable', async () => {
+    await setLang('en');
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    const facts = { leaveTypeCode: 'CASUAL', from: '2026-12-30', to: '2026-12-30', date: null, days: 1, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ ...summaryOf(leave), title: 'CASUAL · 2026-12-30–2026-12-30', facts, box: 'mine' as const }]);
+    render(<ApprovalsInbox />);
+    const row = await screen.findByTestId('approval-apr-l');
+    expect(row).not.toHaveTextContent(/CASUAL|2026-12-30/);
+    expect(row).toHaveTextContent(contains(`${casual.labels.en} · ${formatDate('2026-12-30', 'en')}`));
   });
   it('detail: no user-id row, no duplicated period / "Amount 1"; leave type label; readable field names', async () => {
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });

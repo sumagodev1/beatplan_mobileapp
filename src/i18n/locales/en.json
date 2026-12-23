@@ -316,7 +316,8 @@
       "flagTitle": "Away from the {{customer}}",
       "flagBody": "You can still check in; the {{visit}} will be marked as away from the location.",
       "checkInAnyway": "Check in anyway"
-    }
+    },
+    "customerNotHere": "{{customer}} not on this phone yet"
   },
   "customers": {
     "title": "{{customers}}",
