@@ -1,6 +1,6 @@
 /** Refused sync ops the user cannot fix by retrying (Sync centre › Issues): what they need instead. */
 import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
-import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, permanentForbidden, type OutboxOperation } from './types';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, permanentRefusal, type OutboxOperation } from './types';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED } from './syncEngine';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
@@ -35,7 +35,7 @@ export function alreadyOnServer(op: Pick<OutboxOperation, 'status' | 'lastErrorC
  */
 export const RETRY_NEVER_HELPS: ReadonlySet<string> = new Set(['VALIDATION_FAILED', 'INVALID_TRANSITION', DUPLICATE, 'NOT_FOUND', 'EVIDENCE_REQUIRED', DEPENDENCY_REFUSED]);
 export function retryUseless(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'>): boolean {
-  return op.status === 'FAILED' && (RETRY_NEVER_HELPS.has(op.lastErrorCode ?? '') || permanentForbidden(op.lastErrorCode, op.lastErrorDetails) || !!correctionNeeded(op));
+  return op.status === 'FAILED' && (RETRY_NEVER_HELPS.has(op.lastErrorCode ?? '') || permanentRefusal(op.lastErrorCode, op.lastErrorDetails) || !!correctionNeeded(op));
 }
 
 /** FAILED codes with their own way out (the duplicate sheet; send without the missing dependency) — never removed here. */

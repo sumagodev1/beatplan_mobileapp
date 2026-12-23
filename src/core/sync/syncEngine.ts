@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentForbidden, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   CursorStore,
   LocalApplier,
@@ -322,7 +322,7 @@ export class SyncEngine {
     const t = this.now();
     let changed = false;
     for (const o of all) {
-      if (o.status === 'BLOCKED_BY_POLICY' && permanentForbidden(o.lastErrorCode, o.lastErrorDetails)) {
+      if (o.status === 'BLOCKED_BY_POLICY' && permanentRefusal(o.lastErrorCode, o.lastErrorDetails)) {
         await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
         changed = true;
       } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
@@ -395,7 +395,7 @@ export class SyncEngine {
             this.emit();
             continue;
           }
-          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentForbidden(o.lastErrorCode, o.lastErrorDetails)))(dep);
+          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentRefusal(o.lastErrorCode, o.lastErrorDetails)))(dep);
           if (final || (dep.status === 'SYNCED' && dep.resolution === 'DISCARDED')) {
             // Simulator re-test (1): the change this one builds on was refused / removed — never stuck QUEUED silently.
             await this.deps.store.update(op.operationId, {
@@ -494,6 +494,15 @@ export class SyncEngine {
         report.accepted++;
         return;
       case 'CONFLICT':
+        // Review M12: a CONFLICT the server marks permanent with no server copy to choose (RECORD_LOCKED …) cannot be
+        // resolved by "keep mine": it is a refusal (no Retry), shown with its reason.
+        if (!r.serverRecord && permanentRefusal(r.error?.code ?? 'CONFLICT', r.error?.details)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error?.code ?? 'CONFLICT', lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+          });
+          report.failed++;
+          return;
+        }
         await this.deps.store.update(op.operationId, {
           status: 'CONFLICT',
           attempts: op.attempts + 1,
@@ -518,7 +527,7 @@ export class SyncEngine {
         return;
       case 'BLOCKED_BY_POLICY': {
         // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
-        if (permanentForbidden(r.error?.code, r.error?.details)) {
+        if (permanentRefusal(r.error?.code, r.error?.details)) {
           await this.deps.store.update(op.operationId, {
             status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
           });

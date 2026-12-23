@@ -2,6 +2,7 @@ import { SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { LocalApplier, PullResponse, PushRequestItem, PushResult, SyncTransport } from '../core/sync/types';
 import { backoffDelayMs } from '../core/sync/backoff';
+import { retryUseless } from '../core/sync/refusals';
 
 /** A fake idempotent server. */
 function fakeServer() {
@@ -162,6 +163,31 @@ describe('SyncEngine', () => {
     server.overrides.clear();
     await engine.syncNow({ force: true });
     expect(batches.slice(1)).toEqual([['cust'], ['vis']]); // parent confirmed first, child in a later batch
+  });
+
+  it('review M12: details.permanent is honoured for any code — REJECTED CONFLICT STALE_VERSION, BLOCKED_BY_POLICY, CONFLICT RECORD_LOCKED: no Retry', async () => {
+    const { engine, server, store } = setup();
+    const results = new Map<string, PushResult>();
+    const push = server.transport.push.bind(server.transport);
+    server.transport.push = async (ops, meta) => {
+      const own = ops.filter((o) => results.has(o.entityId));
+      const rest = await push(ops.filter((o) => !results.has(o.entityId)), meta);
+      return [...rest, ...own.map((o) => ({ ...results.get(o.entityId)!, operationId: o.operationId }))];
+    };
+    const perm = (code: string, reason: string) => ({ code, message: reason, details: { reason, permanent: true } });
+    results.set('r1', { operationId: '', status: 'REJECTED', error: perm('CONFLICT', 'STALE_VERSION') });
+    results.set('r2', { operationId: '', status: 'BLOCKED_BY_POLICY', error: perm('CONFLICT', 'PENDING_APPROVAL') });
+    results.set('r3', { operationId: '', status: 'CONFLICT', error: perm('CONFLICT', 'RECORD_LOCKED') });
+    results.set('r4', { operationId: '', status: 'REJECTED', error: { code: 'CONFLICT', message: 'x', details: { reason: 'STALE_VERSION', permanent: false } } });
+    for (const id of ['r1', 'r2', 'r3', 'r4']) await engine.enqueue({ entity: 'entity_record', entityId: id, op: 'UPDATE', payload: {}, baseVersion: 1 });
+    await engine.syncNow();
+    const byId = new Map((await store.listAll()).map((o) => [o.entityId, o]));
+    for (const id of ['r1', 'r2', 'r3']) {
+      expect(byId.get(id)).toMatchObject({ status: 'FAILED', lastErrorCode: 'CONFLICT' });
+      expect(retryUseless(byId.get(id)!)).toBe(true);
+    }
+    expect(byId.get('r4')).toMatchObject({ status: 'FAILED' });
+    expect(retryUseless(byId.get('r4')!)).toBe(false); // not permanent: Retry stays
   });
 
   it('REJECTED → FAILED, visible, and manual retry re-queues it', async () => {

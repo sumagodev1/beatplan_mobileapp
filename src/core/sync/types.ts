@@ -271,5 +271,14 @@ export function permanentForbidden(code: string | null | undefined, details: unk
   if (d.permanent === true) return true;
   return typeof d.reason === 'string' && PERMANENT_FORBIDDEN_REASONS.has(d.reason) && typeof d.permission !== 'string';
 }
+/**
+ * Review M12: the server marks a refusal no resend can change with `details.permanent: true`, whatever its code
+ * (CONFLICT STALE_VERSION / RECORD_LOCKED, FORBIDDEN …). Honoured for every code; the FORBIDDEN reason list stays
+ * for older servers.
+ */
+export function permanentRefusal(code: string | null | undefined, details: unknown): boolean {
+  if (details && typeof details === 'object' && (details as Record<string, unknown>).permanent === true) return true;
+  return permanentForbidden(code, details);
+}
 /** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */
 export const DEPENDENCY_REFUSED = 'DEPENDENCY_REFUSED';
