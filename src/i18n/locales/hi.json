@@ -303,7 +303,11 @@
       "retry": "फिर से कोशिश करें",
       "settings": "सेटिंग्स खोलें",
       "continue": "लोकेशन के बिना चेक-इन करें"
-    }
+    },
+    "cancelCompleteTitle": "भरी हुई जानकारी हटाएं?",
+    "cancelCompleteBody": "इस {{visit}} का परिणाम, नोट्स, फ़ॉर्म के जवाब, फ़ॉलो-अप और फ़ोटो इस फ़ोन से हट जाएंगे।",
+    "keepEditing": "भरना जारी रखें",
+    "discardCompletion": "हटाएं"
   },
   "customers": {
     "title": "{{customers}}",

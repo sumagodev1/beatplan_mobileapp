@@ -359,8 +359,11 @@ function VisitScreen() {
         ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
       };
       const files = [...photos, ...(signature ? [signature] : []), ...docs];
-      vf.session.settle();
+      // Review 2 #17: autosave stops only once the completion is queued (a refusal here keeps the last edits saved).
       if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files))) {
+        vf.session.settle();
+        // an autosave that ran while the completion was queued must not bring the sent answers back
+        if (form) await vf.session.discard().catch(() => undefined);
         await autosave.clear();
         goBack();
       }
@@ -417,17 +420,28 @@ function VisitScreen() {
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
         <Button
+          testID="visit-cancel"
           title={t('common.cancel')}
           variant="ghost"
           onPress={() => {
-            if (mode === 'complete') {
-              setFollowUp(EMPTY_FOLLOW_UP);
-              setFollowUpErrors({});
-              void autosave.clear();
-              void vf.session.discard();
-              setFormErrorsShown(false);
-            }
-            setMode(null);
+            const close = () => {
+              if (mode === 'complete') {
+                setFollowUp(EMPTY_FOLLOW_UP);
+                setFollowUpErrors({});
+                void autosave.clear();
+                void vf.session.discard();
+                setFormErrorsShown(false);
+              }
+              setMode(null);
+            };
+            // Review 2 #16: Cancel throws away what was filled in Complete (outcome, notes, form answers, follow-up,
+            // evidence) — asked first.
+            const filled = mode === 'complete' && (!!choice || !!notes.trim() || !!followUp.kind || photos.length > 0 || !!signature || docs.length > 0 || vf.filled);
+            if (!filled) return close();
+            Alert.alert(t('visit.cancelCompleteTitle'), t('visit.cancelCompleteBody'), [
+              { text: t('visit.keepEditing'), style: 'cancel' },
+              { text: t('visit.discardCompletion'), style: 'destructive', onPress: close },
+            ]);
           }}
         />
       </>

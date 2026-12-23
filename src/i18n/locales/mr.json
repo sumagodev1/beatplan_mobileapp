@@ -303,7 +303,11 @@
       "retry": "पुन्हा प्रयत्न करा",
       "settings": "सेटिंग्ज उघडा",
       "continue": "लोकेशनशिवाय चेक-इन करा"
-    }
+    },
+    "cancelCompleteTitle": "भरलेली माहिती काढून टाकायची?",
+    "cancelCompleteBody": "या {{visit}} चा निकाल, नोंदी, फॉर्मची उत्तरे, फॉलो-अप आणि फोटो या फोनवरून काढले जातील.",
+    "keepEditing": "भरणे सुरू ठेवा",
+    "discardCompletion": "काढून टाका"
   },
   "customers": {
     "title": "{{customers}}",

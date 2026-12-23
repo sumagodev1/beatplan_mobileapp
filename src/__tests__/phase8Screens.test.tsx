@@ -984,6 +984,46 @@ describe('P10-B1: the visit purpose form inside Complete', () => {
     if (save.mock.calls.length) expect(save.mock.calls[0]![0]).toBe(`visit:form:${v.id}:visit_order`);
   });
 
+  it('review 2 #16: Cancel in Complete asks before throwing away what was filled; nothing filled closes at once', async () => {
+    openVisit(false);
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const discard = jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined as never);
+    render(<VisitScreen />);
+    await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    await act(async () => fireEvent.press(await screen.findByTestId('visit-cancel')));
+    expect(alert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('visit-submit')).toBeNull();
+
+    await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+    fireEvent.press(await screen.findByTestId('outcome-ORDER'));
+    await act(async () => fireEvent.press(screen.getByTestId('visit-cancel')));
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0]![0]).toBe(i18n.t('visit.cancelCompleteTitle'));
+    expect(screen.getByTestId('visit-submit')).toBeTruthy(); // still open
+    discard.mockClear();
+    await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+    expect(screen.queryByTestId('visit-submit')).toBeNull();
+    expect(discard).toHaveBeenCalled();
+  });
+
+  it('review 2 #17: a refused Complete keeps autosaving the form answers', async () => {
+    const v = openVisit(true);
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form, newer: false });
+    jest.spyOn(actions, 'completeVisit').mockRejectedValue(new ApiError('VALIDATION_FAILED', 'nope', false));
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    await toComplete();
+    expect(await screen.findByTestId('visit-form-section')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('visit-form-orderValue'), '1200');
+    fireEvent.changeText(screen.getByTestId('visit-form-collectionAmount'), '300');
+    await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+    await waitFor(() => expect(screen.getByTestId('visit-submit')).toBeTruthy());
+    save.mockClear();
+    await act(async () => screen.unmount());
+    await waitFor(() => expect(save.mock.calls.some(([k]) => k === `visit:form:${v.id}:visit_order`)).toBe(true));
+  });
+
   it('hi / mr: the needs line and notices are translated', async () => {
     for (const lng of ['hi', 'mr']) {
       await setLang(lng);
