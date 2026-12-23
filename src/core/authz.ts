@@ -199,7 +199,12 @@ export const PLAN_CHANGE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobi
 export const TARGET_VIEW_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.targets'];
 export const ISSUE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.issues'];
 export const canViewPlans = (a: AuthzLike) => gateAllows(a, PLAN_VIEW_PERMISSIONS);
+/** My own daily plan (PHASE10 §11.9.1): create, edit, send, take back. */
+export const PLAN_OWN_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.plan.own'];
+export const canPlanOwnDay = (a: AuthzLike) => gateAllows(a, PLAN_OWN_PERMISSIONS);
 export const canViewTargets = (a: AuthzLike) => gateAllows(a, TARGET_VIEW_PERMISSIONS);
+/** Activity of a customer (PHASE10 §11.9.2): visits of colleagues are in it, so it needs the record permission itself. */
+export const canViewCustomerActivity = (a: AuthzLike) => gateAllows(a, ['customer.record.view']);
 /** Issues: one gate for list / read / raise / reply (the server checks every route against `mobile.issues`). */
 export const canUseIssues = (a: AuthzLike) => gateAllows(a, ISSUE_PERMISSIONS);
 /** Effective policy that lets field users propose plan changes (seed default true; PHASE8 §11.0). */

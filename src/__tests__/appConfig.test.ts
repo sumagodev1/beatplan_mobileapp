@@ -26,7 +26,7 @@ function load(envOver: Record<string, string | undefined>): ExpoConfig {
 }
 
 const PROD_ENV = { EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns', EXPO_PUBLIC_BG_LOCATION: 'expo' };
-const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined };
+const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined, EXPO_PUBLIC_MAP_PROVIDER: undefined, EXPO_PUBLIC_MAP_TILE_URL: undefined, GOOGLE_MAPS_ANDROID_API_KEY: undefined };
 const pluginNames = (c: ExpoConfig) => (c.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
 
 describe('app.config (§2.6, §6)', () => {
@@ -171,5 +171,22 @@ describe('withNoHttpCache plugin', () => {
   it('fails loudly when the template changed', () => {
     expect(() => plugin.patchSwift('nothing')).toThrow();
     expect(() => plugin.patchKotlin('nothing')).toThrow();
+  });
+});
+
+describe('maps (D-20)', () => {
+  const PROD = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.com' };
+  it('OpenStreetMap in development only; a store build needs its own tile server', () => {
+    expect(load(base).extra).toMatchObject({ mapProvider: 'osm', androidMapsKey: false });
+    expect(load(PROD).extra).toMatchObject({ mapProvider: 'none' });
+    expect(() => load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm' })).toThrow(/EXPO_PUBLIC_MAP_TILE_URL/);
+    expect(load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm', EXPO_PUBLIC_MAP_TILE_URL: 'https://t.example.com/{z}/{x}/{y}.png' }).extra).toMatchObject({ mapProvider: 'osm' });
+  });
+  it('the Android key goes to the config plugin only, never to the app bundle', () => {
+    expect(pluginNames(load(base))).not.toContain('react-native-maps');
+    const c = load({ ...base, GOOGLE_MAPS_ANDROID_API_KEY: 'placeholder-key' });
+    expect(pluginNames(c)).toContain('react-native-maps');
+    expect(c.extra).toMatchObject({ androidMapsKey: true });
+    expect(JSON.stringify(c.extra)).not.toContain('placeholder-key');
   });
 });

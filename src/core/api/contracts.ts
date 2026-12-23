@@ -1,7 +1,9 @@
+import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
 import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
 import type { BatchAnswer, BatchWire } from '../tracking/buffer';
+import type { MineApi } from '../mine/api';
 import type { TeamApi } from '../team/api';
 import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
@@ -245,7 +247,7 @@ export type LocationDisclosureResult = { acceptedAt: string; textVersion: string
  */
 export type PublishedForm = { key: string; version: number; schema: unknown; labels?: Labels; purpose?: string | null; entityKey?: string | null };
 
-export interface BeatplanApi extends TeamApi {
+export interface BeatplanApi extends TeamApi, MineApi {
   appConfig(): Promise<PlatformVersionPolicy>;
   discover(orgCode: string): Promise<DiscoverResponse>;
   requestOtp(orgCode: string, mobile: string): Promise<OtpChallenge>;
@@ -296,6 +298,9 @@ export interface BeatplanApi extends TeamApi {
    * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
    */
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
+  createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   /**
    * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
    * me), latest change first (review M13; backend §11.9 `box`).

@@ -5,6 +5,8 @@ import { actions, useApp } from '../../core/app';
 import { canBeTracked } from '../../core/authz';
 import { formatDecimal, formatTime } from '../../i18n';
 import { Body, Card, Empty, ErrorView, Loading, Row, Screen, ScreenHeader } from '../../ui/components';
+import { hasPosition, type MapPoint } from '../../core/map/provider';
+import { MapSwitch, PlaceMap, useMapMode } from '../../ui/map/PlaceMap';
 import { useLocalQuery } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
@@ -13,7 +15,8 @@ import { spacing } from '../../ui/theme';
 
 /**
  * My day's route (PHASE10 §1.2 #34): the positions recorded on this phone today (GPS buffer, oldest first) and the
- * tracker status. A map needs the owner's map key (GAPS); without it this list view is the screen. Works offline.
+ * tracker status, on a map (route line, first and latest point) or as a list. The list is the full version: it shows
+ * offline, without points and when this build has no map (D-20, core/map/provider).
  */
 export default function MapRoute() {
   const { t } = useTranslation();
@@ -32,10 +35,26 @@ function OwnDay() {
   const waiting = useApp((s) => s.tracker.waiting);
   const q = useLocalQuery(() => actions.todaysSamples(), [waiting]);
   const rows = q.data ?? [];
+  const track = rows.filter(hasPosition);
+  const map = useMapMode(track.length, 'map');
+  const atTime = (r: (typeof rows)[number]) => formatTime(r.t, i18n.language);
+  const first = track[0];
+  const last = track[track.length - 1];
+  const ends: MapPoint[] = !first || !last ? [] : [
+    ...(first !== last ? [{ id: 'first', lat: first.lat, lng: first.lng, title: t('fieldScreens.map.start'), detail: atTime(first), tone: 'neutral' as const }] : []),
+    { id: 'last', lat: last.lat, lng: last.lng, title: t('fieldScreens.map.latest'), detail: atTime(last), tone: 'primary' as const },
+  ];
   let body;
   if (q.loading && !q.data) body = <Loading variant="list" />;
   else if (q.error && !q.data) body = <ErrorView message={t('common.loadFailed')} onRetry={q.reload} />;
-  else {
+  else if (map.mode === 'map') {
+    body = (
+      <View style={{ flex: 1, paddingTop: spacing.lg, gap: spacing.md }}>
+        <View style={{ paddingHorizontal: spacing.lg }}><MapSwitch testID="map-view" state={map} /></View>
+        <PlaceMap testID="own-day-map" points={ends} track={track} onFail={map.fail} />
+      </View>
+    );
+  } else {
     body = (
       <FlatList
         testID="map-samples"
@@ -45,7 +64,7 @@ function OwnDay() {
         ListHeaderComponent={
           <View style={{ gap: spacing.md, marginBottom: spacing.sm }}>
             <TrackingStatusCard testID="map-tracking" showSend />
-            <InfoNotice testID="map-list-mode" title={t('map.listMode')} />
+            {map.supported ? <MapSwitch testID="map-view" state={map} /> : <InfoNotice testID="map-list-mode" title={t('map.listMode')} />}
           </View>
         }
         ListEmptyComponent={<Empty icon="map" message={t('map.empty')} />}

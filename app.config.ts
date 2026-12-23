@@ -27,6 +27,13 @@ if (isProd) {
   for (const [k, v] of Object.entries(want)) if (process.env[k] !== v) throw new Error(`APP_ENV=production needs ${k}=${v}`);
   for (const k of ['EXPO_PUBLIC_PUSH', 'EXPO_PUBLIC_BG_LOCATION']) if ((process.env[k] ?? 'mock') === 'mock') throw new Error(`APP_ENV=production cannot use ${k}=mock`);
 }
+// PHASE10 D-20: the public OpenStreetMap tile server is for light development use; a store build names its own provider.
+const MAP_PROVIDER = process.env.EXPO_PUBLIC_MAP_PROVIDER ?? (APP_ENV === 'development' ? 'osm' : 'none');
+if (isProd && MAP_PROVIDER === 'osm' && !process.env.EXPO_PUBLIC_MAP_TILE_URL) {
+  throw new Error('APP_ENV=production with EXPO_PUBLIC_MAP_PROVIDER=osm needs its own EXPO_PUBLIC_MAP_TILE_URL');
+}
+// Owner's Google Maps key for Android (EAS secret). Absent → nothing added to the manifest and the phone shows lists.
+const GOOGLE_MAPS_ANDROID_API_KEY = process.env.GOOGLE_MAPS_ANDROID_API_KEY || null;
 // Optional EAS project (Expo push tokens) and Firebase / APNs files (owner, EAS file secrets). Absent → nothing added.
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID || null;
 const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || null;
@@ -165,6 +172,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-asset',
     // GAPS "native HTTP cache off": no URL / OkHttp response cache for API answers.
     './plugins/withNoHttpCache',
+    ...(GOOGLE_MAPS_ANDROID_API_KEY ? [['react-native-maps', { androidGoogleMapsApiKey: GOOGLE_MAPS_ANDROID_API_KEY }] as [string, object]] : []),
   ],
   // D-16: no OTA updates in Phase 10 — force update stays build-number based.
   updates: { enabled: false },
@@ -176,6 +184,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     apiMode: process.env.EXPO_PUBLIC_API_MODE ?? 'mock',
     bgLocation: process.env.EXPO_PUBLIC_BG_LOCATION ?? 'expo',
     push: process.env.EXPO_PUBLIC_PUSH ?? 'mock',
+    mapProvider: MAP_PROVIDER,
+    mapTileUrl: process.env.EXPO_PUBLIC_MAP_TILE_URL ?? null,
+    // Only whether there is a key, never the key itself.
+    androidMapsKey: !!GOOGLE_MAPS_ANDROID_API_KEY,
     ...(EAS_PROJECT_ID ? { eas: { projectId: EAS_PROJECT_ID } } : {}),
   },
 });

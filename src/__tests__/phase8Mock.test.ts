@@ -32,6 +32,20 @@ async function mock(today = '2026-12-16', now = () => Date.parse('2026-12-16T06:
 }
 
 describe('plans pull (mock = server contract)', () => {
+  it('PHASE10 §11.9.1: a plan I made comes with the pull, again after each change, and only to me', async () => {
+    const { api } = await mock();
+    const customerId = (await api.syncPull('customers', null)).changes[0]!.id;
+    const c0 = (await api.syncPull('plans', null)).nextCursor;
+    const made = await api.createDayPlan({ date: '2026-12-22', items: [{ customerId }], submit: false }, 'own-1');
+    const p1 = await api.syncPull('plans', c0);
+    expect(p1.changes.find((c) => c.id === made.plan.id)).toMatchObject({ version: 1, record: { ownPlan: true, items: [{ customerId }] } });
+    expect(p1.changes.some((c) => c.deleted)).toBe(false);
+    await api.planTransition(made.plan.id, { action: 'submit', version: 1 }, 'own-2');
+    const p2 = await api.syncPull('plans', p1.nextCursor);
+    expect(p2.changes.find((c) => c.id === made.plan.id)).toMatchObject({ version: 2, record: { locked: true } });
+    expect((await api.syncPull('plans', p2.nextCursor)).changes).toEqual([]);
+  });
+
   it('full pull sends my weekly + daily plan, an empty delta after, and tombstones on a new day', async () => {
     const { api, setDay } = await mock();
     const p0 = await api.syncPull('plans', null);

@@ -1,0 +1,242 @@
+/** PHASE10 §11.9.1 (audit P10-S5): the "Plan my day" screen and the list of my own plans. */
+import { View } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import i18n from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
+import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
+import { actions, repos, useApp } from '../core/app';
+import { demoBootstrap } from '../core/api/mockData';
+import { ApiError } from '../core/api/types';
+import type { Bootstrap } from '../core/api/contracts';
+import { parsePlan, type Plan } from '../core/plans';
+import { OwnDayPlans } from '../ui/ownPlans';
+import DayPlanRoute from '../app/(app)/day-plan';
+
+let mockScheme: 'light' | 'dark' = 'light';
+jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return { router: mockRouter, useRouter: () => mockRouter, useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
+jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })), addEventListener: jest.fn(() => () => undefined) }));
+let mockUuidN = 0;
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${++mockUuidN}`, getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({ getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })), authenticateBiometric: jest.fn(async () => 'success') }));
+jest.mock('../config/env', () => ({ env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 } }));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+
+jest.setTimeout(20_000);
+const { router, useLocalSearchParams } = jest.requireMock('expo-router') as { router: { push: jest.Mock; replace: jest.Mock }; useLocalSearchParams: jest.Mock };
+const t = (k: string, p?: Record<string, unknown>) => String(i18n.t(k, p));
+const DAY = '2099-01-06';
+const plan = (over: Record<string, unknown> = {}): Plan =>
+  parsePlan({
+    id: 'p1', kind: 'DAY', periodStart: DAY, periodEnd: DAY, ownerUserId: 'u-1', status: 'DRAFT', statusLabels: { en: 'Draft', hi: 'ड्राफ़्ट', mr: 'मसुदा' }, statusCategory: 'OPEN', locked: false, ownPlan: true, version: 1,
+    items: [{ id: 'i1', date: DAY, customerId: 'c1', customerName: 'Shop One', sequence: 1 }, { id: 'i2', date: DAY, customerId: 'c2', customerName: 'Shop Two', sequence: 2 }], ...over,
+  })!;
+const SENT = { status: 'SUBMITTED', statusLabels: { en: 'Submitted', hi: 'जमा किया', mr: 'सादर केले' }, locked: true, lockedReason: 'SUBMITTED', version: 2 };
+let plans: Plan[] = [];
+let draft: Record<string, unknown> | null = null;
+let saved: Record<string, unknown>[] = [];
+const addShop = async () => {
+  fireEvent.changeText(await screen.findByTestId('day-plan-search'), 'shop');
+  fireEvent.press(await screen.findByTestId('day-plan-add-c9'));
+};
+
+beforeAll(async () => {
+  await warmUpReactNative();
+  await i18n.changeLanguage('en');
+});
+beforeEach(() => {
+  jest.restoreAllMocks();
+  router.push.mockClear();
+  router.replace.mockClear();
+  useLocalSearchParams.mockReturnValue({});
+  [plans, draft, saved] = [[], null, []];
+  useApp.setState({ bootstrap: { ...demoBootstrap, permissions: ['plan.own.create', 'plan.record.view', 'visit.record.create'] } as unknown as Bootstrap, online: true, session: 'signedIn' });
+  jest.spyOn(repos.plans, 'overlapping').mockImplementation(async () => plans);
+  jest.spyOn(repos.customers, 'search').mockResolvedValue([{ id: 'c9', name: 'Shop Nine', code: null }]);
+  jest.spyOn(repos.masters, 'list').mockImplementation(async (k) => (k === 'visit_purpose' ? [{ listKey: k, code: 'ORDER', labels: { en: 'Order', hi: 'ऑर्डर', mr: 'ऑर्डर' }, active: true, sortOrder: 1 }] : []) as never);
+  jest.spyOn(actions, 'loadDraft').mockImplementation(async () => (draft ? { values: draft, files: [], savedAt: 1, base: null } : null));
+  jest.spyOn(actions, 'saveDraft').mockImplementation(async (_k, v) => void saved.push(v));
+  jest.spyOn(actions, 'discardDraft').mockResolvedValue(undefined);
+});
+
+describe('new plan', () => {
+  it('asks for a stop, then sends the plan and opens it', async () => {
+    const create = jest.spyOn(actions, 'createOwnDayPlan').mockResolvedValue(plan(SENT));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-send'));
+    expect(await screen.findByTestId('day-plan-lines-error')).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
+    await addShop();
+    fireEvent.press(await screen.findByTestId('day-plan-details-0'));
+    fireEvent.press(await screen.findByText('Order'));
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith({ pathname: '/(app)/day-plan', params: { id: 'p1' } }));
+    expect(create.mock.calls[0]![0]).toMatchObject({ submit: true, items: [{ itemType: 'VISIT', customerId: 'c9', purposeCode: 'ORDER' }] });
+    expect(actions.discardDraft).toHaveBeenCalled();
+  });
+
+  it('a retry of the same plan keeps its key (also saved with the draft); a changed plan gets a new one', async () => {
+    const create = jest.spyOn(actions, 'createOwnDayPlan').mockRejectedValue(new ApiError('TIMEOUT', '', true));
+    render(<DayPlanRoute />);
+    await addShop();
+    const send = async (n: number) => {
+      fireEvent.press(screen.getByTestId('day-plan-save'));
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(n));
+      expect(await screen.findByText(t('errors.TIMEOUT'))).toBeTruthy();
+    };
+    await send(1);
+    await send(2);
+    fireEvent.changeText(screen.getByTestId('day-plan-notes'), 'Bring samples');
+    await send(3);
+    const keys = create.mock.calls.map((c) => c[1]);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect((saved[0] as { op: { key: string } }).op.key).toBe(keys[0]);
+  });
+
+  it('a day that has a plan: says so and opens it; a covered day leads to the change request', async () => {
+    const create = jest.spyOn(actions, 'createOwnDayPlan').mockRejectedValue(new ApiError('DUPLICATE', '', false, { reason: 'PLAN_EXISTS', existingId: 'p7' }));
+    render(<DayPlanRoute />);
+    await addShop();
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    fireEvent.press(await screen.findByTestId('day-plan-error-existing'));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/day-plan', params: { id: 'p7' } });
+    create.mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'WEEK_PLAN_COVERS', weekPlanId: 'w' }));
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    expect(await screen.findByText(t('fieldScreens.plan.refused.WEEK_PLAN_COVERS'))).toBeTruthy();
+    fireEvent.press(screen.getByTestId('day-plan-error-week'));
+    expect(router.push).toHaveBeenLastCalledWith('/(app)/plan-change');
+  });
+
+  it('offline: says so, keeps what was typed and does not send; it comes back later', async () => {
+    useApp.setState({ online: false });
+    const create = jest.spyOn(actions, 'createOwnDayPlan');
+    const view = render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-offline')).toBeTruthy();
+    await addShop();
+    await screen.findByTestId('day-plan-line-0');
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    view.unmount();
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(create).not.toHaveBeenCalled();
+    draft = saved[0]!;
+    render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-restored')).toBeTruthy();
+    expect(screen.getByText('1. Shop Nine')).toBeTruthy();
+  });
+
+  it('without the permission there is no screen and no entry', () => {
+    useApp.setState({ bootstrap: { ...demoBootstrap, permissions: ['plan.record.view'] } as unknown as Bootstrap });
+    render(<View><DayPlanRoute /><OwnDayPlans /></View>);
+    expect(screen.queryByTestId('day-plan-screen')).toBeNull();
+    expect(screen.queryByTestId('own-day-plan-new')).toBeNull();
+  });
+});
+
+describe('a plan I made', () => {
+  beforeEach(() => useLocalSearchParams.mockReturnValue({ id: 'p1' }));
+
+  it('draft: change it and send it in one step', async () => {
+    plans = [plan()];
+    const edit = jest.spyOn(actions, 'editOwnDayPlan').mockResolvedValue(plan({ version: 2 }));
+    const step = jest.spyOn(actions, 'ownPlanStep').mockResolvedValue(plan({ ...SENT, version: 3 }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-remove-0'));
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    expect(await screen.findByTestId('day-plan-withdraw')).toBeTruthy();
+    expect(edit.mock.calls[0]!.slice(0, 2)).toEqual(['p1', expect.objectContaining({ version: 1, remove: ['i1'], reason: t('fieldScreens.plan.defaultReason') })]);
+    expect(step.mock.calls[0]!.slice(0, 2)).toEqual([expect.objectContaining({ version: 2 }), 'submit']);
+  });
+
+  it('changes saved but sending refused: the reason shows and the saved plan stays open', async () => {
+    plans = [plan()];
+    const edit = jest.spyOn(actions, 'editOwnDayPlan').mockResolvedValue(plan({ version: 2, items: [{ id: 'i2', date: DAY, customerId: 'c2', customerName: 'Shop Two' }] }));
+    const step = jest.spyOn(actions, 'ownPlanStep').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'PLAN_LOCKED', lockedReason: 'LOCK_TIME', lockTime: '09:00' }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-remove-0'));
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    expect(await screen.findByText(t('fieldScreens.plan.refused.LOCK_TIME_at', { time: '09:00' }))).toBeTruthy();
+    expect(screen.getByText('1. Shop Two')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('day-plan-send'));
+    await waitFor(() => expect(step).toHaveBeenCalledTimes(2));
+    expect(edit).toHaveBeenCalledTimes(1);
+    expect(step.mock.calls[1]![2]).toBe(step.mock.calls[0]![2]);
+  });
+
+  it('changed on the server meanwhile: the conflict shows and a fresh start drops my changes', async () => {
+    plans = [plan({ version: 5 })];
+    draft = { base: plan(), lines: [{ key: 'x', id: null, itemType: 'VISIT', customerId: 'c9', name: 'Shop Nine', purpose: null, priority: null }], date: DAY };
+    jest.spyOn(actions, 'syncNow').mockResolvedValue(undefined as never);
+    const edit = jest.spyOn(actions, 'editOwnDayPlan').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'VERSION_CONFLICT', currentVersion: 5 }));
+    render(<DayPlanRoute />);
+    fireEvent.press(await screen.findByTestId('day-plan-save'));
+    fireEvent.press(await screen.findByTestId('day-plan-error-fresh'));
+    expect(edit.mock.calls[0]![1].version).toBe(1);
+    expect(await screen.findByText('1. Shop One')).toBeTruthy();
+    expect(screen.queryByText('1. Shop Nine')).toBeNull();
+  });
+
+  it.each([[false, SENT], [true, { ...SENT, pendingApproval: true, lockedReason: 'PENDING_APPROVAL' }]])('sent (approval request: %s): read-only with its state, and can be taken back when online', async (request, sent) => {
+    plans = [plan(sent)];
+    const step = jest.spyOn(actions, 'ownPlanStep').mockResolvedValue(plan({ version: 3 }));
+    render(<DayPlanRoute />);
+    expect(await screen.findByTestId('own-plan-status-p1')).toHaveTextContent('Submitted', { exact: false });
+    // Who still has to decide shows only when the server says there is a request.
+    expect(!!screen.queryByTestId('own-plan-waiting-p1')).toBe(request);
+    expect(screen.queryByTestId('day-plan-send')).toBeNull();
+    fireEvent.press(screen.getByTestId('day-plan-withdraw'));
+    expect(await screen.findByTestId('day-plan-send')).toBeTruthy();
+    expect(step.mock.calls[0]![1]).toBe('withdraw');
+  });
+
+  it('not on this phone, or not mine: no way to change it', async () => {
+    const view = render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-sync')).toBeTruthy();
+    view.unmount();
+    plans = [plan({ ownPlan: false, publishedAt: '2099-01-01T00:00:00Z', statusCategory: 'IN_PROGRESS', locked: true })];
+    render(<DayPlanRoute />);
+    expect(await screen.findByTestId('day-plan-stops')).toBeTruthy();
+    expect(screen.queryByTestId('day-plan-withdraw')).toBeNull();
+  });
+});
+
+it('my plans are listed with state and stops, and open', async () => {
+  plans = [plan(SENT), plan({ id: 'm', ownPlan: false })];
+  render(<OwnDayPlans />);
+  fireEvent.press(await screen.findByTestId('own-day-plan-p1'));
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/day-plan', params: { id: 'p1' } });
+  expect(screen.queryByTestId('own-day-plan-m')).toBeNull();
+});
+
+it.each(MATRIX)('%s / %s: no raw keys, labelled, large enough targets', async (lng, scheme) => {
+  mockScheme = scheme;
+  await act(async () => void (await i18n.changeLanguage(lng)));
+  plans = [plan()];
+  useLocalSearchParams.mockReturnValue({ id: 'p1' });
+  jest.spyOn(actions, 'ownPlanStep').mockRejectedValue(new ApiError('CONFLICT', '', false, { reason: 'WEEK_PLAN_COVERS' }));
+  render(<View><DayPlanRoute /><OwnDayPlans /></View>);
+  fireEvent.press(await screen.findByTestId('day-plan-details-0'));
+  fireEvent.press(screen.getByTestId('day-plan-send'));
+  await screen.findByTestId('day-plan-error');
+  expect(rawKeysOnScreen()).toEqual([]);
+  expect(unlabelledButtons()).toEqual([]);
+  expect(smallTouchTargets()).toEqual([]);
+  await act(async () => void (await i18n.changeLanguage('en')));
+  mockScheme = 'light';
+});

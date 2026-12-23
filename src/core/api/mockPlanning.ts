@@ -20,7 +20,7 @@
  */
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
-import { demoBootstrap, demoMasters } from './mockData';
+import { demoBootstrap, demoCalendar, demoMasters, demoOrgSettings } from './mockData';
 import { stateOf } from '../workflow/workflow';
 import type { MobileTargetsWire, MyTargets, TargetAchievementWire, TargetPeriodKind } from '../targets';
 import { parseMyTargets } from '../targets';
@@ -29,10 +29,21 @@ import {
   type IssueDetail, type IssueDetailWire, type IssuePage, type IssueTransitionInput, type NewIssueInput,
 } from '../issues';
 import { parseWeekSummary, type MyWeekSummary } from '../weekSummary';
-import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type WorkPlanDetailWire } from '../plans';
-import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_SUBMIT_PERMISSION, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
-import { weekOf } from '../calendar';
+import { isLiveItem, parseChangeRequestRow, parsePlan, type Plan, type PlanChangeRequestCreate, type PlanChangeRequestResult, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemWire, type WorkPlanDetailWire } from '../plans';
+import { ISSUE_PERMISSIONS, PLAN_CHANGE_PERMISSIONS, PLAN_OWN_PERMISSIONS, PLAN_SUBMIT_PERMISSION, PLAN_VIEW_PERMISSIONS, TARGET_VIEW_PERMISSIONS } from '../authz';
+import { addDays, dayInfo, parseCalendar, parseOrgSettings, weekOf } from '../calendar';
+import { DAY_PLAN_MAX_ITEMS, type DayPlanCreateBody, type PlanEditBody } from '../ownPlan';
+import { zonedParts } from '../orgTime';
 import type { Labels } from './contracts';
+
+/** Organization setting defaults of the seed (`org_settings.planning`): lock time and planning horizon. */
+const PLAN_LOCK_TIME = '09:00';
+const PLAN_DAYS_AHEAD = 30;
+const PLAN_STATES = {
+  DRAFT: { status: 'DRAFT', statusLabels: { en: 'Draft', hi: 'ड्राफ़्ट', mr: 'मसुदा' } },
+  SUBMITTED: { status: 'SUBMITTED', statusLabels: { en: 'Submitted', hi: 'जमा किया', mr: 'सादर केले' } },
+} as const;
+type CustomerLookup = (id: string) => Promise<{ name: string; code: string | null; active: boolean } | null>;
 
 const STATE_KEY = 'mock-planning-state-v2';
 /** Reporting line of the DEMO seed (field → manager → admin). */
@@ -70,9 +81,11 @@ type State = {
   /** Idempotency-Key → the answer's record id. */
   operations: Record<string, { kind: 'issue' | 'comment' | 'change' | 'transition'; id: string; issueId?: string; plan?: WorkPlanDetailWire }>;
   changeRequests: Record<string, PlanChangeRequestRowWire>;
+  /** §11.9.1: daily plans people made for themselves. */
+  dayPlans: Record<string, WorkPlanDetailWire>;
   exceptions: { kind: 'MISSED'; visitId: string; customerId: string; date: string; reason: string; remark: string | null; ownerId: string | null; at: string }[];
 };
-const empty = (): State => ({ issues: {}, operations: {}, changeRequests: {}, exceptions: [] });
+const empty = (): State => ({ issues: {}, operations: {}, changeRequests: {}, dayPlans: {}, exceptions: [] });
 
 export function createMockPlanning(deps: {
   kv: KeyValue;
@@ -160,6 +173,58 @@ export function createMockPlanning(deps: {
       await save();
     }
     return i;
+  }
+
+  // ── my own daily plans (§11.9.1) ──
+  const OWN_POLICY = { maxVisitsPerDay: 12, allowDuplicateVisits: false, carryForwardEscalateAfter: 3, reapproveOnEdit: true };
+  const isTimeLocked = (date: string) => date === deps.today() && (zonedParts(iso(), demoOrgSettings.timezone)?.time ?? '') >= PLAN_LOCK_TIME;
+  const timeLocked = () => conflict('Today’s plan is locked', { reason: 'PLAN_LOCKED', lockedReason: 'LOCK_TIME', lockTime: PLAN_LOCK_TIME });
+  const versionConflict = (currentVersion: number) => conflict('The plan was changed by someone else', { reason: 'VERSION_CONFLICT', currentVersion });
+  /** The lock is a view of state and clock, never stored. */
+  function lockView(p: WorkPlanDetailWire): WorkPlanDetailWire {
+    const reason = p.periodEnd < deps.today() ? 'PERIOD_ENDED' : isTimeLocked(p.periodStart) ? 'LOCK_TIME' : p.status === 'SUBMITTED' ? 'SUBMITTED' : null;
+    return { ...p, locked: !!reason, lockedReason: reason, editable: !reason };
+  }
+  const answer = (p: WorkPlanDetailWire) => ({ plan: parsePlan(p)!, record: p as unknown as Record<string, unknown> });
+  function replay(s: State, operationId: string) {
+    const prior = s.operations[operationId];
+    if (!prior) return null;
+    if (prior.kind !== 'transition' || !prior.plan) throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
+    return answer(prior.plan);
+  }
+  async function keepDay(p: WorkPlanDetailWire, change: Partial<WorkPlanDetailWire>, operationId: string) {
+    const s = await load();
+    const next = lockView({ ...p, ...change, version: p.version + 1, updatedAt: iso() });
+    s.dayPlans[p.id] = next;
+    s.operations[operationId] = { kind: 'transition', id: p.id, plan: next };
+    await save();
+    return answer(next);
+  }
+  async function itemsOf(input: readonly PlanItemInputWire[], at: string, to: { id: string; date: string; user: { id: string; name: string }; from: number }, customer: CustomerLookup): Promise<PlanItemWire[]> {
+    const issues: { path: string; code: string }[] = [];
+    let sequence = 0;
+    const items: PlanItemWire[] = [];
+    for (const [n, i] of input.entries()) {
+      const visit = i.itemType !== 'ACTIVITY';
+      const c = visit && i.customerId ? await customer(i.customerId) : null;
+      if (visit && !c) issues.push({ path: `${at}.${n}.customerId`, code: 'NOT_FOUND' });
+      else if (c && !c.active) issues.push({ path: `${at}.${n}.customerId`, code: 'INACTIVE' });
+      else if (!visit && !i.title) issues.push({ path: `${at}.${n}.title`, code: 'REQUIRED' });
+      items.push({
+        id: `${to.id}-i${to.from + n + 1}`, planId: to.id, itemType: visit ? 'VISIT' : 'ACTIVITY', userId: to.user.id, userName: to.user.name, customerId: i.customerId ?? null,
+        customerCode: c?.code ?? null, customerName: c?.name ?? null, customerLat: null, customerLng: null, beatId: null, beatCode: null, date: to.date, endDate: null,
+        sequence: visit ? ++sequence : null, timeFrom: null, timeTo: null, purposeCode: i.purposeCode ?? null, priorityCode: i.priorityCode ?? null, expectedOutcome: null, taskRef: null,
+        targetRef: null, metricCode: null, value: null, title: i.title ?? null, source: 'MANUAL', originItemId: null, originIssueId: null, sourceItemId: null, state: 'PLANNED', visitId: null,
+        visitStatus: null, origin: null, version: 1,
+      });
+    }
+    if (issues.length) throw invalid(issues);
+    return items;
+  }
+  function checkLoad(items: readonly PlanItemWire[]) {
+    const ids = items.filter((i) => i.itemType === 'VISIT').map((i) => i.customerId);
+    if (ids.length > OWN_POLICY.maxVisitsPerDay) throw invalid([{ path: 'items', code: 'CAPACITY_EXCEEDED', params: { max: OWN_POLICY.maxVisitsPerDay } }]);
+    if (new Set(ids).size !== ids.length) throw invalid([{ path: 'items', code: 'DUPLICATE_VISIT' }]);
   }
 
   return {
@@ -267,13 +332,15 @@ export function createMockPlanning(deps: {
      * SUBMITTED + pendingApproval. Same Idempotency-Key → the same answer.
      */
     async transition(planId: string, body: { action: string; version: number }, operationId: string, myPlans: readonly WorkPlanDetailWire[]): Promise<{ plan: Plan; record: Record<string, unknown> }> {
-      const u = await guard('beat_planning', PLAN_VIEW_PERMISSIONS);
+      const u = await guard('beat_planning', [...PLAN_VIEW_PERMISSIONS, ...PLAN_OWN_PERMISSIONS]);
       const s = await load();
       const prior = s.operations[operationId];
       if (prior) {
         if (prior.kind !== 'transition' || !prior.plan) throw conflict('Operation id reused', { reason: 'OPERATION_ID_REUSED' });
         return { plan: parsePlan(prior.plan)!, record: prior.plan as unknown as Record<string, unknown> };
       }
+      const own = s.dayPlans[planId];
+      if (own) return this.ownStep(own, body, operationId, u);
       const plan = myPlans.find((p) => p.id === planId && p.ownerUserId === u.id && p.kind === 'WEEK');
       if (!plan) throw notFound('Plan');
       if (body.action === 'submit' && !u.permissions.includes(PLAN_SUBMIT_PERMISSION)) {
@@ -288,6 +355,72 @@ export function createMockPlanning(deps: {
       s.operations[operationId] = { kind: 'transition', id: planId, plan: next };
       await save();
       return { plan: parsePlan(next)!, record: next as unknown as Record<string, unknown> };
+    },
+    // ── my own daily plans (§11.9.1) ──
+    async ownPlans(): Promise<WorkPlanDetailWire[]> {
+      const u = await deps.user();
+      return Object.values((await load()).dayPlans).filter((p) => p.ownerUserId === u.id && p.periodEnd >= addDays(deps.today(), -35)).map(lockView);
+    },
+    /** submit / withdraw of my own plan; anything else keeps the workflow's permission. */
+    async ownStep(raw: WorkPlanDetailWire, body: { action: string; version: number }, operationId: string, u: { id: string; permissions: string[] }) {
+      const plan = lockView(raw);
+      if (plan.ownerUserId !== u.id || !PLAN_OWN_PERMISSIONS.some((k) => u.permissions.includes(k))) throw notFound('Plan');
+      if (plan.version !== body.version) throw versionConflict(plan.version);
+      const submit = body.action === 'submit';
+      if (submit && plan.lockedReason === 'LOCK_TIME') throw timeLocked();
+      if (plan.status !== (submit ? 'DRAFT' : 'SUBMITTED') || !(submit || body.action === 'withdraw')) throw new ApiError('INVALID_TRANSITION', 'This action is not allowed now', false, { from: plan.status, action: body.action }, 409);
+      return keepDay(raw, submit ? { ...PLAN_STATES.SUBMITTED, submittedAt: iso() } : PLAN_STATES.DRAFT, operationId);
+    },
+    async createDay(body: DayPlanCreateBody, operationId: string, myPlans: readonly WorkPlanDetailWire[], customer: CustomerLookup) {
+      const u = await guard('beat_planning', PLAN_OWN_PERMISSIONS);
+      const s = await load();
+      const prior = replay(s, operationId);
+      if (prior) return prior;
+      const { date } = body;
+      if (!body.items.length || body.items.length > DAY_PLAN_MAX_ITEMS) throw invalid([{ path: 'items', code: 'INVALID' }]);
+      if (isTimeLocked(date)) throw timeLocked();
+      const live = [...myPlans, ...Object.values(s.dayPlans)].filter((p) => p.ownerUserId === u.id && p.statusCategory !== 'CANCELLED' && p.periodStart <= date && date <= p.periodEnd);
+      const week = live.find((p) => p.kind === 'WEEK');
+      if (week) throw conflict('Your weekly plan covers this day', { reason: 'WEEK_PLAN_COVERS', weekPlanId: week.id });
+      const info = dayInfo(date, parseOrgSettings(demoOrgSettings), parseCalendar(demoCalendar(deps.today())));
+      if (!info.workingDay) throw invalid([{ path: 'date', code: 'NON_WORKING_DAY', params: { reason: info.holiday ? 'HOLIDAY' : 'WEEKLY_OFF' } }]);
+      if (date < deps.today()) throw invalid([{ path: 'date', code: 'PAST_PERIOD' }]);
+      const last = addDays(deps.today(), PLAN_DAYS_AHEAD);
+      if (date > last) throw invalid([{ path: 'date', code: 'BEYOND_HORIZON', params: { daysAhead: PLAN_DAYS_AHEAD, lastStartDate: last } }]);
+      const day = live.find((p) => p.kind === 'DAY');
+      if (day) throw new ApiError('DUPLICATE', 'A plan already exists for this day', false, { reason: 'PLAN_EXISTS', existingId: day.id }, 409);
+      const id = `pl-own-${Object.keys(s.dayPlans).length + 1}`;
+      const items = await itemsOf(body.items, 'items', { id, date, user: u, from: 0 }, customer);
+      checkLoad(items);
+      const plan: WorkPlanDetailWire = {
+        id, kind: 'DAY', periodId: `per-day-${date}`, periodStart: date, periodEnd: date, nodeId: null, nodeName: null, ownerUserId: u.id, ownerName: u.name, parentPlanId: null, title: '',
+        ...PLAN_STATES.DRAFT, statusCategory: 'OPEN', workflowVersion: 1, locked: false, lockedReason: null, itemCount: items.length, visitCount: 0, submittedAt: null, approvedAt: null,
+        publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: true, version: 0, createdAt: iso(), updatedAt: iso(), notes: body.notes ?? null, customData: {}, items,
+        actions: [], editable: true, changeRequests: [], versions: [], policy: OWN_POLICY,
+      };
+      return keepDay(plan, body.submit ? { ...PLAN_STATES.SUBMITTED, submittedAt: iso() } : {}, operationId);
+    },
+    async editDay(planId: string, body: PlanEditBody, operationId: string, customer: CustomerLookup) {
+      const u = await guard('beat_planning', PLAN_OWN_PERMISSIONS);
+      const s = await load();
+      const prior = replay(s, operationId);
+      if (prior) return prior;
+      const raw = s.dayPlans[planId];
+      if (!raw || raw.ownerUserId !== u.id) throw notFound('Plan');
+      const plan = lockView(raw);
+      if (!body.reason.trim()) throw invalid([{ path: 'reason', code: 'REQUIRED' }]);
+      if (!body.add.length && !body.update.length && !body.remove.length && !body.sequences.length) throw invalid([{ path: 'add', code: 'EMPTY_CHANGE' }]);
+      if (plan.version !== body.version) throw versionConflict(plan.version);
+      if (plan.locked) throw conflict('This plan is locked', { reason: 'PLAN_LOCKED', lockedReason: plan.lockedReason });
+      const kept = plan.items.filter((i) => !body.remove.includes(i.id)).map((i) => ({ ...i, ...body.update.find((x) => x.id === i.id)?.patch }) as PlanItemWire);
+      const added = await itemsOf(body.add, 'add', { id: planId, date: plan.periodStart, user: u, from: plan.version * 1000 }, customer);
+      const items = [...kept, ...added];
+      const order = body.sequences[0]?.itemIds.map((x) => (x.startsWith('add:') ? added[Number(x.slice(4))]?.id : x));
+      const visits = items.filter((i) => i.itemType === 'VISIT');
+      if (order && (order.length !== visits.length || visits.some((v) => !order.includes(v.id)))) throw invalid([{ path: 'itemIds', code: 'INCOMPLETE', params: { expected: visits.length } }]);
+      (order ? visits.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : visits).forEach((v, n) => (v.sequence = n + 1));
+      checkLoad(items);
+      return keepDay(raw, { items, itemCount: items.length }, operationId);
     },
     /** Test hook: the change requests the mock holds (wire rows). */
     async changeRequests() {

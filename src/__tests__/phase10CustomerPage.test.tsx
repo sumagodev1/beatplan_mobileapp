@@ -1,0 +1,178 @@
+/**
+ * PHASE10 (audit P10-S4): customer page — photos for everyone who sees the customer (short-lived links, own waiting
+ * photos) and the activity list for people with `customer.record.view`.
+ */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { View } from 'react-native';
+import i18n from '../i18n';
+import { warmUpReactNative } from '../testing/warmUp';
+import { MATRIX, rawKeysOnScreen, smallTouchTargets, unlabelledButtons } from '../testing/screenMatrix';
+import { actions, repos, useApp } from '../core/app';
+import { demoBootstrap } from '../core/api/mockData';
+import { ApiError } from '../core/api/types';
+import type { Bootstrap } from '../core/api/contracts';
+import { CustomerActivity, CustomerPhotos } from '../ui/customerExtras';
+
+let mockScheme: 'light' | 'dark' = 'light';
+jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
+jest.mock('expo-router', () => {
+  const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
+  return { router: mockRouter, useRouter: () => mockRouter, useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() };
+});
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('../core/db/database', () => ({
+  getDb: jest.fn(async () => ({
+    execAsync: jest.fn(), getFirstAsync: jest.fn(async () => null), getAllAsync: jest.fn(async () => []),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })), withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
+  })),
+  wipeDatabase: jest.fn(async () => undefined),
+  destroyDatabase: jest.fn(async () => undefined),
+}));
+jest.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
+jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })), addEventListener: jest.fn(() => () => undefined) }));
+let mockUuidN = 0;
+jest.mock('expo-crypto', () => ({ randomUUID: () => `id-${++mockUuidN}`, getRandomBytesAsync: async () => new Uint8Array(32) }));
+jest.mock('../core/security/biometric', () => ({ getBiometricCapability: jest.fn(async () => ({ available: false, kind: null })), authenticateBiometric: jest.fn(async () => 'success') }));
+jest.mock('../config/env', () => ({ env: { appEnv: 'test', apiBaseUrl: 'http://localhost/api/v1', apiMode: 'mock', platform: 'ios', appVersion: '1.0.0', buildNumber: 5, mockLatencyMs: 0 } }));
+jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
+
+const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
+const boot = (permissions: string[]): Bootstrap => ({ ...demoBootstrap, permissions }) as unknown as Bootstrap;
+const photo = (id: string, over: Record<string, unknown> = {}) => ({
+  fileId: id, purpose: 'CUSTOMER_PHOTO', contentType: 'image/jpeg', createdAt: '2026-12-20T05:00:00Z', downloadUrl: `https://files.test/${id}`, expiresAt: new Date(Date.now() + 300_000).toISOString(), ...over,
+});
+const item = (over: Record<string, unknown>) => ({ kind: 'NOTE', at: '2026-12-20T05:00:00Z', title: 'Call before 11', statusCode: null, actorName: 'Sneha', refId: 'n1', ...over });
+const page = (items: unknown[], nextCursor: string | null = null) => ({ cached: { data: { items, nextCursor }, fetchedAt: 1 } }) as never;
+const tr = (k: string, p?: Record<string, unknown>) => String(i18n.t(k, p));
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+beforeAll(async () => {
+  await warmUpReactNative();
+  await i18n.changeLanguage('en');
+});
+beforeEach(() => {
+  jest.restoreAllMocks();
+  router.push.mockClear();
+  useApp.setState({ bootstrap: boot(['customer.assigned.view', 'customer.record.view']), online: true, session: 'signedIn' });
+  jest.spyOn(actions, 'waitingCustomerPhotos').mockResolvedValue([]);
+  jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set());
+  jest.spyOn(repos.masters, 'list').mockResolvedValue([]);
+});
+
+describe('customer photos', () => {
+  const ui = () => render(<CustomerPhotos customerId="c-1" name="Shree Kirana" />);
+
+  it('shows the server photos and opens one larger', async () => {
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1'), photo('p2')]);
+    ui();
+    fireEvent.press(await screen.findByTestId('customer-photo-1'));
+    expect(await screen.findByTestId('customer-photo-large')).toHaveProp('source', { uri: 'https://files.test/p2' });
+    expect(unlabelledButtons()).toEqual([]);
+  });
+
+  it('own photos still on the phone are shown as waiting, once', async () => {
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
+    jest.spyOn(actions, 'waitingCustomerPhotos').mockResolvedValue([{ id: 'p1', uri: 'file:///p1.jpg', failed: false }, { id: 'w1', uri: 'file:///w1.jpg', failed: true }]);
+    ui();
+    expect(await screen.findByTestId('customer-photo-waiting-w1')).toHaveTextContent(tr('files.state.FAILED'), { exact: false });
+    await waitFor(() => expect(screen.queryByTestId('customer-photo-waiting-p1')).toBeNull());
+  });
+
+  it('a link that ran out brings a new list; a broken picture does not loop', async () => {
+    const load = jest.spyOn(actions, 'customerPhotos')
+      .mockResolvedValueOnce([photo('p1', { expiresAt: '2020-01-01T00:00:00Z' })])
+      .mockResolvedValue([photo('p1', { downloadUrl: 'https://files.test/new' })]);
+    ui();
+    fireEvent(await screen.findByTestId('customer-photo-image-0'), 'error');
+    await waitFor(() => expect(screen.getByTestId('customer-photo-image-0')).toHaveProp('source', { uri: 'https://files.test/new' }));
+    expect(load).toHaveBeenCalledTimes(2);
+    fireEvent(screen.getByTestId('customer-photo-image-0'), 'error');
+    expect(await screen.findByTestId('customer-photo-image-0-broken')).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('empty, error with retry, and offline', async () => {
+    const load = jest.spyOn(actions, 'customerPhotos').mockRejectedValueOnce(new ApiError('INTERNAL_ERROR', 'x', true)).mockResolvedValue([]);
+    ui();
+    fireEvent.press(await screen.findByTestId('customer-photos-retry'));
+    expect(await screen.findByTestId('customer-photos-empty')).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+    act(() => useApp.setState({ online: false }));
+    expect(await screen.findByTestId('customer-photos-offline')).toBeTruthy();
+    await settle();
+  });
+});
+
+describe('customer activity', () => {
+  const ui = () => render(<CustomerActivity customerId="c-1" />);
+
+  it('shows labels instead of codes and opens a visit that is on the phone', async () => {
+    jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([
+      item({ kind: 'VISIT', title: 'SOME_NEW_CODE', statusCode: 'COMPLETED', refId: 'v1' }),
+      item({ kind: 'VERIFICATION', title: 'VERIFIED', refId: 'x1' }),
+      item({}),
+    ]));
+    jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(['v1']));
+    ui();
+    const visit = await screen.findByTestId('customer-activity-0');
+    expect(visit).not.toHaveTextContent(/SOME_NEW_CODE|COMPLETED/);
+    expect(screen.getByTestId('customer-activity-1')).toHaveTextContent(tr('fieldScreens.customer.check.VERIFIED'), { exact: false });
+    expect(screen.getByTestId('customer-activity-2')).toHaveTextContent('Call before 11', { exact: false });
+    await settle();
+    fireEvent.press(screen.getByTestId('customer-activity-0'));
+    expect(router.push).toHaveBeenCalledWith('/(app)/visit/v1');
+  });
+
+  it('loads earlier items after the first page', async () => {
+    jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([item({})], 'n1'));
+    const more = jest.spyOn(actions, 'moreCustomerTimeline').mockResolvedValue({ items: [item({ refId: 'n2', title: 'Older note' })], nextCursor: null } as never);
+    ui();
+    fireEvent.press(await screen.findByTestId('customer-activity-more'));
+    expect(await screen.findByText('Older note')).toBeTruthy();
+    expect(more).toHaveBeenCalledWith('c-1', 'n1');
+    expect(screen.queryByTestId('customer-activity-more')).toBeNull();
+  });
+
+  it('without the permission nothing is shown or asked for', async () => {
+    useApp.setState({ bootstrap: boot(['customer.assigned.view']) });
+    const read = jest.spyOn(actions, 'customerTimeline').mockResolvedValue({ cached: null, error: new ApiError('FORBIDDEN', '', false) } as never);
+    ui();
+    await settle();
+    expect(screen.queryByTestId('customer-activity')).toBeNull();
+    expect(read.mock.results.length).toBeLessThanOrEqual(1);
+  });
+
+  it('empty, error, out of scope and offline', async () => {
+    const read = jest.spyOn(actions, 'customerTimeline');
+    const cases: [unknown, string, boolean][] = [
+      [page([]), 'customer-activity-empty', true],
+      [{ cached: null, error: new ApiError('INTERNAL_ERROR', '', true) }, 'customer-activity-retry', true],
+      [{ cached: null, error: new ApiError('NOT_FOUND', '', false) }, 'customer-activity-hidden', true],
+      [{ cached: null, error: new ApiError('NETWORK_ERROR', '', true) }, 'customer-activity-offline', false],
+    ];
+    for (const [res, id, online] of cases) {
+      useApp.setState({ online });
+      read.mockResolvedValue(res as never);
+      const v = ui();
+      expect(await screen.findByTestId(id)).toBeTruthy();
+      v.unmount();
+    }
+  });
+
+  it.each(MATRIX)('%s / %s: no raw keys, labelled, large enough targets', async (lng, scheme) => {
+    mockScheme = scheme;
+    await i18n.changeLanguage(lng);
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
+    jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([item({ kind: 'VISIT' }), item({ kind: 'SOMETHING_NEW' })], 'n'));
+    render(<View><CustomerPhotos customerId="c-1" name="Shree" /><CustomerActivity customerId="c-1" /></View>);
+    await screen.findByTestId('customer-activity-1');
+    expect(rawKeysOnScreen()).toEqual([]);
+    expect(unlabelledButtons()).toEqual([]);
+    expect(smallTouchTargets()).toEqual([]);
+    await act(async () => void (await i18n.changeLanguage('en')));
+    mockScheme = 'light';
+  });
+});

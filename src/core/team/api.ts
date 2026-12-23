@@ -7,9 +7,9 @@ import { z } from 'zod';
 import type { HttpClient } from '../api/http';
 import { ApiError } from '../api/types';
 import {
-  exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, replanDetailSchema, replanListSchema, teamLiveSchema,
+  exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema,
   teamTaskDetailSchema, teamTaskListSchema, teamTaskRowSchema, timelineSchema,
-  type ExceptionDetail, type ExceptionRow, type LivePosition, type MemberDay, type ReplanDetail, type ReplanRow, type TeamLive, type TeamTaskDetail, type TeamTaskRow, type Timeline,
+  type ExceptionDetail, type ExceptionRow, type LivePosition, type MemberDay, type ReplanDetail, type ReplanRow, type TeamLive, type TeamSummary, type TeamTaskDetail, type TeamTaskRow, type Timeline,
 } from './reads';
 
 export type ExceptionActionBody = { version: number; action: string; date?: string; userId?: string; reason?: string; remark?: string };
@@ -25,6 +25,8 @@ export type Delegation = { id: string; from: { id: string; name: string }; to: {
 
 export interface TeamApi {
   teamLive(q?: { rootUserId?: string | null }): Promise<TeamLive>;
+  /** §11.9.2: counts only (Home card). */
+  teamSummary(): Promise<TeamSummary>;
   teamMemberDay(userId: string, date?: string | null): Promise<MemberDay>;
   liveTracking(): Promise<LivePosition[]>;
   trackingTimeline(userId: string, date: string): Promise<Timeline>;
@@ -117,6 +119,7 @@ export function createLiveTeamApi(http: HttpClient): TeamApi {
       }
       return { ...first, people, page: 1, pageSize: people.length, truncated: people.length < first.total };
     },
+    teamSummary: async () => must(teamSummarySchema, await http.request('/mobile/team/summary', { query: { depth: TEAM_DEPTH } }), 'team summary'),
     teamMemberDay: async (userId, date) => must(memberDaySchema, await http.request(`/mobile/team/members/${enc(userId)}/day`, { query: { date: date ?? undefined } }), 'member day'),
     liveTracking: async () => livePositionsSchema.parse(await http.request('/mobile/tracking/live')),
     trackingTimeline: async (userId, date) => must(timelineSchema, await http.request('/mobile/tracking/timeline', { query: { userId, date } }), 'timeline'),

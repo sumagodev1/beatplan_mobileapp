@@ -15,7 +15,9 @@ import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
 import { createMockPlanning } from './mockPlanning';
 import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
+import { createMockMine } from './mockMine';
 import { createMockTeam } from './mockTeam';
+import type { MineApi } from '../mine/api';
 import type { TeamApi } from '../team/api';
 import { parseAttendanceHistory } from '../fieldwork/reads';
 import { isFieldDataset, isFieldEntity } from '../fieldwork/records';
@@ -112,15 +114,28 @@ export function createMockApi(deps: {
     attendance: async () => Object.values((await load()).records.attendance).filter((a) => !a._deleted),
     approvalAct: (id, body) => approvals.act(id, body),
   });
-  /** Every manager route: online, a short wait, mobile channel (§11.3: web sessions → 403). */
+  // PHASE10 §11.9: customer photos / activity, the assignee's task thread, my form submissions.
+  const mine = createMockMine({
+    kv: deps.kv, now: deps.now ?? Date.now, modules: enabledModules,
+    user: async () => { const u = await currentUser(); return { id: u.id, name: u.name, permissions: [...u.permissions] }; },
+    customers: async () => {
+      const out = await mockOutOfScopeCustomers(deps.kv);
+      return Object.values((await load()).records.customer).filter((c) => !c._deleted && !out.includes(c.id));
+    },
+    visits: async () => Object.values((await load()).records.visit).filter((v) => !v._deleted),
+    tasks: () => field.ownRecords('task'),
+    submissions: () => field.ownRecords('form_submission'),
+    formLabels: (key) => field.mockForms().find((f) => f.key === key)?.labels ?? null,
+  });
+  /** Every manager and own-work route: online, a short wait, mobile channel (§11.3: web sessions → 403). */
   const teamRoutes = Object.fromEntries(
-    Object.entries(team).map(([k, fn]) => [k, async (...args: unknown[]) => {
+    Object.entries({ ...team, ...mine }).map(([k, fn]) => [k, async (...args: unknown[]) => {
       online();
       await wait();
       await guardMobileRoute();
       return (fn as (...a: unknown[]) => Promise<unknown>)(...args);
     }]),
-  ) as unknown as TeamApi;
+  ) as unknown as TeamApi & MineApi;
 
   async function load(): Promise<ServerState> {
     if (!state) {
@@ -202,6 +217,13 @@ export function createMockApi(deps: {
 
   /** The demo plans of today (this week of the organization's week start). */
   const demoPlansNow = () => demoPlans(deps.today(), weekOf(deps.today(), 'MON'));
+
+  /** A customer I may plan a visit to (§11.9.1): null = not mine / unknown. */
+  const visitCustomer = async (id: string) => {
+    const s = await load();
+    const c = s.records.customer[id];
+    return c && visitAllowedFor(s, id) ? { name: String(c.name ?? ''), code: typeof c.code === 'string' ? c.code : null, active: c.active !== false } : null;
+  };
 
   /** §11.8.7 (sync-push M11): own customer, one inside the caller's scope, or one on a beat assigned to the caller. */
   const visitAllowedFor = (s: ServerState, customerId: unknown) => {
@@ -683,6 +705,18 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return planning.transition(planId, body, operationId, demoPlansNow());
     },
+    createDayPlan: async (body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.createDay(body, operationId, demoPlansNow(), visitCustomer);
+    },
+    editDayPlan: async (planId, body, operationId) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return planning.editDay(planId, body, operationId, visitCustomer);
+    },
     myIssues: async (box, page) => {
       online();
       await wait();
@@ -926,10 +960,11 @@ export function createMockApi(deps: {
       if (dataset === 'plans') {
         // PHASE8 §3: my weekly + today's daily plan. The cursor names the day it was taken on: a new day sends the new
         // plans and tombstones for the ones no longer sent (yesterday's daily plan, last week's plan).
-        const current = demoPlansNow();
-        const next = `p1:${deps.today()}:${current.map((p) => p.id).join(',')}`;
+        // Plans I made on the phone (§11.9.1) come too; the cursor names their version, so a change is sent again.
+        const current = [...demoPlansNow(), ...(await planning.ownPlans())];
+        const next = `p1:${deps.today()}:${current.map((p) => (p.ownPlan ? `${p.id}@${p.version}` : p.id)).join(',')}`;
         if (cursor === next) return { changes: [], nextCursor: next, hasMore: false, resetRequired: false };
-        const before = cursor?.startsWith('p1:') ? cursor.split(':')[2]?.split(',').filter(Boolean) ?? [] : [];
+        const before = cursor?.startsWith('p1:') ? (cursor.split(':')[2]?.split(',').filter(Boolean) ?? []).map((x) => x.split('@')[0]!) : [];
         const ids = new Set(current.map((p) => p.id));
         const gone: PullChange[] = before.filter((id) => !ids.has(id)).map((id) => ({ entity: 'plan', id, version: 0, deleted: true }));
         const changes: PullChange[] = [...gone, ...current.map((p) => ({ entity: 'plan', id: p.id, version: p.version, deleted: false, record: p as unknown as Record<string, unknown> }))];

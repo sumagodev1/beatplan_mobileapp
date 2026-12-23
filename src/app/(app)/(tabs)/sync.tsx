@@ -14,6 +14,7 @@ import { getLocation } from '../../../core/location';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { parseSchema } from '../../../ui/forms/formSession';
+import { WaitingComments } from '../../../ui/taskComments';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { formatDate, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../../../i18n';
@@ -65,7 +66,9 @@ export default function SyncCentre() {
   const lists = groupOperations(ops);
   const shown = lists[tab];
   // Derived from the same list shown below so the summary and the list can never disagree.
-  const allSynced = !syncing && data !== null && TABS.every((k) => lists[k].length === 0);
+  // PHASE10 §11.9.3: task comments have their own queue; they are unsent work too.
+  const comments = useLocalQuery(() => actions.queuedComments());
+  const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => lists[k].length === 0);
 
   const header = (
     <ScreenHeader menu title={t('sync.title')} subtitle={lastSyncAt ? t('sync.lastSync', { time: formatDateTime(lastSyncAt, i18n.language) }) : t('sync.never')}>
@@ -124,6 +127,7 @@ export default function SyncCentre() {
         })}
       </View>
       <FilesCard />
+      <WaitingComments comments={comments.data ?? []} />
       {gpsOn ? <TrackingStatusCard testID="sync-gps" showSend /> : null}
       {loadError ? <ErrorView message={t('common.loadFailed')} onRetry={reload} /> : null}
       {data === null && !loadError ? <Loading variant="list" count={3} /> : null}
