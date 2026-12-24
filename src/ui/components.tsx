@@ -15,6 +15,15 @@ import { useDrawer } from './drawerContext';
 import { useFocusStatusBar } from './statusBar';
 import { measureWindowY } from './keyboard';
 
+/** One ref callback that fills our own ref and the caller's (object or function). */
+function bothRefs<T>(own: { current: T | null }, theirs: Ref<T> | undefined) {
+  return (r: T | null) => {
+    own.current = r;
+    if (typeof theirs === 'function') theirs(r);
+    else if (theirs) (theirs as { current: T | null }).current = r;
+  };
+}
+
 /** F4: room kept between a focused field and the keyboard on the iPhone (a button below the field). */
 export const KEYBOARD_ROOM_BELOW = TOUCH_MIN + spacing.lg * 2;
 
@@ -59,14 +68,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   // and the space of a button below it are above the keyboard — with the scroll view's window position, which RN's
   // helper leaves out (the same parent-relative fault as K1).
   const scroller = useRef<ComponentRef<typeof ScrollView> | null>(null);
-  const setScroller = useCallback(
-    (r: ComponentRef<typeof ScrollView> | null) => {
-      scroller.current = r;
-      if (typeof scrollRef === 'function') scrollRef(r);
-      else if (scrollRef) (scrollRef as { current: unknown }).current = r;
-    },
-    [scrollRef],
-  );
+  const setScroller = useMemo(() => bothRefs(scroller, scrollRef), [scrollRef]);
   useEffect(() => {
     if (!ios || footer || !scroll) return;
     const sub = Keyboard.addListener('keyboardDidShow', () => {
