@@ -401,7 +401,38 @@ async function deviceSet(k: string, v: string | null): Promise<void> {
   }
 }
 
+/**
+ * Review of ea7b10e (1b, the coordinator's decision): a wipe stays strict — when the file cannot be deleted its rows
+ * are cleared and its keys still go. It leaves a note (`db.deleteAtStart`, the id of that app start); the NEXT app
+ * start deletes the file before anything opens or looks at it, and only then removes the note and what was known
+ * about the old file. Fails → the note stays and nothing opens the file (tried again at the next open); the same
+ * process (the wipe's own fallback that clears the rows) never deletes it again.
+ */
+const DELETE_AT_START = 'db.deleteAtStart';
+async function deleteLeftoverFile(): Promise<void> {
+  const note = await deviceGet(DELETE_AT_START);
+  if (note === null || note === thisStart) return;
+  try {
+    await SQLite.deleteDatabaseAsync(DB_NAME);
+  } catch (e) {
+    if (!/not found|does not exist|no such file/i.test(String((e as Error)?.message ?? e))) throw e; // gone already: fine
+  }
+  // strict: while the note cannot be removed, no new file is made (the next start would delete it with new work)
+  if (!kv) throw new Error('The note of the wipe cannot be removed');
+  await kv.removeItem(DELETE_AT_START);
+  await deviceSet(KEY_CHECK, null);
+  await deviceSet(KEY_COPY, null);
+  await deviceSet(KEY_MISSING_AT, null);
+  await noteUnreadableStarts(0);
+  await noteKeyGoneStarts(0);
+}
+
 async function open(): Promise<SQLite.SQLiteDatabase> {
+  try {
+    await deleteLeftoverFile();
+  } catch (e) {
+    throw withKind(e, 'OTHER'); // never counted as a key that is gone or a file that cannot be read
+  }
   let key: string;
   let fromCopy = false;
   try {
@@ -423,12 +454,14 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
   // Review of 5f6e767 (copy 2): the copy opened the file — only now does it become the first entry again (a copy that
   // could not be checked against db.keyCheck is never written there untested). A failed write: the copy is read
   // again at the next start.
-  if (fromCopy) await secure.set(KEYS.dbKey, key).catch(() => undefined);
+  const firstWritten = fromCopy ? await secure.set(KEYS.dbKey, key).then(() => true, () => false) : true;
   const check = keyCheckOf(key);
   if ((await deviceGet(KEY_CHECK)) !== check) await deviceSet(KEY_CHECK, check);
   await keepKeyCopy(key);
-  // the open worked: a mark of a missing first entry is old (e.g. a new key was made over an empty file)
-  await clearKeyMissingMark();
+  // the open worked: a mark of a missing first entry is old (e.g. a new key was made over an empty file). Review of
+  // ea7b10e (1a): not when the copy opened it and the first entry could not be written — then the mark stays, so the
+  // next start reads the copy at once (cleared, every second start failed).
+  if (firstWritten) await clearKeyMissingMark();
   return db;
 }
 
@@ -606,6 +639,13 @@ let keyCheckWaits = false;
 export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
   keyCheckWaits = false;
   if (dbPromise || destroying || keyGoneCountedThisStart) return;
+  // review of ea7b10e (1b): a file a wipe could not delete is deleted first; nothing is decided while it is there
+  try {
+    await deleteLeftoverFile();
+  } catch {
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    return;
+  }
   if (!(await deviceGet(KEY_CHECK))) return; // never opened with a key: nothing that could be lost
   if (!inForeground()) {
     keyCheckWaits = true;
@@ -634,8 +674,8 @@ export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
   if (copy.state !== 'NONE') {
     // checked against db.keyCheck (always known here): the first entry is written again without opening the file
     if (copy.state === 'FOUND' && copy.checked) {
-      await secure.set(KEYS.dbKey, copy.key).catch(() => undefined);
-      await clearKeyMissingMark();
+      // review of ea7b10e (1a): the mark goes only when the first entry was written
+      if (await secure.set(KEYS.dbKey, copy.key).then(() => true, () => false)) await clearKeyMissingMark();
     }
     if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
     return;
@@ -741,7 +781,14 @@ export function destroyDatabase(): Promise<void> {
         const db = await pending.catch(() => null);
         await db?.closeAsync().catch(() => undefined);
       }
-      await SQLite.deleteDatabaseAsync(DB_NAME);
+      try {
+        await SQLite.deleteDatabaseAsync(DB_NAME);
+      } catch (e) {
+        // review of ea7b10e (1b): the next app start deletes it before anything opens it (deleteLeftoverFile)
+        await deviceSet(DELETE_AT_START, thisStart);
+        throw e;
+      }
+      await deviceSet(DELETE_AT_START, null);
       // Review of 5f6e767 (copy 3): each key on its own — a removal that fails does not stop the rest (the file is
       // gone: a key left behind only opens the next, empty file, or is replaced by a new one).
       await secure.remove(KEYS.dbKey).catch(() => undefined);

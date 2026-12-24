@@ -301,6 +301,53 @@ describe('key store faults', () => {
 });
 
 describe('the copy is opened before it becomes the first entry', () => {
+  it('the copy opens the file but the first entry cannot be written: the mark stays, the next start opens at once', async () => {
+    await clean();
+    await phone();
+    mockSecure.delete(DBK);
+    await start(1);
+    const real = (SecureStore.setItemAsync as jest.Mock).getMockImplementation()!;
+    (SecureStore.setItemAsync as jest.Mock).mockImplementation(async (k: string, v: string, o?: unknown) => {
+      if (k === DBK) throw new Error('KeyStoreException');
+      return real(k, v, o);
+    });
+    try {
+      for (let i = 0; i < 3; i++) {
+        const r = await start(1);
+        expect([r.errors, r.copyRead]).toEqual([[], 1]); // every start opens (none waits for a later one)
+      }
+      expect(await kv.getItem('db.keyMissingAt')).not.toBeNull();
+    } finally {
+      (SecureStore.setItemAsync as jest.Mock).mockImplementation(real);
+    }
+    const r = await start(1);
+    expect([r.errors, mockSecure.get(DBK)]).toEqual([[], KEY]);
+    expect(await kv.getItem('db.keyMissingAt')).toBeNull();
+    expect(await photos()).toEqual(['f1']);
+  });
+  it('the same at a start without a session: the mark goes only with a first entry that was written', async () => {
+    await clean();
+    await phone();
+    mockSecure.delete(DBK);
+    await database.newAppStartForTests();
+    await database.checkDatabaseKeyWithoutOpening(); // marks
+    const real = (SecureStore.setItemAsync as jest.Mock).getMockImplementation()!;
+    (SecureStore.setItemAsync as jest.Mock).mockImplementation(async (k: string, v: string, o?: unknown) => {
+      if (k === DBK) throw new Error('KeyStoreException');
+      return real(k, v, o);
+    });
+    try {
+      await database.newAppStartForTests();
+      await database.checkDatabaseKeyWithoutOpening();
+      expect(await kv.getItem('db.keyMissingAt')).not.toBeNull();
+    } finally {
+      (SecureStore.setItemAsync as jest.Mock).mockImplementation(real);
+    }
+    await database.newAppStartForTests();
+    await database.checkDatabaseKeyWithoutOpening();
+    expect([mockSecure.get(DBK), await kv.getItem('db.keyMissingAt')]).toEqual([KEY, null]);
+  });
+
   it('db.keyCheck unknown and the copy is not the file\'s key: the open fails, the first entry is not written', async () => {
     await clean();
     await phone(false);
@@ -370,18 +417,56 @@ describe('removals', () => {
     await database.newAppStartForTests();
     healthy(await afterwards(), [], 1);
   });
-  it('known gap (GAPS): the file cannot be deleted in a wipe — its rows are cleared and both keys removed, so the next sign-in cannot open it until the reset', async () => {
+  it('the file cannot be deleted in a wipe: rows cleared and keys removed now; the next start deletes the file first and the sign-in goes on', async () => {
     await clean();
     await phone();
-    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('database is locked'));
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    await expect(database.destroyDatabase()).rejects.toThrow('Unable to delete');
+    expect(await kv.getItem('db.deleteAtStart')).not.toBeNull();
+    await database.wipeDatabase(); // the wipe's fallback, same process: the file is not deleted again, its rows go
+    expect(await photos()).toEqual([]);
+    await storage.secure.remove(DBK); // wipeSecure: strict
+    await storage.secure.remove(COPY);
+    await database.newAppStartForTests();
+    const a = await afterwards();
+    healthy(a, [], 1);
+    expect(await kv.getItem('db.deleteAtStart')).toBeNull();
+  });
+  it('the leftover file cannot be deleted at the next start either: nothing opens it, nothing is counted; the start after deletes it', async () => {
+    await clean();
+    await phone();
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
     await database.destroyDatabase().catch(() => undefined);
     await database.wipeDatabase();
     await storage.secure.remove(DBK);
     await storage.secure.remove(COPY);
-    await database.newAppStartForTests();
-    const a = await afterwards();
-    expect(a.starts).toEqual(['DatabaseKeyMissingError', 'DatabaseKeyMissingError', 'DatabaseKeyMissingError']);
-    expect(a.offered).toBe(false); // not before 3 counted starts and a restart
+    const del = jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    const opens = jest.spyOn(SQLite, 'openDatabaseAsync');
+    const r = await start(1);
+    expect(r.errors).toEqual(['Error']);
+    expect(opens).not.toHaveBeenCalled();
+    expect([gone(), useApp.getState().dbKeyGone]).toEqual([0, false]);
+    expect(await kv.getItem('db.deleteAtStart')).not.toBeNull();
+    del.mockRestore();
+    opens.mockRestore();
+    healthy(await afterwards(), [], 1);
+  });
+  it('a start without a session after such a wipe: the leftover file is deleted, nothing is counted', async () => {
+    await clean();
+    await phone();
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    await database.destroyDatabase().catch(() => undefined);
+    await database.wipeDatabase();
+    await storage.secure.remove(DBK);
+    await storage.secure.remove(COPY);
+    for (let i = 0; i < 3; i++) {
+      await database.newAppStartForTests();
+      await database.checkDatabaseKeyWithoutOpening();
+    }
+    expect(gone()).toBe(0);
+    expect(await kv.getItem('db.deleteAtStart')).toBeNull();
+    expect(await kv.getItem('db.keyCheck')).toBeNull();
+    healthy(await afterwards(), [], 1);
   });
 });
 
