@@ -37,6 +37,7 @@ import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbe
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
+import { parseOrgSettings } from './calendar';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
@@ -63,7 +64,7 @@ import {
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
-import { correctionState, trackingHolds } from './tracking/holds';
+import { correctionAllowed, correctionState, trackingHolds } from './tracking/holds';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
@@ -90,7 +91,7 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import type { BatchAnswer, GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
@@ -2024,7 +2025,10 @@ export const actions = {
     const log = (o: OutboxOperation) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
     // Simulator re-test (1): the changes that wait on this one (a completion after a refused check-in) go with it.
     const dependents = await engine.dependentsOf(operationId);
-    const op = await engine.discard(operationId, (o) => canDiscard(o) && !leftScopeIssue(o), log);
+    // Simulator round 6 L6: a check-in whose day a correction settled (the server has its times) may go too.
+    const all = await engine.listOperations();
+    const settled = await settledCheckIn(all.find((o) => o.operationId === operationId), all);
+    const op = await engine.discard(operationId, (o) => (canDiscard(o) && !leftScopeIssue(o)) || (settled && o.entity === 'attendance' && o.op === 'CREATE' && refusedForGood(o)), log);
     if (op) {
       const removed = [op];
       for (const d of dependents) {
@@ -2391,7 +2395,12 @@ export const actions = {
       // review 3bcfab4 #9: the server's rule (expenses.service: the state marked initial, else the first)
       const states = (get().bootstrap?.workflows.expense_claim?.states ?? []) as (WorkflowDef['states'][number] & { initial?: boolean })[];
       const first = states.find((x) => x.initial === true) ?? states[0];
-      const currency = typeof row?.record.currency === 'string' && row.record.currency ? row.record.currency : await storedExpenseCurrency(draft.periodTo);
+      // Simulator round 6 L3: the server takes the organization's currency (org settings, in the bootstrap): the
+      // first claim on a phone (no policy read yet) shows it too.
+      const currency =
+        typeof row?.record.currency === 'string' && row.record.currency
+          ? row.record.currency
+          : ((await storedExpenseCurrency(draft.periodTo)) ?? parseOrgSettings(get().bootstrap?.orgSettings)?.currency ?? null);
       op.local.record = {
         ...op.local.record,
         ...(first ? { status: first.code, statusCategory: first.category ?? null, statusLabels: first.labels ?? null } : {}),
@@ -2448,16 +2457,32 @@ export const actions = {
    * Simulator round 5 L3: a correction of `date` already asked for — SENDING (on this phone, not sent yet) or PENDING
    * (waiting for approval) — or null. The server takes one pending correction per day, so a second is not offered.
    */
-  async correctionWaitingFor(date: string): Promise<'SENDING' | 'PENDING' | null> {
+  /**
+   * A correction of `date` waiting (SENDING: still on the phone; PENDING: with the server), else REJECTED when the
+   * requests of that date were all turned down (simulator round 6 L2: said, and a new one offered), else null.
+   */
+  async correctionWaitingFor(date: string): Promise<'SENDING' | 'PENDING' | 'REJECTED' | null> {
     const unsent = new Set((await engine.listOperations()).filter((o) => o.entity === 'attendance_correction' && o.op === 'CREATE' && o.status !== 'SYNCED' && !(o.status === 'FAILED' && isFinalRefusal(o))).map((o) => o.entityId));
     let found: 'SENDING' | 'PENDING' | null = null;
+    let rejected = false;
+    let approved = false;
     for (const r of await repos.fieldRecords.list('attendance_correction')) {
       if (r.record.date !== date) continue;
       if (unsent.has(r.id)) return 'SENDING';
       const st = typeof r.record.status === 'string' ? r.record.status : null;
       if (st === 'PENDING') found = 'PENDING';
+      // only the requests that give the day its times (a day marked present by the manager is no answer to them)
+      if (!correctionState(r.record).givesCheckIn) continue;
+      if (st === 'REJECTED') rejected = true;
+      if (st === 'APPROVED') approved = true;
     }
-    return found;
+    return found ?? (rejected && !approved ? 'REJECTED' : null);
+  },
+  /** Simulator round 6 L2: a correction shown as waiting is read again now (online), so a decision is seen at once. */
+  async refreshCorrections(): Promise<void> {
+    if (!get().online || !canRequestCorrection(get().bootstrap)) return;
+    await actions.myCorrections().catch(() => undefined);
+    await reconcileTrackingHold().catch(() => undefined);
   },
   async myCorrections() {
     const r = await cachedRead('corrections', canRequestCorrection(get().bootstrap), () => api.myCorrections(), (x) => (Array.isArray(x) ? parseCorrections(x) : null));
@@ -2481,6 +2506,76 @@ export const actions = {
       if (ci) out[o.operationId] = { date: typeof ci.payload.date === 'string' ? ci.payload.date : null };
     }
     return out;
+  },
+  /**
+   * Simulator round 6 R2: refused changes that wait for a day's correction — the day's check-in refused for good in a
+   * way a correction fixes, with a correction waiting or still allowed for that date (the same rule that keeps the
+   * day's points, core/tracking/holds.ts). GOES: a visit step refused ATTENDANCE_REQUIRED / DAY_CHECKED_OUT inside such
+   * a day, or held DEPENDENCY_REFUSED on one (directly on the check-in for a visit step; through a visit step for a
+   * completion, task, form, claim …): it goes again by itself once the server has the day (requeueAfterDayCheckIn and
+   * the engine's release of what waited on it). DAY: a change of the day itself (a break, field work) held on the
+   * check-in: a correction carries only the times, so it never goes by itself — but it is not removed while the
+   * correction may still come (the Sync card says so). `settled`: refused check-ins whose day the server now has (the
+   * correction was applied) and whose waiting changes are only that day's own: the Sync card offers to remove them.
+   */
+  async correctionWaits(ops: readonly OutboxOperation[]): Promise<{ waits: Record<string, { date: string; kind: 'GOES' | 'DAY' }>; settled: string[]; applied: Record<string, string> }> {
+    const checkIns = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED' && typeof o.payload.checkInAt === 'string');
+    if (!checkIns.some((o) => o.status === 'FAILED')) return { waits: {}, settled: [], applied: {} };
+    const dates = checkIns.map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
+    const [rows, days] = await Promise.all([
+      repos.fieldRecords.list('attendance_correction').catch(() => []),
+      dates.length ? repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, dates[0]!).catch(() => []) : Promise.resolve([]),
+    ]);
+    const serverDates = new Set(days.map((d) => d.date));
+    const held = new Set(
+      trackingHolds(ops, rows.map((r) => correctionState(r.record)), serverDates, get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn())
+        .filter((h) => h.reason === 'CORRECTION')
+        .map((h) => h.date),
+    );
+    const byId = new Map(ops.map((o) => [o.operationId, o]));
+    const heldDate = (o: OutboxOperation) => (o.entity === 'attendance' && o.op === 'CREATE' && o.status === 'FAILED' && held.has(String(o.payload.date ?? '')) ? String(o.payload.date) : null);
+    const resolve = (o: OutboxOperation, depth: number): { date: string; kind: 'GOES' | 'DAY' } | null => {
+      if (depth > 12 || o.status !== 'FAILED') return null;
+      const d = (o.lastErrorDetails ?? {}) as { dependsOn?: unknown; reason?: unknown };
+      if (o.lastErrorCode === DEPENDENCY_REFUSED) {
+        const head = byId.get(typeof d.dependsOn === 'string' ? d.dependsOn : (o.dependsOn ?? ''));
+        if (!head) return null;
+        const date = heldDate(head);
+        if (date) return o.entity === 'visit' ? { date, kind: 'GOES' } : o.entity === 'attendance' && o.entityId === head.entityId ? { date, kind: 'DAY' } : null;
+        const up = resolve(head, depth + 1);
+        // what follows a visit step goes with it; a day's own change (a break end after its start) stays with the day
+        return up && (up.kind === 'GOES' || (o.entity === 'attendance' && o.entityId === head.entityId)) ? up : null;
+      }
+      if (o.entity === 'visit' && (d.reason === 'ATTENDANCE_REQUIRED' || d.reason === 'DAY_CHECKED_OUT')) {
+        const ci = checkIns.filter((c) => String(c.payload.checkInAt) <= o.clientTime).sort((a, b) => (String(a.payload.checkInAt) < String(b.payload.checkInAt) ? -1 : 1)).at(-1);
+        const date = ci ? heldDate(ci) : null;
+        return date ? { date, kind: 'GOES' } : null;
+      }
+      return null;
+    };
+    const waits: Record<string, { date: string; kind: 'GOES' | 'DAY' }> = {};
+    for (const o of ops) {
+      if (o.status !== 'FAILED' || (o.entity === 'attendance' && o.op === 'CREATE')) continue;
+      const w = resolve(o, 0);
+      if (w) waits[o.operationId] = w;
+    }
+    const settledOps = checkIns.filter((o) => o.status === 'FAILED' && isFinalRefusal(o) && serverDates.has(String(o.payload.date ?? '')) && onlyDayChangesWaitOn(o, ops));
+    // L6: that day's own changes held on such a check-in (check-out, breaks) go with it when it is removed
+    const applied: Record<string, string> = {};
+    for (const ci of settledOps) {
+      const ids = new Set([ci.operationId]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const o of ops) {
+          if (o.status === 'FAILED' && o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId)) {
+            ids.add(o.operationId);
+            applied[o.operationId] = String(ci.payload.date);
+            grew = true;
+          }
+        }
+      }
+    }
+    return { waits, settled: [...new Set(settledOps.map((o) => String(o.payload.date)))], applied };
   },
   // ---------- PHASE10 N.10: custom records, standalone forms, drafts (§11.2, §3.3) ----------
   /** Published entities (`GET /entities`), last good copy offline. */
@@ -3451,7 +3546,9 @@ const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
   sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater],
+    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
+    // Security audit 4 P2: the work window and its start name the person (sign-out and wipe leave nothing of them).
+    TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY],
   wipeKv: [],
 };
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
@@ -4268,6 +4365,31 @@ async function requeueAfterDayCheckIn(): Promise<number> {
 }
 const refusedForGood = (o: OutboxOperation) => o.status === 'FAILED' && isFinalRefusal(o);
 /**
+ * Simulator round 6 L6: what still waits (through dependsOn) on a refused check-in is only that day's own changes
+ * (check-out, breaks) — no visit step, record or claim, which would be removed with it.
+ */
+function onlyDayChangesWaitOn(checkIn: OutboxOperation, ops: readonly OutboxOperation[]): boolean {
+  const ids = new Set([checkIn.operationId]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of ops) {
+      if (o.dependsOn && ids.has(o.dependsOn) && !ids.has(o.operationId) && o.status !== 'SYNCED' && o.status !== 'SYNCING') {
+        if (o.entity !== 'attendance' || o.entityId !== checkIn.entityId) return false;
+        ids.add(o.operationId);
+        grew = true;
+      }
+    }
+  }
+  return true;
+}
+/** Simulator round 6 L6: a refused check-in whose day the server now has (its correction was applied). */
+async function settledCheckIn(o: OutboxOperation | undefined, ops: readonly OutboxOperation[]): Promise<boolean> {
+  if (!o || o.entity !== 'attendance' || o.op !== 'CREATE' || !refusedForGood(o) || typeof o.payload.date !== 'string') return false;
+  if (!onlyDayChangesWaitOn(o, ops)) return false;
+  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []);
+  return days.some((d) => d.date === o.payload.date);
+}
+/**
  * Code review H1 re-check: a correction request an earlier build made wait for its day's check-in, refused
  * DEPENDENCY_REFUSED when that check-in was refused for good — it goes now, on its own (the correction fixes that day).
  */
@@ -4319,7 +4441,7 @@ async function holdInputsKey(): Promise<string | null> {
        || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) || ':' || IFNULL(SUM(IFNULL(version, 0)), 0) FROM attendance)
        || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) FROM field_records WHERE entity = 'attendance_correction') AS k`,
   );
-  return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}` : null;
+  return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}` : null;
 }
 async function reconcileTrackingHold(): Promise<void> {
   const key = await holdInputsKey().catch(() => null);
@@ -4327,8 +4449,18 @@ async function reconcileTrackingHold(): Promise<void> {
   const [ops, rows] = await Promise.all([engine.listOperations(), repos.fieldRecords.list('attendance_correction').catch(() => [])]);
   const checkInDates = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED').map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
   const days = checkInDates.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, checkInDates[0]!) : [];
-  await gpsBuffer().setHolds(trackingHolds(ops, rows.map((r) => correctionState(r.record)), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now()));
+  await gpsBuffer().setHolds(trackingHolds(ops, rows.map((r) => correctionState(r.record)), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn()));
   holdsKey = key;
+}
+/** Simulator round 6 R1: the organization's correction window (policy attendance.correctionWindowDays). */
+function correctionWindowDays(): unknown {
+  return (get().bootstrap?.policy?.attendance as { correctionWindowDays?: unknown } | undefined)?.correctionWindowDays;
+}
+/** Whether a new correction may still be asked for a date (today, in the organization's days). */
+function correctionOpenOn(): (date: string) => boolean {
+  const today = todayStr();
+  const days = correctionWindowDays();
+  return (date) => correctionAllowed(date, today, days);
 }
 /** Code review re-check P2: the server's rows of my corrections, kept with the phone's own (not over unsent work). */
 async function storeCorrections(rows: readonly CorrectionRow[]): Promise<void> {

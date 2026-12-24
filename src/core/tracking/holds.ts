@@ -11,9 +11,11 @@
  *  - its check-in still on the phone and not refused for good → held (reason CHECK_IN);
  *  - refused for good in a way a correction fixes (day closed, another date, marked by a correction without times,
  *    refused twice) → held while a correction WITH a check-in time is possible, waiting, or approved but its day not
- *    pulled yet (reason CORRECTION); released when every such correction of that date was rejected or cancelled (the
- *    server would not keep the points). An approved correction alone proves nothing: a day marked present by a
- *    correction without times has one, and gives the points no interval;
+ *    pulled yet (reason CORRECTION). Simulator round 6 R1: a rejected or cancelled request does not release them while
+ *    a NEW request for that date is still allowed (`correctionOpen`: the organization's correction window) and the
+ *    check-in is still on the phone (removing it ends the hold) — a second request may be approved, and its day then
+ *    keeps the route. An approved correction alone proves nothing: a day marked present by a correction without times
+ *    has one, and gives the points no interval;
  *  - otherwise → not held (the server decides).
  * Each hold ends by itself at the check-in time + the retention (older points are dropped by the server anyway).
  */
@@ -28,7 +30,7 @@ const isCheckIn = (o: OutboxOperation) => o.entity === 'attendance' && o.op === 
 const at = (o: OutboxOperation) => (typeof o.payload.checkInAt === 'string' ? o.payload.checkInAt : null);
 
 /** The check-in refused for good can still be fixed by a correction for this date (null: it cannot). */
-function correctableDate(o: OutboxOperation): string | null {
+export function correctableDate(o: OutboxOperation): string | null {
   const c = correctionNeeded(o);
   if (c) return c.date ?? (typeof o.payload.date === 'string' ? o.payload.date : null);
   if (checkInMarkedByCorrection(o) || checkInRefusedAgain(o)) return typeof o.payload.date === 'string' ? o.payload.date : null;
@@ -47,6 +49,7 @@ export function correctionState(record: Record<string, unknown>): CorrectionStat
  */
 export function trackingHolds(
   ops: readonly OutboxOperation[], corrections: readonly CorrectionState[], serverDates: ReadonlySet<string>, retentionDays: number | null | undefined, now: number,
+  correctionOpen: (date: string) => boolean = () => false,
 ): HeldDay[] {
   const keepMs = (retentionDays && retentionDays > 0 ? retentionDays : DEFAULT_RETENTION_DAYS) * 86_400_000;
   const checkIns = ops.filter((o) => isCheckIn(o) && at(o)).sort((a, b) => (at(a)! < at(b)! ? -1 : 1));
@@ -63,7 +66,7 @@ export function trackingHolds(
       if (day && !serverDates.has(day)) {
         const timed = corrections.filter((c) => c.date === day && c.givesCheckIn);
         const allAgainst = timed.length > 0 && timed.every((c) => c.status !== null && DECIDED_AGAINST.has(c.status));
-        if (!allAgainst) reason = 'CORRECTION';
+        if (!allAgainst || correctionOpen(day)) reason = 'CORRECTION';
       }
     }
     if (!reason) return;
@@ -77,4 +80,14 @@ export function trackingHolds(
     out.push({ date, from, until, reason, expiresAt });
   });
   return out;
+}
+
+/** Organization days back a correction may still be asked for (policy `attendance.correctionWindowDays`, server default 7). */
+export const DEFAULT_CORRECTION_WINDOW_DAYS = 7;
+/** Whether a new correction request for `date` is still allowed on `today` (both organization days, YYYY-MM-DD). */
+export function correctionAllowed(date: string, today: string, windowDays: unknown): boolean {
+  const days = typeof windowDays === 'number' && Number.isFinite(windowDays) && windowDays >= 0 ? windowDays : DEFAULT_CORRECTION_WINDOW_DAYS;
+  const d = Date.parse(`${date}T00:00:00Z`);
+  const t = Date.parse(`${today}T00:00:00Z`);
+  return Number.isFinite(d) && Number.isFinite(t) && d <= t && d >= t - days * 86_400_000;
 }

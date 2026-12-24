@@ -72,7 +72,9 @@ export const TRACKING_WINDOW_START_KEY = 'tracking.windowStart';
 export async function decideWindowStart(userId: string | null, day: string | null, start: number | null, clockOffsetMs: number | null): Promise<number | null> {
   if (start === null || !Number.isFinite(start)) return null;
   const allowance = typeof clockOffsetMs === 'number' && Number.isFinite(clockOffsetMs) ? Math.min(0, clockOffsetMs) : 0;
-  let from = start + allowance;
+  // Simulator round 6: never a start later than the phone's own now (a server time ahead of a phone whose offset is not
+  // known yet would else drop the person's first points of the day).
+  let from = Math.min(start + allowance, Date.now());
   const saved = await kv.getJSON<{ userId?: unknown; day?: unknown; from?: unknown }>(TRACKING_WINDOW_START_KEY).catch(() => null);
   if (saved && saved.userId === userId && saved.day === day && typeof saved.from === 'number' && saved.from < from) from = saved.from;
   await kv.setJSON(TRACKING_WINDOW_START_KEY, { userId, day, from }).catch(() => undefined);

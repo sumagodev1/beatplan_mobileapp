@@ -91,14 +91,14 @@ describe('#5 a check-in refused because the day was marked by a correction witho
     expect(screen.queryByTestId('discard-op')).toBeNull();
     expect(screen.queryByTestId('op-check-in-retry')).toBeNull();
     fireEvent.press(await screen.findByTestId('op-request-correction'));
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date: '2026-12-22', kind: 'WRONG_TIME', in: clock(IN), out: clock(OUT) } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date: '2026-12-22', kind: 'WRONG_TIME', in: clock(IN), inAt: IN, out: clock(OUT), outAt: OUT } });
     expect(rawKeysOnScreen()).toEqual([]);
   });
   it('no check-out on the phone yet: a missed check-in with the check-in time only', async () => {
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ id: 'day-1', date: '2026-12-22', checkInAt: IN, checkOutAt: null } as Attendance as never);
     await open(marked);
     fireEvent.press(await screen.findByTestId('op-request-correction'));
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date: '2026-12-22', kind: 'MISSED_CHECK_IN', in: clock(IN) } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date: '2026-12-22', kind: 'MISSED_CHECK_IN', in: clock(IN), inAt: IN } });
   });
   it('the correction request opens filled in (kind, date, times) and sends them in the organization\'s zone', async () => {
     const req = jest.spyOn(actions, 'requestCorrection').mockResolvedValue('k1' as never);

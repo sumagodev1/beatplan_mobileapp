@@ -620,7 +620,13 @@
     "checkOutMarkedByCorrectionNoTime": "{{date}} was marked by a correction without times, so this check-out cannot be added on its own. It stays on this phone: ask for an {{attendance}} correction with your check-out time.",
     "correctionWaiting": "A correction for {{date}} is waiting for {{approval}}.",
     "correctionWaitingSend": "A correction for {{date}} is on this phone, waiting to be sent.",
-    "openRecord": "Open {{record}}"
+    "openRecord": "Open {{record}}",
+    "waitsForCorrection": "It waits for the {{attendance}} correction of {{date}}. Nothing to do here: it is sent by itself once the correction is accepted. If no correction of that day is waiting, ask for one on the check-in card.",
+    "dayWaitsForCorrection": "It belongs to your {{attendance}} day of {{date}}, which waits for a correction. A correction carries only the check-in and check-out times, so this change is not sent; it stays on this phone until the correction is decided. Nothing to do now.",
+    "correctionApplied": "The correction of {{date}} was applied: the server has that day's times. This copy is no longer needed; you can remove it (its check-out goes with it).",
+    "correctionAppliedCheckOut": "The correction of {{date}} was applied: the server has that day's times. This check-out is no longer needed; it is removed together with that day's check-in.",
+    "correctionRejected": "The last correction of {{date}} was rejected. You can ask again.",
+    "correctionAppliedDayChange": "The correction of {{date}} was applied with that day's check-in and check-out times only, so this change of that day cannot be sent. It is removed together with that day's check-in."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

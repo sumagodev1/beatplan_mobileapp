@@ -329,7 +329,7 @@ describe('#5 a day marked present by a correction without times', () => {
 });
 
 describe('#6 the points of each day wait on the phone (real outbox, the app\'s buffer)', () => {
-  it('a check-in on the phone holds its day; refused for good it holds for the correction; rejected, nothing is held', async () => {
+  it('a check-in on the phone holds its day; refused for good it holds for the correction; rejected, still held while a new request is allowed (H5 R1)', async () => {
     const mem = new MemorySampleStore();
     setGpsStoreForTests(mem);
     try {
@@ -342,11 +342,12 @@ describe('#6 the points of each day wait on the phone (real outbox, the app\'s b
       await (await db()).runAsync("UPDATE outbox SET status='FAILED', last_error_code='INVALID_TRANSITION', last_error_details=? WHERE operation_id=?", [JSON.stringify({ reason: 'DAY_CLOSED', date: ci.payload.date }), ci.operationId]);
       await actions.uploadGps(true);
       expect((await mem.getState()).holds).toMatchObject([{ from: ci.payload.checkInAt, reason: 'CORRECTION' }]);
-      // the correction with its time is rejected (stored as the corrections list brings it): nothing to wait for any more
-      // (an approval releases them through the day the attendance pull brings: h1Recheck.test.tsx P2)
+      // the correction with its time is rejected (stored as the corrections list brings it): today a new request is
+      // still allowed, so the points still wait (H5 R1; an approval releases them through the day the attendance pull
+      // brings: h1Recheck.test.tsx P2; the end of the correction window: h5Round6.test.tsx)
       await repos.fieldRecords.put({ entity: 'attendance_correction', id: 'c1', dataset: 'corrections', version: 2, record: { id: 'c1', date: ci.payload.date, status: 'REJECTED', requested: { checkInAt: ci.payload.checkInAt } } });
       await actions.uploadGps(true);
-      expect((await mem.getState()).holds).toEqual([]);
+      expect((await mem.getState()).holds).toMatchObject([{ from: ci.payload.checkInAt, reason: 'CORRECTION' }]);
     } finally {
       setGpsStoreForTests(null);
     }

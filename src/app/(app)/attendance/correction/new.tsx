@@ -21,6 +21,16 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../../ui/theme
 type Kind = (typeof CORRECTION_KINDS)[number];
 /** Evidence files per correction (§11.3 `evidenceFileIds` ≤ 5). */
 const MAX_EVIDENCE = 5;
+/**
+ * Simulator round 6 L1: the form picks minutes; when the chosen minute is the one of the phone's own recorded time
+ * (`exact`, passed from the Sync card), that exact time is sent — its seconds are not cut off (nor the points in them).
+ */
+function exactWithin(minute: string | null, exact: unknown): string | null {
+  if (!minute || typeof exact !== 'string') return minute;
+  const m = Date.parse(minute);
+  const e = Date.parse(exact);
+  return Number.isFinite(m) && Number.isFinite(e) && e >= m && e < m + 60_000 ? new Date(e).toISOString() : minute;
+}
 /** The calendar day after `date` (YYYY-MM-DD). */
 const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
@@ -46,7 +56,7 @@ function CorrectionForm() {
   const theme = useTheme();
   const errorText = useErrorText();
   // Code review H1 #5: opened from a refused check-in, the request comes filled in with the phone's times.
-  const params = useLocalSearchParams<{ date?: string; kind?: string; in?: string; out?: string }>();
+  const params = useLocalSearchParams<{ date?: string; kind?: string; in?: string; out?: string; inAt?: string; outAt?: string }>();
   const hhmm = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
   const today = useOrgToday();
   const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
@@ -97,8 +107,8 @@ function CorrectionForm() {
     if (kind === 'MISSED_CHECK_OUT' && !outTime) e.requestedCheckOutAt = t('correction.err.time');
     if (kind === 'WRONG_TIME' && !inTime && !outTime) e.requestedCheckInAt = t('correction.err.time');
     if (kind === 'WORK_TYPE' && !workType) e.workTypeCode = t('correction.err.workType');
-    const inAt = wantsIn && inTime ? zonedInstant(date, inTime, zone) : null;
-    const outAt = wantsOut && outTime ? zonedInstant(outNextDay ? dayAfter(date) : date, outTime, zone) : null;
+    const inAt = exactWithin(wantsIn && inTime ? zonedInstant(date, inTime, zone) : null, params.inAt);
+    const outAt = exactWithin(wantsOut && outTime ? zonedInstant(outNextDay ? dayAfter(date) : date, outTime, zone) : null, params.outAt);
     // The server takes no time that has not come yet (a check-out next morning is asked for once the morning came).
     if (inAt && Date.parse(inAt) > Date.now()) e.requestedCheckInAt = t('correction.err.future');
     if (outAt && Date.parse(outAt) > Date.now()) e.requestedCheckOutAt = t('correction.err.future');

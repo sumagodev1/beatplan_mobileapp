@@ -252,7 +252,8 @@ describe('1: a refused completion sent again keeps where it was recorded', () =>
 });
 
 describe('2: the tracking window starts on the phone\'s clock and never later for the same person and day', () => {
-  const START = Date.parse('2026-12-24T04:00:00Z');
+  // H5: a start is never later than the phone's now — the check-in of these cases lies 6 hours back.
+  const START = Math.floor(Date.now() / MIN) * MIN - 6 * 60 * MIN;
   beforeEach(() => AsyncStorage.removeItem('tracking.windowStart'));
   it('a phone 5 minutes behind starts 5 minutes earlier; after a restart (offset unknown) it stays there', async () => {
     expect(await decideWindowStart('u-1', '2026-12-24', START, -5 * MIN)).toBe(START - 5 * MIN);
@@ -266,9 +267,10 @@ describe('2: the tracking window starts on the phone\'s clock and never later fo
     const s = (t: number) => ({ t: new Date(t).toISOString(), lat: 1, lng: 2, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' as never });
     expect(splitByWindow([s(START - 1000), s(START + 1000)], { active: true, until: null, from }).inside).toHaveLength(1);
     await decideWindowStart('u-1', '2026-12-24', START, -60 * MIN);
-    // yesterday's early start never reaches into the next day, nor another person's
-    expect(await decideWindowStart('u-1', '2026-12-25', START + 24 * 60 * MIN, null)).toBe(START + 24 * 60 * MIN);
-    expect(await decideWindowStart('u-2', '2026-12-25', START + 24 * 60 * MIN, null)).toBe(START + 24 * 60 * MIN);
+    // one day's start never reaches into another day, nor another person's (H5: days before, since a start is never
+    // later than the phone's now)
+    expect(await decideWindowStart('u-1', '2026-12-23', START - 24 * 60 * MIN + 90 * MIN, null)).toBe(START - 24 * 60 * MIN + 90 * MIN);
+    expect(await decideWindowStart('u-2', '2026-12-23', START - 24 * 60 * MIN + 120 * MIN, null)).toBe(START - 24 * 60 * MIN + 120 * MIN);
   });
   it('the app saves the window from the day\'s check-in minus the offset of a slow phone', async () => {
     useApp.setState({ clockOffsetMs: -4 * MIN, trackingConfig: { ...(useApp.getState().trackingConfig ?? {}) } as never });

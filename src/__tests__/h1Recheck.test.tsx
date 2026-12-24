@@ -166,13 +166,18 @@ describe('P2: the points of a day refused for good wait for its correction — r
     expect(mem.rows.filter((r) => r.sentAt == null)).toHaveLength(0);
   });
 
-  it('rejected: the decision is read with the sync (corrections list kept on the phone) and the hold ends', async () => {
+  it('rejected: the decision is read with the sync; the points stay held while a new request is allowed (H5 R1) — removing the check-in ends the hold', async () => {
     const { corr } = await heldDay();
     const now = Date.now();
     jest.spyOn(Date, 'now').mockImplementation(() => now + 31 * 60_000); // the list is read at most every 30 minutes
     await decide(corr, 'REJECTED');
     await sync();
     expect((await repos.fieldRecords.get('attendance_correction', corr))?.record.status).toBe('REJECTED');
+    expect((await mem.getState()).holds).toMatchObject([{ reason: 'CORRECTION' }]);
+    expect(mem.rows.filter((r) => r.sentAt == null)).toHaveLength(3);
+    const create = (await ops()).find((o) => o.entity === 'attendance' && o.op === 'CREATE')!;
+    expect(await actions.discardUnsendableOp(create.operationId)).not.toBeNull();
+    await sync();
     expect((await mem.getState()).holds).toEqual([]);
   });
 
@@ -276,7 +281,7 @@ describe('#5 on the real store: a day marked present by a correction — the Syn
     expect(within(card).queryByTestId('retry-op')).toBeNull();
     fireEvent.press(await within(card).findByTestId('op-request-correction'));
     const clock = (iso: string) => zonedParts(iso, zone())!.time;
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(day.checkInAt!), out: clock(day.checkOutAt!) } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(day.checkInAt!), inAt: day.checkInAt!, out: clock(day.checkOutAt!), outAt: day.checkOutAt! } });
     await waitFor(() => expect(screen.getByTestId('op-check-in-marked-by-correction')).toBeTruthy());
     view.unmount();
   });
