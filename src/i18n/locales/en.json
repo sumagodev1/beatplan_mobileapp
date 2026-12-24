@@ -1047,7 +1047,11 @@
       "fingerprint": "fingerprint",
       "iris": "iris scan",
       "generic": "biometrics"
-    }
+    },
+    "signInNeedsInternet": "Signing in again needs the internet. You stay signed in and nothing on this phone changes: your work waits here and is sent as before. Unlock with {{method}}, or try again when you are online.",
+    "signInAgainTitle": "Sign in again?",
+    "signInAgainDayOpen": "You are checked in. Until you have signed in again, no location is recorded.",
+    "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again."
   },
   "previousUser": {
     "title": "Unsynced work from another user",

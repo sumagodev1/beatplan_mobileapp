@@ -220,6 +220,24 @@ describe('biometric lock', () => {
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false, orgCode: 'DEMO' });
     expect(wipeDatabase).not.toHaveBeenCalled();
   });
+
+  it('Android report 1 K7: offline, "sign in with OTP or password" does not sign out — session, lock and tokens stay', async () => {
+    await signIn();
+    useApp.setState({ locked: true, online: false });
+    const token = mockSecure.get(KEYS.refreshToken);
+    await expect(actions.lockFallbackToLogin()).resolves.toBe(false);
+    expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
+    expect(mockSecure.get(KEYS.refreshToken)).toBe(token);
+    await expect(actions.lockFallbackImpact()).resolves.toMatchObject({ online: false });
+    // the offline unlock (biometric / device credential) still works
+    await expect(actions.unlock({ prompt: 'p', cancel: 'c', fallback: 'f' })).resolves.toBe('success');
+    expect(useApp.getState().locked).toBe(false);
+    // online it signs out as before (keeping the data)
+    useApp.setState({ locked: true, online: true });
+    await expect(actions.lockFallbackToLogin()).resolves.toBe(true);
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
+    expect(wipeDatabase).not.toHaveBeenCalled();
+  });
 });
 
 describe('simulator M7 / M14, review LOW 5: what runs after sign-in and after a cold start', () => {

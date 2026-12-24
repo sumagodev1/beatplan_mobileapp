@@ -92,7 +92,7 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
@@ -1551,9 +1551,23 @@ export const actions = {
     }
     return result;
   },
-  /** Fallback when biometrics fail: re-login with OTP/password. Unsynced work stays (encrypted). */
-  async lockFallbackToLogin() {
+  /**
+   * Fallback when biometrics fail: re-login with OTP/password. Unsynced work stays (encrypted).
+   * Android report 1 K7: signing in needs the internet — offline nothing happens (false): the session, the queue and the
+   * tracking stay as they are and the lock screen explains it. A revoked device / session still ends elsewhere.
+   */
+  async lockFallbackToLogin(): Promise<boolean> {
+    if (!get().online) return false;
     await endSession(null);
+    return true;
+  },
+
+  /** K7: what signing in again would interrupt — the open day (tracking stops until the next sign-in) and unsent work. */
+  async lockFallbackImpact(): Promise<{ online: boolean; dayOpen: boolean; work: PendingWork | null }> {
+    const window = await loadTrackingWindow().catch(() => null);
+    const day = await actions.workingDay().then((w) => w.day).catch(() => null);
+    const work = await pendingWorkOnPhone().catch(() => null);
+    return { online: get().online, dayOpen: !!window?.active || (!!day?.checkInAt && !day.checkOutAt), work };
   },
 
   /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */

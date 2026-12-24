@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, useApp } from '../core/app';
+import { actions, pendingWorkTotal, useApp } from '../core/app';
 import { LOCK_POLICY } from '../core/security/lockPolicy';
 import { Body, Button, Screen, Title } from '../ui/components';
 import { InlineError } from '../ui/authComponents';
 import { biometricMethodKey } from '../ui/authFlow';
+import { pendingWorkList } from '../ui/logout';
 
-/** MB-04 biometric lock. Fallback is a fresh OTP/password sign-in; unsynced work is kept. */
+/**
+ * MB-04 biometric lock. Fallback is a fresh OTP/password sign-in; unsynced work is kept.
+ * Android report 1 K7: offline the fallback does not sign out (signing in needs the internet; the session, the queue and
+ * the tracking stay as they are); online it first says what signing in again interrupts (open day, unsent work).
+ */
 export default function Unlock() {
   const { t } = useTranslation();
   const kind = useApp((s) => s.biometric.kind);
@@ -16,12 +21,27 @@ export default function Unlock() {
   const [busy, setBusy] = useState(false);
   const [attempts, setAttempts] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [offlineHelp, setOfflineHelp] = useState(false);
+  const online = useApp((s) => s.online);
   const prompted = useRef(false);
 
-  const fallback = useCallback(async () => {
-    await actions.lockFallbackToLogin();
-    router.replace('/(auth)/login');
+  const signInAgain = useCallback(async () => {
+    if (await actions.lockFallbackToLogin()) router.replace('/(auth)/login');
+    else setOfflineHelp(true);
   }, []);
+
+  const fallback = useCallback(async () => {
+    const impact = await actions.lockFallbackImpact();
+    if (!impact.online) return setOfflineHelp(true);
+    setOfflineHelp(false);
+    const total = impact.work ? pendingWorkTotal(impact.work) : 0;
+    if (!impact.dayOpen && !total) return signInAgain();
+    const lines = [impact.dayOpen ? t('biometric.signInAgainDayOpen') : null, total && impact.work ? t('biometric.signInAgainWork', { list: pendingWorkList(t, impact.work) }) : null];
+    Alert.alert(t('biometric.signInAgainTitle'), lines.filter(Boolean).join('\n\n'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('biometric.fallback'), onPress: () => void signInAgain() },
+    ]);
+  }, [signInAgain, t]);
 
   const unlock = useCallback(async () => {
     setBusy(true);
@@ -49,6 +69,7 @@ export default function Unlock() {
       <Title>{t('biometric.lockedTitle')}</Title>
       <Body muted>{t('biometric.lockedBody', { method })}</Body>
       <InlineError message={error} />
+      {offlineHelp && !online ? <Body testID="unlock-offline">{t('biometric.signInNeedsInternet', { method })}</Body> : null}
       <Button testID="unlock-button" title={t('biometric.unlock')} onPress={unlock} loading={busy} />
       <Button testID="unlock-fallback" title={t('biometric.signInAgain')} variant={attempts >= LOCK_POLICY.maxPromptAttempts ? 'primary' : 'ghost'} onPress={fallback} />
     </Screen>
