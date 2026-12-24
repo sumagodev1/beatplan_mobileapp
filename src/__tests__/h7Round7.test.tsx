@@ -16,7 +16,7 @@ import { orgTimeZone, zonedParts } from '../core/orgTime';
 import type { OutboxOperation, PushRequestItem, PushResult } from '../core/sync/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
-import i18n, { formatDate } from '../i18n';
+import i18n, { formatDate, formatTime } from '../i18n';
 import en from '../i18n/locales/en.json';
 import hi from '../i18n/locales/hi.json';
 import mr from '../i18n/locales/mr.json';
@@ -186,7 +186,7 @@ describe('round 7 S2: a break held on the day\'s check-in is never taken for a c
     expect(router.push).toHaveBeenLastCalledWith(want);
     // the check-out's own card (if it is held on the check-in) says its own time
     for (const c of cardWith('op-check-out-marked-by-correction')) {
-      expect(within(c).getByTestId('op-check-out-marked-by-correction')).toHaveTextContent(new RegExp(clock(outAt).replace(':', '[:.]')));
+      expect(within(c).getByTestId('op-check-out-marked-by-correction')).toHaveTextContent(tr('sync.checkOutMarkedByCorrection', { date: formatDate(date, 'en'), time: formatTime(outAt, 'en') }));
     }
     expect(ci.status).toBe('FAILED');
     view.unmount();
