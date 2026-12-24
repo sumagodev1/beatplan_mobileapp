@@ -46,7 +46,7 @@ import type { BackgroundSample, PushAdapter } from './native/types';
 import type { Attendance, Customer, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
-import { refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
+import { DUPLICATE_SUSPECTED, refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
 import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
@@ -1963,6 +1963,29 @@ export const actions = {
     const payload = updatePayload(before, input);
     if (opts.duplicateOverride) payload.duplicateOverride = opts.duplicateOverride;
     const photos = opts.photos ?? [];
+    // Phase 11 (same way out as a record): a customer the server never took (its CREATE refused — a date of year 0027 —
+    // nothing stored) goes again as its CREATE with the corrected whole customer, under a new operation id in the same
+    // queue place. What waited on it (unplanned visits and their steps, files, forms) waits on that again and goes
+    // after it; its own earlier edits (an older build queued them as UPDATEs) are in the new CREATE and close. Never an
+    // UPDATE that would wait on the refused CREATE for ever.
+    const refused = before.version == null ? await refusedCustomerCreate(id) : null;
+    if (refused && (Object.keys(payload).length || refused.edits.length)) {
+      const whole = { ...before, ...input };
+      const override = opts.duplicateOverride ?? (refused.create.payload.duplicateOverride as DuplicateOverride | undefined) ?? null;
+      const sent = await engine.resubmitWithPayload(refused.create.operationId, createPayload(whole, override), {
+        replace: true,
+        alongside: async (next) => {
+          await engine.closeForRecreate(refused.edits, next.operationId);
+          await repos.customers.upsert(whole);
+          for (const f of photos) await fileQueue.add({ ...f, purpose: 'CUSTOMER_PHOTO', parentType: 'customer', parentId: id, ownerEntityId: id });
+        },
+      });
+      if (sent) {
+        if (photos.length) await refreshCounts();
+        await afterLocalWrite();
+        return true;
+      }
+    }
     if (Object.keys(payload).length === 0) {
       if (!photos.length) return false;
       // Only new photos: no record change to send; they upload once the customer is on the server. Review LOW 4: all of
@@ -4059,6 +4082,16 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
  * dependsOn of a new op: its own record's unsynced CREATE first (the record must exist), else the newest unsynced
  * CREATE of a record it refers to, else (`ownPrevious`) its own record's previous unsynced op.
  */
+/**
+ * Phase 11: a customer's CREATE the server refused (not a suspected duplicate: that one has its own answer), with the
+ * customer's later field edits still on the phone (folded into the CREATE when it goes again); null when there is none.
+ */
+async function refusedCustomerCreate(id: string): Promise<{ create: OutboxOperation; edits: OutboxOperation[] } | null> {
+  const unsent = await engine.unsyncedOpsFor(id);
+  const create = unsent.find((o) => o.entity === 'customer' && o.op === 'CREATE' && o.status === 'FAILED' && o.lastErrorCode !== DUPLICATE_SUSPECTED);
+  if (!create) return null;
+  return { create, edits: unsent.filter((o) => o.entity === 'customer' && o.op === 'UPDATE' && o.seq > create.seq) };
+}
 async function dependencyOf(op: NewOperation, ownPrevious = true): Promise<string | null> {
   const own = await engine.unsyncedOpsFor(op.entityId);
   const create = own.find((o) => o.op === 'CREATE');

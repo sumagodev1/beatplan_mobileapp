@@ -160,3 +160,72 @@ describe('the mock refuses as the server does', () => {
     ]);
   });
 });
+
+describe('a refused customer CREATE comes free through the real outbox', () => {
+  it('refused with two waiting unplanned visits → corrected → the customer and both visits on the server exactly once', async () => {
+    const id = await actions.createCustomer(input({ openedOn: '0027-01-26' }));
+    const v1 = await actions.createUnplannedVisit(id, null);
+    const v2 = await actions.createUnplannedVisit(id, null);
+    await sync();
+    const create = (await ops()).find((o) => o.entityId === id && o.op === 'CREATE')!;
+    expect([create.status, create.lastErrorCode]).toEqual(['FAILED', 'VALIDATION_FAILED']);
+    expect((await server()).records.customer[id]).toBeUndefined();
+    // the visits wait for the customer (not sent, nothing lost)
+    expect((await ops()).filter((o) => [v1, v2].includes(o.entityId)).every((o) => o.status !== 'SYNCED')).toBe(true);
+    expect(Object.keys((await server()).records.visit).filter((k) => [v1, v2].includes(k))).toEqual([]);
+
+    const before = (await repos.customers.get(id))!;
+    await actions.updateCustomer(id, { ...input({ openedOn: '2027-01-26' }), name: before.name });
+    // no UPDATE that would wait on the refused CREATE: one CREATE in the queue, with the corrected answer
+    const mine = (await ops()).filter((o) => o.entityId === id && o.status !== 'SYNCED');
+    expect(mine.map((o) => o.op)).toEqual(['CREATE']);
+    expect((mine[0]!.payload.customData as Record<string, unknown>).openedOn).toBe('2027-01-26');
+    expect(mine[0]!.operationId).not.toBe(create.operationId);
+
+    await sync();
+    await sync();
+    const all = await ops();
+    expect(all.filter((o) => o.status !== 'SYNCED')).toEqual([]);
+    const s = await server();
+    expect((s.records.customer[id]!.customData as Record<string, unknown>).openedOn).toBe('2027-01-26');
+    const visits = Object.values(s.records.visit).filter((v) => v.customerId === id);
+    expect(visits.map((v) => v.id).sort()).toEqual([v1, v2].sort());
+    // exactly once: each applied operation once, and no second customer with the same name
+    expect(Object.values(s.records.customer).filter((c) => c.name === 'Year Shop')).toHaveLength(1);
+    const applied = all.filter((o) => (o.entityId === id || [v1, v2].includes(o.entityId)) && o.resolution !== 'SUPERSEDED');
+    expect(new Set(applied.map((o) => o.operationId)).size).toBe(applied.length);
+  });
+
+  it('an UPDATE an older build queued behind the refused CREATE closes into the corrected CREATE (nothing waits for ever)', async () => {
+    const id = await actions.createCustomer(input({ openedOn: '0027-01-26' }, 'Old Build Shop'));
+    const create = (await ops()).find((o) => o.entityId === id && o.op === 'CREATE')!;
+    // what an older build queued: an UPDATE of another field, waiting on the CREATE
+    await engine.enqueue({ entity: 'customer', entityId: id, op: 'UPDATE', payload: { city: 'Nashik' }, baseVersion: null, dependsOn: create.operationId });
+    await repos.customers.upsert({ ...(await repos.customers.get(id))!, city: 'Nashik' });
+    await sync();
+    const stuck = (await ops()).filter((o) => o.entityId === id).sort((x, y) => x.seq - y.seq);
+    expect(stuck.map((o) => [o.op, o.status, o.lastErrorCode])).toEqual([['CREATE', 'FAILED', 'VALIDATION_FAILED'], ['UPDATE', 'FAILED', 'DEPENDENCY_REFUSED']]);
+    const now = (await repos.customers.get(id))!;
+    await actions.updateCustomer(id, { ...input({ openedOn: '2027-01-26' }, 'Old Build Shop'), city: now.city });
+    await sync();
+    expect((await ops()).filter((o) => o.entityId === id && o.status !== 'SYNCED')).toEqual([]);
+    const c = (await server()).records.customer[id]!;
+    expect([c.city, (c.customData as Record<string, unknown>).openedOn]).toEqual(['Nashik', '2027-01-26']);
+  });
+
+  it('a stored odd date the server already holds is sent back unchanged: an edit of another field is not blocked', async () => {
+    const id = await actions.createCustomer(input({ openedOn: '2026-01-01' }, 'Kept Shop'));
+    await sync();
+    // the server holds an odd date from before the rule (an import, an older version)
+    const raw = await server();
+    raw.records.customer[id]!.customData = { openedOn: '0027-01-26' };
+    await AsyncStorage.setItem('mock-server-state-v2', JSON.stringify(raw));
+    await repos.customers.upsert({ ...(await repos.customers.get(id))!, customData: { openedOn: '0027-01-26' } });
+    const c = (await repos.customers.get(id))!;
+    await actions.updateCustomer(id, { ...input(c.customData, 'Kept Shop'), phone: '9800000099' });
+    const upd = (await ops()).find((o) => o.entityId === id && o.op === 'UPDATE')!;
+    expect(upd.payload).not.toHaveProperty('customData');
+    await sync();
+    expect((await ops()).find((o) => o.operationId === upd.operationId)!.status).toBe('SYNCED');
+  });
+});
