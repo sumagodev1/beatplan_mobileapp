@@ -26,7 +26,8 @@ const path = require('node:path') as { join(...p: string[]): string; dirname(p: 
 
 /** React Native's own folder for temporary files (RCTTempFilePath), made once per app start. */
 const RN_TMP_DIR = 'ReactNative';
-const mockBox = { root: '' };
+/** `locked`: file name → how many more deletes of it fail (in use by the system). */
+const mockBox = { root: '', locked: {} as Record<string, number> };
 jest.mock('expo-file-system', () => {
   const nfs = jest.requireActual('node:fs') as NodeFs;
   const plain = (u: string) => u.replace(/^file:\/\//, '');
@@ -43,7 +44,14 @@ jest.mock('expo-file-system', () => {
     constructor(...parts: unknown[]) { this.uri = join(parts); }
     get exists() { return nfs.existsSync(plain(this.uri)) && !nfs.statSync(plain(this.uri)).isDirectory(); }
     get size() { return nfs.statSync(plain(this.uri)).size; }
-    delete() { nfs.rmSync(plain(this.uri)); }
+    delete() {
+      const name = this.uri.split('/').pop()!;
+      if ((mockBox.locked[name] ?? 0) > 0) {
+        mockBox.locked[name]! -= 1;
+        throw new Error('in use');
+      }
+      nfs.rmSync(plain(this.uri));
+    }
     copySync(to: File) { nfs.copyFileSync(plain(this.uri), plain(to.uri)); }
   }
   class Directory {
@@ -152,7 +160,7 @@ describe('round 7 S1: a sign-out keeps the folders libraries made, removes every
     await actions.logout(true);
     for (const f of left) expect([f, fs.existsSync(f)]).toEqual([f, false]);
     expect([...filesBelow(docs), ...filesBelow(cache), ...filesBelow(tmp)]).toEqual([]);
-    for (const d of [path.join(tmp, RN_TMP_DIR), path.join(cache, 'ImagePicker'), path.join(cache, 'image_cache', 'v2.ols100.1', '7'), path.join(cache, 'map-tiles', '15')]) expect([d, isDir(d)]).toEqual([d, true]);
+    for (const d of [path.join(tmp, RN_TMP_DIR), path.join(cache, 'ImagePicker'), path.join(cache, 'image_cache', 'v2.ols100.1', '7')]) expect([d, isDir(d)]).toEqual([d, true]);
   });
 
   it('the next signature after a sign-out without closing the app is saved (real adapter)', async () => {
@@ -182,5 +190,29 @@ describe('round 7 S1: a sign-out keeps the folders libraries made, removes every
     expect(clearLegacyUrlCache(nativeFs, 'com.sumago.beatplan.dev')).toBe(0);
     expect([fs.existsSync(pic), fs.existsSync(old)]).toEqual([false, false]);
     expect([isDir(path.join(cache, 'image_cache', 'v2.ols100.1', '7')), isDir(path.join(cache, 'com.sumago.beatplan.dev', 'fsCachedData'))]).toEqual([true, true]);
+  });
+});
+
+describe('Phase 11 (final phone review 1, 2): a wipe counts and retries a file it cannot delete; map tile folders go', () => {
+  beforeEach(() => {
+    mockBox.locked = {};
+  });
+  it('a file in use a moment is deleted by the second try; one always in use is counted', () => {
+    const once = put(path.join(cache, 'ImagePicker', 'busy-once.jpg'));
+    const always = put(path.join(tmp, 'busy-always.tmp'));
+    mockBox.locked = { 'busy-once.jpg': 1, 'busy-always.tmp': 99 };
+    expect(wipeEvidenceFiles(nativeFs, [])).toBe(1);
+    expect(fs.existsSync(once)).toBe(false);
+    expect(fs.existsSync(always)).toBe(true);
+    mockBox.locked = {};
+    expect(wipeEvidenceFiles(nativeFs, [])).toBe(0);
+    expect(fs.existsSync(always)).toBe(false);
+  });
+  it('the map tile folders (zoom / x: which areas were shown) are removed, the other folders stay', async () => {
+    firstPersonFiles();
+    put(path.join(cache, 'map-tiles', '12', '2900', '1800.png'));
+    await actions.logout(true);
+    expect(fs.existsSync(path.join(cache, 'map-tiles'))).toBe(false);
+    expect([isDir(path.join(tmp, RN_TMP_DIR)), isDir(path.join(cache, 'ImagePicker'))]).toEqual([true, true]);
   });
 });

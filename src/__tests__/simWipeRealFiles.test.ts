@@ -32,7 +32,7 @@ function container() {
       const t = tmpRootOf(url(cache));
       return t ? [url(docs), url(cache), t] : [url(docs), url(cache)];
     },
-    deleteDirectory: (_r, name) => fs.rmSync(path.join(docs, name), { recursive: true, force: true }),
+    deleteDirectory: (r, name) => fs.rmSync(path.join(r === 'cache' ? cache : docs, name), { recursive: true, force: true }),
     deleteFile: (u) => fs.rmSync(u.replace(/^file:\/\//, ''), { force: true }),
     // round 7 S1: every file goes, every folder stays (as nativeFs does)
     emptyDirectory: (r, name) => {

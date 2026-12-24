@@ -787,7 +787,7 @@ describe('simulator run M3: logout wipe removes the evidence files', () => {
       sql.includes('FROM files') ? [row('f1', 'file:///app/Documents/evidence/f1.jpg'), row('f2', 'content://media/external/images/9')] : []) as never);
     await actions.logout(true);
     mockDb.getAllAsync.mockImplementation((async () => []) as never);
-    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty:cache/${d}`), 'empty:cache', 'empty:tmp']);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty:cache/${d}`), 'empty:cache', 'dir:cache/map-tiles', 'empty:tmp']);
   });
   it('a logout without wipe keeps them', async () => {
     await signIn();

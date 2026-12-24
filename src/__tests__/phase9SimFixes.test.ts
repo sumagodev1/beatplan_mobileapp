@@ -170,7 +170,7 @@ describe('M3: evidence wipe', () => {
     };
     expect(wipeEvidenceFiles(fs, ['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'file:///D/bad.jpg', 'content://media/1', 'file:///other/c.jpg', 'file:///D/../etc'])).toBe(1);
     // Review M8: the cache folders other modules write temporary copies to go too.
-    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty cache/${d}`), 'empty cache', 'empty tmp']);
+    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty cache/${d}`), 'empty cache', 'cache/map-tiles', 'empty tmp']);
     expect(CACHE_TEMP_DIRS).toEqual(expect.arrayContaining(['ImagePicker', 'ImageManipulator', 'DocumentPicker', 'evidence']));
     expect(isOwnFile('file:///D/a', ['file:///D'])).toBe(true);
     expect(isOwnFile('file:///Dx/a', ['file:///D'])).toBe(false);
