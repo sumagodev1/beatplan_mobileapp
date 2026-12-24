@@ -258,6 +258,25 @@ describe('records + forms: states and behaviour', () => {
     expect(save).toHaveBeenCalledTimes(2); // clean now: nothing more to save
   });
 
+  it('Android report 1 (seen once): a choice made just before the app is left is saved at once (a swipe-away kills it)', async () => {
+    const { AppState } = jest.requireActual('react-native') as typeof import('react-native');
+    const handlers: ((s: string) => void)[] = [];
+    const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, h: (s: string) => void) => {
+      handlers.push(h);
+      return { remove: () => handlers.splice(handlers.indexOf(h), 1) };
+    }) as never);
+    const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
+    const { result, unmount } = renderHook(() => useFormSession({ draftKey: 'k-away', initial: {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: true }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.set('condition', 'GOOD'));
+    expect(save).not.toHaveBeenCalled(); // the 2 s tick has not come yet
+    await act(async () => handlers.forEach((h) => h('background')));
+    expect(save).toHaveBeenCalledWith('k-away', { condition: 'GOOD' }, [], null);
+    unmount();
+    expect(handlers).toHaveLength(0); // the listener goes with the form
+    listen.mockRestore();
+  });
+
   it('simulator round 3: a refused record names its fields at once, on the detail and in the editor (marked without Save)', async () => {
     const refused = {
       status: 'FAILED', pendingAction: null, localOnly: false, lastErrorCode: 'VALIDATION_FAILED', count: 1, waitingAction: null, refusedAction: null,

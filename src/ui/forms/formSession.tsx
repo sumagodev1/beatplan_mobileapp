@@ -3,6 +3,7 @@
  * a draft (encrypted DB) that autosaves every 2 s and when the screen goes away, restored after an app kill (no data
  * loss). The engine decides validity; `errors` is what blocks sending.
  */
+import { AppState } from 'react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actions, repos, type DraftBase } from '../../core/app';
 import { evaluate, masterOptions, migrate } from '../../core/forms/engine';
@@ -113,8 +114,14 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
   useEffect(() => {
     if (!ready) return;
     const timer = setInterval(() => void flush(), AUTOSAVE_MS);
+    // Android report 1 (seen once): a choice made less than AUTOSAVE_MS before the app was swiped away was not in the
+    // draft. Leaving the app (recents, home, screen off) saves at once.
+    const away = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') void flush();
+    });
     return () => {
       clearInterval(timer);
+      away.remove();
       void flush();
     };
   }, [ready, flush]);
