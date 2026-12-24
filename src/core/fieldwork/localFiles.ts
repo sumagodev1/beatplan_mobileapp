@@ -195,13 +195,14 @@ export function clearPictureCache(fs: LocalFs): void {
  * discarded draft, an upload whose local copy could not be deleted). Run at app start, before any screen can be
  * capturing. `keep` = every local URI still referenced (file rows not uploaded yet, drafts). Returns how many went.
  */
-export function sweepEvidence(fs: LocalFs, keep: readonly string[]): number {
+export function sweepEvidence(fs: LocalFs, keep: readonly string[], report?: { left: number }): number {
   clearPictureCache(fs);
   let removed = 0;
   let present: string[] = [];
   try {
     present = fs.listDirectory?.('document', EVIDENCE_DIR) ?? [];
   } catch {
+    if (report) report.left += 1; // third review of 12f7f38 (8): not known what is there → not clean
     return 0;
   }
   const kept = new Set(keep);
@@ -212,6 +213,7 @@ export function sweepEvidence(fs: LocalFs, keep: readonly string[]): number {
       removed++;
     } catch {
       // tried again at the next start
+      if (report) report.left += 1;
     }
   }
   return removed;

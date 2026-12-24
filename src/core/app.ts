@@ -658,8 +658,12 @@ async function noteWipe(failed: number): Promise<void> {
  */
 async function finishUnfinishedWipe(): Promise<void> {
   if (!(await kv.getItem(KEYS.wipeUnfinished).catch(() => null))) return;
-  await noteWipe(wipeEvidenceFiles(nativeFs, [], { evidence: false }));
-  await sweepOrphanEvidence().catch(() => 0);
+  const failed = wipeEvidenceFiles(nativeFs, [], { evidence: false });
+  // Third review of 12f7f38 (8): the note stays until the evidence folder is clean too — a file nothing names that
+  // could not be deleted, a folder or references that could not be read keep it for the next try.
+  const sweep = { left: 0 };
+  await sweepOrphanEvidence(sweep).catch(() => void (sweep.left += 1));
+  await noteWipe(failed + sweep.left);
 }
 
 const fileTransport: FileTransport = {
@@ -717,7 +721,7 @@ function evidenceNamesOnPhone(): Set<string> {
   }
 }
 
-export async function sweepOrphanEvidence(): Promise<number> {
+export async function sweepOrphanEvidence(report?: { left: number }): Promise<number> {
   const keep: string[] = [];
   try {
     const drafts = await draftFileUris();
@@ -729,9 +733,10 @@ export async function sweepOrphanEvidence(): Promise<number> {
       if (!localCopyReleasable(f, ownerUnsynced, drafts.has(uri))) keep.push(uri);
     }
   } catch {
+    if (report) report.left += 1;
     return 0; // without the references nothing is deleted
   }
-  return sweepEvidence(nativeFs, keep);
+  return sweepEvidence(nativeFs, keep, report);
 }
 
 /** Local file URIs (resolved) referenced by any saved draft. Throws when the drafts cannot be read. */

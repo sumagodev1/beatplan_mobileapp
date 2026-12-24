@@ -212,6 +212,26 @@ describe('a repeated wipe never deletes evidence that a draft or an unsent chang
   });
 });
 
+describe('third review of 12f7f38 (8): the "wipe unfinished" note stays until the evidence folder is clean too', () => {
+  it('a file nothing names that cannot be deleted keeps the note; once it goes, the note goes', async () => {
+    await signIn(A);
+    stuckCache();
+    await actions.logout(true);
+    const orphan = path.join(mockBox.root, 'Documents', 'evidence', 'stuck-orphan.jpg');
+    fs.mkdirSync(path.dirname(orphan), { recursive: true });
+    fs.writeFileSync(orphan, 'x');
+    mockBox.unreadable = ''; // the caches are free again, the orphan is still in use
+    mockBox.locked['stuck-orphan.jpg'] = 1;
+    await signIn(A);
+    expect(has('stuck-orphan.jpg')).toBe(true);
+    expect(await flag()).not.toBeNull();
+    await actions.logout(false);
+    await signIn(A);
+    expect(has('stuck-orphan.jpg')).toBe(false);
+    expect(await flag()).toBeNull();
+  });
+});
+
 describe('third review of 12f7f38 (must 2): unsent work that cannot be read is "unknown", never "none"', () => {
   it('another person signs in while the queue cannot be read: nothing is wiped; an error that can be tried again', async () => {
     await signIn(A);
