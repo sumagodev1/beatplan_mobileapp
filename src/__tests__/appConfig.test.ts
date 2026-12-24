@@ -81,15 +81,22 @@ describe('app.config (§2.6, §6)', () => {
     const name = (p: { $: Record<string, string> }) => p.$['android:name']!.replace(/^android\.permission\./, '');
     return { asked: list.filter((p) => p.$['tools:node'] !== 'remove').map(name).sort(), removed: list.filter((p) => p.$['tools:node'] === 'remove').map(name).sort() };
   }
+  /** What a staging / production build may request: nothing more, nothing less. */
+  const ANDROID_ASKED = [
+    'ACCESS_BACKGROUND_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'CAMERA', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION',
+    'INTERNET', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'USE_FINGERPRINT', 'VIBRATE',
+  ];
   const STAGING = { ...base, APP_ENV: 'staging', EXPO_PUBLIC_API_BASE_URL: 'https://staging.example.test/api/v1' };
   const PRODUCTION = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.test/api/v1' };
 
   it.each([['staging', STAGING], ['production', PRODUCTION]])('a %s build requests only the permissions on our list (no "Display over other apps")', (_name, env) => {
     const ours = load(env).android!.permissions!;
     const { asked, removed } = requested(env);
-    expect(asked.filter((p) => !ours.includes(p))).toEqual([]);
-    expect(asked).not.toContain('SYSTEM_ALERT_WINDOW');
-    expect(removed).toContain('SYSTEM_ALERT_WINDOW');
+    // Review of 7eb7d14 (7): the lists written out — a permission added to app.config, by a plugin or by Expo's template
+    // fails here (never compared only with app.config's own list)
+    expect(asked).toEqual(ANDROID_ASKED);
+    expect([...ours].sort()).toEqual(ANDROID_ASKED);
+    expect(removed).toEqual(['READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'RECORD_AUDIO', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'SYSTEM_ALERT_WINDOW', 'WRITE_EXTERNAL_STORAGE']);
   }, 60_000);
 
   it('a development build keeps "Display over other apps" for React Native\'s developer tools', () => {
