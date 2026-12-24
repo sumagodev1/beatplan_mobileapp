@@ -232,3 +232,15 @@ describe('maps (D-20)', () => {
     expect(JSON.stringify(c.extra)).not.toContain('placeholder-key');
   });
 });
+
+describe('CI (review of 7eb7d14, 6)', () => {
+  it('runs on the Node major of .nvmrc (node:sqlite in the tests needs Node 22)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require('fs') as { readFileSync(p: string, e: 'utf8'): string };
+    const ci = readFileSync(`${__dirname}/../../.github/workflows/ci.yml`, 'utf8');
+    const nvm = readFileSync(`${__dirname}/../../.nvmrc`, 'utf8').trim();
+    const majors = [...ci.matchAll(/node-version:\s*'?(\d+)/g)].map((m) => Number(m[1]));
+    expect(majors.length).toBeGreaterThan(0);
+    expect(majors.every((m) => m === Number(nvm.split('.')[0]) && m >= 22)).toBe(true);
+  });
+});
