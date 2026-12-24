@@ -34,7 +34,7 @@ export type LockInputs = {
   biometricAvailable: boolean;
 };
 
-function lockApplies(i: LockInputs) {
+export function lockApplies(i: LockInputs) {
   return i.signedIn && i.biometricEnabled && i.biometricAvailable;
 }
 

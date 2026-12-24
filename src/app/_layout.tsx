@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Stack, router, useSegments } from 'expo-router';
+import { Stack, router, usePathname, useSegments } from 'expo-router';
 import { applyStatusBar } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
 import i18n, { initI18n, pickInitialLanguage } from '../i18n';
 import { actions, LIVE_API_BLOCKED_ON_WEB, useApp } from '../core/app';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Body, Title } from '../ui/components';
 import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
@@ -14,7 +14,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
 import { usePushLanding } from '../ui/pushLanding';
-import { gateRedirect, pushClear } from '../ui/gateRoute';
+import { coverContent, forgetLockedScreen, gateRedirect, pushClear, rememberLockedScreen } from '../ui/gateRoute';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
 import '../core/tracking/task';
 import { setMockFileResolver } from '../core/native/registry';
@@ -90,8 +90,11 @@ function Gatekeeper() {
   const locked = useApp((s) => s.locked);
   const notice = useApp((s) => s.authNotice);
   const storageUnavailable = useApp((s) => s.storageUnavailable);
+  const covered = useApp((s) => s.covered);
+  const orgKnown = useApp((s) => !!s.orgCode);
   const segments = useSegments();
   const top = segments[0] as string | undefined;
+  const pathname = usePathname();
 
   // PHASE10 §5: a push link waits for the session, lock and gates, then for the app proper (sim run 2 H4); opens once.
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
@@ -99,14 +102,29 @@ function Gatekeeper() {
   usePushLanding(clear);
 
   useEffect(() => {
-    const to = gateRedirect({ gate, session, locked, notice, storageUnavailable }, top);
+    const to = gateRedirect({ gate, session, locked, notice, storageUnavailable, orgKnown }, top);
+    // F8: the screen inside the app the lock replaces opens again after the unlock
+    if (to === '/unlock' && top === '(app)') rememberLockedScreen(pathname);
+    if (session !== 'signedIn') forgetLockedScreen();
     if (to) router.replace(to as never);
-  }, [gate, session, top, locked, notice, storageUnavailable]);
+  }, [gate, session, top, locked, notice, storageUnavailable, orgKnown, pathname]);
 
   return (
     <>
       <Stack screenOptions={{ headerShown: false }} />
       {clear ? <PushToast /> : null}
+      {coverContent({ gate, session, locked, notice, storageUnavailable, covered }, top) ? <ContentCover /> : null}
     </>
+  );
+}
+
+/** F5: an opaque cover over everything (the app's name only) while the content must not be seen. */
+function ContentCover() {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  return (
+    <View testID="content-cover" accessibilityElementsHidden={false} accessibilityLabel={t('common.appName')} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg }}>
+      <Text style={{ fontSize: 30, fontWeight: '800', color: theme.primaryText }}>{t('common.appName')}</Text>
+    </View>
   );
 }

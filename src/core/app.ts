@@ -37,7 +37,7 @@ import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
-import { shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { clearLocalData, type WipeKeys } from './security/wipe';
 import { parseOrgSettings } from './calendar';
 import { positionEvidence, type Coords } from './location';
@@ -171,6 +171,12 @@ type AppStore = {
   biometricOfferPending: boolean;
   /** Biometric app lock is showing (MB-04). */
   locked: boolean;
+  /**
+   * Simulator report 1, F5: with the app lock on, the content is covered as soon as the app leaves the foreground (so
+   * the app switcher shows no customer data either) and uncovered only once it is decided that no lock is due (the
+   * root layout keeps it covered while a redirect to the lock screen is pending).
+   */
+  covered: boolean;
   /** Why the user was stopped (state screens). Shown by /account-state. */
   authNotice: AuthNotice | null;
   /**
@@ -330,6 +336,7 @@ export const useApp = create<AppStore>(() => ({
   biometric: { available: false, kind: 'generic', enabled: false },
   biometricOfferPending: false,
   locked: false,
+  covered: false,
   authNotice: null,
   previousUserPending: null,
   disclosureDeferred: false,
@@ -1114,13 +1121,7 @@ export const actions = {
       set({ online: now });
       if (!was && now) void actions.onReconnect();
     });
-    const appStateSub = AppState.addEventListener('change', (st) => {
-      if (st === 'background') {
-        backgroundedAt = Date.now();
-      } else if (st === 'active') {
-        void actions.onResume();
-      }
-    });
+    const appStateSub = AppState.addEventListener('change', (st) => actions.onAppState(st));
     // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
     const unCounts = engine.subscribe(() => void refreshCounts());
     disposers.push(unCounts);
@@ -1278,15 +1279,33 @@ export const actions = {
   },
 
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
+  /** The app went to the background / became inactive / came to the front (AppState). */
+  onAppState(st: string) {
+    if (st === 'background' || st === 'inactive') {
+      if (st === 'background') backgroundedAt = Date.now();
+      // F5: the app leaves the foreground — with the app lock on, nothing of the content stays visible
+      const s = get();
+      if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available })) set({ covered: true });
+    } else if (st === 'active') {
+      void actions.onResume();
+    }
+  },
+
   async onResume() {
     // Review of e7b22d3 (3): the storage (or the key store) could not be read at the start — try the start again now
-    // the app is in front (the phone was unlocked meanwhile).
-    if (get().storageUnavailable) return void (await actions.retryStart().catch(() => undefined));
+    // the app is in front (the phone was unlocked meanwhile). The message shows no content: uncovered.
+    if (get().storageUnavailable) {
+      set({ covered: false });
+      return void (await actions.retryStart().catch(() => undefined));
+    }
     // Review of b55c2cf (A): a start in the background left the check of the database key for now.
     if (typeof checkDatabaseKeyIfWaiting === 'function') void checkDatabaseKeyIfWaiting().catch(() => undefined);
     const s = get();
     const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
     if (!s.locked && shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) set({ locked: true });
+    // F5: decided (synchronously, before any render) — a lock that is due keeps the content covered in the root layout
+    // until the lock screen is on top
+    if (get().covered) set({ covered: false });
     backgroundedAt = null;
     // Enrolment may have changed in OS settings while we were away.
     void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
@@ -4132,6 +4151,7 @@ function resetSessionState(forgetOrg: boolean) {
     biometric: { ...get().biometric, enabled: false },
     biometricOfferPending: false,
     locked: false,
+    covered: false,
     disclosureDeferred: false,
     disclosureQueued: false,
     disclosureTextUpdated: false,

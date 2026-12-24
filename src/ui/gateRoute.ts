@@ -11,6 +11,8 @@ export type GateRouteState = {
   locked: boolean;
   notice: unknown;
   storageUnavailable: boolean;
+  /** F9: an organization is remembered — signing in again from the lock screen goes straight to its sign-in. */
+  orgKnown?: boolean;
 };
 
 export function gateRedirect(s: GateRouteState, top: string | undefined): string | null {
@@ -29,6 +31,7 @@ export function gateRedirect(s: GateRouteState, top: string | undefined): string
   // else (they sent the person back and forth before).
   if (s.notice) return top !== 'account-state' && top !== undefined ? '/account-state' : null;
   if (s.session === 'signedIn' && s.locked && top !== 'unlock' && top !== undefined) return '/unlock';
+  if (s.session === 'signedOut' && top === 'unlock' && s.orgKnown) return '/(auth)/login';
   if (s.session === 'signedOut' && (top === '(app)' || top === 'unlock')) return '/(auth)/org-code';
   // Simulator M2: the block was lifted (foreground re-check, retry): leave the gate screen.
   if (!gateBlocks(s.gate) && (top === 'update-required' || top === 'maintenance')) return '/';
@@ -38,4 +41,31 @@ export function gateRedirect(s: GateRouteState, top: string | undefined): string
 /** PHASE10 §5: a push link may open only with a session that is known, unlocked and not blocked. */
 export function pushClear(s: GateRouteState & { needsProfileConfirm: boolean }): boolean {
   return s.session === 'signedIn' && !s.storageUnavailable && !s.locked && !gateBlocks(s.gate) && !s.notice && !s.needsProfileConfirm;
+}
+
+/**
+ * Simulator report 1, F5: the content stays covered while it is in the background with the app lock on, and while a
+ * redirect to the lock screen is pending (the screen behind would show for a moment otherwise).
+ */
+export function coverContent(s: GateRouteState & { covered: boolean }, top: string | undefined): boolean {
+  if (top === 'unlock') return false;
+  return s.covered || gateRedirect(s, top) === '/unlock';
+}
+
+/**
+ * F8: the screen inside the app that the lock replaced (a link opened from outside, or where the person was), opened
+ * again after the unlock instead of Home. Kept for this run only; the app's root ("/", which the stack shows while it
+ * leaves for the lock) never replaces it; it goes with the unlock and with the session.
+ */
+let lockedAt: string | null = null;
+export function rememberLockedScreen(path: string | null) {
+  if (path && path !== '/' && path !== '/unlock') lockedAt = path;
+}
+export function forgetLockedScreen() {
+  lockedAt = null;
+}
+export function screenAfterUnlock(next: string, consume = true): string {
+  const at = lockedAt;
+  if (consume) lockedAt = null;
+  return at && next === '/(app)/(tabs)' ? at : next;
 }

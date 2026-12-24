@@ -8,6 +8,7 @@ import { Body, Button, Screen, Title } from '../ui/components';
 import { InlineError } from '../ui/authComponents';
 import { biometricMethodKey } from '../ui/authFlow';
 import { pendingWorkList } from '../ui/logout';
+import { screenAfterUnlock } from '../ui/gateRoute';
 
 /**
  * MB-04 biometric lock. Fallback is a fresh OTP/password sign-in; unsynced work is kept.
@@ -21,7 +22,7 @@ export default function Unlock() {
   // back to it showed "Beatplan is locked" (and asked for the fingerprint) to a signed-in, unlocked person. The screen
   // only exists while the app is locked: otherwise it leaves for where the app goes now.
   if (session !== 'signedIn') return <Redirect href="/" />;
-  if (!locked) return <Redirect href={actions.nextRoute()} />;
+  if (!locked) return <Redirect href={screenAfterUnlock(actions.nextRoute(), false) as never} />;
   return <Locked />;
 }
 
@@ -76,7 +77,8 @@ function Locked() {
     const result = await actions.unlock({ prompt: t('biometric.prompt'), cancel: t('common.cancel'), fallback: t('biometric.fallback') });
     setBusy(false);
     if (result === 'success' || result === 'unavailable') {
-      router.replace(actions.nextRoute());
+      // F8: back to the screen the lock replaced (a link from outside), unless a step of the sign-in comes first
+      router.replace(screenAfterUnlock(actions.nextRoute()) as never);
       return;
     }
     if (result === 'fallback') return fallback();

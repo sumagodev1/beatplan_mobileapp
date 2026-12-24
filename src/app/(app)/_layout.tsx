@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { Redirect, Stack, useSegments } from 'expo-router';
+import { Redirect, Stack, usePathname, useSegments } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
 import Splash from '../index';
+import { rememberLockedScreen } from '../../ui/gateRoute';
 import { refreshPermissions, usePermissions } from '../../core/native/permissionStore';
 
 /** PHASE10 §2.7: re-check device permissions on every return to the front; a change is reported by the heartbeat. */
@@ -30,6 +31,7 @@ export default function AppLayout() {
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
   const storageUnavailable = useApp((s) => s.storageUnavailable);
   const segments = useSegments() as string[];
+  const pathname = usePathname();
   usePermissionWatch(session === 'signedIn' && !locked && !storageUnavailable);
   // Review of e7b22d3 (1): only a known, signed-in session renders anything here. The stored session could not be
   // read (or is not known yet): the splash's message right here — a link into the app never passes the lock that way.
@@ -37,7 +39,10 @@ export default function AppLayout() {
   if (storageUnavailable || session === 'unknown') return <Splash />;
   if (session === 'signedOut') return <Redirect href="/(auth)/org-code" />;
   // Nothing behind the lock is rendered (no flash of tenant data).
-  if (locked) return <Redirect href="/unlock" />;
+  if (locked) {
+    rememberLockedScreen(pathname); // F8: opened again after the unlock (a link from outside, or where the person was)
+    return <Redirect href="/unlock" />;
+  }
   // MB-05: the one-time confirmation cannot be skipped by deep links / back navigation.
   if (needsProfileConfirm && segments[1] !== 'profile-confirm') return <Redirect href="/(app)/profile-confirm" />;
   return (
