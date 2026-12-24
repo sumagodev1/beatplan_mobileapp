@@ -542,6 +542,28 @@ describe('second review of 7eb7d14..db2af86 (4): a check-out the server accepted
   });
 });
 
+describe('Android report 1, seen once: the break card said "Saved on this phone" 4 s after it was sent', () => {
+  it('the screens re-read as soon as the push is done, not only after files, comments, GPS and definitions', async () => {
+    useApp.setState({ online: false });
+    await actions.attendanceCheckIn(LOC, null);
+    let release: () => void = () => undefined;
+    const slowTail = new Promise<void>((r) => (release = r));
+    const gps = jest.spyOn(actions, 'uploadGps').mockImplementation(async () => {
+      await slowTail;
+      return undefined as never;
+    });
+    const before = useApp.getState().dataVersion;
+    useApp.setState({ online: true });
+    const run = actions.syncNow(true);
+    for (let i = 0; i < 200 && !gps.mock.calls.length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(gps).toHaveBeenCalled(); // the run is in its slow tail
+    expect((await ops()).filter((o) => o.status !== 'SYNCED')).toEqual([]);
+    expect(useApp.getState().dataVersion).toBeGreaterThan(before); // already re-read
+    release();
+    await run;
+  });
+});
+
 describe('Android report 1 K8: uploads follow the server\'s uploadEveryMinutes', () => {
   it('a Live policy (every minute) reaches the buffer\'s state, where the app and the background task read it', async () => {
     const base = await trackingOn();

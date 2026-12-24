@@ -1127,6 +1127,10 @@ export const actions = {
         patch.lastSyncAt = Date.now();
         await kv.setItem(KEYS.lastSyncAt, String(patch.lastSyncAt));
       }
+      // Android report 1 (seen once): the break card still said "Saved on this phone" 4 s after it was sent — the
+      // screens re-read only at the end of the run, after files, comments, GPS and definitions. What the server
+      // accepted (or sent) shows as soon as the push / pull is done.
+      if (report.pushed || report.pulled) patch.dataVersion = get().dataVersion + 1;
       set(patch);
       if (report.pulled) await loadTerminology();
       if (report.failed) for (const o of await engine.listOperations()) if (o.status === 'FAILED' && o.lastErrorCode === 'VALIDATION_FAILED') learnYearRange(o.lastErrorDetails);
