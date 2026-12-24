@@ -35,12 +35,14 @@ export function isServerBusy(e: unknown): boolean {
  * field for the next try (a refusal of the credentials clears it as before).
  */
 export function keepsTypedInput(e: unknown): boolean {
-  return e instanceof ApiError && (isServerBusy(e) || e.code === 'NETWORK_ERROR' || e.code === 'TIMEOUT');
+  return e instanceof ApiError && (isServerBusy(e) || e.code === 'NETWORK_ERROR' || e.code === 'TIMEOUT' || detailString(e, 'reason') === 'PENDING_WORK_UNKNOWN');
 }
 
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   if (isServerBusy(e)) return { key: 'errors.serverBusy' };
+  // third review of 12f7f38 (must 2): the phone could not read whether the previous person's work is all sent
+  if (detailString(e, 'reason') === 'PENDING_WORK_UNKNOWN') return { key: 'errors.pendingWorkUnknown' };
   // backend b2e4d64 / 58f69c9: saved by the first attempt; or not known whether it was saved
   if (isAlreadySaved(e)) return { key: 'errors.alreadySaved' };
   if (isResultUnknown(e)) return { key: e.retryable ? 'errors.resultUnknown' : 'errors.resultUnknownCheck' };

@@ -729,7 +729,8 @@
     "devCameraCancel": "Next photo: cancelled",
     "devPushOpen": "Simulate opening a notification",
     "devBgSamples": "Emit 5 background samples",
-    "logoutPendingList": "Not on the server yet: {{list}}. They will be deleted from this phone if you log out now. Sync first?"
+    "logoutPendingList": "Not on the server yet: {{list}}. They will be deleted from this phone if you log out now. Sync first?",
+    "logoutUnknown": "It could not be checked whether everything on this phone was sent. If you log out now, anything not sent is deleted from this phone. Sync first?"
   },
   "errors": {
     "NETWORK_ERROR": "No internet connection.",
@@ -872,7 +873,8 @@
     "serverBusy": "The server is busy, try again in a moment.",
     "alreadySaved": "This was already saved. Nothing more to do.",
     "resultUnknown": "The server could not confirm whether this was saved. Try again: it will not be saved twice.",
-    "resultUnknownCheck": "The server could not confirm whether this was saved. Check whether it is there before you try again."
+    "resultUnknownCheck": "The server could not confirm whether this was saved. Check whether it is there before you try again.",
+    "pendingWorkUnknown": "This phone could not check whether the previous person's work was all sent. Nothing was deleted. Try again."
   },
   "validation": {
     "required": "This field is required.",
@@ -1057,7 +1059,8 @@
     "signInNeedsInternet": "Signing in again needs the internet. You stay signed in and nothing on this phone changes: your work waits here and is sent as before. Unlock with {{method}}, or try again when you are online.",
     "signInAgainTitle": "Sign in again?",
     "signInAgainDayOpen": "You are checked in. Until you have signed in again, no location is recorded.",
-    "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again."
+    "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again.",
+    "signInAgainUnknown": "It could not be checked whether everything on this phone was sent."
   },
   "previousUser": {
     "title": "Unsynced work from another user",

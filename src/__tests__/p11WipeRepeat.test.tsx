@@ -9,7 +9,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, fileQueue, useApp } from '../core/app';
+import { actions, api, engine, fileQueue, useApp } from '../core/app';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
 import { KEYS } from '../core/storage';
@@ -211,3 +211,33 @@ describe('a repeated wipe never deletes evidence that a draft or an unsent chang
     expect(await flag()).toBeNull();
   });
 });
+
+describe('third review of 12f7f38 (must 2): unsent work that cannot be read is "unknown", never "none"', () => {
+  it('another person signs in while the queue cannot be read: nothing is wiped; an error that can be tried again', async () => {
+    await signIn(A);
+    await photo('a7.jpg');
+    await actions.logout(false);
+    const counts = jest.spyOn(engine, 'counts').mockRejectedValue(new Error('database is locked'));
+    try {
+      await expect(signIn(B)).rejects.toMatchObject({ code: 'INTERNAL_ERROR', retryable: true, details: { reason: 'PENDING_WORK_UNKNOWN' } });
+    } finally {
+      counts.mockRestore();
+    }
+    expect(has('a7.jpg')).toBe(true);
+    expect(useApp.getState().session).not.toBe('signedIn');
+    // readable again: the usual question about the previous person's work
+    await expect(signIn(B)).rejects.toMatchObject({ name: 'PreviousUserDataError' });
+    expect(has('a7.jpg')).toBe(true);
+  });
+  it('the logout check reports "unknown" when a part cannot be read', async () => {
+    await signIn(A);
+    const counts = jest.spyOn(engine, 'counts').mockRejectedValue(new Error('database is locked'));
+    try {
+      expect(await actions.pendingWork()).toMatchObject({ unknown: true });
+    } finally {
+      counts.mockRestore();
+    }
+    expect((await actions.pendingWork()).unknown).toBeUndefined();
+  });
+});
+

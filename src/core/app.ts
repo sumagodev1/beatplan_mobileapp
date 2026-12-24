@@ -218,7 +218,13 @@ export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 
 
 /** Thrown by finishSignIn when another user's unsynced work is on this phone (see previousUserPending). */
 /** Review M1: everything a logout / user switch would delete that the server does not have yet. */
-export type PendingWork = { ops: number; files: number; samples: number; drafts: number };
+/**
+ * `unknown`: a part could not be read (third review of 12f7f38, must 2) — the counts are a lower bound, and "nothing
+ * unsent" must not be concluded: never wipe on unknown.
+ */
+export type PendingWork = { ops: number; files: number; samples: number; drafts: number; unknown?: true };
+/** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
+export const PENDING_WORK_UNKNOWN = 'PENDING_WORK_UNKNOWN';
 export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples + w.drafts;
 
 export class PreviousUserDataError extends Error {
@@ -588,21 +594,23 @@ async function sendComments() {
 }
 
 async function pendingWorkOnPhone(): Promise<PendingWork> {
+  // Third review of 12f7f38 (must 2): a part that cannot be read is "unknown", never "none".
+  let unknown = false;
+  const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
   const [ops, files, samples, drafts, comments] = await Promise.all([
-    engine.counts().then(unsyncedTotal).catch(() => 0),
-    new SqliteFileRefStore(getDb)
-      .listAll()
-      .then((all) => {
+    orUnknown(engine.counts().then(unsyncedTotal)),
+    orUnknown(
+      new SqliteFileRefStore(getDb).listAll().then((all) => {
         const c = fileCounts(all);
         return c.pending + c.failed + c.missing;
-      })
-      .catch(() => 0),
-    gpsStore().count().catch(() => 0),
-    repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length).catch(() => 0),
-    commentQueue.unsent().then((c) => c.length).catch(() => 0),
+      }),
+    ),
+    orUnknown(gpsStore().count()),
+    orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
+    orUnknown(commentQueue.unsent().then((c) => c.length)),
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
-  return { ops: ops + comments, files, samples, drafts };
+  return { ops: ops + comments, files, samples, drafts, ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**
@@ -1232,6 +1240,9 @@ export const actions = {
         if (!opts.discardPreviousUserData) {
           // Review M1: files still uploading, GPS positions and saved drafts count too, not only queued changes.
           const work = await pendingWorkOnPhone();
+          // Third review of 12f7f38 (must 2): not known whether something is unsent → nothing is wiped; the sign-in
+          // stops with an error that can be tried again (the previous person's work stays as it is).
+          if (work.unknown) throw new ApiError('INTERNAL_ERROR', 'Unsent work on this phone could not be checked', true, { reason: PENDING_WORK_UNKNOWN });
           const unsynced = pendingWorkTotal(work);
           if (unsynced > 0) {
             set({ previousUserPending: { count: unsynced, ...work } });

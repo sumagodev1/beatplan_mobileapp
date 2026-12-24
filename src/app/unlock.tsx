@@ -46,8 +46,14 @@ function Locked() {
     if (!impact.online) return setOfflineHelp(true);
     setOfflineHelp(false);
     const total = impact.work ? pendingWorkTotal(impact.work) : 0;
-    if (!impact.dayOpen && !total) return signInAgain();
-    const lines = [impact.dayOpen ? t('biometric.signInAgainDayOpen') : null, total && impact.work ? t('biometric.signInAgainWork', { list: pendingWorkList(t, impact.work) }) : null];
+    // Third review of 12f7f38 (must 2): unsent work that could not be checked is said, never taken as none
+    const unknown = !impact.work || !!impact.work.unknown;
+    if (!impact.dayOpen && !total && !unknown) return signInAgain();
+    const lines = [
+      impact.dayOpen ? t('biometric.signInAgainDayOpen') : null,
+      total && impact.work ? t('biometric.signInAgainWork', { list: pendingWorkList(t, impact.work) }) : null,
+      unknown ? t('biometric.signInAgainUnknown') : null,
+    ];
     Alert.alert(t('biometric.signInAgainTitle'), lines.filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('biometric.fallback'), onPress: () => void signInAgain() },

@@ -289,4 +289,16 @@ describe('logout warning (review M1)', () => {
     await act(async () => result.current());
     expect(alert.mock.calls[0]![1]).toBe(i18n.t('profile.logoutConfirm'));
   });
+  it.each([
+    ['a part could not be read', { ops: 0, files: 0, samples: 0, drafts: 0, unknown: true as const }],
+    ['the check failed', null],
+  ])('third review of 12f7f38 (must 2): %s → says it could not be checked, never the plain confirmation', async (_n, work) => {
+    if (work) jest.spyOn(actions, 'pendingWork').mockResolvedValue(work);
+    else jest.spyOn(actions, 'pendingWork').mockRejectedValue(new Error('database is locked'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useConfirmLogout());
+    await act(async () => result.current());
+    expect(alert.mock.calls[0]![1]).toContain(i18n.t('profile.logoutUnknown'));
+    expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
+  });
 });

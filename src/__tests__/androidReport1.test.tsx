@@ -127,6 +127,16 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
     expect(router.replace).toHaveBeenCalledWith('/(auth)/login');
   });
 
+  it('third review of 12f7f38 (must 2): unsent work that could not be checked → a warning that says so, never straight out', async () => {
+    const { out, alert } = setUp({ online: true, dayOpen: false, work: null });
+    render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
+    await act(async () => fireEvent.press(await screen.findByTestId('unlock-fallback')));
+    expect(out).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0]![1]).toContain(i18n.t('biometric.signInAgainUnknown'));
+  });
+
   it('online with nothing open or waiting: signs in again straight away (as before)', async () => {
     const { out, alert } = setUp({ online: true, dayOpen: false, work: { ops: 0, files: 0, samples: 0, drafts: 0 } });
     render(<Unlock />);
