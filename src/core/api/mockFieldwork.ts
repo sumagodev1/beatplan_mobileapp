@@ -20,7 +20,8 @@ import {
 } from '../fieldwork/reads';
 import type { PurposeRule } from '../media/capture';
 import { evaluate, migrate } from '../forms/engine';
-import { demoClaimCustomFields } from './mockData';
+import { demoClaimCustomFields, demoOrgSettings } from './mockData';
+import { zonedInstant } from '../orgTime';
 import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM } from './mockEntities';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
@@ -761,7 +762,8 @@ export function createMockFieldwork(deps: {
           const missing = (p.kind === 'MISSED_CHECK_IN' && need(inAt !== null, 'requestedCheckInAt')) || (p.kind === 'MISSED_CHECK_OUT' && need(outAt !== null, 'requestedCheckOutAt'))
             || (p.kind === 'WRONG_TIME' && need(inAt !== null || outAt !== null, 'requestedCheckInAt'));
           if (missing) return missing;
-          const lo = new Date(`${String(p.date)}T00:00:00`).getTime();
+          // the day starts at midnight on the organization's clock (Phase 11: it was the device's)
+          const lo = Date.parse(zonedInstant(String(p.date), '00:00', demoOrgSettings.timezone));
           const hi = lo + 2 * 86_400_000;
           for (const [t, path] of [[inAt, 'requestedCheckInAt'], [outAt, 'requestedCheckOutAt']] as const) {
             if (t !== null && (Number.isNaN(t) || t < lo || t >= hi || t > deps.now())) return reject('VALIDATION_FAILED', 'The time is outside this day', { issues: [{ path, code: 'OUTSIDE_DAY' }] });

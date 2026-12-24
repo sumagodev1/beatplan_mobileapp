@@ -14,6 +14,7 @@ import { createMockApprovals } from './mockApprovals';
 import { MASTER_LIST, remarkRequired } from '../masterLists';
 import { classDefaultFrequency } from '../customers/record';
 import { weekOf } from '../calendar';
+import { orgDayOf } from '../orgTime';
 import { createMockPlanning, MOCK_WEEK_PLAN_GONE_KEY } from './mockPlanning';
 import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
 import { createMockMine } from './mockMine';
@@ -67,11 +68,11 @@ type ServerState = {
   seededFor?: string;
 };
 
-/** Device-local calendar day of an ISO time (the mock's organization time zone is the phone's). */
-const localDay = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+/**
+ * The organization's calendar day of an ISO time, as the server reads it (Tenant.timezone). Phase 11: it was the
+ * DEVICE's day, so on a phone (or a test run) in another zone every check-in near midnight there was refused.
+ */
+const localDay = (iso: string) => orgDayOf(demoOrgSettings.timezone, new Date(iso));
 /** §11.12: attendance rows the server closed itself (day close / calendar / approved leave): changed only by a correction. */
 const SERVER_CLOSED_SOURCES = ['JOB', 'CALENDAR', 'LEAVE'];
 

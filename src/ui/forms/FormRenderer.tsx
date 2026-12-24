@@ -11,7 +11,7 @@ import { useSheetStatusBar } from '../statusBar';
 import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
-import { useApp } from '../../core/app';
+import { orgClockNow, orgToday, useApp } from '../../core/app';
 import { orgDayOf, orgTimeZone } from '../../core/orgTime';
 import { parentFieldOf, type EngineContext, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from '../../core/forms/types';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
@@ -322,8 +322,6 @@ function NumberValue(p: FieldProps) {
   );
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
 /**
  * Date / time (UI review MM2): a button showing the value in the user's language opens a JS calendar or time picker
  * (ui/forms/pickers); "Today" / "Now" fill it in one tap; "Type instead" shows the typed YYYY-MM-DD / HH:MM field as
@@ -337,12 +335,9 @@ function DateTimeValue(p: FieldProps) {
   const [typing, setTyping] = useState(false);
   const display = isDate ? formatDateValue(p.value, p.lang) : formatTimeValue(p.value, p.lang);
   if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={display} testID={p.testID} />;
-  const today = p.today ?? new Date().toISOString().slice(0, 10);
-  const now = () => {
-    if (isDate) return today;
-    const d = new Date();
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
+  // Phase 11: today and "Now" on the organization's clock, never the UTC date or the device's time
+  const today = p.today ?? orgToday();
+  const now = () => (isDate ? today : orgClockNow());
   const hasValue = !isEmpty(p.value);
   const parsed = isDate ? parseDateValue(p.value) : parseTimeValue(p.value);
   const showTyped = typing || (hasValue && !parsed);

@@ -63,7 +63,7 @@ import {
 } from './approvals';
 import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
-import { orgDayOf, orgTimeZone, zonedInstant } from './orgTime';
+import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from './orgTime';
 import { correctionAllowed, correctionState, trackingHolds, type CorrectionState } from './tracking/holds';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
@@ -282,8 +282,11 @@ export const useApp = create<AppStore>(() => ({
 
 // PHASE7 UI review M12 / L12: every date, time and distance on the phone follows the organization's localisation
 // (bootstrap.orgSettings: date format, 12 / 24 h, km / mi). Signed out / older bootstrap → defaults.
+// Phase 11: and every time on the organization's clock (the tenant time zone), whatever the phone's zone.
 useApp.subscribe((s, prev) => {
-  if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings) setOrgFormat(s.bootstrap?.orgSettings ?? null);
+  if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings || s.bootstrap !== prev.bootstrap || s.me !== prev.me) {
+    setOrgFormat(s.bootstrap?.orgSettings ?? null, s.bootstrap || s.me ? orgTimeZone(s.bootstrap, s.me) : null);
+  }
 });
 const set = useApp.setState;
 const get = useApp.getState;
@@ -297,6 +300,8 @@ export function followUpModules(b: Bootstrap | null | undefined) {
   return { visits: isModuleEnabled(b?.modules, 'visits'), tasks: isModuleEnabled(b?.modules, 'tasks') };
 }
 export const orgToday = (now: Date = new Date()) => orgDayOf(orgTimeZone(get().bootstrap, get().me), now);
+/** Phase 11: the time now on the organization's clock, 'HH:MM' (a time picker's "Now"). */
+export const orgClockNow = (now: Date = new Date()) => zonedParts(now.toISOString(), orgTimeZone(get().bootstrap, get().me))?.time ?? '00:00';
 /** The organization's day for screens (re-renders when the bootstrap / profile time zone changes). */
 export function useOrgToday(): string {
   return useApp((s) => orgDayOf(orgTimeZone(s.bootstrap, s.me)));

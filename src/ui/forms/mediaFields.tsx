@@ -13,7 +13,7 @@ import type { FilePurpose } from '../../core/fieldwork/contract';
 import type { NewFileRef } from '../../core/fieldwork/files';
 import type { CaptureSource } from '../../core/media/capture';
 import { getFix } from '../../core/location';
-import { orgTimeZone, zonedInstant, zonedParts } from '../../core/orgTime';
+import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from '../../core/orgTime';
 import { entityRecordSchema, recordTitle, type EntityRecordView } from '../../core/records/reads';
 import type { FormSchema, FormValues } from '../../core/forms/types';
 import { formatDateTime, formatDecimal } from '../../i18n';
@@ -233,7 +233,7 @@ export function DateTimeInstantValue(p: FieldProps) {
         {box('time', parts ? formatTimeValue(parts.time, i18n.language) : '', t('forms.picker.chooseTime'))}
       </View>
       {p.error ? <ErrorLine text={p.error} testID={`${p.testID}-error`} /> : null}
-      <DatePickerSheet testID={`${p.testID}-date-picker`} visible={open === 'date'} title={p.label} value={date} today={p.today ?? new Date().toISOString().slice(0, 10)} lang={i18n.language} clearable
+      <DatePickerSheet testID={`${p.testID}-date-picker`} visible={open === 'date'} title={p.label} value={date} today={p.today ?? orgDayOf(zone)} lang={i18n.language} clearable
         onClose={() => setOpen(null)}
         onPick={(d) => {
           setOpen(null);
@@ -244,7 +244,7 @@ export function DateTimeInstantValue(p: FieldProps) {
             setOpen('time');
           }
         }} />
-      <TimePickerSheet testID={`${p.testID}-time-picker`} visible={open === 'time'} title={p.label} value={parts?.time ?? null} now={() => new Date().toTimeString().slice(0, 5)} lang={i18n.language} clearable={false}
+      <TimePickerSheet testID={`${p.testID}-time-picker`} visible={open === 'time'} title={p.label} value={parts?.time ?? null} now={() => zonedParts(new Date().toISOString(), zone)?.time ?? '00:00'} lang={i18n.language} clearable={false}
         onClose={() => setOpen(null)}
         onPick={(tm) => {
           setOpen(null);

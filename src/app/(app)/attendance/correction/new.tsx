@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp, useOrgToday } from '../../../../core/app';
+import { actions, orgClockNow, repos, useApp, useOrgToday } from '../../../../core/app';
 import { canRequestCorrection } from '../../../../core/authz';
 import type { NewFileRef } from '../../../../core/fieldwork/files';
 import { CORRECTION_KINDS, FieldOpError, type CorrectionInput } from '../../../../core/fieldwork/ops';
@@ -172,7 +172,7 @@ function CorrectionForm() {
       <DatePickerSheet testID="correction-date-picker" visible={picker === 'date'} title={t('correction.date')} value={date} today={today} lang={i18n.language} max={today} clearable={false}
         onClose={() => setPicker(null)} onPick={(v) => { if (v) { setDate(v); clearErrors('date', 'requestedCheckInAt', 'requestedCheckOutAt'); } setPicker(null); }} />
       <TimePickerSheet testID="correction-time-picker" visible={picker === 'in' || picker === 'out'} title={picker === 'out' ? t('correction.outTime') : t('correction.inTime')}
-        value={picker === 'out' ? outTime : inTime} now={() => new Date().toTimeString().slice(0, 5)} lang={i18n.language} clearable
+        value={picker === 'out' ? outTime : inTime} now={() => orgClockNow()} lang={i18n.language} clearable
         onClose={() => setPicker(null)} onPick={(v) => { if (picker === 'out') { setOutTime(v); clearErrors('requestedCheckOutAt'); } else { setInTime(v); clearErrors('requestedCheckInAt', 'requestedCheckOutAt'); } setPicker(null); }} />
     </Screen>
   );

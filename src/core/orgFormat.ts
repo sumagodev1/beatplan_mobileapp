@@ -15,9 +15,13 @@ export const DEFAULT_DATE_FORMAT = 'DD/MM/YYYY';
 export const DEFAULT_TIME_FORMAT = 'HH:mm';
 
 export type DistanceUnit = 'KM' | 'MI';
-/** `weekStart`: ISO weekday the organization's week starts on (1 = Monday … 7 = Sunday); calendars start there. */
-export type OrgFormat = { dateFormat: string; hour12: boolean; distanceUnit: DistanceUnit; weekStart: number };
-export const DEFAULT_ORG_FORMAT: OrgFormat = { dateFormat: DEFAULT_DATE_FORMAT, hour12: false, distanceUnit: 'KM', weekStart: 1 };
+/**
+ * `weekStart`: ISO weekday the organization's week starts on (1 = Monday … 7 = Sunday); calendars start there.
+ * `timeZone` (Phase 11): the organization's clock — every instant (a time, the date of an instant) is shown on it, never
+ * on the device's; null / missing → the device's (older callers, tests of the pure formatter).
+ */
+export type OrgFormat = { dateFormat: string; hour12: boolean; distanceUnit: DistanceUnit; weekStart: number; timeZone?: string | null };
+export const DEFAULT_ORG_FORMAT: OrgFormat = { dateFormat: DEFAULT_DATE_FORMAT, hour12: false, distanceUnit: 'KM', weekStart: 1, timeZone: null };
 const ISO_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 function weekStartOf(v: unknown): number {
   if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 7) return v;
@@ -35,12 +39,15 @@ function validDateFormat(f: string): boolean {
 }
 
 /** `orgSettings` (or its parsed form) → the format to display with; missing / unknown values → defaults. */
-export function orgFormatOf(s: { dateFormat?: string | null; timeFormat?: string | null; distanceUnit?: string | null; weekStart?: number | string | null } | null | undefined): OrgFormat {
+export function orgFormatOf(
+  s: { dateFormat?: string | null; timeFormat?: string | null; distanceUnit?: string | null; weekStart?: number | string | null } | null | undefined,
+  timeZone: string | null = null,
+): OrgFormat {
   const df = typeof s?.dateFormat === 'string' && validDateFormat(s.dateFormat.trim()) ? s.dateFormat.trim() : DEFAULT_DATE_FORMAT;
   const tf = typeof s?.timeFormat === 'string' ? s.timeFormat : DEFAULT_TIME_FORMAT;
   // 12-hour when the pattern uses h / A / a and no 24-hour H.
   const hour12 = /[hAa]/.test(tf) && !/H/.test(tf);
-  return { dateFormat: df, hour12, distanceUnit: s?.distanceUnit === 'MI' ? 'MI' : 'KM', weekStart: weekStartOf(s?.weekStart) };
+  return { dateFormat: df, hour12, distanceUnit: s?.distanceUnit === 'MI' ? 'MI' : 'KM', weekStart: weekStartOf(s?.weekStart), timeZone };
 }
 
 type DateIn = Date | string | number;
@@ -80,10 +87,13 @@ export function collectParts(list: readonly { type: string; value: string }[]): 
   return out;
 }
 
-function parts(date: Date, tag: string, opts: Intl.DateTimeFormatOptions, utc: boolean): Parts {
+/** The zone to read an instant on: UTC for a calendar date, else the organization's (when known). */
+const zoneFor = (utc: boolean, f: Pick<OrgFormat, 'timeZone'>) => (utc ? 'UTC' : f.timeZone || undefined);
+
+function parts(date: Date, tag: string, opts: Intl.DateTimeFormatOptions, utc: boolean, zone?: string): Parts {
   let out: Parts = { year: '', month: '', day: '', weekday: '', hour: '', minute: '', dayPeriod: '' };
   try {
-    out = collectParts(new Intl.DateTimeFormat(tag, { ...opts, ...(utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date).map((p) => ({ ...p, value: latinDigits(p.value) })));
+    out = collectParts(new Intl.DateTimeFormat(tag, { ...opts, ...(zone ? { timeZone: zone } : utc ? { timeZone: 'UTC' } : {}) }).formatToParts(date).map((p) => ({ ...p, value: latinDigits(p.value) })));
   } catch {
     const pad = (n: number) => String(n).padStart(2, '0');
     const g = utc
@@ -103,7 +113,7 @@ function order(f: OrgFormat): ('D' | 'M' | 'Y')[] {
 export function formatDate(v: DateIn | null | undefined, tag: string, f: OrgFormat): string {
   const x = v === null || v === undefined || v === '' ? null : toDate(v);
   if (!x) return '';
-  const p = parts(x.date, tag, { day: '2-digit', month: f.dateFormat.includes('MMM') ? 'short' : '2-digit', year: 'numeric' }, x.utc);
+  const p = parts(x.date, tag, { day: '2-digit', month: f.dateFormat.includes('MMM') ? 'short' : '2-digit', year: 'numeric' }, x.utc, zoneFor(x.utc, f));
   return f.dateFormat.replace(TOKEN, (t) => (t === 'YYYY' ? p.year : t === 'DD' ? p.day : p.month));
 }
 
@@ -114,7 +124,7 @@ export function formatDate(v: DateIn | null | undefined, tag: string, f: OrgForm
 export function formatDay(v: DateIn | null | undefined, tag: string, f: OrgFormat, withYear = false): string {
   const x = v === null || v === undefined || v === '' ? null : toDate(v);
   if (!x) return '';
-  const p = parts(x.date, tag, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, x.utc);
+  const p = parts(x.date, tag, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, x.utc, zoneFor(x.utc, f));
   const seq = order(f).filter((k) => withYear || k !== 'Y');
   const text = seq.map((k) => (k === 'D' ? p.day : k === 'M' ? p.month : p.year));
   // Month-first then year reads "Dec 16, 2026".
@@ -136,13 +146,14 @@ export function formatTime(v: DateIn | null | undefined, tag: string, f: OrgForm
 export const DAY_PERIODS: Record<string, readonly [string, string]> = { hi: ['पूर्वाह्न', 'अपराह्न'], mr: ['म.पू.', 'म.नं.'] };
 
 function clock(date: Date, tag: string, f: OrgFormat, utc: boolean): string {
-  const p = parts(date, tag, { hour: '2-digit', minute: '2-digit', hour12: f.hour12 }, utc);
+  const zone = zoneFor(utc, f);
+  const p = parts(date, tag, { hour: '2-digit', minute: '2-digit', hour12: f.hour12 }, utc, zone);
   if (!p.hour) return '';
   // Some engines print midnight as "24" with hour12:false.
   const hour = !f.hour12 && /^(24|२४)$/.test(p.hour) ? p.hour.replace(/24|२४/, (m) => (m === '24' ? '00' : '००')) : p.hour;
   if (!f.hour12) return `${hour}:${p.minute}`;
   const own = DAY_PERIODS[tag.slice(0, 2)];
-  const h24 = utc ? date.getUTCHours() : date.getHours();
+  const h24 = zone ? Number(parts(date, 'en-GB', { hour: '2-digit', hourCycle: 'h23' }, utc, zone).hour) % 24 : date.getHours();
   const period = own ? own[h24 < 12 ? 0 : 1] : p.dayPeriod;
   return period ? `${hour}:${p.minute} ${period}` : `${hour}:${p.minute}`;
 }
