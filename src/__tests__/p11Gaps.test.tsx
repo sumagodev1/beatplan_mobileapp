@@ -487,6 +487,61 @@ describe('review of 7eb7d14 (3, 4): an off-duty time never deletes on a guess', 
   });
 });
 
+describe('second review of 7eb7d14..db2af86 (4): a check-out the server accepted with CLOCK_SKEW', () => {
+  afterEach(() => setGpsStoreForTests(null));
+  /** Checked in and out, both accepted; the day's record as the server sent it carries `flags`. */
+  async function acceptedOut(flags: string[], olderBuild = false) {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    await actions.attendanceCheckIn(LOC);
+    const work = [-30, -20].map((m) => new Date(Date.now() + m * 60_000).toISOString());
+    await trackingBuffer().add(work.map(sample)); // recorded before the check-out
+    await actions.attendanceCheckOut(LOC);
+    const out = (await ops()).find((o) => o.payload.checkOut === true)!;
+    if (olderBuild) await (await getDb()).runAsync("UPDATE outbox SET local_change = json_remove(local_change, '$.lastPointId'), updated_at = updated_at + 1 WHERE operation_id = ?", [out.operationId]);
+    server();
+    await sync();
+    expect((await ops()).find((o) => o.operationId === out.operationId)!.status).toBe('SYNCED');
+    await repos.attendance.setExtras(out.entityId, { ...(await repos.attendance.extras(out.entityId)), flags });
+    const outAt = String(out.localChange?.checkOutAt);
+    return { mem, work, outAt };
+  }
+  it('the points stored after the check-out AND recorded after it (both sure) are deleted, never sent; earlier ones go up', async () => {
+    const { mem, work, outAt } = await acceptedOut(['CLOCK_SKEW']);
+    const after = [at(outAt, 1), at(outAt, 5)];
+    await trackingBuffer().add(after.map(sample));
+    await trackingOn();
+    await actions.uploadGps(true); // the hold is decided again before anything is sent
+    expect(mem.rows.filter((x) => after.includes(x.t))).toEqual([]);
+    expect(mem.rows.filter((x) => work.includes(x.t) && x.sentAt != null).length).toBe(2);
+  });
+  it('a point stored after the check-out but with an earlier time (the clock set back) is not sure: sent as before', async () => {
+    const { mem, outAt } = await acceptedOut(['CLOCK_SKEW']);
+    const back = [at(outAt, -40)];
+    await trackingBuffer().add(back.map(sample));
+    await trackingOn();
+    await actions.uploadGps(true); // the hold is decided again before anything is sent
+    expect(mem.rows.filter((x) => back.includes(x.t) && x.sentAt != null).length).toBe(1);
+  });
+  it('a check-out queued by an older build (no newest point): nothing deleted, sent as before', async () => {
+    const { mem, outAt } = await acceptedOut(['CLOCK_SKEW'], true);
+    const after = [at(outAt, 1)];
+    await trackingBuffer().add(after.map(sample));
+    await trackingOn();
+    await actions.uploadGps(true); // the hold is decided again before anything is sent
+    expect(mem.rows.filter((x) => after.includes(x.t) && x.sentAt != null).length).toBe(1);
+    expect(appModule.offDutyRanges(await ops(), [], new Set((await ops()).filter((o) => o.payload.checkOut === true).map((o) => o.operationId)))).toEqual([]);
+  });
+  it('without the flag nothing changes (the server stores only points inside its own check-in … check-out)', async () => {
+    const { mem, outAt } = await acceptedOut([]);
+    const after = [at(outAt, 1)];
+    await trackingBuffer().add(after.map(sample));
+    await trackingOn();
+    await actions.uploadGps(true); // the hold is decided again before anything is sent
+    expect(mem.rows.filter((x) => after.includes(x.t) && x.sentAt != null).length).toBe(1);
+  });
+});
+
 describe('review of 7eb7d14 (5): the tracking window closes before the check-out is saved', () => {
   it('when the check-out is written, the window is already inactive (a kill in between records nothing more)', async () => {
     await trackingOn();

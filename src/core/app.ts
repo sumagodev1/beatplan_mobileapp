@@ -79,6 +79,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
+import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
 import { canDiscard, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
@@ -4639,6 +4640,7 @@ async function holdInputsKey(): Promise<string | null> {
   const r = await d.getFirstAsync<{ k: string | null }>(
     `SELECT (SELECT IFNULL(group_concat(operation_id || ':' || status || ':' || IFNULL(last_error_code, '') || ':' || updated_at, ','), '') FROM outbox WHERE entity IN ('attendance', 'attendance_correction'))
        || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) || ':' || IFNULL(SUM(IFNULL(version, 0)), 0) FROM attendance)
+       || '|' || (SELECT COUNT(*) FROM attendance WHERE data LIKE '%CLOCK_SKEW%')
        || '|' || (SELECT COUNT(*) || ':' || IFNULL(SUM(updated_at), 0) FROM field_records WHERE entity = 'attendance_correction') AS k`,
   );
   return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}|${canRequestCorrection(get().bootstrap)}` : null;
@@ -4670,12 +4672,27 @@ async function reconcileTrackingHold(): Promise<void> {
   const holds = trackingHolds(ops, correctionStatesOf(ops, rows), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn());
   await gpsBuffer().setHolds([...holds, ...checkOutChoiceHolds(ops, days)]);
   // Round 8 T1: after a check-out still on the phone the person is not at work — those points are deleted, never sent
-  const outs = ops.filter(isUnsentCheckOut).map(checkOutAt).filter(Boolean).sort();
+  // Second review of 7eb7d14..db2af86 (4): a check-out the server took with CLOCK_SKEW (it used its own time)
+  const skewed = await skewedCheckOuts(ops);
+  const outs = ops.filter((o) => isUnsentCheckOut(o) || skewed.has(o.operationId)).map(checkOutAt).filter(Boolean).sort();
   // (the UTC date of a check-out is never after the organization's date of it)
   const later = outs.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, outs[0]!.slice(0, 10)).catch(() => []) : [];
-  offDutyNow = offDutyRanges(ops, later.map((d) => ({ id: d.id, date: d.date, checkInAt: d.checkInAt })));
+  offDutyNow = offDutyRanges(ops, later.map((d) => ({ id: d.id, date: d.date, checkInAt: d.checkInAt })), skewed);
   await gpsBuffer().setOffDuty(offDutyNow);
   holdsKey = key;
+}
+/**
+ * Second review of 7eb7d14..db2af86 (4): check-outs of this phone the server accepted with the flag CLOCK_SKEW (the
+ * phone's clock was off; the server used its own time). Read from the day's record as the server last sent it.
+ */
+async function skewedCheckOuts(ops: readonly OutboxOperation[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const o of ops) {
+    if (!(o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true && o.status === 'SYNCED' && o.resolution == null && !earlyCheckOut(o))) continue;
+    const extras = await repos.attendance.extras(o.entityId).catch(() => null);
+    if (flagsOf(extras).includes('CLOCK_SKEW')) out.add(o.operationId);
+  }
+  return out;
 }
 /** Round 8 T1: the person's own check-out, on this phone and not discarded (waiting, held or refused). */
 function isUnsentCheckOut(o: OutboxOperation): boolean {
@@ -4689,11 +4706,16 @@ function isUnsentCheckOut(o: OutboxOperation): boolean {
  * date), and a check-in of this phone only when it was made after the check-out (queue order) — so a check-out time
  * before its own check-in still ends the work.
  */
-export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly (string | { id: string; date?: string; checkInAt: string })[]): SampleRange[] {
+export function offDutyRanges(
+  ops: readonly OutboxOperation[],
+  serverCheckIns: readonly (string | { id: string; date?: string; checkInAt: string })[],
+  /** Second review (4): accepted check-outs the server flagged CLOCK_SKEW (operation ids) — see skewedCheckOuts. */
+  acceptedSkewed: ReadonlySet<string> = new Set(),
+): SampleRange[] {
   const iso = (t: string) => new Date(Date.parse(t)).toISOString();
   const phoneIns = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string');
   const serverIns = serverCheckIns.map((x) => (typeof x === 'string' ? { id: null, date: undefined, checkInAt: x } : x));
-  return ops.filter(isUnsentCheckOut).flatMap((o) => {
+  return ops.filter((o) => isUnsentCheckOut(o) || acceptedSkewed.has(o.operationId)).flatMap((o) => {
     const at = Date.parse(checkOutAt(o));
     if (!Number.isFinite(at)) return [];
     // a check-in made on this phone after the check-out ends the range whatever its clock time (then none is off duty)
@@ -4710,6 +4732,11 @@ export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: r
     // open or by the next check-in's newest point. A server check-in time (another clock) or an older build's op is a
     // guess: those points are held, never deleted, and go up once the check-out is sent (the server decides).
     const sure = typeof afterId === 'number' && (next === null || (next === phoneAt && typeof untilId === 'number'));
+    // Second review (4): after a check-out the server accepted with CLOCK_SKEW only the points that are sure on both
+    // sides go — stored after the check-out (point id) AND recorded after it on the same phone clock (time), up to this
+    // phone's next check-in by its newest point. Anything less sure is not held for ever: it is sent as before and the
+    // server, which knows its own check-out time, decides.
+    if (o.status === 'SYNCED' && !sure) return [];
     return [{
       from: new Date(at).toISOString(),
       until: next,
