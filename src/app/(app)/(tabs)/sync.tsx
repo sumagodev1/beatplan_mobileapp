@@ -336,7 +336,11 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
         <Body testID="op-day-change-held">{t(checkInMarkedByCorrection(op) ? 'sync.dayChangeMarkedByCorrection' : earlier ? 'sync.dayChangeServerHasCheckOut' : 'sync.dayChangeNotOnServer', { date: when })}</Body>
       ) : change && earlier ? (
         // Review of f1b789d: the server's day has an earlier check-out than this phone's — both said, the person chooses
-        <Body testID="op-server-has-earlier-check-out">{t('sync.serverHasEarlierCheckOut', { date: when, serverTime: timeOnDay(earlier.serverOut, date, zone, i18n.language), phoneTime: timeOnDay(earlier.phoneOut, date, zone, i18n.language) })}</Body>
+        <>
+          <Body testID="op-server-has-earlier-check-out">{t('sync.serverHasEarlierCheckOut', { date: when, serverTime: timeOnDay(earlier.serverOut, date, zone, i18n.language), phoneTime: timeOnDay(earlier.phoneOut, date, zone, i18n.language) })}</Body>
+          {/* Second review (6): a visit step waits on the same check-in — decided first, nothing here removes it */}
+          {earlier.othersWait ? <Body testID="op-earlier-check-out-others-wait" muted>{t('sync.earlierCheckOutOthersWait')}</Body> : null}
+        </>
       ) : change && !checkInMarkedByCorrection(op) ? (
         // Review of f098e13 (blocker): the server has the day without this check-out (a request with the check-in only)
         <Body testID="op-check-out-not-on-server">{t(outAt ? 'sync.checkOutNotOnServer' : 'sync.checkOutNotOnServerNoTime', { date: when, time: outAt ? formatTime(outAt, i18n.language) : '' })}</Body>
@@ -370,7 +374,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
           }
         />
       ) : null}
-      {change && cardIsCheckOut && earlier ? <KeepServerCheckOut checkIn={op} earlier={earlier} date={when} day={date} /> : null}
+      {change && cardIsCheckOut && earlier && !earlier.othersWait ? <KeepServerCheckOut checkIn={op} earlier={earlier} date={when} day={date} /> : null}
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: change ? `${DEPENDENCY_REFUSED} · ${String((op.lastErrorDetails as { reason?: unknown } | null)?.reason ?? op.lastErrorCode)}` : op.lastErrorCode })}</Body>
     </>
   );

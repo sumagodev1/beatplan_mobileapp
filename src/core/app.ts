@@ -2136,7 +2136,7 @@ export const actions = {
     const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, target.payload.date).catch(() => []);
     const now = earlierCheckOutOf(target, all, days);
     const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
-    if (!now || !same(now.serverOut, seen.serverOut) || !same(now.phoneOut, seen.phoneOut)) return 'CHANGED';
+    if (!now || now.othersWait || !same(now.serverOut, seen.serverOut) || !same(now.phoneOut, seen.phoneOut)) return 'CHANGED';
     if (!(await removeUnsendable(checkInOperationId, true))) return 'CHANGED';
     // Review of 7eb7d14 (1): nothing is deleted here — the server's time and the phone's are on different clocks. The
     // hold ends with the check-in; the points go up and the server keeps only what lies in its day (it corrects the
@@ -4522,7 +4522,11 @@ const refusedForGood = (o: OutboxOperation) => o.status === 'FAILED' && isFinalR
  * `keepsCheckOut`: refused check-ins the server has a day for without their check-out (no Remove; a new request).
  */
 /** `earlier` (review of f1b789d): check-in op id → the server's earlier check-out and the phone's, for that day. */
-export type EarlierCheckOut = { serverOut: string; phoneOut: string };
+/**
+ * `othersWait` (second review of 7eb7d14..db2af86, 6): more than that day's own changes wait on the check-in (a visit
+ * step): the times are said, but "keep the server's" is not offered (it would remove them) until those are decided.
+ */
+export type EarlierCheckOut = { serverOut: string; phoneOut: string; othersWait?: true };
 export type CorrectionWaits = {
   waits: Record<string, { date: string; kind: 'GOES' | 'DAY' }>; settled: string[]; applied: Record<string, string>; corrected: string[]; keepsCheckOut: string[];
   earlier: Record<string, EarlierCheckOut>;
@@ -4800,12 +4804,14 @@ function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date:
  * a refused check-in that only its day's own changes wait on (never a visit step). The server's latest check-out counts.
  */
 function earlierCheckOutOf(ci: OutboxOperation, ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[]): EarlierCheckOut | null {
-  if (ci.entity !== 'attendance' || ci.op !== 'CREATE' || !refusedForGood(ci) || typeof ci.payload.date !== 'string' || !onlyDayChangesWaitOn(ci, ops)) return null;
+  if (ci.entity !== 'attendance' || ci.op !== 'CREATE' || !refusedForGood(ci) || typeof ci.payload.date !== 'string') return null;
   if (settledCheckIns(ops, days).has(ci.operationId)) return null;
   const checkOut = unsentCheckOutOf(ci, ops);
   const outs = days.filter((d) => d.date === ci.payload.date && d.checkOutAt).map((d) => d.checkOutAt!).sort((a, b) => Date.parse(a) - Date.parse(b));
   if (!checkOut || !outs.length) return null;
-  return { serverOut: outs.at(-1)!, phoneOut: checkOutAt(checkOut) };
+  // Second review (6): with a visit step also waiting, the card still says the server has a check-out (never "without
+  // this check-out"), flagged so that nothing is offered that would remove the visit step
+  return { serverOut: outs.at(-1)!, phoneOut: checkOutAt(checkOut), ...(onlyDayChangesWaitOn(ci, ops) ? {} : { othersWait: true as const }) };
 }
 /** The check-out of a day still on this phone (null: none). */
 function unsentCheckOutOf(checkIn: OutboxOperation, ops: readonly OutboxOperation[]): OutboxOperation | null {

@@ -654,7 +654,8 @@
     "correctionReason": "Reason: {{comment}}",
     "correctionReasonBy": "Reason from {{name}}: {{comment}}",
     "waitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected, so this still waits on that day. It is sent by itself once a new correction is accepted: ask for one on the check-in card.",
-    "dayWaitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected. This change belongs to that day and stays on this phone: ask for a new correction on the check-in card."
+    "dayWaitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected. This change belongs to that day and stays on this phone: ask for a new correction on the check-in card.",
+    "earlierCheckOutOthersWait": "A {{visit}} change also waits on this day's check-in. Decide it first on its own card; then you can choose here between a correction and the server's check-out."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

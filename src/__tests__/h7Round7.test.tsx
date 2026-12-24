@@ -363,3 +363,36 @@ describe('review of f1b789d: the server has an earlier check-out than the phone 
     }
   });
 });
+describe('second review of 7eb7d14..db2af86 (6): a visit step also waits on the refused check-in', () => {
+  it('the card says the server has a check-out (both times), that the visit is decided first, and offers no "Keep"', async () => {
+    const { date, ci, out, phoneOut, serverOut } = await earlierOnServer(false);
+    // a visit step made while the check-in was still on its way: it waits on it, refused with it
+    const step = await engine.enqueue({ entity: 'visit', entityId: 'visit-waiting', op: 'UPDATE', payload: { note: 'x' }, baseVersion: 1, dependsOn: ci.operationId });
+    await (await getDb()).runAsync(
+      "UPDATE outbox SET status = 'FAILED', last_error_code = 'DEPENDENCY_REFUSED', last_error_details = ?, updated_at = updated_at + 1 WHERE operation_id = ?",
+      [JSON.stringify({ dependsOn: ci.operationId }), step.operationId],
+    );
+    const w = await actions.correctionWaits(await ops());
+    expect(w.keepsCheckOut).toEqual([ci.operationId]);
+    expect(w.earlier[ci.operationId]).toEqual({ serverOut, phoneOut, othersWait: true });
+    const view = await issuesTab();
+    const card = (await waitFor(() => {
+      const c = cardWith('op-server-has-earlier-check-out');
+      expect(c.length).toBe(1);
+      return c;
+    }, { timeout: 8000 }))[0]!;
+    expect(within(card).getByTestId('op-server-has-earlier-check-out')).toHaveTextContent(tr('sync.serverHasEarlierCheckOut', both(date, serverOut, phoneOut)));
+    expect(within(card).getByTestId('op-earlier-check-out-others-wait')).toHaveTextContent(tr('sync.earlierCheckOutOthersWait'));
+    expect(within(card).queryByTestId('op-check-out-not-on-server')).toBeNull();
+    expect(within(card).queryByTestId('op-keep-server-check-out')).toBeNull();
+    view.unmount();
+    // the action refuses too: nothing is removed while the visit step waits
+    useApp.setState({ online: true });
+    await expect(actions.keepServerCheckOut(ci.operationId, w.earlier[ci.operationId]!)).resolves.toBe('CHANGED');
+    const after = await ops();
+    expect(after.find((o) => o.operationId === ci.operationId)?.status).toBe('FAILED');
+    expect(after.find((o) => o.operationId === out.operationId)?.status).toBe('FAILED');
+    expect(after.find((o) => o.operationId === step.operationId)?.status).toBe('FAILED');
+  });
+});
+
