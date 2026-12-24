@@ -139,7 +139,7 @@ describe('files waiting for upload (real SQLite)', () => {
   const file = (id: string, over: Partial<LocalFileRef> = {}): LocalFileRef => ({
     id, purpose: 'VISIT_PHOTO', parentType: 'visit', parentId: 'v-1', ownerEntityId: null, localUri: `evidence/${id}.jpg`, mime: 'image/jpeg', sizeBytes: 5, sha256: 'x',
     fileName: null, capturedAt: '2026-12-23T09:00:00.000Z', lat: 0, lng: 73.1, status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null,
-    createdAt: 1, updatedAt: 1, ...over,
+    unconfirmedTries: 0, createdAt: 1, updatedAt: 1, ...over,
   });
 
   it('stored, changed, listed oldest first and removed; an upload cut off by a kill waits again', async () => {

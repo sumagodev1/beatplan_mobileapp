@@ -179,6 +179,7 @@ const FILE_COLS: Record<keyof LocalFileRef, string> = {
 function fileFromRow(r: Record<string, unknown>): LocalFileRef {
   const out = {} as Record<string, unknown>;
   for (const [k, c] of Object.entries(FILE_COLS)) out[k] = r[c] ?? null;
+  out.unconfirmedTries = typeof r.unconfirmed_tries === 'number' ? r.unconfirmed_tries : 0; // round 5 (8): null = 0
   return out as LocalFileRef;
 }
 
@@ -189,7 +190,7 @@ export class SqliteFileRefStore implements FileRefStore {
     const keys = Object.keys(FILE_COLS) as (keyof LocalFileRef)[];
     await d.runAsync(
       `INSERT INTO files (${keys.map((k) => FILE_COLS[k]).join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
-      keys.map((k) => (f[k] ?? null) as string | number | null),
+      keys.map((k) => (k === 'unconfirmedTries' ? (f.unconfirmedTries ?? 0) : ((f[k] ?? null) as string | number | null))),
     );
   }
   async get(id: string) {
