@@ -32,7 +32,7 @@ function useNow(active: boolean, key: string | null): number {
  * The day's breaks: the running one with its time, the day's total, and the history. `canAct` = the person may mark
  * attendance and the day is open; `busy` is the screen's single action lock (double taps).
  */
-export function BreaksCard({ state, canAct, busy, disabled, onStart, onEnd }: { state: BreakState; canAct: boolean; busy: boolean; disabled?: boolean; onStart: () => void; onEnd: () => void }) {
+export function BreaksCard({ state, canAct, checkedOut = false, busy, disabled, onStart, onEnd }: { state: BreakState; canAct: boolean; checkedOut?: boolean; busy: boolean; disabled?: boolean; onStart: () => void; onEnd: () => void }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const running = state.onBreakSince;
@@ -77,7 +77,8 @@ export function BreaksCard({ state, canAct, busy, disabled, onStart, onEnd }: { 
         <Body testID="attendance-breaks-none" muted>{t(state.minutes > 0 ? 'attendance.breaksNoTimes' : 'attendance.breaksNone')}</Body>
       )}
       {state.pending ? <Body testID="attendance-break-waiting" muted>{t('attendance.breakWaiting')}</Body> : null}
-      <Body testID="attendance-break-continues" muted>{t('attendance.breakContinues')}</Body>
+      {/* Phase 11 B5: after the check-out nothing continues */}
+      {checkedOut ? null : <Body testID="attendance-break-continues" muted>{t('attendance.breakContinues')}</Body>}
       {canAct ? (
         running ? (
           <Button testID="attendance-break-end" icon="clock" title={t('attendance.breakEnd')} loading={busy} disabled={disabled || busy} onPress={onEnd} />

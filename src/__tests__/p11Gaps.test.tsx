@@ -3,9 +3,11 @@
  * real migrations (node:sqlite stand-in), the real engine, the app's GPS buffer and the mock with the server's rules.
  *  G1 the "closed on this phone" rule and the clock: a phone clock behind by more than the time worked; a clock set
  *     back just before a refused check-out (only points stored after the check-out are off duty); one DELETE.
+ *  G2 (B3) points between the server's earlier check-out and the phone's later one: held, then sent or deleted.
+ *  G5 the small Sync points: B1 the Issues tab; B2 a correction from any refused check-out; B4 / B5 texts; the second
+ *     dialog; no ordinary Remove of a kept check-out; the date of each time on another day; a rejection seen in place.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { actions, api, engine, repos, setGpsStoreForTests, todayStr, useApp } from '../core/app';
 import { MOCK_DECIDE_CORRECTION_KEY, MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
@@ -13,20 +15,16 @@ import { getDb } from '../core/db/database';
 import type { PushRequestItem, PushResult } from '../core/sync/types';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
-import i18n, { formatDate, formatTime } from '../i18n';
-import en from '../i18n/locales/en.json';
-import hi from '../i18n/locales/hi.json';
-import mr from '../i18n/locales/mr.json';
+import i18n, { formatDate, formatDateTime, formatTime } from '../i18n';
 import SyncCentre from '../app/(app)/(tabs)/sync';
-import AttendanceScreen from '../app/(app)/attendance/index';
-import * as authz from '../core/authz';
-import * as appModule from '../core/app';
+import { BreaksCard } from '../ui/attendanceBreaks';
+import type { BreakState } from '../core/fieldwork/breaks';
 import { KEYS } from '../core/storage';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
-import { EARLY_CHECK_OUT_SQL, earlyCheckOut } from '../core/fieldwork/breaks';
-import { loadTrackingWindow, persistSamples, trackingBuffer } from '../core/tracking/sink';
+import { trackingBuffer } from '../core/tracking/sink';
 import type { TrackingConfig } from '../core/fieldwork/contract';
+import { orgTimeZone, zonedParts } from '../core/orgTime';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -207,9 +205,6 @@ async function t1Day(beforeCheckOut?: () => Promise<void>, afterCheckOut?: () =>
   return { date, inAt, me, out, phoneOut: String(out.localChange?.checkOutAt ?? out.clientTime) };
 }
 const at = (iso: string, mins: number) => new Date(Date.parse(iso) + mins * 60_000).toISOString();
-/** (read from the module so this file also runs on a build without it — the proof that the tests fail there) */
-const HAS_RULE = typeof (appModule as Partial<typeof appModule>).offDutyRanges === 'function';
-const offDutyRanges: typeof appModule.offDutyRanges = (o, s) => (HAS_RULE ? appModule.offDutyRanges(o, s) : []);
 const sample = (t: string) => ({ t, lat: 19.99, lng: 73.78, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' as const });
 
 /** The phone's check-out op made with another clock time (`iso`): its client time and the time kept on the phone. */
@@ -339,5 +334,141 @@ describe('G2 (B3) points between the server\'s earlier check-out and the phone\'
     await actions.uploadGps(true);
     expect(sent.filter((t) => pts.includes(t))).toEqual([]);
     expect(mem.rows.filter((x) => pts.includes(x.t))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// G5 the small Sync points (simulator round 9 B1 B2 B4 B5; review of 50789b7 (1) (2) (4); rounds 7 / 8)
+// ---------------------------------------------------------------------------------------------------------------
+describe('G5 the small Sync points', () => {
+  const { useLocalSearchParams } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock };
+  const selected = (k: string) => screen.getByTestId(`sync-tab-${k}`).props.accessibilityState?.selected;
+
+  it('B1 the Sync screen opens the tab it is asked for (Attendance asks for Issues)', async () => {
+    useLocalSearchParams.mockReturnValue({ tab: 'failed' });
+    try {
+      render(<SyncCentre />);
+      await screen.findByTestId('sync-screen');
+      expect(selected('failed')).toBe(true);
+      expect(selected('queue')).toBe(false);
+    } finally {
+      useLocalSearchParams.mockReturnValue({});
+    }
+  });
+
+  /** Today checked in (sent), then a check-out the server refuses because of a simulated position. */
+  async function refusedCheckOut() {
+    await actions.attendanceCheckIn(LOC);
+    await checkInEarlier(60);
+    server();
+    await sync();
+    useApp.setState({ online: false });
+    await actions.attendanceCheckOut(LOC);
+    server((op) =>
+      op.entity === 'attendance' && op.payload.checkOut === true
+        ? ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'Simulated position', details: { reason: 'MOCK_LOCATION', permanent: true } } } as unknown as PushResult)
+        : null,
+    );
+    await sync();
+    const out = (await ops()).find((o) => o.entity === 'attendance' && o.payload.checkOut === true)!;
+    expect([out.status, out.lastErrorCode]).toEqual(['FAILED', 'FORBIDDEN']);
+    return out;
+  }
+
+  it('B2 a check-out refused for another reason offers "Ask for a correction" with its time', async () => {
+    const out = await refusedCheckOut();
+    const outAt = String(out.localChange?.checkOutAt ?? out.clientTime);
+    await issuesTab();
+    const card = await waitFor(() => {
+      const c = cardWith('op-request-correction');
+      expect(c).toHaveLength(1);
+      return c[0]!;
+    });
+    expect(within(card).getByTestId('discard-op')).toBeTruthy();
+    await act(async () => fireEvent.press(within(card).getByTestId('op-request-correction')));
+    const zone = orgTimeZone(useApp.getState().bootstrap, useApp.getState().me);
+    expect(router.push).toHaveBeenLastCalledWith({
+      pathname: '/(app)/attendance/correction/new',
+      params: { date: todayStr(), kind: 'MISSED_CHECK_OUT', out: zonedParts(outAt, zone)!.time, outAt },
+    });
+  });
+
+  it('B2 …and says a request already waiting instead of asking twice', async () => {
+    const out = await refusedCheckOut();
+    await actions.requestCorrection({ date: todayStr(), kind: 'MISSED_CHECK_OUT', requestedCheckOutAt: String(out.localChange?.checkOutAt ?? out.clientTime), reasonCode: 'FORGOT_CHECK_IN' });
+    await issuesTab();
+    await waitFor(() => expect(cardWith('op-correction-waiting').length).toBeGreaterThan(0));
+    expect(cardWith('op-request-correction')).toHaveLength(0);
+  });
+
+  it('B4 the check-in card of a day whose server has an earlier check-out says so (not "until a correction gives the day its check-out")', async () => {
+    const { date } = await earlierOnServer(false);
+    await issuesTab();
+    const text = await screen.findByTestId('op-check-in-keeps-check-out', {}, { timeout: 8000 });
+    expect(text).toHaveTextContent(tr('sync.checkInServerHasEarlierCheckOut', { date: formatDate(date, 'en') }));
+  });
+
+  it('B5 the Breaks card no longer says tracking continues once the day is checked out', () => {
+    const state: BreakState = { onBreakSince: null, minutes: 0, history: [], pending: false };
+    const noop = () => undefined;
+    const { rerender } = render(<BreaksCard state={state} canAct busy={false} onStart={noop} onEnd={noop} />);
+    expect(screen.getByTestId('attendance-break-continues')).toBeTruthy();
+    rerender(<BreaksCard state={state} canAct={false} checkedOut busy={false} onStart={noop} onEnd={noop} />);
+    expect(screen.queryByTestId('attendance-break-continues')).toBeNull();
+  });
+
+  it('(1) a second "keep the server\'s check-out" after the first removed it says it was already removed', async () => {
+    const { ci, serverOut, phoneOut } = await earlierOnServer(false);
+    useApp.setState({ online: true });
+    expect(await actions.keepServerCheckOut(ci.operationId, { serverOut, phoneOut })).toBe('REMOVED');
+    expect(await actions.keepServerCheckOut(ci.operationId, { serverOut, phoneOut })).toBe('GONE');
+    useApp.setState({ online: false });
+    expect(await actions.keepServerCheckOut(ci.operationId, { serverOut, phoneOut })).toBe('GONE');
+  });
+
+  it('(2) the check-out itself is never removed by the ordinary Remove (action), nor offered while the day states load', async () => {
+    const { out } = await earlierOnServer(false);
+    useApp.setState({ online: true });
+    expect(await actions.discardUnsendableOp(out.operationId)).toBeNull();
+    const still = (await ops()).find((o) => o.operationId === out.operationId)!;
+    expect(still.status).not.toBe('SYNCED');
+    // the screen while correctionWaits is still being read: no Remove on any attendance card
+    jest.spyOn(actions, 'correctionWaits').mockReturnValue(new Promise(() => undefined) as never);
+    await issuesTab();
+    await waitFor(() => expect(screen.getAllByTestId('op-FAILED').length).toBeGreaterThan(0));
+    expect(screen.queryAllByTestId('discard-op')).toHaveLength(0);
+  });
+
+  it('(4) night shift: the card names the date with each time when the times are not on the day\'s date', async () => {
+    const r = await earlierOnServer(false);
+    // the phone's check-out after midnight (the next day on the organization's clock)
+    const nextDay = new Date(Date.parse(`${r.date}T20:30:00.000Z`)).toISOString(); // 02:00 IST the day after
+    const real = actions.correctionWaits.bind(actions);
+    jest.spyOn(actions, 'correctionWaits').mockImplementation(async (o) => {
+      const w = await real(o);
+      return { ...w, earlier: { ...w.earlier, [r.ci.operationId]: { serverOut: r.serverOut, phoneOut: nextDay } } };
+    });
+    await issuesTab();
+    const text = await screen.findByTestId('op-server-has-earlier-check-out', {}, { timeout: 8000 });
+    expect(text).toHaveTextContent(tr('sync.serverHasEarlierCheckOut', { date: formatDate(r.date, 'en'), serverTime: formatTime(r.serverOut, 'en'), phoneTime: formatDateTime(nextDay, 'en') }));
+  });
+
+  it('a rejection shows on a card already open after the next sync, without switching tabs', async () => {
+    const date = await markedToday();
+    await actions.attendanceCheckIn(LOC);
+    const inAt = await checkInEarlier(60);
+    server();
+    await sync();
+    const corr = await actions.requestCorrection({ date, kind: 'WRONG_TIME', requestedCheckInAt: inAt, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    const read = jest.spyOn(actions, 'refreshCorrections');
+    await issuesTab();
+    await screen.findByTestId('op-correction-waiting', {}, { timeout: 8000 });
+    // the card's own read when it opened is over (so it is not what shows the decision)
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    await act(async () => void (await Promise.all(read.mock.results.map((r) => r.value))));
+    await decide(corr, 'REJECTED');
+    await act(async () => sync());
+    expect(await screen.findByTestId('op-correction-rejected', {}, { timeout: 8000 })).toHaveTextContent(tr('sync.correctionRejected', { date: formatDate(date, 'en') }));
   });
 });

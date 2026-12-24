@@ -2032,6 +2032,11 @@ export const actions = {
     // review of f098e13 (blocker): never the only copy of a check-out time the server's day does not have — also when
     // the server has an earlier check-out (review of f1b789d): only keepServerCheckOut, confirmed, removes that one
     if (await keepsCheckOut(target, all)) return null;
+    // Phase 11: …nor that check-out itself through its own card (while the day states load, or from an older screen)
+    const checkIn = target && target.entity === 'attendance' && target.op !== 'CREATE' && target.payload.checkOut === true
+      ? all.find((o) => o.entityId === target.entityId && o.op === 'CREATE' && o.status !== 'SYNCED')
+      : undefined;
+    if (checkIn && (await keepsCheckOut(checkIn, all))) return null;
     return removeUnsendable(operationId, await settledCheckIn(target, all));
   },
   /**
@@ -2039,7 +2044,13 @@ export const actions = {
    * server's and confirmed it with both times. The server's day is read again first: if it is no longer what the dialog
    * showed (another check-out, or none), nothing is removed ('CHANGED'). Only the check-in and that day's own changes go.
    */
-  async keepServerCheckOut(checkInOperationId: string, seen: EarlierCheckOut): Promise<'REMOVED' | 'CHANGED'> {
+  async keepServerCheckOut(checkInOperationId: string, seen: EarlierCheckOut): Promise<'REMOVED' | 'CHANGED' | 'GONE'> {
+    // Phase 11: already removed (a second dialog of the same day after the first confirmed) — said as such
+    const gone = async () => {
+      const o = (await engine.listOperations()).find((x) => x.operationId === checkInOperationId);
+      return !o || (o.status === 'SYNCED' && o.resolution === 'DISCARDED');
+    };
+    if (await gone()) return 'GONE';
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
     // Review of 50789b7: a run in flight may have read the day already — wait for it, then read the day again; a read
     // that failed (the run, or only the attendance data) removes nothing.
@@ -2049,6 +2060,7 @@ export const actions = {
     if (!report || report.error || report.skipped || report.skippedDatasets?.includes('attendance')) throw new ApiError('NETWORK_ERROR', 'The day could not be read', true);
     const all = await engine.listOperations();
     const target = all.find((o) => o.operationId === checkInOperationId);
+    if (await gone()) return 'GONE';
     if (!target || target.entity !== 'attendance' || target.op !== 'CREATE' || typeof target.payload.date !== 'string') return 'CHANGED';
     const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, target.payload.date).catch(() => []);
     const now = earlierCheckOutOf(target, all, days);

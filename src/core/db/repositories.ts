@@ -514,6 +514,11 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       );
       return r ? attendanceFromRow(r) : null;
     },
+    /** Phase 11: one day row by its id (a Sync card of that day's change). */
+    async byId(id: string) {
+      const r = await (await db()).getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.id = ?`, [id]);
+      return r ? attendanceFromRow(r) : null;
+    },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(

@@ -298,7 +298,7 @@ describe('round 8 T1: a day the phone checked out is not open, whatever the serv
     expect(screen.queryByTestId('attendance-break-start')).toBeNull();
     expect(screen.queryByTestId('attendance-done')).toBeNull();
     fireEvent.press(within(card).getByTestId('attendance-checkout-issues'));
-    expect((router as unknown as { navigate: jest.Mock }).navigate).toHaveBeenLastCalledWith('/(app)/(tabs)/sync');
+    expect((router as unknown as { navigate: jest.Mock }).navigate).toHaveBeenLastCalledWith({ pathname: '/(app)/(tabs)/sync', params: { tab: 'failed', at: expect.any(String) } });
     for (const l of [en, hi, mr]) {
       const a = (l as unknown as { attendance: Record<string, string> }).attendance;
       expect(a.checkOutNotOnServer).toContain('{{time}}');

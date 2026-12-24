@@ -1,5 +1,5 @@
 import { TrackingStatusCard } from '../../../ui/tracking';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, engine, repos, useApp, useOrgToday, type EarlierCheckOut } from '../../../core/app';
@@ -9,7 +9,7 @@ import { isCode } from '../../../core/codes';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
 import { checkInMarkedByCorrection, correctionPrefill } from '../../../core/sync/refusals';
 import { orgTimeZone, zonedParts } from '../../../core/orgTime';
@@ -30,7 +30,7 @@ import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTI
 import { HeldNotice, InfoNotice, useModuleName } from '../../../ui/moduleGate';
 import { candidatesFromDetails } from '../../../core/customers/duplicates';
 import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/customers';
-import { breakRefusalReason, closedDayOp } from '../../../core/fieldwork/breaks';
+import { breakRefusalReason, closedDayOp, earlyCheckOut } from '../../../core/fieldwork/breaks';
 import { ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { latinDigits } from '../../../core/digits';
 
@@ -50,7 +50,16 @@ export default function SyncCentre() {
   const { online, syncing, lastSyncAt } = useApp();
   const errorText = useErrorText();
   const theme = useTheme();
-  const [tab, setTab] = useState<SyncTab>('queue');
+  // Phase 11 B1: a screen may open a tab directly (`tab` param, `at` = each request: "Open Sync › Issues" from Attendance)
+  const askedParams = useLocalSearchParams<{ tab?: string; at?: string }>();
+  const askedTab = (TABS as readonly string[]).includes(askedParams.tab ?? '') ? (askedParams.tab as SyncTab) : null;
+  const ask = askedTab ? `${askedTab}:${askedParams.at ?? ''}` : null;
+  const [tab, setTab] = useState<SyncTab>(askedTab ?? 'queue');
+  const [seenAsk, setSeenAsk] = useState(ask);
+  if (ask !== seenAsk) {
+    setSeenAsk(ask);
+    if (askedTab) setTab(askedTab);
+  }
   const { data, error: loadError, reload } = useLocalQuery(() => engine.listOperations());
   const ops = data ?? [];
   // Code review re-check P1: a visit action waiting for a check-in still on the phone says which one.
@@ -192,6 +201,7 @@ export default function SyncCentre() {
           correctedDates={corrWaits.data?.corrected ?? NONE}
           keepsCheckOutIds={corrWaits.data?.keepsCheckOut ?? NONE}
           earlierCheckOuts={corrWaits.data?.earlier ?? NO_EARLIER}
+          statesLoaded={corrWaits.data != null}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
       ))}
@@ -293,6 +303,11 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
   // Simulator round 6 L2: a request shown as waiting is read again when the card opens (online), so a decision shows.
   const pendingNow = waiting.data === 'PENDING';
   const reloadWaiting = waiting.reload;
+  // Phase 11 (rounds 7 and 8): also after each sync and when the person comes back to the screen — a card already
+  // shown reads the list again, so a decision shows without switching tabs
+  const lastSyncAt = useApp((s) => s.lastSyncAt);
+  const [focusedAt, setFocusedAt] = useState(0);
+  useFocusEffect(useCallback(() => setFocusedAt(Date.now()), []));
   useEffect(() => {
     if (!pendingNow) return;
     let alive = true;
@@ -300,7 +315,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
     return () => {
       alive = false;
     };
-  }, [pendingNow, reloadWaiting]);
+  }, [pendingNow, reloadWaiting, lastSyncAt, focusedAt]);
   // Review of f098e13 (5): after a rejection, "ask again" only while a new request is allowed.
   const today = useOrgToday();
   const open = useApp((s) => canRequestCorrection(s.bootstrap) && correctionAllowed(date, today, (s.bootstrap?.policy?.attendance as { correctionWindowDays?: unknown } | undefined)?.correctionWindowDays));
@@ -321,7 +336,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
         <Body testID="op-day-change-held">{t(checkInMarkedByCorrection(op) ? 'sync.dayChangeMarkedByCorrection' : earlier ? 'sync.dayChangeServerHasCheckOut' : 'sync.dayChangeNotOnServer', { date: when })}</Body>
       ) : change && earlier ? (
         // Review of f1b789d: the server's day has an earlier check-out than this phone's — both said, the person chooses
-        <Body testID="op-server-has-earlier-check-out">{t('sync.serverHasEarlierCheckOut', { date: when, serverTime: formatTime(earlier.serverOut, i18n.language), phoneTime: formatTime(earlier.phoneOut, i18n.language) })}</Body>
+        <Body testID="op-server-has-earlier-check-out">{t('sync.serverHasEarlierCheckOut', { date: when, serverTime: timeOnDay(earlier.serverOut, date, zone, i18n.language), phoneTime: timeOnDay(earlier.phoneOut, date, zone, i18n.language) })}</Body>
       ) : change && !checkInMarkedByCorrection(op) ? (
         // Review of f098e13 (blocker): the server has the day without this check-out (a request with the check-in only)
         <Body testID="op-check-out-not-on-server">{t(outAt ? 'sync.checkOutNotOnServer' : 'sync.checkOutNotOnServerNoTime', { date: when, time: outAt ? formatTime(outAt, i18n.language) : '' })}</Body>
@@ -354,7 +369,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
           }
         />
       ) : null}
-      {change && cardIsCheckOut && earlier ? <KeepServerCheckOut checkIn={op} earlier={earlier} date={when} /> : null}
+      {change && cardIsCheckOut && earlier ? <KeepServerCheckOut checkIn={op} earlier={earlier} date={when} day={date} /> : null}
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: change ? `${DEPENDENCY_REFUSED} · ${String((op.lastErrorDetails as { reason?: unknown } | null)?.reason ?? op.lastErrorCode)}` : op.lastErrorCode })}</Body>
     </>
   );
@@ -373,16 +388,19 @@ function recordLink(op: OutboxOperation, entityKey: string | null): { pathname: 
  * Review of f1b789d: "Keep <server time> and remove this one" — asks first, naming both times again; the action reads
  * the server's day again and removes nothing when it changed in the meantime.
  */
-function KeepServerCheckOut({ checkIn, earlier, date }: { checkIn: OutboxOperation; earlier: EarlierCheckOut; date: string }) {
+function KeepServerCheckOut({ checkIn, earlier, date, day }: { checkIn: OutboxOperation; earlier: EarlierCheckOut; date: string; day: string }) {
   const { t, i18n } = useTranslation();
   const online = useApp((s) => s.online);
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
   const [busy, setBusy] = useState(false);
-  const times = { date, serverTime: formatTime(earlier.serverOut, i18n.language), phoneTime: formatTime(earlier.phoneOut, i18n.language) };
+  const times = { date, serverTime: timeOnDay(earlier.serverOut, day, zone, i18n.language), phoneTime: timeOnDay(earlier.phoneOut, day, zone, i18n.language) };
   const keep = async () => {
     setBusy(true);
     try {
       const outcome = await actions.keepServerCheckOut(checkIn.operationId, earlier);
-      if (outcome === 'CHANGED') Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutChanged', { date }));
+      // Phase 11: a second dialog (another card of the same day) after the first removed it says so
+      if (outcome === 'GONE') Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutGone', { date }));
+      else if (outcome === 'CHANGED') Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutChanged', { date }));
     } catch {
       // offline, or the server's day could not be read again: nothing was removed (never the error's own text)
       Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutNotRead', { date }));
@@ -407,6 +425,48 @@ function KeepServerCheckOut({ checkIn, earlier, date }: { checkIn: OutboxOperati
     />
   );
 }
+/**
+ * Phase 11 B2 (round 9): a check-out refused for another reason (a simulated position, offline not allowed, …) is the
+ * only copy of that time: its card offers the correction request with it (Attendance says it can be asked for here).
+ */
+function RefusedCheckOutCorrection({ op }: { op: OutboxOperation }) {
+  const { t, i18n } = useTranslation();
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const today = useOrgToday();
+  const day = useLocalQuery(async () => (await repos.attendance.byId(op.entityId)) ?? null, [op.operationId]);
+  const date = day.data?.date ?? null;
+  const open = useApp((s) => !!date && canRequestCorrection(s.bootstrap) && correctionAllowed(date, today, (s.bootstrap?.policy?.attendance as { correctionWindowDays?: unknown } | undefined)?.correctionWindowDays));
+  const outAt = checkOutTimeOf(op);
+  // a request of that day already asked for is said, and not asked for twice
+  const waiting = useLocalQuery(async () => (date ? actions.correctionWaitingFor(date) : null), [op.operationId, date]);
+  if (!date || !outAt || waiting.loading) return null;
+  if (waiting.data === 'SENDING' || waiting.data === 'PENDING') {
+    return <Body testID="op-correction-waiting" muted>{t(waiting.data === 'SENDING' ? 'sync.correctionWaitingSend' : 'sync.correctionWaiting', { date: formatDate(date, i18n.language) })}</Body>;
+  }
+  if (!open) return null;
+  return (
+    <Button
+      testID="op-request-correction"
+      icon="attendance"
+      variant="secondary"
+      title={t('sync.requestCorrection')}
+      onPress={() =>
+        router.push({
+          pathname: '/(app)/attendance/correction/new',
+          // the server has the day's check-in (else this card would wait on it): only the check-out is asked for
+          params: { date, kind: 'MISSED_CHECK_OUT', out: zonedParts(outAt, zone)?.time ?? '', outAt },
+        })
+      }
+    />
+  );
+}
+/**
+ * Phase 11 (night shift): a check-out time on a card says its date too when it is not on the day's own date (a night
+ * shift's check-out after midnight, or the server's on the day before).
+ */
+function timeOnDay(iso: string, date: string, zone: string, lang: string): string {
+  return date && zonedParts(iso, zone)?.date !== date ? formatDateTime(iso, lang) : formatTime(iso, lang);
+}
 /** Round 7 S2: a check-out — never a break or field work, whose times are not check-out times. */
 function isRealCheckOut(o: OutboxOperation): boolean {
   return o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true;
@@ -423,9 +483,9 @@ function checkOutTimeOf(op: OutboxOperation): string | null {
 
 const NONE: readonly string[] = [];
 const NO_EARLIER: Readonly<Record<string, EarlierCheckOut>> = {};
-function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], head = null, dayCheckOut = null, waitsForCorrection = null, appliedDate = null, settledIds = NONE, correctedDates = NONE, keepsCheckOutIds = NONE, earlierCheckOuts = NO_EARLIER, errorText }: {
+function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], head = null, dayCheckOut = null, waitsForCorrection = null, appliedDate = null, settledIds = NONE, correctedDates = NONE, keepsCheckOutIds = NONE, earlierCheckOuts = NO_EARLIER, statesLoaded = true, errorText }: {
   op: OutboxOperation; recordName: string | null; waiting: boolean; waitsForCheckIn?: { date: string | null } | null; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[];
-  head?: OutboxOperation | null; dayCheckOut?: OutboxOperation | null; waitsForCorrection?: { date: string; kind: 'GOES' | 'DAY' } | null; appliedDate?: string | null; settledIds?: readonly string[]; correctedDates?: readonly string[]; keepsCheckOutIds?: readonly string[]; earlierCheckOuts?: Readonly<Record<string, EarlierCheckOut>>; errorText: (code: string, details?: unknown) => string;
+  head?: OutboxOperation | null; dayCheckOut?: OutboxOperation | null; waitsForCorrection?: { date: string; kind: 'GOES' | 'DAY' } | null; appliedDate?: string | null; settledIds?: readonly string[]; correctedDates?: readonly string[]; keepsCheckOutIds?: readonly string[]; earlierCheckOuts?: Readonly<Record<string, EarlierCheckOut>>; statesLoaded?: boolean; errorText: (code: string, details?: unknown) => string;
 }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
@@ -510,7 +570,9 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
   const keepsCheckOut = keepsCheckOutIds.includes(op.operationId);
   // …and that day's own changes held on it (check-out, breaks) say so; they go with it (no Remove of their own).
   const applied = !behindCorrection && op.status === 'FAILED' && op.entity === 'attendance' ? appliedDate : null;
-  const removable = !keepsCheckOut && (settledCheckIn || (canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op) && !completion && !behindCorrection && !waitsCorrection && !applied));
+  // Phase 11: an attendance change is never offered for removal before the day states are read (a check-out whose
+  // check-in keeps it would briefly show the ordinary Remove)
+  const removable = !keepsCheckOut && !(op.entity === 'attendance' && !statesLoaded) && (settledCheckIn || (canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op) && !completion && !behindCorrection && !waitsCorrection && !applied));
   const confirmDiscardUnsendable = () =>
     Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -663,7 +725,12 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
         // unless the server really has a check-in for that date.
         <>
           {settledCheckIn ? <Body testID="op-correction-applied">{t(appliedKey('checkIn', String(op.payload.date ?? ''), correctedDates), { date: formatDate(String(op.payload.date ?? ''), i18n.language) })}</Body> : null}
-          {keepsCheckOut ? <Body testID="op-check-in-keeps-check-out" muted>{t('sync.checkInKeepsCheckOut', { date: formatDate(String(op.payload.date ?? ''), i18n.language) })}</Body> : null}
+          {keepsCheckOut ? (
+            // Phase 11 B4: the server already has an earlier check-out of that day — the choice is on the check-out card
+            <Body testID="op-check-in-keeps-check-out" muted>
+              {t(earlierCheckOuts[op.operationId] ? 'sync.checkInServerHasEarlierCheckOut' : 'sync.checkInKeepsCheckOut', { date: formatDate(String(op.payload.date ?? ''), i18n.language) })}
+            </Body>
+          ) : null}
           <Body testID={checkInOnServer(op) ? 'op-check-in-on-server' : checkInRefusedAgain(op) ? 'op-check-in-refused-again' : 'op-check-in-retry'} muted={settledCheckIn}>
             {checkInOnServer(op)
               ? t('sync.checkInOnServer', { date: formatDate(String((op.lastErrorDetails as { date?: unknown } | null)?.date ?? op.payload.date ?? ''), i18n.language) })
@@ -720,6 +787,9 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
             <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
           ) : null}
         </>
+      ) : null}
+      {isRealCheckOut(op) && op.status === 'FAILED' && retryUseless(op) && !earlyCheckOut(op) && !closedDay && !behindCorrection && !applied && !waitsCorrection && op.lastErrorCode !== DEPENDENCY_REFUSED ? (
+        <RefusedCheckOutCorrection op={op} />
       ) : null}
       {(op.status === 'FAILED' && !duplicate && !leftScope && !retryUseless(op) && !evidenceResolvable(missing) && !completion && !behindCorrection && !waitsCorrection && !applied) || (op.status === 'BLOCKED_BY_POLICY' && !stillOff) ? (
         <Button testID="retry-op" title={t('common.retry')} variant="secondary" onPress={() => actions.retryOp(op.operationId)} />

@@ -234,13 +234,13 @@ function AttendanceScreen() {
         // Simulator round 8 T1: the check-out is on this phone only (refused or held): the day is not open again here
         <Card testID="attendance-checkout-not-on-server">
           <Body>{t('attendance.checkOutNotOnServer', { time: formatTime(att.checkOutAt, i18n.language) })}</Body>
-          <Button testID="attendance-checkout-issues" icon="sync" variant="secondary" title={t('attendance.checkOutNotOnServerOpen')} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
+          <Button testID="attendance-checkout-issues" icon="sync" variant="secondary" title={t('attendance.checkOutNotOnServerOpen')} onPress={() => router.navigate({ pathname: '/(app)/(tabs)/sync', params: { tab: 'failed', at: String(Date.now()) } })} />
         </Card>
       ) : att?.checkOutAt && att.syncStatus !== 'SYNCED' ? (
         <Body muted testID="attendance-checkout-waiting">{t('attendance.checkOutWaiting')}</Body>
       ) : null}
       {breaksOn && att?.checkInAt && breaks ? (
-        <BreaksCard state={breaks} canAct={canMark && !att.checkOutAt} busy={busy} disabled={blockedOffline} onStart={() => fieldAction(() => markBreak('start'))} onEnd={() => fieldAction(() => markBreak('end'))} />
+        <BreaksCard state={breaks} canAct={canMark && !att.checkOutAt} checkedOut={!!att.checkOutAt} busy={busy} disabled={blockedOffline} onStart={() => fieldAction(() => markBreak('start'))} onEnd={() => fieldAction(() => markBreak('end'))} />
       ) : null}
       {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
       {captureSheet}
