@@ -2,7 +2,7 @@
  * PHASE10 (audit P10-S6): the comment thread on the assignee's task, unsent comments in the Sync centre, and "My
  * submissions" with the forms still on this phone.
  */
-import { View } from 'react-native';
+import { Alert, View, type AlertButton } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { formatDate, formatDateTime } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -115,8 +115,12 @@ describe('task comments', () => {
     bump();
     expect(await screen.findByTestId('task-comment-reason-f')).toHaveTextContent(t('errors.NOT_FOUND'));
     fireEvent.press(screen.getByTestId('task-comment-retry-f'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     fireEvent.press(screen.getByTestId('task-comment-discard-f'));
     expect(retry).toHaveBeenCalledWith('f');
+    // round 5 (5): removing asks once more (the text is gone for good if the server does not have it)
+    expect(discard).not.toHaveBeenCalled();
+    (alert.mock.calls[0]![2] as AlertButton[]).find((b) => b.style === 'destructive')!.onPress!();
     expect(discard).toHaveBeenCalledWith('f');
   });
 

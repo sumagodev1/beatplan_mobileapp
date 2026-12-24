@@ -93,6 +93,14 @@ export const queuedCommentSchema = z.object({
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
 
+/**
+ * Round 5 (5): a waiting comment that is held because an earlier comment of its task could not be confirmed and waits
+ * for the person's decision (the queue sends a task's comments in order).
+ */
+export function waitsBehindUnconfirmed(queue: readonly QueuedComment[], c: QueuedComment): boolean {
+  return c.state === 'WAITING' && queue.some((x) => x.taskId === c.taskId && x.state === 'UNCONFIRMED' && x.id !== c.id && x.createdAt <= c.createdAt);
+}
+
 /** What the thread adds from this phone: waiting, refused, and sent since the thread was read. */
 export function phoneComments(queue: readonly QueuedComment[], threadReadAt: number | null): QueuedComment[] {
   return queue.filter((c) => c.state !== 'SENT' || threadReadAt === null || threadReadAt < (c.sentAt ?? 0));

@@ -4,11 +4,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../core/app';
 import { ApiError, toErrorCode } from '../core/api/types';
-import { commentsOf, phoneComments, type QueuedComment } from '../core/mine/reads';
+import { commentsOf, phoneComments, waitsBehindUnconfirmed, type QueuedComment } from '../core/mine/reads';
 import { formatDateTime } from '../i18n';
 import { Body, Button, Card, Loading, Pill, Row, SectionLabel, TextField } from './components';
 import { AsOfNotice, useCachedRead } from './fieldwork';
@@ -80,7 +80,7 @@ export function TaskComments({ taskId, lastComment }: { taskId: string; lastComm
           <Body muted>{[c.actorName, c.at ? formatDateTime(c.at, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
         </Card>
       ))}
-      {mine.map((c) => <PhoneComment key={c.id} c={c} />)}
+      {mine.map((c) => <PhoneComment key={c.id} c={c} behind={waitsBehindUnconfirmed(queue.data ?? [], c)} />)}
       <TextField testID="task-comment-input" label={t('fieldScreens.tasks.addComment')} multiline maxLength={MAX_LENGTH} value={text} onChangeText={setText} />
       {error ? <Body testID="task-comment-error">{errorText(error)}</Body> : null}
       {!online ? <Body muted testID="task-comment-later">{t('tasks.queuedNote')}</Body> : null}
@@ -89,7 +89,7 @@ export function TaskComments({ taskId, lastComment }: { taskId: string; lastComm
   );
 }
 
-function PhoneComment({ c }: { c: QueuedComment }) {
+function PhoneComment({ c, behind }: { c: QueuedComment; behind: boolean }) {
   const { i18n } = useTranslation();
   return (
     <Card testID={`task-comment-${c.id}`}>
@@ -98,6 +98,7 @@ function PhoneComment({ c }: { c: QueuedComment }) {
         <CommentState c={c} />
         <Body muted>{formatDateTime(c.createdAt, i18n.language)}</Body>
       </Row>
+      <WaitsBehind c={c} behind={behind} />
       <CommentActions c={c} />
     </Card>
   );
@@ -111,6 +112,22 @@ function CommentState({ c }: { c: QueuedComment }) {
   return <Pill testID={`task-comment-state-${c.id}`} tone={failed ? 'danger' : 'info'} icon={failed ? 'warning' : 'pending'} label={t(failed ? 'status.FAILED' : 'status.QUEUED')} />;
 }
 
+/** Round 5 (5): why a later comment of the task does not go. */
+function WaitsBehind({ c, behind }: { c: QueuedComment; behind: boolean }) {
+  const { t } = useTranslation();
+  return behind ? <Body muted testID={`task-comment-waits-${c.id}`}>{t('sync.unconfirmed.waitsBehind')}</Body> : null;
+}
+
+/**
+ * Round 5 (5): removing asks once more — if the server does not have the comment, its text is gone for good.
+ */
+function confirmRemove(t: (k: string) => string, id: string) {
+  Alert.alert(t('sync.unconfirmed.removeTitle'), t('sync.unconfirmed.removeComment'), [
+    { text: t('common.cancel'), style: 'cancel' },
+    { text: t('sync.discard'), style: 'destructive', onPress: () => void actions.discardTaskComment(id) },
+  ]);
+}
+
 /** A refused comment: why, try again, or remove it. One that could not be confirmed: the person decides (review 9). */
 function CommentActions({ c }: { c: QueuedComment }) {
   const { t } = useTranslation();
@@ -121,7 +138,7 @@ function CommentActions({ c }: { c: QueuedComment }) {
         <Body testID={`task-comment-unconfirmed-${c.id}`}>{t('sync.unconfirmed.comment')}</Body>
         <Row style={{ flexWrap: 'wrap' }}>
           <Button testID={`task-comment-resend-${c.id}`} variant="secondary" title={t('sync.unconfirmed.sendAgain')} onPress={() => void actions.retryTaskComment(c.id)} />
-          <Button testID={`task-comment-discard-${c.id}`} variant="ghost" title={t('sync.discard')} onPress={() => void actions.discardTaskComment(c.id)} />
+          <Button testID={`task-comment-discard-${c.id}`} variant="ghost" title={t('sync.discard')} onPress={() => confirmRemove(t, c.id)} />
         </Row>
       </View>
     );
@@ -132,7 +149,7 @@ function CommentActions({ c }: { c: QueuedComment }) {
       <Body testID={`task-comment-reason-${c.id}`}>{errorText(new ApiError(toErrorCode(c.errorCode), '', false, c.errorDetails ?? undefined))}</Body>
       <Row style={{ flexWrap: 'wrap' }}>
         <Button testID={`task-comment-retry-${c.id}`} variant="secondary" title={t('common.retry')} onPress={() => void actions.retryTaskComment(c.id)} />
-        <Button testID={`task-comment-discard-${c.id}`} variant="ghost" title={t('sync.discard')} onPress={() => void actions.discardTaskComment(c.id)} />
+        <Button testID={`task-comment-discard-${c.id}`} variant="ghost" title={t('sync.discard')} onPress={() => confirmRemove(t, c.id)} />
       </Row>
     </View>
   );
@@ -160,6 +177,7 @@ export function WaitingComments({ comments }: { comments: readonly QueuedComment
             <Body style={{ flex: 1 }}>{titles.data?.[c.taskId] ?? t('tasks.untitled')}</Body>
           </Row>
           <Body muted>{c.body.length > 120 ? `${c.body.slice(0, 120)}…` : c.body}</Body>
+          <WaitsBehind c={c} behind={waitsBehindUnconfirmed(comments, c)} />
           <CommentActions c={c} />
           <Button testID={`sync-comment-open-${c.id}`} variant="ghost" title={t('fieldScreens.tasks.open')} onPress={() => router.push({ pathname: '/(app)/tasks/[id]', params: { id: c.taskId } })} />
         </View>

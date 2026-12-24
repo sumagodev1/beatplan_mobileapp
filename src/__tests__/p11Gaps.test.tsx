@@ -8,6 +8,7 @@
  *     dialog; no ordinary Remove of a kept check-out; the date of each time on another day; a rejection seen in place.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as RN from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { actions, api, engine, repos, setGpsStoreForTests, todayStr, useApp } from '../core/app';
 import { MOCK_DECIDE_CORRECTION_KEY, MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
@@ -652,7 +653,13 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       expect(await actions.unconfirmedProfileCorrection()).not.toBeNull();
       render(<SyncCentre />);
       const remove = await screen.findByTestId('sync-profile-unconfirmed-discard');
+      const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
       await act(async () => fireEvent.press(remove));
+      // round 5 (5): asked once more, saying it is gone for good if the server does not have it
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).not.toBeNull();
+      const [title, body, buttons] = alert.mock.calls[0] as [string, string, RN.AlertButton[]];
+      expect([title, body]).toEqual([i18n.t('sync.unconfirmed.removeTitle'), i18n.t('sync.unconfirmed.removeProfile')]);
+      await act(async () => buttons.find((b) => b.style === 'destructive')!.onPress!());
       expect(confirm).not.toHaveBeenCalled();
       expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
       expect(useApp.getState()).toMatchObject({ profileConfirmQueued: false, needsProfileConfirm: true });
@@ -678,8 +685,29 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       expect(screen.getByTestId('task-comment-unconfirmed-c-u')).toHaveTextContent(i18n.t('sync.unconfirmed.comment'));
       fireEvent.press(screen.getByTestId('task-comment-resend-c-u'));
       expect(retry).toHaveBeenCalledWith('c-u');
+      const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
       fireEvent.press(screen.getByTestId('task-comment-discard-c-u'));
+      // round 5 (5): asked once more; only "Remove from phone" in that question removes it
+      expect(discard).not.toHaveBeenCalled();
+      const [title, body, buttons] = alert.mock.calls[0] as [string, string, RN.AlertButton[]];
+      expect([title, body]).toEqual([i18n.t('sync.unconfirmed.removeTitle'), i18n.t('sync.unconfirmed.removeComment')]);
+      buttons.find((b) => b.style === 'cancel')?.onPress?.();
+      expect(discard).not.toHaveBeenCalled();
+      buttons.find((b) => b.style === 'destructive')!.onPress!();
       expect(discard).toHaveBeenCalledWith('c-u');
+    });
+    it('round 5 (5): later comments of the task say why they wait; other tasks\' comments do not', async () => {
+      jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue(null);
+      const base = { errorCode: null, errorDetails: null, sentAt: null, unknownSince: null };
+      const list = [
+        { ...base, id: 'u1', taskId: 't-1', body: 'first', createdAt: '2026-12-23T05:00:00.000Z', state: 'UNCONFIRMED' as const, unknownSince: 1 },
+        { ...base, id: 'w1', taskId: 't-1', body: 'second', createdAt: '2026-12-23T06:00:00.000Z', state: 'WAITING' as const },
+        { ...base, id: 'w2', taskId: 't-2', body: 'other', createdAt: '2026-12-23T06:00:00.000Z', state: 'WAITING' as const },
+      ];
+      render(<WaitingComments comments={list} />);
+      expect(await screen.findByTestId('task-comment-waits-w1')).toHaveTextContent(i18n.t('sync.unconfirmed.waitsBehind'));
+      expect(screen.queryByTestId('task-comment-waits-w2')).toBeNull();
+      expect(screen.queryByTestId('task-comment-waits-u1')).toBeNull();
     });
     it('online, the first attempt answers RESULT_UNKNOWN (not retryable): queued with the same key, not an error', async () => {
       await kv.removeItem(KEYS.pendingProfileConfirm);

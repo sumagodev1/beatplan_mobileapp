@@ -660,7 +660,11 @@
       "title": "Could not be confirmed yet",
       "sendAgain": "Send again",
       "comment": "For about a day the server could not confirm whether this comment was saved, and it is not sent again by itself. Check the comments first: send it again only if it is missing there (otherwise it may show twice), or remove it from this phone.",
-      "profile": "For about a day the server could not confirm whether your profile correction request was saved, and it is not sent again by itself. Send it again only if your organization has not received it (otherwise it may be there twice), or remove it from this phone."
+      "profile": "For about a day the server could not confirm whether your profile correction request was saved, and it is not sent again by itself. Send it again only if your organization has not received it (otherwise it may be there twice), or remove it from this phone.",
+      "removeTitle": "Remove from phone?",
+      "removeComment": "If the server does not have this comment, its text is gone for good.",
+      "removeProfile": "If the server does not have this correction request, it is gone for good and you will have to send it again.",
+      "waitsBehind": "Waits until you decide about an earlier comment that could not be confirmed."
     }
   },
   "status": {
