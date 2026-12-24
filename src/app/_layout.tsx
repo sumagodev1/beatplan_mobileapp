@@ -6,13 +6,14 @@ import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
 import i18n, { initI18n, pickInitialLanguage } from '../i18n';
 import { actions, LIVE_API_BLOCKED_ON_WEB, useApp } from '../core/app';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import { Body, Title } from '../ui/components';
 import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
+import { ContentCover } from '../ui/contentCover';
 import { usePushLanding } from '../ui/pushLanding';
 import { coverContent, forgetLockedScreen, gateRedirect, pushClear, rememberLockedScreen } from '../ui/gateRoute';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
@@ -117,16 +118,5 @@ function Gatekeeper() {
       {clear ? <PushToast /> : null}
       {coverContent({ gate, session, locked, notice, storageUnavailable, covered }, top) ? <ContentCover /> : null}
     </>
-  );
-}
-
-/** F5: an opaque cover over everything (the app's name only) while the content must not be seen. */
-function ContentCover() {
-  const { t } = useTranslation();
-  const theme = useTheme();
-  return (
-    <View testID="content-cover" accessibilityElementsHidden={false} accessibilityLabel={t('common.appName')} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg }}>
-      <Text style={{ fontSize: 30, fontWeight: '800', color: theme.primaryText }}>{t('common.appName')}</Text>
-    </View>
   );
 }

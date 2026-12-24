@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { CoverInModal } from './contentCover';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, type Href } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -75,6 +76,7 @@ export function DrawerProvider({ children }: { children: ReactNode }) {
         <View style={{ flex: 1, pointerEvents: closing ? 'none' : 'auto' }}>
           <DrawerPanel progress={progress} onClose={closeThen} />
         </View>
+        <CoverInModal />
       </Modal>
     </DrawerContext.Provider>
   );

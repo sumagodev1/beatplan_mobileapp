@@ -10,6 +10,7 @@
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, Text, View } from 'react-native';
+import { CoverInModal } from './contentCover';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -114,6 +115,7 @@ function PermissionSheet({ cap, kind, title, body, note, onPrimary, onCancel }: 
         <Button testID={`perm-sheet-primary-${cap}`} title={kind === 'rationale' ? t('perm.action.continue') : t('perm.action.settings')} onPress={onPrimary} />
         <Button testID={`perm-sheet-cancel-${cap}`} variant="ghost" title={t('perm.action.notNow')} onPress={onCancel} />
       </View>
+      <CoverInModal />
     </Modal>
   );
 }

@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react';
 import { useSheetStatusBar } from '../statusBar';
 import { FlatList, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { CoverInModal } from '../contentCover';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sheetBottomPadding, useKeyboardHeight } from '../keyboard';
 import { useTranslation } from 'react-i18next';
@@ -617,6 +618,7 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
           ListEmptyComponent={<Text style={{ color: t.textMuted, padding: spacing.lg }}>{tr('forms.noMatches')}</Text>}
         />
       </View>
+      <CoverInModal />
     </Modal>
   );
 }

@@ -13,6 +13,7 @@ import { useState, type ReactNode } from 'react';
 import { useSheetStatusBar } from '../statusBar';
 import { sheetBottomPadding, useKeyboardHeight } from '../keyboard';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { CoverInModal } from '../contentCover';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
@@ -131,6 +132,7 @@ export function Sheet({ visible, title, onClose, testID, children, footer, close
         <ScrollView testID={`${testID}-scroll`} scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: t.border }}>{footer}</View>
       </View>
+      <CoverInModal />
     </Modal>
   );
 }
