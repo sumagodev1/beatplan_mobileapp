@@ -14,7 +14,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
 import { usePushLanding } from '../ui/pushLanding';
-import { gateBlocks } from '../core/version/versionPolicy';
+import { gateRedirect, pushClear } from '../ui/gateRoute';
 // PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
 import '../core/tracking/task';
 import { setMockFileResolver } from '../core/native/registry';
@@ -86,23 +86,19 @@ function Gatekeeper() {
   const session = useApp((s) => s.session);
   const locked = useApp((s) => s.locked);
   const notice = useApp((s) => s.authNotice);
+  const storageUnavailable = useApp((s) => s.storageUnavailable);
   const segments = useSegments();
   const top = segments[0] as string | undefined;
 
   // PHASE10 §5: a push link waits for the session, lock and gates, then for the app proper (sim run 2 H4); opens once.
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
-  const clear = session === 'signedIn' && !locked && !gateBlocks(gate) && !notice && !needsProfileConfirm;
+  const clear = pushClear({ gate, session, locked, notice, storageUnavailable, needsProfileConfirm });
   usePushLanding(clear);
 
   useEffect(() => {
-    if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
-    else if (gate?.kind === 'MAINTENANCE' && top !== 'maintenance') router.replace('/maintenance');
-    else if (notice && top !== 'account-state' && top !== undefined) router.replace('/account-state');
-    else if (session === 'signedIn' && locked && top !== 'unlock' && top !== undefined) router.replace('/unlock');
-    else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
-    // Simulator M2: the block was lifted (foreground re-check, retry): leave the gate screen.
-    else if (!gateBlocks(gate) && (top === 'update-required' || top === 'maintenance')) router.replace('/');
-  }, [gate, session, top, locked, notice]);
+    const to = gateRedirect({ gate, session, locked, notice, storageUnavailable }, top);
+    if (to) router.replace(to as never);
+  }, [gate, session, top, locked, notice, storageUnavailable]);
 
   return (
     <>

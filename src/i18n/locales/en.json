@@ -884,7 +884,8 @@
     "alreadySaved": "This was already saved. Nothing more to do.",
     "resultUnknown": "The server could not confirm whether this was saved. Try again: it will not be saved twice.",
     "resultUnknownCheck": "The server could not confirm whether this was saved. Check whether it is there before you try again.",
-    "pendingWorkUnknown": "This phone could not check whether the previous person's work was all sent. Nothing was deleted. Try again."
+    "pendingWorkUnknown": "This phone could not check whether the previous person's work was all sent. Nothing was deleted. Try again.",
+    "queuedAnswersUnknown": "This phone could not read an answer you gave earlier. Nothing was changed. Try again."
   },
   "validation": {
     "required": "This field is required.",

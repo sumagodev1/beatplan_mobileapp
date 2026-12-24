@@ -54,7 +54,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued } from './queuedAcceptances';
+import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued, type QueuedAcceptanceKey } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
@@ -254,6 +254,8 @@ export type PendingWork = {
 };
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
 export const PENDING_WORK_UNKNOWN = 'PENDING_WORK_UNKNOWN';
+/** Review of e7b22d3 (5): a queued answer of this person could not be read at the sign-in (tried a few times). */
+export const QUEUED_ANSWERS_UNKNOWN = 'QUEUED_ANSWERS_UNKNOWN';
 export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples + w.drafts + (w.acceptances ?? 0);
 /**
  * Round 5 (3): answers given on this phone and not on the server yet. Unsent work like the outbox: a session end that
@@ -359,11 +361,32 @@ async function readStoredSession<T>(key: string): Promise<T | null> {
   const v = await sessionVault.getJSONStrict<T>(key);
   return v !== null ? v : sessionVault.getJSON<T>(key);
 }
-/** The stored bootstrap and profile, tried again a few times; null when the storage could not be read. */
-async function readStoredSessionWithRetry(): Promise<[Bootstrap | null, Me | null] | null> {
+/** Review of e7b22d3 (5): a queued answer read at the sign-in, tried again a few times; never "none" on an error. */
+async function readQueuedAtSignIn(key: QueuedAcceptanceKey, userId: string): Promise<object | null> {
   for (let i = 0; ; i++) {
     try {
-      return await Promise.all([readStoredSession<Bootstrap>(KEYS.bootstrap), readStoredSession<Me>(KEYS.me)]);
+      return await readQueued<object>(key, userId);
+    } catch {
+      if (i >= STORAGE_RETRY_DELAYS_MS.length) {
+        throw new ApiError('INTERNAL_ERROR', 'A saved answer on this phone could not be read', true, { reason: QUEUED_ANSWERS_UNKNOWN });
+      }
+      await new Promise((r) => setTimeout(r, STORAGE_RETRY_DELAYS_MS[i]));
+    }
+  }
+}
+
+/**
+ * The stored token, bootstrap and profile, tried again a few times; null when they could not be read. Review of
+ * e7b22d3 (3): a key store that throws (locked before the first unlock) on the token read is the same as an
+ * unreadable storage — never "nobody signed in".
+ */
+async function readStoredSessionWithRetry(): Promise<{ token: string | null; boot: Bootstrap | null; me: Me | null } | null> {
+  for (let i = 0; ; i++) {
+    try {
+      const token = await secure.get(KEYS.accessToken);
+      if (!token) return { token: null, boot: null, me: null };
+      const [boot, me] = await Promise.all([readStoredSession<Bootstrap>(KEYS.bootstrap), readStoredSession<Me>(KEYS.me)]);
+      return { token, boot, me };
     } catch {
       if (i >= STORAGE_RETRY_DELAYS_MS.length) return null;
       await new Promise((r) => setTimeout(r, STORAGE_RETRY_DELAYS_MS[i]));
@@ -407,6 +430,8 @@ export function useOrgToday(): string {
 }
 
 let accessToken: string | null = null;
+/** Review of e7b22d3 (2): one "Try again" / return to the front at a time. */
+let retryingStart: Promise<void> | null = null;
 let deviceId: string | null = null;
 
 let backgroundedAt: number | null = null;
@@ -1067,17 +1092,21 @@ export const actions = {
     restoreYearRange(await kv.getJSON<LearnedYearRange>(KEYS.yearRange).catch(() => null));
     // Session restore (works offline: data and bootstrap are local).
     // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
-    const storedToken = await secure.get(KEYS.accessToken);
-    if (!storedToken) await finishUnfinishedWipe().catch(() => undefined);
     // Round 6 (4): a session that cannot be read now is not "no session": the tokens stay, the person is told.
-    const stored = storedToken ? await readStoredSessionWithRetry() : ([null, null] as const);
+    const stored = await readStoredSessionWithRetry();
     const storageUnavailable = stored === null;
+    const storedToken = stored?.token ?? null;
+    if (stored && !storedToken) {
+      await finishUnfinishedWipe().catch(() => undefined);
+      // Review of b55c2cf (A): no session → the database is not opened; whether its key is gone is still checked.
+      if (typeof checkDatabaseKeyWithoutOpening === 'function') await checkDatabaseKeyWithoutOpening().catch(() => undefined);
+    }
     const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
       Promise.resolve(storedToken),
       kv.getItem(KEYS.orgCode),
-      Promise.resolve(stored?.[0] ?? null),
+      Promise.resolve(stored?.boot ?? null),
       kv.getItem(KEYS.lastSyncAt),
-      Promise.resolve(stored?.[1] ?? null),
+      Promise.resolve(stored?.me ?? null),
       kv.getJSON<LoginMethod[]>(KEYS.loginMethods),
       kv.getJSON<Partial<PasswordPolicy>>(KEYS.passwordPolicy),
       kv.getItem(KEYS.needsProfileConfirm),
@@ -1101,7 +1130,9 @@ export const actions = {
     let queuedOwnConfirm: unknown = queuedConfirm;
     let queuedOwnDisclosure: unknown = queuedDisclosure;
     if (!storageUnavailable) {
-      const owner = signedIn ? (me?.user.id ?? null) : await kv.getItem(KEYS.lastUserId).catch(() => null);
+      // review of e7b22d3 (5): the last person as the fallback when the profile copy is missing
+      const last = await kv.getItem(KEYS.lastUserId).catch(() => null);
+      const owner = signedIn ? (me?.user.id ?? last) : last;
       await moveLegacyQueued(owner).catch(() => undefined);
       if (signedIn) {
         [queuedOwnConfirm, queuedOwnDisclosure] = await Promise.all([
@@ -1172,9 +1203,14 @@ export const actions = {
 
   /** Round 6 (4): "Try again" when the stored session could not be read at the start: the start runs again. */
   async retryStart() {
-    actions.dispose();
-    set({ storageUnavailable: false, session: 'unknown' });
-    await actions.start();
+    // Review of e7b22d3 (2): the message stays until start() itself sets session and storageUnavailable at its end —
+    // no moment with 'unknown' and no message, in which the splash would send the person to the sign-in screen.
+    if (retryingStart) return retryingStart;
+    retryingStart = (async () => {
+      actions.dispose();
+      await actions.start();
+    })().finally(() => (retryingStart = null));
+    return retryingStart;
   },
 
   /** Stops timers and listeners started by start() (tests / fast refresh). */
@@ -1192,6 +1228,11 @@ export const actions = {
 
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
   async onResume() {
+    // Review of e7b22d3 (3): the storage (or the key store) could not be read at the start — try the start again now
+    // the app is in front (the phone was unlocked meanwhile).
+    if (get().storageUnavailable) return void (await actions.retryStart().catch(() => undefined));
+    // Review of b55c2cf (A): a start in the background left the check of the database key for now.
+    if (typeof checkDatabaseKeyIfWaiting === 'function') void checkDatabaseKeyIfWaiting().catch(() => undefined);
     const s = get();
     const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
     if (!s.locked && shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) set({ locked: true });
@@ -1404,9 +1445,11 @@ export const actions = {
         throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: fetched.channels, permission: MOBILE_ACCESS_PERMISSION });
       }
       // round 6 (5): only this person's queued answers count (another person's are removed, never used)
-      const queuedDisclosure = await readQueued(KEYS.pendingLocationDisclosure, me.user.id).catch(() => null);
+      // Review of e7b22d3 (5): one that cannot be read is not "none" — the question would be asked again and the new
+      // answer would replace the old one. The sign-in stops instead; nothing is changed, it can be tried again.
+      const queuedDisclosure = await readQueuedAtSignIn(KEYS.pendingLocationDisclosure, me.user.id);
       const boot = withLocalDisclosure(fetched, !!queuedDisclosure);
-      const queued = await readQueued(KEYS.pendingProfileConfirm, me.user.id).catch(() => null);
+      const queued = await readQueuedAtSignIn(KEYS.pendingProfileConfirm, me.user.id);
       const needsProfileConfirm = !me.user.profileConfirmedAt && !queued;
       const cap = await getBiometricCapability();
       const offered = (await kv.getItem(KEYS.biometricOffered)) === '1';

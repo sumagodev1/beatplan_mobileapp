@@ -44,7 +44,8 @@ export default function Splash() {
       </Screen>
     );
   }
-  if ((gateChecked || timedOut) && langChosen !== null) {
+  // Review of e7b22d3 (2): a session that is not known yet (a start running) is never "signed out".
+  if ((gateChecked || timedOut) && langChosen !== null && session !== 'unknown') {
     if (gate?.kind === 'FORCE_UPDATE') return <Redirect href="/update-required" />;
     if (gate?.kind === 'MAINTENANCE') return <Redirect href="/maintenance" />;
     if (!langChosen) return <Redirect href="/language" />;

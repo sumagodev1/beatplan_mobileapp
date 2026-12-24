@@ -27,8 +27,12 @@ export default function AppLayout() {
   const session = useApp((s) => s.session);
   const locked = useApp((s) => s.locked);
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
+  const storageUnavailable = useApp((s) => s.storageUnavailable);
   const segments = useSegments() as string[];
-  usePermissionWatch(session === 'signedIn' && !locked);
+  usePermissionWatch(session === 'signedIn' && !locked && !storageUnavailable);
+  // Review of e7b22d3 (1): only a known, signed-in session renders anything here. The stored session could not be
+  // read (or is not known yet): the splash says so — a link into the app never passes the lock that way.
+  if (storageUnavailable || session === 'unknown') return <Redirect href="/" />;
   if (session === 'signedOut') return <Redirect href="/(auth)/org-code" />;
   // Nothing behind the lock is rendered (no flash of tenant data).
   if (locked) return <Redirect href="/unlock" />;

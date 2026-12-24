@@ -12,7 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, fileQueue, useApp } from '../core/app';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
-import { KEYS, kv } from '../core/storage';
+import { KEYS } from '../core/storage';
 import { queueAs, queuedEntry } from '../testing/queued';
 import i18n from '../i18n';
 import { pendingWorkList } from '../ui/logout';
