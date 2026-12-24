@@ -11,7 +11,7 @@ import { useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
-import { backgroundNeeded, refreshPermissions, usePermissions, visibleCapabilities } from '../core/native/permissionStore';
+import { backgroundNeeded, notAskedYet, refreshPermissions, usePermissions, visibleCapabilities } from '../core/native/permissionStore';
 import { kv, KEYS } from '../core/storage';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import PermissionCentre from '../app/(app)/permissions';
@@ -73,9 +73,26 @@ describe('permission store', () => {
     expect(usePermissions.getState().revoked).toEqual([]);
   });
   it('never-granted is not revoked', async () => {
+    await kv.setJSON(KEYS.permissionsRationaleSeen, ['camera']); // asked before and refused
     dev.permissions.set('camera', { state: 'denied', canAskAgain: true });
     await refreshPermissions();
     expect(usePermissions.getState().rows.camera?.display).toBe('denied');
+  });
+  it('Android report 1 K5: "denied" for a permission this app never asked for (Android 13 notifications) is "not asked yet"', async () => {
+    await kv.removeItem(KEYS.permissionsRationaleSeen);
+    dev.permissions.set('notifications', { state: 'denied', canAskAgain: true });
+    await refreshPermissions();
+    expect(usePermissions.getState().rows.notifications?.display).toBe('undetermined');
+    // one the phone can no longer ask for is not "not asked yet"; after the app asked and was refused it is "Not allowed"
+    dev.permissions.set('notifications', { state: 'denied', canAskAgain: false });
+    await refreshPermissions();
+    expect(usePermissions.getState().rows.notifications?.display).toBe('denied');
+    dev.permissions.set('notifications', { state: 'denied', canAskAgain: true });
+    await kv.setJSON(KEYS.permissionsRationaleSeen, ['notifications']);
+    await refreshPermissions();
+    expect(usePermissions.getState().rows.notifications?.display).toBe('denied');
+    expect(notAskedYet({ state: 'denied', canAskAgain: true }, false)).toBe(true);
+    expect(notAskedYet({ state: 'granted', canAskAgain: true }, false)).toBe(false);
   });
   it('background row only when the policy tracks; battery row only on Android', () => {
     expect(backgroundNeeded(tracking('PERIODIC'))).toBe(true);
@@ -143,11 +160,12 @@ describe.each(MATRIX)('Permission centre in %s / %s', (lng, scheme) => {
   it('live tracking names the live text; GEOFENCE its own', async () => {
     useApp.setState({ trackingConfig: tracking('LIVE') });
     const { unmount } = render(<PermissionCentre />);
-    expect(await screen.findByText(tr('perm.why.backgroundLive'))).toBeTruthy();
+    // K6: with the interval the tracker records at (Live: liveSeconds)
+    expect(await screen.findByText(`${tr('perm.why.backgroundLive')} ${tr('tracking.line.everySeconds', { count: 30 })}`)).toBeTruthy();
     unmount();
     useApp.setState({ trackingConfig: tracking('GEOFENCE') });
     render(<PermissionCentre />);
-    expect(await screen.findByText(tr('perm.why.backgroundGeofence'))).toBeTruthy();
+    expect(await screen.findByText(`${tr('perm.why.backgroundGeofence')} ${tr('tracking.line.everyMinutes', { count: 10 })}`)).toBeTruthy();
   });
 
   it('device-permission-denied state and Home warning card', async () => {

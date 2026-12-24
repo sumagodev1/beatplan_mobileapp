@@ -28,11 +28,12 @@ async function lastUsable(): Promise<Set<DeviceCapability>> {
 /** Re-check every capability (cheap: no prompts). Returns the rows. */
 export async function refreshPermissions(): Promise<Partial<Record<DeviceCapability, CapabilityRow>>> {
   const prev = await lastUsable();
+  const asked = new Set((await kv.getJSON<DeviceCapability[]>(KEYS.permissionsRationaleSeen).catch(() => null)) ?? []);
   const rows: Partial<Record<DeviceCapability, CapabilityRow>> = {};
   const usable: DeviceCapability[] = [];
   for (const cap of CAPABILITY_KEYS) {
     const status = await native().permissions.status(cap).catch((): PermissionStatus => ({ state: 'unavailable', canAskAgain: false }));
-    const display = displayState(prev.has(cap) ? 'granted' : null, status.state);
+    const display = notAskedYet(status, asked.has(cap)) ? 'undetermined' : displayState(prev.has(cap) ? 'granted' : null, status.state);
     rows[cap] = { cap, status, display };
     if (isUsable(status.state)) usable.push(cap);
   }
@@ -44,6 +45,15 @@ export async function refreshPermissions(): Promise<Partial<Record<DeviceCapabil
   for (const c of revoked) rows[c] = { ...rows[c]!, display: 'revoked' };
   usePermissions.setState({ rows, checkedAt: Date.now(), revoked });
   return rows;
+}
+
+/**
+ * Android report 1 K5: Android 13 answers "denied" for notifications (and other runtime permissions) the app has never
+ * asked for — shown as "Not asked yet", not "Not allowed", until this app has asked (requestPermission remembers it).
+ * The gate is the same either way (explain first, then the OS prompt).
+ */
+export function notAskedYet(status: PermissionStatus, askedBefore: boolean): boolean {
+  return !askedBefore && status.state === 'denied' && status.canAskAgain;
 }
 
 /** Shows the OS prompt (after the rationale) and refreshes. */
