@@ -652,7 +652,9 @@
     "checkOutCorrectionRejectedClosed": "The request for the check-out of {{date}} was rejected, and the time to ask for a correction of that day is over.",
     "correctionClosedHelp": "A request for {{date}} can no longer be made here. Your {{manager}} can still put that day right: ask them to correct its {{attendance}}.",
     "correctionReason": "Reason: {{comment}}",
-    "correctionReasonBy": "Reason from {{name}}: {{comment}}"
+    "correctionReasonBy": "Reason from {{name}}: {{comment}}",
+    "waitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected, so this still waits on that day. It is sent by itself once a new correction is accepted: ask for one on the check-in card.",
+    "dayWaitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected. This change belongs to that day and stays on this phone: ask for a new correction on the check-in card."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

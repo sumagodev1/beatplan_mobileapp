@@ -652,7 +652,9 @@
     "checkOutCorrectionRejectedClosed": "{{date}} के चेक-आउट का अनुरोध अस्वीकार कर दिया गया, और उस दिन के सुधार का अनुरोध करने का समय खत्म हो गया है।",
     "correctionClosedHelp": "{{date}} के लिए अब यहां से अनुरोध नहीं किया जा सकता। आपके {{manager}} अब भी उस दिन को ठीक कर सकते हैं: उनसे उस दिन की {{attendance}} सुधारने को कहें।",
     "correctionReason": "कारण: {{comment}}",
-    "correctionReasonBy": "{{name}} द्वारा बताया गया कारण: {{comment}}"
+    "correctionReasonBy": "{{name}} द्वारा बताया गया कारण: {{comment}}",
+    "waitsForCorrectionRejected": "{{date}} का {{attendance}} सुधार अनुरोध अस्वीकार कर दिया गया, इसलिए यह अब भी उस दिन पर रुका है। नया सुधार स्वीकार होते ही यह अपने आप भेजा जाएगा: चेक-इन कार्ड पर इसके लिए अनुरोध करें।",
+    "dayWaitsForCorrectionRejected": "{{date}} का {{attendance}} सुधार अनुरोध अस्वीकार कर दिया गया। यह बदलाव उस दिन का है और इस फ़ोन पर रहेगा: चेक-इन कार्ड पर नए सुधार का अनुरोध करें।"
   },
   "status": {
     "NOT_SYNCED": "सिंक नहीं हुआ",

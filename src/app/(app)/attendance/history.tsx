@@ -48,7 +48,8 @@ function History() {
   const canCorrect = useApp((s) => canRequestCorrection(s.bootstrap));
   const [tab, setTab] = useState<Tab>('days');
   const [month, setMonth] = useState(today.slice(0, 7));
-  // Simulator round 6 L5: the room of a month button grows with the text size ("Previous" never breaks inside the word).
+  // Simulator round 6 L5: the room of a month button grows with the text size ("Previous" never breaks inside the word);
+  // round 7 (4): never wider than the row (at the largest size the two go one under the other, inside the screen).
   const monthButtonBasis = 140 * Math.max(1, useWindowDimensions().fontScale);
   const days = useCachedRead(() => actions.attendanceHistory(month), [month]);
   const server = useCachedRead(() => actions.myCorrections(), []);
@@ -168,8 +169,8 @@ function History() {
           <>
             {/* Simulator round 5 L7: at the largest text the two buttons go one under the other (words stay whole). */}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm }}>
-              <Button testID="history-prev" variant="secondary" icon="back" title={t('attHistory.prev')} onPress={() => setMonth(shiftMonth(month, -1))} style={{ flexGrow: 1, flexBasis: monthButtonBasis }} />
-              <Button testID="history-next" variant="secondary" title={t('attHistory.next')} disabled={month >= today.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} style={{ flexGrow: 1, flexBasis: monthButtonBasis }} />
+              <Button testID="history-prev" variant="secondary" icon="back" title={t('attHistory.prev')} onPress={() => setMonth(shiftMonth(month, -1))} style={{ flexGrow: 1, flexShrink: 1, flexBasis: monthButtonBasis, maxWidth: '100%' }} />
+              <Button testID="history-next" variant="secondary" title={t('attHistory.next')} disabled={month >= today.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} style={{ flexGrow: 1, flexShrink: 1, flexBasis: monthButtonBasis, maxWidth: '100%' }} />
             </View>
             <SectionLabel testID="history-month" text={formatMonth(month, i18n.language)} />
             {daysBody}

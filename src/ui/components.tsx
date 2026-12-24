@@ -687,10 +687,13 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
 /** Feature chip for detail screens: tinted icon, small caption, bold value (4 in a row). */
 export function FeatureChip({ icon, caption, value, testID, lines = 1 }: { icon: IconName; caption: string; value: string; testID?: string; lines?: number }) {
   const t = useTheme();
+  // Simulator round 7 (4): at a large text size a tile takes half the row (its row wraps: two by two) and its caption
+  // may take two lines — words stay whole, titles are not cut
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   return (
-    <View testID={testID} accessible accessibilityLabel={`${caption}: ${value}`} style={{ flex: 1, alignItems: 'center', gap: spacing.xs, backgroundColor: t.surface, borderRadius: radius.lg, paddingVertical: spacing.md, paddingHorizontal: 4, ...shadow(t) }}>
+    <View testID={testID} accessible accessibilityLabel={`${caption}: ${value}`} style={{ flex: 1, ...(large ? { flexBasis: '45%', minWidth: '45%' } : {}), alignItems: 'center', gap: spacing.xs, backgroundColor: t.surface, borderRadius: radius.lg, paddingVertical: spacing.md, paddingHorizontal: 4, ...shadow(t) }}>
       <IconChip name={icon} size={36} />
-      <Text numberOfLines={1} style={{ color: t.textMuted, fontSize: 11, fontWeight: '600' }}>{caption}</Text>
+      <Text testID={testID ? `${testID}-caption` : undefined} numberOfLines={large ? 2 : 1} style={{ color: t.textMuted, fontSize: 11, fontWeight: '600', textAlign: 'center' }}>{caption}</Text>
       {/* Simulator round 6 L7: a long value (a refused state) wraps at its normal size instead of shrinking unreadably. */}
       {lines > 1 ? (
         <Text testID={testID ? `${testID}-value` : undefined} numberOfLines={lines} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%', textAlign: 'center' }}>{value}</Text>

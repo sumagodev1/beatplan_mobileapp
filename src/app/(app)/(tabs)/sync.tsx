@@ -484,6 +484,23 @@ function RefusedCheckOutCorrection({ op }: { op: OutboxOperation }) {
   );
 }
 /**
+ * A change that waits for its day's correction. Simulator round 7 (3): after that correction was rejected it no longer
+ * says "nothing to do here" — it says the rejection and where to ask again.
+ */
+function WaitsForCorrectionText({ op, wait }: { op: OutboxOperation; wait: { date: string; kind: 'GOES' | 'DAY' } }) {
+  const { t, i18n } = useTranslation();
+  const lastSyncAt = useApp((s) => s.lastSyncAt);
+  const state = useLocalQuery(async () => actions.correctionWaitingFor(wait.date), [op.operationId, wait.date, lastSyncAt]);
+  const rejected = state.data === 'REJECTED';
+  const goes = wait.kind === 'GOES';
+  const key = goes ? (rejected ? 'sync.waitsForCorrectionRejected' : 'sync.waitsForCorrection') : rejected ? 'sync.dayWaitsForCorrectionRejected' : 'sync.dayWaitsForCorrection';
+  return (
+    <Body testID={`${goes ? 'op-waits-for-correction' : 'op-day-waits-for-correction'}${rejected ? '-rejected' : ''}`}>
+      {t(key, { date: formatDate(wait.date, i18n.language) })}
+    </Body>
+  );
+}
+/**
  * Phase 11 (night shift): a check-out time on a card says its date too when it is not on the day's own date (a night
  * shift's check-out after midnight, or the server's on the day before).
  */
@@ -777,9 +794,7 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
         </>
       ) : waitsCorrection ? (
         <>
-          <Body testID={waitsCorrection.kind === 'GOES' ? 'op-waits-for-correction' : 'op-day-waits-for-correction'}>
-            {t(waitsCorrection.kind === 'GOES' ? 'sync.waitsForCorrection' : 'sync.dayWaitsForCorrection', { date: formatDate(waitsCorrection.date, i18n.language) })}
-          </Body>
+          <WaitsForCorrectionText op={op} wait={waitsCorrection} />
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
         </>
       ) : op.status === 'FAILED' && op.lastErrorCode === DEPENDENCY_REFUSED ? (

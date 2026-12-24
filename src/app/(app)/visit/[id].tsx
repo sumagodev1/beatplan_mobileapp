@@ -560,7 +560,7 @@ function VisitScreen() {
         </ScreenHeader>
       }
     >
-      <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
+      <Row style={{ gap: spacing.sm, alignItems: 'stretch', flexWrap: 'wrap' }}>
         <FeatureChip icon="route" caption={t('visit.stop')} value={visit.sequence != null ? String(visit.sequence) : '—'} />
         <FeatureChip testID="visit-status-tile" icon="flag" caption={t('visit.status')} value={statusLabel} lines={4} />
         <FeatureChip icon="clock" caption={t('visit.time')} value={time} />

@@ -435,6 +435,31 @@ describe('Review of f098e13 (2): no request on its way and no new one possible â
   });
 });
 
+describe('round 7 (3): after the day\'s correction was rejected the visit steps say so (no longer "nothing to do here")', () => {
+  it('the request is rejected: each waiting visit step says the rejection and where to ask again', async () => {
+    const date = await markedToday();
+    await actions.attendanceCheckIn(LOC);
+    const inAt = await checkInEarlier(120);
+    const visitId = await offlineVisit();
+    server();
+    await sync();
+    const corr = await actions.requestCorrection({ date, kind: 'MISSED_CHECK_IN', requestedCheckInAt: inAt, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    await decide(corr, 'REJECTED');
+    await sync();
+    await actions.myCorrections();
+    const visitOps = (await ops()).filter((o) => o.entityId === visitId && o.status === 'FAILED');
+    expect(visitOps.length).toBeGreaterThan(0);
+    const view = await issuesTab();
+    await waitFor(() => expect(cardWith('op-waits-for-correction-rejected').length).toBe(visitOps.length), { timeout: 8000 });
+    for (const card of cardWith('op-waits-for-correction-rejected')) {
+      expect(within(card).getByTestId('op-waits-for-correction-rejected')).toHaveTextContent(tr('sync.waitsForCorrectionRejected', { date: formatDate(date, 'en') }));
+    }
+    expect(cardWith('op-waits-for-correction')).toHaveLength(0);
+    view.unmount();
+  });
+});
+
 describe('L2: a rejection shows when the Sync card opens', () => {
   it('the stored request says PENDING; the server rejected it: the card reads the list again, says so and offers a new one', async () => {
     const date = await markedToday();
@@ -512,7 +537,15 @@ describe('L5 / L7: large text', () => {
     const basis = Number(flat(prev.props.style).flexBasis ?? flat(StyleSheetFlatten(prev)).flexBasis);
     expect(basis).toBeGreaterThanOrEqual(140 * Math.max(1, scale));
     expect(scale).toBeGreaterThan(1);
+    // round 7 (4): never wider than the row (the basis grows past a narrow screen at the largest size)
+    expect(flat(prev.props.style)).toEqual(expect.objectContaining({ flexShrink: 1, maxWidth: '100%' }));
     view.unmount();
+  });
+  it('round 7 (4): at a large text size a tile takes half the row and its caption two lines (never cut to one)', () => {
+    render(<FeatureChip testID="chip" icon="flag" caption="Synchronisation" value="Waiting" />);
+    const flat = (st: unknown): Record<string, unknown> => (Array.isArray(st) ? Object.assign({}, ...st.map(flat)) : ((st as Record<string, unknown>) ?? {}));
+    expect(screen.getByTestId('chip-caption').props.numberOfLines).toBe(2);
+    expect(flat(screen.getByTestId('chip').props.style)).toEqual(expect.objectContaining({ flexBasis: '45%', minWidth: '45%' }));
   });
   it('a long status wraps at its size instead of shrinking', () => {
     render(<FeatureChip testID="chip" icon="flag" caption="Status" value="Not accepted â€” action needed" lines={4} />);
