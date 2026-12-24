@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../core/app';
 import { getFix, type Fix } from '../../core/location';
@@ -19,7 +19,7 @@ import { ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate, useCan } from '../../ui/permissionGate';
 import { FormRenderer } from '../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, DuplicateSheet, useCustomerCustomFields, useMasters, type DuplicateChoice } from '../../ui/customers';
-import { font, radius, TOUCH_MIN, useTheme } from '../../ui/theme';
+import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
 import { MASTER_LIST } from '../../core/masterLists';
 import type { NewFileRef } from '../../core/fieldwork/files';
 import { EvidenceStrip } from '../../ui/fieldwork';
@@ -126,6 +126,19 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     [masters, form.visitFrequency],
   );
 
+  // Android report 1 K10: Save with a missing field (category) scrolled far down seemed to do nothing — the message
+  // was out of sight. The first part with an error is scrolled into view.
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const partY = useRef<Partial<Record<FormPart, number>>>({});
+  const onPartY = useCallback((part: FormPart, y: number) => {
+    partY.current[part] = y;
+  }, []);
+  function showFirstError(part: FormPart | null) {
+    const y = part ? partY.current[part] : undefined;
+    if (y === undefined) return;
+    setTimeout(() => scroller.current?.scrollTo({ y: Math.max(0, y - spacing.md), animated: true }), 80);
+  }
+
   /** Validated input, or null (errors shown). */
   function collect(): CustomerInput | null {
     const v = validate(customerSchema, { ...form, lat: fix?.lat ?? null, lng: fix?.lng ?? null });
@@ -151,7 +164,10 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     }
     setErrors(errs);
     setContactErrors(cErrs);
-    if (!v.ok || Object.keys(errs).length || Object.keys(cErrs).length || !customOk) return null;
+    if (!v.ok || Object.keys(errs).length || Object.keys(cErrs).length || !customOk) {
+      showFirstError(firstPartWithError(errs, Object.keys(cErrs).length > 0, customOk));
+      return null;
+    }
     return {
       name: v.data.name, phone: v.data.phone, email: v.data.email, taxId: v.data.taxId, category: v.data.category,
       type: form.type || null, customerClass: form.customerClass || null, priority: form.priority || null,
@@ -247,14 +263,17 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const editContact = (key: string, patch: Partial<ContactDraft>) => setContacts((l) => l.map((y) => (y.key === key ? { ...y, ...patch } : y)));
 
   return (
-    <Screen testID="customer-new-screen" header={header} footer={<Button testID="customer-save" title={t('common.save')} loading={busy} onPress={save} />}>
+    <Screen testID="customer-new-screen" scrollRef={scroller} header={header} footer={<Button testID="customer-save" title={t('common.save')} loading={busy} onPress={save} />}>
       <SectionLabel text={t('customers.section.basic')} />
+      <FormPartView part="basic" onY={onPartY}>
       <TextField testID="customer-name" label={t('customers.name')} value={form.name} onChangeText={setField('name')} maxLength={100} error={fieldError('name')} />
       <TextField testID="customer-phone" label={`${t('customers.phone')} (${t('common.optional')})`} keyboardType="phone-pad" value={form.phone} onChangeText={setField('phone')} maxLength={14} error={fieldError('phone')} />
       <TextField testID="customer-email" label={`${t('customers.email')} (${t('common.optional')})`} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} value={form.email} onChangeText={setField('email')} maxLength={120} error={fieldError('email')} />
       <TextField testID="customer-tax-id" label={`${t('customers.taxId')} (${t('common.optional')})`} autoCapitalize="characters" autoCorrect={false} value={form.taxId} onChangeText={setField('taxId')} maxLength={20} error={fieldError('taxId')} />
+      </FormPartView>
 
       <SectionLabel text={t('customers.section.classification')} />
+      <FormPartView part="category" onY={onPartY}>
       {noCategories ? (
         <Card testID="customer-no-categories">
           <Body>{t('customers.noCategories')}</Body>
@@ -262,15 +281,19 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
         </Card>
       ) : null}
       <Choice testIDPrefix="category" label={t('customers.category')} options={categories} value={form.category || null} onChange={setField('category')} error={fieldError('category')} />
+      </FormPartView>
       {opt(MASTER_LIST.customerType).length ? <Choice testIDPrefix="type" label={`${t('customers.type')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerType)} value={form.type || null} onChange={setField('type')} /> : null}
       {opt(MASTER_LIST.customerClass).length ? <Choice testIDPrefix="class" label={`${t('customers.class')} (${t('common.optional')})`} options={opt(MASTER_LIST.customerClass)} value={form.customerClass || null} onChange={pickClass} /> : null}
       {opt(MASTER_LIST.priority).length ? <Choice testIDPrefix="priority" label={`${t('customers.priority')} (${t('common.optional')})`} options={opt(MASTER_LIST.priority)} value={form.priority || null} onChange={setField('priority')} /> : null}
       {opt(MASTER_LIST.visitFrequency).length ? <Choice testIDPrefix="frequency" label={`${t('customers.frequency')} (${t('common.optional')})`} options={opt(MASTER_LIST.visitFrequency)} value={form.visitFrequency || null} onChange={pickFrequency} /> : null}
       {customFrequency ? (
+        <FormPartView part="everyDays" onY={onPartY}>
         <TextField testID="customer-every-days" label={t('customers.everyDays')} keyboardType="number-pad" value={form.visitEveryDays} onChangeText={setField('visitEveryDays')} maxLength={3} error={fieldError('visitEveryDays')} />
+        </FormPartView>
       ) : null}
 
       <SectionLabel text={t('customers.section.address')} />
+      <FormPartView part="address" onY={onPartY}>
       <TextField testID="customer-address" label={`${t('customers.address')} (${t('common.optional')})`} value={form.address} onChangeText={setField('address')} multiline maxLength={250} error={fieldError('address')} />
       <Row style={{ alignItems: 'flex-start' }}>
         <View style={{ flex: 1 }}>
@@ -280,6 +303,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
           <TextField testID="customer-pincode" label={`${t('customers.pincode')} (${t('common.optional')})`} keyboardType="number-pad" value={form.pincode} onChangeText={setField('pincode')} maxLength={10} error={fieldError('pincode')} />
         </View>
       </Row>
+      </FormPartView>
 
       <SectionLabel text={t('customers.section.location')} />
       <Card testID="customer-location-card">
@@ -321,6 +345,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       </Card>
 
       <SectionLabel text={t('customers.section.contacts')} />
+      <FormPartView part="contacts" onY={onPartY}>
       {contacts.map((x, i) => (
         <Card key={x.key} testID={`contact-${i}`}>
           <Row>
@@ -349,6 +374,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
           ) : null}
         </Card>
       ))}
+      </FormPartView>
       {contacts.length < formRules.maxContacts ? (
         <Button
           testID="contact-add"
@@ -362,7 +388,9 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       {custom.status === 'ready' ? (
         <>
           <SectionLabel text={t('customers.section.more')} />
+          <FormPartView part="custom" onY={onPartY}>
           <FormRenderer schema={custom.schema} values={customData} masters={custom.masters} showErrors={showCustomErrors} testIDPrefix="customer-custom" previous={serverCustom} onChange={(k, v) => setCustomData((d) => ({ ...d, [k]: v }))} />
+          </FormPartView>
         </>
       ) : custom.status === 'loading' ? (
         <Loading variant="list" count={1} />
@@ -373,5 +401,27 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       <InlineError testID="customer-save-error" message={err} />
       <DuplicateSheet visible={!!dups} candidates={dups ?? []} source="phone" onChoose={onDuplicateChoice} onClose={() => { setDups(null); setPending(null); }} />
     </Screen>
+  );
+}
+
+/** The parts of the form, top to bottom (K10: the first with an error is scrolled into view). */
+type FormPart = 'basic' | 'category' | 'everyDays' | 'address' | 'contacts' | 'custom';
+const PART_OF: Record<string, FormPart> = {
+  name: 'basic', phone: 'basic', email: 'basic', taxId: 'basic', category: 'category', visitEveryDays: 'everyDays',
+  address: 'address', city: 'address', pincode: 'address',
+};
+const PART_ORDER: FormPart[] = ['basic', 'category', 'everyDays', 'address', 'contacts', 'custom'];
+function firstPartWithError(errs: FieldErrors, contactErrors: boolean, customOk: boolean): FormPart | null {
+  const parts = new Set<FormPart>(Object.keys(errs).map((k) => PART_OF[k]).filter((p): p is FormPart => !!p));
+  if (contactErrors) parts.add('contacts');
+  if (!customOk) parts.add('custom');
+  return PART_ORDER.find((p) => parts.has(p)) ?? null;
+}
+/** A part of the form that reports where it starts in the scroll content. */
+function FormPartView({ part, onY, children }: { part: FormPart; onY: (part: FormPart, y: number) => void; children: ReactNode }) {
+  return (
+    <View testID={`customer-part-${part}`} onLayout={(e) => onY(part, e.nativeEvent.layout.y)} style={{ gap: spacing.md }}>
+      {children}
+    </View>
   );
 }

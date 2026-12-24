@@ -208,6 +208,32 @@ describe('add customer', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('Android report 1 K10: Save without a category, scrolled far down, scrolls the category message into view', async () => {
+    const { ScrollView } = jest.requireActual('react-native') as typeof import('react-native');
+    const to = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: (o: unknown) => void }, 'scrollTo').mockImplementation(() => undefined);
+    try {
+      const create = jest.spyOn(actions, 'createCustomer');
+      render(<CustomerForm />);
+      fireEvent.changeText(await screen.findByTestId('customer-name'), 'Ganesh Kirana');
+      const layout = (id: string, y: number) => fireEvent(screen.getByTestId(id), 'layout', { nativeEvent: { layout: { x: 0, y, width: 300, height: 200 } } });
+      layout('customer-part-basic', 40);
+      layout('customer-part-category', 420);
+      layout('customer-part-address', 900);
+      await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+      await act(async () => new Promise((r) => setTimeout(r, 150)));
+      expect(to).toHaveBeenCalledWith({ y: 420 - 12, animated: true });
+      expect(create).not.toHaveBeenCalled();
+      // the name missing too: the first part with an error (the name) comes first
+      to.mockClear();
+      fireEvent.changeText(screen.getByTestId('customer-name'), '');
+      await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
+      await act(async () => new Promise((r) => setTimeout(r, 150)));
+      expect(to).toHaveBeenCalledWith({ y: 40 - 12, animated: true });
+    } finally {
+      to.mockRestore();
+    }
+  });
+
   it('edit fills the form and sends an update', async () => {
     useLocalSearchParams.mockReturnValue({ id: 'c-2' });
     jest.spyOn(actions, 'findCustomerDuplicates').mockResolvedValue([]);
