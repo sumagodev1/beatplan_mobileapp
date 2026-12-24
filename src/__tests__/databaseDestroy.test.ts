@@ -42,7 +42,8 @@ test('getDb during destroy waits, then opens a fresh DB with a new key', async (
   const destroy = destroyDatabase();
   const reopened = getDb(); // e.g. the Sync screen loading while the wipe runs
   await Promise.all([destroy, reopened]);
-  expect(mockOrder).toEqual(['open:old-key', 'close', 'delete', 'removeKey', 'open:' + '01'.repeat(32)]);
+  // round 6 (3): no key → first a key-less look whether the file holds anything ('open:none', 'close'): it is empty
+  expect(mockOrder).toEqual(['open:old-key', 'close', 'delete', 'removeKey', 'open:none', 'close', 'open:' + '01'.repeat(32)]);
   expect(mockKey).not.toBe('old-key');
 });
 

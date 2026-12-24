@@ -31,7 +31,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, 
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
-import { destroyDatabase, getDb, onDatabaseOpenFailures, wipeDatabase } from './db/database';
+import { destroyDatabase, getDb, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
@@ -191,8 +191,9 @@ type AppStore = {
   /** A tracking consent accepted offline, waiting to be sent. */
   consentQueued: boolean;
   /**
-   * Round 5 (6): the database file failed to open DB_RESET_OFFER_AFTER times in a row. The app then offers a reset that
-   * deletes the file — only after the person confirms, never by itself.
+   * Round 5 (6) / round 6 (1): the database file itself could not be read (not a key, lock, full disk or migration
+   * problem) in DB_RESET_OFFER_AFTER app starts in a row. The app then offers a reset that deletes the file — only after
+   * the person confirms and one more open failed the same way, never by itself.
    */
   dbUnreadable: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
@@ -324,7 +325,9 @@ useApp.subscribe((s, prev) => {
 const set = useApp.setState;
 const get = useApp.getState;
 
-/** Round 5 (6): after how many failed opens in a row the reset is offered. */
+/** Round 6 (1c): what a confirmed reset did. */
+export type DbResetOutcome = 'NOT_OFFERED' | 'OPENS_AGAIN' | 'NOT_DELETED' | 'RESET';
+/** Round 6 (1): after how many app starts in a row with an unreadable database file the reset is offered. */
 export const DB_RESET_OFFER_AFTER = 3;
 // (a test may replace the database module without this function)
 if (typeof onDatabaseOpenFailures === 'function') {
@@ -2915,18 +2918,26 @@ export const actions = {
     await afterLocalWrite();
   },
   /**
-   * Round 5 (6): the person confirmed the reset of an app storage that cannot be opened. The file itself is deleted
-   * (destroyDatabase): wipeDatabase would have to open it first. What only it held is gone (unsent changes, photos
-   * waiting to upload, positions, drafts, comments); confirmations / consents waiting in the app's settings stay. The
-   * session ends (its profile copy was in the file): the person signs in again. Does nothing unless offered.
+   * Round 5 (6) / round 6 (1c): the person confirmed the reset of an app storage that cannot be opened. Directly before
+   * it the file is opened once more: it opens → nothing is deleted (OPENS_AGAIN); it fails for any reason but an
+   * unreadable file (key store locked, key missing or changed, busy, full …) → nothing is deleted (NOT_DELETED). Only
+   * then is the file itself deleted (destroyDatabase): wipeDatabase would have to open it first. What only it held is
+   * gone (unsent changes, photos waiting to upload, positions, drafts, comments). The session ends (its profile copy
+   * was in the file): the person signs in again. Does nothing unless offered.
    */
-  async resetUnreadableDatabase(): Promise<boolean> {
-    if (!get().dbUnreadable) return false;
+  async resetUnreadableDatabase(): Promise<DbResetOutcome> {
+    if (!get().dbUnreadable) return 'NOT_OFFERED';
+    const again = await tryOpenAgain();
+    if (again.opened) {
+      set((s) => ({ dbUnreadable: false, dataVersion: s.dataVersion + 1 }));
+      return 'OPENS_AGAIN';
+    }
+    if (again.kind !== 'UNREADABLE_FILE') return 'NOT_DELETED';
     await destroyDatabase();
     await wipeLocalEvidence(); // their references were in the file: the photos can never be sent now
     set((s) => ({ dbUnreadable: false, dataVersion: s.dataVersion + 1 }));
     if (get().session === 'signedIn') await actions.logout(false);
-    return true;
+    return 'RESET';
   },
   /** Third review of 12f7f38 (9): a profile correction request that could not be confirmed for about a day. */
   async unconfirmedProfileCorrection(): Promise<{ since: number; fields: string[] } | null> {

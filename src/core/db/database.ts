@@ -1,6 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
-import { secure, KEYS } from '../storage';
+import { secure, KEYS, kv } from '../storage';
 import { DatabaseLockedError, isDatabaseLocked } from './dbLock';
 
 /**
@@ -166,14 +166,44 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE files ADD COLUMN unconfirmed_tries INTEGER DEFAULT 0;`,
 ];
 
-async function getKey(): Promise<string> {
-  let key = await secure.get(KEYS.dbKey);
-  if (!key) {
-    const bytes = await Crypto.getRandomBytesAsync(32);
-    key = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    await secure.set(KEYS.dbKey, key);
+/**
+ * Round 6 (3): the key store answered, but has no key for the database while a database file with content is there.
+ * A new key would make that file unreadable for good, so none is made: the open fails (and is never counted as an
+ * unreadable file — the file may be fine, it is the key that is missing).
+ */
+export class DatabaseKeyMissingError extends Error {
+  constructor() {
+    super('The key of the app storage is missing');
+    this.name = 'DatabaseKeyMissingError';
   }
-  return key;
+}
+
+async function getKey(): Promise<string> {
+  const key = await secure.get(KEYS.dbKey); // a locked key store throws: no key is made then either
+  if (key) return key;
+  if (await databaseFileHasContent()) throw new DatabaseKeyMissingError();
+  const bytes = await Crypto.getRandomBytesAsync(32);
+  const made = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  await secure.set(KEYS.dbKey, made);
+  return made;
+}
+
+/**
+ * Round 6 (3): whether the database file holds anything, read WITHOUT a key. A missing or new (empty) file reads as an
+ * empty schema; an encrypted file cannot be read without its key ("file is not a database"). Any error counts as
+ * "there is a file": a key is only made when the file is known to be empty.
+ */
+async function databaseFileHasContent(): Promise<boolean> {
+  let probe: SQLite.SQLiteDatabase | null = null;
+  try {
+    probe = await SQLite.openDatabaseAsync(DB_NAME, { useNewConnection: true });
+    const row = await probe.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM sqlite_master');
+    return Number(row?.n ?? 0) > 0;
+  } catch {
+    return true;
+  } finally {
+    await probe?.closeAsync().catch(() => undefined);
+  }
 }
 
 /**
@@ -222,33 +252,133 @@ export function transactionActive(): boolean {
   return txActive > 0;
 }
 
-async function open(): Promise<SQLite.SQLiteDatabase> {
-  const key = await getKey();
-  const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
+/**
+ * Round 6 (1): why an open of the database failed. Only UNREADABLE_FILE counts towards the reset offer: the file
+ * itself cannot be read (SQLITE_NOTADB / SQLITE_CORRUPT while reading it, with the key that opened it before). A locked
+ * or failing key store, a missing or changed key, a busy or locked file, a full disk, an I/O error or a failed
+ * migration never count — the file may be fine.
+ */
+export type OpenFailureKind = 'UNREADABLE_FILE' | 'KEY_STORE' | 'KEY_MISSING' | 'KEY_CHANGED' | 'KEY_NOT_KNOWN' | 'OTHER';
+const kinds = new WeakMap<object, OpenFailureKind>();
+/** The kind of a failed open (OTHER for any other error). */
+export function openFailureKind(e: unknown): OpenFailureKind {
+  return (e !== null && typeof e === 'object' ? kinds.get(e) : undefined) ?? 'OTHER';
+}
+function withKind(e: unknown, kind: OpenFailureKind): unknown {
+  if (e && typeof e === 'object') kinds.set(e, kind);
+  return e;
+}
+/** SQLite's answers that the file is no database or is damaged (codes 26 / 11), not busy, locked, full or I/O. */
+export function isUnreadableFileError(e: unknown): boolean {
+  const msg = e instanceof Error ? `${e.message} ${(e as { code?: unknown }).code ?? ''}` : String(e);
+  return /file is not a database|SQLITE_NOTADB|database disk image is malformed|SQLITE_CORRUPT|error code:? ?(26|11)\b/i.test(msg);
+}
+
+/**
+ * Round 6 (1a): SQLCipher also says "file is not a database" for a WRONG key. A short check value of the key that last
+ * opened the file is kept next to the file (AsyncStorage: in the app's own storage, backed up and restored with the
+ * file, unlike the Keychain / Keystore). An unreadable answer counts only when the key in use is that key. The check
+ * value is 32 bits of a 256-bit random key (FNV-1a): it does not help to guess the key.
+ */
+const KEY_CHECK = 'db.keyCheck';
+export function keyCheckOf(key: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+async function deviceGet(k: string): Promise<string | null> {
   try {
-    return await prepare(db, key);
-  } catch (e) {
-    // Round 5 (6): a file that cannot be read is closed again, so it can be deleted (a reset) and opened later.
-    await db.closeAsync().catch(() => undefined);
-    throw e;
+    return kv ? await kv.getItem(k) : null;
+  } catch {
+    return null;
+  }
+}
+async function deviceSet(k: string, v: string | null): Promise<void> {
+  try {
+    if (!kv) return;
+    if (v === null) await kv.removeItem(k);
+    else await kv.setItem(k, v);
+  } catch {
+    /* only a hint for the next failure */
   }
 }
 
-async function prepare(db: SQLite.SQLiteDatabase, key: string): Promise<SQLite.SQLiteDatabase> {
+async function open(): Promise<SQLite.SQLiteDatabase> {
+  let key: string;
+  try {
+    key = await getKey();
+  } catch (e) {
+    throw withKind(e, e instanceof DatabaseKeyMissingError ? 'KEY_MISSING' : 'KEY_STORE');
+  }
+  const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
+  const stage = { migrating: false };
+  try {
+    await prepare(db, key, stage);
+  } catch (e) {
+    // Round 5 (6): a file that cannot be read is closed again, so it can be deleted (a reset) and opened later.
+    await db.closeAsync().catch(() => undefined);
+    throw withKind(e, stage.migrating || !isUnreadableFileError(e) ? 'OTHER' : await unreadableKind(key));
+  }
+  const check = keyCheckOf(key);
+  if ((await deviceGet(KEY_CHECK)) !== check) await deviceSet(KEY_CHECK, check);
+  return db;
+}
+
+async function unreadableKind(key: string): Promise<OpenFailureKind> {
+  const known = await deviceGet(KEY_CHECK);
+  if (!known) return 'KEY_NOT_KNOWN';
+  return known === keyCheckOf(key) ? 'UNREADABLE_FILE' : 'KEY_CHANGED';
+}
+
+async function prepare(db: SQLite.SQLiteDatabase, key: string, stage: { migrating: boolean }): Promise<SQLite.SQLiteDatabase> {
   // Must be the first statement on the connection. Hex key, so no quoting issues.
   await db.execAsync(`PRAGMA key = "x'${key}'";`);
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
+  stage.migrating = true;
   while (version < MIGRATIONS.length) {
     const sql = MIGRATIONS[version]!;
+    const next = version + 1;
+    // Round 6 (2): the version number is set in the SAME transaction as the migration, so a kill can never leave a
+    // migration done without its number (it would run again and fail for good).
     await db.withTransactionAsync(async () => {
-      await db.execAsync(sql);
+      try {
+        await db.execAsync(sql);
+      } catch (e) {
+        // Phones an older build left in that state: every column the migration adds is there → it was done.
+        if (!(await migrationAlreadyDone(db, sql, e))) throw e;
+      }
+      await db.execAsync(`PRAGMA user_version = ${next}`);
     });
-    version += 1;
-    await db.execAsync(`PRAGMA user_version = ${version}`);
+    version = next;
   }
   return db;
+}
+
+/** The columns `ALTER TABLE t ADD COLUMN c` steps of a migration add. */
+export function addedColumns(sql: string): { table: string; column: string }[] {
+  return [...sql.matchAll(/ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)"?/gi)].map((m) => ({ table: m[1]!, column: m[2]! }));
+}
+
+/**
+ * Round 6 (2): an older build set the version number after the migration's transaction; a kill in between left the
+ * migration done (it ran in one transaction: all of it or nothing) without its number, and running it again stops at
+ * "duplicate column name". Done when that is the error and every column the migration adds exists.
+ */
+async function migrationAlreadyDone(db: SQLite.SQLiteDatabase, sql: string, e: unknown): Promise<boolean> {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (!/duplicate column name/i.test(msg)) return false;
+  const cols = addedColumns(sql);
+  if (!cols.length) return false;
+  for (const { table, column } of cols) {
+    const info = await db.getAllAsync<{ name: string }>(`PRAGMA table_info("${table}")`);
+    if (!info.some((c) => String(c.name).toLowerCase() === column.toLowerCase())) return false;
+  }
+  return true;
 }
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -261,22 +391,41 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
 }
 
 /**
- * Round 5 (6): opens of the database file that failed in a row (0 after an open that worked, and after the file was
- * deleted). Listeners hear every change; the app offers a reset to the person after a few — never by itself.
+ * Round 6 (1): app starts in a row in which the database file itself could not be read (UNREADABLE_FILE; at most one
+ * counted per app start, kept across starts; 0 after an open that worked and after the file was deleted). Listeners
+ * hear every change; the app offers a reset to the person after a few — never by itself.
  */
-let openFailures = 0;
+const UNREADABLE_STARTS = 'db.unreadableStarts';
+let unreadableStarts: number | null = null; // not read yet
+let countedThisStart = false;
 const openListeners = new Set<(failures: number) => void>();
 export function databaseOpenFailures(): number {
-  return openFailures;
+  return unreadableStarts ?? 0;
 }
 export function onDatabaseOpenFailures(listener: (failures: number) => void): () => void {
   openListeners.add(listener);
   return () => openListeners.delete(listener);
 }
-function noteOpen(failures: number) {
-  if (failures === openFailures) return;
-  openFailures = failures;
-  for (const l of openListeners) l(failures);
+async function noteUnreadableStarts(n: number) {
+  const was = unreadableStarts;
+  unreadableStarts = n;
+  await deviceSet(UNREADABLE_STARTS, n > 0 ? String(n) : null);
+  if (was !== n) for (const l of openListeners) l(n);
+}
+async function noteOpenFailed(e: unknown) {
+  if (openFailureKind(e) !== 'UNREADABLE_FILE' || countedThisStart) return;
+  countedThisStart = true;
+  const before = unreadableStarts ?? (Number(await deviceGet(UNREADABLE_STARTS)) || 0);
+  await noteUnreadableStarts(before + 1);
+}
+/** Test helper: what a new start of the app (a new process) forgets; the file stays (closed). */
+export async function newAppStartForTests() {
+  const pending = dbPromise;
+  dbPromise = null;
+  const db = pending ? await pending.catch(() => null) : null;
+  await db?.closeAsync().catch(() => undefined);
+  countedThisStart = false;
+  unreadableStarts = null;
 }
 
 /** Internal: open (or join the open of) the database, ignoring the sign-in lock. */
@@ -286,17 +435,30 @@ function openShared(): Promise<SQLite.SQLiteDatabase> {
     return gate.then(() => openShared());
   }
   dbPromise ??= open().then(
-    (db) => {
-      noteOpen(0);
+    async (db) => {
+      if (unreadableStarts !== 0) await noteUnreadableStarts(0);
       return db;
     },
-    (e) => {
+    async (e) => {
       dbPromise = null;
-      noteOpen(openFailures + 1);
+      await noteOpenFailed(e).catch(() => undefined);
       throw e;
     },
   );
   return dbPromise;
+}
+
+/**
+ * Round 6 (1c): one more open, directly before a confirmed reset. Opens → nothing is deleted (the count goes to 0).
+ * Fails → its kind says whether the file itself is unreadable (only then may it be deleted).
+ */
+export async function tryOpenAgain(): Promise<{ opened: true } | { opened: false; kind: OpenFailureKind }> {
+  try {
+    await openShared();
+    return { opened: true };
+  } catch (e) {
+    return { opened: false, kind: openFailureKind(e) };
+  }
 }
 
 /** Logout / revoked device: remove all local tenant data. */
@@ -332,7 +494,8 @@ export function destroyDatabase(): Promise<void> {
       }
       await SQLite.deleteDatabaseAsync(DB_NAME);
       await secure.remove(KEYS.dbKey);
-      noteOpen(0); // a new file comes with the next open
+      await deviceSet(KEY_CHECK, null);
+      await noteUnreadableStarts(0); // a new file comes with the next open
     } finally {
       destroying = null;
     }

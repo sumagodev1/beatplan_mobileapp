@@ -1,6 +1,7 @@
 /**
- * Round 5 (6): the app storage on this phone (the encrypted database file) could not be opened several times in a row.
- * The person is offered a reset that says what will be lost; it runs only after a second, explicit confirmation.
+ * Round 5 (6) / round 6 (1): the app storage on this phone (the encrypted database file) could not be read in several
+ * app starts in a row. The person is first told to restart and unlock the phone; the reset says what will be lost
+ * (maybe another person's work) and runs only after a second, explicit confirmation. Its outcome is always said.
  */
 import { useState } from 'react';
 import { Alert } from 'react-native';
@@ -16,7 +17,11 @@ export function DatabaseResetOffer() {
   const reset = async () => {
     setBusy(true);
     try {
-      await actions.resetUnreadableDatabase();
+      const outcome = await actions.resetUnreadableDatabase();
+      if (outcome === 'OPENS_AGAIN') Alert.alert(t('dbReset.opensAgainTitle'), t('dbReset.opensAgainBody'));
+      else if (outcome === 'NOT_DELETED') Alert.alert(t('dbReset.notDeletedTitle'), t('dbReset.notDeletedBody'));
+    } catch {
+      Alert.alert(t('dbReset.failedTitle'), t('dbReset.failedBody'));
     } finally {
       setBusy(false);
     }
