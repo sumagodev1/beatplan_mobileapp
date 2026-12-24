@@ -1,5 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
+import * as Device from 'expo-device';
 import { AppState } from 'react-native';
 import { secure, KEYS, kv } from '../storage';
 import { DatabaseLockedError, isDatabaseLocked } from './dbLock';
@@ -435,21 +436,63 @@ async function noteUnreadableStarts(n: number) {
  * the phone may never come to the foreground between two such wakes.
  */
 const KEY_GONE_STARTS = 'db.keyGoneStarts';
+/**
+ * Review of b55c2cf (B): the phone's uptime at the last counted start, and whether a later counted start saw a LOWER
+ * one — that proves the phone was restarted since the first counted start (a key store that is merely stuck until the
+ * next restart does not lead to the offer). No boot time is calculated: only two uptimes are compared.
+ */
+const KEY_GONE_UPTIME = 'db.keyGoneUptime';
+const KEY_GONE_RESTARTED = 'db.keyGoneRestarted';
 let keyGoneStarts: number | null = null;
+let keyGoneRestarted = false;
 let keyGoneCountedThisStart = false;
-const keyGoneListeners = new Set<(starts: number) => void>();
+const keyGoneListeners = new Set<(starts: number, restartSeen: boolean) => void>();
 export function databaseKeyGoneStarts(): number {
   return keyGoneStarts ?? 0;
 }
-export function onDatabaseKeyGoneStarts(listener: (starts: number) => void): () => void {
+/** Review of b55c2cf (B): the phone was restarted since the first counted start. */
+export function databaseKeyGoneRestartSeen(): boolean {
+  return (keyGoneStarts ?? 0) > 0 && keyGoneRestarted;
+}
+export function onDatabaseKeyGoneStarts(listener: (starts: number, restartSeen: boolean) => void): () => void {
   keyGoneListeners.add(listener);
   return () => keyGoneListeners.delete(listener);
 }
-async function noteKeyGoneStarts(n: number) {
+/** The phone's uptime (ms; restarts at 0 with the phone), null when it cannot be read. Replaceable in tests. */
+let readUptime = async (): Promise<number | null> => {
+  try {
+    const up = typeof Device.getUptimeAsync === 'function' ? await Device.getUptimeAsync() : null;
+    return typeof up === 'number' && Number.isFinite(up) ? up : null;
+  } catch {
+    return null;
+  }
+};
+export function setUptimeForTests(read: () => Promise<number | null>) {
+  readUptime = read;
+}
+async function noteKeyGoneStarts(n: number, restarted = false) {
   const was = keyGoneStarts;
+  const wasRestarted = keyGoneRestarted;
   keyGoneStarts = n;
+  keyGoneRestarted = n > 0 && restarted;
   await deviceSet(KEY_GONE_STARTS, n > 0 ? String(n) : null);
-  if (was !== n) for (const l of keyGoneListeners) l(n);
+  if (n === 0) {
+    await deviceSet(KEY_GONE_UPTIME, null);
+    await deviceSet(KEY_GONE_RESTARTED, null);
+  }
+  if (was !== n || wasRestarted !== keyGoneRestarted) for (const l of keyGoneListeners) l(n, keyGoneRestarted);
+}
+/** One more counted start: its uptime is kept; one lower than the last kept one proves a restart since. */
+async function countKeyGoneStart() {
+  const before = keyGoneStarts ?? (Number(await deviceGet(KEY_GONE_STARTS)) || 0);
+  const up = await readUptime();
+  const kept = before > 0 ? await deviceGet(KEY_GONE_UPTIME) : null;
+  const restartedBefore = before > 0 && (keyGoneRestarted || (await deviceGet(KEY_GONE_RESTARTED)) === '1');
+  const restarted = restartedBefore || (up !== null && kept !== null && Number.isFinite(Number(kept)) && up < Number(kept));
+  if (before === 0) await deviceSet(KEY_GONE_UPTIME, null);
+  if (up !== null) await deviceSet(KEY_GONE_UPTIME, String(up));
+  await deviceSet(KEY_GONE_RESTARTED, restarted ? '1' : null);
+  await noteKeyGoneStarts(before + 1, restarted);
 }
 async function noteKeyGone(e: unknown) {
   const kind = openFailureKind(e);
@@ -460,8 +503,50 @@ async function noteKeyGone(e: unknown) {
   }
   if (keyGoneCountedThisStart) return;
   keyGoneCountedThisStart = true;
-  const before = keyGoneStarts ?? (Number(await deviceGet(KEY_GONE_STARTS)) || 0);
-  await noteKeyGoneStarts(before + 1);
+  await countKeyGoneStart();
+}
+
+/**
+ * Review of b55c2cf (A): a start without a session (a restored iPhone: the database file came back, its key and the
+ * tokens did not) never opens the database — so the key that is gone was never seen. Such a start checks only this,
+ * when the file was opened with a key before (db.keyCheck): the key store answers "no such entry" (no error), the app
+ * is in the foreground, and the file holds something → counted like KEY_GONE. Nothing is opened with a key and no key
+ * is made. Any error or doubt sets the count to 0; a key that is there too. In the background nothing is decided: the
+ * check waits for the app to come to the front (checkDatabaseKeyIfWaiting).
+ */
+let keyCheckWaits = false;
+export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
+  keyCheckWaits = false;
+  if (dbPromise || destroying || keyGoneCountedThisStart) return;
+  if (!(await deviceGet(KEY_CHECK))) return; // never opened with a key: nothing that could be lost
+  if (!inForeground()) {
+    keyCheckWaits = true;
+    return;
+  }
+  let key: string | null;
+  try {
+    key = await secure.get(KEYS.dbKey);
+  } catch {
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0); // the key store answered with an error: a doubt
+    return;
+  }
+  if (key) {
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    return;
+  }
+  const content = await databaseFileContent();
+  if (content !== 'CONTENT' || !inForeground()) {
+    if (content !== 'CONTENT' && keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    if (content === 'CONTENT') keyCheckWaits = true;
+    return;
+  }
+  if (dbPromise || keyGoneCountedThisStart) return;
+  keyGoneCountedThisStart = true;
+  await countKeyGoneStart();
+}
+/** The app came to the front: the check of a start in the background is done now. */
+export async function checkDatabaseKeyIfWaiting(): Promise<void> {
+  if (keyCheckWaits) await checkDatabaseKeyWithoutOpening();
 }
 async function noteOpenFailed(e: unknown) {
   await noteKeyGone(e);
@@ -480,6 +565,8 @@ export async function newAppStartForTests() {
   unreadableStarts = null;
   keyGoneCountedThisStart = false;
   keyGoneStarts = null;
+  keyGoneRestarted = false;
+  keyCheckWaits = false;
 }
 
 /** Internal: open (or join the open of) the database, ignoring the sign-in lock. */

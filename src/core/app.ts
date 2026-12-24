@@ -32,7 +32,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, 
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
-import { destroyDatabase, getDb, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
+import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatabase, getDb, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
@@ -383,8 +383,9 @@ if (typeof onDatabaseOpenFailures === 'function') {
   });
 }
 if (typeof onDatabaseKeyGoneStarts === 'function') {
-  onDatabaseKeyGoneStarts((starts) => {
-    const gone = starts >= DB_RESET_OFFER_AFTER;
+  // review of b55c2cf (B): and only once the phone was restarted since the first counted start
+  onDatabaseKeyGoneStarts((starts, restartSeen) => {
+    const gone = starts >= DB_RESET_OFFER_AFTER && restartSeen;
     if (gone !== get().dbKeyGone) set({ dbKeyGone: gone });
   });
 }

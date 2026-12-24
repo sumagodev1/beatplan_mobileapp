@@ -7,9 +7,8 @@
 import * as RN from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as SQLite from 'expo-sqlite';
-import * as SecureStore from 'expo-secure-store';
 import * as database from '../core/db/database';
-import { actions, DB_RESET_OFFER_AFTER, useApp } from '../core/app';
+import { DB_RESET_OFFER_AFTER, useApp } from '../core/app';
 import { DatabaseResetOffer } from '../ui/databaseReset';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
 import { FakeSQLiteDatabase } from '../testing/nodeSqlite';
@@ -47,11 +46,14 @@ const KEY = 'aa'.repeat(32);
 const DBK = KEYS.dbKey;
 /** A new process: the app is started again (the file stays). */
 const newStart = async () => (database as { newAppStartForTests?: () => Promise<void> }).newAppStartForTests?.();
-const lockKeyStore = () => {
-  mockKeyStore.locked = true;
-  return { mockRestore: () => void (mockKeyStore.locked = false) };
-};
-beforeEach(() => database.setForegroundCheckForTests(() => mockForeground.active));
+/** Review of b55c2cf (B): the phone's uptime; it grows with every start and falls back with a restart. */
+const uptime = { ms: 3_600_000 as number | null };
+const rebootPhone = () => void (uptime.ms = 5_000);
+beforeEach(() => {
+  database.setForegroundCheckForTests(() => mockForeground.active);
+  uptime.ms = 3_600_000;
+  database.setUptimeForTests(async () => uptime.ms);
+});
 afterEach(async () => {
   jest.restoreAllMocks();
   mockKeyStore.locked = false;
@@ -79,18 +81,11 @@ async function healthyPhone() {
   await newStart();
 }
 const photos = async () => (await new SqliteFileRefStore(database.getDb).listAll()).map((f) => f.id);
-/** Every open's first read fails with `message` (while `left()` says so). */
-function readFails(message: string, left: () => boolean = () => true) {
-  const o = FakeSQLiteDatabase.prototype.execAsync;
-  return jest.spyOn(FakeSQLiteDatabase.prototype, 'execAsync').mockImplementation(function (this: FakeSQLiteDatabase, s: string) {
-    if (/journal_mode/.test(s) && left()) return Promise.reject(new Error(message));
-    return o.call(this, s);
-  });
-}
 /** `starts` app starts, each trying to open three times. */
 async function starts(n: number) {
   const errors: string[] = [];
   for (let i = 0; i < n; i++) {
+    if (uptime.ms !== null) uptime.ms += 60_000;
     await newStart();
     for (let j = 0; j < 3; j++) await database.getDb().catch((e) => errors.push(String(e.message)));
   }
@@ -105,11 +100,55 @@ async function keyGonePhone() {
 }
 const gone = () => database.databaseKeyGoneStarts();
 
+describe('review of b55c2cf (B): only after a restart of the phone since the first counted start', () => {
+  it('three, four starts without a restart: counted, not offered; the next start after a restart: offered', async () => {
+    await keyGonePhone();
+    await starts(4);
+    expect(gone()).toBe(4);
+    expect(database.databaseKeyGoneRestartSeen()).toBe(false);
+    expect(useApp.getState().dbKeyGone).toBe(false);
+    rebootPhone();
+    await starts(1);
+    expect(gone()).toBe(5);
+    expect(database.databaseKeyGoneRestartSeen()).toBe(true);
+    expect(useApp.getState().dbKeyGone).toBe(true);
+  });
+  it('a restart before the first counted start does not count; uptime that cannot be read proves nothing', async () => {
+    await keyGonePhone();
+    rebootPhone();
+    await starts(3);
+    expect(useApp.getState().dbKeyGone).toBe(false);
+    uptime.ms = null; // cannot be read from here on
+    await starts(2);
+    expect(gone()).toBe(5);
+    expect(useApp.getState().dbKeyGone).toBe(false);
+  });
+  it('the restart is remembered across starts; a doubt (count back to 0) forgets it', async () => {
+    await keyGonePhone();
+    await starts(1);
+    rebootPhone();
+    await starts(1);
+    expect(database.databaseKeyGoneRestartSeen()).toBe(true);
+    expect(useApp.getState().dbKeyGone).toBe(false); // 2 starts
+    await starts(1);
+    expect(useApp.getState().dbKeyGone).toBe(true); // kept through the new start
+    mockSecure.set(DBK, KEY);
+    await starts(1);
+    expect(gone()).toBe(0);
+    expect(useApp.getState().dbKeyGone).toBe(false);
+    mockSecure.delete(DBK);
+    await starts(3);
+    expect(gone()).toBe(3);
+    expect(useApp.getState().dbKeyGone).toBe(false); // the old restart is not used again
+  });
+});
+
 describe('round 6b: a key that is provably gone', () => {
   it('three app starts with the key gone: offered (several tries in one start count once); no key is made', async () => {
     await keyGonePhone();
     await starts(1);
     expect(gone()).toBe(1);
+    rebootPhone();
     await starts(1);
     expect(useApp.getState().dbKeyGone).toBe(false);
     await starts(1);
@@ -139,7 +178,9 @@ describe('round 6b: a key that is provably gone', () => {
 
   it('a start in the background (a location wake) neither counts nor resets', async () => {
     await keyGonePhone();
-    await starts(2);
+    await starts(1);
+    rebootPhone();
+    await starts(1);
     mockForeground.active = false;
     await starts(2);
     expect(useApp.getState().dbKeyGone).toBe(false); // not counted
@@ -151,7 +192,9 @@ describe('round 6b: a key that is provably gone', () => {
 
   async function offered() {
     await keyGonePhone();
-    await starts(DB_RESET_OFFER_AFTER);
+    await starts(1);
+    rebootPhone();
+    await starts(DB_RESET_OFFER_AFTER - 1);
     const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
     render(<DatabaseResetOffer />);
     const confirm = async () => {
