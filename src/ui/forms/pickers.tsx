@@ -11,7 +11,7 @@
 import { outsideYears, yearRange } from '../../core/forms/yearRange';
 import { useState, type ReactNode } from 'react';
 import { useSheetStatusBar } from '../statusBar';
-import { sheetBottomPadding, useAndroidKeyboardHeight } from '../keyboard';
+import { sheetBottomPadding, useKeyboardHeight } from '../keyboard';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -117,8 +117,8 @@ export function Sheet({ visible, title, onClose, testID, children, footer, close
   const { t: tr } = useTranslation();
   // Simulator M13: the title clears the status bar / Dynamic Island, the footer the home indicator.
   const insets = useSafeAreaInsets();
-  // Android report 1 K1: the keyboard (the task comment sheet did not move); Android only
-  const keyboard = useAndroidKeyboardHeight();
+  // Android report 1 K1 / simulator report 1 F4: the keyboard (the task comment sheet did not move) — both platforms
+  const keyboard = useKeyboardHeight();
   // K4: on Android the Modal shows once the status-bar colour is set
   const shown = useSheetStatusBar(visible, t.isDark);
   return (

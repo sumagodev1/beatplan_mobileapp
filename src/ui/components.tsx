@@ -22,7 +22,7 @@ import { measureWindowY } from './keyboard';
  *   behavior "padding" keeps the focused field and the footer above the keyboard (Expo keyboard-handling guide).
  *   Android report 1 K1: on Android it gets the window position of the view around it as keyboardVerticalOffset
  *   (ui/keyboard.ts: RN compares a parent-relative frame with the keyboard's window position; the status bar and the
- *   header were left out, so Save stayed behind the keyboard). iOS is unchanged.
+ *   header were left out, so Save stayed behind the keyboard). Simulator report 1 F4: the same on the iPhone.
  * `footer` is a sticky slot for the screen's primary action (always reachable, also with the keyboard open).
  * `header` (usually <ScreenHeader/>) is drawn on the dark brand colour; the body then sits on a light sheet with
  * rounded top corners that overlaps the header.
@@ -47,7 +47,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   // keeps it), the last line ends above the navigation bar. Android only; iOS unchanged.
   const inTabs = !!useDrawer();
   const navBar = !ios && !footer && !edges.includes('bottom') && !inTabs ? insets.bottom : 0;
-  // K1 (Android): where the keyboard-avoiding area starts in the window
+  // K1 / F4: where the keyboard-avoiding area starts in the window (Android and iOS)
   const [windowY, setWindowY] = useState(0);
   const around = useRef<ComponentRef<typeof View>>(null);
   const measureAround = useCallback(() => measureWindowY(around.current, setWindowY), []);
@@ -71,13 +71,9 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
     </View>
   ) : null;
   const avoid = !!footer || !ios;
+  // F4: the measured offset on iOS too (the same parent-relative frame left the header out: Save stayed hidden)
   const content = !avoid ? (
     body
-  ) : ios ? (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      {body}
-      {footerView}
-    </KeyboardAvoidingView>
   ) : (
     <View ref={around} onLayout={measureAround} style={{ flex: 1 }} testID={testID ? `${testID}-keyboard-area` : undefined}>
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={windowY} style={{ flex: 1 }}>

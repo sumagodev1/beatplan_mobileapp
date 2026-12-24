@@ -1,7 +1,7 @@
 /**
  * Phase 10 Android report 1 (docs/generated/PHASE10_ANDROID_REPORT1.md), fixed in Phase 11 round 3.
  * K1: the keyboard covered fields and buttons on Android (New Outlet: Save hidden; sign-in ~60 px; the task comment
- * sheet). iOS must not change.
+ * sheet). Simulator report 1 F4: iOS had the same fault and gets the same solution (p11r10Keyboard).
  */
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
 import * as RN from 'react-native';
@@ -62,14 +62,13 @@ describe('K1: the keyboard on Android', () => {
     expect(kav).toBeTruthy();
   });
 
-  it('iOS is unchanged: no measured area, no offset', async () => {
+  it('simulator report 1 F4: iOS gets the same measured area and offset (it had the same fault)', async () => {
     await newOutletLike('ios');
-    expect(screen.queryByTestId('s-keyboard-area')).toBeNull();
-    expect(screen.UNSAFE_getByType(RN.KeyboardAvoidingView).props.keyboardVerticalOffset).toBeUndefined();
-    expect(keyboard.measureWindowY).not.toHaveBeenCalled();
+    await act(async () => fireEvent(screen.getByTestId('s-keyboard-area'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 600 } } }));
+    expect(screen.UNSAFE_getByType(RN.KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(120);
   });
 
-  it('Android: a full-screen sheet (task comment) ends above the keyboard; iOS keeps its padding', async () => {
+  it('a full-screen sheet (task comment) ends above the keyboard — Android, and since F4 the iPhone too', async () => {
     for (const os of ['android', 'ios'] as const) {
       RN.Platform.OS = os;
       const view = render(<Sheet visible title="Comment" testID="sheet" onClose={() => undefined} footer={<RN.Text>Send</RN.Text>}><RN.TextInput testID="comment" /></Sheet>);
@@ -77,7 +76,7 @@ describe('K1: the keyboard on Android', () => {
       const before = flat(screen.getByTestId('sheet').props.style).paddingBottom as number;
       await act(async () => RN.DeviceEventEmitter.emit('keyboardDidShow', { endCoordinates: { screenX: 0, screenY: 480, width: 400, height: 300 }, duration: 0 }));
       const after = flat(screen.getByTestId('sheet').props.style).paddingBottom as number;
-      expect(after).toBe(os === 'android' ? before + 300 : before);
+      expect(after).toBe(os === 'android' ? before + 300 : Math.max(300, before));
       await act(async () => RN.DeviceEventEmitter.emit('keyboardDidHide', { endCoordinates: { screenX: 0, screenY: 800, width: 400, height: 0 }, duration: 0 }));
       expect(flat(screen.getByTestId('sheet').props.style).paddingBottom).toBe(before);
       view.unmount();
