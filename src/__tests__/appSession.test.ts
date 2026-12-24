@@ -4,7 +4,8 @@
  * sign-in pipeline states and the offline profile confirmation queue.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, useApp } from '../core/app';
+import { actions, api, useApp } from '../core/app';
+import { ApiError } from '../core/api/types';
 import { destroyDatabase, wipeDatabase } from '../core/db/database';
 import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { KEYS } from '../core/storage';
@@ -237,6 +238,33 @@ describe('biometric lock', () => {
     await expect(actions.lockFallbackToLogin()).resolves.toBe(true);
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
     expect(wipeDatabase).not.toHaveBeenCalled();
+  });
+
+  it('third review of 12f7f38 (5): "online" but our server does not answer → nothing is signed out', async () => {
+    await signIn();
+    useApp.setState({ locked: true, online: true });
+    const token = mockSecure.get(KEYS.refreshToken);
+    const ping = jest.spyOn(api, 'appConfig').mockRejectedValue(new ApiError('NETWORK_ERROR', 'no route to host', true));
+    try {
+      await expect(actions.lockFallbackToLogin()).resolves.toBe(false);
+      expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
+      expect(mockSecure.get(KEYS.refreshToken)).toBe(token);
+      // no answer at all (a captive portal holding the request) → the same, after a short wait
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      ping.mockReturnValue(new Promise(() => undefined));
+      const out = actions.lockFallbackToLogin();
+      await jest.advanceTimersByTimeAsync(5_000);
+      await expect(out).resolves.toBe(false);
+      jest.useRealTimers();
+      expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
+      expect(ping).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      ping.mockRestore();
+    }
+    // the server answers → signed out as before
+    await expect(actions.lockFallbackToLogin()).resolves.toBe(true);
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
   });
 });
 

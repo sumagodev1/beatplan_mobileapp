@@ -353,6 +353,23 @@ function newSessionEpoch() {
 
 /** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
 const SYNC_STOP_TIMEOUT_MS = 5_000;
+/** Third review of 12f7f38 (5): how long the locked screen waits for our server before it signs anything out. */
+const LOCK_REACH_TIMEOUT_MS = 5_000;
+
+/** One short call to our server (the public app configuration); true only when it answered in time. */
+async function serverAnswers(timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  try {
+    return await Promise.race([api.appConfig().then(() => true as const), late]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Blocking codes from the HTTP client / sync engine. DEVICE_REVOKED is handled by the API interceptor (it needs details.wipe). */
 function blockFromServer(code: string, details?: Record<string, unknown>) {
@@ -1619,6 +1636,10 @@ export const actions = {
    */
   async lockFallbackToLogin(): Promise<boolean> {
     if (!get().online) return false;
+    // Third review of 12f7f38 (5): "online" can be a network without our server (captive portal, server down). Signing
+    // in again needs it: no answer → nothing is signed out (the screen says that signing in needs the internet).
+    if (!(await serverAnswers(LOCK_REACH_TIMEOUT_MS))) return false;
+    if (!get().online || get().session !== 'signedIn') return false;
     await endSession(null);
     return true;
   },
