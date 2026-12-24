@@ -2562,7 +2562,7 @@ export const actions = {
       const w = resolve(o, 0);
       if (w) waits[o.operationId] = w;
     }
-    const settledIds = settledCheckIns(ops, days);
+    const settledIds = settledCheckIns(ops, days, approvedCheckOutDatesOf(correctionStatesOf(ops, rows)));
     const settledOps = checkIns.filter((o) => settledIds.has(o.operationId));
     // review of f098e13 (blocker): the server has the day but not this check-out — the check-out card asks for it
     const keeps = checkIns.filter((o) => o.status === 'FAILED' && isFinalRefusal(o) && serverDates.has(String(o.payload.date ?? '')) && !settledIds.has(o.operationId) && !!unsentCheckOutOf(o, ops));
@@ -4400,8 +4400,16 @@ function onlyDayChangesWaitOn(checkIn: OutboxOperation, ops: readonly OutboxOper
 /** Simulator round 6 L6: a refused check-in whose day the server now has (its correction was applied). */
 async function settledCheckIn(o: OutboxOperation | undefined, ops: readonly OutboxOperation[]): Promise<boolean> {
   if (!o || o.entity !== 'attendance' || o.op !== 'CREATE' || !refusedForGood(o) || typeof o.payload.date !== 'string') return false;
-  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []);
-  return settledCheckIns(ops, days).has(o.operationId);
+  const [days, outApproved] = await Promise.all([repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []), approvedCheckOutDates(ops)]);
+  return settledCheckIns(ops, days, outApproved).has(o.operationId);
+}
+/** Round 7 S3: dates with an approved correction request that carried a check-out time (stored on this phone). */
+async function approvedCheckOutDates(ops: readonly OutboxOperation[]): Promise<Set<string>> {
+  const rows = await repos.fieldRecords.list('attendance_correction').catch(() => []);
+  return approvedCheckOutDatesOf(correctionStatesOf(ops, rows));
+}
+function approvedCheckOutDatesOf(states: readonly CorrectionState[]): Set<string> {
+  return new Set(states.filter((c) => c.status === 'APPROVED' && c.givesCheckOut).map((c) => c.date));
 }
 /**
  * Review of f098e13 (blocker): a refused check-in the server has a day for, with its check-out still on this phone and
@@ -4409,8 +4417,8 @@ async function settledCheckIn(o: OutboxOperation | undefined, ops: readonly Outb
  */
 async function keepsCheckOut(o: OutboxOperation | undefined, ops: readonly OutboxOperation[]): Promise<boolean> {
   if (!o || o.entity !== 'attendance' || o.op !== 'CREATE' || typeof o.payload.date !== 'string' || !unsentCheckOutOf(o, ops)) return false;
-  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []);
-  return days.some((d) => d.date === o.payload.date) && !settledCheckIns(ops, days).has(o.operationId);
+  const [days, outApproved] = await Promise.all([repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []), approvedCheckOutDates(ops)]);
+  return days.some((d) => d.date === o.payload.date) && !settledCheckIns(ops, days, outApproved).has(o.operationId);
 }
 /**
  * Code review H1 re-check: a correction request an earlier build made wait for its day's check-in, refused
@@ -4504,8 +4512,11 @@ function correctionStatesOf(ops: readonly OutboxOperation[], rows: readonly { id
  * (one minute for the seconds a request without them cuts). A day given its check-in only (a request made while still
  * at work) keeps the check-out card, which asks for a new request with both times. With two check-ins of one date the
  * later one's check-out must be covered too. Only that day's own changes may wait on it (never a visit step).
+ * Round 7 S3: also when the server's day has a check-out and an approved request of that date carried a check-out time
+ * (whatever the time: a forgotten check-out corrected to an earlier one). A server check-out without such a request (the
+ * day close) does not settle it.
  */
-function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[]): Set<string> {
+function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[], outApproved: ReadonlySet<string> = new Set()): Set<string> {
   const out = new Set<string>();
   const refused = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && refusedForGood(o) && typeof o.payload.date === 'string');
   for (const ci of refused) {
@@ -4518,6 +4529,7 @@ function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date:
     }
     const outAt = Date.parse(checkOutAt(checkOut));
     if (theirs.some((d) => d.checkOutAt && Number.isFinite(outAt) && Date.parse(d.checkOutAt) >= outAt - 60_000)) out.add(ci.operationId);
+    else if (outApproved.has(String(ci.payload.date)) && theirs.some((d) => !!d.checkOutAt)) out.add(ci.operationId);
   }
   return out;
 }
