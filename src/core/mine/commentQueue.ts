@@ -4,9 +4,11 @@
  *  - saved before any network call; the id is the Idempotency-Key, so a resend never doubles a comment;
  *  - sent in the order written after each sync; a connection, app, session or organization problem leaves all waiting;
  *  - a server fault on one comment holds back only the later comments of the same task;
- *  - a refusal stays visible as failed, with its reason, until the person retries or removes it.
+ *  - a refusal stays visible as failed, with its reason, until the person retries or removes it;
+ *  - one that has only got RESULT_UNKNOWN for about a day (the server forgets its key after 24 h) is no longer sent by
+ *    itself: UNCONFIRMED, "Could not be confirmed yet", until the person sends it again or removes it.
  */
-import { ApiError, isAlreadySaved, isResultUnknown, type ErrorCode } from '../api/types';
+import { ApiError, isAlreadySaved, isResultUnknown, RESULT_UNKNOWN_ASK_AFTER_MS, type ErrorCode } from '../api/types';
 import { isMobileAccessForbidden } from '../authz';
 import { HELD_CODES } from '../sync/types';
 import { queuedCommentSchema, type QueuedComment } from './reads';
@@ -68,16 +70,17 @@ export class CommentQueue {
     return this.deps.put({ entity: COMMENT_QUEUE, id, dataset: COMMENT_QUEUE, version: null, record });
   }
   async add(taskId: string, body: string): Promise<void> {
-    await this.write({ id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null });
+    await this.write({ id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null, unknownSince: null });
   }
+  /** A refused one, or one that could not be confirmed (the person chose to send it again: it may then show twice). */
   async retry(id: string): Promise<void> {
     const c = (await this.all()).find((x) => x.id === id);
-    if (c?.state === 'FAILED') await this.write({ ...c, state: 'WAITING', errorCode: null, errorDetails: null });
+    if (c?.state === 'FAILED' || c?.state === 'UNCONFIRMED') await this.write({ ...c, state: 'WAITING', errorCode: null, errorDetails: null, unknownSince: null });
   }
-  /** Only a refused comment can be removed: a waiting one may already be on its way. */
+  /** Only a refused or unconfirmed comment can be removed: a waiting one may already be on its way. */
   async discard(id: string): Promise<void> {
     const c = (await this.all()).find((x) => x.id === id);
-    if (c?.state === 'FAILED') await this.deps.remove(id);
+    if (c?.state === 'FAILED' || c?.state === 'UNCONFIRMED') await this.deps.remove(id);
   }
   /** The server's thread was read again: comments sent before that read began are in it now. */
   async forgetSent(ids: readonly string[]): Promise<void> {
@@ -100,12 +103,28 @@ export class CommentQueue {
     const old = this.deps.now() - SENT_KEEP_MS;
     // Review 2 no. 23: threads nobody opens again would keep their sent copies for ever.
     if (live()) await this.forgetSent(all.filter((c) => c.state === 'SENT' && (c.sentAt ?? 0) < old).map((c) => c.id));
-    for (const c of all.filter((x) => x.state === 'WAITING')) {
+    for (const c of all.filter((x) => x.state === 'WAITING' || x.state === 'UNCONFIRMED')) {
       if (!live()) break;
       if (held.has(c.taskId)) continue;
+      // Third review of 12f7f38 (9): waits for the person's decision; the later comments of its task wait behind it
+      if (c.state === 'UNCONFIRMED') {
+        held.add(c.taskId);
+        continue;
+      }
+      if (c.unknownSince != null && this.deps.now() - c.unknownSince >= RESULT_UNKNOWN_ASK_AFTER_MS) {
+        await this.write({ ...c, state: 'UNCONFIRMED' });
+        touched.add(c.taskId);
+        held.add(c.taskId);
+        continue;
+      }
       try {
         await this.deps.send(c.taskId, c.body, c.id);
       } catch (e) {
+        if (isResultUnknown(e) && live()) {
+          if (c.unknownSince == null) await this.write({ ...c, unknownSince: this.deps.now() });
+          held.add(c.taskId);
+          continue;
+        }
         const answer = answerOf(e);
         if (answer === 'SAVED' && live()) {
           // the task's thread is read again by the caller (touched), so the saved comment shows from the server

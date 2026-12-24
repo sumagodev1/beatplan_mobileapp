@@ -28,7 +28,7 @@ import {
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
-import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString } from './api/types';
+import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
@@ -1473,7 +1473,8 @@ export const actions = {
   async flushProfileConfirm(): Promise<void> {
     const queued = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
     if (!queued || !get().online || get().session !== 'signedIn') return;
-    const { idempotencyKey, ...body } = queued;
+    if (profileAwaitsDecision(queued, Date.now())) return; // the person decides in the Sync centre
+    const { idempotencyKey, unknownSince, ...body } = queued;
     if (!idempotencyKey) {
       // Queued by an older build without a key: give it one now and keep it for every later retry.
       await kv.setJSON(KEYS.pendingProfileConfirm, { ...queued, idempotencyKey: uuid() });
@@ -1497,6 +1498,8 @@ export const actions = {
         if (!(e as ApiError).retryable && (await serverHas(async () => profileOnServerMatches(await api.me(), body)))) {
           await kv.removeItem(KEYS.pendingProfileConfirm);
           await applyProfileFromServer(body);
+        } else if (unknownSince == null) {
+          await kv.setJSON(KEYS.pendingProfileConfirm, { ...queued, unknownSince: Date.now() });
         }
         return;
       }
@@ -2864,6 +2867,33 @@ export const actions = {
     await commentQueue.add(taskId, body.trim());
     await afterLocalWrite();
   },
+  /** Third review of 12f7f38 (9): a profile correction request that could not be confirmed for about a day. */
+  async unconfirmedProfileCorrection(): Promise<{ since: number; fields: string[] } | null> {
+    const q = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm).catch(() => null);
+    return q && profileAwaitsDecision(q, Date.now()) ? { since: q.unknownSince!, fields: [...(q.correction?.fields ?? [])] } : null;
+  },
+  /** The person chose to send it again (it may then be there twice): sent as new, with a new key. */
+  async resendProfileCorrection() {
+    const q = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
+    if (!q) return;
+    await kv.setJSON(KEYS.pendingProfileConfirm, { ...q, unknownSince: null, idempotencyKey: uuid() });
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
+    await actions.flushProfileConfirm();
+  },
+  /** The person removes it from the phone; the profile as the server has it decides again at the next read. */
+  async discardProfileCorrection() {
+    await kv.removeItem(KEYS.pendingProfileConfirm);
+    set((s) => ({ profileConfirmQueued: false, dataVersion: s.dataVersion + 1 }));
+    try {
+      const me = withValidHierarchy(await api.me(), Date.now());
+      await sessionVault.setJSON(KEYS.me, me);
+      // not confirmed on the server → the confirmation screen comes again (nothing is taken as done)
+      if (!me.user.profileConfirmedAt) await kv.setItem(KEYS.needsProfileConfirm, '1');
+      set({ me, ...(me.user.profileConfirmedAt ? {} : { needsProfileConfirm: true }) });
+    } catch {
+      // read at the next refresh
+    }
+  },
   async retryTaskComment(id: string) {
     await commentQueue.retry(id);
     await afterLocalWrite();
@@ -3824,7 +3854,14 @@ function resetSessionState(forgetOrg: boolean) {
   });
 }
 
-type QueuedProfileConfirm = ProfileConfirmInput & { idempotencyKey?: string };
+/**
+ * `unknownSince`: the first RESULT_UNKNOWN answer (phone clock). With a correction request, after
+ * RESULT_UNKNOWN_ASK_AFTER_MS it is no longer sent by itself (a repeat after the server forgot the key would add a second
+ * request): "Could not be confirmed yet" in the Sync centre, and the person decides (third review of 12f7f38, 9).
+ */
+type QueuedProfileConfirm = ProfileConfirmInput & { idempotencyKey?: string; unknownSince?: number | null };
+const profileAwaitsDecision = (q: QueuedProfileConfirm | null, now: number) =>
+  !!q?.correction && q.unknownSince != null && now - q.unknownSince >= RESULT_UNKNOWN_ASK_AFTER_MS;
 
 async function ensureDeviceId(): Promise<string> {
   if (deviceId) return deviceId;

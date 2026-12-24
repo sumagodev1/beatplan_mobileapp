@@ -41,10 +41,11 @@ describe('the words', () => {
 });
 
 describe('comment queue', () => {
+  let clock = 0;
   function setup(send: (task: string, body: string, key: string) => Promise<unknown>) {
     const rows = new Map<string, Record<string, unknown>>();
     let n = 0;
-    let clock = Date.parse('2026-12-24T06:00:00Z');
+    clock = Date.parse('2026-12-24T06:00:00Z');
     const q = new CommentQueue({
       list: async () => [...rows].map(([id, record]) => ({ id, record })),
       put: async (r) => void rows.set(r.id, r.record),
@@ -53,6 +54,58 @@ describe('comment queue', () => {
     });
     return q;
   }
+  it('third review of 12f7f38 (9): only RESULT_UNKNOWN for about a day → "could not be confirmed", never sent again by itself', async () => {
+    const sent: string[] = [];
+    let answer: ApiError | null = unknown(false);
+    const q = setup(async (_t, body) => {
+      sent.push(body);
+      if (answer) throw answer;
+    });
+    await q.add('t1', 'one');
+    await q.add('t1', 'two');
+    await q.add('t2', 'other task');
+    answer = unknown(false);
+    await q.flush(yes);
+    expect(sent).toEqual(['one', 'other task']); // 'two' waits behind 'one' of its task
+    sent.length = 0;
+    clock += 22 * 3_600_000;
+    answer = unknown(true);
+    await q.flush(yes);
+    expect(sent).toEqual(['one', 'other task']); // still within the server's memory of the key: sent again
+    sent.length = 0;
+    clock += 2 * 3_600_000; // about a day since the first unknown answer
+    const touched = await q.flush(yes);
+    expect(sent).toEqual([]); // nothing posted a second time without a question
+    expect(touched.sort()).toEqual(['t1', 't2']);
+    const byBody = Object.fromEntries((await q.all()).map((c) => [c.body, c.state]));
+    expect(byBody).toEqual({ one: 'UNCONFIRMED', two: 'WAITING', 'other task': 'UNCONFIRMED' });
+    expect((await q.unsent()).length).toBe(3); // still counts as work on the phone
+    await q.flush(yes);
+    expect(sent).toEqual([]);
+    // the person decides: send 'one' again (then 'two' follows), remove 'other task'
+    answer = null;
+    const one = (await q.all()).find((c) => c.body === 'one')!;
+    const other = (await q.all()).find((c) => c.body === 'other task')!;
+    await q.retry(one.id);
+    await q.discard(other.id);
+    await q.flush(yes);
+    expect(sent).toEqual(['one', 'two']);
+    expect((await q.all()).map((c) => [c.body, c.state])).toEqual([['one', 'SENT'], ['two', 'SENT']]);
+  });
+  it('third review of 12f7f38 (9): an answer after the unknown ones within the day — no question', async () => {
+    let answer: ApiError | null = unknown(false);
+    const q = setup(async () => {
+      if (answer) throw answer;
+    });
+    await q.add('t1', 'one');
+    await q.flush(yes);
+    clock += 20 * 3_600_000;
+    answer = saved();
+    await q.flush(yes);
+    clock += 10 * 3_600_000;
+    await q.flush(yes);
+    expect((await q.all()).map((c) => c.state)).toEqual(['SENT']);
+  });
   const yes = () => true;
   it('ALREADY_SAVED: sent (not failed), and the task is reported so its thread is read again', async () => {
     const q = setup(async () => Promise.reject(saved()));

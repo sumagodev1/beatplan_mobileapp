@@ -17,6 +17,7 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
 import i18n, { formatDate, formatDateTime, formatTime } from '../i18n';
 import SyncCentre from '../app/(app)/(tabs)/sync';
+import { WaitingComments } from '../ui/taskComments';
 import { BreaksCard } from '../ui/attendanceBreaks';
 import type { BreakState } from '../core/fieldwork/breaks';
 import { KEYS, kv } from '../core/storage';
@@ -612,6 +613,73 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       await actions.flushProfileConfirm();
       expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-3', correction: { fields: ['designation'] } });
       expect(useApp.getState().profileConfirmQueued).toBe(true);
+    });
+    it('third review of 12f7f38 (9): a correction request with only RESULT_UNKNOWN for about a day → asked in the Sync centre, then sent again on request', async () => {
+      // the phone clock is moved only for the sends; the screen runs on the real clock (25 h after the first answer)
+      const t0 = Date.now() - 25 * 3_600_000;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk-4' });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true });
+      const confirm = jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(false));
+      jest.spyOn(api, 'me').mockResolvedValue(await me(false));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ unknownSince: t0 });
+      clock.mockReturnValue(t0 + 22 * 3_600_000);
+      await actions.flushProfileConfirm();
+      expect(confirm).toHaveBeenCalledTimes(2); // within the server's memory of the key: sent again
+      expect(await actions.unconfirmedProfileCorrection()).toBeNull();
+      clock.mockReturnValue(t0 + 24 * 3_600_000);
+      await actions.flushProfileConfirm();
+      expect(confirm).toHaveBeenCalledTimes(2); // not sent a second time without a question
+      expect(await actions.unconfirmedProfileCorrection()).toMatchObject({ since: t0, fields: ['designation'] });
+      clock.mockRestore();
+      render(<SyncCentre />);
+      expect(await screen.findByTestId('sync-profile-unconfirmed-body')).toHaveTextContent(i18n.t('sync.unconfirmed.profile'));
+      expect(screen.getByTestId('sync-profile-unconfirmed-state')).toHaveTextContent(i18n.t('sync.unconfirmed.title'));
+      confirm.mockResolvedValue({ profileConfirmedAt: '2026-12-25T06:00:00.000Z', correctionRequest: null });
+      await act(async () => fireEvent.press(screen.getByTestId('sync-profile-unconfirmed-resend')));
+      expect(confirm).toHaveBeenCalledTimes(3);
+      expect(confirm.mock.calls[2]![1]).not.toBe('pk-4'); // the server forgot the old key: a new one
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+      await waitFor(() => expect(screen.queryByTestId('sync-profile-unconfirmed')).toBeNull());
+    });
+    it('third review of 12f7f38 (9): removed by the person → gone from the phone; not confirmed on the server → the confirmation comes again', async () => {
+      const t0 = Date.now() - 24 * 3_600_000;
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk-5', unknownSince: t0 });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true });
+      const confirm = jest.spyOn(api, 'confirmProfile');
+      jest.spyOn(api, 'me').mockResolvedValue(await me(false));
+      expect(await actions.unconfirmedProfileCorrection()).not.toBeNull();
+      render(<SyncCentre />);
+      const remove = await screen.findByTestId('sync-profile-unconfirmed-discard');
+      await act(async () => fireEvent.press(remove));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+      expect(useApp.getState()).toMatchObject({ profileConfirmQueued: false, needsProfileConfirm: true });
+      expect(await kv.getItem(KEYS.needsProfileConfirm)).toBe('1');
+      await kv.setItem(KEYS.needsProfileConfirm, '0'); // nothing of this reaches the tests after it
+    });
+    it('third review of 12f7f38 (9): a confirmation without a correction is not asked about (a repeat sets the same state)', async () => {
+      const t0 = Date.parse('2026-12-24T06:00:00.000Z');
+      jest.spyOn(Date, 'now').mockReturnValue(t0 + 30 * 3_600_000);
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', idempotencyKey: 'pk-6', unknownSince: t0 });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true });
+      const confirm = jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(true));
+      await actions.flushProfileConfirm();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(await actions.unconfirmedProfileCorrection()).toBeNull();
+    });
+    it('third review of 12f7f38 (9): a comment that could not be confirmed says so, with "Send again" and "Remove from phone"', async () => {
+      const retry = jest.spyOn(actions, 'retryTaskComment').mockResolvedValue(undefined);
+      const discard = jest.spyOn(actions, 'discardTaskComment').mockResolvedValue(undefined);
+      const c = { id: 'c-u', taskId: 't-1', body: 'Reached the site', createdAt: '2026-12-23T05:00:00.000Z', state: 'UNCONFIRMED' as const, errorCode: null, errorDetails: null, sentAt: null, unknownSince: 1 };
+      render(<WaitingComments comments={[c]} />);
+      expect(await screen.findByTestId('task-comment-state-c-u')).toHaveTextContent(i18n.t('sync.unconfirmed.title'));
+      expect(screen.getByTestId('task-comment-unconfirmed-c-u')).toHaveTextContent(i18n.t('sync.unconfirmed.comment'));
+      fireEvent.press(screen.getByTestId('task-comment-resend-c-u'));
+      expect(retry).toHaveBeenCalledWith('c-u');
+      fireEvent.press(screen.getByTestId('task-comment-discard-c-u'));
+      expect(discard).toHaveBeenCalledWith('c-u');
     });
     it('online, the first attempt answers RESULT_UNKNOWN (not retryable): queued with the same key, not an error', async () => {
       await kv.removeItem(KEYS.pendingProfileConfirm);

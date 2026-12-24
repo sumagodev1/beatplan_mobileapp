@@ -106,14 +106,26 @@ function PhoneComment({ c }: { c: QueuedComment }) {
 function CommentState({ c }: { c: QueuedComment }) {
   const { t } = useTranslation();
   if (c.state === 'SENT') return <Pill testID={`task-comment-state-${c.id}`} tone="success" icon="check" label={t('fieldScreens.tasks.sent')} />;
+  if (c.state === 'UNCONFIRMED') return <Pill testID={`task-comment-state-${c.id}`} tone="warning" icon="warning" label={t('sync.unconfirmed.title')} />;
   const failed = c.state === 'FAILED';
   return <Pill testID={`task-comment-state-${c.id}`} tone={failed ? 'danger' : 'info'} icon={failed ? 'warning' : 'pending'} label={t(failed ? 'status.FAILED' : 'status.QUEUED')} />;
 }
 
-/** A refused comment: why, try again, or remove it. */
+/** A refused comment: why, try again, or remove it. One that could not be confirmed: the person decides (review 9). */
 function CommentActions({ c }: { c: QueuedComment }) {
   const { t } = useTranslation();
   const errorText = useErrorText();
+  if (c.state === 'UNCONFIRMED') {
+    return (
+      <View style={{ gap: spacing.sm }}>
+        <Body testID={`task-comment-unconfirmed-${c.id}`}>{t('sync.unconfirmed.comment')}</Body>
+        <Row style={{ flexWrap: 'wrap' }}>
+          <Button testID={`task-comment-resend-${c.id}`} variant="secondary" title={t('sync.unconfirmed.sendAgain')} onPress={() => void actions.retryTaskComment(c.id)} />
+          <Button testID={`task-comment-discard-${c.id}`} variant="ghost" title={t('sync.discard')} onPress={() => void actions.discardTaskComment(c.id)} />
+        </Row>
+      </View>
+    );
+  }
   if (c.state !== 'FAILED') return null;
   return (
     <View style={{ gap: spacing.sm }}>

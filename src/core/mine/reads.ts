@@ -81,9 +81,14 @@ export type TaskComment = { id: string; body: string; actorName: string | null; 
 /** A comment written on this phone. `id` is its idempotency key: every resend carries the same one. */
 export const queuedCommentSchema = z.object({
   taskId: z.string().min(1), body: z.string().min(1), createdAt: z.string(),
-  state: z.enum(['WAITING', 'FAILED', 'SENT']), errorCode: nStr, errorDetails: values.nullable().catch(null),
+  state: z.enum(['WAITING', 'FAILED', 'SENT', 'UNCONFIRMED']), errorCode: nStr, errorDetails: values.nullable().catch(null),
   /** When the server took it (phone clock). Shown until the thread is read again after this. */
   sentAt: z.number().nullable().catch(null),
+  /**
+   * Third review of 12f7f38 (9): the first RESULT_UNKNOWN answer (phone clock); null once any other answer came.
+   * After RESULT_UNKNOWN_ASK_AFTER_MS the comment becomes UNCONFIRMED and waits for the person's decision.
+   */
+  unknownSince: z.number().nullable().optional().catch(null),
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
 

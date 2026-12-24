@@ -655,7 +655,13 @@
     "correctionReasonBy": "Reason from {{name}}: {{comment}}",
     "waitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected, so this still waits on that day. It is sent by itself once a new correction is accepted: ask for one on the check-in card.",
     "dayWaitsForCorrectionRejected": "The {{attendance}} correction of {{date}} was rejected. This change belongs to that day and stays on this phone: ask for a new correction on the check-in card.",
-    "earlierCheckOutOthersWait": "A {{visit}} change also waits on this day's check-in. Decide it first on its own card; then you can choose here between a correction and the server's check-out."
+    "earlierCheckOutOthersWait": "A {{visit}} change also waits on this day's check-in. Decide it first on its own card; then you can choose here between a correction and the server's check-out.",
+    "unconfirmed": {
+      "title": "Could not be confirmed yet",
+      "sendAgain": "Send again",
+      "comment": "For about a day the server could not confirm whether this comment was saved, and it is not sent again by itself. Check the comments first: send it again only if it is missing there (otherwise it may show twice), or remove it from this phone.",
+      "profile": "For about a day the server could not confirm whether your profile correction request was saved, and it is not sent again by itself. Send it again only if your organization has not received it (otherwise it may be there twice), or remove it from this phone."
+    }
   },
   "status": {
     "NOT_SYNCED": "Not synced",

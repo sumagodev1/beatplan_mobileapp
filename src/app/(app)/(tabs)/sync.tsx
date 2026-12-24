@@ -20,6 +20,7 @@ import { useFieldAction } from '../../../ui/permissionGate';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { fieldLabelOf, parseSchema } from '../../../ui/forms/formSession';
 import { WaitingComments } from '../../../ui/taskComments';
+import { UnconfirmedProfileCorrection } from '../../../ui/unconfirmedProfile';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { refusedFieldLabels } from '../../../core/api/errorText';
@@ -158,6 +159,7 @@ export default function SyncCentre() {
       </View>
       <FilesCard />
       <WaitingComments comments={comments.data ?? []} />
+      <UnconfirmedProfileCorrection />
       {droppedDrafts > 0 ? (
         <Card testID="sync-drafts-dropped">
           <InfoNotice testID="sync-drafts-dropped-notice" title={t('sync.draftsDropped', { count: droppedDrafts })} body={t('sync.draftsDroppedBody')} />

@@ -90,6 +90,13 @@ export function isAlreadySaved(e: unknown): boolean {
 export function isResultUnknown(e: unknown): boolean {
   return reasonOf(e) === 'RESULT_UNKNOWN';
 }
+/**
+ * Third review of 12f7f38 (9): the server forgets an Idempotency-Key 24 hours after it saw it. An entry whose repeat
+ * would add a second record (a comment, a profile correction request) that has only got RESULT_UNKNOWN since then is
+ * no longer sent by itself: "Could not be confirmed yet", and the person decides. One hour short of the 24 as margin
+ * (the key was saved a little before the first unknown answer came).
+ */
+export const RESULT_UNKNOWN_ASK_AFTER_MS = 23 * 3_600_000;
 
 /** C4: why a 401 UNAUTHENTICATED ended the session (details.reason). */
 export const SESSION_END_REASONS = ['REFRESH_TOKEN_REUSE', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'TOKEN_INVALID'] as const;
