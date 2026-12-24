@@ -4044,7 +4044,7 @@ const SESSION_KEYS: WipeKeys = {
 /** Device revoked with wipe: also the DB key, remembered org and user (fresh-install state; language and device id stay). */
 const REVOKE_WIPE_KEYS: WipeKeys = {
   ...SESSION_KEYS,
-  wipeSecure: [KEYS.dbKey],
+  wipeSecure: [KEYS.dbKey, KEYS.dbKeyCopy],
   wipeKv: [KEYS.pushPendingOpen, KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild, KEYS.discoverBranding, KEYS.country, ...QUEUED_ACCEPTANCE_KEYS],
 };
 

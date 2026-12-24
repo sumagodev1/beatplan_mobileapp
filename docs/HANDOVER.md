@@ -440,7 +440,8 @@ every text comes from the language files and the organization's own words.
 
 **Release rules for the phone app (every release):**
 - Never change the Apple signing team, the bundle id (`com.sumago.beatplan`), the Android package name, the Android
-  signing key, the keychain access group or the key store names (`keychainService`) of an installed app. The key of the
+  signing key, the keychain access group or the key store names (`keychainService`, among them `beatplan.dbKeyCopy` of the
+  second copy of the database key) of an installed app. The key of the
   phone's encrypted storage lives in the key store; after such a change the new build cannot reach it, and every phone
   loses its unsent work (it can only reset the storage). Decision P11-M49.
 - **Push**: Firebase project and Apple push key.

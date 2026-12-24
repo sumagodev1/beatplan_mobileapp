@@ -119,6 +119,8 @@ describe('profile confirmation (MB-05)', () => {
 describe('device revoked', () => {
   it('DEVICE_REVOKED (wipe) from SYNC destroys the DB, secure storage and session, then explains', async () => {
     await signIn();
+    mockSecure.set(KEYS.dbKey, 'k');
+    mockSecure.set('db_encryption_key_copy', 'k');
     await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'DEVICE_REVOKED_WIPE');
     await expect(actions.syncNow(true)).resolves.toMatchObject({ error: 'DEVICE_REVOKED', skipped: 'BLOCKED' });
     await flush();
@@ -127,6 +129,7 @@ describe('device revoked', () => {
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
     expect(mockSecure.has(KEYS.refreshToken)).toBe(false);
     expect(mockSecure.has(KEYS.dbKey)).toBe(false);
+    expect(mockSecure.has('db_encryption_key_copy')).toBe(false); // the second copy goes with the wipe
     expect(await AsyncStorage.getItem(KEYS.orgCode)).toBeNull();
     expect(await AsyncStorage.getItem(KEYS.bootstrap)).toBeNull();
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', orgCode: null, bootstrap: null, authNotice: { code: 'DEVICE_REVOKED', details: { wipe: true } } });
@@ -135,11 +138,13 @@ describe('device revoked', () => {
   it('heartbeat REVOKED without wipe signs out but keeps the encrypted DB and org code', async () => {
     await signIn();
     mockSecure.set(KEYS.dbKey, 'k');
+    mockSecure.set('db_encryption_key_copy', 'k');
     await AsyncStorage.setItem(MOCK_SCENARIO_KEY, 'DEVICE_REVOKED_KEEP');
     await actions.heartbeat(true);
     expect(destroyDatabase).not.toHaveBeenCalled();
     expect(wipeDatabase).not.toHaveBeenCalled();
     expect(mockSecure.get(KEYS.dbKey)).toBe('k');
+    expect(mockSecure.get('db_encryption_key_copy')).toBe('k');
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
     expect(await AsyncStorage.getItem(KEYS.me)).toBeNull();
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', orgCode: 'DEMO', authNotice: { code: 'DEVICE_REVOKED', details: { wipe: false } } });

@@ -97,6 +97,9 @@ async function starts(n: number) {
 async function keyGonePhone() {
   await healthyPhone();
   mockSecure.delete(DBK);
+  mockSecure.delete(KEYS.dbKeyCopy); // the second copy too (else it restores the key)
+  await starts(1); // the start that finds the first entry missing reads the copy only at a later start: not counted
+  expect(gone()).toBe(0);
 }
 const gone = () => database.databaseKeyGoneStarts();
 
@@ -137,6 +140,7 @@ describe('review of b55c2cf (B): only after a restart of the phone since the fir
     expect(gone()).toBe(0);
     expect(useApp.getState().dbKeyGone).toBe(false);
     mockSecure.delete(DBK);
+    await starts(1); // missing again: the copy (gone too) is read at the next start
     await starts(3);
     expect(gone()).toBe(3);
     expect(useApp.getState().dbKeyGone).toBe(false); // the old restart is not used again

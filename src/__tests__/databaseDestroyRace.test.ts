@@ -37,13 +37,15 @@ jest.mock('expo-sqlite', () => ({
 }));
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn(async () => new Uint8Array(32).fill(2)) }));
 jest.mock('../core/storage', () => ({
-  KEYS: { dbKey: 'dbKey' },
+  KEYS: { dbKey: 'dbKey', dbKeyCopy: 'db_encryption_key_copy' },
   secure: {
-    get: jest.fn(async () => mockKey),
-    set: jest.fn(async (_k: string, v: string) => {
-      mockKey = v;
+    // the second copy of the key (its own entry) is not part of these tests: never there, its removal named apart
+    get: jest.fn(async (k: string) => (k === 'db_encryption_key_copy' ? null : mockKey)),
+    set: jest.fn(async (k: string, v: string) => {
+      if (k !== 'db_encryption_key_copy') mockKey = v;
     }),
-    remove: jest.fn(async () => {
+    remove: jest.fn(async (k: string) => {
+      if (k === 'db_encryption_key_copy') return void mockOrder.push('removeCopy');
       mockOrder.push('removeKey');
       mockKey = null;
     }),

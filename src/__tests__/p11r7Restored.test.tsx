@@ -97,6 +97,8 @@ describe('review of b55c2cf (A): a start without a session still sees a key that
     await healthyPhone();
     mockSecure.clear();
     const seen: { keyed: number; keyGiven: number }[] = [];
+    seen.push(await appStart()); // finds the key missing: its copy is read only at a later start
+    expect(gone()).toBe(0);
     seen.push(await appStart());
     expect(useApp.getState().session).toBe('signedOut');
     expect(useApp.getState().storageUnavailable).toBe(false);
@@ -110,7 +112,7 @@ describe('review of b55c2cf (A): a start without a session still sees a key that
     expect(useApp.getState().dbKeyGone).toBe(true);
     seen.push(await appStart());
     expect(gone()).toBe(DB_RESET_OFFER_AFTER + 1);
-    expect(seen).toEqual(Array(4).fill({ keyed: 0, keyGiven: 0 }));
+    expect(seen).toEqual(Array(5).fill({ keyed: 0, keyGiven: 0 }));
     expect(mockSecure.has(DBK)).toBe(false);
     expect(database.databaseOpenFailures()).toBe(0);
   });
@@ -118,6 +120,7 @@ describe('review of b55c2cf (A): a start without a session still sees a key that
   it('a start in the background decides nothing; the check is done when the app comes to the front', async () => {
     await healthyPhone();
     mockSecure.clear();
+    await appStart(); // the copy waits for a later start
     await appStart();
     mockForeground.active = false;
     await appStart();
@@ -134,6 +137,7 @@ describe('review of b55c2cf (A): a start without a session still sees a key that
   it('a doubt or a key that is there sets the count to 0', async () => {
     await healthyPhone();
     mockSecure.clear();
+    await appStart(); // the copy waits for a later start
     await appStart();
     await appStart();
     expect(gone()).toBe(2);
@@ -161,6 +165,7 @@ describe('review of b55c2cf (A): a start without a session still sees a key that
     mockSecure.clear();
     mockSecure.set(KEYS.accessToken, 'tok');
     mockSecure.set(KEYS.refreshToken, 'ref');
+    await appStart(); // the copy waits for a later start
     await appStart();
     rebootPhone();
     await appStart();

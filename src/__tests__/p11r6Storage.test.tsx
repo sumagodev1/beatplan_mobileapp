@@ -188,6 +188,7 @@ describe('round 6 (3): no new key while a database file is there', () => {
     await database.getDb();
     await newStart();
     mockSecure.delete(DBK);
+    mockSecure.delete(KEYS.dbKeyCopy); // the second copy is gone too
     await expect(database.getDb()).rejects.toThrow(database.DatabaseKeyMissingError);
     expect(mockSecure.has(DBK)).toBe(false); // a new key would make the file unreadable for good
     await starts(DB_RESET_OFFER_AFTER);

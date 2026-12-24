@@ -19,19 +19,29 @@ export const kv = {
   setJSON: (k: string, v: unknown) => AsyncStorage.setItem(k, JSON.stringify(v)),
 };
 
+/**
+ * Second copy of the database key: its own key store entry under its own keychainService — on Android its own
+ * Keystore key (alias) and entry, on iPhone its own keychain item; the same protection as the first
+ * (AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY, never in a backup). Never rename: an installed app could no longer reach it.
+ */
+export const DB_KEY_COPY_SERVICE = 'beatplan.dbKeyCopy';
+/** Entries kept under their own keychainService (every other entry uses the default one). */
+const SERVICE_OF: Readonly<Record<string, string>> = { db_encryption_key_copy: DB_KEY_COPY_SERVICE };
+const serviceOf = (k: string) => (SERVICE_OF[k] ? { keychainService: SERVICE_OF[k] } : {});
+
 /** Sensitive values (tokens, DB key) in Keychain / Keystore. Never logged. */
 export const secure = {
   async get(k: string) {
     if (Platform.OS === 'web') return AsyncStorage.getItem(`secure:${k}`);
-    return SecureStore.getItemAsync(k);
+    return SERVICE_OF[k] ? SecureStore.getItemAsync(k, serviceOf(k)) : SecureStore.getItemAsync(k);
   },
   async set(k: string, v: string) {
     if (Platform.OS === 'web') return AsyncStorage.setItem(`secure:${k}`, v);
-    return SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
+    return SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY, ...serviceOf(k) });
   },
   async remove(k: string) {
     if (Platform.OS === 'web') return AsyncStorage.removeItem(`secure:${k}`);
-    return SecureStore.deleteItemAsync(k);
+    return SERVICE_OF[k] ? SecureStore.deleteItemAsync(k, serviceOf(k)) : SecureStore.deleteItemAsync(k);
   },
 };
 
@@ -107,4 +117,6 @@ export const KEYS = {
   accessToken: 'auth_access_token',
   refreshToken: 'auth_refresh_token',
   dbKey: 'db_encryption_key',
+  /** The second copy of dbKey (own keychainService, see DB_KEY_COPY_SERVICE). */
+  dbKeyCopy: 'db_encryption_key_copy',
 } as const;

@@ -192,13 +192,66 @@ export function setForegroundCheckForTests(check: () => boolean) {
 
 async function getKey(): Promise<string> {
   const key = await secure.get(KEYS.dbKey); // a locked key store throws: no key is made then either
-  if (key) return key;
+  if (key) {
+    await clearKeyMissingMark();
+    return key;
+  }
+  // The second copy (read only at a later start than the one that found the first entry missing).
+  const copy = await keyFromCopy();
+  if (copy.state === 'RESTORED') return copy.key;
   const content = await databaseFileContent();
-  if (content !== 'EMPTY') throw new DatabaseKeyMissingError(content === 'CONTENT');
+  // "Provably gone" only once the copy was read and is missing too
+  if (content !== 'EMPTY') throw new DatabaseKeyMissingError(content === 'CONTENT' && copy.state === 'NONE');
   const bytes = await Crypto.getRandomBytesAsync(32);
   const made = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   await secure.set(KEYS.dbKey, made);
   return made;
+}
+
+/**
+ * The second copy of the database key (KEYS.dbKeyCopy, its own keychainService): on Android a short key store fault
+ * can make expo-secure-store delete an entry it could not decrypt — with only one copy, the key and all unsent work
+ * would be gone. Rules:
+ *  - written at every open that works when it is not known to hold this key (`db.keyCopy` = its key check), so a
+ *    phone of an older build gets it at its first open that works; never read then;
+ *  - read only when the first entry is missing, and only at a LATER app start than the one that found it missing
+ *    (`db.keyMissingAt` = that start): one fault cannot destroy both;
+ *  - a copy that belongs to this file (db.keyCheck) restores the first entry; one that does not is not used;
+ *  - removed with the database (destroyDatabase) and with a wipe (wipeSecure).
+ */
+const KEY_COPY = 'db.keyCopy';
+const KEY_MISSING_AT = 'db.keyMissingAt';
+let thisStart = newStartId();
+function newStartId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+type CopyResult = { state: 'RESTORED'; key: string } | { state: 'WAIT' } | { state: 'NONE' };
+async function keyFromCopy(): Promise<CopyResult> {
+  const missingAt = await deviceGet(KEY_MISSING_AT);
+  if (missingAt === null || missingAt === thisStart) {
+    if (missingAt === null) await deviceSet(KEY_MISSING_AT, thisStart);
+    return { state: 'WAIT' };
+  }
+  const copy = await secure.get(KEYS.dbKeyCopy); // throws like the first entry: a key store error, no decision
+  if (!copy) return { state: 'NONE' };
+  const known = await deviceGet(KEY_CHECK);
+  if (known && known !== keyCheckOf(copy)) return { state: 'NONE' }; // not this file's key
+  await secure.set(KEYS.dbKey, copy);
+  await clearKeyMissingMark();
+  return { state: 'RESTORED', key: copy };
+}
+async function clearKeyMissingMark() {
+  if ((await deviceGet(KEY_MISSING_AT)) !== null) await deviceSet(KEY_MISSING_AT, null);
+}
+async function keepKeyCopy(key: string) {
+  try {
+    const check = keyCheckOf(key);
+    if ((await deviceGet(KEY_COPY)) === check) return;
+    await secure.set(KEYS.dbKeyCopy, key);
+    await deviceSet(KEY_COPY, check);
+  } catch {
+    /* tried again at the next open that works */
+  }
 }
 
 /**
@@ -341,6 +394,9 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
   }
   const check = keyCheckOf(key);
   if ((await deviceGet(KEY_CHECK)) !== check) await deviceSet(KEY_CHECK, check);
+  await keepKeyCopy(key);
+  // the open worked: a mark of a missing first entry is old (e.g. a new key was made over an empty file)
+  await clearKeyMissingMark();
   return db;
 }
 
@@ -531,6 +587,19 @@ export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
     return;
   }
   if (key) {
+    await clearKeyMissingMark();
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    return;
+  }
+  // the second copy: waits for a later start; restores the first entry when it is this file's key
+  let copy: CopyResult;
+  try {
+    copy = await keyFromCopy();
+  } catch {
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    return;
+  }
+  if (copy.state !== 'NONE') {
     if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
     return;
   }
@@ -567,6 +636,7 @@ export async function newAppStartForTests() {
   keyGoneStarts = null;
   keyGoneRestarted = false;
   keyCheckWaits = false;
+  thisStart = newStartId();
 }
 
 /** Internal: open (or join the open of) the database, ignoring the sign-in lock. */
@@ -636,7 +706,10 @@ export function destroyDatabase(): Promise<void> {
       }
       await SQLite.deleteDatabaseAsync(DB_NAME);
       await secure.remove(KEYS.dbKey);
+      await secure.remove(KEYS.dbKeyCopy);
       await deviceSet(KEY_CHECK, null);
+      await deviceSet(KEY_COPY, null);
+      await deviceSet(KEY_MISSING_AT, null);
       await noteUnreadableStarts(0); // a new file comes with the next open
       await noteKeyGoneStarts(0);
     } finally {

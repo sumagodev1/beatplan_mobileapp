@@ -22,13 +22,15 @@ jest.mock('expo-sqlite', () => ({
 }));
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn(async () => new Uint8Array(32).fill(1)) }));
 jest.mock('../core/storage', () => ({
-  KEYS: { dbKey: 'dbKey' },
+  KEYS: { dbKey: 'dbKey', dbKeyCopy: 'db_encryption_key_copy' },
   secure: {
-    get: jest.fn(async () => mockKey),
-    set: jest.fn(async (_k: string, v: string) => {
-      mockKey = v;
+    // the second copy of the key (its own entry) is not part of these tests: never there, its removal named apart
+    get: jest.fn(async (k: string) => (k === 'db_encryption_key_copy' ? null : mockKey)),
+    set: jest.fn(async (k: string, v: string) => {
+      if (k !== 'db_encryption_key_copy') mockKey = v;
     }),
-    remove: jest.fn(async () => {
+    remove: jest.fn(async (k: string) => {
+      if (k === 'db_encryption_key_copy') return void mockOrder.push('removeCopy');
       mockOrder.push('removeKey');
       mockKey = null;
     }),
@@ -43,7 +45,7 @@ test('getDb during destroy waits, then opens a fresh DB with a new key', async (
   const reopened = getDb(); // e.g. the Sync screen loading while the wipe runs
   await Promise.all([destroy, reopened]);
   // round 6 (3): no key → first a key-less look whether the file holds anything ('open:none', 'close'): it is empty
-  expect(mockOrder).toEqual(['open:old-key', 'close', 'delete', 'removeKey', 'open:none', 'close', 'open:' + '01'.repeat(32)]);
+  expect(mockOrder).toEqual(['open:old-key', 'close', 'delete', 'removeKey', 'removeCopy', 'open:none', 'close', 'open:' + '01'.repeat(32)]);
   expect(mockKey).not.toBe('old-key');
 });
 
