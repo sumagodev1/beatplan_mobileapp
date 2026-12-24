@@ -56,15 +56,21 @@ export function orgDayOf(timeZone: string, now: Date = new Date()): string {
 export function zonedInstant(date: string, hhmm: string, timeZone: string): string {
   const [h, m] = hhmm.split(':').map(Number) as [number, number];
   const guess = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), h, m);
-  // Offset of the zone at that moment (Intl; no tz database of our own).
+  // Offset of the zone at a moment (Intl; no tz database of our own).
   try {
-    const parts = Object.fromEntries(
-      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-        .formatToParts(new Date(guess))
-        .map((p) => [p.type, p.value]),
-    );
-    const asZone = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute));
-    return new Date(guess - (asZone - guess)).toISOString();
+    const fmt = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const offsetAt = (ms: number) => {
+      const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+      return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute)) - ms;
+    };
+    // Review of 7eb7d14 (9): the offset in force at the wall time itself, not at the guess — they differ on a
+    // daylight-saving day (New York 2026-03-08 03:00 was 04:00). The offsets a day before and after are the only two
+    // candidates (a zone changes at most once in two days): one that gives the wall time back is taken (the earlier
+    // instant for the hour autumn repeats); a wall time the change skips (02:30 that spring morning) moves forward.
+    const times = [...new Set([offsetAt(guess - 86_400_000), offsetAt(guess + 86_400_000)])].map((o) => ({ o, at: guess - o }));
+    const exact = times.filter((c) => offsetAt(c.at) === c.o).map((c) => c.at);
+    const at = exact.length ? Math.min(...exact) : Math.max(...times.map((c) => c.at));
+    return new Date(at).toISOString();
   } catch {
     return new Date(guess).toISOString();
   }
