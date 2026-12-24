@@ -97,7 +97,12 @@ function Gatekeeper() {
   useEffect(() => {
     if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
     else if (gate?.kind === 'MAINTENANCE' && top !== 'maintenance') router.replace('/maintenance');
-    else if (notice && top !== 'account-state' && top !== undefined) router.replace('/account-state');
+    // Review of 5f6e767 (1): while the gate blocks no other rule applies; an account notice comes before the lock, and
+    // on its screen the lock does not apply (both sent the person back and forth for ever).
+    else if (gateBlocks(gate)) return;
+    else if (notice) {
+      if (top !== 'account-state' && top !== undefined) router.replace('/account-state');
+    }
     else if (session === 'signedIn' && locked && top !== 'unlock' && top !== undefined) router.replace('/unlock');
     else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
     // Simulator M2: the block was lifted (foreground re-check, retry): leave the gate screen.
