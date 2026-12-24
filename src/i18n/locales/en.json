@@ -1187,7 +1187,9 @@
       "TOO_COMPLEX": "This form is too complex to check on this phone. Ask your administrator.",
       "UNSAFE_PATTERN": "This field has a format rule the app cannot use. Ask your administrator.",
       "INVALID_PATTERN": "This field has a format rule that is not valid. Ask your administrator.",
-      "INVALID_KEY": "This form has a field name that is not allowed. Ask your administrator."
+      "INVALID_KEY": "This form has a field name that is not allowed. Ask your administrator.",
+      "MIN_year": "Use a year from {{from}} to {{to}}.",
+      "MAX_year": "Use a year from {{from}} to {{to}}."
     },
     "picker": {
       "chooseDate": "Choose a date",

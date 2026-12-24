@@ -44,6 +44,8 @@ export const KEYS = {
   lastSyncAt: 'sync.lastAt',
   /** Review of 7eb7d14 (2): the last wipe of local files left some behind — tried again while nobody is signed in. */
   wipeUnfinished: 'files.wipeUnfinished',
+  /** Phase 11: the years the server takes for a date, as its last refusal named them (forms/yearRange). */
+  yearRange: 'policy.yearRange',
   bootstrap: 'auth.bootstrap',
   devOffline: 'dev.simulateOffline',
   loginMethods: 'auth.loginMethods',

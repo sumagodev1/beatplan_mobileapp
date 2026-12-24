@@ -62,8 +62,10 @@ export function claimCustomPatch(schema: FormSchema, values: FormValues, stored:
   return out;
 }
 
-export function ClaimCustomFields({ state, values, onChange, readOnly, showErrors, today }: {
+export function ClaimCustomFields({ state, values, onChange, readOnly, showErrors, today, previous }: {
   state: ClaimFieldsState; values: FormValues; onChange: (key: string, v: unknown) => void; readOnly: boolean; showErrors: boolean; today: string;
+  /** Phase 11: the stored answers (a stored odd date is no new answer). */
+  previous?: FormValues;
 }) {
   const { t } = useTranslation();
   if (state.status === 'loading') return <Loading variant="list" count={1} />;
@@ -72,7 +74,7 @@ export function ClaimCustomFields({ state, values, onChange, readOnly, showError
   return (
     <View testID="claim-custom-section" style={{ gap: spacing.sm }}>
       <SectionLabel text={t('expenses.customTitle')} />
-      <FormRenderer schema={state.schema} values={values} masters={state.masters} showErrors={showErrors} readOnly={readOnly} today={today} testIDPrefix="claim-custom" onChange={onChange} />
+      <FormRenderer schema={state.schema} values={values} masters={state.masters} showErrors={showErrors} readOnly={readOnly} today={today} testIDPrefix="claim-custom" previous={previous} onChange={onChange} />
     </View>
   );
 }

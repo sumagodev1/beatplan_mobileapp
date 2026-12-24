@@ -11,6 +11,7 @@ import { InfoNotice, ModuleGate } from '../../../../ui/moduleGate';
 import { FormRenderer } from '../../../../ui/forms/FormRenderer';
 import { fieldLabelOf, formErrors, parseSchema, useFormSession, useSchemaMasters } from '../../../../ui/forms/formSession';
 import { refusedFieldLabels } from '../../../../core/api/errorText';
+import type { FormValues } from '../../../../core/forms/types';
 import { ApiError } from '../../../../core/api/types';
 import { FormFilesProvider } from '../../../../ui/forms/mediaFields';
 import { useErrorText, useLocalQuery } from '../../../../ui/hooks';
@@ -72,8 +73,12 @@ function RecordEdit() {
   if (!session.ready) return <Screen testID="record-edit-screen" header={header}><Loading variant="list" /></Screen>;
   if (record?.pendingApprovalRequestId) return <Screen testID="record-edit-screen" header={header}><ErrorView message={t('records.pendingNote')} /></Screen>;
 
+  // Phase 11: the answers the server holds, as the edit started from them (a stored odd date is no new answer); none for
+  // a record the server never took (its refused CREATE goes again with every answer checked)
+  const onServer = existing.data?.row?.version != null;
+  const stored = (onServer ? (session.base()?.values ?? record?.data ?? {}) : {}) as FormValues;
   const save = async () => {
-    const errors = formErrors(schema, session.values, today, masters);
+    const errors = formErrors(schema, session.values, today, masters, undefined, stored);
     if (errors.length) {
       setShowErrors(true);
       setErr(t('records.fixErrors', { count: errors.length }));
@@ -123,7 +128,7 @@ function RecordEdit() {
         {refusedNote && !err ? <InlineError testID="record-edit-refused" message={refusedNote} /> : null}
         {!online ? <Body muted testID="record-edit-offline">{t('records.savedOnPhone')}</Body> : null}
         <FormFilesProvider value={session.fileCtx}>
-          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors || !!refused} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? initialRecordState(ent.entity.workflow) }} autoNumberField={ent.entity.definition.autoNumber?.field} />
+          <FormRenderer schema={schema} values={session.values} onChange={session.set} masters={masters} showErrors={showErrors || !!refused} today={today} testIDPrefix="record-form" record={{ entityKey: key, recordId: record?.id ?? null, state: record?.stateKey ?? initialRecordState(ent.entity.workflow) }} autoNumberField={ent.entity.definition.autoNumber?.field} previous={stored} />
         </FormFilesProvider>
       </View>
     </Screen>

@@ -2,6 +2,7 @@
  * App composition root: wires storage, API (mock or live), sync engine and stores.
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
+import { setYearRange, yearRange, yearRangeIn, type YearRange } from './forms/yearRange';
 import { COMMENT_QUEUE, CommentQueue } from './mine/commentQueue';
 import { customerTimelineSchema, localSubmission, mergeSubmissions, mySubmissionPageSchema, type CustomerPhoto, type MySubmission, type QueuedComment, type SubmissionRow } from './mine/reads';
 import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
@@ -386,8 +387,16 @@ const SESSION_ENDING_CODES = new Set(['ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED', 'TEN
 export const SESSION_LEVEL_CALLS: ReadonlySet<string> = new Set(['refresh', 'me', 'bootstrap', 'heartbeat', 'registerDevice', 'verifyOtp', 'passwordLogin']);
 
 /** App-wide reaction to API errors from ANY call (login, refresh, heartbeat, sync, …). Runs once per error. */
+/** Phase 11: the server named its year range in a refusal — the phone checks against it from now on (kept). */
+function learnYearRange(details: unknown): void {
+  const r = yearRangeIn(details);
+  if (!r || (r.minYear === yearRange().minYear && r.maxYear === yearRange().maxYear)) return;
+  setYearRange(r);
+  void kv.setJSON(KEYS.yearRange, r).catch(() => undefined);
+}
 function onApiError(e: unknown, method?: string) {
   if (!(e instanceof ApiError)) return;
+  if (e.code === 'VALIDATION_FAILED') learnYearRange(e.details);
   if (e.code === 'CHANNEL_NOT_ALLOWED' && method && !SESSION_LEVEL_CALLS.has(method)) return;
   if (e.code === 'DEVICE_REVOKED') {
     const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
@@ -913,6 +922,8 @@ export const actions = {
     const timer = setInterval(() => void actions.foregroundTick(), 60_000);
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
+    // Phase 11: the year range the server last named (forms/yearRange); the default until it names one
+    setYearRange(await kv.getJSON<YearRange>(KEYS.yearRange).catch(() => null));
     // Session restore (works offline: data and bootstrap are local).
     // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
     const storedToken = await secure.get(KEYS.accessToken);
@@ -1107,6 +1118,7 @@ export const actions = {
       }
       set(patch);
       if (report.pulled) await loadTerminology();
+      if (report.failed) for (const o of await engine.listOperations()) if (o.status === 'FAILED' && o.lastErrorCode === 'VALIDATION_FAILED') learnYearRange(o.lastErrorDetails);
       // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
       // go as the same operations in the next run (never in the same batch as the start).
       if (!report.error && (await releaseForbiddenOps()) > 0) setTimeout(() => void actions.syncNow(), 0);

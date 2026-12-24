@@ -8,6 +8,7 @@
  * - Large text: no fixed heights (minHeight only), the grid cells share the row width, labels wrap.
  * - Screen readers: each day reads its full date ("Wednesday, 16 December 2026, today"); hours and minutes are radios.
  */
+import { outsideYears, yearRange } from '../../core/forms/yearRange';
 import { useState, type ReactNode } from 'react';
 import { useSheetStatusBar } from '../statusBar';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
@@ -138,8 +139,10 @@ export type DatePickerProps = {
 };
 
 /** Month calendar. Picking a day closes the sheet; Today and Clear in the footer. Days outside min/max are disabled. */
-export function DatePickerSheet(p: DatePickerProps) {
+export function DatePickerSheet(props: DatePickerProps) {
   const { t: tr } = useTranslation();
+  // Phase 11: never a day outside the years the server takes (forms/yearRange), whatever the field's own bounds
+  const p = { ...props, ...yearBounds(props.min, props.max) };
   return (
     <Sheet
       visible={p.visible}
@@ -158,6 +161,13 @@ export function DatePickerSheet(p: DatePickerProps) {
   );
 }
 
+function yearBounds(min: unknown, max: unknown): { min: string; max: string } {
+  const r = yearRange();
+  const lo = `${String(r.minYear).padStart(4, '0')}-01-01`;
+  const hi = `${String(r.maxYear).padStart(4, '0')}-12-31`;
+  return { min: parseDateValue(min) && (min as string) > lo ? (min as string) : lo, max: parseDateValue(max) && (max as string) < hi ? (max as string) : hi };
+}
+
 function inRange(v: string, min: unknown, max: unknown): boolean {
   if (parseDateValue(min) && v < (min as string)) return false;
   if (parseDateValue(max) && v > (max as string)) return false;
@@ -167,7 +177,8 @@ function inRange(v: string, min: unknown, max: unknown): boolean {
 function Calendar(p: DatePickerProps) {
   const t = useTheme();
   const { t: tr } = useTranslation();
-  const start = parseDateValue(p.value) ?? parseDateValue(p.today) ?? { y: 2026, m: 1, d: 1 };
+  // a stored value outside the years opens on today's month (it stays shown on the field)
+  const start = (outsideYears(p.value) ? null : parseDateValue(p.value)) ?? parseDateValue(p.today) ?? { y: 2026, m: 1, d: 1 };
   const [view, setView] = useState({ y: start.y, m: start.m });
   const move = (delta: number) => setView((v) => {
     const n = v.m - 1 + delta;

@@ -143,7 +143,7 @@ function Claim() {
       setFormError(t('expenses.customLoading'));
       return null;
     }
-    if (customFields.status === 'ready' && validateForm(customFields.schema, custom, { today, masters: customFields.masters }).length) {
+    if (customFields.status === 'ready' && validateForm(customFields.schema, custom, { today, masters: customFields.masters, years: { previous: draft.base?.version != null ? (baseCustom ?? {}) : {} } }).length) {
       setCustomErrors(true);
       setFormError(t('expenses.customFix'));
       return null;
@@ -237,6 +237,7 @@ function Claim() {
       <ClaimCustomFields
         state={customFields}
         values={editable ? (draft.customData ?? {}) : storedCustom(record)}
+        previous={draft.base ? (draft.base.version != null ? draft.base.customData : {}) : storedCustom(record)}
         readOnly={!editable}
         showErrors={customErrors || customRefused}
         today={today}

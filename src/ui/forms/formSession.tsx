@@ -150,6 +150,7 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
 }
 
 /** Engine errors of the current values (the screen shows them all after a send attempt). */
-export function formErrors(schema: FormSchema, values: FormValues, today: string, masters: Record<string, MasterOption[]>, data?: Record<string, unknown>) {
-  return evaluate(schema, values, { today, masters, data }).errors;
+export function formErrors(schema: FormSchema, values: FormValues, today: string, masters: Record<string, MasterOption[]>, data?: Record<string, unknown>, previous: FormValues = {}) {
+  // Phase 11: years of new or changed date answers too (forms/yearRange)
+  return evaluate(schema, values, { today, masters, data, years: { previous } }).errors;
 }

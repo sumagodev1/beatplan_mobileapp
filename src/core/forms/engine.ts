@@ -5,6 +5,7 @@
  * phone's offline masters to the engine's `optionsFor` and adds renderer helpers (option lists, dependent lists).
  */
 import * as shared from '../../generated/form-engine';
+import { yearRange, yearRangeErrors } from './yearRange';
 import { parentFieldOf, type EngineContext, type EvaluateResult, type FormError, type FormField, type FormSchema, type FormValues, type MasterOption } from './types';
 
 /** The phone's login channel in `$ctx.channel` (PHASE6_CONTRACT §11.9.4). */
@@ -46,10 +47,16 @@ export function migrate(input: unknown): FormSchema {
   return shared.migrate(input);
 }
 export function evaluate(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): EvaluateResult {
-  return shared.evaluate(schema, values, toEngineContext(ctx));
+  const r = shared.evaluate(schema, values, toEngineContext(ctx));
+  return ctx.years ? { ...r, errors: [...r.errors, ...yearErrorsOf(schema, values, ctx.years, r.visible)] } : r;
 }
 export function validate(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormError[] {
-  return shared.validate(schema, values, toEngineContext(ctx));
+  const errors = shared.validate(schema, values, toEngineContext(ctx));
+  return ctx.years ? [...errors, ...yearErrorsOf(schema, values, ctx.years, shared.evaluate(schema, values, toEngineContext(ctx)).visible)] : errors;
+}
+/** Phase 11: year errors of visible answers not already refused by the engine at the same path. */
+function yearErrorsOf(schema: FormSchema, values: FormValues, years: NonNullable<EngineContext['years']>, visible: Record<string, boolean>): FormError[] {
+  return yearRangeErrors(schema.fields, values, years.previous ?? {}, years.range ?? yearRange()).filter((e) => visible[e.path.split('.')[0]!] !== false);
 }
 /** Submit payload: hidden fields stripped, calculated recomputed, unanswered values dropped (engine `clean`). */
 export function clean(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormValues {

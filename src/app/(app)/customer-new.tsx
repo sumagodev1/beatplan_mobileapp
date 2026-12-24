@@ -96,6 +96,8 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
 
   // Edit: fill the form once from the stored customer (state adjusted while rendering, not in an effect).
   const c = existing.data;
+  // Phase 11: the answers the server holds (a stored odd date is no new answer); none for a customer it never took
+  const serverCustom = c && c.version != null ? (c.customData ?? {}) : {};
   if (c && loadedId !== c.id) {
     setLoadedId(c.id);
     setFrequencyChosen(!!c.visitFrequency);
@@ -143,7 +145,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     }
     let customOk = true;
     if (custom.status === 'ready') {
-      const problems = validateForm(custom.schema, customData, { today: orgDayOf(timeZone), masters: custom.masters });
+      const problems = validateForm(custom.schema, customData, { today: orgDayOf(timeZone), masters: custom.masters, years: { previous: serverCustom } });
       customOk = problems.length === 0;
       setShowCustomErrors(!customOk);
     }
@@ -360,7 +362,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
       {custom.status === 'ready' ? (
         <>
           <SectionLabel text={t('customers.section.more')} />
-          <FormRenderer schema={custom.schema} values={customData} masters={custom.masters} showErrors={showCustomErrors} testIDPrefix="customer-custom" onChange={(k, v) => setCustomData((d) => ({ ...d, [k]: v }))} />
+          <FormRenderer schema={custom.schema} values={customData} masters={custom.masters} showErrors={showCustomErrors} testIDPrefix="customer-custom" previous={serverCustom} onChange={(k, v) => setCustomData((d) => ({ ...d, [k]: v }))} />
         </>
       ) : custom.status === 'loading' ? (
         <Loading variant="list" count={1} />

@@ -88,6 +88,29 @@ export const MOCK_POLICY_KEY = 'mock-version-policy-v1';
 /** Mock server copy of PATCH /me/preferences (null = organization default). */
 let mockLanguage: string | null = null;
 
+/**
+ * §13.B0 as the server answers it (default range 1900 to 2199): a date / date-time / month whose year is outside —
+ * `{ path, message }`; a form answer (`customData.<key>`) — the engine's MIN / MAX with `{ kind, limit }`.
+ */
+const MOCK_YEARS = { min: 1900, max: 2199 };
+export function mockYearIssues(payload: unknown, path = ''): Record<string, unknown>[] {
+  if (typeof payload === 'string') {
+    const m = /^(\d{4})-\d{2}(-\d{2}(T.*)?)?$/.exec(payload);
+    if (!m) return [];
+    const y = Number(m[1]);
+    if (y >= MOCK_YEARS.min && y <= MOCK_YEARS.max) return [];
+    if (/(^|\.)customData\./.test(path)) {
+      const low = y < MOCK_YEARS.min;
+      const kind = m[3] ? 'datetime' : 'date';
+      const day = low ? `${MOCK_YEARS.min}-01-01` : `${MOCK_YEARS.max}-12-31`;
+      return [{ path, code: low ? 'MIN' : 'MAX', params: { kind, limit: kind === 'date' ? day : `${day}T${low ? '00:00:00' : '23:59:59'}Z` } }];
+    }
+    return [{ path, message: `Expected a year from ${MOCK_YEARS.min} to ${MOCK_YEARS.max}` }];
+  }
+  if (!payload || typeof payload !== 'object') return [];
+  return Object.entries(payload as Record<string, unknown>).flatMap(([k, v]) => mockYearIssues(v, path ? `${path}.${k}` : k));
+}
+
 export function createMockApi(deps: {
   kv: KeyValue;
   platform: 'android' | 'ios' | 'web';
@@ -800,12 +823,15 @@ export function createMockApi(deps: {
           results.push({ operationId: op.operationId, status: 'BLOCKED_BY_POLICY', error: { code: 'FORBIDDEN', message: 'Location disclosure not accepted', details: { reason: LOCATION_DISCLOSURE_REASON } } });
           continue;
         }
-        // PHASE9 §10.3: corrections, leave, tasks and claims are served by the field-work part of the mock.
-        const r = isFieldEntity(op.entity)
-          ? await field.applyOp(op)
-          : op.entity in s.records
-            ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions, deviceTime)
-            : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
+        // §13.B0 (beatplan_back d06aa5a): a date outside the years refused before anything else (not recorded either).
+        const years = op.op === 'CREATE' || (op.entity === 'customer' && op.op === 'UPDATE') ? mockYearIssues(op.payload) : [];
+        const r: PushResult = years.length
+          ? { operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'Request validation failed', details: years as never } }
+          : isFieldEntity(op.entity)
+            ? await field.applyOp(op)
+            : op.entity in s.records
+              ? await applyOp(s, op as PushRequestItem & { entity: keyof ServerState['records'] }, user.permissions, deviceTime)
+              : ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'entity: unknown sync entity' } } as PushResult);
         // Code review H1 re-check (mirrors sync-push.service): only an APPLIED operation is recorded under its id — a
         // refused or conflicting one is judged again when sent again.
         if (r.status === 'ACCEPTED') {

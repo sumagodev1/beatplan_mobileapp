@@ -19,7 +19,14 @@ export type MasterOption = { value: string; labels: Labels; parent?: string | nu
  * What the app passes to the engine adapter: `masters` (list key → options) becomes the engine's
  * `optionsFor('master:<listKey>')`; `data` is exposed to expressions as `$ctx`.
  */
-export type EngineContext = { today?: string; masters?: Record<string, MasterOption[]>; data?: Record<string, unknown> };
+export type EngineContext = {
+  today?: string; masters?: Record<string, MasterOption[]>; data?: Record<string, unknown>;
+  /**
+   * Phase 11: check the years of date / date-time answers (forms/yearRange) — only answers new or changed against
+   * `previous` (the stored copy of the record; none for a new one). Not given: not checked (the mock server's own run).
+   */
+  years?: { previous?: FormValues; range?: { minYear: number; maxYear: number } } | null;
+};
 
 /** Renderer hint: dependent list — options filtered by the value of this parent field (`ui.parentField`). */
 export function parentFieldOf(f: Field): string | null {

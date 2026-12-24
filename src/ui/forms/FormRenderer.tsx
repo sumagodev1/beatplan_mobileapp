@@ -67,9 +67,15 @@ export type FormRendererProps = {
    * read-only ("Assigned automatically" while it has no number yet) and never edits it.
    */
   autoNumberField?: string | null;
+  /**
+   * Phase 11: the stored answers of the record being edited (none for a new one). A date / date-time whose year is
+   * outside the range is refused only when it is new or changed: a stored odd value stays readable and never blocks
+   * another field.
+   */
+  previous?: FormValues;
 };
 
-export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly: readOnlyProp, reviewMode, today: todayProp, testIDPrefix = 'form', record, autoNumberField }: FormRendererProps) {
+export function FormRenderer({ schema, values, onChange, masters, showErrors, readOnly: readOnlyProp, reviewMode, today: todayProp, testIDPrefix = 'form', record, autoNumberField, previous }: FormRendererProps) {
   const { i18n } = useTranslation();
   const readOnly = !!readOnlyProp || !!reviewMode;
   // §11.8.1: `today` is the organization's calendar day (tenant time zone), as the server evaluates it.
@@ -81,7 +87,7 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
   const roles = useApp((s) => s.bootstrap?.roles);
   const { entityKey = null, recordId = null, state = null } = record ?? {};
   const data = useMemo(() => phoneContextData({ userId, roles }, { entityKey, recordId, state }), [userId, roles, entityKey, recordId, state]);
-  const ctx: EngineContext = useMemo(() => ({ today, masters: masters ?? {}, data }), [today, masters, data]);
+  const ctx: EngineContext = useMemo(() => ({ today, masters: masters ?? {}, data, years: readOnly ? null : { previous: previous ?? {} } }), [today, masters, data, readOnly, previous]);
   const result = useMemo(() => evaluate(schema, values, ctx), [schema, values, ctx]);
   const shown = useMemo(() => (reviewMode ? reviewVisibility(schema, values, result.visible) : result.visible), [reviewMode, schema, values, result.visible]);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
