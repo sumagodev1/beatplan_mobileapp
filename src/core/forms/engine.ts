@@ -56,7 +56,18 @@ export function validate(schema: FormSchema, values: FormValues, ctx: EngineCont
 }
 /** Phase 11: year errors of visible answers not already refused by the engine at the same path. */
 function yearErrorsOf(schema: FormSchema, values: FormValues, years: NonNullable<EngineContext['years']>, visible: Record<string, boolean>): FormError[] {
-  return yearRangeErrors(schema.fields, values, years.previous ?? {}, years.range ?? yearRange()).filter((e) => visible[e.path.split('.')[0]!] !== false);
+  return yearRangeErrors(schema.fields, values, years.previous ?? {}, years.range ?? yearRange()).filter((e) => shownAtPath(e.path, visible));
+}
+/**
+ * Second review of 7eb7d14..db2af86 (2): visibility is keyed by the full path (`rows.0.date`); a hidden answer must
+ * not block the form at any depth — the field itself, its repeat row's field, or any repeat above it (a hidden
+ * section hides its fields at their own paths; the engine does not even walk into a hidden repeat).
+ */
+export function shownAtPath(path: string, visible: Record<string, boolean>): boolean {
+  const parts = path.split('.');
+  // keys sit at the even places: key, row, key, row, key
+  for (let i = 0; i < parts.length; i += 2) if (visible[parts.slice(0, i + 1).join('.')] === false) return false;
+  return true;
 }
 /** Submit payload: hidden fields stripped, calculated recomputed, unanswered values dropped (engine `clean`). */
 export function clean(schema: FormSchema, values: FormValues, ctx: EngineContext = {}): FormValues {

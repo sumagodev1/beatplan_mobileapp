@@ -117,6 +117,30 @@ describe('the year check on the phone', () => {
     expect(yearRangeErrors(schema.fields, { rows: [{ id: 'b', at: '2026-01-01T10:00:00Z' }, { id: 'a', at: '0027-01-26T10:00:00Z' }] }, before)).toEqual([]);
     expect(yearRangeErrors(schema.fields, { rows: [{ id: 'b', at: '0099-01-01T10:00:00Z' }] }, before)).toEqual([expect.objectContaining({ path: 'rows.0.at' })]);
   });
+  it('second review (2): a hidden date never blocks the form — in a repeat row, in a hidden section, or below a hidden repeat', () => {
+    const nested = {
+      schemaVersion: 1,
+      sections: [{ key: 'extra', labels: { en: 'Extra' }, visibleIf: { '==': [{ var: 'kind' }, 'B'] } }],
+      fields: [
+        { key: 'kind', type: 'select', labels: { en: 'Kind' }, options: [{ value: 'A' }, { value: 'B' }] },
+        { key: 'later', type: 'date', labels: { en: 'Later' }, section: 'extra' },
+        {
+          key: 'rows', type: 'repeat', labels: { en: 'Rows' }, fields: [
+            { key: 'mode', type: 'select', labels: { en: 'Mode' }, options: [{ value: 'X' }, { value: 'Y' }] },
+            { key: 'on', type: 'date', labels: { en: 'On' }, visibleIf: { '==': [{ var: 'mode' }, 'Y'] } },
+            { key: 'sub', type: 'repeat', labels: { en: 'Sub' }, visibleIf: { '==': [{ var: 'mode' }, 'Y'] }, fields: [{ key: 'at', type: 'date', labels: { en: 'At' } }] },
+          ],
+        },
+      ],
+    } as unknown as FormSchema;
+    const odd = '0027-01-26';
+    const ctx = { today, years: { previous: {} } };
+    const hidden = { kind: 'A', later: odd, rows: [{ mode: 'X', on: odd, sub: [{ at: odd }] }] };
+    expect(evaluate(nested, hidden, ctx).errors).toEqual([]);
+    // the same answers shown: each is checked, at its own path
+    const shown = { kind: 'B', later: odd, rows: [{ mode: 'Y', on: odd, sub: [{ at: odd }] }] };
+    expect(evaluate(nested, shown, ctx).errors.map((e) => e.path).sort()).toEqual(['later', 'rows.0.on', 'rows.0.sub.0.at']);
+  });
   it('without the year check (a read-only form, the old callers) nothing changes', () => {
     expect(evaluate(schema, { openedOn: '0027-01-26' }, { today }).errors).toEqual([]);
   });
