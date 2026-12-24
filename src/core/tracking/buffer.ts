@@ -24,11 +24,17 @@ export const KEEP_SENT_MS = 36 * 3_600_000;
  * Code review H1 #6: a stretch of recorded times whose points are not sent now (`until` null: open-ended).
  * Phase 11 (gaps of 47f1fda, 2): `afterId` — only points stored after that one (an off-duty time starts with the
  * newest point at the check-out, so a clock set back just before it never takes working points with it).
+ * Review of 7eb7d14 (3): `untilId` — and only points stored up to that one (the next check-in's newest point), so a
+ * clock that was ahead at that check-in never takes the new day's points with it. A point is in the range only when
+ * its time AND its place in the store both say so: in doubt it is kept and the server decides.
+ * `keep` — an off-duty range with an end that is only a guess (a time on another clock, an op of an older build): its
+ * points are not sent while it lasts, and never deleted; when it ends they go up and the server keeps what is in its day.
  */
-export type SampleRange = { from: string; until: string | null; afterId?: number | null };
+export type SampleRange = { from: string; until: string | null; afterId?: number | null; untilId?: number | null; keep?: boolean };
 export const inRange = (t: string, r: SampleRange) => t >= r.from && (r.until === null || t < r.until);
-/** A stored point in a range: its time, and its id after `afterId` when the range has one. */
-export const sampleInRange = (s: { t: string; id: number }, r: SampleRange) => inRange(s.t, r) && (r.afterId == null || s.id > r.afterId);
+/** A stored point in a range: its time, its id after `afterId` and up to `untilId` when the range has them. */
+export const sampleInRange = (s: { t: string; id: number }, r: SampleRange) =>
+  inRange(s.t, r) && (r.afterId == null || s.id > r.afterId) && (r.untilId == null || s.id <= r.untilId);
 
 export interface SampleStore {
   append(samples: readonly BackgroundSample[]): Promise<void>;
@@ -223,12 +229,14 @@ export class GpsBuffer {
   /**
    * Simulator round 8 T1: the off-duty times now (after a check-out still on the phone). Points recorded in them, not
    * sent yet, are deleted now; the ranges are kept with the state so no upload (foreground or background) sends one.
+   * Review of 7eb7d14 (3, 4): only a range whose both ends are sure is deleted; one with `keep` is only held.
    */
   async setOffDuty(ranges: readonly SampleRange[]): Promise<number> {
     const next = [...ranges].sort((a, b) => (a.from < b.from ? -1 : 1));
+    const sure = next.filter((r) => !r.keep);
     return this.withState(async (st) => {
       // Phase 11 (gaps of 47f1fda, 3): one DELETE in the store, no points loaded
-      const removed = next.length ? await this.store.removeInRanges(next) : 0;
+      const removed = sure.length ? await this.store.removeInRanges(sure) : 0;
       const same = JSON.stringify(st.offDuty ?? []) === JSON.stringify(next);
       return same ? { out: removed } : { next: { ...st, offDuty: next }, out: removed };
     });

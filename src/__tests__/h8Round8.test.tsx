@@ -349,8 +349,9 @@ describe('round 8 T1: what must keep working (one rule, CLOSED_ON_PHONE_SQL)', (
     await row('next', D(), h(D(), 9), null, null);
     await op('n-in', 'next', 'in', h(D(), 9), 'QUEUED', { date: D() });
     expect((await repos.attendance.openDay(D(), me()))?.id).toBe('next');
-    // the off-duty time of the old check-out ends at the new check-in
-    expect(offDutyRanges(await ops(), [])).toEqual([{ from: h(prev(), 18), until: h(D(), 9) }]);
+    // the off-duty time of the old check-out ends at the new check-in (these ops carry no newest point, like an older
+    // build's: held, never deleted — review of 7eb7d14 (3, 4))
+    expect(offDutyRanges(await ops(), [])).toEqual([{ from: h(prev(), 18), until: h(D(), 9), keep: true }]);
     // second session of the same date
     await (await getDb()).runAsync('DELETE FROM attendance WHERE id = ?', ['next']);
     await row('second', prev(), h(prev(), 19), null, null);
@@ -365,7 +366,7 @@ describe('round 8 T1: what must keep working (one rule, CLOSED_ON_PHONE_SQL)', (
     await (await getDb()).runAsync('UPDATE attendance SET check_out_at = ? WHERE id = ?', [h(D(), 6), 'night']);
     expect(await repos.attendance.openDay(D(), me())).toBeNull();
     // the night's off-duty time starts at its check-out, not at midnight
-    expect(offDutyRanges(await ops(), [])).toEqual(HAS_RULE ? [{ from: h(D(), 6), until: null }] : []);
+    expect(offDutyRanges(await ops(), [])).toEqual(HAS_RULE ? [{ from: h(D(), 6), until: null, keep: true }] : []);
   });
 
   it('a day the server closed, and a normal check-out waiting offline: not open; the day shows its check-out', async () => {

@@ -406,6 +406,82 @@ describe('G2 (B3) points between the server\'s earlier check-out and the phone\'
 // ---------------------------------------------------------------------------------------------------------------
 // G5 the small Sync points (simulator round 9 B1 B2 B4 B5; review of 50789b7 (1) (2) (4); rounds 7 / 8)
 // ---------------------------------------------------------------------------------------------------------------
+describe('review of 7eb7d14 (3, 4): an off-duty time never deletes on a guess', () => {
+  afterEach(() => setGpsStoreForTests(null));
+  /** Yesterday's day checked in and out on this phone, the check-out still waiting (offline). */
+  async function yesterdayOutWaiting() {
+    await actions.attendanceCheckIn(LOC);
+    await actions.attendanceCheckOut(LOC);
+    const d = await getDb();
+    const y = new Date(Date.parse(`${todayStr()}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const out = (await ops()).find((o) => o.payload.checkOut === true)!;
+    const yOut = new Date(Date.now() - 15 * 3_600_000).toISOString();
+    await d.runAsync('UPDATE attendance SET date = ?, check_in_at = ?, check_out_at = ?', [y, at(yOut, -500), yOut]);
+    await d.runAsync("UPDATE outbox SET payload = json_set(payload, '$.date', ?, '$.checkInAt', ?), client_time = ? WHERE op = 'CREATE'", [y, at(yOut, -500), at(yOut, -500)]);
+    await checkOutClock(out.operationId, yOut);
+    return { d, yOut };
+  }
+  it('the clock was 3 h ahead at today\'s check-in and then put right: today\'s points stay and go up', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    const { d, yOut } = await yesterdayOutWaiting();
+    const night = [at(yOut, 60), at(yOut, 120)]; // off duty: recorded after yesterday's check-out, before today's check-in
+    await trackingBuffer().add(night.map(sample));
+    await actions.attendanceCheckIn(LOC);
+    const ci = (await ops()).find((o) => o.op === 'CREATE' && o.payload.date === todayStr())!;
+    const shown = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    await d.runAsync('UPDATE attendance SET check_in_at = ? WHERE id = ?', [shown, ci.entityId]);
+    await d.runAsync("UPDATE outbox SET payload = json_set(payload, '$.checkInAt', ?), client_time = ?, updated_at = updated_at + 1 WHERE operation_id = ?", [shown, shown, ci.operationId]);
+    const work = [1, 20, 60, 120].map((m) => new Date(Date.now() + m * 60_000).toISOString()); // after the clock was put right
+    await trackingBuffer().add(work.map(sample));
+    await trackingOn();
+    await actions.syncTracking();
+    expect(mem.rows.filter((x) => work.includes(x.t)).length).toBe(4);
+    // the night between the two days is still sure on both ends (by place): deleted as before
+    expect(mem.rows.filter((x) => night.includes(x.t))).toEqual([]);
+    expect(appModule.offDutyRanges(await ops(), [])).toEqual([expect.objectContaining({ untilId: expect.any(Number) })]);
+    expect(appModule.offDutyRanges(await ops(), [])[0]!.keep).toBeUndefined();
+  });
+  it('the day ends at a check-in made elsewhere (a time on the server\'s clock): the points are held, not deleted', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    const { yOut } = await yesterdayOutWaiting();
+    const pts = [at(yOut, 60), at(yOut, 600)];
+    await trackingBuffer().add(pts.map(sample));
+    const ranges = appModule.offDutyRanges(await ops(), [{ id: 'other-device-day', date: todayStr(), checkInAt: at(yOut, 300) }]);
+    expect(ranges).toEqual([expect.objectContaining({ until: at(yOut, 300), keep: true })]);
+    await trackingBuffer().setOffDuty(ranges);
+    expect(mem.rows.filter((x) => pts.includes(x.t)).length).toBe(2);
+  });
+  it('a check-out queued by an older build (no newest point stored with it): held, not deleted', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    await actions.attendanceCheckIn(LOC);
+    const pts = [1, 10].map((m) => new Date(Date.now() + m * 60_000).toISOString());
+    await actions.attendanceCheckOut(LOC);
+    const out = (await ops()).find((o) => o.payload.checkOut === true)!;
+    await (await getDb()).runAsync("UPDATE outbox SET local_change = json_remove(local_change, '$.lastPointId'), updated_at = updated_at + 1 WHERE operation_id = ?", [out.operationId]);
+    await trackingBuffer().add(pts.map(sample));
+    await trackingOn();
+    await actions.syncTracking();
+    expect(appModule.offDutyRanges(await ops(), [])).toEqual([expect.objectContaining({ until: null, keep: true })]);
+    expect(mem.rows.filter((x) => pts.includes(x.t)).length).toBe(2);
+  });
+  it('a clock set back an hour before a check-out that stays unsent: the working points before it stay', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    await actions.attendanceCheckIn(LOC);
+    const work = [50, 40, 30, 10].map((m) => new Date(Date.now() - m * 60_000).toISOString());
+    await trackingBuffer().add(work.map(sample));
+    await actions.attendanceCheckOut(LOC);
+    const out = (await ops()).find((o) => o.payload.checkOut === true)!;
+    await checkOutClock(out.operationId, new Date(Date.now() - 60 * 60_000).toISOString());
+    await trackingOn();
+    await actions.syncTracking();
+    expect(mem.rows.filter((x) => work.includes(x.t)).length).toBe(4);
+  });
+});
+
 describe('G5 the small Sync points', () => {
   const { useLocalSearchParams } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock };
   const selected = (k: string) => screen.getByTestId(`sync-tab-${k}`).props.accessibilityState?.selected;

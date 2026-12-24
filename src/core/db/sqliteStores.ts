@@ -247,11 +247,11 @@ export class SqliteSampleStore implements SampleStore {
     const r = SqliteSampleStore.rangesSql(held);
     return r ? { sql: ` AND NOT ${r.sql}`, args: r.args } : { sql: '', args: [] };
   }
-  /** The ranges as one condition (time, and id after `afterId` when given — sampleInRange). */
+  /** The ranges as one condition (time, and id after `afterId` / up to `untilId` when given — sampleInRange). */
   private static rangesSql(ranges?: readonly SampleRange[]): { sql: string; args: (string | number)[] } | null {
     if (!ranges?.length) return null;
-    const parts = ranges.map((h) => `(t >= ?${h.until === null ? '' : ' AND t < ?'}${h.afterId == null ? '' : ' AND id > ?'})`);
-    const args = ranges.flatMap((h) => [h.from, ...(h.until === null ? [] : [h.until]), ...(h.afterId == null ? [] : [h.afterId])]);
+    const parts = ranges.map((h) => `(t >= ?${h.until === null ? '' : ' AND t < ?'}${h.afterId == null ? '' : ' AND id > ?'}${h.untilId == null ? '' : ' AND id <= ?'})`);
+    const args = ranges.flatMap((h) => [h.from, ...(h.until === null ? [] : [h.until]), ...(h.afterId == null ? [] : [h.afterId]), ...(h.untilId == null ? [] : [h.untilId])]);
     return { sql: `(${parts.join(' OR ')})`, args };
   }
   async removeInRanges(ranges: readonly SampleRange[]) {

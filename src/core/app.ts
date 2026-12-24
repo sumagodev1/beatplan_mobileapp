@@ -88,7 +88,7 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleStore, type StoredSample } from './tracking/buffer';
+import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
@@ -2871,6 +2871,8 @@ export const actions = {
     // Review 2 #2: only the newest one the server can still take (never a refused / closed-day one: it would hold the
     // check-in for ever).
     const earlierOut = earlierCheckOut(await engine.listOperations(), id);
+    // Review of 7eb7d14 (3): the newest stored point at the check-in — an earlier off-duty time ends there by place too
+    const lastPointId = await gpsBuffer().newestId().then((n) => n ?? 0, () => null);
     const rec = { id, userId: get().bootstrap?.user.id ?? null, date, checkInAt: new Date().toISOString(), checkInLat: loc?.lat ?? null, checkInLng: loc?.lng ?? null, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -2882,7 +2884,7 @@ export const actions = {
         await repos.attendance.setExtras(rec.id, { ...leave, replacesDayId: placeholder.id });
       } else await repos.attendance.upsert(rec);
       // PHASE9 §3.3: accuracy / mock flag as evidence (optional; the server applies the policies).
-      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...omitKey(rec, 'userId'), ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null });
+      await engine.enqueue({ entity: 'attendance', entityId: rec.id, op: 'CREATE', payload: { ...omitKey(rec, 'userId'), ...positionEvidence(loc), ...(selfie ? { selfieFileId: selfie.id } : {}) }, baseVersion: null, dependsOn: earlierOut?.operationId ?? null, ...(lastPointId === null ? {} : { localChange: { lastPointId } }) });
       if (selfie) await fileQueue.add({ ...selfie, purpose: 'ATTENDANCE_SELFIE', parentType: selfie.parentType ?? 'attendance_day', parentId: selfie.parentId ?? id, ownerEntityId: selfie.ownerEntityId ?? id });
     });
     if (selfie) await refreshCounts();
@@ -4547,7 +4549,7 @@ async function holdInputsKey(): Promise<string | null> {
   );
   return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}|${canRequestCorrection(get().bootstrap)}` : null;
 }
-let offDutyNow: { from: string; until: string | null; afterId?: number }[] = [];
+let offDutyNow: SampleRange[] = [];
 /**
  * Phase 11 B3 (round 9): the server's day has an earlier check-out than this phone's, and the card asks the person to
  * choose. The points between the two times are held while the choice is open: an approved later time sends them (the
@@ -4593,7 +4595,7 @@ function isUnsentCheckOut(o: OutboxOperation): boolean {
  * date), and a check-in of this phone only when it was made after the check-out (queue order) — so a check-out time
  * before its own check-in still ends the work.
  */
-export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly (string | { id: string; date?: string; checkInAt: string })[]): { from: string; until: string | null; afterId?: number }[] {
+export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly (string | { id: string; date?: string; checkInAt: string })[]): SampleRange[] {
   const iso = (t: string) => new Date(Date.parse(t)).toISOString();
   const phoneIns = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string');
   const serverIns = serverCheckIns.map((x) => (typeof x === 'string' ? { id: null, date: undefined, checkInAt: x } : x));
@@ -4603,13 +4605,24 @@ export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: r
     // a check-in made on this phone after the check-out ends the range whatever its clock time (then none is off duty)
     const ownDate = phoneIns.find((c) => c.entityId === o.entityId)?.payload.date;
     const phoneNext = phoneIns.filter((c) => c.entityId !== o.entityId && c.seq > o.seq).sort((x, y) => x.seq - y.seq)[0];
-    const ins = [
-      ...(phoneNext ? [String(phoneNext.payload.checkInAt)] : []),
-      ...serverIns.filter((d) => d.id !== o.entityId && !(ownDate && d.date === ownDate) && Date.parse(d.checkInAt) > at).map((d) => d.checkInAt),
-    ].map(iso);
-    const next = ins.sort()[0] ?? null;
+    const phoneAt = phoneNext ? iso(String(phoneNext.payload.checkInAt)) : null;
+    const serverAt = serverIns.filter((d) => d.id !== o.entityId && !(ownDate && d.date === ownDate) && Date.parse(d.checkInAt) > at).map((d) => iso(d.checkInAt)).sort()[0] ?? null;
+    const next = [phoneAt, serverAt].filter((x): x is string => x !== null).sort()[0] ?? null;
     const afterId = o.localChange?.lastPointId;
-    return [{ from: new Date(at).toISOString(), until: next, ...(typeof afterId === 'number' ? { afterId } : {}) }];
+    // Review of 7eb7d14 (3): …and at that check-in's newest point (its clock may have been ahead: its time alone would
+    // take the new day's points with it)
+    const untilId = phoneNext?.localChange?.lastPointId;
+    // Review of 7eb7d14 (3, 4): deleted only when both ends are sure — the start by the check-out's newest point, the end
+    // open or by the next check-in's newest point. A server check-in time (another clock) or an older build's op is a
+    // guess: those points are held, never deleted, and go up once the check-out is sent (the server decides).
+    const sure = typeof afterId === 'number' && (next === null || (next === phoneAt && typeof untilId === 'number'));
+    return [{
+      from: new Date(at).toISOString(),
+      until: next,
+      ...(typeof afterId === 'number' ? { afterId } : {}),
+      ...(typeof untilId === 'number' ? { untilId } : {}),
+      ...(sure ? {} : { keep: true }),
+    }];
   });
 }
 /** Simulator round 6 R1: the organization's correction window (policy attendance.correctionWindowDays). */
