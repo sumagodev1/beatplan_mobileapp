@@ -85,7 +85,7 @@ APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/R
 ```
 `test:dates` covers a weekday, a Sunday, 25 December, the change of the year, and 00:30 and 23:30 India time.
 
-Status at the end of Phase 10 (2026-12-24, `d25308a`): **2996 Jest** tests in 142 suites pass, run twice and at 8 dates. The mobile tester ran the
+Status at the end of Phase 10 (2026-12-24, `a7d3bd0`): **3051 Jest** tests in 147 suites pass, run twice and at 8 dates. The mobile tester ran the
 app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TEST_REPORT.md` (round 1) and
 `../docs/generated/PHASE10_TEST_REPORT2.md` (round 2 and later).
 
@@ -96,9 +96,16 @@ app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TE
 - Location points of a day whose check-in is not on the server stay on the phone while that check-in waits, or while a
   correction with a check-in time is possible, pending or approved but not pulled yet — at most the server's retention
   (`rawRetentionDays`, default 90 days) and the buffer cap (20 000 points). They go once the server's day with a check-in
-  for that date reaches the phone (the attendance pull brings an approved correction's day); points of a day whose
-  corrections were all rejected or cancelled (read from the corrections list with the sync, at most every 30 minutes)
-  are sent and dropped by the server. With no correction ever asked for, a day's points wait until the retention ends.
+  for that date reaches the phone (the attendance pull brings an approved correction's day). After a rejected or
+  cancelled correction, or when none was asked for, they wait as long as a new request is allowed (policy
+  `attendance.correctionWindowDays`, default 7 days). After that they are sent and the server drops them.
+- Positions recorded after the check-out are never kept or sent, also when the server has not accepted the check-out.
+  Positions recorded before it are still sent. Exception: a
+  check-out refused as earlier than something already recorded that day (`BEFORE_LAST_EVENT`) leaves the day open. Known
+  fault: with a phone clock behind by more than the time worked, tracking can start again (`../docs/GAPS.md`, first fix
+  of Phase 11).
+- When the server has an earlier check-out than the phone, the Sync centre shows both times. The person asks for a
+  correction or keeps the server's time; nothing is removed without a confirmation.
 - A visit action waits only for the check-in of its own day still on the phone (the Sync centre says which one); a visit
   refused because the day had no check-in or was checked out goes again by itself once a day on the server covers it,
   or once the organization stops requiring attendance — once per day and check-in/check-out times.
@@ -109,7 +116,8 @@ app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TE
 
 **Not proven:** the 35 Maestro flows (`e2e/flows/`) are written but have never been run, because Maestro is not installed
 on the build Mac. Real camera, QR scan, GPS, push through Apple or Google, battery use, small phones, Android and a full
-day of background tracking were not tested on a device.
+day of background tracking were not tested on a device. The last change (`a7d3bd0`, the exception for an early check-out
+above) was tested by Jest only, not on the simulator.
 
 End of Phase 9 (2026-12-22, `46c5097`; full report
 `../docs/generated/PHASE9_TEST_REPORT.md`): typecheck clean, lint 0 errors, **1282 Jest** tests in 67 suites pass (run
