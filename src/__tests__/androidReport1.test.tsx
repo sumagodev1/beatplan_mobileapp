@@ -21,7 +21,7 @@ import { Sheet } from '../ui/forms/pickers';
 import * as keyboard from '../ui/keyboard';
 import { warmUpReactNative } from '../testing/warmUp';
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn(), back: jest.fn(), replace: jest.fn() }, useRouter: () => ({}), useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn(), back: jest.fn(), replace: jest.fn() }, Redirect: jest.fn(() => null), useRouter: () => ({}), useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() }, setStatusBarStyle: jest.fn() }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -88,7 +88,7 @@ describe('K1: the keyboard on Android', () => {
 describe('K7: "Sign in with OTP or password" on the locked screen', () => {
   const work = { ops: 2, files: 1, samples: 0, drafts: 0 };
   function setUp(impact: { online: boolean; dayOpen: boolean; work: typeof work | null }) {
-    useApp.setState({ online: impact.online, locked: true });
+    useApp.setState({ session: 'signedIn', online: impact.online, locked: true });
     jest.spyOn(actions, 'unlock').mockResolvedValue('cancelled');
     jest.spyOn(actions, 'lockFallbackImpact').mockResolvedValue(impact);
     const out = jest.spyOn(actions, 'lockFallbackToLogin').mockResolvedValue(impact.online);
@@ -261,5 +261,23 @@ describe('K4: a light full-screen sheet gets dark status-bar text before its win
     render(<Sheet visible title="Date" testID="sheet" onClose={() => undefined} footer={<RN.Text>OK</RN.Text>}><RN.Text>x</RN.Text></Sheet>);
     expect(screen.UNSAFE_getByType(RN.Modal).props.visible).toBe(true);
     StatusBar.setStyle.mockImplementation(() => undefined);
+  });
+});
+
+describe('seen once: the locked screen under Home after signing in again', () => {
+  it('reached while not locked (back from Home), it does not show "locked" or ask for the fingerprint: it leaves', async () => {
+    const { Redirect } = jest.requireMock('expo-router') as { Redirect: jest.Mock };
+    const unlock = jest.spyOn(actions, 'unlock');
+    Redirect.mockClear();
+    useApp.setState({ session: 'signedIn', locked: false });
+    const view = render(<Unlock />);
+    expect(screen.queryByTestId('unlock-screen')).toBeNull();
+    expect(Redirect.mock.calls.at(-1)![0]).toEqual({ href: actions.nextRoute() });
+    expect(unlock).not.toHaveBeenCalled();
+    view.unmount();
+    useApp.setState({ session: 'signedOut', locked: false });
+    render(<Unlock />);
+    expect(Redirect.mock.calls.at(-1)![0]).toEqual({ href: '/' });
+    unlock.mockRestore();
   });
 });

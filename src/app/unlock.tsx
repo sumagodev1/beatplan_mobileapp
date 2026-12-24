@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, pendingWorkTotal, useApp } from '../core/app';
 import { LOCK_POLICY } from '../core/security/lockPolicy';
@@ -15,6 +15,17 @@ import { pendingWorkList } from '../ui/logout';
  * the tracking stay as they are); online it first says what signing in again interrupts (open day, unsent work).
  */
 export default function Unlock() {
+  const session = useApp((s) => s.session);
+  const locked = useApp((s) => s.locked);
+  // Android report 1 (seen once): after signing in again the locked screen was still in the stack under Home; going
+  // back to it showed "Beatplan is locked" (and asked for the fingerprint) to a signed-in, unlocked person. The screen
+  // only exists while the app is locked: otherwise it leaves for where the app goes now.
+  if (session !== 'signedIn') return <Redirect href="/" />;
+  if (!locked) return <Redirect href={actions.nextRoute()} />;
+  return <Locked />;
+}
+
+function Locked() {
   const { t } = useTranslation();
   const kind = useApp((s) => s.biometric.kind);
   const method = t(biometricMethodKey(kind, Platform.OS));
