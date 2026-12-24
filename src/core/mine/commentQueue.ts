@@ -37,6 +37,11 @@ const STOP_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'RATE_LIMITED', 'TIMEOUT',
 ]);
 type Answer = 'STOP' | 'SKIP_TASK' | 'REFUSED' | 'SAVED';
+/** May the server have saved it? RESULT_UNKNOWN, a timeout, a lost connection or an answer we could not read. */
+function unclearResult(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true;
+  return isResultUnknown(e) || e.code === 'TIMEOUT' || e.code === 'NETWORK_ERROR';
+}
 function answerOf(e: unknown): Answer {
   if (!(e instanceof ApiError)) return 'SKIP_TASK';
   // backend b2e4d64: the first attempt with this key (the comment id) was saved — sent, not refused
@@ -120,8 +125,10 @@ export class CommentQueue {
       try {
         await this.deps.send(c.taskId, c.body, c.id);
       } catch (e) {
+        // Round 5 (4): the 23 hours run from the first try whose result is unclear — RESULT_UNKNOWN, but also a timeout
+        // or a lost connection (the request may have reached the server and been saved under this key).
+        if (unclearResult(e) && live() && c.unknownSince == null) await this.write({ ...c, unknownSince: this.deps.now() });
         if (isResultUnknown(e) && live()) {
-          if (c.unknownSince == null) await this.write({ ...c, unknownSince: this.deps.now() });
           held.add(c.taskId);
           continue;
         }

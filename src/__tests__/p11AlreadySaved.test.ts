@@ -92,6 +92,37 @@ describe('comment queue', () => {
     expect(sent).toEqual(['one', 'two']);
     expect((await q.all()).map((c) => [c.body, c.state])).toEqual([['one', 'SENT'], ['two', 'SENT']]);
   });
+  it.each([
+    ['a timeout', new ApiError('TIMEOUT', 'x', true)],
+    ['a lost connection', new ApiError('NETWORK_ERROR', 'x', true)],
+  ])('round 5 (4): %s on Friday, then a weekend → asked, not posted a second time', async (_n, first) => {
+    const keys: string[] = [];
+    let fail: ApiError | null = first;
+    const q = setup(async (_t, _b, key) => {
+      keys.push(key);
+      if (fail) throw fail;
+    });
+    await q.add('t1', 'one');
+    await q.flush(yes);
+    expect(keys).toHaveLength(1);
+    clock += 60 * 3_600_000;
+    fail = null;
+    await q.flush(yes);
+    expect(keys).toHaveLength(1); // the server may have forgotten the key: no second post without a question
+    expect((await q.all()).map((c) => c.state)).toEqual(['UNCONFIRMED']);
+  });
+  it('round 5 (4): a clear refusal or a busy server (nothing saved) starts no clock', async () => {
+    let fail: ApiError | null = new ApiError('INTERNAL_ERROR', 'busy', true, { reason: 'SERVER_BUSY' }, 503);
+    const q = setup(async () => {
+      if (fail) throw fail;
+    });
+    await q.add('t1', 'one');
+    await q.flush(yes);
+    clock += 60 * 3_600_000;
+    fail = null;
+    await q.flush(yes);
+    expect((await q.all()).map((c) => c.state)).toEqual(['SENT']);
+  });
   it('third review of 12f7f38 (9): an answer after the unknown ones within the day — no question', async () => {
     let answer: ApiError | null = unknown(false);
     const q = setup(async () => {

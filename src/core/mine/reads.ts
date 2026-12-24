@@ -85,7 +85,8 @@ export const queuedCommentSchema = z.object({
   /** When the server took it (phone clock). Shown until the thread is read again after this. */
   sentAt: z.number().nullable().catch(null),
   /**
-   * Third review of 12f7f38 (9): the first RESULT_UNKNOWN answer (phone clock); null once any other answer came.
+   * Third review of 12f7f38 (9), round 5 (4): the first try whose result is unclear (RESULT_UNKNOWN, a timeout, a lost
+   * connection), phone clock.
    * After RESULT_UNKNOWN_ASK_AFTER_MS the comment becomes UNCONFIRMED and waits for the person's decision.
    */
   unknownSince: z.number().nullable().optional().catch(null),
