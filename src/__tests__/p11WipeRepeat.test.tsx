@@ -12,7 +12,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, fileQueue, useApp } from '../core/app';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
-import { KEYS } from '../core/storage';
+import { KEYS, kv } from '../core/storage';
+import i18n from '../i18n';
+import { pendingWorkList } from '../ui/logout';
 type NodeFs = {
   mkdtempSync(p: string): string; mkdirSync(p: string, o: { recursive: boolean }): void; writeFileSync(p: string, b: string): void; existsSync(p: string): boolean;
   rmSync(p: string, o?: { recursive?: boolean; force?: boolean }): void; statSync(p: string): { isDirectory(): boolean; size: number };
@@ -258,6 +260,52 @@ describe('third review of 12f7f38 (must 2): unsent work that cannot be read is "
       counts.mockRestore();
     }
     expect((await actions.pendingWork()).unknown).toBeUndefined();
+  });
+});
+
+describe('round 5 (3): queued confirmations and consents are unsent work', () => {
+  const queued = () => Promise.all([KEYS.pendingProfileConfirm, KEYS.pendingTrackingConsent, KEYS.pendingLocationDisclosure].map((k) => kv.getItem(k)));
+  async function queueAll() {
+    await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk' });
+    // the pair the server asks for now (an older pair is dropped on purpose: the screen asks again)
+    useApp.setState({ online: true });
+    const consent = (await api.trackingConfig())?.consent;
+    useApp.setState({ online: false });
+    await kv.setJSON(KEYS.pendingTrackingConsent, { disclosureVersion: consent?.disclosureVersion ?? 'v1', policyHash: consent?.policyHash ?? 'h', idempotencyKey: 'ck' });
+    await kv.setJSON(KEYS.pendingLocationDisclosure, { accepted: true, textVersion: 'v1', idempotencyKey: 'dk' });
+  }
+  it('counted, kept by a session end that keeps the work, asked about at another person\'s sign-in', async () => {
+    await signIn(A);
+    await queueAll();
+    expect(await actions.pendingWork()).toMatchObject({ acceptances: 3 });
+    await actions.logout(false);
+    expect((await queued()).every((v) => v !== null)).toBe(true);
+    await expect(signIn(B)).rejects.toMatchObject({ name: 'PreviousUserDataError' });
+    expect(useApp.getState().previousUserPending).toMatchObject({ acceptances: 3 });
+    expect((await queued()).every((v) => v !== null)).toBe(true);
+    // the same person signs in again: each one is sent (or still waits) — none is dropped unsent
+    useApp.setState({ previousUserPending: null });
+    const sends = [jest.spyOn(api, 'confirmProfile'), jest.spyOn(api, 'trackingConsent'), jest.spyOn(api, 'acceptLocationDisclosure')];
+    try {
+      await signIn(A);
+      useApp.setState({ online: true });
+      await actions.flushProfileConfirm();
+      useApp.setState({ online: false });
+      const left = await queued();
+      sends.forEach((spy, i) => expect(left[i] !== null || spy.mock.calls.length > 0).toBe(true));
+      expect(sends[0]!.mock.calls[0]?.[1]).toBe('pk'); // with the key it was queued with
+    } finally {
+      sends.forEach((spy) => spy.mockRestore());
+    }
+  });
+  it('"Log out anyway" (a wipe) removes them', async () => {
+    await signIn(A);
+    await queueAll();
+    await actions.logout(true);
+    expect(await queued()).toEqual([null, null, null]);
+  });
+  it('the logout question names them', () => {
+    expect(pendingWorkList(i18n.t, { ops: 0, files: 0, samples: 0, drafts: 0, acceptances: 2 })).toBe('2 confirmations or consents');
   });
 });
 

@@ -2829,7 +2829,9 @@
     "samples_one": "{{count}} लोकेशन",
     "samples_other": "{{count}} लोकेशन",
     "drafts_one": "{{count}} सहेजा गया ड्राफ़्ट",
-    "drafts_other": "{{count}} सहेजे गए ड्राफ़्ट"
+    "drafts_other": "{{count}} सहेजे गए ड्राफ़्ट",
+    "acceptances_one": "{{count}} पुष्टि या सहमति",
+    "acceptances_other": "{{count}} पुष्टियाँ या सहमतियाँ"
   },
   "notFound": {
     "title": "पेज नहीं मिला",

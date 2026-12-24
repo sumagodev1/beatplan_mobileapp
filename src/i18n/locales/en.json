@@ -2829,7 +2829,9 @@
     "samples_one": "{{count}} location point",
     "samples_other": "{{count}} location points",
     "drafts_one": "{{count}} saved draft",
-    "drafts_other": "{{count}} saved drafts"
+    "drafts_other": "{{count}} saved drafts",
+    "acceptances_one": "{{count}} confirmation or consent",
+    "acceptances_other": "{{count}} confirmations or consents"
   },
   "notFound": {
     "title": "Page not found",

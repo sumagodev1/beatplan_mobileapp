@@ -227,10 +227,24 @@ export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 
  * our server did not answer (round 5 (1)).
  */
 export type LockFallbackResult = 'SIGNED_OUT' | 'OFFLINE' | 'UNREACHABLE' | 'BLOCKED';
-export type PendingWork = { ops: number; files: number; samples: number; drafts: number; unknown?: true };
+export type PendingWork = {
+  ops: number; files: number; samples: number; drafts: number;
+  /** Round 5 (3): a queued profile confirmation (with its correction request), tracking consent or location disclosure. */
+  acceptances?: number;
+  unknown?: true;
+};
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
 export const PENDING_WORK_UNKNOWN = 'PENDING_WORK_UNKNOWN';
-export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples + w.drafts;
+export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples + w.drafts + (w.acceptances ?? 0);
+/**
+ * Round 5 (3): answers given on this phone and not on the server yet. Unsent work like the outbox: a session end that
+ * keeps the work keeps them (they go with the next sign-in of the same person); only a wipe — "Log out anyway", the
+ * confirmed switch to another person, a revocation with wipe — removes them. Consent is evidence: never lost silently.
+ */
+const QUEUED_ACCEPTANCE_KEYS = [KEYS.pendingProfileConfirm, KEYS.pendingLocationDisclosure, KEYS.pendingTrackingConsent] as const;
+async function removeQueuedAcceptances(): Promise<void> {
+  await Promise.all(QUEUED_ACCEPTANCE_KEYS.map((k) => kv.removeItem(k).catch(() => undefined)));
+}
 
 export class PreviousUserDataError extends Error {
   constructor(public readonly count: number) {
@@ -619,7 +633,7 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   // Third review of 12f7f38 (must 2): a part that cannot be read is "unknown", never "none".
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
-  const [ops, files, samples, drafts, comments] = await Promise.all([
+  const [ops, files, samples, drafts, comments, acceptances] = await Promise.all([
     orUnknown(engine.counts().then(unsyncedTotal)),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
@@ -630,9 +644,10 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
     orUnknown(gpsStore().count()),
     orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
     orUnknown(commentQueue.unsent().then((c) => c.length)),
+    orUnknown(Promise.all(QUEUED_ACCEPTANCE_KEYS.map((k) => kv.getItem(k))).then((v) => v.filter((x) => x !== null).length)),
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
-  return { ops: ops + comments, files, samples, drafts, ...(unknown ? { unknown: true as const } : {}) };
+  return { ops: ops + comments, files, samples, drafts, acceptances, ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**
@@ -1278,6 +1293,7 @@ export const actions = {
         }
         await wipeLocalEvidence();
         await wipeDatabase();
+        await removeQueuedAcceptances(); // round 5 (3): the previous person's answers go with their data
       }
       const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
       // PHASE4_CONTRACT §2/§7: a role without the mobile channel never gets a session on the phone.
@@ -1691,6 +1707,7 @@ export const actions = {
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
       await wipeDatabase();
+      await removeQueuedAcceptances(); // round 5 (3): "Log out anyway" — counted in the question before
     }
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
@@ -3815,8 +3832,10 @@ let revoking: Promise<void> | null = null;
 const SESSION_KEYS: WipeKeys = {
   sessionSecure: [KEYS.accessToken, KEYS.refreshToken],
   wipeSecure: [],
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.pendingProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingLocationDisclosure, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.pendingTrackingConsent, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
+  // Round 5 (3): the queued profile confirmation, location disclosure and tracking consent are unsent work — not here
+  // (QUEUED_ACCEPTANCE_KEYS, removed only with a wipe).
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingDecisions,
+    KEYS.trackingConfig, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
     // Security audit 4 P2: the work window and its start name the person (sign-out and wipe leave nothing of them).
     TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY],
   wipeKv: [],
@@ -3825,7 +3844,7 @@ const SESSION_KEYS: WipeKeys = {
 const REVOKE_WIPE_KEYS: WipeKeys = {
   ...SESSION_KEYS,
   wipeSecure: [KEYS.dbKey],
-  wipeKv: [KEYS.pushPendingOpen, KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild, KEYS.discoverBranding, KEYS.country],
+  wipeKv: [KEYS.pushPendingOpen, KEYS.orgCode, KEYS.lastUserId, KEYS.loginMethods, KEYS.passwordPolicy, KEYS.dismissedRecommendedBuild, KEYS.discoverBranding, KEYS.country, ...QUEUED_ACCEPTANCE_KEYS],
 };
 
 function resetSessionState(forgetOrg: boolean) {

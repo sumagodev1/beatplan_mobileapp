@@ -2829,7 +2829,9 @@
     "samples_one": "{{count}} लोकेशन",
     "samples_other": "{{count}} लोकेशन",
     "drafts_one": "{{count}} जतन केलेला मसुदा",
-    "drafts_other": "{{count}} जतन केलेले मसुदे"
+    "drafts_other": "{{count}} जतन केलेले मसुदे",
+    "acceptances_one": "{{count}} खात्री किंवा संमती",
+    "acceptances_other": "{{count}} खात्री किंवा संमती"
   },
   "notFound": {
     "title": "पान सापडले नाही",
