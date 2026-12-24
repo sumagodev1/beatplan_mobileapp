@@ -117,13 +117,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       monochromeImage: './assets/android-icon-monochrome.png',
     },
     // PHASE10 §2.6. No READ_MEDIA_IMAGES: the system photo picker needs none (D-6). No REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (D-15).
+    // The full list a store build may request (appConfig.test checks the prebuilt manifest against it): INTERNET is the
+    // template's; USE_BIOMETRIC / USE_FINGERPRINT come with expo-local-authentication (biometric unlock).
     permissions: [
       'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_LOCATION',
-      'CAMERA', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'VIBRATE',
+      'CAMERA', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'VIBRATE', 'INTERNET', 'USE_BIOMETRIC', 'USE_FINGERPRINT',
     ],
     blockedPermissions: [
       'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE', 'android.permission.RECORD_AUDIO',
       'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+      // Android report 1 A5: "Display over other apps" comes from Expo's Android template (main manifest), not from
+      // a feature of the app. Blocked for staging and production; a development (debug) build keeps it for React
+      // Native's developer tools (the template's debug manifest declares it for them too).
+      ...(APP_ENV === 'development' ? [] : ['android.permission.SYSTEM_ALERT_WINDOW']),
     ],
     ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
     predictiveBackGestureEnabled: false,

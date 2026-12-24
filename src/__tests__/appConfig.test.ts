@@ -4,6 +4,11 @@
  */
 import type { ExpoConfig } from 'expo/config';
 
+declare const __dirname: string;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { execFileSync } = require('child_process') as { execFileSync(file: string, args: string[], o: { cwd: string; env: Record<string, string>; encoding: 'utf8'; maxBuffer: number }): string };
+const resolve = (id: string) => (require as unknown as { resolve(id: string): string }).resolve(id);
+
 type Factory = (ctx: { config: Partial<ExpoConfig> }) => ExpoConfig;
 
 function load(envOver: Record<string, string | undefined>): ExpoConfig {
@@ -59,6 +64,36 @@ describe('app.config (§2.6, §6)', () => {
     for (const k of ['ACCESS_FINE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'FOREGROUND_SERVICE_LOCATION', 'CAMERA', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED']) expect(p).toContain(k);
     expect(p).not.toContain('REQUEST_IGNORE_BATTERY_OPTIMIZATIONS');
     expect(dev.android!.blockedPermissions).toEqual(expect.arrayContaining(['android.permission.RECORD_AUDIO', 'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']));
+  });
+
+  /**
+   * Android report 1 A5: what a build's main AndroidManifest requests, as `expo prebuild` writes it (Expo's template,
+   * the config plugins and our lists), read with `expo config --type introspect` — no native folder, nothing written.
+   */
+  function requested(env: Record<string, string | undefined>): { asked: string[]; removed: string[] } {
+    const merged: Record<string, string> = {};
+    for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) merged[k] = v;
+    const out = execFileSync(process.execPath, [resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
+      cwd: `${__dirname}/../..`, env: { ...merged, EXPO_NO_TELEMETRY: '1', CI: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    });
+    const json = JSON.parse(out.slice(out.indexOf('{'))) as { _internal: { modResults: { android: { manifest: { manifest: { 'uses-permission'?: { $: Record<string, string> }[] } } } } } };
+    const list = json._internal.modResults.android.manifest.manifest['uses-permission'] ?? [];
+    const name = (p: { $: Record<string, string> }) => p.$['android:name']!.replace(/^android\.permission\./, '');
+    return { asked: list.filter((p) => p.$['tools:node'] !== 'remove').map(name).sort(), removed: list.filter((p) => p.$['tools:node'] === 'remove').map(name).sort() };
+  }
+  const STAGING = { ...base, APP_ENV: 'staging', EXPO_PUBLIC_API_BASE_URL: 'https://staging.example.test/api/v1' };
+  const PRODUCTION = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.test/api/v1' };
+
+  it.each([['staging', STAGING], ['production', PRODUCTION]])('a %s build requests only the permissions on our list (no "Display over other apps")', (_name, env) => {
+    const ours = load(env).android!.permissions!;
+    const { asked, removed } = requested(env);
+    expect(asked.filter((p) => !ours.includes(p))).toEqual([]);
+    expect(asked).not.toContain('SYSTEM_ALERT_WINDOW');
+    expect(removed).toContain('SYSTEM_ALERT_WINDOW');
+  }, 60_000);
+
+  it('a development build keeps "Display over other apps" for React Native\'s developer tools', () => {
+    expect(dev.android!.blockedPermissions).not.toContain('android.permission.SYSTEM_ALERT_WINDOW');
   });
 
   it('plugins: camera without audio, location background, notifications, task manager, no-cache', () => {
