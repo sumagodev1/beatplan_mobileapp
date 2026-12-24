@@ -2022,37 +2022,30 @@ export const actions = {
   async discardUnsendableOp(operationId: string) {
     // Server wins: the server's copy is loaded right after, so this needs a connection (the Sync card says so).
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
-    const log = (o: OutboxOperation) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
-    // Simulator re-test (1): the changes that wait on this one (a completion after a refused check-in) go with it.
-    const dependents = await engine.dependentsOf(operationId);
-    // Simulator round 6 L6: a check-in whose day a correction settled (the server has its times) may go too.
     const all = await engine.listOperations();
     const target = all.find((o) => o.operationId === operationId);
-    // review of f098e13 (blocker): never the only copy of a check-out time the server's day does not have
+    // review of f098e13 (blocker): never the only copy of a check-out time the server's day does not have — also when
+    // the server has an earlier check-out (review of f1b789d): only keepServerCheckOut, confirmed, removes that one
     if (await keepsCheckOut(target, all)) return null;
-    const settled = await settledCheckIn(target, all);
-    const op = await engine.discard(operationId, (o) => (canDiscard(o) && !leftScopeIssue(o)) || (settled && o.entity === 'attendance' && o.op === 'CREATE' && refusedForGood(o)), log);
-    if (op) {
-      const removed = [op];
-      for (const d of dependents) {
-        const gone = await engine.discard(d.operationId, () => true, log);
-        if (gone) removed.push(gone);
-      }
-      // …and the photos / files those changes carried (never uploaded; nothing would send them now).
-      const orphaned = new Set<string>();
-      for (const r of removed) if (!(await engine.unsyncedOpsFor(r.entityId)).length) orphaned.add(r.entityId);
-      const store = new SqliteFileRefStore(syncDb);
-      const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
-      for (const f of files) await store.remove(f.id);
-      if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
-      for (const r of removed) await forgetFollowUp(r);
-      for (const r of removed) await keepFormAnswers(r, new Set(files.map((f) => f.id)));
-      for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
-      for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
-    }
-    await afterLocalWrite();
-    if (op) void actions.syncNow();
-    return op;
+    return removeUnsendable(operationId, await settledCheckIn(target, all));
+  },
+  /**
+   * Review of f1b789d: the server's day has an earlier check-out than this phone's; the person chose to keep the
+   * server's and confirmed it with both times. The server's day is read again first: if it is no longer what the dialog
+   * showed (another check-out, or none), nothing is removed ('CHANGED'). Only the check-in and that day's own changes go.
+   */
+  async keepServerCheckOut(checkInOperationId: string, seen: EarlierCheckOut): Promise<'REMOVED' | 'CHANGED'> {
+    if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
+    await engine.refetchDataset('attendance');
+    await actions.syncNow(true);
+    const all = await engine.listOperations();
+    const target = all.find((o) => o.operationId === checkInOperationId);
+    if (!target || target.entity !== 'attendance' || target.op !== 'CREATE' || typeof target.payload.date !== 'string') return 'CHANGED';
+    const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, target.payload.date).catch(() => []);
+    const now = earlierCheckOutOf(target, all, days);
+    const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+    if (!now || !same(now.serverOut, seen.serverOut) || !same(now.phoneOut, seen.phoneOut)) return 'CHANGED';
+    return (await removeUnsendable(checkInOperationId, true)) ? 'REMOVED' : 'CHANGED';
   },
   /**
    * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
@@ -2523,7 +2516,7 @@ export const actions = {
    */
   async correctionWaits(ops: readonly OutboxOperation[]): Promise<CorrectionWaits> {
     const checkIns = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED' && typeof o.payload.checkInAt === 'string');
-    if (!checkIns.some((o) => o.status === 'FAILED')) return { waits: {}, settled: [], applied: {}, corrected: [], keepsCheckOut: [] };
+    if (!checkIns.some((o) => o.status === 'FAILED')) return { waits: {}, settled: [], applied: {}, corrected: [], keepsCheckOut: [], earlier: {} };
     const dates = checkIns.map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
     const [rows, days] = await Promise.all([
       repos.fieldRecords.list('attendance_correction').catch(() => []),
@@ -2562,7 +2555,7 @@ export const actions = {
       const w = resolve(o, 0);
       if (w) waits[o.operationId] = w;
     }
-    const settledIds = settledCheckIns(ops, days, approvedCheckOutDatesOf(correctionStatesOf(ops, rows)));
+    const settledIds = settledCheckIns(ops, days);
     const settledOps = checkIns.filter((o) => settledIds.has(o.operationId));
     // review of f098e13 (blocker): the server has the day but not this check-out — the check-out card asks for it
     const keeps = checkIns.filter((o) => o.status === 'FAILED' && isFinalRefusal(o) && serverDates.has(String(o.payload.date ?? '')) && !settledIds.has(o.operationId) && !!unsentCheckOutOf(o, ops));
@@ -2583,7 +2576,13 @@ export const actions = {
         }
       }
     }
-    return { waits, settled: settledOps.map((o) => o.operationId), applied, corrected, keepsCheckOut: keeps.map((o) => o.operationId) };
+    // Review of f1b789d: the server's day has a check-out, but an earlier one than this phone's — the person chooses
+    const earlier: Record<string, EarlierCheckOut> = {};
+    for (const o of keeps) {
+      const e = earlierCheckOutOf(o, ops, days);
+      if (e) earlier[o.operationId] = e;
+    }
+    return { waits, settled: settledOps.map((o) => o.operationId), applied, corrected, keepsCheckOut: keeps.map((o) => o.operationId), earlier };
   },
   // ---------- PHASE10 N.10: custom records, standalone forms, drafts (§11.2, §3.3) ----------
   /** Published entities (`GET /entities`), last good copy offline. */
@@ -4378,7 +4377,12 @@ const refusedForGood = (o: OutboxOperation) => o.status === 'FAILED' && isFinalR
  * `applied`: those own changes (op id → date); `corrected`: dates with an approved request with times;
  * `keepsCheckOut`: refused check-ins the server has a day for without their check-out (no Remove; a new request).
  */
-export type CorrectionWaits = { waits: Record<string, { date: string; kind: 'GOES' | 'DAY' }>; settled: string[]; applied: Record<string, string>; corrected: string[]; keepsCheckOut: string[] };
+/** `earlier` (review of f1b789d): check-in op id → the server's earlier check-out and the phone's, for that day. */
+export type EarlierCheckOut = { serverOut: string; phoneOut: string };
+export type CorrectionWaits = {
+  waits: Record<string, { date: string; kind: 'GOES' | 'DAY' }>; settled: string[]; applied: Record<string, string>; corrected: string[]; keepsCheckOut: string[];
+  earlier: Record<string, EarlierCheckOut>;
+};
 /**
  * Simulator round 6 L6: what still waits (through dependsOn) on a refused check-in is only that day's own changes
  * (check-out, breaks) — no visit step, record or claim, which would be removed with it.
@@ -4397,19 +4401,43 @@ function onlyDayChangesWaitOn(checkIn: OutboxOperation, ops: readonly OutboxOper
   }
   return true;
 }
+/**
+ * The removal of a change that cannot be sent, with what waits on it and the files they carried. `checkInMayGo`: the
+ * caller checked that this refused check-in may go (its day settled, or the server's earlier check-out kept, confirmed).
+ */
+async function removeUnsendable(operationId: string, checkInMayGo: boolean): Promise<OutboxOperation | null> {
+  const log = (o: OutboxOperation) => syncRepos.opLog.add('DISCARDED_UNSENDABLE', o, { userId: get().bootstrap?.user.id ?? null, lastErrorCode: o.lastErrorCode ?? null, details: o.lastErrorDetails ?? null });
+  // Simulator re-test (1): the changes that wait on this one (a completion after a refused check-in) go with it.
+  const dependents = await engine.dependentsOf(operationId);
+  // Simulator round 6 L6: a check-in whose day a correction settled (the server has its times) may go too.
+  const op = await engine.discard(operationId, (o) => (canDiscard(o) && !leftScopeIssue(o)) || (checkInMayGo && o.entity === 'attendance' && o.op === 'CREATE' && refusedForGood(o)), log);
+  if (op) {
+    const removed = [op];
+    for (const d of dependents) {
+      const gone = await engine.discard(d.operationId, () => true, log);
+      if (gone) removed.push(gone);
+    }
+    // …and the photos / files those changes carried (never uploaded; nothing would send them now).
+    const orphaned = new Set<string>();
+    for (const r of removed) if (!(await engine.unsyncedOpsFor(r.entityId)).length) orphaned.add(r.entityId);
+    const store = new SqliteFileRefStore(syncDb);
+    const files = filesOfRemovedOps(await store.listAll(), removed.map((r) => r.payload), orphaned);
+    for (const f of files) await store.remove(f.id);
+    if (files.length) wipeEvidenceFiles(nativeFs, files.map((f) => resolveUri(f.localUri)), { folders: false });
+    for (const r of removed) await forgetFollowUp(r);
+    for (const r of removed) await keepFormAnswers(r, new Set(files.map((f) => f.id)));
+    for (const r of removed) await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+    for (const ds of new Set(removed.map((r) => DISCARD_REFETCH[r.entity]))) if (ds) await engine.refetchDataset(ds);
+  }
+  await afterLocalWrite();
+  if (op) void actions.syncNow();
+  return op;
+}
 /** Simulator round 6 L6: a refused check-in whose day the server now has (its correction was applied). */
 async function settledCheckIn(o: OutboxOperation | undefined, ops: readonly OutboxOperation[]): Promise<boolean> {
   if (!o || o.entity !== 'attendance' || o.op !== 'CREATE' || !refusedForGood(o) || typeof o.payload.date !== 'string') return false;
-  const [days, outApproved] = await Promise.all([repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []), approvedCheckOutDates(ops)]);
-  return settledCheckIns(ops, days, outApproved).has(o.operationId);
-}
-/** Round 7 S3: dates with an approved correction request that carried a check-out time (stored on this phone). */
-async function approvedCheckOutDates(ops: readonly OutboxOperation[]): Promise<Set<string>> {
-  const rows = await repos.fieldRecords.list('attendance_correction').catch(() => []);
-  return approvedCheckOutDatesOf(correctionStatesOf(ops, rows));
-}
-function approvedCheckOutDatesOf(states: readonly CorrectionState[]): Set<string> {
-  return new Set(states.filter((c) => c.status === 'APPROVED' && c.givesCheckOut).map((c) => c.date));
+  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []);
+  return settledCheckIns(ops, days).has(o.operationId);
 }
 /**
  * Review of f098e13 (blocker): a refused check-in the server has a day for, with its check-out still on this phone and
@@ -4417,8 +4445,8 @@ function approvedCheckOutDatesOf(states: readonly CorrectionState[]): Set<string
  */
 async function keepsCheckOut(o: OutboxOperation | undefined, ops: readonly OutboxOperation[]): Promise<boolean> {
   if (!o || o.entity !== 'attendance' || o.op !== 'CREATE' || typeof o.payload.date !== 'string' || !unsentCheckOutOf(o, ops)) return false;
-  const [days, outApproved] = await Promise.all([repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []), approvedCheckOutDates(ops)]);
-  return days.some((d) => d.date === o.payload.date) && !settledCheckIns(ops, days, outApproved).has(o.operationId);
+  const days = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, o.payload.date).catch(() => []);
+  return days.some((d) => d.date === o.payload.date) && !settledCheckIns(ops, days).has(o.operationId);
 }
 /**
  * Code review H1 re-check: a correction request an earlier build made wait for its day's check-in, refused
@@ -4512,11 +4540,8 @@ function correctionStatesOf(ops: readonly OutboxOperation[], rows: readonly { id
  * (one minute for the seconds a request without them cuts). A day given its check-in only (a request made while still
  * at work) keeps the check-out card, which asks for a new request with both times. With two check-ins of one date the
  * later one's check-out must be covered too. Only that day's own changes may wait on it (never a visit step).
- * Round 7 S3: also when the server's day has a check-out and an approved request of that date carried a check-out time
- * (whatever the time: a forgotten check-out corrected to an earlier one). A server check-out without such a request (the
- * day close) does not settle it.
  */
-function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[], outApproved: ReadonlySet<string> = new Set()): Set<string> {
+function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[]): Set<string> {
   const out = new Set<string>();
   const refused = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && refusedForGood(o) && typeof o.payload.date === 'string');
   for (const ci of refused) {
@@ -4529,9 +4554,21 @@ function settledCheckIns(ops: readonly OutboxOperation[], days: readonly { date:
     }
     const outAt = Date.parse(checkOutAt(checkOut));
     if (theirs.some((d) => d.checkOutAt && Number.isFinite(outAt) && Date.parse(d.checkOutAt) >= outAt - 60_000)) out.add(ci.operationId);
-    else if (outApproved.has(String(ci.payload.date)) && theirs.some((d) => !!d.checkOutAt)) out.add(ci.operationId);
   }
   return out;
+}
+/**
+ * Review of f1b789d: the server's day has a check-out, but an earlier one (by more than a minute) than this phone's
+ * unsent check-out — not settled, not "no check-out": the person chooses (a correction, or keep the server's). Only for
+ * a refused check-in that only its day's own changes wait on (never a visit step). The server's latest check-out counts.
+ */
+function earlierCheckOutOf(ci: OutboxOperation, ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[]): EarlierCheckOut | null {
+  if (ci.entity !== 'attendance' || ci.op !== 'CREATE' || !refusedForGood(ci) || typeof ci.payload.date !== 'string' || !onlyDayChangesWaitOn(ci, ops)) return null;
+  if (settledCheckIns(ops, days).has(ci.operationId)) return null;
+  const checkOut = unsentCheckOutOf(ci, ops);
+  const outs = days.filter((d) => d.date === ci.payload.date && d.checkOutAt).map((d) => d.checkOutAt!).sort((a, b) => Date.parse(a) - Date.parse(b));
+  if (!checkOut || !outs.length) return null;
+  return { serverOut: outs.at(-1)!, phoneOut: checkOutAt(checkOut) };
 }
 /** The check-out of a day still on this phone (null: none). */
 function unsentCheckOutOf(checkIn: OutboxOperation, ops: readonly OutboxOperation[]): OutboxOperation | null {

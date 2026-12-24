@@ -635,7 +635,14 @@
     "checkInKeepsCheckOut": "Your check-out of {{date}} waits on this check-in and is not on the server, so it stays on this phone until a correction gives the day its check-out.",
     "correctionRejectedClosed": "The last correction of {{date}} was rejected, and the time to ask for a correction of that day is over.",
     "dayChangeMarkedByCorrection": "{{date}} was marked by a correction without times, so this change cannot be added on its own. It waits on that day's check-in and goes with it. A correction carries only the check-in and check-out times: ask for an {{attendance}} correction with your times.",
-    "dayChangeNotOnServer": "The server has {{date}} without your check-out. This change waits on that day's check-in and goes with it. A correction carries only the check-in and check-out times: ask for an {{attendance}} correction with your check-out time."
+    "dayChangeNotOnServer": "The server has {{date}} without your check-out. This change waits on that day's check-in and goes with it. A correction carries only the check-in and check-out times: ask for an {{attendance}} correction with your check-out time.",
+    "serverHasEarlierCheckOut": "The server has {{serverTime}} as your check-out of {{date}}. This phone recorded {{phoneTime}}.",
+    "dayChangeServerHasCheckOut": "This change of {{date}} waits on that day's check-in and goes with it. The server has another check-out time for that day: choose on the check-out card.",
+    "keepServerCheckOut": "Keep {{serverTime}} and remove this one",
+    "keepServerCheckOutTitle": "Keep the server's check-out?",
+    "keepServerCheckOutBody": "The server keeps {{serverTime}} as your check-out of {{date}}. The check-out at {{phoneTime}} recorded on this phone is removed, together with the check-in and that day's other changes waiting on this phone. This cannot be undone.",
+    "keepServerCheckOutConfirm": "Remove {{phoneTime}}",
+    "keepServerCheckOutChanged": "The server's day {{date}} changed in the meantime, so nothing was removed. Look at the card again."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

@@ -2,7 +2,7 @@ import { TrackingStatusCard } from '../../../ui/tracking';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, engine, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, engine, repos, useApp, useOrgToday, type EarlierCheckOut } from '../../../core/app';
 import { canRequestCorrection } from '../../../core/authz';
 import { correctionAllowed } from '../../../core/tracking/holds';
 import { isCode } from '../../../core/codes';
@@ -191,6 +191,7 @@ export default function SyncCentre() {
           settledIds={corrWaits.data?.settled ?? NONE}
           correctedDates={corrWaits.data?.corrected ?? NONE}
           keepsCheckOutIds={corrWaits.data?.keepsCheckOut ?? NONE}
+          earlierCheckOuts={corrWaits.data?.earlier ?? NO_EARLIER}
           errorText={(c, details) => errorText(new ApiError(toErrorCode(c), '', false, details))}
         />
       ))}
@@ -275,7 +276,9 @@ const appliedKey = (kind: keyof typeof APPLIED_KEYS, date: string, corrected: re
  * (a check-out, a break, field work); `checkOut` = the day's real check-out still on this phone. Only that one gives a
  * check-out time — to the text, the filled-in request and its exact time — whichever card of the day opens the request.
  */
-function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE, corrected = NONE }: { op: OutboxOperation; change?: OutboxOperation | null; checkOut?: OutboxOperation | null; settled?: readonly string[]; corrected?: readonly string[] }) {
+function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE, corrected = NONE, earlier = null }: {
+  op: OutboxOperation; change?: OutboxOperation | null; checkOut?: OutboxOperation | null; settled?: readonly string[]; corrected?: readonly string[]; earlier?: EarlierCheckOut | null;
+}) {
   const { t, i18n } = useTranslation();
   const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
   const me = useApp((s) => s.bootstrap?.user.id ?? null);
@@ -315,7 +318,10 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
     <>
       {change && !cardIsCheckOut ? (
         // Round 7 S2: a break / field work held on the check-in has no check-out time of its own
-        <Body testID="op-day-change-held">{t(checkInMarkedByCorrection(op) ? 'sync.dayChangeMarkedByCorrection' : 'sync.dayChangeNotOnServer', { date: when })}</Body>
+        <Body testID="op-day-change-held">{t(checkInMarkedByCorrection(op) ? 'sync.dayChangeMarkedByCorrection' : earlier ? 'sync.dayChangeServerHasCheckOut' : 'sync.dayChangeNotOnServer', { date: when })}</Body>
+      ) : change && earlier ? (
+        // Review of f1b789d: the server's day has an earlier check-out than this phone's — both said, the person chooses
+        <Body testID="op-server-has-earlier-check-out">{t('sync.serverHasEarlierCheckOut', { date: when, serverTime: formatTime(earlier.serverOut, i18n.language), phoneTime: formatTime(earlier.phoneOut, i18n.language) })}</Body>
       ) : change && !checkInMarkedByCorrection(op) ? (
         // Review of f098e13 (blocker): the server has the day without this check-out (a request with the check-in only)
         <Body testID="op-check-out-not-on-server">{t(outAt ? 'sync.checkOutNotOnServer' : 'sync.checkOutNotOnServerNoTime', { date: when, time: outAt ? formatTime(outAt, i18n.language) : '' })}</Body>
@@ -348,6 +354,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
           }
         />
       ) : null}
+      {change && cardIsCheckOut && earlier ? <KeepServerCheckOut checkIn={op} earlier={earlier} date={when} /> : null}
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: change ? `${DEPENDENCY_REFUSED} · ${String((op.lastErrorDetails as { reason?: unknown } | null)?.reason ?? op.lastErrorCode)}` : op.lastErrorCode })}</Body>
     </>
   );
@@ -362,6 +369,43 @@ function recordLink(op: OutboxOperation, entityKey: string | null): { pathname: 
   return null;
 }
 /** The time of a queued check-out: what the phone recorded (its local change), else when it was made. */
+/**
+ * Review of f1b789d: "Keep <server time> and remove this one" — asks first, naming both times again; the action reads
+ * the server's day again and removes nothing when it changed in the meantime.
+ */
+function KeepServerCheckOut({ checkIn, earlier, date }: { checkIn: OutboxOperation; earlier: EarlierCheckOut; date: string }) {
+  const { t, i18n } = useTranslation();
+  const online = useApp((s) => s.online);
+  const [busy, setBusy] = useState(false);
+  const times = { date, serverTime: formatTime(earlier.serverOut, i18n.language), phoneTime: formatTime(earlier.phoneOut, i18n.language) };
+  const keep = async () => {
+    setBusy(true);
+    try {
+      const outcome = await actions.keepServerCheckOut(checkIn.operationId, earlier);
+      if (outcome === 'CHANGED') Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutChanged', { date }));
+    } catch {
+      Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.discardNeedsConnection'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button
+      testID="op-keep-server-check-out"
+      icon="trash"
+      variant="secondary"
+      title={t('sync.keepServerCheckOut', times)}
+      loading={busy}
+      disabled={busy || !online}
+      onPress={() =>
+        Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutBody', times), [
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('sync.keepServerCheckOutConfirm', times), style: 'destructive', onPress: () => void keep() },
+        ])
+      }
+    />
+  );
+}
 /** Round 7 S2: a check-out — never a break or field work, whose times are not check-out times. */
 function isRealCheckOut(o: OutboxOperation): boolean {
   return o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true;
@@ -377,9 +421,10 @@ function checkOutTimeOf(op: OutboxOperation): string | null {
 }
 
 const NONE: readonly string[] = [];
-function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], head = null, dayCheckOut = null, waitsForCorrection = null, appliedDate = null, settledIds = NONE, correctedDates = NONE, keepsCheckOutIds = NONE, errorText }: {
+const NO_EARLIER: Readonly<Record<string, EarlierCheckOut>> = {};
+function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, dependents = 0, sameCustomer = [], head = null, dayCheckOut = null, waitsForCorrection = null, appliedDate = null, settledIds = NONE, correctedDates = NONE, keepsCheckOutIds = NONE, earlierCheckOuts = NO_EARLIER, errorText }: {
   op: OutboxOperation; recordName: string | null; waiting: boolean; waitsForCheckIn?: { date: string | null } | null; laterEdits: number; dependents?: number; sameCustomer?: readonly OutboxOperation[];
-  head?: OutboxOperation | null; dayCheckOut?: OutboxOperation | null; waitsForCorrection?: { date: string; kind: 'GOES' | 'DAY' } | null; appliedDate?: string | null; settledIds?: readonly string[]; correctedDates?: readonly string[]; keepsCheckOutIds?: readonly string[]; errorText: (code: string, details?: unknown) => string;
+  head?: OutboxOperation | null; dayCheckOut?: OutboxOperation | null; waitsForCorrection?: { date: string; kind: 'GOES' | 'DAY' } | null; appliedDate?: string | null; settledIds?: readonly string[]; correctedDates?: readonly string[]; keepsCheckOutIds?: readonly string[]; earlierCheckOuts?: Readonly<Record<string, EarlierCheckOut>>; errorText: (code: string, details?: unknown) => string;
 }) {
   const { t, i18n } = useTranslation();
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
@@ -633,7 +678,7 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
           <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: op.lastErrorCode })}</Body>
         </>
       ) : behindCorrection ? (
-        <MarkedByCorrection op={behindCorrection} change={op} checkOut={dayCheckOut} settled={settledIds} corrected={correctedDates} />
+        <MarkedByCorrection op={behindCorrection} change={op} checkOut={dayCheckOut} settled={settledIds} corrected={correctedDates} earlier={earlierCheckOuts[behindCorrection.operationId] ?? null} />
       ) : applied ? (
         <>
           <Body testID="op-correction-applied">{t(appliedKey(op.payload.checkOut === true ? 'checkOut' : 'change', applied, correctedDates), { date: formatDate(applied, i18n.language) })}</Body>

@@ -26,8 +26,7 @@ import type { OutboxOperation } from '../sync/types';
 import { DEFAULT_RETENTION_DAYS, type HeldDay } from './buffer';
 
 /** One of my correction requests: its date, status (null: not sent yet) and whether it asks for a check-in time. */
-/** `givesCheckOut` (round 7 S3): the request carried a check-out time. */
-export type CorrectionState = { date: string; status: string | null; givesCheckIn: boolean; givesCheckOut?: boolean };
+export type CorrectionState = { date: string; status: string | null; givesCheckIn: boolean };
 const DECIDED_AGAINST = new Set(['REJECTED', 'CANCELLED']);
 const isCheckIn = (o: OutboxOperation) => o.entity === 'attendance' && o.op === 'CREATE';
 const at = (o: OutboxOperation) => (typeof o.payload.checkInAt === 'string' ? o.payload.checkInAt : null);
@@ -42,13 +41,9 @@ export function correctableDate(o: OutboxOperation): string | null {
 
 /** A stored correction request (push result, `GET /mobile/attendance/corrections` row or the phone's own) → its state. */
 export function correctionState(record: Record<string, unknown>): CorrectionState {
-  const requested = (record.requested ?? null) as { checkInAt?: unknown; checkOutAt?: unknown } | null;
+  const requested = (record.requested ?? null) as { checkInAt?: unknown } | null;
   const inAt = record.requestedCheckInAt ?? requested?.checkInAt ?? null;
-  const outAt = record.requestedCheckOutAt ?? requested?.checkOutAt ?? null;
-  return {
-    date: typeof record.date === 'string' ? record.date : '', status: typeof record.status === 'string' ? record.status : null,
-    givesCheckIn: typeof inAt === 'string' && inAt !== '', givesCheckOut: typeof outAt === 'string' && outAt !== '',
-  };
+  return { date: typeof record.date === 'string' ? record.date : '', status: typeof record.status === 'string' ? record.status : null, givesCheckIn: typeof inAt === 'string' && inAt !== '' };
 }
 
 /**

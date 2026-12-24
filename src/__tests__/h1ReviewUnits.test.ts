@@ -241,13 +241,9 @@ describe('#6 which days\' points stay on the phone', () => {
     expect(trackingHolds([closed()], [], new Set(['2026-12-23']), 90, NOW)).toHaveLength(1);
   });
   it('correctionState reads the server row (requested.checkInAt), a push result and the phone\'s own request', () => {
-    const no = { givesCheckOut: false };
-    expect(correctionState({ date: '2026-12-24', status: 'PENDING', requested: { checkInAt: IN, checkOutAt: null } })).toEqual({ ...c('PENDING'), ...no });
-    expect(correctionState({ date: '2026-12-24', requestedCheckInAt: IN })).toEqual({ ...c(null), ...no });
-    expect(correctionState({ date: '2026-12-24', status: 'APPROVED', kind: 'MARK_PRESENT', requested: {} })).toEqual({ ...c('APPROVED', '2026-12-24', false), ...no });
-    // round 7 S3: a check-out time carried (server row or the phone's own request)
-    expect(correctionState({ date: '2026-12-24', status: 'APPROVED', requested: { checkInAt: IN, checkOutAt: IN } }).givesCheckOut).toBe(true);
-    expect(correctionState({ date: '2026-12-24', kind: 'MISSED_CHECK_OUT', requestedCheckOutAt: IN })).toEqual({ ...c(null, '2026-12-24', false), givesCheckOut: true });
+    expect(correctionState({ date: '2026-12-24', status: 'PENDING', requested: { checkInAt: IN, checkOutAt: null } })).toEqual(c('PENDING'));
+    expect(correctionState({ date: '2026-12-24', requestedCheckInAt: IN })).toEqual(c(null));
+    expect(correctionState({ date: '2026-12-24', status: 'APPROVED', kind: 'MARK_PRESENT', requested: {} })).toEqual(c('APPROVED', '2026-12-24', false));
   });
   it('marked by a correction / refused twice: held for the correction as well', () => {
     expect(trackingHolds([checkIn({ status: 'FAILED', lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'MARKED_BY_CORRECTION', date: '2026-12-24' } })], [], NONE, 90, NOW)[0]!.reason).toBe('CORRECTION');
