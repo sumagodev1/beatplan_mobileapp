@@ -291,6 +291,19 @@ describe('approval detail', () => {
     expect(order.slice(0, 2)).toEqual(['approval-record-item_name', 'approval-record-tags']);
   });
 
+  it('H5 L4: a claim\'s amounts by type as the server sends them (a list of { typeCode, amount }) are said, never "Details on the web"', async () => {
+    const data = { number: 'CLM-1', totalAmount: 4200, currency: 'INR', byType: [{ typeCode: 'TA_DA', amount: 1200 }, { typeCode: 'LODGING', amount: 3000 }] };
+    const d = { ...detail, entityKey: 'expense_claim', record: { ...detail.record!, entityKey: 'expense_claim', data }, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'expense_claim' }, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    const row = await screen.findByTestId('approval-record-byType');
+    expect(row.props.accessibilityLabel).not.toContain(tr('approvals.moreOnWeb'));
+    expect(row.props.accessibilityLabel).toMatch(/1,200/);
+    expect(row.props.accessibilityLabel).toMatch(/3,000/);
+    expect(row.props.accessibilityLabel).not.toMatch(/TA_DA|LODGING/);
+  });
+
   it('record dataSource (§11.8.4): SNAPSHOT → "as submitted" note with the values; HIDDEN → a note, no values (en / hi / mr)', async () => {
     const snap = { ...detail, record: { ...detail.record!, dataSource: 'SNAPSHOT' as const } };
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: snap, box: 'mine', fetchedAt: 1 });
