@@ -1994,9 +1994,9 @@
     },
     "why": {
       "location": "Needed to check in, verify {{visit}} places and add {{customers}} with their location.",
-      "backgroundPeriodic": "Your organization records your location during working hours, every {{minutes}} min, while your day is open.",
-      "backgroundLive": "Your organization shows your live location to your {{manager}} during working hours, while your day is open.",
-      "backgroundGeofence": "Your organization records when you enter or leave work areas during working hours.",
+      "backgroundPeriodic": "Your organization records your location during working hours, every {{minutes}} min, while your day is open — also when the app is closed or not in use.",
+      "backgroundLive": "Your organization shows your live location to your {{manager}} during working hours, while your day is open — also when the app is closed or not in use.",
+      "backgroundGeofence": "Your organization records when you enter or leave work areas during working hours — also when the app is closed or not in use.",
       "camera": "Used for {{attendance}} selfies, {{visit}} photos, receipts and scanning codes.",
       "photos": "Lets you attach photos you choose as evidence or receipts.",
       "notifications": "{{approval}} requests, {{tasks}} and reminders reach you even when the app is closed.",

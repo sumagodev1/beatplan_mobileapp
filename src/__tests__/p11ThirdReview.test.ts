@@ -1,9 +1,11 @@
 /**
  * Third review of 12f7f38 — pure cases.
+ * (6) The background location explanations say that location is also recorded when the app is closed or not in use.
  * (3) offDutyRanges: a server check-in of a later day than the check-out's own day, but not later than the check-out's
  *     time, makes the range unsure: the points are kept (unsent) or sent as before (accepted with CLOCK_SKEW).
  */
 import { offDutyRanges } from '../core/app';
+import i18n from '../i18n';
 
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 jest.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1, getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(async () => undefined), deleteItemAsync: jest.fn(async () => undefined) }));
@@ -29,5 +31,15 @@ describe('(3) off duty: the next day began on the server before this check-out\'
   it('controls: the same day on the server, or no server check-in → sure as before', () => {
     expect(offDutyRanges([inn, { ...out, status: 'FAILED', lastErrorCode: 'X' }] as never, [])[0]!.keep).toBeUndefined();
     expect(offDutyRanges([inn, { ...out, status: 'FAILED', lastErrorCode: 'X' }] as never, [{ id: 'd0', date: '2026-12-23', checkInAt: '2026-12-23T03:30:00.000Z' }])[0]!.keep).toBeUndefined();
+  });
+});
+
+describe('(6) background location: recorded also when the app is closed or not in use', () => {
+  const closed: Record<string, RegExp> = { en: /also when the app is closed or not in use/, hi: /ऐप बंद होने या इस्तेमाल न होने पर भी/, mr: /ॲप बंद असतानाही किंवा वापरात नसतानाही/ };
+  it.each(['en', 'hi', 'mr'])('%s: periodic, live and geofence', (lng) => {
+    const t = i18n.getFixedT(lng);
+    for (const key of ['backgroundPeriodic', 'backgroundLive', 'backgroundGeofence']) {
+      expect(t(`perm.why.${key}`, { minutes: 10, manager: 'M', manager_obl: 'M' })).toMatch(closed[lng]!);
+    }
   });
 });
