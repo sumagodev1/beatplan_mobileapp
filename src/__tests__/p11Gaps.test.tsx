@@ -514,6 +514,31 @@ describe('review of 7eb7d14 (5): the tracking window closes before the check-out
     expect((await actions.workingDay()).day?.checkOutAt ?? null).toBeNull();
     expect((await loadTrackingWindow()).active).toBe(true);
   });
+  it('second review (3): the database cannot be opened for the check-out → the window is decided again too', async () => {
+    await trackingOn();
+    await actions.attendanceCheckIn(LOC);
+    await actions.syncTracking();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const database = require('../core/db/database') as typeof import('../core/db/database');
+    const real = database.getDb;
+    let armed = true;
+    const spy = jest.spyOn(database, 'getDb').mockImplementation(async () => {
+      // the first opening after the window was closed for the check-out fails
+      if (armed && !(await loadTrackingWindow()).active) {
+        armed = false;
+        throw new Error('database locked');
+      }
+      return real();
+    });
+    try {
+      await expect(actions.attendanceCheckOut(LOC)).rejects.toThrow('database locked');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(armed).toBe(false);
+    expect((await actions.workingDay()).day?.checkOutAt ?? null).toBeNull();
+    expect((await loadTrackingWindow()).active).toBe(true);
+  });
 });
 
 describe('G5 the small Sync points', () => {

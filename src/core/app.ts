@@ -2981,8 +2981,9 @@ export const actions = {
     // recording a day that is over. Saving the check-out does not depend on it; if the save fails, the window is decided
     // again from the day as it is (still open).
     await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
-    const db = await getDb();
     try {
+      // Second review (3): opening the database belongs inside — if it throws, the window is decided again too
+      const db = await getDb();
       await db.withTransactionAsync(async () => {
         // Code review H1 #7: the day is read again here, after the position wait — its check-in may have moved to a new id
         // meanwhile (re-key after DUPLICATE); the check-out goes on the id the check-in has now.
