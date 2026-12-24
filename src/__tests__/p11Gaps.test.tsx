@@ -22,7 +22,7 @@ import type { BreakState } from '../core/fieldwork/breaks';
 import { KEYS } from '../core/storage';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
-import { trackingBuffer } from '../core/tracking/sink';
+import { loadTrackingWindow, trackingBuffer } from '../core/tracking/sink';
 import * as appModule from '../core/app';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { orgTimeZone, zonedParts } from '../core/orgTime';
@@ -479,6 +479,35 @@ describe('review of 7eb7d14 (3, 4): an off-duty time never deletes on a guess', 
     await trackingOn();
     await actions.syncTracking();
     expect(mem.rows.filter((x) => work.includes(x.t)).length).toBe(4);
+  });
+});
+
+describe('review of 7eb7d14 (5): the tracking window closes before the check-out is saved', () => {
+  it('when the check-out is written, the window is already inactive (a kill in between records nothing more)', async () => {
+    await trackingOn();
+    await actions.attendanceCheckIn(LOC);
+    await actions.syncTracking();
+    expect((await loadTrackingWindow()).active).toBe(true);
+    const seen: boolean[] = [];
+    const real = engine.enqueue.bind(engine);
+    const spy = jest.spyOn(engine, 'enqueue').mockImplementation(async (input) => {
+      if (input.payload?.checkOut === true) seen.push((await loadTrackingWindow()).active);
+      return real(input);
+    });
+    await actions.attendanceCheckOut(LOC);
+    spy.mockRestore();
+    expect(seen).toEqual([false]);
+    expect((await ops()).filter((o) => o.payload.checkOut === true)).toHaveLength(1);
+  });
+  it('a check-out whose save fails leaves the day open and the window decided again (active)', async () => {
+    await trackingOn();
+    await actions.attendanceCheckIn(LOC);
+    await actions.syncTracking();
+    const spy = jest.spyOn(engine, 'enqueue').mockRejectedValueOnce(new Error('disk full'));
+    await expect(actions.attendanceCheckOut(LOC)).rejects.toThrow('disk full');
+    spy.mockRestore();
+    expect((await actions.workingDay()).day?.checkOutAt ?? null).toBeNull();
+    expect((await loadTrackingWindow()).active).toBe(true);
   });
 });
 

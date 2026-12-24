@@ -2903,23 +2903,32 @@ export const actions = {
     // points stored after it are off duty, whatever the clock said
     const lastPointId = await gpsBuffer().newestId().then((n) => n ?? 0, () => null);
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
+    // Review of 7eb7d14 (5): the window closes BEFORE the check-out is saved — an app killed in between never goes on
+    // recording a day that is over. Saving the check-out does not depend on it; if the save fails, the window is decided
+    // again from the day as it is (still open).
+    await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
     const db = await getDb();
-    await db.withTransactionAsync(async () => {
-      // Code review H1 #7: the day is read again here, after the position wait — its check-in may have moved to a new id
-      // meanwhile (re-key after DUPLICATE); the check-out goes on the id the check-in has now.
-      const a = await dayInTransaction(first);
-      await repos.attendance.upsert({ ...a, ...patch });
-      // Depends on the check-in CREATE reaching the server first.
-      const ops = await engine.listOperations();
-      const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
-      // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
-      const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
-      const next = await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: { ...patch, lastPointId } });
-      // Security audit 3 A2: a check-out the server refused as too early is replaced by this one (same transaction);
-      // what waited on it (the next day's check-in) now waits on this one.
-      const early = ops.filter((o) => o.entityId === a.id && earlyCheckOut(o));
-      if (early.length) await engine.closeForRecreate(early, next.operationId);
-    });
+    try {
+      await db.withTransactionAsync(async () => {
+        // Code review H1 #7: the day is read again here, after the position wait — its check-in may have moved to a new id
+        // meanwhile (re-key after DUPLICATE); the check-out goes on the id the check-in has now.
+        const a = await dayInTransaction(first);
+        await repos.attendance.upsert({ ...a, ...patch });
+        // Depends on the check-in CREATE reaching the server first.
+        const ops = await engine.listOperations();
+        const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
+        // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
+        const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
+        const next = await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: { ...patch, lastPointId } });
+        // Security audit 3 A2: a check-out the server refused as too early is replaced by this one (same transaction);
+        // what waited on it (the next day's check-in) now waits on this one.
+        const early = ops.filter((o) => o.entityId === a.id && earlyCheckOut(o));
+        if (early.length) await engine.closeForRecreate(early, next.operationId);
+      });
+    } catch (e) {
+      await actions.syncTracking().catch(() => undefined);
+      throw e;
+    }
     await afterLocalWrite();
     await actions.syncTracking();
   },
