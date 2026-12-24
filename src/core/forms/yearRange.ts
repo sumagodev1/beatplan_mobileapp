@@ -12,10 +12,34 @@ export type YearRange = { readonly minYear: number; readonly maxYear: number };
 export const DEFAULT_YEAR_RANGE: YearRange = Object.freeze({ minYear: 1900, maxYear: 2199 });
 
 let current: YearRange = DEFAULT_YEAR_RANGE;
-/** The range the phone checks against (the server's last named one, else the default). */
-export const yearRange = (): YearRange => current;
-export function setYearRange(r: YearRange | null): void {
-  current = r && Number.isInteger(r.minYear) && Number.isInteger(r.maxYear) && r.minYear <= r.maxYear ? Object.freeze({ ...r }) : DEFAULT_YEAR_RANGE;
+let until: number | null = null;
+/**
+ * Second review of 7eb7d14..db2af86 (5): a range learned from a refusal lasts this long; then the default applies again
+ * until the server names a range anew. So a range the organization widened is never held back by an old refusal.
+ */
+export const LEARNED_YEAR_RANGE_MS = 24 * 3_600_000;
+/** The range the phone checks against (the server's last named one while it lasts, else the default). */
+export function yearRange(now = Date.now()): YearRange {
+  if (until !== null && now >= until) {
+    current = DEFAULT_YEAR_RANGE;
+    until = null;
+  }
+  return current;
+}
+/** `expiresAt`: when the range stops counting (null: until replaced). */
+export function setYearRange(r: YearRange | null, expiresAt: number | null = null): void {
+  const ok = !!r && Number.isInteger(r.minYear) && Number.isInteger(r.maxYear) && r.minYear <= r.maxYear;
+  current = ok ? Object.freeze({ minYear: r!.minYear, maxYear: r!.maxYear }) : DEFAULT_YEAR_RANGE;
+  until = ok ? expiresAt : null;
+}
+/** What is stored on the phone: the range and when it was learned. */
+export type LearnedYearRange = YearRange & { learnedAt: number };
+/** A stored range, while it still counts (a range stored without its time by an earlier build no longer does). */
+export function restoreYearRange(stored: Partial<LearnedYearRange> | null | undefined, now = Date.now()): void {
+  const at = stored?.learnedAt;
+  if (stored && typeof at === 'number' && Number.isFinite(at) && at <= now && now - at < LEARNED_YEAR_RANGE_MS) {
+    setYearRange(stored as YearRange, at + LEARNED_YEAR_RANGE_MS);
+  } else setYearRange(null);
 }
 
 const RANGE_TEXT = /year from (\d{1,5}) to (\d{1,5})/i;

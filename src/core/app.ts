@@ -2,7 +2,7 @@
  * App composition root: wires storage, API (mock or live), sync engine and stores.
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
-import { setYearRange, yearRange, yearRangeIn, type YearRange } from './forms/yearRange';
+import { LEARNED_YEAR_RANGE_MS, restoreYearRange, setYearRange, yearRangeIn, type LearnedYearRange } from './forms/yearRange';
 import { COMMENT_QUEUE, CommentQueue } from './mine/commentQueue';
 import { customerTimelineSchema, localSubmission, mergeSubmissions, mySubmissionPageSchema, type CustomerPhoto, type MySubmission, type QueuedComment, type SubmissionRow } from './mine/reads';
 import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
@@ -391,9 +391,11 @@ export const SESSION_LEVEL_CALLS: ReadonlySet<string> = new Set(['refresh', 'me'
 /** Phase 11: the server named its year range in a refusal — the phone checks against it from now on (kept). */
 function learnYearRange(details: unknown): void {
   const r = yearRangeIn(details);
-  if (!r || (r.minYear === yearRange().minYear && r.maxYear === yearRange().maxYear)) return;
-  setYearRange(r);
-  void kv.setJSON(KEYS.yearRange, r).catch(() => undefined);
+  if (!r) return;
+  // Second review (5): learned for a day (each refusal that names it renews it); then the default again
+  const learnedAt = Date.now();
+  setYearRange(r, learnedAt + LEARNED_YEAR_RANGE_MS);
+  void kv.setJSON(KEYS.yearRange, { minYear: r.minYear, maxYear: r.maxYear, learnedAt } satisfies LearnedYearRange).catch(() => undefined);
 }
 function onApiError(e: unknown, method?: string) {
   if (!(e instanceof ApiError)) return;
@@ -932,7 +934,7 @@ export const actions = {
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Phase 11: the year range the server last named (forms/yearRange); the default until it names one
-    setYearRange(await kv.getJSON<YearRange>(KEYS.yearRange).catch(() => null));
+    restoreYearRange(await kv.getJSON<LearnedYearRange>(KEYS.yearRange).catch(() => null));
     // Session restore (works offline: data and bootstrap are local).
     // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
     const storedToken = await secure.get(KEYS.accessToken);

@@ -14,7 +14,7 @@ import { actions, engine, repos, todayStr, useApp } from '../core/app';
 import { emptyCustomer, type CustomerInput, EDITABLE_FIELDS } from '../core/customers/record';
 import { getDb } from '../core/db/database';
 import { orgTimeZone, zonedInstant } from '../core/orgTime';
-import { DEFAULT_YEAR_RANGE, setYearRange, yearRange, yearRangeErrors, yearRangeIn } from '../core/forms/yearRange';
+import { DEFAULT_YEAR_RANGE, LEARNED_YEAR_RANGE_MS, restoreYearRange, setYearRange, yearRange, yearRangeErrors, yearRangeIn } from '../core/forms/yearRange';
 import { evaluate } from '../core/forms/engine';
 import type { FormSchema } from '../core/forms/types';
 import { mockYearIssues } from '../core/api/mockApi';
@@ -150,6 +150,20 @@ describe('the year check on the phone', () => {
     expect(yearRangeIn({ reason: 'OTHER' })).toBeNull();
     setYearRange({ minYear: 1950, maxYear: 2100 });
     expect(evaluate(schema, { openedOn: '1920-01-01' }, { today, years: { previous: {} } }).errors).toEqual([expect.objectContaining({ params: expect.objectContaining({ from: 1950, to: 2100 }) })]);
+  });
+  it('second review (5): a range learned from a refusal lasts a day, then the default again (a widened range is not held back)', () => {
+    const now = Date.now();
+    setYearRange({ minYear: 1950, maxYear: 2100 }, now + LEARNED_YEAR_RANGE_MS);
+    expect(yearRange(now + LEARNED_YEAR_RANGE_MS - 1)).toEqual({ minYear: 1950, maxYear: 2100 });
+    expect(yearRange(now + LEARNED_YEAR_RANGE_MS)).toEqual(DEFAULT_YEAR_RANGE);
+    // what the phone stored: still counts within the day, not after it, and not without its time (an earlier build)
+    restoreYearRange({ minYear: 1950, maxYear: 2100, learnedAt: now - 3_600_000 }, now);
+    expect(yearRange(now)).toEqual({ minYear: 1950, maxYear: 2100 });
+    restoreYearRange({ minYear: 1950, maxYear: 2100, learnedAt: now - LEARNED_YEAR_RANGE_MS - 1 }, now);
+    expect(yearRange(now)).toEqual(DEFAULT_YEAR_RANGE);
+    restoreYearRange({ minYear: 1950, maxYear: 2100 } as never, now);
+    expect(yearRange(now)).toEqual(DEFAULT_YEAR_RANGE);
+    setYearRange(null);
   });
   it('a clear text in English, Hindi and Marathi', () => {
     const texts = ['en', 'hi', 'mr'].map((lng) => i18n.t('forms.error.MIN_year', { lng, from: 1900, to: 2199 }));
