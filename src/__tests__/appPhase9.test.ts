@@ -60,6 +60,7 @@ jest.mock('../core/fieldwork/localFiles', () => {
     nativeFs: {
       roots: () => ['file:///app/Documents/', 'file:///app/Caches/'],
       deleteDirectory: (root: string, name: string) => void mockFsCalls.push(`dir:${root}/${name}`),
+      emptyDirectory: (root: string, name?: string) => void mockFsCalls.push(`empty:${root}${name ? `/${name}` : ''}`),
       deleteFile: (uri: string) => void mockFsCalls.push(`file:${uri}`),
     },
   };
@@ -786,7 +787,7 @@ describe('simulator run M3: logout wipe removes the evidence files', () => {
       sql.includes('FROM files') ? [row('f1', 'file:///app/Documents/evidence/f1.jpg'), row('f2', 'content://media/external/images/9')] : []) as never);
     await actions.logout(true);
     mockDb.getAllAsync.mockImplementation((async () => []) as never);
-    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', ...CACHE_TEMP_DIRS.map((d) => `dir:cache/${d}`)]);
+    expect(mockFsCalls).toEqual(['file:file:///app/Documents/evidence/f1.jpg', 'dir:document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty:cache/${d}`), 'empty:cache', 'empty:tmp']);
   });
   it('a logout without wipe keeps them', async () => {
     await signIn();

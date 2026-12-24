@@ -130,7 +130,7 @@ describe('customer photos', () => {
 
   it('review 2 no. 15: downloaded pictures are removed from the image cache when the page opens and closes', async () => {
     jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1')]);
-    const gone = jest.spyOn(nativeFs, 'deleteDirectory').mockImplementation(() => undefined);
+    const gone = jest.spyOn(nativeFs, 'emptyDirectory').mockImplementation(() => undefined);
     const view = ui();
     await screen.findByTestId('customer-photo-0');
     expect(gone.mock.calls).toEqual([['cache', 'image_cache']]);

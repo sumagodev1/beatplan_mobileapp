@@ -15,6 +15,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { captureRef } from 'react-native-view-shot';
 import { Camera } from 'expo-camera';
 import { pushDataOf } from '../pushPayload';
+import { nativeFs, RN_TMP_DIR } from '../../fieldwork/localFiles';
 import type {
   CameraAdapter, CaptureOptions, DeviceCapability, DeviceInfoAdapter, DocumentAdapter, GeoFix, ImageProcessor, LocationAdapter,
   MediaAsset, PermissionAdapter, PermissionStatus, ProcessOptions, PushAdapter, PushOpen, PushToken, SignatureAdapter,
@@ -166,6 +167,13 @@ export const expoDocuments: DocumentAdapter = {
 
 export const expoSignature: SignatureAdapter = {
   async capture(target: unknown): Promise<MediaAsset> {
+    // Round 7 S1: React Native makes tmp/ReactNative only once per app start; if anything removed it, the snapshot
+    // would fail until a restart. Made again here (a no-op when it is there, and on Android).
+    try {
+      nativeFs.ensureDirectory?.('tmp', RN_TMP_DIR);
+    } catch {
+      // the capture reports its own error
+    }
     const uri = await captureRef(target as Parameters<typeof captureRef>[0], { format: 'png', quality: 1, result: 'tmpfile' });
     return { uri, mime: 'image/png', sizeBytes: null };
   },

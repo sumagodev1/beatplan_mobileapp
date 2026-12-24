@@ -32,13 +32,15 @@ function container() {
       const t = tmpRootOf(url(cache));
       return t ? [url(docs), url(cache), t] : [url(docs), url(cache)];
     },
-    deleteDirectory: (r, name) => fs.rmSync(path.join(r === 'document' ? docs : cache, name), { recursive: true, force: true }),
+    deleteDirectory: (_r, name) => fs.rmSync(path.join(docs, name), { recursive: true, force: true }),
     deleteFile: (u) => fs.rmSync(u.replace(/^file:\/\//, ''), { force: true }),
-    clearDirectory: (r) => {
-      const dir = r === 'cache' ? cache : tmp;
+    // round 7 S1: every file goes, every folder stays (as nativeFs does)
+    emptyDirectory: (r, name) => {
+      const dir = path.join(r === 'cache' ? cache : tmp, name ?? '');
       if (!fs.existsSync(dir)) return;
-      for (const e of fs.readdirSync(dir)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+      for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) if (e.isFile()) fs.rmSync(path.join(e.parentPath, e.name), { force: true });
     },
+    ensureDirectory: (_r, name) => fs.mkdirSync(path.join(tmp, name), { recursive: true }),
     listDirectory: (r, name) => {
       const dir = path.join(r === 'document' ? docs : cache, name);
       return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => url(path.join(dir, f))) : [];
@@ -65,6 +67,7 @@ describe('simulator H3: a wipe leaves no capture behind (real files)', () => {
     expect(c.files(c.cache)).toEqual([]);
     expect(c.files(c.tmp)).toEqual([]);
     expect(fs.existsSync(c.cache)).toBe(true); // the folders themselves stay usable
+    expect(fs.existsSync(path.join(c.tmp, 'ReactNative'))).toBe(true); // round 7 S1: made once per app start
     expect(fs.existsSync(outside)).toBe(true); // never outside the app container
     fs.rmSync(outside);
     fs.rmSync(c.root, { recursive: true, force: true });
@@ -110,7 +113,7 @@ describe('simulator low: the older build\'s URL cache goes on upgrade (real file
     for (const f of [old, blob, ok]) expect(fs.existsSync(f)).toBe(false);
     expect(fs.existsSync(capture)).toBe(true);
     // a strange id never reaches the file system (no path tricks)
-    const spy = jest.spyOn(c.nodeFs, 'deleteDirectory');
+    const spy = jest.spyOn(c.nodeFs, 'emptyDirectory');
     clearLegacyUrlCache(c.nodeFs, '../Documents');
     expect(spy.mock.calls.map((x) => x[1])).toEqual(['http-cache']);
     fs.rmSync(c.root, { recursive: true, force: true });
