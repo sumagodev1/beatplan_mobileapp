@@ -12,8 +12,11 @@ import { Body, Button, Card } from './components';
 export function DatabaseResetOffer() {
   const { t } = useTranslation();
   const unreadable = useApp((s) => s.dbUnreadable);
+  const keyGone = useApp((s) => s.dbKeyGone);
   const [busy, setBusy] = useState(false);
-  if (!unreadable) return null;
+  if (!unreadable && !keyGone) return null;
+  // round 6b: a key that is provably gone has its own words (the file itself may be fine; nobody can read it)
+  const k = unreadable ? 'dbReset' : 'dbKeyGone';
   const reset = async () => {
     setBusy(true);
     try {
@@ -28,15 +31,15 @@ export function DatabaseResetOffer() {
   };
   return (
     <Card testID="db-reset">
-      <Body style={{ fontWeight: '700' }}>{t('dbReset.title')}</Body>
-      <Body testID="db-reset-body">{t('dbReset.body')}</Body>
+      <Body style={{ fontWeight: '700' }}>{t(`${k}.title`)}</Body>
+      <Body testID="db-reset-body">{t(`${k}.body`)}</Body>
       <Button
         testID="db-reset-button"
         variant="danger"
         title={t('dbReset.button')}
         loading={busy}
         onPress={() =>
-          Alert.alert(t('dbReset.confirmTitle'), t('dbReset.confirmBody'), [
+          Alert.alert(t(`${k}.confirmTitle`), t(`${k}.confirmBody`), [
             { text: t('common.cancel'), style: 'cancel' },
             { text: t('dbReset.button'), style: 'destructive', onPress: () => void reset() },
           ])

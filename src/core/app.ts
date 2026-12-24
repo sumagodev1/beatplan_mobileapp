@@ -31,7 +31,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, 
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
-import { destroyDatabase, getDb, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
+import { destroyDatabase, getDb, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
@@ -198,6 +198,11 @@ type AppStore = {
    */
   dbUnreadable: boolean;
   /**
+   * Round 6b: on DB_RESET_OFFER_AFTER app starts in a row the key store answered that the key of the existing database
+   * file is gone (no error, phone unlocked, app in the foreground). The same reset is offered, with its own text.
+   */
+  dbKeyGone: boolean;
+  /**
    * Round 6 (4): at the start, the signed-in person's session could not be read from the encrypted storage (key store
    * locked before the first unlock, file busy …), also after a few tries. The tokens and everything else are kept;
    * the person is told and can try again. "Could not be read" is never taken as "nobody is signed in".
@@ -320,6 +325,7 @@ export const useApp = create<AppStore>(() => ({
   tracker: IDLE_TRACKER,
   consentQueued: false,
   dbUnreadable: false,
+  dbKeyGone: false,
   storageUnavailable: false,
   consentStale: false,
   notificationsUnread: 0,
@@ -373,6 +379,12 @@ if (typeof onDatabaseOpenFailures === 'function') {
   onDatabaseOpenFailures((failures) => {
     const unreadable = failures >= DB_RESET_OFFER_AFTER;
     if (unreadable !== get().dbUnreadable) set({ dbUnreadable: unreadable });
+  });
+}
+if (typeof onDatabaseKeyGoneStarts === 'function') {
+  onDatabaseKeyGoneStarts((starts) => {
+    const gone = starts >= DB_RESET_OFFER_AFTER;
+    if (gone !== get().dbKeyGone) set({ dbKeyGone: gone });
   });
 }
 
@@ -3030,16 +3042,20 @@ export const actions = {
    * was in the file): the person signs in again. Does nothing unless offered.
    */
   async resetUnreadableDatabase(): Promise<DbResetOutcome> {
-    if (!get().dbUnreadable) return 'NOT_OFFERED';
+    const { dbUnreadable, dbKeyGone } = get();
+    if (!dbUnreadable && !dbKeyGone) return 'NOT_OFFERED';
     const again = await tryOpenAgain();
     if (again.opened) {
-      set((s) => ({ dbUnreadable: false, dataVersion: s.dataVersion + 1 }));
+      // round 6b: the key is there again (or the file reads again): nothing is deleted
+      set((s) => ({ dbUnreadable: false, dbKeyGone: false, dataVersion: s.dataVersion + 1 }));
       return 'OPENS_AGAIN';
     }
-    if (again.kind !== 'UNREADABLE_FILE') return 'NOT_DELETED';
+    // only for the reason that was offered, found again right now
+    const confirmed = (dbUnreadable && again.kind === 'UNREADABLE_FILE') || (dbKeyGone && again.kind === 'KEY_GONE');
+    if (!confirmed) return 'NOT_DELETED';
     await destroyDatabase();
     await wipeLocalEvidence(); // their references were in the file: the photos can never be sent now
-    set((s) => ({ dbUnreadable: false, dataVersion: s.dataVersion + 1 }));
+    set((s) => ({ dbUnreadable: false, dbKeyGone: false, dataVersion: s.dataVersion + 1 }));
     if (get().session === 'signedIn') await actions.logout(false);
     return 'RESET';
   },

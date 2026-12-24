@@ -1,5 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import * as Crypto from 'expo-crypto';
+import { AppState } from 'react-native';
 import { secure, KEYS, kv } from '../storage';
 import { DatabaseLockedError, isDatabaseLocked } from './dbLock';
 
@@ -172,16 +173,27 @@ export const MIGRATIONS: string[] = [
  * unreadable file — the file may be fine, it is the key that is missing).
  */
 export class DatabaseKeyMissingError extends Error {
-  constructor() {
+  /**
+   * Round 6b: `sure` — the key store answered normally that it has no such entry AND the file was read (without a
+   * key) and holds something. Not sure when the file could not be looked at (any error).
+   */
+  constructor(readonly sure: boolean) {
     super('The key of the app storage is missing');
     this.name = 'DatabaseKeyMissingError';
   }
 }
 
+/** Round 6b: the app is in the foreground (so the phone is unlocked). Replaceable in tests. */
+let inForeground = () => AppState.currentState === 'active';
+export function setForegroundCheckForTests(check: () => boolean) {
+  inForeground = check;
+}
+
 async function getKey(): Promise<string> {
   const key = await secure.get(KEYS.dbKey); // a locked key store throws: no key is made then either
   if (key) return key;
-  if (await databaseFileHasContent()) throw new DatabaseKeyMissingError();
+  const content = await databaseFileContent();
+  if (content !== 'EMPTY') throw new DatabaseKeyMissingError(content === 'CONTENT');
   const bytes = await Crypto.getRandomBytesAsync(32);
   const made = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   await secure.set(KEYS.dbKey, made);
@@ -193,14 +205,16 @@ async function getKey(): Promise<string> {
  * empty schema; an encrypted file cannot be read without its key ("file is not a database"). Any error counts as
  * "there is a file": a key is only made when the file is known to be empty.
  */
-async function databaseFileHasContent(): Promise<boolean> {
+async function databaseFileContent(): Promise<'EMPTY' | 'CONTENT' | 'NOT_KNOWN'> {
   let probe: SQLite.SQLiteDatabase | null = null;
   try {
     probe = await SQLite.openDatabaseAsync(DB_NAME, { useNewConnection: true });
     const row = await probe.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM sqlite_master');
-    return Number(row?.n ?? 0) > 0;
-  } catch {
-    return true;
+    return Number(row?.n ?? 0) > 0 ? 'CONTENT' : 'EMPTY';
+  } catch (e) {
+    // SQLCipher: an encrypted file read without its key answers "file is not a database" — there is content. Any
+    // other error: not known (never counted as a key that is gone).
+    return isUnreadableFileError(e) ? 'CONTENT' : 'NOT_KNOWN';
   } finally {
     await probe?.closeAsync().catch(() => undefined);
   }
@@ -258,7 +272,7 @@ export function transactionActive(): boolean {
  * or failing key store, a missing or changed key, a busy or locked file, a full disk, an I/O error or a failed
  * migration never count — the file may be fine.
  */
-export type OpenFailureKind = 'UNREADABLE_FILE' | 'KEY_STORE' | 'KEY_MISSING' | 'KEY_CHANGED' | 'KEY_NOT_KNOWN' | 'OTHER';
+export type OpenFailureKind = 'UNREADABLE_FILE' | 'KEY_STORE' | 'KEY_GONE' | 'KEY_MISSING' | 'KEY_CHANGED' | 'KEY_NOT_KNOWN' | 'OTHER';
 const kinds = new WeakMap<object, OpenFailureKind>();
 /** The kind of a failed open (OTHER for any other error). */
 export function openFailureKind(e: unknown): OpenFailureKind {
@@ -311,7 +325,9 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
   try {
     key = await getKey();
   } catch (e) {
-    throw withKind(e, e instanceof DatabaseKeyMissingError ? 'KEY_MISSING' : 'KEY_STORE');
+    // Round 6b: KEY_GONE only when the key store said "no such entry", the file holds something and the app is in the
+    // foreground (phone unlocked); a key missing with any doubt is KEY_MISSING.
+    throw withKind(e, e instanceof DatabaseKeyMissingError ? (e.sure && inForeground() ? 'KEY_GONE' : 'KEY_MISSING') : 'KEY_STORE');
   }
   const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
   const stage = { migrating: false };
@@ -412,7 +428,43 @@ async function noteUnreadableStarts(n: number) {
   await deviceSet(UNREADABLE_STARTS, n > 0 ? String(n) : null);
   if (was !== n) for (const l of openListeners) l(n);
 }
+/**
+ * Round 6b: app starts in a row on which the key of an existing database file was provably gone (KEY_GONE). At most one
+ * per start; any other failure (an error, a doubt) and any open that works set it to 0. A key missing while the app
+ * runs in the background (a location wake) neither counts nor resets: the key store's answer there is as good, but
+ * the phone may never come to the foreground between two such wakes.
+ */
+const KEY_GONE_STARTS = 'db.keyGoneStarts';
+let keyGoneStarts: number | null = null;
+let keyGoneCountedThisStart = false;
+const keyGoneListeners = new Set<(starts: number) => void>();
+export function databaseKeyGoneStarts(): number {
+  return keyGoneStarts ?? 0;
+}
+export function onDatabaseKeyGoneStarts(listener: (starts: number) => void): () => void {
+  keyGoneListeners.add(listener);
+  return () => keyGoneListeners.delete(listener);
+}
+async function noteKeyGoneStarts(n: number) {
+  const was = keyGoneStarts;
+  keyGoneStarts = n;
+  await deviceSet(KEY_GONE_STARTS, n > 0 ? String(n) : null);
+  if (was !== n) for (const l of keyGoneListeners) l(n);
+}
+async function noteKeyGone(e: unknown) {
+  const kind = openFailureKind(e);
+  if (kind === 'KEY_MISSING' && e instanceof DatabaseKeyMissingError && e.sure) return; // background: as it is
+  if (kind !== 'KEY_GONE') {
+    if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
+    return;
+  }
+  if (keyGoneCountedThisStart) return;
+  keyGoneCountedThisStart = true;
+  const before = keyGoneStarts ?? (Number(await deviceGet(KEY_GONE_STARTS)) || 0);
+  await noteKeyGoneStarts(before + 1);
+}
 async function noteOpenFailed(e: unknown) {
+  await noteKeyGone(e);
   if (openFailureKind(e) !== 'UNREADABLE_FILE' || countedThisStart) return;
   countedThisStart = true;
   const before = unreadableStarts ?? (Number(await deviceGet(UNREADABLE_STARTS)) || 0);
@@ -426,6 +478,8 @@ export async function newAppStartForTests() {
   await db?.closeAsync().catch(() => undefined);
   countedThisStart = false;
   unreadableStarts = null;
+  keyGoneCountedThisStart = false;
+  keyGoneStarts = null;
 }
 
 /** Internal: open (or join the open of) the database, ignoring the sign-in lock. */
@@ -437,6 +491,7 @@ function openShared(): Promise<SQLite.SQLiteDatabase> {
   dbPromise ??= open().then(
     async (db) => {
       if (unreadableStarts !== 0) await noteUnreadableStarts(0);
+      if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
       return db;
     },
     async (e) => {
@@ -450,7 +505,7 @@ function openShared(): Promise<SQLite.SQLiteDatabase> {
 
 /**
  * Round 6 (1c): one more open, directly before a confirmed reset. Opens → nothing is deleted (the count goes to 0).
- * Fails → its kind says whether the file itself is unreadable (only then may it be deleted).
+ * Fails → its kind says whether the file itself is unreadable, or its key provably gone (only then may it be deleted).
  */
 export async function tryOpenAgain(): Promise<{ opened: true } | { opened: false; kind: OpenFailureKind }> {
   try {
@@ -496,6 +551,7 @@ export function destroyDatabase(): Promise<void> {
       await secure.remove(KEYS.dbKey);
       await deviceSet(KEY_CHECK, null);
       await noteUnreadableStarts(0); // a new file comes with the next open
+      await noteKeyGoneStarts(0);
     } finally {
       destroying = null;
     }

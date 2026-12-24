@@ -2921,5 +2921,11 @@
     "unavailableTitle": "The app's storage cannot be opened right now",
     "unavailableBody": "You are still signed in and nothing was deleted. This often happens right after the phone was restarted and before it was unlocked, or when the phone is very full. Unlock the phone and try again; if it keeps happening, restart the phone.",
     "retry": "Try again"
+  },
+  "dbKeyGone": {
+    "title": "This phone no longer has the key to the app's data",
+    "body": "The app's storage is still on this phone, but the key to open it is gone (this can happen after moving to a new phone or restoring a backup). First restart the phone, unlock it and open the app again. If the key is still missing, what is in the storage cannot be read any more, by anyone: changes not sent yet, photos and files waiting to upload, location points, drafts, and comments and answers not sent. Everything already on the server stays. A reset deletes the unreadable storage and starts again empty; you will have to sign in again.",
+    "confirmTitle": "Reset app storage?",
+    "confirmBody": "The storage whose key is gone is deleted for good. Nobody can read it any more, so nothing in it can be saved. Everything on the server stays. The app checks once more first: if the key is back, nothing is deleted."
   }
 }
