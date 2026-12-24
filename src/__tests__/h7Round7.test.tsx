@@ -341,9 +341,11 @@ describe('review of f1b789d: the server has an earlier check-out than the phone 
     // the manager's own request for this person, with a check-out time, approved
     await repos.fieldRecords.put({ entity: 'attendance_correction', id: 'mgr-1', dataset: LOCAL_CORRECTIONS, version: 1, record: { id: 'mgr-1', date, kind: 'WRONG_TIME', status: 'APPROVED', requestedBy: 'manager-1', requested: { checkInAt: h(9), checkOutAt: h(18) } } });
     expect(await actions.correctionWaits(ops2)).toMatchObject(choice);
-    // a visit step held on that check-in: no choice to remove it (only that day's own changes may go with a check-in)
+    // a visit step held on that check-in: no choice to remove it (only that day's own changes may go with a check-in).
+    // Second review of 7eb7d14..db2af86 (6): the two times are still given, flagged othersWait — the card says the
+    // visit has to be decided first and offers no "Keep" (keepServerCheckOut refuses it too).
     const step = mk('v-step', 3, { entity: 'visit', entityId: 'v1', op: 'ACTION', payload: {}, status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'p1-in' }, dependsOn: 'p1-in' });
-    expect((await actions.correctionWaits([...ops2, step])).earlier).toEqual({});
+    expect((await actions.correctionWaits([...ops2, step])).earlier).toEqual({ 'p1-in': expect.objectContaining({ othersWait: true }) });
     // the server's check-out at least the phone's (minus a minute): settled, as before
     await d.runAsync("UPDATE attendance SET check_out_at = ? WHERE id = 'srv-day'", [new Date(Date.parse(h(21)) - 30_000).toISOString()]);
     expect(await actions.correctionWaits(ops2)).toMatchObject({ settled: ['p1-in'], keepsCheckOut: [], earlier: {} });

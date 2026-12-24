@@ -261,10 +261,12 @@ describe('records + forms: states and behaviour', () => {
   it('Android report 1 (seen once): a choice made just before the app is left is saved at once (a swipe-away kills it)', async () => {
     const { AppState } = jest.requireActual('react-native') as typeof import('react-native');
     const handlers: ((s: string) => void)[] = [];
-    const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, h: (s: string) => void) => {
+    // replaced by hand: the test setup's AppState.addEventListener is itself a jest.fn, which a spy's restore would empty
+    const original = AppState.addEventListener;
+    AppState.addEventListener = ((_: string, h: (s: string) => void) => {
       handlers.push(h);
       return { remove: () => handlers.splice(handlers.indexOf(h), 1) };
-    }) as never);
+    }) as never;
     const save = jest.spyOn(actions, 'saveDraft').mockResolvedValue(undefined);
     const { result, unmount } = renderHook(() => useFormSession({ draftKey: 'k-away', initial: {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: true }));
     await waitFor(() => expect(result.current.ready).toBe(true));
@@ -274,7 +276,7 @@ describe('records + forms: states and behaviour', () => {
     expect(save).toHaveBeenCalledWith('k-away', { condition: 'GOOD' }, [], null);
     unmount();
     expect(handlers).toHaveLength(0); // the listener goes with the form
-    listen.mockRestore();
+    AppState.addEventListener = original;
   });
 
   it('simulator round 3: a refused record names its fields at once, on the detail and in the editor (marked without Save)', async () => {
