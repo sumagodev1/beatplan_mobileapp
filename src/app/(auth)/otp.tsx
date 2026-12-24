@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatMobile } from '../../config/phone';
 import { actions, useApp } from '../../core/app';
 import { ApiError, detailNumber } from '../../core/api/types';
+import { keepsTypedInput } from '../../core/api/errorText';
 import { otpSchema, validate, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
@@ -36,7 +37,8 @@ export default function Otp() {
       await actions.verifyOtp(mobile, v.data.otp);
       goAfterSignIn();
     } catch (e) {
-      setOtp('');
+      // backend eebae7e: the server busy (or no connection) keeps the code for the next try
+      if (!keepsTypedInput(e)) setOtp('');
       if (!routeAuthError(e)) setServerError({ text: errorText(e), retryable: e instanceof ApiError && e.retryable && e.code !== 'RATE_LIMITED' });
     } finally {
       setBusy(false);

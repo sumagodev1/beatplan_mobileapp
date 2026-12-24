@@ -23,8 +23,24 @@ export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails
 /** Security audit 3 A2: the day events a check-out may not be earlier than, each with its own sentence. */
 const BEFORE_LAST_EVENT_KINDS = ['BREAK_START', 'BREAK_END', 'FIELD_WORK_STARTED'] as const;
 
+/**
+ * Backend eebae7e: an overloaded server answers 503 INTERNAL_ERROR details.reason SERVER_BUSY with Retry-After —
+ * nothing was saved; a temporary fault (never a wrong password / OTP).
+ */
+export function isServerBusy(e: unknown): boolean {
+  return e instanceof ApiError && detailString(e, 'reason') === 'SERVER_BUSY';
+}
+/**
+ * Sign-in: a fault of the connection or the server says nothing about what was typed — the password / OTP stays in its
+ * field for the next try (a refusal of the credentials clears it as before).
+ */
+export function keepsTypedInput(e: unknown): boolean {
+  return e instanceof ApiError && (isServerBusy(e) || e.code === 'NETWORK_ERROR' || e.code === 'TIMEOUT');
+}
+
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
+  if (isServerBusy(e)) return { key: 'errors.serverBusy' };
   const retry = detailNumber(e, 'retryAfterSeconds');
   if ((e.code === 'RATE_LIMITED' || e.code === 'ACCOUNT_LOCKED') && retry !== null && retry > 0) {
     return retry >= 120

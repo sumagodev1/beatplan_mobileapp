@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { actions } from '../core/app';
 import { ApiError } from '../core/api/types';
+import { keepsTypedInput } from '../core/api/errorText';
 import { passwordLoginSchema, validate, type FieldErrors } from '../validation/schemas';
 import { TextField } from './components';
 import { PasswordField } from './authComponents';
@@ -32,7 +33,8 @@ export function usePasswordSignIn() {
       setPassword('');
       goAfterSignIn();
     } catch (e) {
-      setPassword('');
+      // backend eebae7e: the server busy (or no connection) keeps the password for the next try
+      if (!keepsTypedInput(e)) setPassword('');
       if (!routeAuthError(e)) setServerError({ text: errorText(e), retryable: e instanceof ApiError && e.retryable });
     } finally {
       setBusy(false);

@@ -112,7 +112,12 @@ export function createHttpClient(ctx: HttpContext) {
     const message = json && !json.success ? json.error.message : `HTTP ${res.status}`;
     const retryable = json && !json.success ? json.error.retryable || isRetryableCode(code) : res.status >= 500;
 
-    const details = json && !json.success ? json.error.details : undefined;
+    let details = json && !json.success ? json.error.details : undefined;
+    // backend eebae7e: the waiting time of a 503 / 429 also comes as the Retry-After header (seconds)
+    const after = Number(res.headers?.get?.('Retry-After') ?? NaN);
+    if (Number.isFinite(after) && after > 0 && (details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds === undefined) {
+      details = { ...((details as Record<string, unknown> | undefined) ?? {}), retryAfterSeconds: after };
+    }
     const error = new ApiError(code, message, retryable, details, res.status);
 
     if (REFRESHABLE.has(code) && opts.auth !== false && !retried) {

@@ -172,6 +172,12 @@ export class TransportError extends Error {
   }
 }
 
+/** The server's waiting time of a temporary fault (details.retryAfterSeconds), seconds; null without one. */
+function retryAfterOf(details: unknown): number | null {
+  const v = details && typeof details === 'object' ? (details as { retryAfterSeconds?: unknown }).retryAfterSeconds : null;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, 15 * 60) : null;
+}
+
 /** Statuses of an earlier op of the same record that make later ops of that record wait. */
 const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CONFLICT']);
 /** Security audit 3 V1: entities whose conflict answer leaves the record out exactly when the caller may not read it now. */
@@ -613,7 +619,7 @@ export class SyncEngine {
       } catch (e) {
         // Whole batch failed (offline / server down): back to QUEUED with backoff. Nothing lost.
         const err = e as TransportError;
-        for (const op of ready) await this.scheduleRetry(op, err.code ?? 'NETWORK_ERROR', err.message);
+        for (const op of ready) await this.scheduleRetry(op, err.code ?? 'NETWORK_ERROR', err.message, retryAfterOf(err.details));
         report.retrying += ready.length;
         throw e;
       }
@@ -746,7 +752,7 @@ export class SyncEngine {
       }
       case 'RETRYABLE_FAILURE':
       default:
-        await this.scheduleRetry(op, r.error?.code ?? 'RETRYABLE_FAILURE', r.error?.message);
+        await this.scheduleRetry(op, r.error?.code ?? 'RETRYABLE_FAILURE', r.error?.message, retryAfterOf(r.error?.details));
         report.retrying++;
     }
   }
@@ -793,15 +799,22 @@ export class SyncEngine {
     return (await this.deps.store.listAll()).filter((o) => o.entityId === entityId && o.status !== 'SYNCED');
   }
 
-  private async scheduleRetry(op: OutboxOperation, code: string, message?: string) {
+  /**
+   * Back to the queue with the same operationId (the server is idempotent). Backend eebae7e: when the server says how
+   * long to wait (Retry-After of a busy server), that time plus a random spread of up to as much again — phones that
+   * met the same busy moment do not all come back at once; otherwise the usual exponential backoff.
+   */
+  private async scheduleRetry(op: OutboxOperation, code: string, message?: string, retryAfterSeconds?: number | null) {
     const attempts = op.attempts + 1;
+    const jitter = this.deps.jitter ?? Math.random;
+    const wait = retryAfterSeconds && retryAfterSeconds > 0 ? Math.round(retryAfterSeconds * 1000 * (1 + jitter())) : backoffDelayMs(attempts, { jitter: this.deps.jitter });
     await this.deps.store.update(op.operationId, {
       status: 'QUEUED',
       attempts,
       lastErrorCode: code,
       lastErrorMessage: message ?? null,
       lastErrorDetails: withSticky(op, null),
-      nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }),
+      nextAttemptAt: this.now() + wait,
       updatedAt: this.now(),
     });
   }
