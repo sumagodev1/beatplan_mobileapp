@@ -21,7 +21,8 @@ export function DatabaseResetOffer() {
     setBusy(true);
     try {
       const outcome = await actions.resetUnreadableDatabase();
-      if (outcome === 'OPENS_AGAIN') Alert.alert(t('dbReset.opensAgainTitle'), t('dbReset.opensAgainBody'));
+      if (outcome === 'RESET') Alert.alert(t('dbReset.doneTitle'), t('dbReset.doneBody'));
+      else if (outcome === 'OPENS_AGAIN') Alert.alert(t('dbReset.opensAgainTitle'), t('dbReset.opensAgainBody'));
       else if (outcome === 'NOT_DELETED') Alert.alert(t('dbReset.notDeletedTitle'), t('dbReset.notDeletedBody'));
     } catch {
       Alert.alert(t('dbReset.failedTitle'), t('dbReset.failedBody'));

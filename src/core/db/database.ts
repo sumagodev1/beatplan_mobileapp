@@ -403,15 +403,30 @@ async function deviceSet(k: string, v: string | null): Promise<void> {
 
 /**
  * Review of ea7b10e (1b, the coordinator's decision): a wipe stays strict — when the file cannot be deleted its rows
- * are cleared and its keys still go. It leaves a note (`db.deleteAtStart`, the id of that app start); the NEXT app
- * start deletes the file before anything opens or looks at it, and only then removes the note and what was known
- * about the old file. Fails → the note stays and nothing opens the file (tried again at the next open); the same
- * process (the wipe's own fallback that clears the rows) never deletes it again.
+ * are cleared and its keys still go. It leaves a note (`db.deleteAtStart`); before anything opens or looks at the file
+ * again the file is deleted, and only then the note and what was known about the old file go. Review of 0588066: this
+ * holds for ANY note, also one of this app start (a person who signs in after the wipe without a restart never works
+ * in the cleared file, which a later start would delete), and a note a successful delete could not remove makes the
+ * next open delete again before it removes the note. Only the wipe's own fallback, which clears the rows, skips it.
+ * The file or the note cannot be removed → nothing is opened (the storage message), tried again at the next open.
  */
 const DELETE_AT_START = 'db.deleteAtStart';
+/** true only while the wipe's own fallback clears the rows of a file that could not be deleted */
+let wipeFallback = false;
+/** review of 0588066: the note could not be read at this start — nothing is decided about the key at this start */
+let noteUnknownThisStart = false;
+async function leftoverNote(): Promise<string | null> {
+  if (!kv) return null;
+  try {
+    return await kv.getItem(DELETE_AT_START);
+  } catch (e) {
+    noteUnknownThisStart = true;
+    throw e;
+  }
+}
 async function deleteLeftoverFile(): Promise<void> {
-  const note = await deviceGet(DELETE_AT_START);
-  if (note === null || note === thisStart) return;
+  const note = await leftoverNote();
+  if (note === null || wipeFallback) return;
   try {
     await SQLite.deleteDatabaseAsync(DB_NAME);
   } catch (e) {
@@ -419,6 +434,9 @@ async function deleteLeftoverFile(): Promise<void> {
   }
   // strict: while the note cannot be removed, no new file is made (the next start would delete it with new work)
   if (!kv) throw new Error('The note of the wipe cannot be removed');
+  // the keys belong to the deleted file (no new file is made while a note is there)
+  await secure.remove(KEYS.dbKey).catch(() => undefined);
+  await secure.remove(KEYS.dbKeyCopy).catch(() => undefined);
   await kv.removeItem(DELETE_AT_START);
   await deviceSet(KEY_CHECK, null);
   await deviceSet(KEY_COPY, null);
@@ -440,7 +458,7 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
   } catch (e) {
     // Round 6b: KEY_GONE only when the key store said "no such entry", the file holds something and the app is in the
     // foreground (phone unlocked); a key missing with any doubt is KEY_MISSING.
-    throw withKind(e, e instanceof DatabaseKeyMissingError ? (e.sure && inForeground() ? 'KEY_GONE' : 'KEY_MISSING') : 'KEY_STORE');
+    throw withKind(e, e instanceof DatabaseKeyMissingError ? (e.sure && inForeground() && !noteUnknownThisStart ? 'KEY_GONE' : 'KEY_MISSING') : 'KEY_STORE');
   }
   const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
   const stage = { migrating: false };
@@ -638,7 +656,7 @@ async function noteKeyGone(e: unknown) {
 let keyCheckWaits = false;
 export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
   keyCheckWaits = false;
-  if (dbPromise || destroying || keyGoneCountedThisStart) return;
+  if (dbPromise || destroying || keyGoneCountedThisStart || noteUnknownThisStart) return;
   // review of ea7b10e (1b): a file a wipe could not delete is deleted first; nothing is decided while it is there
   try {
     await deleteLeftoverFile();
@@ -713,6 +731,7 @@ export async function newAppStartForTests() {
   keyGoneStarts = null;
   keyGoneRestarted = false;
   keyCheckWaits = false;
+  noteUnknownThisStart = false;
   thisStart = newStartId();
 }
 
@@ -755,10 +774,38 @@ export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
   // Review H1: every table the migrations created (read from sqlite_master), so a new table (gps_samples …) can
   // never be forgotten. SQLite's own tables (sqlite_sequence …) are left alone.
-  const db = await openShared();
+  // Review of 0588066: a file a wipe could not delete (a note) — deleted now if it can be; otherwise its rows are
+  // cleared on a connection of its own that is closed again, so the next open deletes it before anyone works in it.
+  if ((await leftoverNote()) !== null) {
+    try {
+      await deleteLeftoverFile();
+      return; // gone: nothing to clear
+    } catch {
+      // still there: clear its rows
+    }
+    wipeFallback = true;
+    try {
+      const db = await openShared();
+      await clearRows(db);
+    } finally {
+      wipeFallback = false;
+      const pending = dbPromise;
+      dbPromise = null;
+      const db = pending ? await pending.catch(() => null) : null;
+      await db?.closeAsync().catch(() => undefined);
+    }
+    return;
+  }
+  await clearRows(await openShared());
+}
+async function clearRows(db: SQLite.SQLiteDatabase) {
   await db.withTransactionAsync(async () => {
     for (const t of await userTables(db)) await db.execAsync(`DELETE FROM "${t}";`);
   });
+}
+/** Review of 0588066: an error of opening the database (any kind), e.g. to show the storage message after a sign-in. */
+export function isDatabaseOpenFailure(e: unknown): boolean {
+  return e !== null && typeof e === 'object' && kinds.has(e);
 }
 
 /** The app's tables (not SQLite's internal ones). */
@@ -788,6 +835,8 @@ export function destroyDatabase(): Promise<void> {
         await deviceSet(DELETE_AT_START, thisStart);
         throw e;
       }
+      // review of 0588066: a note that cannot be removed stays — the next open deletes again (nothing there) and
+      // removes it, or opens nothing
       await deviceSet(DELETE_AT_START, null);
       // Review of 5f6e767 (copy 3): each key on its own — a removal that fails does not stop the rest (the file is
       // gone: a key left behind only opens the next, empty file, or is replaced by a new one).

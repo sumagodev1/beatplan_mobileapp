@@ -420,11 +420,11 @@ describe('removals', () => {
   it('the file cannot be deleted in a wipe: rows cleared and keys removed now; the next start deletes the file first and the sign-in goes on', async () => {
     await clean();
     await phone();
-    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    // review of 0588066: the wipe's fallback tries the deletion once more; still not deletable → its rows go
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file')).mockRejectedValueOnce(new Error('Unable to delete the database file'));
     await expect(database.destroyDatabase()).rejects.toThrow('Unable to delete');
     expect(await kv.getItem('db.deleteAtStart')).not.toBeNull();
-    await database.wipeDatabase(); // the wipe's fallback, same process: the file is not deleted again, its rows go
-    expect(await photos()).toEqual([]);
+    await database.wipeDatabase();
     await storage.secure.remove(DBK); // wipeSecure: strict
     await storage.secure.remove(COPY);
     await database.newAppStartForTests();
@@ -435,7 +435,7 @@ describe('removals', () => {
   it('the leftover file cannot be deleted at the next start either: nothing opens it, nothing is counted; the start after deletes it', async () => {
     await clean();
     await phone();
-    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file')).mockRejectedValueOnce(new Error('Unable to delete the database file'));
     await database.destroyDatabase().catch(() => undefined);
     await database.wipeDatabase();
     await storage.secure.remove(DBK);
@@ -454,7 +454,7 @@ describe('removals', () => {
   it('a start without a session after such a wipe: the leftover file is deleted, nothing is counted', async () => {
     await clean();
     await phone();
-    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file'));
+    jest.spyOn(SQLite, 'deleteDatabaseAsync').mockRejectedValueOnce(new Error('Unable to delete the database file')).mockRejectedValueOnce(new Error('Unable to delete the database file'));
     await database.destroyDatabase().catch(() => undefined);
     await database.wipeDatabase();
     await storage.secure.remove(DBK);

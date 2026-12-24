@@ -12,7 +12,7 @@ import { DatabaseResetOffer } from '../ui/databaseReset';
 export default function Splash() {
   const { t } = useTranslation();
   const theme = useTheme();
-  const { gate, gateChecked, session, locked, authNotice, storageUnavailable, storageHint } = useApp();
+  const { gate, gateChecked, session, locked, authNotice, storageUnavailable, storageHint, storageAtSignIn } = useApp();
   const [langChosen, setLangChosen] = useState<boolean | null>(null);
   const [timedOut, setTimedOut] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -37,7 +37,7 @@ export default function Splash() {
       <Screen testID="storage-unavailable">
         <Card>
           <Title>{t('storage.unavailableTitle')}</Title>
-          <Body testID="storage-unavailable-body">{t('storage.unavailableBody')}</Body>
+          <Body testID="storage-unavailable-body">{t(storageAtSignIn ? 'storage.atSignInBody' : 'storage.unavailableBody')}</Body>
           {storageHint ? <Body testID="storage-hint">{t('storage.repeatedHint')}</Body> : null}
           <Button testID="storage-retry" title={t('storage.retry')} loading={retrying} onPress={() => void retry()} />
         </Card>

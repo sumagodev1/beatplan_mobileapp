@@ -2916,13 +2916,16 @@
     "notDeletedTitle": "Nothing was deleted",
     "notDeletedBody": "The storage could not be checked just now (the phone may still be locked or busy). Restart the phone, unlock it and open the app again.",
     "failedTitle": "The reset did not finish",
-    "failedBody": "Restart the phone, unlock it and open the app again; then try once more."
+    "failedBody": "Restart the phone, unlock it and open the app again; then try once more.",
+    "doneTitle": "The app storage was reset",
+    "doneBody": "The storage on this phone was deleted and starts again empty. Everything on the server stays. Sign in again."
   },
   "storage": {
     "unavailableTitle": "The app's storage cannot be opened right now",
     "unavailableBody": "You are still signed in and nothing was deleted. This often happens right after the phone was restarted and before it was unlocked, or when the phone is very full. Unlock the phone and try again; if it keeps happening, restart the phone.",
     "retry": "Try again",
-    "repeatedHint": "This has happened at several starts. Restart the phone and open the app again. If it still cannot be read, contact your administrator. Nothing on this phone was deleted."
+    "repeatedHint": "This has happened at several starts. Restart the phone and open the app again. If it still cannot be read, contact your administrator. Nothing on this phone was deleted.",
+    "atSignInBody": "Signing in could not be finished because the app's storage on this phone cannot be opened right now. Unlock the phone and try again; if it keeps happening, restart the phone."
   },
   "dbKeyGone": {
     "title": "This phone no longer has the key to the app's data",

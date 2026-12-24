@@ -32,7 +32,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, 
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
-import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatabase, getDb, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
+import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatabase, getDb, isDatabaseOpenFailure, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
@@ -215,6 +215,11 @@ type AppStore = {
    * No reset is offered for this.
    */
   storageHint: boolean;
+  /**
+   * Review of 0588066: the storage could not be opened while a sign-in was being finished (nobody is signed in): the
+   * message says so, without "you are still signed in".
+   */
+  storageAtSignIn: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
   consentStale: boolean;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
@@ -337,6 +342,7 @@ export const useApp = create<AppStore>(() => ({
   dbKeyGone: false,
   storageUnavailable: false,
   storageHint: false,
+  storageAtSignIn: false,
   consentStale: false,
   notificationsUnread: 0,
   pushNav: null,
@@ -368,13 +374,17 @@ async function readStoredSession<T>(key: string): Promise<T | null> {
   const v = await sessionVault.getJSONStrict<T>(key);
   return v !== null ? v : sessionVault.getJSON<T>(key);
 }
+/** Review of 0588066: an error of opening the database itself (tests may mock the module without it). */
+const dbOpenFailed = (e: unknown) => typeof isDatabaseOpenFailure === 'function' && isDatabaseOpenFailure(e);
 /** Review of e7b22d3 (5): a queued answer read at the sign-in, tried again a few times; never "none" on an error. */
 async function readQueuedAtSignIn(key: QueuedAcceptanceKey, userId: string): Promise<object | null> {
   for (let i = 0; ; i++) {
     try {
       return await readQueued<object>(key, userId);
-    } catch {
+    } catch (e) {
       if (i >= STORAGE_RETRY_DELAYS_MS.length) {
+        // review of 0588066: the storage itself cannot be opened → the storage message (finishSignIn), not this error
+        if (dbOpenFailed(e)) throw e;
         throw new ApiError('INTERNAL_ERROR', 'A saved answer on this phone could not be read', true, { reason: QUEUED_ANSWERS_UNKNOWN });
       }
       await new Promise((r) => setTimeout(r, STORAGE_RETRY_DELAYS_MS[i]));
@@ -1190,6 +1200,7 @@ export const actions = {
       session: signedIn ? 'signedIn' : storageUnavailable ? 'unknown' : 'signedOut',
       storageUnavailable,
       storageHint,
+      storageAtSignIn: false,
       needsProfileConfirm: signedIn && needsConfirm === '1',
       profileConfirmQueued: signedIn && !!queuedOwnConfirm,
       disclosureQueued: signedIn && !!queuedOwnDisclosure,
@@ -1551,6 +1562,9 @@ export const actions = {
         // Account / device / channel problem: the half-created session must not survive.
         await dropTokens(true);
       }
+      // Review of 0588066: the storage cannot be opened (e.g. a file a wipe left behind that cannot be deleted yet) —
+      // the person sees the storage message with "Try again", not a failed sign-in without a reason.
+      if (dbOpenFailed(e)) set({ storageUnavailable: true, storageAtSignIn: true });
       throw e;
     }
     void actions.heartbeat(true);
@@ -3131,6 +3145,8 @@ export const actions = {
     if (again.opened) {
       // round 6b: the key is there again (or the file reads again): nothing is deleted
       set((s) => ({ dbUnreadable: false, dbKeyGone: false, dataVersion: s.dataVersion + 1 }));
+      // simulator report 1, F6: the session behind the storage message is read again now (the message goes)
+      if (get().storageUnavailable) await actions.retryStart().catch(() => undefined);
       return 'OPENS_AGAIN';
     }
     // only for the reason that was offered, found again right now
@@ -3139,7 +3155,12 @@ export const actions = {
     await destroyDatabase();
     await wipeLocalEvidence(); // their references were in the file: the photos can never be sent now
     set((s) => ({ dbUnreadable: false, dbKeyGone: false, dataVersion: s.dataVersion + 1 }));
-    if (get().session === 'signedIn') await actions.logout(false);
+    // Simulator report 1, F3 / F7: also a session that could not be read (unknown, behind the storage message) ends —
+    // its tokens and session keys (the app lock among them) go, and the message ("still signed in, nothing deleted")
+    // is no longer true: it goes too, straight to a clean sign-in.
+    if (get().session !== 'signedOut') await actions.logout(false);
+    await kv.removeItem(KEYS.storageUnavailableStarts).catch(() => undefined);
+    set({ session: 'signedOut', storageUnavailable: false, storageHint: false, storageAtSignIn: false, locked: false });
     return 'RESET';
   },
   /** Third review of 12f7f38 (9): a profile correction request that could not be confirmed for about a day. */
