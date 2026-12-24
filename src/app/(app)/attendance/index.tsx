@@ -18,6 +18,7 @@ import { attendanceOfflineAllowed, canRequestCorrection, policyValue } from '../
 import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clock';
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
+import { useBackgroundOffer } from '../../../ui/devicePermission';
 import { RecordFlags } from '../../../ui/recordFlags';
 import { codeWords, hasLabel, label as labelOf, stateOf } from '../../../core/workflow/workflow';
 import { MASTER_LIST } from '../../../core/masterLists';
@@ -84,6 +85,7 @@ function AttendanceScreen() {
   const selfieRequired = attPolicy?.selfieRequired === true;
   const selfieBlocks = selfieRequired && attPolicy?.selfieMissingAction === 'BLOCK';
   const { capture, sheet: captureSheet } = useCapture();
+  const backgroundOffer = useBackgroundOffer();
 
   useEffect(() => {
     const check = () => locationPermission().then(setPerm, () => setPerm('undetermined'));
@@ -178,6 +180,8 @@ function AttendanceScreen() {
       if (kind === 'in') await actions.attendanceCheckIn(loc, selfie);
       else await actions.attendanceCheckOut(loc);
       if (!online) setSavedMsg(t('attendance.savedOffline'));
+      // Android report 1 K9: background location offered once, after the check-in is saved (never in its way)
+      if (kind === 'in') void backgroundOffer.offer().catch(() => false);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -244,6 +248,7 @@ function AttendanceScreen() {
       ) : null}
       {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
       {captureSheet}
+      {backgroundOffer.sheet}
       {perm === 'undetermined' ? (
         <Card>
           <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>

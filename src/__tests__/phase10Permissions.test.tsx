@@ -7,15 +7,15 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, unlabelledButtons } from '../testing/screenMatrix';
-import { useApp } from '../core/app';
+import { actions, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
-import { backgroundNeeded, notAskedYet, refreshPermissions, usePermissions, visibleCapabilities } from '../core/native/permissionStore';
+import { backgroundNeeded, notAskedYet, refreshPermissions, shouldOfferBackground, usePermissions, visibleCapabilities } from '../core/native/permissionStore';
 import { kv, KEYS } from '../core/storage';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import PermissionCentre from '../app/(app)/permissions';
-import { DevicePermissionDenied, PermissionWarningCard, useDevicePermission } from '../ui/devicePermission';
+import { DevicePermissionDenied, PermissionWarningCard, useBackgroundOffer, useDevicePermission } from '../ui/devicePermission';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -97,10 +97,89 @@ describe('permission store', () => {
   it('background row only when the policy tracks; battery row only on Android', () => {
     expect(backgroundNeeded(tracking('PERIODIC'))).toBe(true);
     expect(backgroundNeeded(tracking('DISABLED'))).toBe(false);
-    expect(backgroundNeeded({ ...tracking('LIVE'), active: false })).toBe(false);
+    // Android report 1 K9: by the policy's mode — also before the check-in (active false), so "Not now" is found again
+    expect(backgroundNeeded({ mode: tracking('LIVE').mode, active: false } as never)).toBe(true);
+    expect(backgroundNeeded(tracking('CHECKIN_ONLY'))).toBe(false);
     expect(backgroundNeeded(null)).toBe(false);
     expect(visibleCapabilities(false, 'android')).toContain('batteryOptimization');
     expect(visibleCapabilities(false, 'ios')).not.toContain('batteryOptimization');
+  });
+});
+
+function OfferProbe({ onResult }: { onResult: (ok: boolean) => void }) {
+  const o = useBackgroundOffer();
+  return (
+    <>
+      <Text testID="offer" onPress={() => void o.offer().then(onResult)}>
+        check in
+      </Text>
+      {o.sheet}
+    </>
+  );
+}
+
+describe('Android report 1 K9: background location offered once after the check-in', () => {
+  const fg = { state: 'granted' as const, canAskAgain: true, scope: 'whenInUse' as const };
+  const notYet = { state: 'denied' as const, canAskAgain: true };
+  beforeEach(async () => {
+    await kv.removeItem(KEYS.backgroundOffered);
+    dev.permissions.set('location', fg);
+    dev.permissions.set('backgroundLocation', notYet);
+  });
+
+  it('the rule: policy tracks, "while using" allowed, background not — and not offered to this person before', () => {
+    const base = { tracking: tracking('LIVE'), location: fg, background: notYet, offeredBefore: false };
+    expect(shouldOfferBackground(base)).toBe(true);
+    expect(shouldOfferBackground({ ...base, offeredBefore: true })).toBe(false);
+    expect(shouldOfferBackground({ ...base, tracking: tracking('CHECKIN_ONLY') })).toBe(false);
+    expect(shouldOfferBackground({ ...base, location: { state: 'denied', canAskAgain: true } })).toBe(false);
+    expect(shouldOfferBackground({ ...base, background: { state: 'granted', canAskAgain: true } })).toBe(false);
+    expect(shouldOfferBackground({ ...base, background: { state: 'unavailable', canAskAgain: false } })).toBe(false);
+  });
+
+  it('"Not now" is respected: no second offer at the next check-in; the Permission centre still shows the row', async () => {
+    const got: boolean[] = [];
+    render(<OfferProbe onResult={(ok) => got.push(ok)} />);
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    expect(screen.getByTestId('perm-sheet-rationale')).toBeTruthy();
+    expect(screen.getByText(i18n.t('perm.why.backgroundPeriodic', { minutes: 10 }))).toBeTruthy(); // the explanation
+    await act(async () => fireEvent.press(screen.getByTestId('perm-sheet-cancel-backgroundLocation')));
+    expect(got).toEqual([false]);
+    expect(dev.permissions.requests).toEqual([]);
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    expect(screen.queryByTestId('perm-sheet-rationale')).toBeNull();
+    expect(got).toEqual([false, false]);
+    screen.unmount();
+    useApp.setState({ trackingConfig: { ...tracking('PERIODIC'), active: false } });
+    render(<PermissionCentre />);
+    expect(await screen.findByTestId('perm-row-backgroundLocation')).toBeTruthy();
+    expect(screen.getByTestId('perm-allow-backgroundLocation')).toBeTruthy();
+  });
+
+  it('"Continue" asks the OS and the tracker is decided again', async () => {
+    const sync = jest.spyOn(actions, 'syncTracking').mockResolvedValue(undefined);
+    const got: boolean[] = [];
+    render(<OfferProbe onResult={(ok) => got.push(ok)} />);
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    await act(async () => fireEvent.press(screen.getByTestId('perm-sheet-primary-backgroundLocation')));
+    expect(dev.permissions.requests).toEqual(['backgroundLocation']);
+    expect(got).toEqual([true]);
+    expect(sync).toHaveBeenCalled();
+    sync.mockRestore();
+  });
+
+  it('nothing is offered when the policy does not track, or background location is already allowed', async () => {
+    const got: boolean[] = [];
+    useApp.setState({ trackingConfig: tracking('CHECKIN_ONLY') });
+    render(<OfferProbe onResult={(ok) => got.push(ok)} />);
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    useApp.setState({ trackingConfig: tracking('PERIODIC') });
+    dev.permissions.set('backgroundLocation', { state: 'granted', canAskAgain: true });
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    expect(got).toEqual([false, false]);
+    expect(screen.queryByTestId('perm-sheet-rationale')).toBeNull();
+    // neither counted as the one offer
+    expect(await kv.getJSON(KEYS.backgroundOffered)).toBeNull();
   });
 });
 

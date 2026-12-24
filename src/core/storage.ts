@@ -97,6 +97,8 @@ export const KEYS = {
   legacyUrlCacheCleared: 'device.legacyUrlCacheCleared',
   /** Rationale shown at least once per capability (§2.7). */
   permissionsRationaleSeen: 'device.permissions.rationaleSeen',
+  /** Android report 1 K9: the people this phone already offered background location to (offered once each). */
+  backgroundOffered: 'device.permissions.backgroundOffered',
   /** Developer tools (mock mode): "Simulated device" on. */
   devSimulatedDevice: 'dev.simulatedDevice',
   // secure

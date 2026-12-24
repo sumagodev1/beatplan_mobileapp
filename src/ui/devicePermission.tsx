@@ -14,9 +14,9 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { native } from '../core/native/registry';
 import { gateStep, isUsable } from '../core/native/permissionState';
-import { openPermissionSettings, requestPermission, usePermissions, refreshPermissions } from '../core/native/permissionStore';
+import { backgroundOfferedTo, claimBackgroundOffer, openPermissionSettings, requestPermission, shouldOfferBackground, usePermissions, refreshPermissions } from '../core/native/permissionStore';
 import type { DeviceCapability } from '../core/native/types';
-import { useApp } from '../core/app';
+import { actions, useApp } from '../core/app';
 import { trackingOf } from '../core/fieldwork/contract';
 import { DEFAULT_PERIODIC_MINUTES, recordingIntervalSec } from '../core/fieldwork/tracking';
 import { BODY_LINE_HEIGHT, Button, Card, IconChip, Row } from './components';
@@ -112,6 +112,31 @@ function PermissionSheet({ cap, kind, title, body, note, onPrimary, onCancel }: 
       </View>
     </Modal>
   );
+}
+
+/**
+ * Android report 1 K9: after a check-in, background location is offered by itself — once per person, with the
+ * explanation (the same sheet as the Permission centre's "Allow"). "Not now" is kept: no second offer; the row stays in
+ * the Permission centre. Granted → the tracker is decided again (now in the background too).
+ */
+export function useBackgroundOffer() {
+  const gate = useDevicePermission('backgroundLocation');
+  const offer = useCallback(async () => {
+    const s = useApp.getState();
+    const tracking = s.trackingConfig ?? trackingOf(s.bootstrap);
+    const userId = s.bootstrap?.user.id ?? null;
+    const [location, background, offeredBefore] = await Promise.all([
+      native().permissions.status('location').catch(() => null),
+      native().permissions.status('backgroundLocation').catch(() => null),
+      backgroundOfferedTo(userId),
+    ]);
+    if (!shouldOfferBackground({ tracking, location, background, offeredBefore })) return false;
+    if (!(await claimBackgroundOffer(userId))) return false;
+    const ok = await gate.ensure();
+    if (ok) await actions.syncTracking().catch(() => undefined);
+    return ok;
+  }, [gate]);
+  return { offer, sheet: gate.sheet };
 }
 
 /** A screen's device-permission-denied state (P). */

@@ -75,9 +75,41 @@ export function visibleCapabilities(backgroundNeeded: boolean, platform: string 
   return capabilitiesToShow({ platform, backgroundNeeded });
 }
 
-/** Does the organization's tracking need "Always" location? (mode PERIODIC / LIVE / GEOFENCE while active.) */
-export function backgroundNeeded(tracking: { mode?: string | null; active?: boolean } | null | undefined): boolean {
-  return !!tracking && tracking.active !== false && ['PERIODIC', 'LIVE', 'GEOFENCE'].includes(String(tracking.mode ?? '').toUpperCase());
+/**
+ * Does the organization's tracking need "Always" location? (mode PERIODIC / LIVE / GEOFENCE.)
+ * Android report 1 K9: by the policy's mode, not by `active` (false until the check-in): the Permission centre shows
+ * the row before the day starts too, so a "Not now" can be found again there.
+ */
+export function backgroundNeeded(tracking: { mode?: string | null } | null | undefined): boolean {
+  return !!tracking && ['PERIODIC', 'LIVE', 'GEOFENCE'].includes(String(tracking.mode ?? '').toUpperCase());
+}
+
+/**
+ * Android report 1 K9: offer background location by itself — once per person, right after a check-in — when the policy
+ * needs tracking, location is allowed while using the app, and background location is not (and can still be given).
+ */
+export function shouldOfferBackground(opts: {
+  tracking: { mode?: string | null } | null | undefined;
+  location: PermissionStatus | null;
+  background: PermissionStatus | null;
+  offeredBefore: boolean;
+}): boolean {
+  if (opts.offeredBefore || !backgroundNeeded(opts.tracking) || !opts.location || !opts.background) return false;
+  if (!isUsable(opts.location.state)) return false;
+  return !isUsable(opts.background.state) && opts.background.state !== 'unavailable';
+}
+/** Remembers the offer BEFORE it is shown (a kill while it is open never asks a second time). */
+export async function claimBackgroundOffer(userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const done = new Set((await kv.getJSON<string[]>(KEYS.backgroundOffered).catch(() => null)) ?? []);
+  if (done.has(userId)) return false;
+  done.add(userId);
+  await kv.setJSON(KEYS.backgroundOffered, [...done]).catch(() => undefined);
+  return true;
+}
+export async function backgroundOfferedTo(userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return true;
+  return ((await kv.getJSON<string[]>(KEYS.backgroundOffered).catch(() => null)) ?? []).includes(userId);
 }
 
 /** Logout / wipe: forget the device permission memory of this user session. */
