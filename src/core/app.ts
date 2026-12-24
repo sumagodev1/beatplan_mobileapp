@@ -196,6 +196,12 @@ type AppStore = {
    * the person confirms and one more open failed the same way, never by itself.
    */
   dbUnreadable: boolean;
+  /**
+   * Round 6 (4): at the start, the signed-in person's session could not be read from the encrypted storage (key store
+   * locked before the first unlock, file busy …), also after a few tries. The tokens and everything else are kept;
+   * the person is told and can try again. "Could not be read" is never taken as "nobody is signed in".
+   */
+  storageUnavailable: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
   consentStale: boolean;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
@@ -304,6 +310,7 @@ export const useApp = create<AppStore>(() => ({
   tracker: IDLE_TRACKER,
   consentQueued: false,
   dbUnreadable: false,
+  storageUnavailable: false,
   consentStale: false,
   notificationsUnread: 0,
   pushNav: null,
@@ -324,6 +331,28 @@ useApp.subscribe((s, prev) => {
 });
 const set = useApp.setState;
 const get = useApp.getState;
+
+/** Round 6 (4): waits between the tries to read a stored session at the start (then the person can try again). */
+export const STORAGE_RETRY_DELAYS_MS = [300, 1000] as const;
+/**
+ * Round 6 (4): a stored session value. Throws when the encrypted storage cannot be read: that is not "nothing there".
+ * Only after a read that worked is a plain copy of an older build looked for (and moved).
+ */
+async function readStoredSession<T>(key: string): Promise<T | null> {
+  const v = await sessionVault.getJSONStrict<T>(key);
+  return v !== null ? v : sessionVault.getJSON<T>(key);
+}
+/** The stored bootstrap and profile, tried again a few times; null when the storage could not be read. */
+async function readStoredSessionWithRetry(): Promise<[Bootstrap | null, Me | null] | null> {
+  for (let i = 0; ; i++) {
+    try {
+      return await Promise.all([readStoredSession<Bootstrap>(KEYS.bootstrap), readStoredSession<Me>(KEYS.me)]);
+    } catch {
+      if (i >= STORAGE_RETRY_DELAYS_MS.length) return null;
+      await new Promise((r) => setTimeout(r, STORAGE_RETRY_DELAYS_MS[i]));
+    }
+  }
+}
 
 /** Round 6 (1c): what a confirmed reset did. */
 export type DbResetOutcome = 'NOT_OFFERED' | 'OPENS_AGAIN' | 'NOT_DELETED' | 'RESET';
@@ -1012,12 +1041,15 @@ export const actions = {
     // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
     const storedToken = await secure.get(KEYS.accessToken);
     if (!storedToken) await finishUnfinishedWipe().catch(() => undefined);
+    // Round 6 (4): a session that cannot be read now is not "no session": the tokens stay, the person is told.
+    const stored = storedToken ? await readStoredSessionWithRetry() : ([null, null] as const);
+    const storageUnavailable = stored === null;
     const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
       Promise.resolve(storedToken),
       kv.getItem(KEYS.orgCode),
-      storedToken ? sessionVault.getJSON<Bootstrap>(KEYS.bootstrap) : Promise.resolve(null),
+      Promise.resolve(stored?.[0] ?? null),
       kv.getItem(KEYS.lastSyncAt),
-      storedToken ? sessionVault.getJSON<Me>(KEYS.me) : Promise.resolve(null),
+      Promise.resolve(stored?.[1] ?? null),
       kv.getJSON<LoginMethod[]>(KEYS.loginMethods),
       kv.getJSON<Partial<PasswordPolicy>>(KEYS.passwordPolicy),
       kv.getItem(KEYS.needsProfileConfirm),
@@ -1047,7 +1079,9 @@ export const actions = {
       discoverBranding: discBranding,
       country,
       lastSyncAt: last ? Number(last) : null,
-      session: signedIn ? 'signedIn' : 'signedOut',
+      // Round 6 (4): storage not readable → neither signed in nor out (the splash says so and offers to try again)
+      session: signedIn ? 'signedIn' : storageUnavailable ? 'unknown' : 'signedOut',
+      storageUnavailable,
       needsProfileConfirm: signedIn && needsConfirm === '1',
       profileConfirmQueued: signedIn && !!queuedConfirm,
       disclosureQueued: signedIn && !!queuedDisclosure,
@@ -1078,13 +1112,13 @@ export const actions = {
       void actions.syncTracking().catch(() => undefined);
       // Simulator M14: waiting work goes right after a cold start, not at the first 60 s tick.
       void actions.syncNow().catch(() => null);
-    } else {
+    } else if (!storageUnavailable) {
       // Simulator H2: signed out (logout / revoke / session end, maybe before the OS task was stopped): the OS location
       // updates are stopped again at every start, so nothing keeps recording on a phone nobody is signed in to.
       await saveTrackingWindow({ active: false, until: null });
       void native().background.stop().catch(() => undefined);
     }
-    if (!signedIn && at) {
+    if (!signedIn && at && !storageUnavailable) {
       // Tokens without a finished sign-in (app killed mid sign-in): start clean.
       accessToken = null;
       await secure.remove(KEYS.accessToken);
@@ -1092,6 +1126,13 @@ export const actions = {
     }
     // PHASE10 §5: push opens / receipts (also signed out: a tap then waits for the same person's sign-in).
     void actions.startPush().catch(() => undefined);
+  },
+
+  /** Round 6 (4): "Try again" when the stored session could not be read at the start: the start runs again. */
+  async retryStart() {
+    actions.dispose();
+    set({ storageUnavailable: false, session: 'unknown' });
+    await actions.start();
   },
 
   /** Stops timers and listeners started by start() (tests / fast refresh). */

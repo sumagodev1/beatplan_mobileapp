@@ -5,14 +5,17 @@ import { View, Text } from 'react-native';
 import { actions, useApp } from '../core/app';
 import { KEYS, kv } from '../core/storage';
 import { useTheme } from '../ui/theme';
+import { Body, Button, Card, Screen, Title } from '../ui/components';
+import { DatabaseResetOffer } from '../ui/databaseReset';
 
 /** Splash: wait for the version gate, then route by language choice and session. */
 export default function Splash() {
   const { t } = useTranslation();
   const theme = useTheme();
-  const { gate, gateChecked, session, locked, authNotice } = useApp();
+  const { gate, gateChecked, session, locked, authNotice, storageUnavailable } = useApp();
   const [langChosen, setLangChosen] = useState<boolean | null>(null);
   const [timedOut, setTimedOut] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     kv.getItem(KEYS.language).then((v) => setLangChosen(!!v));
@@ -20,6 +23,27 @@ export default function Splash() {
     return () => clearTimeout(id);
   }, []);
 
+  // Round 6 (4): the signed-in person's session could not be read now. Nothing was deleted; they may try again.
+  if (storageUnavailable) {
+    const retry = async () => {
+      setRetrying(true);
+      try {
+        await actions.retryStart();
+      } finally {
+        setRetrying(false);
+      }
+    };
+    return (
+      <Screen testID="storage-unavailable">
+        <Card>
+          <Title>{t('storage.unavailableTitle')}</Title>
+          <Body testID="storage-unavailable-body">{t('storage.unavailableBody')}</Body>
+          <Button testID="storage-retry" title={t('storage.retry')} loading={retrying} onPress={() => void retry()} />
+        </Card>
+        <DatabaseResetOffer />
+      </Screen>
+    );
+  }
   if ((gateChecked || timedOut) && langChosen !== null) {
     if (gate?.kind === 'FORCE_UPDATE') return <Redirect href="/update-required" />;
     if (gate?.kind === 'MAINTENANCE') return <Redirect href="/maintenance" />;

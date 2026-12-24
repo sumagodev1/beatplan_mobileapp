@@ -2916,5 +2916,10 @@
     "notDeletedBody": "The storage could not be checked just now (the phone may still be locked or busy). Restart the phone, unlock it and open the app again.",
     "failedTitle": "The reset did not finish",
     "failedBody": "Restart the phone, unlock it and open the app again; then try once more."
+  },
+  "storage": {
+    "unavailableTitle": "The app's storage cannot be opened right now",
+    "unavailableBody": "You are still signed in and nothing was deleted. This often happens right after the phone was restarted and before it was unlocked, or when the phone is very full. Unlock the phone and try again; if it keeps happening, restart the phone.",
+    "retry": "Try again"
   }
 }
