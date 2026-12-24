@@ -7,6 +7,7 @@
  *   server answers; samples are deleted only after the answer (the server dedups by batchId), never before.
  * - The phone pre-filters nothing about work hours: the server is the judge (M.2 #22).
  */
+import { isAlreadySaved } from '../api/types';
 import type { BackgroundSample } from '../native/types';
 
 export const BUFFER_CAP = 20_000;
@@ -337,7 +338,8 @@ export class GpsBuffer {
         meta: { provider, ...(flight.dropped ? { droppedOnDevice: flight.dropped } : {}) },
       };
       try {
-        const answer = rows.length ? await send(body) : null;
+        // backend b2e4d64: a batch the server already saved under this batch id counts as sent (it never refuses it)
+        const answer = rows.length ? await send(body).catch((e: unknown) => (isAlreadySaved(e) ? null : Promise.reject(e))) : null;
         const at = this.deps.now();
         await this.store.markSent(flight.ids, at);
         await this.withState(async (st) => ({

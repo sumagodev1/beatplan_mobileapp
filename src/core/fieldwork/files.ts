@@ -13,6 +13,7 @@
  * parent record reached the server (dependency order "files after data", §10.3); one upload run at a time.
  */
 import { backoffDelayMs } from '../sync/backoff';
+import { isAlreadySaved, isResultUnknown } from '../api/types';
 import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './contract';
 
 export type LocalFileStatus = 'PENDING_UPLOAD' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'LOCAL_MISSING';
@@ -246,6 +247,24 @@ export class FileUploadQueue {
         }
         const code = (e as { code?: string }).code ?? 'NETWORK_ERROR';
         const retryable = (e as { retryable?: boolean }).retryable;
+        // backend b2e4d64 / 58f69c9: saved by an earlier attempt, or not known whether it was saved — never FAILED.
+        // The server's copy of the file decides: there (READY / scan running) → uploaded; else it waits and goes again.
+        if (isAlreadySaved(e) || isResultUnknown(e)) {
+          const meta = await this.deps.transport.get(f.id).catch(() => null);
+          if (meta && (meta.status === 'READY' || meta.status === 'PENDING_UPLOAD')) {
+            await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: meta.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
+            report.uploaded++;
+            if (meta.status === 'READY') await Promise.resolve(this.deps.onUploaded?.({ ...f, status: 'UPLOADED', serverStatus: meta.status })).catch(() => undefined);
+            continue;
+          }
+          const attempts = f.attempts + 1;
+          await this.deps.store.update(f.id, {
+            status: 'PENDING_UPLOAD', attempts, lastError: code,
+            nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }), updatedAt: this.now(),
+          });
+          report.retrying++;
+          continue;
+        }
         // Review H6: the parent is not visible because its record has not reached the server yet → waiting, not FAILED.
         if (code === 'NOT_FOUND' && owner && !(await this.deps.parentSynced(owner))) {
           await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', lastError: null, updatedAt: this.now() });

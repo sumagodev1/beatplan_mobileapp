@@ -6,7 +6,7 @@
  *  - a server fault on one comment holds back only the later comments of the same task;
  *  - a refusal stays visible as failed, with its reason, until the person retries or removes it.
  */
-import { ApiError, type ErrorCode } from '../api/types';
+import { ApiError, isAlreadySaved, isResultUnknown, type ErrorCode } from '../api/types';
 import { isMobileAccessForbidden } from '../authz';
 import { HELD_CODES } from '../sync/types';
 import { queuedCommentSchema, type QueuedComment } from './reads';
@@ -34,9 +34,14 @@ const STOP_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'UNAUTHENTICATED', 'TOKEN_EXPIRED', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED',
   'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'RATE_LIMITED', 'TIMEOUT',
 ]);
-type Answer = 'STOP' | 'SKIP_TASK' | 'REFUSED';
+type Answer = 'STOP' | 'SKIP_TASK' | 'REFUSED' | 'SAVED';
 function answerOf(e: unknown): Answer {
   if (!(e instanceof ApiError)) return 'SKIP_TASK';
+  // backend b2e4d64: the first attempt with this key (the comment id) was saved — sent, not refused
+  if (isAlreadySaved(e)) return 'SAVED';
+  // backend 58f69c9: not known whether it was saved — it keeps waiting and goes again with the same key (the server's
+  // key then answers it), never marked refused
+  if (isResultUnknown(e)) return 'SKIP_TASK';
   if (STOP_CODES.has(e.code) || HELD_CODES.includes(e.code) || isMobileAccessForbidden(e.code, e.details)) return 'STOP';
   // NETWORK_ERROR with a status is a 5xx without our error body: the server was reached and failed on this request.
   if (e.code === 'NETWORK_ERROR' && !e.status) return 'STOP';
@@ -102,6 +107,12 @@ export class CommentQueue {
         await this.deps.send(c.taskId, c.body, c.id);
       } catch (e) {
         const answer = answerOf(e);
+        if (answer === 'SAVED' && live()) {
+          // the task's thread is read again by the caller (touched), so the saved comment shows from the server
+          await this.write({ ...c, state: 'SENT', sentAt: this.deps.now() });
+          touched.add(c.taskId);
+          continue;
+        }
         if (answer === 'STOP' || !live()) break;
         if (answer === 'SKIP_TASK') {
           held.add(c.taskId);

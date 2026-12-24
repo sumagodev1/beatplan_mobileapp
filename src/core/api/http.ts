@@ -1,4 +1,4 @@
-import { ApiError, type ApiEnvelope, isRetryableCode, toErrorCode } from './types';
+import { ApiError, type ApiEnvelope, isAlreadySaved, isRetryableCode, toErrorCode } from './types';
 
 export type HttpContext = {
   baseUrl: string;
@@ -13,6 +13,11 @@ export type HttpContext = {
   /** Server says this build/tenant is blocked, or the session definitively ended (UNAUTHENTICATED). */
   onBlocked: (code: 'FORCE_UPDATE_REQUIRED' | 'MAINTENANCE_BLOCKED' | 'DEVICE_REVOKED' | 'UNAUTHENTICATED', details?: Record<string, unknown>) => void;
   uuid: () => string;
+  /**
+   * Backend b2e4d64: a write answered 409 ALREADY_SAVED (the first attempt with its key was saved): the caller counts it
+   * as done; the app reads the current state (a sync). Optional (headless tracking does not need it).
+   */
+  onAlreadySaved?: (path: string) => void;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
@@ -119,6 +124,7 @@ export function createHttpClient(ctx: HttpContext) {
       details = { ...((details as Record<string, unknown> | undefined) ?? {}), retryAfterSeconds: after };
     }
     const error = new ApiError(code, message, retryable, details, res.status);
+    if (isAlreadySaved(error)) ctx.onAlreadySaved?.(path);
 
     if (REFRESHABLE.has(code) && opts.auth !== false && !retried) {
       const reason = (details as { reason?: unknown } | undefined)?.reason;

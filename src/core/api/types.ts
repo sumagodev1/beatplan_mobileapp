@@ -70,6 +70,27 @@ export function detailNumber(e: unknown, key: string): number | null {
   const v = d?.[key];
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
+/** details.reason of an ApiError or a sync TransportError (same shape: code + details). */
+function reasonOf(e: unknown): string | null {
+  const d = e && typeof e === 'object' ? (e as { details?: unknown }).details : null;
+  const r = d && typeof d === 'object' ? (d as { reason?: unknown }).reason : null;
+  return typeof r === 'string' ? r : null;
+}
+/**
+ * Backend b2e4d64 (P11-K25): 409 CONFLICT reason ALREADY_SAVED, retryable false — the first attempt with this
+ * Idempotency-Key was saved; its answer was lost. Counts as done (never as a refusal); then read the current state.
+ */
+export function isAlreadySaved(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'CONFLICT' && reasonOf(e) === 'ALREADY_SAVED';
+}
+/**
+ * Backend 58f69c9 (P11-K27): 503 INTERNAL_ERROR reason RESULT_UNKNOWN — it is not known whether it was saved. Never a
+ * reason to drop work: retryable → the same key again; otherwise read the state first and decide by it.
+ */
+export function isResultUnknown(e: unknown): boolean {
+  return reasonOf(e) === 'RESULT_UNKNOWN';
+}
+
 /** C4: why a 401 UNAUTHENTICATED ended the session (details.reason). */
 export const SESSION_END_REASONS = ['REFRESH_TOKEN_REUSE', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'TOKEN_INVALID'] as const;
 export type SessionEndReason = (typeof SESSION_END_REASONS)[number];

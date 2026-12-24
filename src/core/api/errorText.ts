@@ -1,4 +1,4 @@
-import { ApiError, detailNumber, detailString } from './types';
+import { ApiError, detailNumber, detailString, isAlreadySaved, isResultUnknown } from './types';
 import type { PushErrorDetails } from '../sync/types';
 import { approvalErrorReason } from '../approvals';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
@@ -41,6 +41,9 @@ export function keepsTypedInput(e: unknown): boolean {
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   if (isServerBusy(e)) return { key: 'errors.serverBusy' };
+  // backend b2e4d64 / 58f69c9: saved by the first attempt; or not known whether it was saved
+  if (isAlreadySaved(e)) return { key: 'errors.alreadySaved' };
+  if (isResultUnknown(e)) return { key: e.retryable ? 'errors.resultUnknown' : 'errors.resultUnknownCheck' };
   const retry = detailNumber(e, 'retryAfterSeconds');
   if ((e.code === 'RATE_LIMITED' || e.code === 'ACCOUNT_LOCKED') && retry !== null && retry > 0) {
     return retry >= 120

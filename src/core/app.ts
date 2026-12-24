@@ -28,7 +28,7 @@ import {
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
-import { ApiError, isNoAccess, detailString } from './api/types';
+import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
 import { destroyDatabase, getDb, wipeDatabase } from './db/database';
@@ -471,6 +471,10 @@ const http = createHttpClient({
   refresh: refreshTokens,
   onBlocked: blockFromServer,
   uuid,
+  // backend b2e4d64: an online write already saved by its first attempt — the current state comes with a sync
+  onAlreadySaved: () => {
+    if (get().session === 'signedIn') setTimeout(() => void actions.syncNow(), 0);
+  },
 });
 
 const rawApi: BeatplanApi =
@@ -1375,13 +1379,28 @@ export const actions = {
     const queued = await kv.getJSON<QueuedDisclosure>(KEYS.pendingLocationDisclosure);
     if (!queued || !get().online || get().session !== 'signedIn') return;
     const { idempotencyKey, ...body } = queued;
-    try {
-      await api.acceptLocationDisclosure(body, idempotencyKey);
+    const done = async () => {
       await kv.removeItem(KEYS.pendingLocationDisclosure);
       set({ disclosureQueued: false });
       // Review M6: ops pushed while the acceptance was still queued were refused (LOCATION_DISCLOSURE): send them now.
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
+    };
+    try {
+      await api.acceptLocationDisclosure(body, idempotencyKey);
+      await done();
     } catch (e) {
+      // backend b2e4d64: saved by the first attempt → done, and the state read again
+      if (isAlreadySaved(e)) {
+        await done();
+        void refreshBootstrap();
+        return;
+      }
+      // backend 58f69c9: not known whether it was saved → kept; retryable → the same key next time; otherwise the
+      // server's state decides (accepted there → done; else it stays queued)
+      if (isResultUnknown(e)) {
+        if (!(e as ApiError).retryable && (await serverHas(async () => !(await api.bootstrap()).mustAcceptLocationDisclosure))) await done();
+        return;
+      }
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await kv.removeItem(KEYS.pendingLocationDisclosure);
@@ -1408,7 +1427,8 @@ export const actions = {
         await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
-        if (!(e instanceof ApiError) || !e.retryable) throw e;
+        // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
       }
     }
     const queued: QueuedProfileConfirm = { ...body, idempotencyKey };
@@ -1431,6 +1451,21 @@ export const actions = {
       await kv.removeItem(KEYS.pendingProfileConfirm);
       await applyProfileConfirmed(body, result);
     } catch (e) {
+      // backend b2e4d64: saved by the first attempt → done; the profile as the server has it now
+      if (isAlreadySaved(e)) {
+        await kv.removeItem(KEYS.pendingProfileConfirm);
+        await applyProfileFromServer(body);
+        return;
+      }
+      // backend 58f69c9: not known whether it was saved → kept (never dropped); retryable → the same key next time;
+      // otherwise the server's profile decides (confirmed there → done; else it stays queued)
+      if (isResultUnknown(e)) {
+        if (!(e as ApiError).retryable && (await serverHas(async () => !!(await api.me()).user.profileConfirmedAt))) {
+          await kv.removeItem(KEYS.pendingProfileConfirm);
+          await applyProfileFromServer(body);
+        }
+        return;
+      }
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
         await kv.removeItem(KEYS.pendingProfileConfirm);
@@ -2230,7 +2265,8 @@ export const actions = {
           await actions.refreshTrackingConfig();
           return 'STALE';
         }
-        if (!(e instanceof ApiError) || !e.retryable) throw e;
+        // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
       }
     }
     await kv.setJSON(KEYS.pendingTrackingConsent, { ...body, idempotencyKey });
@@ -2243,14 +2279,25 @@ export const actions = {
     const queued = await kv.getJSON<TrackingConsentRequest & { idempotencyKey: string }>(KEYS.pendingTrackingConsent);
     if (!queued || !get().online || get().session !== 'signedIn') return;
     const { idempotencyKey, ...body } = queued;
-    try {
-      await api.trackingConsent(body, idempotencyKey);
+    const done = async () => {
       await kv.removeItem(KEYS.pendingTrackingConsent);
       await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
+    };
+    try {
+      await api.trackingConsent(body, idempotencyKey);
+      await done();
     } catch (e) {
+      // backend b2e4d64: saved by the first attempt → done (the configuration is read again in done())
+      if (isAlreadySaved(e)) return done();
+      // backend 58f69c9: not known whether it was saved → kept (never dropped); retryable → the same key next time;
+      // otherwise the server's configuration decides (this exact consent accepted there → done; else it stays queued)
+      if (isResultUnknown(e)) {
+        if (!(e as ApiError).retryable && (await serverHas(async () => consentAcceptedOnServer(await api.trackingConfig(), body)))) await done();
+        return;
+      }
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // The pair is not current any more: ask again (never retried forever), and say why.
         await kv.removeItem(KEYS.pendingTrackingConsent);
@@ -3901,6 +3948,32 @@ async function markSubscriptionInactive(epoch: number) {
   set({ bootstrap: next, moduleNotice: null });
   await sessionVault.setJSON(KEYS.bootstrap, next);
   await kv.removeItem(KEYS.tenantConfigVersion);
+}
+
+/** RESULT_UNKNOWN: reads the server's state; an error while reading counts as "not there" (the entry stays queued). */
+async function serverHas(read: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await read();
+  } catch {
+    return false;
+  }
+}
+/** Was exactly this consent (disclosure version + policy) accepted on the server? */
+function consentAcceptedOnServer(config: TrackingConfig | null, body: TrackingConsentRequest): boolean {
+  const c = config?.consent;
+  return !!c?.accepted && c.disclosureVersion === body.disclosureVersion && c.policyHash === body.policyHash;
+}
+/** A confirmation saved earlier (ALREADY_SAVED / found saved): the profile as the server has it now. */
+async function applyProfileFromServer(input: ProfileConfirmInput) {
+  try {
+    const me = withValidHierarchy(await api.me(), Date.now());
+    await applyProfileConfirmed(input, { profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString(), correctionRequest: me.employeeProfile?.correctionRequest ?? null } as ProfileConfirmResult);
+    await sessionVault.setJSON(KEYS.me, me);
+    set({ me });
+  } catch {
+    // the server could not be read now: done on the phone; /auth/me brings the rest with the next refresh
+    await applyProfileConfirmed(input, { profileConfirmedAt: new Date().toISOString(), correctionRequest: null } as ProfileConfirmResult);
+  }
 }
 
 async function applyProfileConfirmed(input: ProfileConfirmInput, result: ProfileConfirmResult) {

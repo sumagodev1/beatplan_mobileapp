@@ -869,7 +869,10 @@
     "EVIDENCE_REQUIRED_outcome": "Choose an outcome and try again.",
     "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone.",
     "customDataInvalid": "Some required details of this {{claim}} are missing. Fill in the marked fields and save again.",
-    "serverBusy": "The server is busy, try again in a moment."
+    "serverBusy": "The server is busy, try again in a moment.",
+    "alreadySaved": "This was already saved. Nothing more to do.",
+    "resultUnknown": "The server could not confirm whether this was saved. Try again: it will not be saved twice.",
+    "resultUnknownCheck": "The server could not confirm whether this was saved. Check whether it is there before you try again."
   },
   "validation": {
     "required": "This field is required.",

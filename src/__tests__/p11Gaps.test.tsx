@@ -19,7 +19,8 @@ import i18n, { formatDate, formatDateTime, formatTime } from '../i18n';
 import SyncCentre from '../app/(app)/(tabs)/sync';
 import { BreaksCard } from '../ui/attendanceBreaks';
 import type { BreakState } from '../core/fieldwork/breaks';
-import { KEYS } from '../core/storage';
+import { KEYS, kv } from '../core/storage';
+import { ApiError } from '../core/api/types';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
 import { loadTrackingWindow, trackingBuffer, trackingStore } from '../core/tracking/sink';
@@ -539,6 +540,119 @@ describe('second review of 7eb7d14..db2af86 (4): a check-out the server accepted
     await trackingOn();
     await actions.uploadGps(true); // the hold is decided again before anything is sent
     expect(mem.rows.filter((x) => after.includes(x.t) && x.sentAt != null).length).toBe(1);
+  });
+});
+
+describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never drops a queued entry', () => {
+  const saved = () => new ApiError('CONFLICT', 'Already saved', false, { reason: 'ALREADY_SAVED' }, 409);
+  const unknown = (retryable: boolean) => new ApiError('INTERNAL_ERROR', 'Result unknown', retryable, { reason: 'RESULT_UNKNOWN' }, 503);
+  let before: Pick<ReturnType<typeof useApp.getState>, 'bootstrap' | 'me' | 'needsProfileConfirm' | 'consentStale' | 'disclosureDeferred' | 'disclosureTextUpdated'>;
+  beforeEach(() => {
+    const st = useApp.getState();
+    before = { bootstrap: st.bootstrap, me: st.me, needsProfileConfirm: st.needsProfileConfirm, consentStale: st.consentStale, disclosureDeferred: st.disclosureDeferred, disclosureTextUpdated: st.disclosureTextUpdated };
+    useApp.setState({ online: true });
+  });
+  // whatever a test leaves queued (or a refusal changed) never reaches the tests after it
+  afterEach(async () => {
+    for (const k of [KEYS.pendingProfileConfirm, KEYS.pendingTrackingConsent, KEYS.pendingLocationDisclosure]) await kv.removeItem(k);
+    await sessionVault.setJSON(KEYS.bootstrap, before.bootstrap);
+    useApp.setState({ ...before, profileConfirmQueued: false, consentQueued: false, disclosureQueued: false });
+  });
+
+  describe('profile confirmation', () => {
+    const queue = () => kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', idempotencyKey: 'pk-1' });
+    const me = async (confirmed: boolean) => {
+      const real = await api.me();
+      return { ...real, user: { ...real.user, profileConfirmedAt: confirmed ? '2026-12-24T06:00:00.000Z' : null } };
+    };
+    it('ALREADY_SAVED: done — the queue is empty and the profile counts as confirmed', async () => {
+      await queue();
+      useApp.setState({ profileConfirmQueued: true });
+      const mine = await me(true);
+      jest.spyOn(api, 'me').mockResolvedValue(mine);
+      jest.spyOn(api, 'confirmProfile').mockRejectedValue(saved());
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+      expect(useApp.getState()).toMatchObject({ profileConfirmQueued: false, needsProfileConfirm: false });
+    });
+    it('RESULT_UNKNOWN retryable: kept with its key; not retryable: the server decides (not confirmed → kept, confirmed → done)', async () => {
+      await queue();
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true }); // answered on the phone, waiting to go
+      const confirm = jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(true));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-1' });
+      confirm.mockRejectedValue(unknown(false));
+      const meSpy = jest.spyOn(api, 'me').mockResolvedValue(await me(false));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-1' });
+      expect(useApp.getState().needsProfileConfirm).toBe(false); // never sent back to "ask again"
+      meSpy.mockResolvedValue(await me(true));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+    });
+    it('online, the first attempt answers RESULT_UNKNOWN (not retryable): queued with the same key, not an error', async () => {
+      await kv.removeItem(KEYS.pendingProfileConfirm);
+      const confirm = jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(false));
+      await expect(actions.confirmProfile({ name: 'Ravi K' })).resolves.toBe('QUEUED');
+      const key = confirm.mock.calls[0]![1];
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ name: 'Ravi K', idempotencyKey: key });
+      await kv.removeItem(KEYS.pendingProfileConfirm);
+    });
+  });
+
+  describe('tracking consent', () => {
+    const body = { disclosureVersion: 'v2', policyHash: 'h-1' };
+    const queue = () => kv.setJSON(KEYS.pendingTrackingConsent, { ...body, idempotencyKey: 'ck-1' });
+    const config = async (accepted: boolean) => {
+      const base = await trackingOn();
+      return { ...base, consent: { ...base.consent, ...body, accepted } };
+    };
+    it('ALREADY_SAVED: done — removed, remembered, the configuration read again', async () => {
+      await queue();
+      useApp.setState({ consentQueued: true });
+      jest.spyOn(api, 'trackingConsent').mockRejectedValue(saved());
+      await actions.flushTrackingConsent();
+      expect(await kv.getJSON(KEYS.pendingTrackingConsent)).toBeNull();
+      expect(useApp.getState().consentQueued).toBe(false);
+      expect(await actions.lastAcceptedConsent()).toMatchObject(body);
+    });
+    it('RESULT_UNKNOWN: never dropped; not retryable → kept unless the server has exactly this consent', async () => {
+      await queue();
+      useApp.setState({ consentQueued: true });
+      const send = jest.spyOn(api, 'trackingConsent').mockRejectedValue(unknown(true));
+      await actions.flushTrackingConsent();
+      expect(await kv.getJSON(KEYS.pendingTrackingConsent)).toMatchObject({ idempotencyKey: 'ck-1' });
+      send.mockRejectedValue(unknown(false));
+      const cfg = jest.spyOn(api, 'trackingConfig').mockResolvedValue(await config(false));
+      await actions.flushTrackingConsent();
+      expect(await kv.getJSON(KEYS.pendingTrackingConsent)).toMatchObject({ idempotencyKey: 'ck-1' });
+      expect(useApp.getState().consentQueued).toBe(true);
+      cfg.mockResolvedValue(await config(true));
+      await actions.flushTrackingConsent();
+      expect(await kv.getJSON(KEYS.pendingTrackingConsent)).toBeNull();
+    });
+  });
+
+  describe('location disclosure', () => {
+    const queue = () => kv.setJSON(KEYS.pendingLocationDisclosure, { accepted: true, textVersion: 'v1', idempotencyKey: 'dk-1' });
+    it('ALREADY_SAVED: done; RESULT_UNKNOWN not retryable: kept until the server shows it accepted', async () => {
+      await queue();
+      useApp.setState({ disclosureQueued: true });
+      const send = jest.spyOn(api, 'acceptLocationDisclosure').mockRejectedValue(unknown(false));
+      const boot = await api.bootstrap();
+      const bootSpy = jest.spyOn(api, 'bootstrap').mockResolvedValue({ ...boot, mustAcceptLocationDisclosure: true });
+      await actions.flushLocationDisclosure();
+      expect(await kv.getJSON(KEYS.pendingLocationDisclosure)).toMatchObject({ idempotencyKey: 'dk-1' });
+      expect(useApp.getState().disclosureQueued).toBe(true);
+      bootSpy.mockResolvedValue({ ...boot, mustAcceptLocationDisclosure: false });
+      await actions.flushLocationDisclosure();
+      expect(await kv.getJSON(KEYS.pendingLocationDisclosure)).toBeNull();
+      await queue();
+      send.mockRejectedValue(saved());
+      await actions.flushLocationDisclosure();
+      expect(await kv.getJSON(KEYS.pendingLocationDisclosure)).toBeNull();
+      expect(useApp.getState().disclosureQueued).toBe(false);
+    });
   });
 });
 
