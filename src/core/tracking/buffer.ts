@@ -235,6 +235,11 @@ export class GpsBuffer {
   }
 
 
+  /** Phase 11 B3: deletes the unsent points in the ranges (the person kept the server's earlier check-out). */
+  async removeInRanges(ranges: readonly SampleRange[]): Promise<number> {
+    return ranges.length ? this.store.removeInRanges(ranges) : 0;
+  }
+
   /** Phase 11: the newest stored point's id (kept with a check-out: later points are the ones after it). */
   async newestId(): Promise<number | null> {
     return this.store.newestId();

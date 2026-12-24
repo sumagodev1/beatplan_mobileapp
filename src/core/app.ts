@@ -88,7 +88,7 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import type { BatchAnswer, GpsBuffer, SampleStore, StoredSample } from './tracking/buffer';
+import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
@@ -2049,7 +2049,11 @@ export const actions = {
     const now = earlierCheckOutOf(target, all, days);
     const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
     if (!now || !same(now.serverOut, seen.serverOut) || !same(now.phoneOut, seen.phoneOut)) return 'CHANGED';
-    return (await removeUnsendable(checkInOperationId, true)) ? 'REMOVED' : 'CHANGED';
+    if (!(await removeUnsendable(checkInOperationId, true))) return 'CHANGED';
+    // Phase 11 B3: the points held between the two times go with the phone's check-out (the day ends at the server's)
+    await gpsBuffer().removeInRanges([{ from: new Date(Date.parse(now.serverOut)).toISOString(), until: new Date(Date.parse(now.phoneOut)).toISOString() }]).catch(() => 0);
+    await refreshGpsCounts().catch(() => undefined);
+    return 'REMOVED';
   },
   /**
    * M3: the customer is back in the user's list (stored on the phone again): the left-scope edit goes again, under a new
@@ -4515,6 +4519,22 @@ async function holdInputsKey(): Promise<string | null> {
   return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}|${canRequestCorrection(get().bootstrap)}` : null;
 }
 let offDutyNow: { from: string; until: string | null; afterId?: number }[] = [];
+/**
+ * Phase 11 B3 (round 9): the server's day has an earlier check-out than this phone's, and the card asks the person to
+ * choose. The points between the two times are held while the choice is open: an approved later time sends them (the
+ * day is then settled and the hold ends), keeping the server's time deletes them (keepServerCheckOut).
+ */
+function checkOutChoiceHolds(ops: readonly OutboxOperation[], days: readonly { date: string; checkOutAt: string | null }[]): HeldDay[] {
+  const days_ = get().trackingConfig?.rawRetentionDays;
+  const keepMs = (typeof days_ === 'number' && days_ > 0 ? days_ : DEFAULT_RETENTION_DAYS) * 86_400_000;
+  return ops.flatMap((ci) => {
+    const e = earlierCheckOutOf(ci, ops, days);
+    const from = e ? Date.parse(e.serverOut) : NaN;
+    const until = e ? Date.parse(e.phoneOut) : NaN;
+    if (!e || !(until > from) || !(from + keepMs > Date.now())) return [];
+    return [{ date: String(ci.payload.date), from: new Date(from).toISOString(), until: new Date(until).toISOString(), reason: 'CORRECTION' as const, expiresAt: from + keepMs }];
+  });
+}
 async function reconcileTrackingHold(): Promise<void> {
   const key = await holdInputsKey().catch(() => null);
   // round 8 T1: points recorded since in an off-duty time go too (the ranges change only with the inputs)
@@ -4522,7 +4542,8 @@ async function reconcileTrackingHold(): Promise<void> {
   const [ops, rows] = await Promise.all([engine.listOperations(), repos.fieldRecords.list('attendance_correction').catch(() => [])]);
   const checkInDates = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED').map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
   const days = checkInDates.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, checkInDates[0]!) : [];
-  await gpsBuffer().setHolds(trackingHolds(ops, correctionStatesOf(ops, rows), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn()));
+  const holds = trackingHolds(ops, correctionStatesOf(ops, rows), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn());
+  await gpsBuffer().setHolds([...holds, ...checkOutChoiceHolds(ops, days)]);
   // Round 8 T1: after a check-out still on the phone the person is not at work — those points are deleted, never sent
   const outs = ops.filter(isUnsentCheckOut).map(checkOutAt).filter(Boolean).sort();
   // (the UTC date of a check-out is never after the organization's date of it)

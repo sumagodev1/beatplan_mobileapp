@@ -292,3 +292,52 @@ describe('G1 the "closed on this phone" rule and the clock', () => {
     expect(mem.rows.filter((r) => r.sentAt == null && r.t > t.phoneOut)).toEqual([]);
   });
 });
+
+describe('G2 (B3) points between the server\'s earlier check-out and the phone\'s later one', () => {
+  afterEach(() => setGpsStoreForTests(null));
+  /** The card's state, and three points recorded between the two check-outs (stored before the choice). */
+  async function between() {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    const r = await earlierOnServer(false);
+    const mid = (k: number) => new Date(Date.parse(r.serverOut) + ((Date.parse(r.phoneOut) - Date.parse(r.serverOut)) * k) / 4).toISOString();
+    const pts = [1, 2, 3].map(mid);
+    await trackingBuffer().add(pts.map(sample));
+    const sent = batches();
+    useApp.setState({ online: true });
+    return { ...r, mem, pts, sent };
+  }
+  const iso = (t: string) => new Date(Date.parse(t)).toISOString();
+
+  it('held while the choice on the card is open', async () => {
+    const { pts, sent, mem } = await between();
+    await actions.uploadGps(true);
+    expect(sent.filter((t) => pts.includes(t))).toEqual([]);
+    expect(mem.rows.filter((x) => pts.includes(x.t) && x.sentAt == null)).toHaveLength(3);
+    expect(useApp.getState().tracker.heldForCorrection).toBeGreaterThanOrEqual(3);
+  });
+
+  it('sent once the later time is approved', async () => {
+    const { pts, sent, date, inAt, phoneOut } = await between();
+    await actions.uploadGps(true);
+    // not before: the server's day then ended earlier and would not keep them
+    expect(sent.filter((t) => pts.includes(t))).toEqual([]);
+    const corr = await actions.requestCorrection({ date, kind: 'WRONG_TIME', requestedCheckInAt: inAt, requestedCheckOutAt: phoneOut, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    await decide(corr, 'APPROVED');
+    await sync();
+    await sync();
+    await actions.refreshCorrections();
+    await actions.uploadGps(true);
+    expect(sent.filter((t) => pts.includes(t)).sort()).toEqual(pts.map(iso));
+  });
+
+  it('deleted when the person keeps the server\'s time', async () => {
+    const { pts, sent, mem, ci, serverOut, phoneOut } = await between();
+    await actions.uploadGps(true);
+    expect(await actions.keepServerCheckOut(ci.operationId, { serverOut, phoneOut })).toBe('REMOVED');
+    await actions.uploadGps(true);
+    expect(sent.filter((t) => pts.includes(t))).toEqual([]);
+    expect(mem.rows.filter((x) => pts.includes(x.t))).toEqual([]);
+  });
+});
