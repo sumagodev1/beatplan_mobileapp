@@ -6,6 +6,7 @@ import { useTheme } from '../../../ui/theme';
 import { useApp } from '../../../core/app';
 import { isScreenEnabled } from '../../../core/modules';
 import { isScreenAllowed } from '../../../core/authz';
+import { isNavScreenAllowed } from '../../../ui/navItems';
 
 /**
  * Up to four bottom tabs (server navigation, PHASE4_CONTRACT §8; default Home, Today, Customers/Outlets, Sync —
@@ -27,6 +28,9 @@ export default function TabsLayout() {
         <Tabs.Screen name="index" options={{ title: t('tabs.home') }} />
         <Tabs.Screen name="beat" options={{ title: t('tabs.beat'), ...hidden('beat') }} />
         <Tabs.Screen name="customers" options={{ title: t('tabs.customers'), ...hidden('customers') }} />
+        {/* PHASE10 §11.1 manager tabs (Team, Approvals); hidden without the permission / a team. */}
+        <Tabs.Screen name="team" options={{ title: t('tabs.team'), ...(isNavScreenAllowed('team', boot) ? {} : { href: null }) }} />
+        <Tabs.Screen name="inbox" options={{ title: t('tabs.approvals'), ...(isNavScreenAllowed('approvals', boot) ? {} : { href: null }) }} />
         <Tabs.Screen name="sync" options={{ title: t('tabs.sync') }} />
         <Tabs.Screen name="profile" options={{ title: t('tabs.profile') }} />
       </Tabs>

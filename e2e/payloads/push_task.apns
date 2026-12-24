@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.sumago.beatplan.development",
+  "aps": { "alert": { "title": "New task", "body": "A task was assigned to you" }, "sound": "default" },
+  "body": {
+    "v": "1",
+    "kind": "notification",
+    "notificationId": "n-1",
+    "eventCode": "TASK_ASSIGNED",
+    "route": "tasks",
+    "params": "{\"id\":\"t-1\"}"
+  }
+}

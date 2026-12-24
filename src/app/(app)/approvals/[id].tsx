@@ -3,16 +3,21 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp } from '../../../core/app';
+import { isCode } from '../../../core/codes';
+import { cancelText, SYSTEM_CANCEL_REASONS } from '../../../core/ownPlan';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
   APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
-  type ApprovalAction, type ApprovalDetail, type ApprovalSummary, type PendingDecision,
+  type ApprovalAction, type ApprovalCan, type ApprovalDetail, type ApprovalOtherAction, type ApprovalSummary, type PendingDecision, type PlanStop,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
 import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
-import { formatCount, formatDate, formatDateTime } from '../../../i18n';
+import { formatClock, formatCount, formatDate, formatDateTime } from '../../../i18n';
+import { MASTER_LIST } from '../../../core/masterLists';
+import { useMasters } from '../../../ui/customers';
+import { codeWords } from '../../../core/workflow/workflow';
 import { planApprovalPeriod, planApprovalRows, type PlanApprovalLine } from '../../../core/plans';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, TextField } from '../../../ui/components';
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
@@ -21,7 +26,9 @@ import { errorText as formErrorText } from '../../../ui/forms/formText';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
-import { spacing } from '../../../ui/theme';
+import { spacing, useTheme } from '../../../ui/theme';
+import { Sheet } from '../../../ui/forms/pickers';
+import { PersonPicker, useOpKey } from '../../../ui/team';
 import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useApprovalText, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
@@ -308,7 +315,7 @@ function ApprovalDetailScreen() {
           {s.step.overdue && isPending(s) ? <Pill label={t('approvals.overdue')} tone="danger" /> : null}
           {from ? <Pill icon="person" tone="info" label={t('approvals.delegatedFrom', { name: from.name })} /> : null}
         </Row>
-        {approvalText.facts(s) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s)}</Body> : null}
+        {approvalText.facts(s, title) ? <Body testID="approval-facts" style={{ fontWeight: '700' }}>{approvalText.facts(s, title)}</Body> : null}
         {s.amount ? <Body testID="approval-amount" style={{ fontWeight: '700' }}>{approvalText.amount(s.amount)}</Body> : null}
         <Body testID="approval-what">{approvalTransitionText(t, approvalDisplay(s, i18n.language))}</Body>
         {approvalDisplay(s, i18n.language).rule ? <Body muted testID="approval-rule">{t('approvals.rule', { rule: approvalDisplay(s, i18n.language).rule })}</Body> : null}
@@ -338,7 +345,10 @@ function ApprovalDetailScreen() {
               testIDPrefix="record"
             />
           ) : planApprovalRows(s.entityKey, d.record.data) ? (
-            <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
+            <>
+              <PlanApprovalSummary entityKey={s.entityKey} data={d.record.data} />
+              {d.planStops ? <PlanStopsList stops={d.planStops} truncated={d.planStopsTruncated} /> : null}
+            </>
           ) : (
             <RecordSummary data={d.record.data} rawSchema={rawSchema} entityKey={s.entityKey} />
             )}
@@ -385,13 +395,14 @@ function ApprovalDetailScreen() {
                   {h.onBehalfOf ? ` ${t('approvals.onBehalfOf', { name: h.onBehalfOf.name })}` : ''}
                 </Body>
                 <Body muted>{formatDateTime(h.createdAt, i18n.language)}</Body>
-                {h.comment ? <Body>{t('approvals.comment', { text: h.comment })}</Body> : null}
+                {h.comment && (h.actor || SYSTEM_CANCEL_REASONS.includes(h.comment) || !isCode(h.comment)) ? <Body>{!h.actor && SYSTEM_CANCEL_REASONS.includes(h.comment) ? t(cancelText(h.comment).key) : t('approvals.comment', { text: h.comment })}</Body> : null}
               </View>
             ))}
           </Card>
         </>
       ) : null}
 
+      {d && (d.can.comment || d.can.delegate || d.can.cancel) ? <OtherActions request={s} can={d.can} onDone={() => void fetchRemote()} /> : null}
       {showActions || outcome?.kind === 'done' ? null : (
         <Body testID="approval-no-action" muted>
           {!mayAct ? t('approvals.cannotAct') : isPending(s) ? t('approvals.notYourTurn') : t('approvals.alreadyDecided', { status: approvalStatusLabel(t, s.status) })}
@@ -412,23 +423,52 @@ const STACK_FONT_SCALE = 1.4;
 /** Snapshot keys that only repeat another row (the approval period copies; a leave's `amount` = its days). */
 const DUPLICATE_ROWS: Record<string, readonly string[]> = { '*': ['periodStart', 'periodEnd', 'periodLabel', 'userName'], leave_request: ['amount'] };
 
+const EXPENSE_TYPE_LIST = [MASTER_LIST.expenseType];
 function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, unknown>; rawSchema: unknown; entityKey: string }) {
   const { t, i18n } = useTranslation();
   const text = useApprovalText();
   const dup = new Set([...(DUPLICATE_ROWS['*'] ?? []), ...(DUPLICATE_ROWS[entityKey] ?? [])]);
+  const expenseTypes = useMasters(EXPENSE_TYPE_LIST);
+  const typeLabel = (code: string) => {
+    const l = expenseTypes.labelOf(MASTER_LIST.expenseType, code);
+    return l && l !== code ? l : codeWords(code);
+  };
+  const money = (v: number) => (typeof data.currency === 'string' ? text.amount({ value: v, currency: data.currency }) : formatCount(v, i18n.language));
+  /**
+   * Simulator round 6 L4: the server sends a claim's amounts by type as a list of { typeCode, amount } (expenses.service
+   * submit); said entry by entry ("TA / DA: ₹1,200, Lodging: ₹3,000"). Null when an entry is not of that shape.
+   */
+  const byTypeList = (v: unknown): string | null => {
+    if (!Array.isArray(v) || !v.length) return null;
+    const parts = v.map((x) => {
+      const e = (x ?? {}) as { typeCode?: unknown; amount?: unknown };
+      const amount = typeof e.amount === 'number' ? e.amount : typeof e.amount === 'string' && e.amount.trim() !== '' && Number.isFinite(Number(e.amount)) ? Number(e.amount) : null;
+      return typeof e.typeCode === 'string' && amount !== null ? `${typeLabel(e.typeCode)}: ${money(amount)}` : null;
+    });
+    return parts.every((x): x is string => x !== null) ? parts.join(', ') : null;
+  };
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
     hide: (k) => dup.has(k),
     label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
     value: (k, v) =>
       k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
         ? text.leaveType(v)
+        : entityKey === 'expense_claim' && Array.isArray(v)
+          ? byTypeList(v)
         : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'
           ? text.amount({ value: v, currency: data.currency })
           : null,
+    // Simulator round 5 L6: a claim's amounts by expense type ("TA / DA: ₹1,200, Lodging: ₹3,000").
+    entry: (_k, code, v) =>
+      entityKey === 'expense_claim' && typeof v === 'number'
+        ? `${typeLabel(code)}: ${money(v)}`
+        : null,
   });
   return (
     <View testID="approval-record-summary" style={{ gap: spacing.md }}>
-      <Body muted>{t('approvals.recordWithoutForm')}</Body>
+      {/* Simulator round 5 L6: said only when the server sent a form this phone could not use (a record without a form
+          — a leave, a claim — has nothing missing). */}
+      {rawSchema ? <Body muted testID="approval-without-form">{t('approvals.recordWithoutForm')}</Body> : null}
       {rows.map((r) => (
         <View key={r.key} testID={`approval-record-${r.key}`} accessible accessibilityLabel={`${r.label}: ${r.value}`} style={{ gap: 2 }}>
           <Body style={{ fontWeight: '700' }}>{r.label}</Body>
@@ -484,6 +524,51 @@ function PlanApprovalSummary({ entityKey, data }: { entityKey: string; data: Rec
   );
 }
 
+/**
+ * Simulator part 2 N4: the outlets of a plan request (backend f7bdeee `planStops`, by day then sequence, at most 500), so
+ * the approver sees where the person will go, not only how many stops: day, sequence, name and code, area / city,
+ * purpose and time window.
+ */
+function PlanStopsList({ stops, truncated }: { stops: readonly PlanStop[]; truncated: boolean }) {
+  const { t, i18n } = useTranslation();
+  const masters = useMasters(PLAN_STOP_LISTS);
+  const days = useMemo(() => {
+    const out = new Map<string, PlanStop[]>();
+    for (const st of stops) {
+      const k = st.date ?? '';
+      out.set(k, [...(out.get(k) ?? []), st]);
+    }
+    return [...out.entries()];
+  }, [stops]);
+  return (
+    <View testID="approval-plan-outlets" style={{ gap: spacing.sm }}>
+      <SectionLabel text={t('plan.approval.outlets')} />
+      {!stops.length ? <Body muted testID="approval-plan-outlets-none">{t('plan.approval.outletsNone')}</Body> : null}
+      {days.map(([date, list]) => (
+        <View key={date || 'none'} style={{ gap: spacing.xs }}>
+          {date ? <Body style={{ fontWeight: '700' }}>{formatDate(date, i18n.language)}</Body> : null}
+          {list.map((st) => {
+            const name = [st.customerName ?? t('plan.approval.someone'), st.customerCode ? `(${st.customerCode})` : null].filter(Boolean).join(' ');
+            const place = [st.areaName, st.city].filter(Boolean).join(', ');
+            const purpose = st.purposeCode ? masters.labelOf(MASTER_LIST.visitPurpose, st.purposeCode) : null;
+            const time = st.timeFrom ? [formatClock(st.timeFrom, i18n.language), st.timeTo ? formatClock(st.timeTo, i18n.language) : null].filter(Boolean).join('–') : null;
+            const detail = [place, purpose, time].filter(Boolean).join(' · ');
+            const seq = st.sequence !== null ? `${formatCount(st.sequence, i18n.language)}. ` : '';
+            return (
+              <View key={st.itemId} testID={`approval-plan-outlet-${st.itemId}`} accessible accessibilityLabel={[`${seq}${name}`, detail].filter(Boolean).join(', ')}>
+                <Body>{`${seq}${name}`}</Body>
+                {detail ? <Body muted>{detail}</Body> : null}
+              </View>
+            );
+          })}
+        </View>
+      ))}
+      {truncated ? <Body muted testID="approval-plan-outlets-truncated">{t('plan.approval.outletsTruncated', { n: formatCount(stops.length, i18n.language) })}</Body> : null}
+    </View>
+  );
+}
+const PLAN_STOP_LISTS = [MASTER_LIST.visitPurpose];
+
 /** What happened to the decision just sent: applied / request moved on (server wins) / refused / no answer. */
 function OutcomeCard({ outcome }: { outcome: Outcome }) {
   const { t } = useTranslation();
@@ -512,5 +597,89 @@ function OutcomeCard({ outcome }: { outcome: Outcome }) {
       {outcome.kind === 'retry' ? <Body muted>{t('approvals.retryHint')}</Body> : null}
       {reason ? <Body testID="approval-refused-reason" muted>{t('sync.errorCode', { code: reason })}</Body> : null}
     </Card>
+  );
+}
+
+/**
+ * PHASE10 §4: comment (participant), delegate this step (pending approver → a person in scope, reason) and cancel
+ * (my own pending request). Online only; one idempotency key per attempt (a retry of the same attempt replays).
+ */
+function OtherActions({ request, can, onDone }: { request: ApprovalSummary; can: ApprovalCan; onDone: () => void }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const errorText = useErrorText();
+  const online = useApp((st) => st.online);
+  const [which, setWhich] = useState<ApprovalOtherAction | null>(null);
+  const [comment, setComment] = useState('');
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [missing, setMissing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [key, renew] = useOpKey();
+  const open = (a: ApprovalOtherAction) => {
+    setWhich(a);
+    setComment('');
+    setPerson(null);
+    setMissing(null);
+    setError(null);
+  };
+  async function send() {
+    if (!which) return;
+    if (which === 'DELEGATE' && !person) return setMissing('person');
+    if ((which === 'COMMENT' || which === 'DELEGATE') && !comment.trim()) return setMissing('comment');
+    setBusy(true);
+    setError(null);
+    try {
+      await actions.approvalOtherAction(request, which, { comment, ...(person ? { delegateToUserId: person.id } : {}) }, key);
+      renew();
+      setDone(t(`approvals.other.done.${which}`));
+      setWhich(null);
+      onDone();
+    } catch (e) {
+      setError(e);
+      if ((e as { code?: string }).code === 'CONFLICT') renew();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ gap: spacing.sm }} testID="approval-other">
+      {done ? <Body testID="approval-other-done" style={{ color: theme.success }}>{done}</Body> : null}
+      <View style={ACTION_ROW}>
+        {can.comment ? <Button testID="approval-comment" variant="secondary" icon="chat" title={t('approvals.other.COMMENT')} disabled={!online} onPress={() => open('COMMENT')} style={ACTION_BUTTON} /> : null}
+        {can.delegate ? <Button testID="approval-delegate" variant="secondary" icon="person" title={t('approvals.other.DELEGATE')} disabled={!online} onPress={() => open('DELEGATE')} style={ACTION_BUTTON} /> : null}
+        {can.cancel ? <Button testID="approval-cancel-request" variant="danger" title={t('approvals.other.CANCEL')} disabled={!online} onPress={() => open('CANCEL')} style={ACTION_BUTTON} /> : null}
+      </View>
+      {which ? (
+        <Sheet
+          visible
+          title={t(`approvals.other.${which}`)}
+          onClose={() => setWhich(null)}
+          testID="approval-other-sheet"
+          footer={<Button testID="approval-other-send" variant={which === 'CANCEL' ? 'danger' : 'primary'} title={t(`approvals.other.send.${which}`)} loading={busy} onPress={() => void send()} style={{ flexGrow: 1 }} />}
+        >
+          {which === 'CANCEL' ? <Body>{t('approvals.other.cancelBody')}</Body> : null}
+          {which === 'DELEGATE' ? (
+            <>
+              <Button testID="approval-other-person" variant="secondary" icon="person" title={person ? person.name : t('approvals.other.pickPerson')} onPress={() => setPicking(true)} />
+              {missing === 'person' ? <Body testID="approval-other-person-error" style={{ color: theme.danger }}>{t('approvals.other.pickPerson')}</Body> : null}
+              <PersonPicker visible={picking} title={t('approvals.other.pickPerson')} exclude={[request.requester.id]} testID="approval-other-people" onClose={() => setPicking(false)} onPick={(p) => { setPerson({ id: p.userId, name: p.name }); setPicking(false); }} />
+            </>
+          ) : null}
+          <TextField
+            testID="approval-other-comment"
+            label={which === 'CANCEL' ? t('approvals.commentOptional') : `${t('approvals.reason')} *`}
+            value={comment}
+            onChangeText={setComment}
+            multiline
+            maxLength={REASON_MAX}
+            error={missing === 'comment' ? t('approvals.reasonRequired') : null}
+          />
+          {error ? <Body testID="approval-other-error" style={{ color: theme.danger }}>{errorText(error)}</Body> : null}
+        </Sheet>
+      ) : null}
+    </View>
   );
 }

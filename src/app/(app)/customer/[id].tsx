@@ -13,6 +13,7 @@ import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
 import { FormRenderer } from '../../../ui/forms/FormRenderer';
+import { CustomerActivity, CustomerPhotos } from '../../../ui/customerExtras';
 import { CUSTOMER_LISTS, useCustomerCustomFields, useMasters, VerificationBadge } from '../../../ui/customers';
 import { font, spacing, useTheme } from '../../../ui/theme';
 import { MASTER_LIST } from '../../../core/masterLists';
@@ -24,7 +25,8 @@ const LISTS = [...CUSTOMER_LISTS, MASTER_LIST.visitOutcome, MASTER_LIST.visitPur
 
 /**
  * MB-15 Customer details (PHASE7 §8): profile with the Phase 7 fields, contacts, verification badge, the beats it is
- * on, and Customer 360 lite — upcoming and recent visits stored on this phone. Fully offline (local data only).
+ * on, and Customer 360 lite — upcoming and recent visits stored on this phone, all offline. PHASE10 §11.9.2 adds the
+ * photos (online) and, with `customer.record.view`, the activity list from the server (last copy offline).
  */
 export default function CustomerDetailRoute() {
   const { t } = useTranslation();
@@ -95,7 +97,13 @@ function CustomerDetail() {
 
   const unplannedEntry = wf ? unplannedEntryState(wf) : null;
   const purposeOptions = masters.options(MASTER_LIST.visitPurpose);
-  const askPurpose = () => (purposeOptions.length ? setPurposeOpen(true) : startUnplanned(null));
+  // Simulator part 2: until the purposes are read from the phone the button waits — a tap must never skip the question.
+  const purposesReady = !!masters.data || !!masters.error;
+  const askPurpose = () => {
+    if (!purposesReady) return;
+    if (purposeOptions.length) setPurposeOpen(true);
+    else startUnplanned(null);
+  };
   const startUnplanned = (purposeCode: string | null) =>
     fieldAction(async () => {
       setPurposeOpen(false);
@@ -140,7 +148,7 @@ function CustomerDetail() {
   // beats) — the server accepts the visit CREATE for all of them, so no "assigned to me" check here.
   const showUnplanned = !!unplannedEntry && canUnplanned && visitsOn && isActiveCustomer(c, masters.data?.[CUSTOMER_STATUS_LIST]);
   const footer = showUnplanned ? (
-    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy} onPress={askPurpose} />
+    <CtaBar testID="customer-unplanned-visit" icon="location" title={t('visit.startUnplanned')} subtitle={c.name} loading={unplannedBusy || !purposesReady} onPress={askPurpose} />
   ) : undefined;
 
   return (
@@ -173,6 +181,8 @@ function CustomerDetail() {
           <ListRow icon="location" title={t('customers.location')} value={t('customers.noLocation')} />
         )}
       </Card>
+
+      <CustomerPhotos customerId={c.id} name={c.name} />
 
       <SectionLabel text={t('customers.section.contacts')} />
       {c.contacts.length ? (
@@ -215,6 +225,8 @@ function CustomerDetail() {
       <SectionLabel text={t('customers.recent')} />
       {recent.length ? recent.map(visitRow) : <Empty icon="history" message={t('customers.noRecent')} />}
       <Body muted>{t('customers.visitsOnPhone')}</Body>
+
+      <CustomerActivity customerId={c.id} />
 
       {hasCustom && custom.status === 'ready' ? (
         <>

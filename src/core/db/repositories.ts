@@ -1,9 +1,14 @@
+import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
+import { JOINED_BY_ME_SQL } from '../fieldwork/visitWire';
+import { closedDayOp, EARLY_CHECK_OUT_SQL } from '../fieldwork/breaks';
+import { isFinalRefusal } from '../sync/refusals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
 import { parseBeat, type Beat } from '../beats';
 import { parsePlan, parsePlanItem, type Plan, type PlanItem } from '../plans';
+import { DROPPED_OWN_PLAN, dropNote } from '../ownPlan';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { FIELD_ENTITY_DATASET, fieldRowOfServerRecord, isFieldDataset, parseStoredRecord, planFieldChange, type FieldRecordRow } from '../fieldwork/records';
@@ -15,6 +20,23 @@ type R = Record<string, unknown>;
 /** Latest outbox status for an entity; no outbox row => it came from the server => SYNCED. */
 const SYNC_STATUS_SQL = (alias: string) =>
   `COALESCE((SELECT o.status FROM outbox o WHERE o.entity_id = ${alias}.id ORDER BY o.seq DESC LIMIT 1), 'SYNCED') AS sync_status`;
+
+/**
+ * Simulator round 8 T1 — THE rule for "is the person at work": a day row is closed on this phone while the person's
+ * own check-out of that date is on the phone and not discarded (waiting, held or refused: any status but SYNCED; a
+ * removed one is SYNCED/DISCARDED) and was made at or after this row's check-in. So the server's copy of a day opened by
+ * a correction (no check-out yet) is not open while the phone holds the check-out; a later check-in of the same date
+ * (a second session), the next day, and a night shift's own date stay as they are. Used by openDay / forDate, i.e. by
+ * workingDay and everything built on it (tracking, Attendance, Home, breaks, field work, visit steps).
+ * Review of 47f1fda: never a check-out refused as earlier than an event of the day (BEFORE_LAST_EVENT): the server's
+ * day stays open and the phone opens it again (reopenEarlyCheckOuts) — the person is still at work and checks out again.
+ */
+export const CLOSED_ON_PHONE_SQL = (alias: string) =>
+  `EXISTS (SELECT 1 FROM outbox co LEFT JOIN attendance cb ON cb.id = co.entity_id
+     WHERE co.entity = 'attendance' AND co.op <> 'CREATE' AND co.status <> 'SYNCED' AND json_extract(co.payload, '$.checkOut') = 1
+       AND NOT ${EARLY_CHECK_OUT_SQL('co')}
+       AND COALESCE(cb.date, (SELECT json_extract(cc.payload, '$.date') FROM outbox cc WHERE cc.entity = 'attendance' AND cc.entity_id = co.entity_id AND cc.op = 'CREATE' LIMIT 1)) = ${alias}.date
+       AND COALESCE(json_extract(co.local_change, '$.checkOutAt'), co.client_time) >= ${alias}.check_in_at)`;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
 /** A visit's stop number starts at 1; the server sends 0 for an unplanned visit (no stop) — treat it as none. */
@@ -69,6 +91,7 @@ export function attendanceFromRow(r: R): WithSync<Attendance> {
     id: String(r.id), date: String(r.date), checkInAt: str(r.check_in_at), checkInLat: num(r.check_in_lat),
     checkInLng: num(r.check_in_lng), checkOutAt: str(r.check_out_at), checkOutLat: num(r.check_out_lat),
     checkOutLng: num(r.check_out_lng), version: num(r.version), syncStatus: (r.sync_status as SyncStatus) ?? 'SYNCED',
+    userId: str(r.user_id),
   };
 }
 
@@ -95,6 +118,15 @@ export function plansWindow(v: unknown): number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366 ? v : PLANS_WINDOW_DAYS;
 }
 
+/** Only active customers assigned to `userId` or in `beatIds` (the ones on this person's beats that day). */
+export type OwnCustomers = { userId: string; beatIds: readonly string[] };
+
+/** Code review 3 D: sync_cursors row that marks a full pull after resetRequired as under way (`reset:<dataset>`). */
+export const RESET_MARK = 'reset:';
+
+/** A LIKE pattern part that matches the text literally (used with ESCAPE '\'). */
+export const likeEscape = (v: string) => v.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+
 export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   const today = opts.today ?? (() => new Date().toISOString().slice(0, 10));
   const customers = {
@@ -102,30 +134,40 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * Limited search (review M15 / L11): the first `limit` live customers whose name or code contains `needle`, in name
      * order — one indexed query, nothing else loaded into memory. Empty needle → [].
      */
-    async search(needle: string, limit = 5, excludeIds: readonly string[] = []): Promise<{ id: string; name: string; code: string | null }[]> {
+    async search(needle: string, limit = 5, excludeIds: readonly string[] = [], own?: OwnCustomers): Promise<{ id: string; name: string; code: string | null }[]> {
       const q = needle.trim().toLowerCase();
       if (!q) return [];
       const d = await db();
-      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      const like = `%${likeEscape(q)}%`;
       const ex = excludeIds.slice(0, IN_CHUNK);
       const rows = await d.getAllAsync<R>(
         `SELECT id, name, code FROM customers
          WHERE (lower(name) LIKE ? ESCAPE '\\' OR lower(coalesce(code,'')) LIKE ? ESCAPE '\\')${ex.length ? ` AND id NOT IN (${ex.map(() => '?').join(',')})` : ''}
+           ${own ? `AND coalesce(active, 1) <> 0
+             AND ((CASE WHEN json_valid(data) THEN json_extract(data, '$.assignedUserId') END) = ? OR id IN (SELECT value FROM json_each(?)))` : ''}
          ORDER BY name LIMIT ?`,
-        [like, like, ...ex, Math.max(1, Math.min(50, limit))],
+        [like, like, ...ex, ...(own ? [own.userId, JSON.stringify(own.beatIds)] : []), Math.max(1, Math.min(50, limit))],
       );
       return rows.map((r) => ({ id: String(r.id), name: String(r.name), code: str(r.code) }));
     },
     /** Search by name, code, address or phone (offline). */
+    /**
+     * The customer list search: name, code, address or phone, any case; the text is taken literally (% _ \ are not
+     * wildcards). A phone as typed (spaces, dashes, +91, part of it) is also matched digits-only against the stored
+     * number's last 10 digits. At most 500, in name order.
+     */
     async list(search = ''): Promise<WithSync<Customer>[]> {
       const d = await db();
-      const q = `%${search.trim().toLowerCase()}%`;
+      const text = search.trim().toLowerCase();
+      const q = `%${likeEscape(text)}%`;
+      const digits = text.replace(/\D/g, '');
+      const phoneLike = digits.length >= 3 && /^[\d\s+().-]+$/.test(text) ? `%${digits.length > 10 ? digits.slice(-10) : digits}%` : null;
       const rows = await d.getAllAsync<R>(
         `SELECT c.*, ${SYNC_STATUS_SQL('c')} FROM customers c
-         WHERE lower(c.name) LIKE ? OR lower(coalesce(c.code,'')) LIKE ? OR lower(coalesce(c.address,'')) LIKE ?
-           OR coalesce(c.phone,'') LIKE ?
+         WHERE lower(c.name) LIKE ? ESCAPE '\\' OR lower(coalesce(c.code,'')) LIKE ? ESCAPE '\\' OR lower(coalesce(c.address,'')) LIKE ? ESCAPE '\\'
+           OR coalesce(c.phone,'') LIKE ? ESCAPE '\\'${phoneLike ? " OR coalesce(c.phone_key, '') LIKE ?" : ''}
          ORDER BY c.name LIMIT 500`,
-        [q, q, q, q],
+        phoneLike ? [q, q, q, q, phoneLike] : [q, q, q, q],
       );
       return rows.map(customerFromRow);
     },
@@ -341,15 +383,22 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * or stored before owners were kept), `{ team: userId }` = other people's visits pulled through the data scope (a
      * later team view; never worked on from this phone). Without `owner`: every visit on the phone.
      */
-    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null })[]> {
+    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null; joint?: boolean })[]> {
       const d = await db();
-      const ownerSql = !owner ? '' : 'mine' in owner ? ' AND (v.user_id IS NULL OR v.user_id = ?)' : ' AND v.user_id IS NOT NULL AND v.user_id <> ?';
+      // Simulator H7 / sim run 2 H1: a visit I really joined (I am an active JOINT participant) is in my list too,
+      // marked joint — never every team visit the server marked role JOINT. Read from the stored copy, so rows stored
+      // by an earlier build are right at once.
+      const me = owner ? ('mine' in owner ? owner.mine : owner.team) : null;
+      const jointSql = me ? JOINED_BY_ME_SQL : '0';
+      const ownerSql = !owner ? '' : 'mine' in owner ? ` AND (v.user_id IS NULL OR v.user_id = ? OR ${jointSql})` : ` AND v.user_id IS NOT NULL AND v.user_id <> ? AND NOT ${jointSql}`;
       const rows = await d.getAllAsync<R>(
-        `SELECT v.*, c.name AS customer_name, c.address AS customer_address, ${SYNC_STATUS_SQL('v')}
+        // Sim run 2 L8: a team member's customer not on this phone: the name the visit itself carries, when it does.
+        `SELECT v.*, COALESCE(c.name, CASE WHEN json_valid(v.data) THEN COALESCE(json_extract(v.data, '$.customerName'), json_extract(v.data, '$.customer.name')) END) AS customer_name, c.address AS customer_address, CASE WHEN json_valid(v.data) THEN json_extract(v.data, '$.source') END AS source, ${jointSql} AS joint, ${SYNC_STATUS_SQL('v')}
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
-        owner ? [date, 'mine' in owner ? owner.mine : owner.team] : [date],
+        me ? [me, date, me, me] : [date],
       );
-      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address) }));
+      // `source` (PLANNED / UNPLANNED, the server's copy): "visits done" counts planned and unplanned apart.
+      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1, source: str(r.source) }));
     },
     async get(id: string) {
       const d = await db();
@@ -382,6 +431,25 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       const d = await db();
       await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
     },
+    /**
+     * Simulator round 5 H3: a visit created on this phone before the purpose was kept with it has its purpose only in
+     * its CREATE: taken from there into the stored record (where a pulled visit has it), so the purpose's rules apply
+     * on the phone. Only where the stored record does not name a purpose at all (a server copy that says none — JSON
+     * null — wins). Returns how many visits were repaired.
+     */
+    async restorePurposesFromCreates(): Promise<number> {
+      const d = await db();
+      // Review 3bcfab4 #10: one statement — a pull writing the visit's record meanwhile is never overwritten with an
+      // older copy read before it (the row is read and written by SQLite at once, only while it still has no purpose).
+      const purposeOf = `(SELECT json_extract(o.payload, '$.purposeCode') FROM outbox o
+          WHERE o.entity = 'visit' AND o.op = 'CREATE' AND o.entity_id = visits.id AND json_valid(o.payload) AND json_type(o.payload, '$.purposeCode') = 'text'
+          ORDER BY o.seq DESC LIMIT 1)`;
+      const r = await d.runAsync(
+        `UPDATE visits SET data = json_set(CASE WHEN data IS NOT NULL AND json_valid(data) AND json_type(data) = 'object' THEN data ELSE '{}' END, '$.purposeCode', ${purposeOf})
+          WHERE (data IS NULL OR NOT json_valid(data) OR json_type(data) != 'object' OR json_type(data, '$.purposeCode') IS NULL) AND ${purposeOf} IS NOT NULL`,
+      );
+      return r.changes;
+    },
     /** A local customer was replaced by an existing one (duplicate "use existing"): its visits follow (review H2). */
     async repointCustomer(fromId: string, toId: string) {
       const d = await db();
@@ -405,20 +473,49 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /**
+   * Review 2 #1: a manager's phone also holds the team's attendance days (the pull covers the visible scope). The person's
+   * own day = rows of `me`, or rows created on this phone before the server named the person (user_id NULL).
+   */
+  const mineSql = (me: string | null | undefined) => (me ? { sql: ' AND (a.user_id = ? OR a.user_id IS NULL)', args: [me] } : { sql: '', args: [] as string[] });
   const attendance = {
-    async forDate(date: string) {
+    async forDate(date: string, me: string | null | undefined) {
       const d = await db();
-      const r = await d.getFirstAsync<R>(`SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?`, [date]);
+      const m = mineSql(me);
+      // Simulator round 4 H1: a check-in made on this phone over a server placeholder of the day (approved leave, a day
+      // closed ABSENT / WEEKLY_OFF / HOLIDAY) has its own id; should the placeholder come back with a pull before the
+      // check-in is sent, the row with the check-in is the day (never the placeholder, never two days).
+      const r = await d.getFirstAsync<R>(
+        // Round 8 T1: a row that looks open but whose day the phone checked out (the server's copy) is never the day.
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql}
+           ORDER BY (a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND ${CLOSED_ON_PHONE_SQL('a')}), a.check_in_at IS NULL, a.user_id IS NULL, a.updated_at DESC LIMIT 1`,
+        [date, ...m.args],
+      );
+      return r ? attendanceFromRow(r) : null;
+    },
+    /**
+     * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
+     * one), on or before `maxDate`: a night shift or a day left open past midnight. Only the person's own days.
+     * Round 8 T1: never a row closed on the phone (CLOSED_ON_PHONE_SQL).
+     */
+    async openDay(maxDate: string, me: string | null | undefined) {
+      const d = await db();
+      const m = mineSql(me);
+      const r = await d.getFirstAsync<R>(
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ?${m.sql}
+           AND NOT ${CLOSED_ON_PHONE_SQL('a')} ORDER BY a.date DESC LIMIT 1`,
+        [maxDate, ...m.args],
+      );
       return r ? attendanceFromRow(r) : null;
     },
     async upsert(a: Attendance) {
       const d = await db();
       await d.runAsync(
-        `INSERT INTO attendance (id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
+        `INSERT INTO attendance (id, user_id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET user_id=COALESCE(excluded.user_id, attendance.user_id), check_in_at=excluded.check_in_at, check_in_lat=excluded.check_in_lat,
          check_in_lng=excluded.check_in_lng, check_out_at=excluded.check_out_at, check_out_lat=excluded.check_out_lat,
          check_out_lng=excluded.check_out_lng, version=excluded.version, updated_at=excluded.updated_at`,
-        [a.id, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
+        [a.id, a.userId ?? null, a.date, a.checkInAt, a.checkInLat, a.checkInLng, a.checkOutAt, a.checkOutLat, a.checkOutLng, a.version, Date.now()],
       );
     },
     /** PHASE9 §3.3: the extended AttendanceRecord as last sent by the server (status codes, flags, geofence …). */
@@ -430,6 +527,26 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async setExtras(id: string, record: R) {
       const d = await db();
       await d.runAsync('UPDATE attendance SET data = ? WHERE id = ?', [JSON.stringify(record), id]);
+    },
+    /**
+     * Code review H1 #1: my days the server has a check-in for (its copy: accepted, or pulled — e.g. given by an approved
+     * correction), with no check-in of this phone still waiting on them. From `sinceDate` on.
+     */
+    async serverCheckIns(me: string | null | undefined, sinceDate: string): Promise<{ id: string; date: string; checkInAt: string; checkOutAt: string | null }[]> {
+      const d = await db();
+      const m = mineSql(me);
+      const rows = await d.getAllAsync<{ id: string; date: string; check_in_at: string; check_out_at: string | null }>(
+        `SELECT a.id, a.date, a.check_in_at, a.check_out_at FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.version IS NOT NULL AND a.date >= ?${m.sql}
+           AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.entity = 'attendance' AND o.entity_id = a.id AND o.op = 'CREATE' AND o.status <> 'SYNCED')
+         ORDER BY a.check_in_at`,
+        [sinceDate, ...m.args],
+      );
+      return rows.map((r) => ({ id: r.id, date: r.date, checkInAt: r.check_in_at, checkOutAt: r.check_out_at }));
+    },
+    /** Simulator round 4 H1: drops a server placeholder of the day this phone's check-in replaces. */
+    async remove(id: string) {
+      const d = await db();
+      await d.runAsync('DELETE FROM attendance WHERE id = ?', [id]);
     },
   };
 
@@ -591,6 +708,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /** Simulator round 4 H1: a row of this phone with a check-in on the same date (same person), still waiting to be sent. */
+  async function replacedByLocalCheckIn(id: string, rec: R): Promise<boolean> {
+    const d = await db();
+    const user = typeof rec.userId === 'string' ? rec.userId : null;
+    const r = await d.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM attendance a WHERE a.date = ? AND a.id <> ? AND a.check_in_at IS NOT NULL AND (a.user_id IS NULL OR ? IS NULL OR a.user_id = ?)
+         AND EXISTS (SELECT 1 FROM outbox o WHERE o.entity = 'attendance' AND o.entity_id = a.id AND o.op = 'CREATE' AND o.status <> 'SYNCED')`,
+      [rec.date as string, id, user, user],
+    );
+    return (r?.n ?? 0) > 0;
+  }
   async function hasPendingOps(entityId: string) {
     const d = await db();
     const r = await d.getFirstAsync<{ n: number }>(
@@ -600,12 +728,40 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     return (r?.n ?? 0) > 0;
   }
 
+  /**
+   * Review 2 #11: the only unsent work on this attendance day is what the server can never take (final refusals,
+   * a check-out / break on a day it already closed) — its closed copy may replace the local one (the refusals stay
+   * under Sync). Otherwise one refused break kept the auto-closed day open on the phone past the cursor.
+   */
+  async function onlyDeadOps(entityId: string) {
+    const d = await db();
+    const rows = await d.getAllAsync<R>(
+      "SELECT entity, op, action, status, payload, server_record, last_error_code, last_error_message, last_error_details FROM outbox WHERE entity_id = ? AND status IN ('QUEUED','SYNCING','FAILED','CONFLICT','BLOCKED_BY_POLICY')",
+      [entityId],
+    );
+    const json = (v: unknown) => (typeof v === 'string' && v ? (JSON.parse(v) as R) : null);
+    return rows.length > 0 && rows.every((r) => {
+      const op = {
+        entity: String(r.entity), op: String(r.op), action: (r.action as string | null) ?? null, status: String(r.status), payload: json(r.payload) ?? {},
+        serverRecord: json(r.server_record), lastErrorCode: (r.last_error_code as string | null) ?? null, lastErrorMessage: (r.last_error_message as string | null) ?? null,
+        lastErrorDetails: json(r.last_error_details),
+      } as unknown as OutboxOperation & { lastErrorMessage: string | null };
+      return isFinalRefusal(op) || !!closedDayOp(op);
+    });
+  }
+
   async function writeRecord(entity: SyncEntity | string, rec: R) {
     if (entity === 'customer') return customers.upsert(customerFromServer(rec));
     if (entity === 'visit') {
       const v = fromCamelVisit(rec);
       await visits.upsert(v);
-      return visits.setExtras(v.id, rec);
+      // P10-B2: the follow-up the person asked for is phone-only; the server's record does not replace it. A record
+      // that names it (a queued change re-applied over the server's copy, code review 3 F) sets it; null clears it.
+      const own = Object.prototype.hasOwnProperty.call(rec, FOLLOW_UP_REQUESTED_KEY);
+      const asked = own ? rec[FOLLOW_UP_REQUESTED_KEY] : (await visits.extras(v.id))[FOLLOW_UP_REQUESTED_KEY];
+      const { [FOLLOW_UP_REQUESTED_KEY]: _drop, ...data } = rec;
+      void _drop;
+      return visits.setExtras(v.id, asked === undefined || asked === null ? data : { ...data, [FOLLOW_UP_REQUESTED_KEY]: asked });
     }
     if (entity === 'attendance') {
       const a = fromCamelAttendance(rec);
@@ -619,12 +775,48 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
   /** Applies server state locally. Local records with unsynced edits are never overwritten by a pull. */
   const applier: LocalApplier = {
     async onAccepted(op: OutboxOperation, result: PushResult) {
+      if (op.entity === 'visit' && op.op === 'ACTION' && op.action === 'leave_joint') {
+        // Simulator H7 / PHASE10 §11.8: after leaving, the visit is no longer mine to show (role cleared now); the
+        // server's tombstone in the same sync removes the copy (the pull keeps rows with unsynced work), unless the
+        // visit is also in my own visit scope (a manager's team), where it stays as a team copy.
+        // Sim run 2 H1: my participation goes from the copy too (participants decide "joined").
+        const d = await db();
+        const row = await d.getFirstAsync<{ data: string | null }>('SELECT data FROM visits WHERE id = ?', [op.entityId]);
+        let rec: R = {};
+        try {
+          rec = row?.data ? (JSON.parse(row.data) as R) : {};
+        } catch {
+          rec = {};
+        }
+        // The phone that left is the joiner: JOINT entries go from the local copy until the server's copy arrives.
+        const parts = Array.isArray(rec.participants) ? (rec.participants as R[]).filter((p) => p.role !== 'JOINT') : rec.participants;
+        await d.runAsync('UPDATE visits SET data = ? WHERE id = ?', [JSON.stringify({ ...rec, role: null, ...(parts !== undefined ? { participants: parts } : {}) }), op.entityId]);
+        return;
+      }
       if (result.serverRecord && !(await hasNewerOps(op))) await writeRecord(op.entity, result.serverRecord);
       else if (result.serverVersion != null) await setVersion(op.entity, op.entityId, result.serverVersion);
+      // Breaks: the server's running break / total are never edited on the phone (its unsent actions are folded on top),
+      // so they are taken even while later changes of the day wait (the folded view stays right in between).
+      if (op.entity === 'attendance' && result.serverRecord && (await hasNewerOps(op))) {
+        const keep = await attendance.extras(op.entityId).catch(() => null);
+        if (keep) {
+          const s = result.serverRecord;
+          await attendance.setExtras(op.entityId, { ...keep, onBreakSince: s.onBreakSince ?? null, breakMinutes: s.breakMinutes ?? keep.breakMinutes ?? 0 });
+        }
+      }
     },
     async applyChanges(dataset: PullDataset, changes: PullChange[]) {
       const d = await db();
       await d.withTransactionAsync(async () => {
+        // Code review 3 D: a full pull after resetRequired notes what it sent (a masters value also by listKey:code).
+        if (await resetUnderWay(dataset)) {
+          for (const ch of changes) {
+            await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, ch.id]);
+            const m = dataset === 'masters' && ch.record ? masterRecord(ch.record, ch.id) : null;
+            if (m) await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, `${m.listKey}:${m.code}`]);
+            if (m?.id) await d.runAsync('INSERT OR IGNORE INTO pull_seen (dataset, id) VALUES (?, ?)', [dataset, m.id]);
+          }
+        }
         for (const ch of changes) {
           if (dataset === 'masters') {
             const m = ch.record ? masterRecord(ch.record, ch.id) : null;
@@ -656,6 +848,17 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
           if (dataset === 'plans') {
             // Read-only dataset: the server copy always wins (tombstone or a record this build cannot read → removed).
             const p = !ch.deleted && ch.record ? parsePlan(ch.record) : null;
+            if (ch.deleted) {
+              const old = await d.getFirstAsync<{ data: string }>('SELECT data FROM plans WHERE id = ?', [ch.id]);
+              const was = old ? parsePlan({ ...JSON.parse(old.data), items: [] }) : null;
+              const at = Date.now();
+              const note = dropNote(was, ch.cancellation, at);
+              if (note) {
+                await d.runAsync('INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at) VALUES (?,?,?,?,?,?)', [
+                  DROPPED_OWN_PLAN, ch.id, DROPPED_OWN_PLAN, null, JSON.stringify(note), at,
+                ]);
+              }
+            }
             await d.runAsync('DELETE FROM plan_items WHERE plan_id = ?', [ch.id]);
             await d.runAsync('DELETE FROM plans WHERE id = ?', [ch.id]);
             if (!p) continue;
@@ -702,12 +905,36 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             );
             continue;
           }
+          // Simulator round 4 H1: the server's placeholder of a day (leave / closed day, no check-in) that this phone's
+          // own check-in replaces — not sent yet — is not stored again: one day per date. The server soft-deletes the
+          // placeholder when the check-in arrives (its tombstone follows).
+          // Code review H1 #5: a day marked by a correction (source CORRECTION) is never such a placeholder: it is stored.
+          const byCorrection = dataset === 'attendance' && !ch.deleted && !!ch.record && !ch.record.checkInAt && ch.record.source === 'CORRECTION';
+          if (dataset === 'attendance' && !ch.deleted && ch.record && !ch.record.checkInAt && !byCorrection && typeof ch.record.date === 'string' && (await replacedByLocalCheckIn(ch.id, ch.record))) continue;
+          // …and a check-in of this phone refused DUPLICATE for that date learns that the day was marked by a correction.
+          if (byCorrection && typeof ch.record?.date === 'string' && typeof ch.record.userId === 'string') {
+            await d.runAsync(
+              `UPDATE outbox SET last_error_details = ? WHERE entity = 'attendance' AND op = 'CREATE' AND status = 'FAILED' AND last_error_code = 'DUPLICATE'
+                 AND entity_id IN (SELECT a.id FROM attendance a WHERE a.date = ? AND (a.user_id = ? OR a.user_id IS NULL))`,
+              [JSON.stringify({ reason: 'MARKED_BY_CORRECTION', date: ch.record.date, dayId: ch.id }), ch.record.date, ch.record.userId],
+            );
+          }
+          // …and a check-in of this phone refused DUPLICATE learns here whether the server really has a check-in for that
+          // date (then it is final, with its own words; otherwise Retry sends it again — refusals.ts checkInOnServer).
+          if (dataset === 'attendance' && !ch.deleted && ch.record?.checkInAt && typeof ch.record.date === 'string' && typeof ch.record.userId === 'string') {
+            await d.runAsync(
+              `UPDATE outbox SET last_error_details = ? WHERE entity = 'attendance' AND op = 'CREATE' AND status = 'FAILED' AND last_error_code = 'DUPLICATE'
+                 AND entity_id IN (SELECT a.id FROM attendance a WHERE a.date = ? AND a.user_id = ?)`,
+              [JSON.stringify({ reason: 'ALREADY_CHECKED_IN', date: ch.record.date, dayId: ch.id }), ch.record.date, ch.record.userId],
+            );
+          }
           if (await hasPendingOps(ch.id)) {
             // Keep the local edit; the push decides (may CONFLICT). Except a customer that is not on the phone any
             // more: it left the caller's scope with unsent edits (§11.8.7, issues kept under Sync) and is now back
             // (reassigned back) — there is no local copy to protect, and skipping it would lose it past the cursor.
             const gone = dataset === 'customers' && !ch.deleted && !!ch.record && !(await d.getFirstAsync('SELECT 1 AS x FROM customers WHERE id = ?', [ch.id]));
-            if (!gone) continue;
+            const closedDay = dataset === 'attendance' && !ch.deleted && typeof ch.record?.checkOutAt === 'string' && !!ch.record.checkOutAt && (await onlyDeadOps(ch.id));
+            if (!gone && !closedDay) continue;
           }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
@@ -719,8 +946,43 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     async afterPull(dataset: PullDataset) {
       if (dataset === 'plans') await plans.pruneEndedBefore(dayMinus(today(), plansWindow(opts.plansWindowDays?.())));
     },
+    async beginReset(dataset: PullDataset) {
+      const d = await db();
+      await d.withTransactionAsync(async () => {
+        await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+        await d.runAsync('INSERT OR REPLACE INTO sync_cursors (dataset, cursor) VALUES (?, ?)', [RESET_MARK + dataset, '1']);
+      });
+    },
+    async finishReset(dataset: PullDataset) {
+      if (!(await resetUnderWay(dataset))) return;
+      const d = await db();
+      const seen = 'SELECT id FROM pull_seen WHERE dataset = ?';
+      const unsent = "SELECT entity_id FROM outbox WHERE status != 'SYNCED'";
+      await d.withTransactionAsync(async () => {
+        if (dataset === 'plans') {
+          await d.runAsync(`DELETE FROM plan_items WHERE plan_id NOT IN (${seen})`, [dataset]);
+          await d.runAsync(`DELETE FROM plans WHERE id NOT IN (${seen})`, [dataset]);
+        } else if (dataset === 'masters') {
+          await d.runAsync(`DELETE FROM masters WHERE id NOT IN (${seen}) AND list_key || ':' || code NOT IN (${seen})`, [dataset, dataset]);
+        } else if (dataset === 'terminology') {
+          await d.runAsync(`DELETE FROM terminology WHERE key NOT IN (${seen})`, [dataset]);
+        } else if (dataset === 'beats') {
+          await d.runAsync(`DELETE FROM beats WHERE id NOT IN (${seen})`, [dataset]);
+        } else if (isFieldDataset(dataset)) {
+          await d.runAsync(`DELETE FROM field_records WHERE dataset = ? AND id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset, dataset]);
+        } else {
+          const table = ({ customers: 'customers', visits: 'visits', attendance: 'attendance' } as Record<string, string>)[dataset];
+          if (table) await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset]);
+        }
+        await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+        await d.runAsync('DELETE FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]);
+      });
+    },
     async resetDataset(dataset: PullDataset) {
       const d = await db();
+      // A reset under way ends here (the rows go now).
+      await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
+      await d.runAsync('DELETE FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]);
       if (dataset === 'plans') {
         await d.runAsync('DELETE FROM plan_items');
         await d.runAsync('DELETE FROM plans');
@@ -751,9 +1013,16 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     },
   };
 
+  /** Code review 3 D: a full pull after resetRequired has not reached its last page yet (kept across restarts). */
+  async function resetUnderWay(dataset: PullDataset): Promise<boolean> {
+    const d = await db();
+    return !!(await d.getFirstAsync('SELECT 1 AS x FROM sync_cursors WHERE dataset = ?', [RESET_MARK + dataset]));
+  }
+
   async function hasNewerOps(op: OutboxOperation) {
     const d = await db();
-    const r = await d.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND seq > ?', [op.entityId, op.seq]);
+    // Only changes still to send (a closed copy kept as history — code review 3 A — is not a newer change).
+    const r = await d.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE entity_id = ? AND seq > ? AND status != 'SYNCED'", [op.entityId, op.seq]);
     return (r?.n ?? 0) > 0;
   }
   async function setVersion(entity: string, id: string, version: number) {
@@ -829,6 +1098,7 @@ function fromCamelAttendance(r: R): Attendance {
   return {
     id: String(r.id), date: String(r.date), checkInAt: str(r.checkInAt), checkInLat: num(r.checkInLat), checkInLng: num(r.checkInLng),
     checkOutAt: str(r.checkOutAt), checkOutLat: num(r.checkOutLat), checkOutLng: num(r.checkOutLng), version: num(r.version),
+    userId: str(r.userId),
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;

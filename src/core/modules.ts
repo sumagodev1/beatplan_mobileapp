@@ -12,7 +12,9 @@ import type { PullDataset, SyncEntity } from './sync/types';
 export type ModuleKey =
   | 'visits' | 'attendance' | 'customers' | 'approvals' | 'beat_planning' | 'targets'
   // PHASE9_CONTRACT §0: field execution modules (catalogue keys, beatplan_back prisma/seed-catalogue.ts).
-  | 'tasks' | 'expenses' | 'gps_tracking' | 'notifications';
+  | 'tasks' | 'expenses' | 'gps_tracking' | 'notifications'
+  // PHASE10 §11.1: custom entities (Records) and standalone forms.
+  | 'dynamic_entities';
 
 /** Enabled modules as received; `null`/`undefined` = not known yet (bootstrap cached by an older build). */
 export type ModuleSet = readonly string[] | null | undefined;
@@ -29,6 +31,7 @@ export const SCREEN_MODULE: Record<string, ModuleKey> = {
   approval: 'approvals',
   // PHASE8 §3/§7: plans, change requests and issues belong to beat_planning; my targets to targets.
   'plan-change': 'beat_planning',
+  'day-plan': 'beat_planning',
   issues: 'beat_planning',
   issue: 'beat_planning',
   targets: 'targets',
@@ -40,6 +43,8 @@ export const ENTITY_MODULE: Record<SyncEntity, ModuleKey> = {
   customer: 'customers', visit: 'visits', attendance: 'attendance',
   // PHASE9 §10.3: corrections and leave belong to attendance, tasks to tasks, claims to expenses.
   attendance_correction: 'attendance', leave_request: 'attendance', task: 'tasks', expense_claim: 'expenses',
+  // PHASE10 §11.2.
+  entity_record: 'dynamic_entities', form_submission: 'dynamic_entities',
 };
 
 /** Pull datasets → module (masters and terminology need none). Mirrors the backend's moduleOfDataset. */
@@ -47,6 +52,8 @@ export const DATASET_MODULE: Partial<Record<PullDataset, ModuleKey>> = {
   customers: 'customers', visits: 'visits', attendance: 'attendance', beats: 'beat_planning', plans: 'beat_planning',
   // PHASE9 §10.3.
   tasks: 'tasks', expenses: 'expenses', leave: 'attendance',
+  // PHASE10 §11.2.
+  entity_records: 'dynamic_entities',
 };
 
 /**

@@ -70,6 +70,8 @@ describe('§5.1 tracking consent helpers', () => {
   it('summary lines show only what the policy sets', () => {
     expect(trackingSummary(config()).map((l) => l.key)).toEqual(['mode', 'interval', 'hours', 'days', 'window']);
     expect(trackingSummary(config({ periodicMinutes: null, trackingStart: null, trackingDays: null, workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
+    // P10-S7: iPhone says it records by movement (~50 m), not "about every N minutes"
+    expect(trackingSummary(config(), 'ios').find((l) => l.key.startsWith('interval'))).toEqual({ key: 'intervalIos', params: { minutes: config().periodicMinutes!, metres: 50 } });
   });
   it('malformed config / bootstrap blocks → null (the Phase 4 flow applies)', () => {
     expect(parseTrackingConfig({ mode: 1 })).toBeNull();
@@ -116,7 +118,7 @@ describe('§2 notifications helpers', () => {
     expect(linkOf(null)).toBeNull();
     // backend 80324c8: plan.submitted reaches the owner's manager → the approvals inbox (not "My plan")
     expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.submitted')).toEqual({ pathname: '/(app)/approvals' });
-    expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.published')).toEqual({ pathname: '/(app)/plans' });
+    expect(linkOf({ route: 'plans', params: { id: 'p-1' } }, 'plan.published')).toEqual({ pathname: '/(app)/plans', params: { plan: 'p-1' } });
   });
   it('mock push token: per device, registered again only when token or user changed', () => {
     const t = mockPushToken('dev-1');
@@ -144,6 +146,9 @@ describe('§10.3 Phase 9 records + ops', () => {
     expect(() => correctionOp('c1', { date: '2026-12-30', kind: 'MISSED_CHECK_IN', reasonCode: 'FORGOT' } as never, '2026-12-21')).toThrow(FieldOpError);
     expect(cancelOp('leave_request', 'l1', 2).op).toMatchObject({ op: 'ACTION', action: 'cancel', baseVersion: 2 });
     expect(taskActionOp('t1', 'submit', 3, { evidenceFileIds: ['f1'] }).op).toMatchObject({ entity: 'task', action: 'submit', baseVersion: 3, payload: { evidenceFileIds: ['f1'] } });
+    // simulator M10: the local copy moves to the target state (chain offline); without a target nothing local changes
+    expect(taskActionOp('t1', 'accept', 3, {}, { current: { id: 't1', status: 'OPEN', title: 'x' }, status: 'ACCEPTED', statusCategory: 'IN_PROGRESS' }).local).toEqual({ entity: 'task', id: 't1', dataset: 'tasks', record: { id: 't1', status: 'ACCEPTED', statusCategory: 'IN_PROGRESS', statusLabels: null, title: 'x' } });
+    expect(taskActionOp('t1', 'accept', 3).local).toBeNull();
     const draft = { periodFrom: '2026-12-01', periodTo: '2026-12-21', items: [] };
     expect(expenseDraftOp('e1', draft, null).op.op).toBe('CREATE');
     expect(expenseDraftOp('e1', draft, { version: 2 }).op).toMatchObject({ op: 'UPDATE', baseVersion: 2 });
@@ -336,6 +341,42 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect((await q.run()).uploaded).toBe(1);
     expect((await store.get('r1'))?.status).toBe('UPLOADED');
   });
+  it('review M8: the local copy is released once the server has the bytes (and only then)', async () => {
+    const store = new MemoryFileRefStore();
+    const released: string[] = [];
+    let fail = true;
+    const t = {
+      presign: async (body: { fileId?: string }) => ({ fileId: body.fileId!, method: 'PUT', url: 'mock://x', headers: {}, expiresAt: '', maxBytes: 1e9, status: 'PENDING_UPLOAD' }),
+      put: async () => {
+        if (fail) throw Object.assign(new Error('net'), { code: 'NETWORK_ERROR', retryable: true });
+      },
+      complete: async (id: string) => ({ id, purpose: 'TASK_EVIDENCE', status: 'READY', flags: [] }),
+      get: async () => ({ status: 'READY' }),
+    } as unknown as FileTransport;
+    const q = new FileUploadQueue({ store, transport: t, parentSynced: async () => true, uuid: () => 'u', now: () => 1_000, jitter: () => 1, onUploaded: (f) => void released.push(f.localUri) });
+    await q.add(file('f7', null));
+    await q.run({ force: true });
+    expect(released).toEqual([]);
+    fail = false;
+    await q.run({ force: true });
+    expect(released).toEqual(['file:///f7.jpg']);
+    expect((await store.get('f7'))?.status).toBe('UPLOADED');
+  });
+  it('review M8: a file whose scan is still running (complete → PENDING_UPLOAD) keeps its local copy', async () => {
+    const store = new MemoryFileRefStore();
+    const released: string[] = [];
+    const t = {
+      presign: async (body: { fileId?: string }) => ({ fileId: body.fileId!, method: 'PUT', url: 'mock://x', headers: {}, expiresAt: '', maxBytes: 1e9, status: 'PENDING_UPLOAD' }),
+      put: async () => undefined,
+      complete: async (id: string) => ({ id, purpose: 'TASK_EVIDENCE', status: 'PENDING_UPLOAD', flags: [] }),
+      get: async () => ({ status: 'PENDING_UPLOAD' }),
+    } as unknown as FileTransport;
+    const q = new FileUploadQueue({ store, transport: t, parentSynced: async () => true, uuid: () => 'u', now: () => 1_000, jitter: () => 1, onUploaded: (f) => void released.push(f.localUri) });
+    await q.add(file('f8', null));
+    await q.run({ force: true });
+    expect((await store.get('f8'))?.status).toBe('UPLOADED');
+    expect(released).toEqual([]);
+  });
   it('app killed mid-upload → UPLOADING goes back to the queue', async () => {
     const store = new MemoryFileRefStore();
     await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });
@@ -464,6 +505,14 @@ describe('§11.1–§11.4 refusal texts', () => {
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload', code: 'MIN_DURATION', params: { minutes: 3.7, required: 10 } }]))).toEqual({ key: 'errors.field.MIN_DURATION_n', params: { minutes: 3, required: 10 } });
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'payload.purposeCode', code: 'OPTION' }])).key).toBe('errors.field.OPTION');
     expect(describeError(new ApiError('VALIDATION_FAILED', 'x', false, [{ path: 'items', code: 'EMPTY' }])).key).toBe('errors.field.EMPTY');
+    // §11.9.8: a field with its own text; any other field or code keeps the general one
+    for (const wrap of [(x: unknown) => x, (x: unknown) => ({ issues: x })]) {
+      const key = (path: string, code: string) => describeError(new ApiError('VALIDATION_FAILED', 'x', false, wrap([{ path, code }]))).key;
+      expect(key('comment', 'REQUIRED')).toBe('errors.EVIDENCE_REQUIRED_comment');
+      expect(key('payload.evidenceFileIds.0', 'NOT_ALLOWED')).toBe('errors.field.FILE_NOT_ALLOWED');
+      expect(key('comment', 'TOO_LONG')).toBe('errors.VALIDATION_FAILED');
+      expect(key('lat', 'NOT_ALLOWED')).toBe('errors.VALIDATION_FAILED');
+    }
     for (const kind of ['photo', 'signature', 'form', 'outcome', 'gps', 'comment']) {
       expect(describeError(new ApiError('EVIDENCE_REQUIRED', 'x', false, { missing: [kind] })).key).toBe(`errors.EVIDENCE_REQUIRED_${kind}`);
     }

@@ -100,6 +100,8 @@ describe('source badges and history', () => {
     expect(day.map((i) => sourceBadge(i)?.key ?? null)).toEqual([null, 'plan.source.CARRY_FORWARD', 'plan.source.PENDING', 'plan.source.REASSIGNED', null]);
     expect([...BADGED_SOURCES].sort()).toEqual(['CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED']);
     expect(sourceBadge({ source: 'RESCHEDULED' })).toEqual({ key: 'plan.source.RESCHEDULED', tone: 'info' });
+    // backend 1947570: the follow-up visit asked for at a completion
+    expect(sourceBadge({ source: 'FOLLOW_UP' })).toEqual({ key: 'plan.source.FOLLOW_UP', tone: 'primary' });
     for (const s of ['RECURRENCE', 'TEMPLATE', 'COPY', 'DUE'] as const) expect(sourceBadge({ source: s })).toBeNull();
   });
   it('history keeps the original day, reason, person and the carry count', () => {

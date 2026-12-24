@@ -33,6 +33,10 @@ export const REASON_REQUIRED: ReadonlySet<ApprovalAction> = new Set<ApprovalActi
 export const REASON_MAX = 2000;
 
 export type InboxBox = 'mine' | 'delegated';
+/** PHASE10 §4: the online-only boxes — my own requests (with Cancel) and the ones I decided. */
+export type ApprovalBox = InboxBox | 'requested' | 'decided';
+/** PHASE10 §4: actions beyond the decision (comment / cancel / delegate), each online + idempotent. */
+export type ApprovalOtherAction = 'COMMENT' | 'CANCEL' | 'DELEGATE';
 export const INBOX_BOXES: readonly InboxBox[] = ['mine', 'delegated'];
 /** Which tab an inbox item belongs to: `delegated` when my pending part is as a delegate (review M8). */
 export function inboxBoxOf(item: Pick<ApprovalSummary, 'mine'>): InboxBox {
@@ -105,8 +109,34 @@ export const approvalSummarySchema = z.object({
     })
     .nullable()
     .catch(null),
+  /**
+   * Backend f7bdeee: the title in parts (person, customer, number, period kind, free text) so the phone builds it in its
+   * own language; null = an older server (the server's `title` is shown).
+   */
+  titleParts: z
+    .object({
+      personName: strOrNullCatch, customerName: strOrNullCatch, number: strOrNullCatch,
+      periodKind: z.enum(['DAY', 'WEEK', 'MONTH', 'RANGE']).nullable().catch(null), text: strOrNullCatch,
+    })
+    .nullable()
+    .catch(null),
 });
 export type ApprovalSummary = z.infer<typeof approvalSummarySchema>;
+/** Backend f7bdeee (simulator part 2 N4): one outlet of a plan request, by day then sequence. */
+export const planStopSchema = z.object({
+  itemId: z.string(),
+  date: strOrNullCatch,
+  sequence: z.number().int().nullable().catch(null),
+  customerId: strOrNullCatch,
+  customerName: strOrNullCatch,
+  customerCode: strOrNullCatch,
+  city: strOrNullCatch,
+  areaName: strOrNullCatch,
+  purposeCode: strOrNullCatch,
+  timeFrom: strOrNullCatch,
+  timeTo: strOrNullCatch,
+});
+export type PlanStop = z.infer<typeof planStopSchema>;
 
 /** `ApproverReason` — why a person is an approver; the sentence is rendered from the code. */
 const reasonSchema = z.object({ code: str, params: z.record(z.string(), z.unknown()).catch({}) }).catch({ code: '', params: {} });
@@ -197,11 +227,19 @@ export const approvalDetailSchema = approvalSummarySchema.extend({
   steps: z.array(stepSchema).catch([]),
   history: z.array(historySchema).catch([]),
   can: canSchema,
+  /** N4: the plan's outlets (plan requests, for the approver / participants); null = not a plan or an older server. */
+  planStops: z
+    .array(z.unknown())
+    .nullable()
+    .catch(null)
+    .transform((a) => (a ? a.flatMap((x) => { const r = planStopSchema.safeParse(x); return r.success ? [r.data] : []; }) : null)),
+  /** More than the 500 listed. */
+  planStopsTruncated: z.boolean().catch(false),
 });
 export type ApprovalDetail = z.infer<typeof approvalDetailSchema>;
 
 /** `ApprovalActionRequest` as the phone sends it (no delegate on the phone; comment only when given). */
-export type ApprovalActionBody = { action: ApprovalAction; operationId: string; version: number; comment?: string };
+export type ApprovalActionBody = { action: ApprovalAction | ApprovalOtherAction; operationId: string; version: number; comment?: string; delegateToUserId?: string };
 
 /** `ApprovalActionResult`. */
 export const approvalActionResultSchema = z.object({
@@ -213,6 +251,10 @@ export const approvalActionResultSchema = z.object({
   version: int,
 });
 export type ApprovalActionResult = z.infer<typeof approvalActionResultSchema>;
+
+/** `ApprovalInboxCount` (§11.10.3): `mine` = every row of box=mine, the delegated ones included. */
+export const approvalCountSchema = z.object({ mine: z.number().int(), delegated: z.number().int().catch(0), overdue: z.number().int().catch(0) });
+export type ApprovalCount = z.infer<typeof approvalCountSchema>;
 
 export type InboxPage = { items: ApprovalSummary[]; nextCursor: string | null };
 
@@ -387,7 +429,8 @@ export type LegacyMigrationDeps = {
  */
 export async function migrateLegacyDecisions(deps: LegacyMigrationDeps): Promise<{ noted: number; dropped: number }> {
   return deps.exclusive(async () => {
-    const ops = (await deps.listOperations()).filter(isLegacyApprovalOp);
+    // Notes in the order the decisions were made (code review 3 A: listOperations is newest first).
+    const ops = (await deps.listOperations()).filter(isLegacyApprovalOp).sort((a, b) => a.seq - b.seq);
     if (!ops.length) return { noted: 0, dropped: 0 };
     const unsent = ops.filter((op) => op.status !== 'SYNCED');
     let noted = 0;
@@ -439,9 +482,31 @@ export function historyShowsDecision(
  * Simulator run L1: a request title as the server built it ("Rahul Patil · CASUAL · 2026-12-29–2026-12-29") made
  * readable — calendar days in the organization's format, a leave type code replaced by its master label.
  */
-export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null }): string {
-  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? p) : p));
-  return parts.join(' · ').replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d));
+/** Simulator round 3: Monday of an ISO week ("2027-W04" → "2027-01-25"); null for anything else. */
+export function isoWeekMonday(week: string): string | null {
+  const m = /^(\d{4})-W(\d{2})$/.exec(week);
+  if (!m) return null;
+  const n = Number(m[2]);
+  if (n < 1 || n > 53) return null;
+  const jan4 = Date.UTC(Number(m[1]), 0, 4);
+  const dow = (new Date(jan4).getUTCDay() + 6) % 7; // Monday 0
+  return new Date(jan4 - dow * 86_400_000 + (n - 1) * 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null; week?: (monday: string) => string }): string {
+  // Sim run 2 L8: a code without a master on this phone is still not shown raw ("CASUAL" → "Casual"); a one-day range
+  // is one day ("2026-12-30–2026-12-30" → "30/12/2026").
+  const word = (code: string) => code.toLowerCase().replace(/_/g, ' ').replace(/^\p{L}/u, (c) => c.toUpperCase());
+  const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? word(p)) : p));
+  return parts
+    .join(' · ')
+    .replace(/(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/g, (all, a: string, b: string) => (a === b ? a : all))
+    .replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d))
+    // Simulator round 3: a week plan's ISO week ("2027-W04") reads as the week of its Monday.
+    .replace(/\b\d{4}-W\d{2}\b/g, (w) => {
+      const monday = isoWeekMonday(w);
+      return monday ? (f.week ? f.week(monday) : f.date(monday)) : w;
+    });
 }
 
 export type ApprovalFacts = NonNullable<ApprovalSummary['facts']>;

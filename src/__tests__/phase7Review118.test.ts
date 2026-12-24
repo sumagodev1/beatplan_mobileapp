@@ -172,7 +172,8 @@ describe('§11.8.7 local applier: a customer tombstone', () => {
     const fake = {
       withTransactionAsync: async (fn: () => Promise<void>) => fn(),
       runAsync: async (sql: string, params: unknown[] = []) => void calls.push({ sql, params }),
-      getFirstAsync: async () => ({ n: 1 }),
+      // no reset under way (code review 3 D: no marker row in sync_cursors)
+      getFirstAsync: async (sql: string) => (sql.includes('sync_cursors') ? null : { n: 1 }),
       getAllAsync: async () => [],
     };
     const repos = createRepositories(async () => fake as never);

@@ -10,6 +10,7 @@ import { showsSubscriptionInactive } from '../core/modules';
 import { activeBranding } from '../ui/branding';
 import { getDialCode, formatMobile } from '../config/phone';
 import { KEYS } from '../core/storage';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -56,7 +57,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.multiRemove([MOCK_AUTH_STATE_KEY, MOCK_DISABLED_MODULES_KEY, MOCK_TENANT_CONFIG_KEY, MOCK_SUBSCRIPTION_INACTIVE_KEY]);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
@@ -108,7 +109,8 @@ describe('bootstrap modules', () => {
     await AsyncStorage.setItem(MOCK_DISABLED_MODULES_KEY, JSON.stringify(['attendance']));
     const report = await actions.syncNow(true);
     // PHASE9 §10.3: `leave` belongs to the attendance module too.
-    expect(report?.skippedDatasets).toEqual(['attendance', 'leave']);
+    // PHASE10 §11.2: `entity_records` needs dynamic_entities, which the demo organization does not have.
+    expect(report?.skippedDatasets).toEqual(['attendance', 'leave', 'entity_records']);
     await new Promise((r) => setTimeout(r, 0));
     const s = useApp.getState();
     expect(s.session).toBe('signedIn');

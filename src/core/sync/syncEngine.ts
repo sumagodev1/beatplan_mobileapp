@@ -1,7 +1,8 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentForbidden, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
+  PullChange,
   CursorStore,
   LocalApplier,
   NewOperation,
@@ -48,6 +49,22 @@ export type SyncEngineDeps = {
    */
   isFinalRefusal?: (op: OutboxOperation) => boolean;
   /**
+   * Simulator round 4 H1: a CREATE the server refused because it cannot use its id (DUPLICATE without a reason — e.g.
+   * a check-in an older build sent with the id of the server's row of the day) is given a NEW id before the next push,
+   * once: every unsent op of that record moves to the new id (their order and dependencies kept), the CREATE goes
+   * again, and `onRekey` moves the phone's own rows in the SAME transaction. Its error code stays (details
+   * `{ rekeyed, from }`), so a second DUPLICATE is marked `repeated` and nothing is tried again.
+   */
+  rekeyOnDuplicate?: (op: OutboxOperation) => boolean;
+  onRekey?: (entity: string, fromId: string, toId: string) => Promise<void>;
+  /**
+   * Simulator round 3 T3: after "Keep server copy", the later waiting changes of the record that make no sense against
+   * the server's copy as it is now (a break end without its break). Returns their operation ids, oldest first; they are
+   * closed quietly (resolution OBSOLETE) and reported to `onObsolete` so the phone can say so.
+   */
+  obsoleteAfterServerWin?: (server: Record<string, unknown>, followers: readonly OutboxOperation[]) => readonly string[];
+  onObsolete?: (ops: readonly OutboxOperation[]) => void;
+  /**
    * The server said SUBSCRIPTION_EXPIRED (push result or pull 403) before the bootstrap knew: the app marks the
    * subscription inactive until the next bootstrap refresh says otherwise (no session end).
    */
@@ -82,7 +99,33 @@ export type SyncEngineDeps = {
    * failing the whole sync. Default: the Phase 9 datasets.
    */
   optionalDatasets?: readonly PullDataset[];
+  /**
+   * Code review H1 #1: another op this one must not overtake although it does not depend on it — e.g. a visit check-in
+   * made on this phone waits for the day's check-in that is still on the phone (its `dependsOn` is the visit's own
+   * CREATE). The op waits while that op is unsent and may still be accepted (queued, sending, on hold, in conflict, or
+   * refused in a way a resend / re-key may fix); once it is accepted, refused for good or removed, this op goes and the
+   * server decides. Returns the operationId waited for, or null.
+   */
+  alsoWaitsFor?: (op: OutboxOperation, all: readonly OutboxOperation[]) => string | null;
+  /**
+   * Code review H1 #1: a FAILED op whose refusal may still be lifted by itself (ATTENDANCE_REQUIRED: the day gets its
+   * check-in later) holds the later ops of its record: they are not sent (they would only be refused — e.g. a completion
+   * INVALID_TRANSITION) but marked DEPENDENCY_REFUSED on it, and go again with it when it is queued again.
+   */
+  holdsFollowers?: (op: OutboxOperation) => boolean;
 };
+
+/**
+ * Code review H1 #1: error detail keys kept when an op is refused again (an automatic resend is made once per cause:
+ * `retriedFor` names the cause it was made for).
+ */
+const STICKY_DETAILS = ['retriedFor'] as const;
+function withSticky(op: OutboxOperation, details: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  const prev = (op.lastErrorDetails ?? {}) as Record<string, unknown>;
+  const keep = Object.fromEntries(STICKY_DETAILS.filter((k) => prev[k] !== undefined).map((k) => [k, prev[k]]));
+  if (!Object.keys(keep).length) return details ?? null;
+  return { ...(details ?? {}), ...keep };
+}
 
 /** Every dataset the phone pulls, in order (masters / terminology first: other records refer to them). */
 export const DEFAULT_DATASETS: readonly PullDataset[] = ['masters', 'terminology', 'customers', 'visits', 'attendance', 'beats', 'plans', ...PHASE9_PULL_DATASETS];
@@ -131,6 +174,8 @@ export class TransportError extends Error {
 
 /** Statuses of an earlier op of the same record that make later ops of that record wait. */
 const WAITS_FOR = new Set<string>(['QUEUED', 'SYNCING', 'BLOCKED_BY_POLICY', 'CONFLICT']);
+/** Security audit 3 V1: entities whose conflict answer leaves the record out exactly when the caller may not read it now. */
+const NOT_READABLE_WITHOUT_RECORD = new Set<string>(['customer', 'visit', 'attendance']);
 
 const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'DEVICE_REVOKED', 'UNAUTHENTICATED']);
 
@@ -144,6 +189,24 @@ const BLOCKING_CODES = new Set(['FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 
  *  - Only one sync runs at a time (single flight).
  */
 const noop = () => undefined;
+/** Review H7: SYNCED ops younger than this are kept (history), older ones pruned beyond the newest 500. */
+export const SYNCED_KEEP_MS = 7 * 86_400_000;
+
+/** Does `value` contain the id `id` anywhere (any depth, any key)? Local ids are UUIDs, so a match is a reference. */
+export function refersTo(value: unknown, id: string): boolean {
+  if (value === id) return true;
+  if (Array.isArray(value)) return value.some((v) => refersTo(v, id));
+  if (value && typeof value === 'object') return Object.values(value as Record<string, unknown>).some((v) => refersTo(v, id));
+  return false;
+}
+/** `value` with every occurrence of `fromId` replaced by `toId` (any depth). */
+export function replaceRefs(value: unknown, fromId: string, toId: string): unknown {
+  if (value === fromId) return toId;
+  if (Array.isArray(value)) return value.map((v) => replaceRefs(v, fromId, toId));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, replaceRefs(v, fromId, toId)]));
+  return value;
+}
+
 const pausedReport = (): SyncReport => ({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0, skipped: 'PAUSED' });
 
 export class SyncEngine {
@@ -173,8 +236,56 @@ export class SyncEngine {
 
   async recoverAfterRestart(): Promise<number> {
     const n = await this.deps.store.resetInFlight();
-    if (n) this.emit();
+    const fixed = await this.atomically(() => this.releaseCircles());
+    if (n || fixed) this.emit();
     return n;
+  }
+
+  /**
+   * Code review 3 A: builds before the fix answered "Keep mine" by queueing the re-sent change at the END of the queue
+   * and pointing a later edit at it, so with two or more later edits the record's ops waited for each other in a
+   * circle (all QUEUED, nothing sent, no message). Found at start: such a record's ops get back the order the person
+   * made them in — a re-sent change takes the queue place of the change it re-sends (found through the SUPERSEDED copy
+   * kept in history: same record, action and payload) — and the waits between ops of the same record go (the queue
+   * order keeps them in order). Payloads, times and every other record are not touched. Returns the records fixed.
+   */
+  private async releaseCircles(): Promise<number> {
+    const all = await this.deps.store.listAll();
+    const open = all.filter((o) => o.status !== 'SYNCED');
+    const byId = new Map(open.map((o) => [o.operationId, o]));
+    const broken = new Set<string>();
+    for (const o of open) {
+      const dep = o.dependsOn ? byId.get(o.dependsOn) : undefined;
+      if (dep && dep.entityId === o.entityId && dep.seq > o.seq) broken.add(o.entityId);
+    }
+    if (!broken.size) return 0;
+    const superseded = all.filter((o) => o.status === 'SYNCED' && o.resolution === 'SUPERSEDED').sort((a, b) => b.seq - a.seq);
+    const same = (a: OutboxOperation, b: OutboxOperation) =>
+      a.entityId === b.entityId && (a.action ?? null) === (b.action ?? null) && JSON.stringify(a.payload) === JSON.stringify(b.payload);
+    const used = new Set<string>();
+    // The queue place the person's change had: the place of the change it re-sends (through any number of re-sends).
+    const placeOf = (o: OutboxOperation): number => {
+      const s = superseded.find((x) => x.seq < o.seq && !used.has(x.operationId) && same(x, o));
+      if (!s) return o.seq;
+      used.add(s.operationId);
+      return placeOf(s);
+    };
+    const places = new Map<string, number>();
+    const t = this.now();
+    for (const entityId of broken) {
+      const ops = open.filter((o) => o.entityId === entityId).sort((a, b) => b.seq - a.seq); // newest re-send claims first
+      const keyed = ops.map((o) => ({ o, key: placeOf(o) })).sort((a, b) => a.key - b.key || a.o.seq - b.o.seq);
+      const seqs = ops.map((o) => o.seq).sort((a, b) => a - b);
+      keyed.forEach(({ o }, i) => {
+        if (o.seq !== seqs[i]) places.set(o.operationId, seqs[i]!);
+      });
+      for (const o of ops) {
+        const dep = o.dependsOn ? byId.get(o.dependsOn) : undefined;
+        if (dep && dep.entityId === entityId) await this.deps.store.update(o.operationId, { dependsOn: null, updatedAt: t });
+      }
+    }
+    if (places.size && this.deps.store.reorder) await this.deps.store.reorder(places);
+    return broken.size;
   }
 
   /** Record a local mutation. Call inside the same flow that writes the local row. */
@@ -193,10 +304,11 @@ export class SyncEngine {
       status: 'QUEUED',
       attempts: 0,
       nextAttemptAt: 0,
-      clientTime: new Date(t).toISOString(),
+      clientTime: input.clientTime ?? new Date(t).toISOString(),
       createdAt: t,
       updatedAt: t,
       resolution: null,
+      localChange: input.localChange ?? null,
     };
     await this.deps.store.insert(op);
     this.emit();
@@ -281,6 +393,8 @@ export class SyncEngine {
       await this.releaseHeld();
       await this.pushAll(report, opts.force ?? false);
       if (opts.pull !== false) await this.pullAll(report);
+      // Review H7: old SYNCED history goes (7 days, beyond the newest 500, nothing depends on it).
+      await this.deps.store.pruneSynced?.(this.now() - SYNCED_KEEP_MS).catch(() => 0);
     } catch (e) {
       const err = e as TransportError;
       report.error = err.code ?? 'UNKNOWN';
@@ -302,18 +416,64 @@ export class SyncEngine {
     const t = this.now();
     let changed = false;
     for (const o of all) {
-      if (o.status === 'BLOCKED_BY_POLICY' && permanentForbidden(o.lastErrorCode, o.lastErrorDetails)) {
+      if (o.op === 'CREATE' && (o.status === 'FAILED' || o.status === 'QUEUED') && this.deps.rekeyOnDuplicate?.(o)) {
+        if (await this.rekeyRecord(o, t)) changed = true;
+      } else if (o.status === 'BLOCKED_BY_POLICY' && permanentRefusal(o.lastErrorCode, o.lastErrorDetails)) {
         await this.deps.store.update(o.operationId, { status: 'FAILED', updatedAt: t });
         changed = true;
-      } else if (o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn) {
-        const dep = byId.get(o.dependsOn);
+      }
+    }
+    // Simulator round 4 H1: a whole chain waiting on a dependency queued again goes again in ONE pass (a break end on
+    // its break start on the check-in…), so the record's changes keep their order — never a check-out before the
+    // break end it followed. Repeated until nothing more is released; `byId` follows what was released.
+    const fresh = await this.deps.store.listAll();
+    for (const o of fresh) byId.set(o.operationId, o);
+    for (let again = true; again; ) {
+      again = false;
+      for (const o of byId.values()) {
+        if (!(o.status === 'FAILED' && o.lastErrorCode === DEPENDENCY_REFUSED && o.dependsOn)) continue;
+        // An old SYNCED dependency may be outside the history window of listAll (review H7): read it directly.
+        const dep = byId.get(o.dependsOn) ?? (await this.deps.store.get(o.dependsOn));
         if (dep && (dep.status === 'QUEUED' || dep.status === 'SYNCING' || (dep.status === 'SYNCED' && dep.resolution !== 'DISCARDED'))) {
-          await this.deps.store.update(o.operationId, { status: 'QUEUED', lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: null, nextAttemptAt: 0, updatedAt: t });
-          changed = true;
+          const patch = { status: 'QUEUED' as const, lastErrorCode: null, lastErrorMessage: null, lastErrorDetails: withSticky(o, null), nextAttemptAt: 0, updatedAt: t };
+          await this.deps.store.update(o.operationId, patch);
+          byId.set(o.operationId, { ...o, ...patch });
+          changed = again = true;
         }
       }
     }
     if (changed) this.emit();
+  }
+
+  /**
+   * See `rekeyOnDuplicate`: one transaction (outbox + the phone's rows). Code review H1 #7: the outbox is read again
+   * INSIDE the transaction — a check-out / break saved between the run's first read and this transaction moves with the
+   * check-in (never left on the old id). Returns false when the check-in is no longer one to re-key (changed meanwhile).
+   */
+  private async rekeyRecord(create: OutboxOperation, t: number): Promise<boolean> {
+    const tx = this.deps.transaction ?? (<R>(f: () => Promise<R>) => f());
+    const fromId = create.entityId;
+    const toId = this.deps.uuid();
+    return tx(async () => {
+      const all = await this.deps.store.listAll();
+      const now = all.find((o) => o.operationId === create.operationId);
+      if (!now || now.entityId !== fromId || !(now.status === 'FAILED' || now.status === 'QUEUED') || !this.deps.rekeyOnDuplicate?.(now)) return false;
+      for (const o of all) {
+        if (o.entity !== create.entity || o.entityId !== fromId || o.status === 'SYNCED' || o.status === 'SYNCING') continue;
+        const patch: Partial<OutboxOperation> = { entityId: toId, updatedAt: t };
+        if (o.operationId === create.operationId) {
+          Object.assign(patch, {
+            payload: { ...o.payload, ...('id' in o.payload ? { id: toId } : {}) },
+            status: 'QUEUED',
+            nextAttemptAt: 0,
+            lastErrorDetails: { rekeyed: true, from: fromId },
+          });
+        }
+        await this.deps.store.update(o.operationId, patch);
+      }
+      await this.deps.onRekey?.(create.entity, fromId, toId);
+      return true;
+    });
   }
 
   /** Ops that wait (directly or through a chain) on `operationId` and were not sent: removed together with it. */
@@ -344,15 +504,27 @@ export class SyncEngine {
       // Per-record order across the WHOLE outbox: a later op of a record never overtakes an earlier one that is
       // still queued (e.g. in backoff), in flight, blocked or in conflict. FAILED does not hold others back.
       const earliestOpen = new Map<string, OutboxOperation>();
-      for (const o of await this.deps.store.listAll()) {
+      const everything = await this.deps.store.listAll();
+      const byIdAll = new Map(everything.map((o) => [o.operationId, o]));
+      // Code review H1 #1: the earliest FAILED op of each record that holds the record's later ops (holdsFollowers).
+      const holding = new Map<string, OutboxOperation>();
+      for (const o of everything) {
+        if (o.status !== 'FAILED' || !this.deps.holdsFollowers?.(o)) continue;
+        const cur = holding.get(o.entityId);
+        if (!cur || o.seq < cur.seq) holding.set(o.entityId, o);
+      }
+      for (const o of everything) {
         if (!WAITS_FOR.has(o.status)) continue;
         const cur = earliestOpen.get(o.entityId);
         if (!cur || o.seq < cur.seq) earliestOpen.set(o.entityId, o);
       }
       let heldNow = 0;
+      // Simulator round 4 H1: ops refused in this pass because what they wait for was refused for good — the next
+      // ops of the same record are looked at again at once (not one per sync run: a check-out left "waiting").
+      let refusedNow = 0;
       for (const op of queued) {
         const prev = earliestOpen.get(op.entityId);
-        if (prev && prev.seq < op.seq) {
+        if (prev && prev.seq < op.seq && prev.dependsOn !== op.operationId) {
           // Behind an op on hold: hold this one too (same reason, not sent, released together, in order).
           if (isHeldOp(prev)) {
             await this.deps.store.update(op.operationId, {
@@ -362,7 +534,24 @@ export class SyncEngine {
           }
           continue;
         }
+        const holder = holding.get(op.entityId);
+        if (holder && holder.seq < op.seq) {
+          // Code review H1 #1: behind a refusal that may still be lifted (the day's check-in): not sent, waits on it.
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', dependsOn: holder.operationId, lastErrorCode: DEPENDENCY_REFUSED, lastErrorMessage: 'The change this one waits for was refused',
+            lastErrorDetails: withSticky(op, { dependsOn: holder.operationId, refusedCode: holder.lastErrorCode ?? null }), updatedAt: t,
+          });
+          report.failed++;
+          refusedNow++;
+          this.emit();
+          continue;
+        }
         if (!force && op.nextAttemptAt > t) continue;
+        const also = this.deps.alsoWaitsFor?.(op, everything);
+        if (also) {
+          const w = byIdAll.get(also) ?? (await this.deps.store.get(also));
+          if (w && w.status !== 'SYNCED' && !(w.status === 'FAILED' && this.finalRefusal(w))) continue;
+        }
         if (op.dependsOn) {
           const dep = await this.deps.store.get(op.dependsOn);
           if (!dep) {
@@ -374,7 +563,7 @@ export class SyncEngine {
             this.emit();
             continue;
           }
-          const final = dep.status === 'FAILED' && (this.deps.isFinalRefusal ?? ((o: OutboxOperation) => permanentForbidden(o.lastErrorCode, o.lastErrorDetails)))(dep);
+          const final = dep.status === 'FAILED' && this.finalRefusal(dep);
           if (final || (dep.status === 'SYNCED' && dep.resolution === 'DISCARDED')) {
             // Simulator re-test (1): the change this one builds on was refused / removed — never stuck QUEUED silently.
             await this.deps.store.update(op.operationId, {
@@ -382,6 +571,7 @@ export class SyncEngine {
               lastErrorDetails: { dependsOn: op.dependsOn, refusedCode: dep.lastErrorCode ?? null }, updatedAt: t,
             });
             report.failed++;
+            refusedNow++;
             this.emit();
             continue;
           }
@@ -396,7 +586,10 @@ export class SyncEngine {
         report.blocked += heldNow;
         this.emit();
       }
-      if (ready.length === 0) return;
+      if (ready.length === 0) {
+        if (refusedNow) continue;
+        return;
+      }
 
       for (const op of ready) await this.deps.store.update(op.operationId, { status: 'SYNCING', updatedAt: t });
       this.emit();
@@ -440,6 +633,10 @@ export class SyncEngine {
     }
   }
 
+  private finalRefusal(o: OutboxOperation): boolean {
+    return (this.deps.isFinalRefusal ?? ((x: OutboxOperation) => permanentRefusal(x.lastErrorCode, x.lastErrorDetails)))(o);
+  }
+
   private async applyResult(op: OutboxOperation, r: PushResult, report: SyncReport) {
     const t = this.now();
     // PHASE7 §4: a suspected duplicate is never "server wins" nor a silent failure, whatever status carries it
@@ -473,6 +670,25 @@ export class SyncEngine {
         report.accepted++;
         return;
       case 'CONFLICT':
+        // Review M12: a CONFLICT the server marks permanent with no server copy to choose (RECORD_LOCKED …) cannot be
+        // resolved by "keep mine": it is a refusal (no Retry), shown with its reason.
+        if (!r.serverRecord && permanentRefusal(r.error?.code ?? 'CONFLICT', r.error?.details)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error?.code ?? 'CONFLICT', lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+          });
+          report.failed++;
+          return;
+        }
+        // Security audit 3 V1 (backend a0aae49): a conflict on a customer / visit / attendance day comes WITHOUT the record
+        // when the person may no longer read it (left their scope). Nothing to choose from and nothing they can change:
+        // settled quietly (server wins); the pull's tombstone or reset takes the phone's copy.
+        if (!r.serverRecord && NOT_READABLE_WITHOUT_RECORD.has(op.entity)) {
+          await this.deps.store.update(op.operationId, {
+            status: 'SYNCED', resolution: 'SERVER_WON', attempts: op.attempts + 1, lastErrorCode: 'CONFLICT', lastErrorMessage: r.error?.message ?? null, lastErrorDetails: null, updatedAt: t,
+          });
+          await this.deps.applier.forgetRecord?.(op.entity, op.entityId);
+          return;
+        }
         await this.deps.store.update(op.operationId, {
           status: 'CONFLICT',
           attempts: op.attempts + 1,
@@ -484,22 +700,27 @@ export class SyncEngine {
         });
         report.conflicts++;
         return;
-      case 'REJECTED':
+      case 'REJECTED': {
+        const code = r.error?.code ?? 'VALIDATION_FAILED';
+        // Simulator round 4 H1: refused DUPLICATE again after the user (or the one automatic resend) sent it again —
+        // marked, so the phone stops offering Retry (refusals.ts checkInFinal: never a loop).
+        const again = code === 'DUPLICATE' && op.lastErrorCode === 'DUPLICATE';
         await this.deps.store.update(op.operationId, {
           status: 'FAILED',
           attempts: op.attempts + 1,
-          lastErrorCode: r.error?.code ?? 'VALIDATION_FAILED',
+          lastErrorCode: code,
           lastErrorMessage: r.error?.message ?? null,
-          lastErrorDetails: r.error?.details ?? null,
+          lastErrorDetails: withSticky(op, again ? { ...(r.error?.details ?? {}), repeated: true } : (r.error?.details ?? null)),
           updatedAt: t,
         });
         report.failed++;
         return;
+      }
       case 'BLOCKED_BY_POLICY': {
         // Simulator re-test (1): FORBIDDEN for a reason a resend can never meet (ATTENDANCE_REQUIRED …) is a refusal.
-        if (permanentForbidden(r.error?.code, r.error?.details)) {
+        if (permanentRefusal(r.error?.code, r.error?.details)) {
           await this.deps.store.update(op.operationId, {
-            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: r.error?.details ?? null, updatedAt: t,
+            status: 'FAILED', attempts: op.attempts + 1, lastErrorCode: r.error!.code, lastErrorMessage: r.error?.message ?? null, lastErrorDetails: withSticky(op, r.error?.details), updatedAt: t,
           });
           report.failed++;
           return;
@@ -537,6 +758,11 @@ export class SyncEngine {
   private async rebaseFollowers(op: OutboxOperation, serverVersion: number | undefined) {
     if (serverVersion === undefined) return;
     const queued = await this.deps.store.listQueued();
+    const waiting = queued.find((f) => f.entityId === op.entityId && f.dependsOn === op.operationId);
+    if (waiting) {
+      await this.deps.store.update(waiting.operationId, { baseVersion: serverVersion });
+      return;
+    }
     for (const f of queued) {
       if (f.entityId === op.entityId && f.seq > op.seq) {
         await this.deps.store.update(f.operationId, { baseVersion: serverVersion });
@@ -574,7 +800,7 @@ export class SyncEngine {
       attempts,
       lastErrorCode: code,
       lastErrorMessage: message ?? null,
-      lastErrorDetails: null,
+      lastErrorDetails: withSticky(op, null),
       nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }),
       updatedAt: this.now(),
     });
@@ -660,7 +886,9 @@ export class SyncEngine {
         }
         if (res.resetRequired) {
           this.deps.onResetRequired?.(ds);
-          await this.deps.applier.resetDataset(ds);
+          // Code review 3 D: rows stay until the full pull completes (then the unseen ones go).
+          if (this.deps.applier.beginReset) await this.deps.applier.beginReset(ds);
+          else await this.deps.applier.resetDataset(ds);
           await this.deps.cursors.set(ds, null);
           cursor = null;
           // L5: a reset in the middle of paging (scope changed between pages) starts once more from scratch instead
@@ -668,11 +896,15 @@ export class SyncEngine {
           if (++resets > 1) break;
           continue;
         }
-        if (res.changes.length) await this.deps.applier.applyChanges(ds, res.changes);
+        if (res.changes.length) {
+          await this.deps.applier.applyChanges(ds, res.changes);
+          await this.refreshConflicts(res.changes);
+        }
         report.pulled += res.changes.length;
         cursor = res.nextCursor;
         await this.deps.cursors.set(ds, cursor);
         if (!res.hasMore) {
+          await this.deps.applier.finishReset?.(ds);
           await this.deps.applier.afterPull?.(ds);
           break;
         }
@@ -708,29 +940,99 @@ export class SyncEngine {
   }
 
   /**
-   * Conflict Manager decision.
-   *  - KEEP_SERVER: local record replaced by the server copy; op closed as SERVER_WON.
-   *  - KEEP_MINE: a NEW operation (new id) re-applies my change on top of the server version.
+   * Code review 3 B1: a record the server never had (its CREATE refused, or later saves refused NOT_FOUND) is saved
+   * again as a fresh CREATE. Its unsent operations close as SUPERSEDED (kept in history) and what waited on them waits
+   * on nothing. No lock or transaction of its own: the caller runs it in the SAME transaction that queues the new
+   * CREATE, after the new operation was built and checked, so a refused check never closes anything.
    */
-  async resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
-    const op = await this.deps.store.get(operationId);
-    if (!op || op.status !== 'CONFLICT') return null;
-    const server = op.serverRecord ?? null;
-    const serverVersion = typeof server?.version === 'number' ? server.version : null;
-    if (choice === 'KEEP_SERVER') {
-      if (server) await this.deps.applier.applyServerRecord(op.entity, server);
-      await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: this.now() });
-      this.emit();
-      return null;
+  async closeForRecreate(ops: readonly OutboxOperation[], replacement: string | null = null): Promise<void> {
+    const t = this.now();
+    const ids = new Set(ops.filter((o) => o.status !== 'SYNCED' && o.status !== 'SYNCING').map((o) => o.operationId));
+    for (const id of ids) await this.deps.store.update(id, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: t });
+    // What waited on them waits on the replacement (a next day's check-in on the new check-out), else on nothing.
+    for (const o of await this.deps.store.listAll()) if (o.dependsOn && ids.has(o.dependsOn) && o.status !== 'SYNCED') await this.deps.store.update(o.operationId, { dependsOn: replacement, updatedAt: t });
+    if (ids.size) this.emit();
+  }
+
+  /**
+   * Sim run 2 part 2 N5: a record that changed again on the server while its conflict waits. The pull does not write it
+   * over the local copy (local work is kept), so the conflict takes the newer server copy: the card compares with it,
+   * Discard shows it and Keep mine builds on its version. Nothing else changes (the cursor moves on as usual).
+   */
+  private async refreshConflicts(changes: readonly PullChange[]): Promise<void> {
+    const waiting = (await this.deps.store.listAll()).filter((o) => o.status === 'CONFLICT' && o.serverRecord);
+    if (!waiting.length) return;
+    const t = this.now();
+    for (const ch of changes) {
+      if (ch.deleted || !ch.record) continue;
+      for (const o of waiting) {
+        if (o.entity !== ch.entity || o.entityId !== ch.id) continue;
+        const had = typeof o.serverRecord?.version === 'number' ? o.serverRecord.version : -1;
+        if (ch.version <= had) continue;
+        await this.deps.store.update(o.operationId, { serverRecord: { ...ch.record, id: ch.id, version: ch.version }, updatedAt: t });
+      }
     }
-    await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: this.now() });
-    return this.enqueue({
-      entity: op.entity,
-      entityId: op.entityId,
-      op: op.op === 'CREATE' ? 'UPDATE' : op.op,
-      action: op.action,
-      payload: op.payload,
-      baseVersion: serverVersion,
+  }
+
+  /**
+   * Conflict Manager decision, ONE answer for the record (code review 3 A): runs under the sync lock as one transaction
+   * (an app killed in between keeps the conflict as it was, or the whole answer).
+   *  - KEEP_SERVER (Discard): the conflicting change closes as SERVER_WON; the phone shows the server's copy with every
+   *    later queued change of the record re-applied on top, each with the local change it made when queued (F); the
+   *    first of them builds on the server version.
+   *  - KEEP_MINE: my change goes again on top of the server version under a NEW operation id (the server remembers the
+   *    conflict under the old one) in the SAME queue place, so the record's later edits still follow it in the order
+   *    they were made (each rebased on the one before when it is accepted) and what waited on it (the next day's
+   *    check-in) still does. It keeps the moment the person made it (Sim run 2 C2: the server stamps check-out /
+   *    completion times from clientTime). The old operation stays in history, closed as SUPERSEDED.
+   */
+  resolveConflict(operationId: string, choice: 'KEEP_SERVER' | 'KEEP_MINE'): Promise<OutboxOperation | null> {
+    return this.atomically(async () => {
+      const op = await this.deps.store.get(operationId);
+      if (!op || op.status !== 'CONFLICT') return null;
+      const server = op.serverRecord ?? null;
+      const serverVersion = typeof server?.version === 'number' ? server.version : null;
+      const t = this.now();
+      // Later offline edits of the same record (they waited behind this conflict), oldest first.
+      const followers = (await this.deps.store.listAll())
+        .filter((o) => o.entityId === op.entityId && o.seq > op.seq && WAITS_FOR.has(o.status) && o.status !== 'CONFLICT')
+        .sort((a, b) => a.seq - b.seq);
+      if (choice === 'KEEP_SERVER') {
+        // T3: the later changes are judged against the server's copy as it is now: those that no longer make sense
+        // close quietly; every other one builds on the server's version (a refusal of one never makes the next a
+        // second conflict).
+        const gone = new Set(server ? (this.deps.obsoleteAfterServerWin?.(server, followers) ?? []) : []);
+        const live = followers.filter((f) => !gone.has(f.operationId));
+        const closed = followers.filter((f) => gone.has(f.operationId));
+        if (server) {
+          let shown: Record<string, unknown> = { ...server };
+          for (const f of live) shown = overlay(shown, localChangeOf(f));
+          await this.deps.applier.applyServerRecord(op.entity, { ...shown, id: server.id, version: server.version });
+        }
+        await this.deps.store.update(operationId, { status: 'SYNCED', resolution: 'SERVER_WON', updatedAt: t });
+        for (const f of closed) await this.deps.store.update(f.operationId, { status: 'SYNCED', resolution: 'OBSOLETE', updatedAt: t });
+        if (serverVersion !== null) for (const f of live) if (f.baseVersion !== null) await this.deps.store.update(f.operationId, { baseVersion: serverVersion, updatedAt: t });
+        if (closed.length) this.deps.onObsolete?.(closed);
+        return null;
+      }
+      const newId = this.deps.uuid();
+      await this.deps.store.rekey(operationId, newId);
+      await this.deps.store.update(newId, {
+        op: op.op === 'CREATE' ? 'UPDATE' : op.op,
+        baseVersion: serverVersion,
+        status: 'QUEUED',
+        attempts: 0,
+        nextAttemptAt: 0,
+        serverRecord: null,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastErrorDetails: null,
+        resolution: null,
+        updatedAt: t,
+      });
+      // History: the old operation, closed (a SYNCED copy at the end of the queue never holds anything back).
+      await this.deps.store.insert({ ...op, seq: await this.deps.store.nextSeq(), dependsOn: null, status: 'SYNCED', resolution: 'SUPERSEDED', updatedAt: t });
+      return this.deps.store.get(newId);
     });
   }
 
@@ -785,6 +1087,36 @@ export class SyncEngine {
     });
   }
 
+  /**
+   * Code review H1 #1: refused ops go back to the queue with the given patches (their order / waits), as ONE transaction
+   * under the sync lock, each under a NEW operationId; what waited on them follows the new ids. The server records only
+   * the operations it applied (a refused one is judged again when sent again), so the new id is not needed for it — it
+   * is harmless and keeps the resend apart from the refusal in the server's log. An op that is no longer FAILED (changed meanwhile) is left as it is. Returns how
+   * many changed.
+   */
+  async requeue(plan: readonly { operationId: string; patch: Partial<OutboxOperation> }[]): Promise<number> {
+    if (!plan.length) return 0;
+    const t = this.now();
+    return this.atomically(async () => {
+      const ids = new Map<string, string>();
+      for (const r of plan) {
+        const cur = await this.deps.store.get(r.operationId);
+        if (!cur || cur.status !== 'FAILED' || ids.has(r.operationId)) continue;
+        const newId = this.deps.uuid();
+        await this.deps.store.rekey(r.operationId, newId);
+        ids.set(r.operationId, newId);
+      }
+      for (const r of plan) {
+        const newId = ids.get(r.operationId);
+        if (!newId) continue;
+        const patch = { ...r.patch, attempts: 0, updatedAt: t };
+        if (patch.dependsOn) patch.dependsOn = ids.get(patch.dependsOn) ?? patch.dependsOn;
+        await this.deps.store.update(newId, patch);
+      }
+      return ids.size;
+    });
+  }
+
   /** `fn` under the sync lock (exclusive) and as one transaction; listeners are told once it is done. */
   private async atomically<T>(fn: () => Promise<T>): Promise<T> {
     const tx = this.deps.transaction ?? (<R>(f: () => Promise<R>) => f());
@@ -801,22 +1133,39 @@ export class SyncEngine {
    * remembers the refusal under the old one), keeping its place in the queue. Returns the op as it is now, or null when
    * it is not a refused (FAILED) op.
    */
-  resubmitWithPayload(operationId: string, patch: Record<string, unknown>): Promise<OutboxOperation | null> {
+  resubmitWithPayload(
+    operationId: string,
+    patch: Record<string, unknown>,
+    opts: {
+      /** Simulator round 5 H3: the payload is replaced, not merged (a completion entered again). */
+      replace?: boolean;
+      /** A new recorded time (a completion refused as too short is made again now). */
+      clientTime?: string;
+      localChange?: Record<string, unknown> | null;
+      /** Local writes that go with it, in the same transaction (the visit's copy, its evidence files). */
+      alongside?: (op: OutboxOperation) => Promise<void>;
+    } = {},
+  ): Promise<OutboxOperation | null> {
     return this.atomically(async () => {
       const op = await this.deps.store.get(operationId);
       if (!op || op.status !== 'FAILED') return null;
       const newId = this.deps.uuid();
       await this.deps.store.rekey(operationId, newId);
       await this.deps.store.update(newId, {
-        payload: { ...op.payload, ...patch },
+        payload: opts.replace ? { ...patch } : { ...op.payload, ...patch },
         status: 'QUEUED',
+        ...(opts.replace ? { attempts: 0 } : {}),
         nextAttemptAt: 0,
         lastErrorCode: null,
         lastErrorMessage: null,
         lastErrorDetails: null,
+        ...(opts.clientTime ? { clientTime: opts.clientTime } : {}),
+        ...(opts.localChange !== undefined ? { localChange: opts.localChange } : {}),
         updatedAt: this.now(),
       });
-      return this.deps.store.get(newId);
+      const next = await this.deps.store.get(newId);
+      if (next && opts.alongside) await opts.alongside(next);
+      return next;
     });
   }
 
@@ -833,7 +1182,7 @@ export class SyncEngine {
     const t = this.now();
     const all = await this.deps.store.listAll();
     const dependents = all.filter(
-      (o) => o.status !== 'SYNCED' && o.entityId !== fromId && (o.payload?.customerId === fromId || (!!o.dependsOn && closedIds.has(o.dependsOn))),
+      (o) => o.status !== 'SYNCED' && o.entityId !== fromId && (refersTo(o.payload, fromId) || (!!o.dependsOn && closedIds.has(o.dependsOn))),
     );
     const touched = new Set(dependents.map((o) => o.entityId));
     // Refused followers of those records (e.g. a check-in refused because the visit did not exist yet) go again too.
@@ -845,7 +1194,8 @@ export class SyncEngine {
       const newId = this.deps.uuid();
       await this.deps.store.rekey(o.operationId, newId);
       const patch: Partial<OutboxOperation> = { updatedAt: t };
-      if (o.payload?.customerId === fromId) patch.payload = { ...o.payload, customerId: toId };
+      // Review M2: every reference, nested too (expense items[].customerId, a form's context.customerId, lookups).
+      if (refersTo(o.payload, fromId)) patch.payload = replaceRefs(o.payload, fromId, toId) as OutboxOperation['payload'];
       // The dependency was the closed local CREATE: the existing customer is on the server, nothing to wait for.
       if (o.dependsOn && closedIds.has(o.dependsOn)) patch.dependsOn = null;
       if (o.status === 'FAILED' && !NEEDS_USER.has(o.lastErrorCode ?? '')) {
@@ -898,4 +1248,30 @@ export function wirePayload(o: { entity: string; op: string; payload: Record<str
   const { checkOutAt: _drop, ...rest } = p;
   void _drop;
   return { ...rest, checkOut: true };
+}
+
+const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/**
+ * Sim run 2 part 2 M4: a queued change laid over the server's copy. A nested object (a record's `data`, custom fields)
+ * is merged per field like the server does (null clears that field), never replaced by the few fields one edit sent.
+ */
+function overlay(base: Record<string, unknown>, change: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(change)) {
+    if (plain(v) && plain(base[k])) {
+      const merged: Record<string, unknown> = { ...base[k] };
+      for (const [fk, fv] of Object.entries(v)) {
+        if (fv === null) delete merged[fk];
+        else merged[fk] = fv;
+      }
+      out[k] = merged;
+    } else out[k] = v;
+  }
+  return out;
+}
+
+/** Code review 3 F: what an op changed on the phone when it was queued (older ops: an UPDATE's payload). */
+function localChangeOf(op: OutboxOperation): Record<string, unknown> {
+  if (op.localChange) return op.localChange;
+  return op.op === 'UPDATE' ? op.payload : {};
 }

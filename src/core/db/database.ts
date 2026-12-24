@@ -12,7 +12,7 @@ let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 /** Set while the database file is being destroyed: nobody may open (or re-create) it until that finishes. */
 let destroying: Promise<void> | null = null;
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS customers (
      id TEXT PRIMARY KEY NOT NULL, code TEXT, name TEXT NOT NULL, phone TEXT, category TEXT,
      address TEXT, lat REAL, lng REAL, version INTEGER, updated_at INTEGER NOT NULL);
@@ -134,6 +134,34 @@ const MIGRATIONS: string[] = [
    DELETE FROM sync_cursors WHERE dataset IN ('visits', 'attendance');`,
   // Phase 9 review H6: the sync record a file waits for (a claim for its item receipts …); NULL = its parent id.
   `ALTER TABLE files ADD COLUMN owner_entity_id TEXT;`,
+  // PHASE10 §2.2: GPS buffer (background samples waiting for upload; capped at 20 000, oldest dropped first).
+  `CREATE TABLE IF NOT EXISTS gps_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+     acc REAL, speed REAL, heading REAL, is_mock INTEGER NOT NULL DEFAULT 0, battery REAL, provider TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_gps_samples_t ON gps_samples(t);`,
+  // Review M15: sent samples stay (sent_at set) for the own day map until pruned; NULL = waiting (rows of phones that
+  // already hold Phase 10 data are all unsent, which is what they are).
+  `ALTER TABLE gps_samples ADD COLUMN sent_at INTEGER;
+   CREATE INDEX IF NOT EXISTS idx_gps_samples_sent ON gps_samples(sent_at, id);`,
+  // Review 2 #1: the attendance pull holds the caller's whole visible scope (a manager's team), so a date is not unique
+  // and every row says whose day it is. Rebuilt with user_id, without UNIQUE(date). Kept: rows with unsent work of this
+  // phone (its own days; user_id NULL = created here) and rows whose stored server record names the person; the rest
+  // (old rows that cannot be told apart) come back with the attendance pull, whose cursor is cleared.
+  `CREATE TABLE attendance_v2 (id TEXT PRIMARY KEY NOT NULL, user_id TEXT, date TEXT NOT NULL, check_in_at TEXT, check_in_lat REAL,
+     check_in_lng REAL, check_out_at TEXT, check_out_lat REAL, check_out_lng REAL, version INTEGER, updated_at INTEGER NOT NULL, data TEXT);
+   INSERT INTO attendance_v2 (id, user_id, date, check_in_at, check_in_lat, check_in_lng, check_out_at, check_out_lat, check_out_lng, version, updated_at, data)
+     SELECT id, CASE WHEN json_valid(data) THEN json_extract(data, '$.userId') END, date, check_in_at, check_in_lat, check_in_lng,
+            check_out_at, check_out_lat, check_out_lng, version, updated_at, data
+       FROM attendance
+      WHERE id IN (SELECT entity_id FROM outbox WHERE entity = 'attendance' AND status != 'SYNCED')
+         OR (json_valid(data) AND json_extract(data, '$.userId') IS NOT NULL);
+   DROP TABLE attendance;
+   ALTER TABLE attendance_v2 RENAME TO attendance;
+   CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
+   DELETE FROM sync_cursors WHERE dataset = 'attendance';`,
+  // Code review 3 F: the local change an op made when queued (re-applied when an earlier change is discarded), JSON.
+  `ALTER TABLE outbox ADD COLUMN local_change TEXT;`,
+  // Code review 3 D: ids a full pull after resetRequired sent; rows not seen go once its last page arrived.
+  `CREATE TABLE IF NOT EXISTS pull_seen (dataset TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dataset, id));`,
 ];
 
 async function getKey(): Promise<string> {
@@ -146,9 +174,55 @@ async function getKey(): Promise<string> {
   return key;
 }
 
+/**
+ * Review H6: ONE app-wide queue for write transactions. expo-sqlite's `withTransactionAsync` is not exclusive: on the
+ * shared connection a second BEGIN fails while another flow's transaction is open, and its ROLLBACK undoes the first
+ * flow's writes. Every `withTransactionAsync` on the app's connection therefore waits for the one before it.
+ * Rule: a transaction body must not start another transaction (it would wait for itself). The bodies in the app only
+ * call stores / `engine.enqueue` / `fileQueue.add`, which never open one; `nestedTransactionWarnMs` reports a wait
+ * that looks like such a deadlock in development.
+ */
+let txTail: Promise<void> = Promise.resolve();
+let txActive = 0;
+export const nestedTransactionWarnMs = 15_000;
+
+export function serializeTransactions<D extends Pick<SQLite.SQLiteDatabase, 'withTransactionAsync'>>(db: D): D {
+  const marked = db as D & { __serialized?: true };
+  if (marked.__serialized) return db;
+  const raw = db.withTransactionAsync.bind(db);
+  marked.withTransactionAsync = (task: () => Promise<void>) => runSerialized(() => raw(task));
+  marked.__serialized = true;
+  return db;
+}
+
+/** Runs `fn` after every transaction queued before it has settled (success or failure). */
+export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = txTail;
+  let release!: () => void;
+  txTail = new Promise<void>((r) => (release = r));
+  const waitingSince = Date.now();
+  const warn = __DEV__ && txActive > 0 ? setTimeout(() => console.warn(`[db] a transaction waited ${Date.now() - waitingSince} ms — nested transaction?`), nestedTransactionWarnMs) : null;
+  return prev
+    .then(async () => {
+      if (warn) clearTimeout(warn);
+      txActive++;
+      try {
+        return await fn();
+      } finally {
+        txActive--;
+      }
+    })
+    .finally(release);
+}
+
+/** True while a write transaction runs (tests / diagnostics). */
+export function transactionActive(): boolean {
+  return txActive > 0;
+}
+
 async function open(): Promise<SQLite.SQLiteDatabase> {
   const key = await getKey();
-  const db = await SQLite.openDatabaseAsync(DB_NAME);
+  const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
   // Must be the first statement on the connection. Hex key, so no quoting issues.
   await db.execAsync(`PRAGMA key = "x'${key}'";`);
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
@@ -190,10 +264,18 @@ function openShared(): Promise<SQLite.SQLiteDatabase> {
 /** Logout / revoked device: remove all local tenant data. */
 export async function wipeDatabase(): Promise<void> {
   // Also used as the fallback when the file could not be deleted, so it ignores the sign-in lock.
+  // Review H1: every table the migrations created (read from sqlite_master), so a new table (gps_samples …) can
+  // never be forgotten. SQLite's own tables (sqlite_sequence …) are left alone.
   const db = await openShared();
-  await db.execAsync(
-    'DELETE FROM customers; DELETE FROM beats; DELETE FROM plans; DELETE FROM plan_items; DELETE FROM visits; DELETE FROM attendance; DELETE FROM masters; DELETE FROM terminology; DELETE FROM forms; DELETE FROM approvals; DELETE FROM sync_cursors; DELETE FROM outbox; DELETE FROM op_log; DELETE FROM session_vault; DELETE FROM field_records; DELETE FROM files;',
-  );
+  await db.withTransactionAsync(async () => {
+    for (const t of await userTables(db)) await db.execAsync(`DELETE FROM "${t}";`);
+  });
+}
+
+/** The app's tables (not SQLite's internal ones). */
+export async function userTables(db: Pick<SQLite.SQLiteDatabase, 'getAllAsync'>): Promise<string[]> {
+  const rows = await db.getAllAsync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  return rows.map((r) => String(r.name));
 }
 
 /**

@@ -18,6 +18,8 @@ type R = Record<string, unknown>;
 export const LOCAL_CORRECTIONS = 'corrections';
 /** Review L7: a push result of an entity this build does not know — kept under a group no dataset reset clears. */
 export const LOCAL_UNKNOWN = 'unknown';
+/** PHASE10 §11.2: my form submissions (push results; no pull dataset). */
+export const LOCAL_SUBMISSIONS = 'submissions';
 
 /** Push entity → the pull dataset that brings it back (records of one dataset are reset together). */
 export const FIELD_ENTITY_DATASET: Record<string, string> = {
@@ -27,6 +29,9 @@ export const FIELD_ENTITY_DATASET: Record<string, string> = {
   // §11.4 (changed): the `leave` dataset carries leave requests only; corrections come from
   // `GET /mobile/attendance/corrections` and push results — kept under a local group a dataset reset never clears.
   attendance_correction: LOCAL_CORRECTIONS,
+  // PHASE10 §11.2: own records come back with `entity_records`; submissions are never pulled (kept locally).
+  entity_record: 'entity_records',
+  form_submission: LOCAL_SUBMISSIONS,
 };
 
 export function isFieldDataset(ds: string): ds is (typeof PHASE9_PULL_DATASETS)[number] {

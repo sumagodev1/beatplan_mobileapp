@@ -4,7 +4,7 @@
  * buttons disabled with a message, inbox still readable), conflict and refusal display, legacy offline decisions
  * note, en / hi / mr. Plus the app actions behind them (online-only send, same operationId on retry, server wins).
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
 import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -222,6 +222,34 @@ describe('approval detail', () => {
     expect(screen.queryByText('Rahul Patil · 2027-W01')).toBeNull();
   });
 
+  it('simulator part 2 N4: a daily plan request lists its outlets by day (name, code, area, purpose, time), not only a count', async () => {
+    const data = { kind: 'DAY', periodStart: '2027-01-05', periodEnd: '2027-01-05', ownerName: 'Rahul Patil', itemCount: 2, visitCount: 2, days: [{ date: '2027-01-05', count: 2 }] };
+    const planStops = [
+      { itemId: 's1', date: '2027-01-05', sequence: 1, customerId: 'c1', customerName: 'Shree Traders', customerCode: 'OUT-1', city: 'Pune', areaName: 'Kothrud', purposeCode: null, timeFrom: '10:00', timeTo: '10:30' },
+      { itemId: 's2', date: '2027-01-05', sequence: 2, customerId: 'c2', customerName: 'Patil Store', customerCode: null, city: null, areaName: null, purposeCode: null, timeFrom: null, timeTo: null },
+    ];
+    const d = { ...detail, entityKey: 'plan', record: { ...detail.record!, entityKey: 'plan', data }, form: null, planStops, planStopsTruncated: true };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'plan' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    const list = await screen.findByTestId('approval-plan-outlets');
+    expect(within(list).getByText(formatDate('2027-01-05', 'en'))).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s1')).getByText('1. Shree Traders (OUT-1)')).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s1')).getByText(/^Kothrud, Pune · 10:00/)).toBeTruthy();
+    expect(within(screen.getByTestId('approval-plan-outlet-s2')).getByText('2. Patil Store')).toBeTruthy();
+    expect(screen.getByTestId('approval-plan-outlets-truncated')).toBeTruthy();
+  });
+
+  it('N4: an older server (no planStops) keeps the count only', async () => {
+    const data = { kind: 'DAY', periodStart: '2027-01-05', periodEnd: '2027-01-05', ownerName: 'Rahul Patil', itemCount: 2, visitCount: 2 };
+    const d = { ...detail, entityKey: 'plan', record: { ...detail.record!, entityKey: 'plan', data }, form: null, planStops: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'plan' }, detail: d as ApprovalDetail, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d as ApprovalDetail });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('approval-plan-summary')).toBeTruthy();
+    expect(screen.queryByTestId('approval-plan-outlets')).toBeNull();
+  });
+
   it('decision buttons and the reason field sit in the sticky footer (MM1)', async () => {
     render(<ApprovalDetailScreen />);
     const footer = await screen.findByTestId('approval-screen-footer');
@@ -263,6 +291,19 @@ describe('approval detail', () => {
     expect(order.slice(0, 2)).toEqual(['approval-record-item_name', 'approval-record-tags']);
   });
 
+  it('H5 L4: a claim\'s amounts by type as the server sends them (a list of { typeCode, amount }) are said, never "Details on the web"', async () => {
+    const data = { number: 'CLM-1', totalAmount: 4200, currency: 'INR', byType: [{ typeCode: 'TA_DA', amount: 1200 }, { typeCode: 'LODGING', amount: 3000 }] };
+    const d = { ...detail, entityKey: 'expense_claim', record: { ...detail.record!, entityKey: 'expense_claim', data }, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey: 'expense_claim' }, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    const row = await screen.findByTestId('approval-record-byType');
+    expect(row.props.accessibilityLabel).not.toContain(tr('approvals.moreOnWeb'));
+    expect(row.props.accessibilityLabel).toMatch(/1,200/);
+    expect(row.props.accessibilityLabel).toMatch(/3,000/);
+    expect(row.props.accessibilityLabel).not.toMatch(/TA_DA|LODGING/);
+  });
+
   it('record dataSource (§11.8.4): SNAPSHOT → "as submitted" note with the values; HIDDEN → a note, no values (en / hi / mr)', async () => {
     const snap = { ...detail, record: { ...detail.record!, dataSource: 'SNAPSHOT' as const } };
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: snap, box: 'mine', fetchedAt: 1 });
@@ -287,6 +328,35 @@ describe('approval detail', () => {
     expect(detail.record!.dataSource).toBe('LIVE');
   });
 
+  it.each([['DAY_PASSED', 'fieldScreens.plan.dayPassed'], ['WEEK_PLAN_COVERS', 'fieldScreens.plan.cancelled.WEEK_PLAN_COVERS'], ['NON_WORKING_DAY', 'fieldScreens.plan.cancelled.NON_WORKING_DAY']])('PHASE10 §11.9.6 / 7: a request the system cancelled (%s) says why in words, not as a code', async (code, key) => {
+    const h = { ...detail.history[0]!, id: 'h9', action: 'CANCEL', actor: null, comment: code };
+    const d = { ...detail, history: [...detail.history, h] };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    expect(await screen.findByText(tr(key))).toBeTruthy();
+    expect(screen.queryByText(new RegExp(code))).toBeNull();
+  });
+  it('P10-I18N1: a system comment this build does not know is left out; what a person wrote always shows, even like a code', async () => {
+    const base = detail.history[0]!;
+    const d = {
+      ...detail,
+      history: [
+        { ...base, id: 'h7', action: 'CANCEL', actor: null, comment: 'SOME_NEW_REASON' },
+        { ...base, id: 'h8', action: 'COMMENT', actor: { id: 'u-2', name: 'Sneha Joshi' }, comment: 'PRICE_LIST' },
+        { ...base, id: 'h9', action: 'CANCEL', actor: null, comment: 'Plan was replaced' },
+      ],
+    } as typeof detail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    render(<ApprovalDetailScreen />);
+    const history = await screen.findByTestId('approval-history');
+    // the step itself stays in the history, without the code
+    expect(within(history).getAllByText(new RegExp(tr('approvals.system')))).toHaveLength(2);
+    expect(screen.queryByText(/SOME_NEW_REASON/)).toBeNull();
+    expect(within(history).getByText(tr('approvals.comment', { text: 'PRICE_LIST' }))).toBeTruthy();
+    expect(within(history).getByText(tr('approvals.comment', { text: 'Plan was replaced' }))).toBeTruthy();
+  });
   it('shows summary, record, steps (with why each approver), history and the three actions', async () => {
     render(<ApprovalDetailScreen />);
     expect(await screen.findByTestId('approval-summary')).toHaveTextContent(/Rahul Patil/);
@@ -639,7 +709,7 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     render(<ApprovalsInbox />);
     const row = await screen.findByTestId('approval-apr-l');
     const day = formatDate('2026-12-29', lng);
-    expect(row).toHaveTextContent(contains(`Rahul Patil · ${casual.labels[lng]} · ${day}–${day}`));
+    expect(row).toHaveTextContent(contains(`Rahul Patil · ${casual.labels[lng]} · ${day}`)); // sim run 2 L8: one day, once
     expect(row).toHaveTextContent(contains(tr('approvals.coreEntity.leave_request')));
     expect(row).not.toHaveTextContent(/leave_request|CASUAL|2026-12-29/);
     expect(screen.getByTestId('approval-apr-c-amount')).toHaveTextContent(formatMoney(5400, 'INR', lng));
@@ -656,6 +726,16 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(row).toHaveTextContent(contains(item.entityLabels[lng]));
     expect(row).not.toHaveTextContent(/CASUAL|2026-12-29|leave_request/);
   });
+  it('sim run 2 L8: facts AND a server title with raw values — the title is still made readable', async () => {
+    await setLang('en');
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    const facts = { leaveTypeCode: 'CASUAL', from: '2026-12-30', to: '2026-12-30', date: null, days: 1, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([{ ...summaryOf(leave), title: 'CASUAL · 2026-12-30–2026-12-30', facts, box: 'mine' as const }]);
+    render(<ApprovalsInbox />);
+    const row = await screen.findByTestId('approval-apr-l');
+    expect(row).not.toHaveTextContent(/CASUAL|2026-12-30/);
+    expect(row).toHaveTextContent(contains(`${casual.labels.en} · ${formatDate('2026-12-30', 'en')}`));
+  });
   it('detail: no user-id row, no duplicated period / "Amount 1"; leave type label; readable field names', async () => {
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });
     jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: leave });
@@ -667,5 +747,26 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(await screen.findByTestId('approval-record-typeCode')).toHaveProp('accessibilityLabel', `${tr('approvals.field.typeCode')}: Casual`);
     expect(screen.getByTestId('approval-record-plannedVisits')).toHaveProp('accessibilityLabel', `${tr('approvals.field.plannedVisits')}: 2`);
     expect(box).not.toHaveTextContent(/3f2b8c1e|CASUAL/);
+  });
+  it('simulator round 5 L6: a record without a form says nothing is missing; a claim\'s period and amounts by type in words', async () => {
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(leave), detail: leave, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: leave });
+    const first = render(<ApprovalDetailScreen />);
+    await screen.findByTestId('approval-record-summary');
+    expect(screen.queryByText(tr('approvals.recordWithoutForm'))).toBeNull();
+    first.unmount();
+    const ta = { id: 'm-ta', listKey: 'expense_type', code: 'TA_DA', labels: { en: 'Travel allowance', hi: 'यात्रा भत्ता', mr: 'प्रवास भत्ता' }, sortOrder: 1, parentCode: null, metadata: null, active: true, version: 1 };
+    jest.spyOn(repos.masters, 'list').mockImplementation(async (list: string) => (list === 'expense_type' ? [ta] : []) as never);
+    const claimData = { number: 'CLM-1', period: '2026-12-01..2026-12-23', currency: 'INR', totalAmount: 1500, byType: { TA_DA: 1200, LODGING: 300 } };
+    const claim = { ...leave, id: 'apr-c', entityKey: 'expense_claim', record: { ...leave.record!, id: 'ec-1', entityKey: 'expense_claim', data: claimData } } as ApprovalDetail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(claim), detail: claim, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: claim });
+    render(<ApprovalDetailScreen />);
+    const box = await screen.findByTestId('approval-record-summary');
+    expect(box).not.toHaveTextContent(/2026-12-01|\.\.|TA_DA/);
+    expect(screen.getByTestId('approval-record-period')).toHaveTextContent(/1 Dec 2026 – .*23 Dec 2026/);
+    await waitFor(() => expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Travel allowance: ${formatMoney(1200, 'INR', 'en')}`)));
+    expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Lodging: ${formatMoney(300, 'INR', 'en')}`));
+    expect(screen.queryByText(tr('approvals.moreOnWeb'))).toBeNull();
   });
 });

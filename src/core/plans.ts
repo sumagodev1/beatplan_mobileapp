@@ -16,7 +16,7 @@ import { z } from 'zod';
 import type { Labels } from './api/contracts';
 
 /** Where a plan item came from (`PlanItem.source`, §11.1). */
-export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE'] as const;
+export const PLAN_ITEM_SOURCES = ['GENERATED', 'MANUAL', 'CARRY_FORWARD', 'PENDING', 'REASSIGNED', 'RESCHEDULED', 'RECURRENCE', 'TEMPLATE', 'COPY', 'DUE', 'TASK', 'ISSUE', 'FOLLOW_UP'] as const;
 export type PlanItemSource = (typeof PLAN_ITEM_SOURCES)[number];
 /** What happened to the item (`PlanItem.state`, §11.4). */
 export const PLAN_ITEM_STATES = ['PLANNED', 'EXECUTED', 'MISSED', 'PENDING', 'CARRIED_FORWARD', 'REASSIGNED', 'RESCHEDULED', 'CANCELLED'] as const;
@@ -58,7 +58,7 @@ export type PlanItemWire = {
   beatId: string | null; beatCode: string | null; date: string | null; endDate: string | null; sequence: number | null;
   timeFrom: string | null; timeTo: string | null; purposeCode: string | null; priorityCode: string | null; expectedOutcome: string | null;
   taskRef: string | null; targetRef: string | null; metricCode: string | null; value: number | null; title: string | null;
-  source: PlanItemSource; originItemId: string | null; sourceItemId: string | null; state: PlanItemState;
+  source: PlanItemSource; originItemId: string | null; originIssueId: string | null; sourceItemId: string | null; state: PlanItemState;
   visitId: string | null; visitStatus: string | null; origin: PlanItemOriginWire | null; version: number;
 };
 /** `PlanAction` (always [] on the phone's own plans). */
@@ -99,6 +99,9 @@ export type WorkPlanDetailWire = {
   version: number; createdAt: string; updatedAt: string; notes: string | null; customData: Record<string, unknown>;
   items: PlanItemWire[]; actions: PlanActionWire[]; editable: boolean; changeRequests: PlanChangeRequestRowWire[]; versions: PlanVersionEntryWire[];
   /** §11.9 */ policy: PlanPolicyViewWire;
+  /** PHASE10 §11.9.7: made through `POST /mobile/plans/day` and I am its owner (not "a plan I created"). */ ownPlan?: boolean;
+  /** §11.9.7: how it was made, the same for every caller ('OWN' = by its owner on the phone); "mine" is `ownPlan`. */ origin?: string | null;
+  /** §11.9.7: I may approve or reject it now; true only in an answer to me (always false in the pull). */ canDecide?: boolean;
 };
 
 const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
@@ -196,6 +199,8 @@ const itemSchema = z
      */
     state: z.preprocess((v) => (v === undefined || v === null ? 'PLANNED' : v), z.enum([...PLAN_ITEM_STATES, UNKNOWN_ITEM_STATE]).catch(UNKNOWN_ITEM_STATE)),
     originItemId: optStr,
+    /** PHASE10 §11.4: the plannable issue this visit item came from. */
+    originIssueId: optStr,
     sourceItemId: optStr,
     origin: originSchema.nullish().catch(null),
     visitId: optStr,
@@ -223,6 +228,7 @@ const itemSchema = z
     source: i.source as PlanItemSource,
     state: i.state as ItemState,
     originItemId: i.originItemId,
+    originIssueId: i.originIssueId,
     /** The weekly plan item a daily plan item was copied from (links a day item to the week's follow-ups). */
     sourceItemId: i.sourceItemId,
     origin: i.origin ?? null,
@@ -249,6 +255,7 @@ const planChangeSchema = z.object({
 });
 export type PlanChangeSummary = z.output<typeof planChangeSchema>;
 
+const reasonOf = (v: unknown): string | null => { const r = (v as { reason?: unknown } | null | undefined)?.reason; return typeof r === 'string' ? r : null; };
 const planSchema = z
   .object({
     id: z.string(),
@@ -265,6 +272,11 @@ const planSchema = z
     locked: z.boolean().nullish().catch(null),
     lockedReason: optStr,
     pendingApproval: z.boolean().nullish().catch(null),
+    ownPlan: z.boolean().nullish().catch(null),
+    approvalRequestId: optStr,
+    canDecide: z.boolean().nullish().catch(null),
+    actions: z.array(z.unknown()).nullish().catch(null),
+    versions: z.array(z.unknown()).nullish().catch(null),
     version: optInt,
     changeRequests: z
       .array(z.unknown())
@@ -295,6 +307,17 @@ const planSchema = z
     locked: p.locked ?? false,
     lockedReason: p.lockedReason,
     pendingApproval: p.pendingApproval ?? false,
+    approvalRequestId: p.approvalRequestId,
+    /** I may decide the waiting request (§11.9.7): only true in an answer to me. */
+    canDecide: p.canDecide ?? false,
+    /** Made on the phone by its owner (PHASE10 §11.9.7: the server records it). */
+    ownPlan: p.ownPlan ?? false,
+    /** What I may do now (§11.9.6): only true in an answer to me; the `plans` pull always sends []. null = not sent. */
+    actions: p.actions?.flatMap((a) => { const k = (a as { action?: unknown } | null)?.action; return typeof k === 'string' ? [k] : []; }) ?? null,
+    /** Reason of the latest history entry of a cancelled plan: a system code (ownPlan.ts) or a person's comment. */
+    cancelReason: p.statusCategory === 'CANCELLED' ? reasonOf(p.versions?.[0]) : null,
+    /** §11.9.7: it went into force without the customers that were no longer available (their items are CANCELLED). */
+    leftOut: p.versions?.some((v) => reasonOf(v) === 'ITEMS_LEFT_OUT') ?? false,
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,
@@ -374,6 +397,11 @@ export function sourceBadge(i: Pick<PlanItem, 'source'>): { key: string; tone: '
   if (i.source === 'PENDING') return { key: 'plan.source.PENDING', tone: 'info' };
   if (i.source === 'REASSIGNED') return { key: 'plan.source.REASSIGNED', tone: 'primary' };
   if (i.source === 'RESCHEDULED') return { key: 'plan.source.RESCHEDULED', tone: 'info' };
+  // PHASE10 §11.4: visits planned for an open task / plannable issue.
+  if (i.source === 'TASK') return { key: 'plan.source.TASK', tone: 'primary' };
+  if (i.source === 'ISSUE') return { key: 'plan.source.ISSUE', tone: 'warning' };
+  // Backend 1947570: a visit planned as the follow-up the person asked for at a visit's completion (P10-B2).
+  if (i.source === 'FOLLOW_UP') return { key: 'plan.source.FOLLOW_UP', tone: 'primary' };
   return null;
 }
 
@@ -633,4 +661,43 @@ export function latestChangeRequest(plans: readonly Pick<Plan, 'changeRequests'>
   let best: PlanChangeSummary | null = null;
   for (const p of plans) for (const c of p.changeRequests ?? []) if (!best || c.createdAt > best.createdAt) best = c;
   return best;
+}
+
+/**
+ * Backend f7bdeee (simulator part 2 N6): a plan of mine that closed (rejected / cancelled) on a day where no live plan of
+ * that kind is left — shown with its reason when a notification opens the plans for that date.
+ */
+export const closedPlanSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['WEEK', 'DAY']),
+  status: z.string(),
+  workflowVersion: z.number().int().catch(0),
+  action: z.string().catch(''),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  reason: z.string().nullable().catch(null),
+  decidedBy: z.object({ id: z.string(), name: z.string() }).nullable().catch(null),
+  decidedAt: z.string().nullable().catch(null),
+});
+export type ClosedPlan = z.infer<typeof closedPlanSchema>;
+/**
+ * Backend f7bdeee "Plan my day": the first day I may plan (not past, not today after the lock time, a working day,
+ * no live plan of mine, within the horizon); null without plan.own.create.
+ */
+export const ownDayStartSchema = z.object({
+  firstDay: z.string().nullable().catch(null),
+  lockTime: z.string().catch(''),
+  todayLocked: z.boolean().catch(false),
+  horizonEnd: z.string().nullable().catch(null),
+});
+export type OwnDayStart = z.infer<typeof ownDayStartSchema>;
+export type PlansOnDay = { closedWeek: ClosedPlan | null; closedDay: ClosedPlan | null; ownDay: OwnDayStart | null };
+const orNull = <T,>(schema: z.ZodType<T>, v: unknown): T | null => {
+  const r = schema.safeParse(v);
+  return r.success ? r.data : null;
+};
+/** `GET /mobile/plans?date=` beyond the plans themselves (older server: all null). */
+export function parsePlansOnDay(raw: unknown): PlansOnDay {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return { closedWeek: orNull(closedPlanSchema, r.closedWeek), closedDay: orNull(closedPlanSchema, r.closedDay), ownDay: orNull(ownDayStartSchema, r.ownDay) };
 }

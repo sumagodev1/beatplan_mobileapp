@@ -9,8 +9,10 @@ export type SyncEntity = 'customer' | 'visit' | 'attendance' | Phase9SyncEntity;
  * per-op validation answers REJECTED / VALIDATION_FAILED for an entity it does not know yet (older server), which the
  * Sync centre shows like any refused op — nothing is dropped.
  */
-export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim';
-export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim'];
+export type Phase9SyncEntity = 'attendance_correction' | 'leave_request' | 'task' | 'expense_claim' | Phase10SyncEntity;
+/** PHASE10 §11.2: offline custom records and form submissions (module `dynamic_entities`), kept as field records. */
+export type Phase10SyncEntity = 'entity_record' | 'form_submission';
+export const PHASE9_SYNC_ENTITIES: readonly Phase9SyncEntity[] = ['attendance_correction', 'leave_request', 'task', 'expense_claim', 'entity_record', 'form_submission'];
 export type SyncOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'ACTION';
 
 /** Per-item status shown in the UI. NOT_SYNCED = local draft never queued. */
@@ -29,7 +31,8 @@ export type PushResultStatus =
  * suspected duplicate the user replaced with an existing customer, PHASE7 §4), DISCARDED (the user removed an op that
  * can never be sent from the phone — e.g. its customer left their scope; kept, with its payload, in the local log).
  */
-export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | null;
+/** OBSOLETE (simulator round 3 T3): a later change that no longer fits the server's copy kept by the person. */
+export type Resolution = 'SERVER_WON' | 'SUPERSEDED' | 'USED_EXISTING' | 'DISCARDED' | 'OBSOLETE' | null;
 
 export type OutboxOperation = {
   operationId: string;
@@ -55,11 +58,21 @@ export type OutboxOperation = {
   clientTime: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * Code review 3 F: the change this op made to the phone's copy when it was queued, in the server record's shape
+   * (camelCase; for a visit its extras too). Re-applied on top of the server's copy when an earlier change of the same
+   * record is discarded, so the phone keeps showing exactly what is still queued. Absent → an UPDATE's payload.
+   */
+  localChange?: Record<string, unknown> | null;
 };
 
 export type NewOperation = Pick<OutboxOperation, 'entity' | 'entityId' | 'op' | 'payload' | 'baseVersion'> & {
   action?: string | null;
   dependsOn?: string | null;
+  /** Sim run 2 C2: the moment the person acted (kept when a conflict is resolved "keep mine"); default now. */
+  clientTime?: string;
+  /** Code review 3 F: see OutboxOperation.localChange. */
+  localChange?: Record<string, unknown> | null;
 };
 
 export type PushRequestItem = {
@@ -94,8 +107,9 @@ export type PullDataset = 'customers' | 'visits' | 'attendance' | 'masters' | 't
  * PHASE9_CONTRACT §10.3: new pull datasets (`tasks` assigned to me, own `expenses` claims, `leave` = own requests +
  * balances + own corrections). Kept as generic field records (core/fieldwork/records.ts); unknown records are kept.
  */
-export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave';
-export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave'];
+export type Phase9PullDataset = 'tasks' | 'expenses' | 'leave' | 'entity_records';
+/** + PHASE10 §11.2 `entity_records` (own records of `mobileOffline` entities). */
+export const PHASE9_PULL_DATASETS: readonly Phase9PullDataset[] = ['tasks', 'expenses', 'leave', 'entity_records'];
 
 export type PullChange = {
   entity: string;
@@ -103,6 +117,8 @@ export type PullChange = {
   version: number;
   deleted: boolean;
   record?: Record<string, unknown>;
+  /** PHASE10 §11.9.7, dataset `plans`: why a cancelled / rejected plan left the pull (absent: deleted, or an older server). */
+  cancellation?: { status: string; reason: string | null; kind: string; date: string; weekPlanId: string | null };
 };
 
 export type PullResponse = {
@@ -125,6 +141,13 @@ export interface SyncTransport {
 }
 
 /** Persistence for the outbox. Implemented with SQLite in the app and in-memory in tests. */
+/** Review H7: how many SYNCED operations the outbox lists as history (every unsynced one is always listed). */
+export const SYNCED_HISTORY = 500;
+
+/**
+ * The phone's outbox. SqliteOutboxStore is the one the app uses; MemoryOutboxStore (tests, web preview) follows the same
+ * rules — order, queue places, history cap, unique ids and places — checked by outboxStoreContract.test.ts against both.
+ */
 export interface OutboxStore {
   insert(op: OutboxOperation): Promise<void>;
   get(operationId: string): Promise<OutboxOperation | null>;
@@ -143,6 +166,13 @@ export interface OutboxStore {
   rekey(oldId: string, newId: string): Promise<void>;
   /** Review L8: ops of one record not on the server yet (status ≠ SYNCED), by seq — indexed (entity_id, seq). */
   listUnsyncedFor?(entityId: string): Promise<OutboxOperation[]>;
+  /** Review H7: drop old SYNCED history nothing refers to (never an unsynced op). */
+  pruneSynced?(before: number, keep?: number): Promise<number>;
+  /**
+   * Code review 3 A: give ops new queue places. `places` maps operationId → seq; the seqs are a permutation of the ops'
+   * own seqs (unique at the end, never in between visible to anyone: one statement / one transaction).
+   */
+  reorder?(places: ReadonlyMap<string, number>): Promise<void>;
 }
 
 /** Applies server data to local tables. */
@@ -153,6 +183,16 @@ export interface LocalApplier {
   applyChanges(dataset: PullDataset, changes: PullChange[]): Promise<void>;
   /** Full reset of a dataset (cursor expired / scope changed). */
   resetDataset(dataset: PullDataset): Promise<void>;
+  /**
+   * Code review 3 D: the server asked for a full pull again (resetRequired). The local rows STAY (a pull cut short
+   * never leaves the person without today's work); from now on the ids the pull sends are noted, also across restarts.
+   */
+  beginReset?(dataset: PullDataset): Promise<void>;
+  /**
+   * Code review 3 D: the full pull reached its last page: rows it did not send go (out of scope, deleted), never a row
+   * with unsent work. Nothing when no reset is under way.
+   */
+  finishReset?(dataset: PullDataset): Promise<void>;
   /** Optional: the dataset's pull reached its last page in this run (housekeeping such as the plans prune, §11.7). */
   afterPull?(dataset: PullDataset): Promise<void>;
   /** Conflict resolved in favour of the server: overwrite local record. */
@@ -265,6 +305,15 @@ export function permanentForbidden(code: string | null | undefined, details: unk
   // Backend 9a47ef3: REJECTED + details.permanent true; the reason list stays for older servers (BLOCKED_BY_POLICY).
   if (d.permanent === true) return true;
   return typeof d.reason === 'string' && PERMANENT_FORBIDDEN_REASONS.has(d.reason) && typeof d.permission !== 'string';
+}
+/**
+ * Review M12: the server marks a refusal no resend can change with `details.permanent: true`, whatever its code
+ * (CONFLICT STALE_VERSION / RECORD_LOCKED, FORBIDDEN …). Honoured for every code; the FORBIDDEN reason list stays
+ * for older servers.
+ */
+export function permanentRefusal(code: string | null | undefined, details: unknown): boolean {
+  if (details && typeof details === 'object' && (details as Record<string, unknown>).permanent === true) return true;
+  return permanentForbidden(code, details);
 }
 /** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */
 export const DEPENDENCY_REFUSED = 'DEPENDENCY_REFUSED';

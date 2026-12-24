@@ -4,7 +4,30 @@ name: Device revoked with wipe (from sync/heartbeat) erases local data and expla
 - launchApp:
     clearState: true
 - runFlow: ../subflows/login.yaml
-# Create local data that must disappear
+# Create local data that must disappear (PHASE10: queued work with evidence + GPS buffer + a record draft)
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-customers"
+- tapOn:
+    id: "add-customer"
+- tapOn:
+    id: "customer-name"
+- inputText: "Wipe test outlet"
+- tapOn:
+    id: "customer-phone"
+- inputText: "9822019999"
+- tapOn:
+    id: "category-A"
+- tapOn:
+    id: "contact-add"
+- tapOn:
+    id: "contact-name-0"
+- inputText: "Owner"
+- tapOn:
+    id: "customer-photos-add-camera"
+- tapOn:
+    id: "customer-save"
+- runFlow: ../subflows/toggle_offline.yaml
 - tapOn:
     id: "drawer-open"
 - tapOn:
@@ -97,3 +120,18 @@ name: Device revoked with wipe (from sync/heartbeat) erases local data and expla
       id: "sim-reset-auth"
 - tapOn:
     id: "sim-reset-auth"
+# PHASE10: after the wipe nothing of the old session is left — sign in again: no queued work, no files, no GPS buffer
+- launchApp:
+    clearState: false
+- runFlow:
+    when:
+      visible:
+        id: "org-code-screen"
+    commands:
+      - runFlow: ../subflows/login.yaml
+- tapOn:
+    id: "tab-sync"
+- assertNotVisible:
+    id: "sync-files"
+- assertNotVisible:
+    id: "sync-gps-waiting"

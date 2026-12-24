@@ -21,6 +21,8 @@ import { FormRenderer } from '../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, DuplicateSheet, useCustomerCustomFields, useMasters, type DuplicateChoice } from '../../ui/customers';
 import { font, radius, TOUCH_MIN, useTheme } from '../../ui/theme';
 import { MASTER_LIST } from '../../core/masterLists';
+import type { NewFileRef } from '../../core/fieldwork/files';
+import { EvidenceStrip } from '../../ui/fieldwork';
 
 /**
  * MB-19 Add customer / edit customer (PHASE7 §8). `?id=` edits. Offline-first: saved on the phone and sent with the
@@ -76,6 +78,8 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const [fix, setFix] = useState<Fix | null>(null);
   const [locating, setLocating] = useState(false);
   const [locErr, setLocErr] = useState<string | null>(null);
+  // PHASE10 §1 #20: shop photos (CUSTOMER_PHOTO), compressed on the phone, uploaded after the customer is saved.
+  const [photos, setPhotos] = useState<NewFileRef[]>([]);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [contactErrors, setContactErrors] = useState<Record<string, FieldErrors>>({});
   const [showCustomErrors, setShowCustomErrors] = useState(false);
@@ -161,10 +165,10 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
     setBusy(true);
     try {
       if (id) {
-        await actions.updateCustomer(id, input, { duplicateOverride: override });
+        await actions.updateCustomer(id, input, { duplicateOverride: override, ...(photos.length ? { photos } : {}) });
         goBack();
       } else {
-        const newId = await actions.createCustomer(input, { duplicateOverride: override });
+        const newId = await actions.createCustomer(input, { duplicateOverride: override, ...(photos.length ? { photos } : {}) });
         router.replace({ pathname: '/(app)/customer/[id]', params: { id: newId } });
       }
     } catch (e) {
@@ -299,6 +303,19 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
         />
         {!online ? <Body muted testID="customer-location-offline">{t('customers.locationOffline')}</Body> : null}
         {locErr ? <Body testID="customer-location-error">{locErr}</Body> : null}
+      </Card>
+
+      <Card testID="customer-photos-card">
+        <EvidenceStrip
+          testID="customer-photos"
+          label={t('customers.photos')}
+          files={photos}
+          onChange={setPhotos}
+          request={{ purpose: 'CUSTOMER_PHOTO', parentType: 'customer', ...(fix ? { position: { lat: fix.lat, lng: fix.lng } } : {}) }}
+          sources={['camera', 'library']}
+          max={5}
+        />
+        <Body muted>{t('customers.photosHelp')}</Body>
       </Card>
 
       <SectionLabel text={t('customers.section.contacts')} />

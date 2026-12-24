@@ -9,7 +9,7 @@ import type { Labels, NavItem, Navigation } from './api/contracts';
 /** One seeded navigation row (the generated JSON is checked against this shape by tsc). */
 type SeedRow = {
   key: string; surface: string; parentKey: string | null; labels: Labels; icon: string | null; route: string | null; order: number;
-  permissionKeys: readonly string[]; gateKey: string | null; moduleKey: string | null;
+  permissionKeys: readonly string[]; gateKey: string | null; moduleKey: string | null; pinned?: boolean;
 };
 const ROWS: readonly SeedRow[] = AUTHZ_SEED.navigation;
 
@@ -22,6 +22,7 @@ function toItem(row: SeedRow, rows: readonly SeedRow[]): NavItem {
     order: row.order,
     permissionKeys: [...row.permissionKeys],
     moduleKey: row.moduleKey,
+    ...(row.pinned ? { pinned: true } : {}),
     children: rows.filter((r) => r.parentKey === row.key && r.surface === row.surface && !failsClosed(r)).map((r) => toItem(r, rows)),
   };
 }

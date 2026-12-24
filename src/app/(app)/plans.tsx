@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../../core/app';
 import { canViewPlans } from '../../core/authz';
@@ -15,12 +15,14 @@ import { WeekPlan } from '../../ui/weekPlan';
 export default function PlansRoute() {
   const { t } = useTranslation();
   const allowed = useApp((s) => canViewPlans(s.bootstrap));
+  // `week` = a day of the week to open (YYYY-MM-DD); `plan` = id of one of my weekly plans (a notification).
+  const { week, plan } = useLocalSearchParams<{ week?: string; plan?: string }>();
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   return (
     <ModuleGate module="beat_planning">
       <AllowedGate allowed={allowed} title={t('plan.weekTitle')}>
         <Screen testID="plans-screen" scroll={false} padded={false} header={<ScreenHeader title={t('plan.weekTitle')} onBack={goBack} backTestID="plans-back" />}>
-          <WeekPlan />
+          <WeekPlan key={`${week}:${plan}`} at={{ week, plan }} />
         </Screen>
       </AllowedGate>
     </ModuleGate>

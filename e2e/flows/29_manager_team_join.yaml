@@ -1,0 +1,38 @@
+appId: ${APP_ID}
+name: PHASE10 §4 — manager: team live → member day → join visit → leave joint
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login_manager.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "team"
+- extendedWaitUntil:
+    visible:
+      id: "team-screen"
+    timeout: 10000
+- tapOn:
+    id: "team-filter-IN_FIELD"
+- tapOn:
+    id: "team-person-u-1"
+- extendedWaitUntil:
+    visible:
+      id: "member-screen"
+    timeout: 10000
+- tapOn:
+    id: "member-visit-v1-join"
+- extendedWaitUntil:
+    visible:
+      id: "member-visit-v1"
+    timeout: 10000
+- tapOn:
+    id: "member-visit-v1"
+- extendedWaitUntil:
+    visible:
+      id: "visit-joint"
+    timeout: 10000
+- tapOn:
+    id: "visit-leave-joint"
+- assertNotVisible:
+    id: "visit-joint"

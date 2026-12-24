@@ -4,6 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS } from '../core/storage';
+import { MemorySampleStore } from '../core/tracking/buffer';
 
 type Reply = { status: number; body: unknown };
 const ok = (data: unknown): Reply => ({ status: 200, body: { success: true, data, meta: { requestId: 'r' } } });
@@ -23,10 +24,14 @@ const fetchMock = jest.fn(async (url: string) => {
 (globalThis as { fetch: unknown }).fetch = fetchMock;
 
 let mockOutboxRows: unknown[] = [];
+let mockFileRows: unknown[] = [];
+let mockDraftRows: unknown[] = [];
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
   getFirstAsync: jest.fn(async () => null),
-  getAllAsync: jest.fn(async (sql: string) => (sql.includes('FROM outbox') ? mockOutboxRows : [])),
+  getAllAsync: jest.fn(async (sql: string) =>
+    sql.includes('FROM outbox') ? mockOutboxRows : sql.includes('FROM files') ? mockFileRows : sql.includes('FROM field_records') ? mockDraftRows : [],
+  ),
   runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
   withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
   closeAsync: jest.fn(async () => undefined),
@@ -60,7 +65,7 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 
 // Imported after fetch is installed (the HTTP client captures fetch when app.ts loads).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { actions, api, useApp } = require('../core/app') as typeof import('../core/app');
+const { actions, api, setGpsStoreForTests, sweepOrphanEvidence, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
 
@@ -191,9 +196,41 @@ describe('another user signs in on a phone with unsynced work (M9)', () => {
     mockOutboxRows = [row('QUEUED'), row('CONFLICT')];
     await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 2 });
     expect(database.wipeDatabase).not.toHaveBeenCalled();
-    expect(useApp.getState().previousUserPending).toEqual({ count: 2 });
+    expect(useApp.getState().previousUserPending).toEqual({ count: 2, ops: 2, files: 0, samples: 0, drafts: 0 });
     expect(useApp.getState().session).toBe('signedOut');
     expect(mockSecure.get(KEYS.accessToken)).toBe('old-access'); // kept for "discard and continue"
+  });
+
+  it.each([
+    ['only photos still uploading', () => (mockFileRows = [{ id: 'f1', purpose: 'VISIT_PHOTO', local_uri: 'bp-doc://evidence/f1.jpg', mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status: 'PENDING_UPLOAD', attempts: 0, created_at: 1, updated_at: 1 }]), { files: 1 }],
+    ['only a saved draft', () => (mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: '{"values":{},"files":[]}', updated_at: 1 }]), { drafts: 1 }],
+  ])('review M1: %s (no queued change) still stops the switch and says what', async (_n, arrange, want) => {
+    mockRoutes.set('/auth/me', ME('u-2'));
+    mockOutboxRows = [row('SYNCED')];
+    arrange();
+    try {
+      await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 1 });
+      expect(database.wipeDatabase).not.toHaveBeenCalled();
+      expect(useApp.getState().previousUserPending).toMatchObject({ count: 1, ops: 0, ...want });
+      expect(await actions.pendingWork()).toMatchObject(want);
+    } finally {
+      mockFileRows = [];
+      mockDraftRows = [];
+    }
+  });
+
+  it('review M1: only GPS positions waiting still stops the switch', async () => {
+    mockRoutes.set('/auth/me', ME('u-2'));
+    mockOutboxRows = [row('SYNCED')];
+    const store = new MemorySampleStore();
+    await store.append([{ t: '2026-12-23T05:00:00Z', lat: 1, lng: 2, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'expo' }]);
+    setGpsStoreForTests(store);
+    try {
+      await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 1 });
+      expect(useApp.getState().previousUserPending).toMatchObject({ samples: 1 });
+    } finally {
+      setGpsStoreForTests(null);
+    }
   });
 
   it('"discard and continue" wipes and finishes the sign-in', async () => {
@@ -277,5 +314,63 @@ describe('device wipe vs a sync run in flight (M8)', () => {
       database.destroyDatabase.mockImplementation(async () => undefined);
       dbLock.unlockDatabase();
     }
+  });
+});
+
+describe('review M8: orphan sweep and delete-after-upload never remove a referenced file', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { nativeFs } = require('../core/fieldwork/localFiles') as typeof import('../core/fieldwork/localFiles');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { engine, fileQueue } = require('../core/app') as typeof import('../core/app');
+  const D = 'file:///mock/document/evidence/';
+  const fileRow = (name: string, status: string, serverStatus: string | null, owner: string | null = null) => ({
+    id: name, purpose: 'VISIT_PHOTO', local_uri: `bp-doc://evidence/${name}.jpg`, mime: 'image/jpeg', size_bytes: 1, sha256: 'x', status, server_status: serverStatus,
+    owner_entity_id: owner, parent_id: owner, attempts: 0, created_at: 1, updated_at: 1,
+  });
+  afterEach(() => {
+    mockFileRows = [];
+    mockDraftRows = [];
+    jest.restoreAllMocks();
+  });
+
+  it('sweep keeps: waiting uploads, unconfirmed uploads (scan running), files of records with unsynced / conflicted ops, draft files', async () => {
+    mockFileRows = [
+      fileRow('wait', 'PENDING_UPLOAD', null),
+      fileRow('failed', 'FAILED', 'REJECTED'),
+      fileRow('scanning', 'UPLOADED', 'PENDING_UPLOAD'),
+      fileRow('conflicted', 'UPLOADED', 'READY', 'v-conflict'),
+      fileRow('done', 'UPLOADED', 'READY', 'v-ok'),
+    ];
+    mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: JSON.stringify({ values: {}, files: [{ localUri: 'bp-doc://evidence/draft.jpg' }] }), updated_at: 1 }];
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (id === 'v-conflict' ? [{ status: 'CONFLICT' }] : []) as never);
+    const names = ['wait', 'failed', 'scanning', 'conflicted', 'done', 'draft', 'cancelled'];
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue(names.map((n) => `${D}${n}.jpg`));
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    expect(await sweepOrphanEvidence()).toBe(2);
+    expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}done.jpg`, `${D}cancelled.jpg`]);
+  });
+
+  it('drafts unreadable → nothing is swept', async () => {
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue([`${D}x.jpg`]);
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    mockDb.getAllAsync.mockImplementationOnce(async () => {
+      throw new Error('locked');
+    });
+    expect(await sweepOrphanEvidence()).toBe(0);
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('delete-after-upload: only READY, and never while a draft or an unsynced op of its record refers to it', async () => {
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    const onUploaded = (fileQueue as unknown as { deps: { onUploaded: (f: unknown) => Promise<void> } }).deps.onUploaded;
+    const ref = (name: string, owner: string | null, serverStatus = 'READY') => ({ id: name, localUri: `bp-doc://evidence/${name}.jpg`, status: 'UPLOADED', serverStatus, ownerEntityId: owner, parentId: owner });
+    jest.spyOn(engine, 'unsyncedOpsFor').mockImplementation(async (id: string) => (id === 'busy' ? [{ status: 'QUEUED' }] : []) as never);
+    mockDraftRows = [{ entity: 'form_draft', id: 'k', dataset: 'form_draft', version: null, record: JSON.stringify({ values: {}, files: [{ localUri: 'bp-doc://evidence/indraft.jpg' }] }), updated_at: 1 }];
+    await onUploaded(ref('indraft', null));
+    await onUploaded(ref('queued', 'busy'));
+    await onUploaded(ref('scan', null, 'PENDING_UPLOAD'));
+    expect(del).not.toHaveBeenCalled();
+    await onUploaded(ref('free', 'v-1'));
+    expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}free.jpg`]);
   });
 });

@@ -9,6 +9,7 @@ import { destroyDatabase, wipeDatabase } from '../core/db/database';
 import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { KEYS } from '../core/storage';
 import { authenticateBiometric } from '../core/security/biometric';
+import { stopApp } from '../testing/stopApp';
 
 const mockDb = {
   execAsync: jest.fn(async () => undefined),
@@ -56,7 +57,7 @@ async function signIn() {
 beforeAll(async () => {
   await actions.start();
 });
-afterAll(() => actions.dispose());
+afterAll(stopApp);
 beforeEach(async () => {
   await AsyncStorage.removeItem(MOCK_AUTH_STATE_KEY);
   await AsyncStorage.setItem(MOCK_SCENARIO_KEY, '');
@@ -175,6 +176,28 @@ describe('heartbeat configuration version', () => {
   });
 });
 
+describe('simulator part 2: an update no longer required', () => {
+  it('what waited (changes, files, comments, points) goes at once, not with the next timer round', async () => {
+    await signIn();
+    const sync = jest.spyOn(actions, 'syncNow').mockResolvedValue(null);
+    useApp.setState({ gate: { kind: 'FORCE_UPDATE', reason: 'BELOW_MINIMUM', storeUrl: '', latestVersionName: '' } as never });
+    await actions.checkGate();
+    expect(useApp.getState().gate?.kind).toBe('OK');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    // a check that finds nothing changed starts nothing
+    await actions.checkGate();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    // offline: the reconnect sync does it
+    useApp.setState({ gate: { kind: 'MAINTENANCE' } as never, online: false });
+    await actions.checkGate().catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sync).toHaveBeenCalledTimes(1);
+    sync.mockRestore();
+  });
+});
+
 describe('biometric lock', () => {
   it('enabling requires a successful scan; unlock clears the lock; fallback signs out keeping data', async () => {
     await signIn();
@@ -197,4 +220,22 @@ describe('biometric lock', () => {
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false, orgCode: 'DEMO' });
     expect(wipeDatabase).not.toHaveBeenCalled();
   });
+});
+
+describe('simulator M7 / M14, review LOW 5: what runs after sign-in and after a cold start', () => {
+  it('sign-in: interrupted uploads are reset, and the tracker decides again AFTER the first sync (attendance is on the phone)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SqliteFileRefStore } = require('../core/db/sqliteStores') as typeof import('../core/db/sqliteStores');
+    const reset = jest.spyOn(SqliteFileRefStore.prototype, 'resetInFlight');
+    const order: string[] = [];
+    const sync = jest.spyOn(actions, 'syncNow').mockImplementation(async () => void order.push('sync') as never);
+    const track = jest.spyOn(actions, 'syncTracking').mockImplementation(async () => void order.push('track'));
+    await signIn();
+    expect(reset).toHaveBeenCalled();
+    expect(order.lastIndexOf('track')).toBeGreaterThan(order.indexOf('sync'));
+    sync.mockRestore();
+    track.mockRestore();
+    reset.mockRestore();
+  });
+
 });

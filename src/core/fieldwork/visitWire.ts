@@ -40,6 +40,8 @@ export type VisitActionWire = {
   documentFileIds?: string[];
   followUp?: VisitFollowUpWire;
   customData?: Record<string, unknown>;
+  /** §11.8 (simulator H8): why a check-in under a radius rule has no position. */
+  noFixReason?: 'PERMISSION_DENIED' | 'UNAVAILABLE' | 'SKIPPED' | null;
 };
 
 /** Extras a completion may carry (Phase 10 screens fill them; Phase 9 wires them through). */
@@ -52,7 +54,7 @@ const CREATE_KEYS: Record<keyof VisitCreateWire, true> = {
 const ACTION_KEYS: Record<keyof VisitActionWire, true> = {
   status: true, outcome: true, notes: true, missedReason: true, checkInLat: true, checkInLng: true, lat: true, lng: true, comment: true,
   accuracyM: true, isMock: true, outcomes: true, form: true, photoFileIds: true, signatureFileId: true, documentFileIds: true, followUp: true,
-  customData: true,
+  customData: true, noFixReason: true,
 };
 export const VISIT_CREATE_WIRE_KEYS = Object.keys(CREATE_KEYS) as (keyof VisitCreateWire)[];
 export const VISIT_ACTION_WIRE_KEYS = Object.keys(ACTION_KEYS) as (keyof VisitActionWire)[];
@@ -99,12 +101,28 @@ export type VisitRecordExtras = {
   flags?: string[];
   customData?: Record<string, unknown>;
   role?: 'OWNER' | 'JOINT' | null;
+  noFixReason?: string | null;
+  /** Backend 4fcf1a7 (§11.10.x): the customer's name, null when the customer no longer exists. */
+  customerName?: string | null;
 };
 const RECORD_EXTRA_KEYS: Record<keyof VisitRecordExtras, true> = {
   purposeCode: true, source: true, planItemId: true, radiusResult: true, checkInDistanceM: true, checkInAccuracyM: true, durationMin: true,
   productive: true, outcomes: true, formSubmissionId: true, photoFileIds: true, signatureFileId: true, documentFileIds: true, participants: true,
-  flags: true, customData: true, role: true,
+  flags: true, customData: true, role: true, noFixReason: true, customerName: true,
 };
 export const VISIT_RECORD_EXTRA_KEYS = Object.keys(RECORD_EXTRA_KEYS) as (keyof VisitRecordExtras)[];
-/** A JOINT participant's copy is read-only on this phone (§11.6: pulled for joint visits). */
-export const isJointCopy = (extras: VisitRecordExtras | null | undefined) => extras?.role === 'JOINT';
+/**
+ * Sim run 2 H1: a visit I really joined. The server's `participants` (active ones) decide when present: `role` JOINT
+ * was sent for every visit not the viewer's (a manager's team), so alone it never makes a visit mine. Without
+ * participants (an older copy) the role is all there is.
+ */
+export function joinedByMe(extras: Pick<VisitRecordExtras, 'participants' | 'role'> | null | undefined, me: string | null): boolean {
+  const parts = extras?.participants as { userId?: string; role?: string; leftAt?: string | null }[] | undefined;
+  if (Array.isArray(parts)) return !!me && parts.some((p) => p.userId === me && p.role === 'JOINT' && !p.leftAt);
+  return extras?.role === 'JOINT';
+}
+/** SQL twin of joinedByMe over a visits row `v` (bind the user id once). */
+export const JOINED_BY_ME_SQL = `(CASE WHEN NOT json_valid(v.data) THEN 0
+  WHEN json_type(v.data, '$.participants') = 'array' THEN EXISTS (SELECT 1 FROM json_each(v.data, '$.participants') p
+    WHERE json_extract(p.value, '$.userId') = ? AND json_extract(p.value, '$.role') = 'JOINT' AND json_extract(p.value, '$.leftAt') IS NULL)
+  ELSE COALESCE(json_extract(v.data, '$.role') = 'JOINT', 0) END)`;

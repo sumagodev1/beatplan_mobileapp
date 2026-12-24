@@ -1,17 +1,24 @@
+import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
+import type { PurposeRule } from '../media/capture';
+import type { EntityRecordView, PublishedEntity, RecordWorkflow } from '../records/reads';
+import type { BatchAnswer, BatchWire } from '../tracking/buffer';
+import type { MineApi } from '../mine/api';
+import type { TeamApi } from '../team/api';
+import type { AttendanceDay, CorrectionRow, DaySummary, ExpenseDistance, LeavePreview, LeavePreviewQuery, MobileLeave, MyExpensePolicy } from '../fieldwork/reads';
 import type { PlatformVersionPolicy } from '../version/versionPolicy';
 import type { PullDataset, PullResponse, PushMeta, PushRequestItem, PushResult } from '../sync/types';
 import type {
-  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationPreferences, NotificationPreferencesUpdate, NotificationStatusFilter, PushTokenRequest, TeamBlock, TrackingConfig, TrackingConsent,
   TrackingConsentRequest,
 } from '../fieldwork/contract';
-import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, InboxBox, InboxPage } from '../approvals';
+import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalCount, ApprovalDetail, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
 import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
 import type { MyWeekSummary } from '../weekSummary';
-import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult } from '../plans';
+import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult, PlansOnDay } from '../plans';
 
 export type Labels = Partial<Record<'en' | 'hi' | 'mr', string>>;
 
@@ -60,6 +67,8 @@ export type NavItem = {
   permissionKeys: string[];
   moduleKey: string | null;
   children: NavItem[];
+  /** PHASE10 §11.1: present (true) only on pinned items — they always keep a tab slot. */
+  pinned?: boolean;
 };
 export type Navigation = { tabs: NavItem[]; drawer: NavItem[] };
 
@@ -156,6 +165,8 @@ export type Bootstrap = {
   team?: TeamBlock | null;
   /** Backend 115cb33 (simulator H3): visit Complete requirements; absent from older servers / cached bootstraps. */
   visitRules?: BootstrapVisitRules;
+  /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
+  forms?: BootstrapForm[];
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -236,7 +247,7 @@ export type LocationDisclosureResult = { acceptedAt: string; textVersion: string
  */
 export type PublishedForm = { key: string; version: number; schema: unknown; labels?: Labels; purpose?: string | null; entityKey?: string | null };
 
-export interface BeatplanApi {
+export interface BeatplanApi extends TeamApi, MineApi {
   appConfig(): Promise<PlatformVersionPolicy>;
   discover(orgCode: string): Promise<DiscoverResponse>;
   requestOtp(orgCode: string, mobile: string): Promise<OtpChallenge>;
@@ -263,10 +274,17 @@ export interface BeatplanApi {
   // ---- PHASE6_CONTRACT §11.4 / §11.6 ----
   publishedForm(key: string): Promise<PublishedForm>;
   /**
+   * GET /mobile/work-forms/:key (§11.10 H2): a purpose form (visit / task / claim) for the person doing that work —
+   * needs the purpose's sync gate, not form.submission.create. Other purposes → 404 FORM_WITHDRAWN.
+   */
+  workForm(key: string): Promise<PublishedForm>;
+  /**
    * GET /approvals/inbox?box=mine|delegated&status=PENDING&limit&cursor — `mine` = pending requests whose current step
    * waits for me (approver or delegate), `delegated` = the subset where I am a delegate. Keyset paged (envelope).
    */
-  approvalsInbox(params: { box: InboxBox; cursor?: string | null; limit?: number }): Promise<InboxPage>;
+  approvalsInbox(params: { box: ApprovalBox; cursor?: string | null; limit?: number; status?: string | null }): Promise<InboxPage>;
+  /** GET /approvals/inbox/count — ApprovalInboxCount (§11.10.3). */
+  approvalCount(): Promise<ApprovalCount>;
   /** GET /approvals/requests/:id — ApprovalRequestDetail (record + form schema + steps + history + can). */
   approvalRequest(id: string): Promise<ApprovalDetail>;
   /**
@@ -276,7 +294,7 @@ export interface BeatplanApi {
   approvalAction(id: string, body: ApprovalActionBody): Promise<ApprovalActionResult>;
   // ---- PHASE7_CONTRACT §4 ----
   /** GET /custom-fields/:target — published custom-field schema of a core object (CustomFieldsView). */
-  customFields(target: 'customer' | 'user'): Promise<CustomFieldsView>;
+  customFields(target: CustomFieldTarget): Promise<CustomFieldsView>;
   // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
   /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
@@ -287,6 +305,13 @@ export interface BeatplanApi {
    * (my own WEEK plan): parsed + the record as sent (written to the phone like a `plans` pull change).
    */
   planTransition(planId: string, body: { action: string; version: number; reason?: string }, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  /** GET /mobile/plans?date= — my daily plan of that day with what I may do now (`actions`, §11.9.6); null = none. */
+  myDayPlan(date: string): Promise<Plan | null>;
+  /** Backend f7bdeee: the same call's closed plans of that day (N6) and the first day I may plan ("Plan my day"). */
+  myPlansOn(date: string): Promise<PlansOnDay>;
+  /** PHASE10 §11.9.1: POST /mobile/plans/day and /mobile/plans/:id/edit (my own daily plan) → WorkPlanDetail. */
+  createDayPlan(body: DayPlanCreateBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
+  editDayPlan(planId: string, body: PlanEditBody, operationId: string): Promise<{ plan: Plan; record: Record<string, unknown> }>;
   /**
    * GET /mobile/issues?box=all|raised|assigned&page&pageSize — one page of my issues (raised by me and / or routed to
    * me), latest change first (review M13; backend §11.9 `box`).
@@ -307,8 +332,16 @@ export interface BeatplanApi {
   trackingConfig(): Promise<TrackingConfig>;
   /** POST /mobile/tracking/consent { disclosureVersion, policyHash } → consent state (400 STALE_VERSION when not current). */
   trackingConsent(body: TrackingConsentRequest, idempotencyKey: string): Promise<TrackingConsent>;
+  /** PHASE10 §2.2 / §11.4: POST /mobile/tracking/batches — idempotent by batchId (≤ 500 samples, deviceTime, meta). */
+  trackingBatch(body: BatchWire): Promise<BatchAnswer>;
   /** GET /me/notifications?status&cursor&limit — own inbox, newest first (keyset paged). */
   notifications(params: { status: NotificationStatusFilter; cursor?: string | null; limit?: number }): Promise<NotificationPage>;
+  /** PHASE10 §11.5: GET /me/notifications/:id — own only (404 otherwise), marks read, returns the current link. */
+  notification(id: string): Promise<NotificationItem>;
+  /** GET /me/notification-preferences — channel choices per event (mandatory locked) + effective quiet hours. */
+  notificationPreferences(): Promise<NotificationPreferences>;
+  /** PUT /me/notification-preferences { version, events[] } — 409 VERSION_CONFLICT / MANDATORY_EVENT. */
+  updateNotificationPreferences(body: NotificationPreferencesUpdate): Promise<NotificationPreferences>;
   /** GET /me/notifications/count → { unread }. */
   notificationCount(): Promise<number>;
   /** POST /me/notifications/read { ids? (≤ 500) | all: true } → { updated }. */
@@ -327,7 +360,38 @@ export interface BeatplanApi {
   completeFile(id: string, sha256: string): Promise<FileMetaLite>;
   /** GET /files/:id (review H5: after a complete refused NOT_PENDING). */
   getFile(id: string): Promise<FileMetaLite>;
+  // ---- PHASE10 N.11 (Phase 9 server routes; shapes in core/fieldwork/reads.ts) ----
+  /** GET /files/purposes → FilePurposeView[] (mime + size the server enforces; checked before queueing). */
+  filePurposes(): Promise<PurposeRule[]>;
+  /** GET /mobile/leave → MobileLeave (balances, requests, types, policy). */
+  myLeave(): Promise<MobileLeave>;
+  /** GET /mobile/leave/preview → LeavePreview (online only; same evaluation as apply, without the 409s). */
+  leavePreview(q: LeavePreviewQuery): Promise<LeavePreview>;
+  /** GET /mobile/expenses/policy?date → MyExpensePolicy. */
+  expensePolicy(date: string): Promise<MyExpensePolicy>;
+  /** GET /mobile/expenses/distance?date → ExpenseDistance. */
+  expenseDistance(date: string): Promise<ExpenseDistance>;
+  /** GET /mobile/attendance/day-summary?date → DaySummary. */
+  daySummary(date: string): Promise<DaySummary>;
+  /** GET /mobile/attendance/history?month=YYYY-MM → AttendanceRecord[]. */
+  attendanceHistory(month: string): Promise<AttendanceDay[]>;
+  /** GET /mobile/attendance/corrections → my latest 100. */
+  myCorrections(): Promise<CorrectionRow[]>;
+  // ---- PHASE10 N.10 (§11.2; shapes in core/records/reads.ts) ----
+  /** GET /entities → published entities the caller may see (definition schema, `can`, workflow). */
+  publishedEntities(): Promise<PublishedEntity[]>;
+  /** GET /entities/:key/records (online search; the phone's own records are in the entity_records dataset). */
+  entityRecords(key: string, q?: { search?: string | null; limit?: number }): Promise<EntityRecordView[]>;
+  /** GET /entities/:key/records/:id (a record not stored on the phone, opened from an online search). */
+  entityRecord(key: string, id: string): Promise<EntityRecordView>;
+  /** GET /entities/:key/records/:id/workflow → state + available transitions for the caller. */
+  recordWorkflow(key: string, id: string): Promise<RecordWorkflow>;
 }
 
 /** GET /custom-fields/:target (PHASE6 §11.3): `schema` is a form-engine schema (migrated on read); version 0 = none. */
+/** Core objects with custom fields the phone renders (server WIRED_TARGETS it reads). */
+export type CustomFieldTarget = 'customer' | 'user' | 'claim';
 export type CustomFieldsView = { target: string; version: number; schema: unknown; publishedAt: string | null; wired: boolean };
+
+/** PHASE10 §11.2 bootstrap form entry. */
+export type BootstrapForm = { key: string; version: number; purpose: string; updatedAt: string };

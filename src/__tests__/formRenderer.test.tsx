@@ -132,9 +132,12 @@ describe('FormRenderer — every Phase 6 type', () => {
       expect(screen.getByTestId(`form-${k}`)).toBeTruthy();
     }
     expect(screen.queryByTestId('form-serial')).toBeNull(); // visibleIf false
-    expect(screen.getByTestId('form-pic-unsupported')).toBeTruthy();
-    expect(screen.getByText(/Update the app, or fill it on the web/)).toBeTruthy();
-    expect(unsupportedFields(schema).map((f) => f.key)).toEqual(['pic']);
+    // PHASE10 §3.2: photo renders on the phone now (without a FormFiles context it says files are added elsewhere).
+    expect(screen.getByTestId('form-pic')).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.notHere'))).toBeTruthy();
+    expect(unsupportedFields(schema)).toEqual([]);
+    // Only a type unknown to this build is unsupported (forward compatibility).
+    expect(unsupportedFields({ ...schema, fields: [...(schema.fields ?? []), { key: 'holo', type: 'hologram' } as never] }).map((f) => f.key)).toEqual(['holo']);
   });
 
   it('text, numbers, calculated, date/time, checkbox, rating, chips', () => {
@@ -203,9 +206,9 @@ describe('FormRenderer — every Phase 6 type', () => {
 });
 
 describe.each([
-  ['hi', 'आउटलेट विवरण', 'यह फ़ील्ड आवश्यक है।', 'कम से कम 1 होना चाहिए।', 'इस फ़ोन पर'],
-  ['mr', 'आउटलेट तपशील', 'हे फील्ड आवश्यक आहे.', 'किमान 1 असावे.', 'ॲप अपडेट करा'],
-])('FormRenderer in %s', (lang, section, required, min, unsupported) => {
+  ['hi', 'आउटलेट विवरण', 'यह फ़ील्ड आवश्यक है।', 'कम से कम 1 होना चाहिए।'],
+  ['mr', 'आउटलेट तपशील', 'हे फील्ड आवश्यक आहे.', 'किमान 1 असावे.'],
+])('FormRenderer in %s', (lang, section, required, min) => {
   it('labels, terminology and errors are translated', async () => {
     await act(async () => {
       await i18n.changeLanguage(lang);
@@ -214,7 +217,7 @@ describe.each([
     expect(screen.getByText(section)).toBeTruthy();
     expect(screen.getAllByText(required).length).toBeGreaterThan(0);
     expect(screen.getByText(min)).toBeTruthy();
-    expect(screen.getByText(new RegExp(unsupported === 'इस फ़ोन पर' ? 'वेब पर भरें' : unsupported))).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.notHere'))).toBeTruthy();
   });
 });
 
@@ -285,8 +288,8 @@ describe('date and time pickers (MM2)', () => {
   });
 
   it.each([
-    ['hi', 'दिसंबर 2026', '१५'],
-    ['mr', 'डिसेंबर २०२६', '१५'],
+    ['hi', 'दिसंबर 2026', '15'],
+    ['mr', 'डिसेंबर 2026', '15'],
   ])('%s: month / day names and digits follow the app locale', async (lang, month, day) => {
     await act(async () => {
       await i18n.changeLanguage(lang);
@@ -304,8 +307,9 @@ describe('date and time pickers (MM2)', () => {
     const weeks = monthWeeks(2026, 12); // 1 Dec 2026 is a Tuesday
     expect(weeks[0]).toEqual([null, null, 1, 2, 3, 4, 5]);
     expect(weeks.flat().filter(Boolean)).toHaveLength(31);
-    expect(localDigits(7, 'mr', 2)).toBe('०७');
-    expect(formatTimeValue('09:05', 'mr')).toBe('०९:०५');
+    // PHASE10 N.2: Latin digits in every language.
+    expect(localDigits(7, 'mr', 2)).toBe('07');
+    expect(formatTimeValue('09:05', 'mr')).toBe('09:05');
     expect(formatTimeValue('9:5', 'en')).toBe('9:5');
     expect(formatDateValue('2026-12-16', 'en')).toMatch(/^Wed, 16 Dec,? 2026$/);
   });
@@ -530,5 +534,40 @@ describe('review H2: reviewMode renders what the requester submitted', () => {
     expect(screen.getByTestId('form-qty')).toHaveProp('accessibilityLabel', 'Qty: 3');
     expect(screen.queryByText(/\*/)).toBeNull();
     act(() => useApp.setState({ bootstrap: prev }));
+  });
+});
+
+describe('simulator M15: a saved photo says its real upload state', () => {
+  it('waiting on the phone → "Waiting"; not kept on the phone (server has it) → "Uploaded"', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { actions } = require('../core/app') as typeof import('../core/app');
+    const state = jest.spyOn(actions, 'fileState').mockImplementation(async (id: string) => (id === 'f-wait' ? { status: 'PENDING_UPLOAD', localUri: 'bp-doc://evidence/f-wait.jpg' } : null));
+    render(<Harness initial={{ pic: ['f-wait', 'f-done'] }} />);
+    await act(async () => undefined);
+    expect(await screen.findByText(i18n.t('files.state.PENDING_UPLOAD'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('forms.media.uploaded'))).toBeTruthy();
+    expect(screen.getByTestId('form-pic-file-0-state')).toHaveProp('accessibilityLabel', i18n.t('files.state.PENDING_UPLOAD'));
+    state.mockRestore();
+  });
+});
+
+describe('simulator low: the calendar starts on the organization week start', () => {
+  it('Monday-first / Sunday-first grids', () => {
+    // 1 Dec 2026 is a Tuesday: Monday-first → one blank; Sunday-first → two blanks
+    expect(monthWeeks(2026, 12, 1)[0]).toEqual([null, 1, 2, 3, 4, 5, 6]);
+    expect(monthWeeks(2026, 12, 7)[0]).toEqual([null, null, 1, 2, 3, 4, 5]);
+    expect(monthWeeks(2026, 11, 1)[0]).toEqual([null, null, null, null, null, null, 1]);
+  });
+});
+
+describe('simulator low: Devanagari headings and one digit style', () => {
+  it('large headings get room for tall marks in Hindi / Marathi; numbers use Latin digits in every language', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { headingLineHeight } = require('../ui/theme') as typeof import('../ui/theme');
+    expect(headingLineHeight(30, 'mr')).toBe(45);
+    expect(headingLineHeight(30, 'hi')).toBe(45);
+    expect(headingLineHeight(30, 'en')).toBe(38);
+    expect(formatNumber(1234.5, 'mr', { type: 'decimal' } as never)).toBe('1,234.5');
+    expect(formatNumber(12, 'hi', { type: 'number' })).toBe('12');
   });
 });

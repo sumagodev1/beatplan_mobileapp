@@ -1,12 +1,13 @@
 /**
  * React Native form renderer (PHASE6_CONTRACT §3/§8, BUILD_GUIDE F.3.2). One schema, one engine (core/forms/engine):
  * visibility, required, read-only and calculated values come from `evaluate`, errors from its stable codes (i18n).
- * Phase 6 types: text, longtext, number, decimal, currency, date, time, dropdown, radio, checkbox, multiselect, rating,
- * section, calculated, lookup (master lists from the offline `masters` dataset; dependent lists by parent value).
- * Every other type renders a clear "update the app / use the web" placeholder (full set: Phase 10, GAPS).
+ * All 22 engine types (PHASE10 §3.2): the Phase 6 set here, photo / file / signature / qr / geo / datetime / repeat /
+ * entity lookup in mediaFields.tsx (files through the FormFiles context). A type unknown to this build renders a clear
+ * "update the app / use the web" placeholder.
  * Large text: nothing has a fixed height and every label wraps. Dark mode: theme colours only.
  */
 import { useMemo, useState } from 'react';
+import { useSheetStatusBar } from '../statusBar';
 import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
@@ -18,19 +19,20 @@ import { Icon } from '../icons';
 import { Button, TextField } from '../components';
 import { errorText, localize } from './formText';
 import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, parseTimeValue, TimePickerSheet } from './pickers';
+import { isSupported, LOCALE_TAG } from '../../i18n';
+import { FIELD_TYPES } from '../../generated/form-engine';
+import { DateTimeInstantValue, EntityLookupValue, FilesValue, GeoValue, QrValue, RepeatValue, SignatureValue } from './mediaFields';
+import { latinDigits } from '../../core/digits';
 
-/** Types the phone renders in Phase 6. */
-export const RN_SUPPORTED_TYPES = [
-  'text', 'longtext', 'number', 'decimal', 'currency', 'date', 'time', 'dropdown', 'radio', 'checkbox', 'multiselect',
-  'rating', 'section', 'calculated', 'lookup',
-] as const;
+/** PHASE10 §3.2: every engine field type renders on the phone; only a type unknown to this build is "unsupported". */
+export const RN_SUPPORTED_TYPES = FIELD_TYPES;
 const SUPPORTED = new Set<string>(RN_SUPPORTED_TYPES);
 /** Up to this many options are shown as chips; more open a searchable list. */
 const CHIP_LIMIT = 6;
 
 export function isRenderable(f: FormField): boolean {
   if (!SUPPORTED.has(f.type)) return false;
-  return !(f.type === 'lookup' && !f.lookup?.master); // entity lookups (records): Phase 10
+  return !(f.type === 'lookup' && !f.lookup?.master && !f.lookup?.entity);
 }
 
 /** A form needs the web / a newer app when a visible field cannot be rendered here. */
@@ -125,6 +127,8 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
           testID: `${testIDPrefix}-${f.key}`,
           lang,
           today,
+          masters,
+          showErrors,
         };
         return <FieldView key={f.key} {...props} />;
       })}
@@ -149,13 +153,16 @@ export function reviewVisibility(schema: FormSchema, values: FormValues, visible
   return out;
 }
 
-type FieldProps = {
+export type FieldProps = {
   field: FormField; label: string; help: string; value: unknown; required: boolean; readOnly: boolean; error: string | null;
   options: MasterOption[]; onChange: (v: unknown) => void; testID: string; lang: string; today?: string;
   /** currency: ISO code from the renderer hint `ui.currency` (display only). */
   currency?: string | null;
   /** The entity's auto-numbered field (§11.9.3): read-only, "Assigned automatically" until the server numbers it. */
   autoNumber?: boolean;
+  /** repeat rows render their child fields with the same masters / error display. */
+  masters?: Record<string, MasterOption[]>;
+  showErrors?: boolean;
 };
 
 function FieldView(p: FieldProps) {
@@ -173,7 +180,15 @@ function FieldView(p: FieldProps) {
     case 'rating': return <RatingValue {...p} />;
     case 'calculated': return <CalculatedValue {...p} />;
     case 'multiselect': return <ChoiceValue {...p} multi />;
-    case 'lookup': return <ChoiceValue {...p} multi={isMultiValue(p.field)} />;
+    case 'lookup': return p.field.lookup?.entity && !p.field.lookup.master ? <EntityLookupValue {...p} /> : <ChoiceValue {...p} multi={isMultiValue(p.field)} />;
+    // PHASE10 §3.2.
+    case 'photo':
+    case 'file': return <FilesValue {...p} />;
+    case 'signature': return <SignatureValue {...p} />;
+    case 'qr': return <QrValue {...p} />;
+    case 'geo': return <GeoValue {...p} />;
+    case 'datetime': return <DateTimeInstantValue {...p} />;
+    case 'repeat': return <RepeatValue {...p} />;
     default: return <ChoiceValue {...p} multi={false} />;
   }
 }
@@ -183,7 +198,7 @@ function useLabelText(p: Pick<FieldProps, 'label' | 'required'>) {
   return p.required ? `${p.label} *` : p.label;
 }
 
-function FieldLabel({ text, help, required }: { text: string; help?: string; required?: boolean }) {
+export function FieldLabel({ text, help, required }: { text: string; help?: string; required?: boolean }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   return (
@@ -197,7 +212,7 @@ function FieldLabel({ text, help, required }: { text: string; help?: string; req
   );
 }
 
-function ErrorLine({ text, testID }: { text: string; testID?: string }) {
+export function ErrorLine({ text, testID }: { text: string; testID?: string }) {
   const t = useTheme();
   return (
     <Text testID={testID} accessibilityRole="alert" style={{ color: t.danger, fontSize: font.sm }}>
@@ -216,7 +231,7 @@ function SectionHeader({ label, help, testID }: FieldProps) {
   );
 }
 
-function ReadOnlyValue({ label, help, text, testID, required, empty }: { label: string; help: string; text: string; testID: string; required?: boolean; empty?: string }) {
+export function ReadOnlyValue({ label, help, text, testID, required, empty }: { label: string; help: string; text: string; testID: string; required?: boolean; empty?: string }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   const none = empty ?? tr('forms.noValue');
@@ -268,9 +283,10 @@ export function parseNumberInput(text: string): number | string | null {
 
 export function formatNumber(v: unknown, lang: string, f: Pick<FormField, 'type'>, currency?: string | null): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return v == null ? '' : String(v);
-  const tag = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : 'en-IN';
+  // Simulator low (Marathi mixed digit styles): the app's one locale tag per language (Latin digits everywhere).
+  const tag = LOCALE_TAG[isSupported(lang) ? lang : 'en'];
   try {
-    const n = v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 });
+    const n = latinDigits(v.toLocaleString(tag, { maximumFractionDigits: f.type === 'number' ? 0 : 2, minimumFractionDigits: f.type === 'currency' ? 2 : 0 }));
     return f.type === 'currency' && currency ? `${currency} ${n}` : n;
   } catch {
     return String(v);
@@ -551,6 +567,7 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
   const { t: tr } = useTranslation();
   const [q, setQ] = useState('');
   const shown = q.trim() ? options.filter((o) => optLabel(o).toLowerCase().includes(q.trim().toLowerCase())) : options;
+  useSheetStatusBar(visible, t.isDark);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, paddingTop: spacing.xxl, gap: spacing.md }}>

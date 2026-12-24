@@ -18,8 +18,8 @@ name: Phase 8 close-out — field user sends next week's draft plan for approval
     id: "upcoming-plan-day-.*"
 - tapOn:
     id: "upcoming-plan-send-.*"
-- assertVisible: "Sent to your manager for approval."
-- assertVisible: "Waiting for approval"
+- assertVisible: "Sent to your Manager for Approval."
+- assertVisible: "Waiting for Approval"
 - tapOn:
     id: "drawer-open"
 - tapOn:

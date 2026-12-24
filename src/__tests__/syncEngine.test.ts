@@ -2,6 +2,7 @@ import { SyncEngine, TransportError } from '../core/sync/syncEngine';
 import { MemoryCursorStore, MemoryOutboxStore } from '../core/sync/memoryStores';
 import type { LocalApplier, PullResponse, PushRequestItem, PushResult, SyncTransport } from '../core/sync/types';
 import { backoffDelayMs } from '../core/sync/backoff';
+import { retryUseless } from '../core/sync/refusals';
 
 /** A fake idempotent server. */
 function fakeServer() {
@@ -146,6 +147,49 @@ describe('SyncEngine', () => {
     expect(server.applied.map((o) => o.entityId)).toEqual(['a1', 'a2']);
   });
 
+  it('a child is never in the same push batch as a parent that is not confirmed yet (the server has no dependsOn)', async () => {
+    const { engine, server } = setup();
+    const batches: string[][] = [];
+    const push = server.transport.push.bind(server.transport);
+    server.transport.push = async (ops, meta) => {
+      batches.push(ops.map((o) => o.entityId));
+      return push(ops, meta);
+    };
+    const parent = await engine.enqueue({ entity: 'customer', entityId: 'cust', op: 'CREATE', payload: {}, baseVersion: null });
+    await engine.enqueue({ entity: 'visit', entityId: 'vis', op: 'CREATE', payload: { customerId: 'cust' }, baseVersion: null, dependsOn: parent.operationId });
+    server.overrides.set(parent.operationId, 'RETRYABLE_FAILURE');
+    await engine.syncNow();
+    expect(batches).toEqual([['cust']]); // the parent failed retryably: the child was never sent
+    server.overrides.clear();
+    await engine.syncNow({ force: true });
+    expect(batches.slice(1)).toEqual([['cust'], ['vis']]); // parent confirmed first, child in a later batch
+  });
+
+  it('review M12: details.permanent is honoured for any code — REJECTED CONFLICT STALE_VERSION, BLOCKED_BY_POLICY, CONFLICT RECORD_LOCKED: no Retry', async () => {
+    const { engine, server, store } = setup();
+    const results = new Map<string, PushResult>();
+    const push = server.transport.push.bind(server.transport);
+    server.transport.push = async (ops, meta) => {
+      const own = ops.filter((o) => results.has(o.entityId));
+      const rest = await push(ops.filter((o) => !results.has(o.entityId)), meta);
+      return [...rest, ...own.map((o) => ({ ...results.get(o.entityId)!, operationId: o.operationId }))];
+    };
+    const perm = (code: string, reason: string) => ({ code, message: reason, details: { reason, permanent: true } });
+    results.set('r1', { operationId: '', status: 'REJECTED', error: perm('CONFLICT', 'STALE_VERSION') });
+    results.set('r2', { operationId: '', status: 'BLOCKED_BY_POLICY', error: perm('CONFLICT', 'PENDING_APPROVAL') });
+    results.set('r3', { operationId: '', status: 'CONFLICT', error: perm('CONFLICT', 'RECORD_LOCKED') });
+    results.set('r4', { operationId: '', status: 'REJECTED', error: { code: 'CONFLICT', message: 'x', details: { reason: 'STALE_VERSION', permanent: false } } });
+    for (const id of ['r1', 'r2', 'r3', 'r4']) await engine.enqueue({ entity: 'entity_record', entityId: id, op: 'UPDATE', payload: {}, baseVersion: 1 });
+    await engine.syncNow();
+    const byId = new Map((await store.listAll()).map((o) => [o.entityId, o]));
+    for (const id of ['r1', 'r2', 'r3']) {
+      expect(byId.get(id)).toMatchObject({ status: 'FAILED', lastErrorCode: 'CONFLICT' });
+      expect(retryUseless(byId.get(id)!)).toBe(true);
+    }
+    expect(byId.get('r4')).toMatchObject({ status: 'FAILED' });
+    expect(retryUseless(byId.get('r4')!)).toBe(false); // not permanent: Retry stays
+  });
+
   it('REJECTED → FAILED, visible, and manual retry re-queues it', async () => {
     const { engine, server, store } = setup();
     const op = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'CREATE', payload: {}, baseVersion: null });
@@ -238,5 +282,38 @@ describe('backoffDelayMs', () => {
     expect(backoffDelayMs(3, { jitter: () => 1 })).toBe(8_000);
     expect(backoffDelayMs(50, { jitter: () => 1 })).toBe(15 * 60_000);
     expect(backoffDelayMs(3, { jitter: () => 0 })).toBe(4_000);
+  });
+});
+
+describe('sim run 2 M4: several offline edits of one record behind a conflict', () => {
+  const three = async (engine: SyncEngine, server: ReturnType<typeof fakeServer>) => {
+    server.versions.set('c1', 5); // someone else changed it: the server is at 5, my edits start from 4
+    const a = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { name: 'A' }, baseVersion: 4 });
+    const b = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { phone: '1' }, baseVersion: 4 });
+    const c = await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'UPDATE', payload: { city: 'Pune' }, baseVersion: 4 });
+    await engine.syncNow();
+    return { a, b, c };
+  };
+
+  it('keep mine once: the re-sent change goes first, the later edits follow on its result — one question, not three', async () => {
+    const { engine, server, store } = setup();
+    const { a } = await three(engine, server);
+    expect((await store.listAll()).filter((o) => o.status === 'CONFLICT').map((o) => o.operationId)).toEqual([a.operationId]);
+    const next = await engine.resolveConflict(a.operationId, 'KEEP_MINE');
+    await engine.syncNow();
+    const open = (await store.listAll()).filter((o) => o.status !== 'SYNCED');
+    expect(open).toEqual([]);
+    expect(server.applied.map((o) => o.payload)).toEqual([{ name: 'A' }, { phone: '1' }, { city: 'Pune' }]);
+    expect(server.applied[0]!.operationId).toBe(next!.operationId);
+  });
+
+  it('discard once: the server copy plus my newer edits on the phone; the later edits go through on the server version', async () => {
+    const { engine, server, store, applier } = setup();
+    const { a } = await three(engine, server);
+    await engine.resolveConflict(a.operationId, 'KEEP_SERVER');
+    expect(applier.serverApplied.at(-1)).toEqual({ id: 'c1', version: 5, notes: 'server', phone: '1', city: 'Pune' });
+    await engine.syncNow();
+    expect((await store.listAll()).filter((o) => o.status !== 'SYNCED')).toEqual([]);
+    expect(server.applied.map((o) => o.payload)).toEqual([{ phone: '1' }, { city: 'Pune' }]);
   });
 });

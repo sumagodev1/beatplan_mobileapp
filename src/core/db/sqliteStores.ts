@@ -1,12 +1,15 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import type { CursorStore, OutboxOperation, OutboxStore, PullDataset } from '../sync/types';
+import { SYNCED_HISTORY, type CursorStore, type OutboxOperation, type OutboxStore, type PullDataset } from '../sync/types';
 import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
+import type { BackgroundSample } from '../native/types';
+import { EMPTY_STATE, type BufferState, type SampleRange, type SampleStore, type StoredSample } from '../tracking/buffer';
 
 type Row = {
   operation_id: string; seq: number; entity: string; entity_id: string; op: string; action: string | null;
   payload: string; base_version: number | null; depends_on: string | null; status: string; attempts: number;
   last_error_code: string | null; last_error_message: string | null; last_error_details: string | null; next_attempt_at: number;
   server_record: string | null; resolution: string | null; client_time: string; created_at: number; updated_at: number;
+  local_change?: string | null;
 };
 
 const COLS: Record<keyof OutboxOperation, string> = {
@@ -14,6 +17,7 @@ const COLS: Record<keyof OutboxOperation, string> = {
   payload: 'payload', baseVersion: 'base_version', dependsOn: 'depends_on', status: 'status', attempts: 'attempts',
   lastErrorCode: 'last_error_code', lastErrorMessage: 'last_error_message', lastErrorDetails: 'last_error_details', nextAttemptAt: 'next_attempt_at',
   serverRecord: 'server_record', resolution: 'resolution', clientTime: 'client_time', createdAt: 'created_at', updatedAt: 'updated_at',
+  localChange: 'local_change',
 };
 
 /** Details are informational: a damaged value must never make the outbox unreadable. */
@@ -34,15 +38,18 @@ function fromRow(r: Row): OutboxOperation {
     dependsOn: r.depends_on, status: r.status as OutboxOperation['status'], attempts: r.attempts,
     lastErrorCode: r.last_error_code, lastErrorMessage: r.last_error_message, lastErrorDetails: parseJson(r.last_error_details), nextAttemptAt: r.next_attempt_at,
     serverRecord: r.server_record ? JSON.parse(r.server_record) : null, resolution: r.resolution as OutboxOperation['resolution'],
-    clientTime: r.client_time, createdAt: r.created_at, updatedAt: r.updated_at,
+    clientTime: r.client_time, createdAt: r.created_at, updatedAt: r.updated_at, localChange: parseJson(r.local_change ?? null),
   };
 }
 
 function toDb(key: keyof OutboxOperation, value: unknown): string | number | null {
   if (value === undefined || value === null) return null;
-  if (key === 'payload' || key === 'serverRecord' || key === 'lastErrorDetails') return JSON.stringify(value);
+  if (key === 'payload' || key === 'serverRecord' || key === 'lastErrorDetails' || key === 'localChange') return JSON.stringify(value);
   return value as string | number;
 }
+
+/** SYNCED ops kept as history (Activity, USE_EXISTING look-ups); unsynced ops are never limited. */
+export { SYNCED_HISTORY };
 
 export class SqliteOutboxStore implements OutboxStore {
   constructor(private readonly db: () => Promise<SQLiteDatabase>) {}
@@ -81,9 +88,34 @@ export class SqliteOutboxStore implements OutboxStore {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE status = 'QUEUED' ORDER BY seq")).map(fromRow);
   }
+  /**
+   * Review H7: EVERY op not on the server yet (no limit — nothing unsynced may disappear from counts, dependencies,
+   * the Sync centre or the logout warning), plus the newest SYNCED ops as history. Newest first.
+   */
   async listAll() {
     const db = await this.db();
-    return (await db.getAllAsync<Row>('SELECT * FROM outbox ORDER BY seq DESC LIMIT 500')).map(fromRow);
+    return (
+      await db.getAllAsync<Row>(
+        `SELECT * FROM outbox WHERE status <> 'SYNCED'
+         UNION ALL SELECT * FROM (SELECT * FROM outbox WHERE status = 'SYNCED' ORDER BY seq DESC LIMIT ?)
+         ORDER BY seq DESC`,
+        [SYNCED_HISTORY],
+      )
+    ).map(fromRow);
+  }
+  /**
+   * Review H7: deletes SYNCED ops older than `before` beyond the newest `keep`, except those an unsynced op still
+   * depends on. Never touches an op that is not SYNCED. Returns how many were removed.
+   */
+  async pruneSynced(before: number, keep = SYNCED_HISTORY) {
+    const db = await this.db();
+    const r = await db.runAsync(
+      `DELETE FROM outbox WHERE status = 'SYNCED' AND updated_at < ?
+         AND operation_id NOT IN (SELECT depends_on FROM outbox WHERE status <> 'SYNCED' AND depends_on IS NOT NULL)
+         AND operation_id NOT IN (SELECT operation_id FROM outbox WHERE status = 'SYNCED' ORDER BY seq DESC LIMIT ?)`,
+      [before, keep],
+    );
+    return r.changes;
   }
   async nextSeq() {
     const db = await this.db();
@@ -99,6 +131,15 @@ export class SqliteOutboxStore implements OutboxStore {
    * Review M2: ONE statement (atomic on its own): the op and the ops that depend on it change together, so a crash can
    * never leave `depends_on` pointing at an id that no longer exists.
    */
+  /** Code review 3 A: new queue places in two statements of one transaction (seq is UNIQUE: negatives in between). */
+  async reorder(places: ReadonlyMap<string, number>) {
+    if (!places.size) return;
+    const db = await this.db();
+    const ids = [...places.keys()];
+    const marks = ids.map(() => '?').join(',');
+    await db.runAsync(`UPDATE outbox SET seq = -seq WHERE operation_id IN (${marks})`, ids);
+    for (const [id, seq] of places) await db.runAsync('UPDATE outbox SET seq = ? WHERE operation_id = ?', [seq, id]);
+  }
   async rekey(oldId: string, newId: string) {
     const db = await this.db();
     await db.runAsync(
@@ -177,5 +218,92 @@ export class SqliteFileRefStore implements FileRefStore {
     const d = await this.db();
     const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD' WHERE status = 'UPLOADING'");
     return r.changes;
+  }
+}
+
+// ---- PHASE10 §2.2: GPS buffer (`gps_samples`, encrypted DB) ----
+
+type SampleRow = { id: number; t: string; lat: number; lng: number; acc: number | null; speed: number | null; heading: number | null; is_mock: number; battery: number | null; provider: string; sent_at?: number | null };
+const sampleOf = (r: SampleRow): StoredSample => ({
+  id: r.id, t: r.t, lat: r.lat, lng: r.lng, acc: r.acc, speed: r.speed, heading: r.heading, isMock: !!r.is_mock, battery: r.battery,
+  provider: r.provider as BackgroundSample['provider'], sentAt: r.sent_at ?? null,
+});
+const BUFFER_STATE_KEY = 'gps.buffer';
+
+export class SqliteSampleStore implements SampleStore {
+  constructor(private readonly db: () => Promise<SQLiteDatabase>) {}
+  async append(samples: readonly BackgroundSample[]) {
+    const db = await this.db();
+    await db.withTransactionAsync(async () => {
+      for (const s of samples) {
+        await db.runAsync('INSERT INTO gps_samples (t, lat, lng, acc, speed, heading, is_mock, battery, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+          s.t, s.lat, s.lng, s.acc, s.speed, s.heading, s.isMock ? 1 : 0, s.battery, s.provider,
+        ]);
+      }
+    });
+  }
+  // Code review H1 #6: points inside a held range (a day waiting for its check-in / correction) stay (t: ISO, UTC 'Z').
+  private static heldSql(held?: readonly SampleRange[]): { sql: string; args: string[] } {
+    if (!held?.length) return { sql: '', args: [] };
+    const parts = held.map((h) => (h.until === null ? '(t >= ?)' : '(t >= ? AND t < ?)'));
+    return { sql: ` AND NOT (${parts.join(' OR ')})`, args: held.flatMap((h) => (h.until === null ? [h.from] : [h.from, h.until])) };
+  }
+  async count(held?: readonly SampleRange[]) {
+    const h = SqliteSampleStore.heldSql(held);
+    const r = await (await this.db()).getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM gps_samples WHERE sent_at IS NULL${h.sql}`, h.args);
+    return r?.n ?? 0;
+  }
+  async oldest(limit: number, held?: readonly SampleRange[]) {
+    const h = SqliteSampleStore.heldSql(held);
+    return (await (await this.db()).getAllAsync<SampleRow>(`SELECT * FROM gps_samples WHERE sent_at IS NULL${h.sql} ORDER BY id LIMIT ?`, [...h.args, limit])).map(sampleOf);
+  }
+  async markSent(ids: readonly number[], at: number) {
+    const db = await this.db();
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      await db.runAsync(`UPDATE gps_samples SET sent_at = ? WHERE id IN (${part.map(() => '?').join(',')})`, [at, ...part]);
+    }
+  }
+  async pruneSent(before: number) {
+    const r = await (await this.db()).runAsync('DELETE FROM gps_samples WHERE sent_at IS NOT NULL AND sent_at < ?', [before]);
+    return r.changes;
+  }
+  async byIds(ids: readonly number[]) {
+    if (!ids.length) return [];
+    const out: StoredSample[] = [];
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      out.push(...(await (await this.db()).getAllAsync<SampleRow>(`SELECT * FROM gps_samples WHERE id IN (${part.map(() => '?').join(',')}) ORDER BY id`, [...part])).map(sampleOf));
+    }
+    return out;
+  }
+  async remove(ids: readonly number[]) {
+    const db = await this.db();
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      await db.runAsync(`DELETE FROM gps_samples WHERE id IN (${part.map(() => '?').join(',')})`, [...part]);
+    }
+  }
+  async dropOldest(n: number, keep: readonly number[]) {
+    const db = await this.db();
+    const notIn = keep.length ? `WHERE id NOT IN (${keep.map(() => '?').join(',')})` : '';
+    const notInUnsent = notIn ? `${notIn} AND sent_at IS NULL` : 'WHERE sent_at IS NULL';
+    const r = await db.runAsync(`DELETE FROM gps_samples WHERE id IN (SELECT id FROM gps_samples ${notInUnsent} ORDER BY id LIMIT ?)`, [...keep, n]);
+    return r.changes;
+  }
+  async getState(): Promise<BufferState> {
+    const r = await (await this.db()).getFirstAsync<{ value: string }>('SELECT value FROM session_vault WHERE key = ?', [BUFFER_STATE_KEY]);
+    if (!r) return { ...EMPTY_STATE };
+    try {
+      return { ...EMPTY_STATE, ...(JSON.parse(r.value) as Partial<BufferState>) };
+    } catch {
+      return { ...EMPTY_STATE };
+    }
+  }
+  async setState(s: BufferState) {
+    await (await this.db()).runAsync('INSERT OR REPLACE INTO session_vault (key, value) VALUES (?, ?)', [BUFFER_STATE_KEY, JSON.stringify(s)]);
+  }
+  async since(iso: string, limit: number) {
+    return (await (await this.db()).getAllAsync<SampleRow>('SELECT * FROM (SELECT * FROM gps_samples WHERE t >= ? ORDER BY id DESC LIMIT ?) ORDER BY id', [iso, limit])).map(sampleOf);
   }
 }

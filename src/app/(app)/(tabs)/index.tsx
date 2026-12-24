@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp, useOrgToday } from '../../../core/app';
+import { actions, repos, useApp, useOrgToday, startFieldWorkStep, trackBreaks } from '../../../core/app';
 import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
@@ -9,15 +9,19 @@ import {
 } from '../../../ui/components';
 import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
-import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
+import { font, headingLineHeight, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
 import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
-import { visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
+import { PermissionWarningCard } from '../../../ui/devicePermission';
+import { NotificationRationaleCard } from '../../../ui/pushToast';
+import { HomeCards } from '../../../ui/homeCards';
+import { visibleHomeCards, visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
-import { dayProgress, visitPhase } from '../../../core/visitProgress';
+import { dayProgress, ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { visitCountsText } from '../../../ui/visitCounts';
 import { useTargetName, useTargetFormat } from '../../../ui/targets';
 
 /** Split a list into rows of `n`. */
@@ -51,16 +55,27 @@ export default function Home() {
   const today = useOrgToday();
   const theme = useTheme();
   const meId = boot?.user.id ?? null;
+  const fieldStep = startFieldWorkStep(boot);
+  const breaksOn = trackBreaks(boot);
+  const trackerProblem = useApp((s) => (s.tracker.reason === 'PERMISSION' || s.tracker.reason === 'SIMULATION_REFUSED' ? s.tracker.reason : null));
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
-    const [att, visits] = await Promise.all([repos.attendance.forDate(today), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
-    return { att, visits };
-  }, [today, meId]);
+    // Review 2 #8: the working day — an open day carried past midnight (P10-MF17 / MF20) — not only today's row.
+    const [att, visits] = await Promise.all([actions.workingDay().then((w) => w.day), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
+    const fieldStartedAt = att && fieldStep ? await actions.fieldWorkStartedAt().catch(() => null) : null;
+    // PHASE9 §3.3: a running break on the open day (policy attendance.trackBreaks).
+    const onBreakSince = breaksOn && att?.checkInAt && !att.checkOutAt ? ((await actions.dayBreaks().catch(() => null))?.onBreakSince ?? null) : null;
+    return { att, visits, fieldStartedAt, onBreakSince };
+  }, [today, meId, fieldStep, breaksOn]);
+  const fieldStartedAt = data?.fieldStartedAt ?? null;
 
   const visits = data?.visits ?? [];
   // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
   // H3: a visit closed on the phone counts as done only once the server took it (waiting / refused are not done).
   const { done, waiting, refused } = dayProgress(boot?.workflows.visit, visits);
+  // One definition with the team counts: planned done of planned, unplanned apart (sim run 2 "8 of 13").
+  const dayCounts = ownDayCounts(boot?.workflows.visit, visits);
+  const progress = t('visitCount.done', { counts: visitCountsText(t, dayCounts, i18n.language) });
   const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
   const att = data?.att;
   const attStatus = att?.checkOutAt
@@ -75,7 +90,7 @@ export default function Home() {
   const name = boot?.user.name ?? '';
 
   const heroTitle = next
-    ? (next.customerName ?? '—')
+    ? (next.customerName ?? t('visit.customerNotHere'))
     : refused
       ? t('home.visitsRefused', { count: refused })
       : waiting
@@ -84,7 +99,7 @@ export default function Home() {
           ? t('home.allDone')
           : t('beat.empty');
   const heroCaption = next ? t('home.nextVisit') : t('home.todayVisits');
-  const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? t('home.visitsProgress', { done, total: visits.length }) : null].filter(Boolean).join(', ');
+  const heroA11y = [heroCaption, heroTitle, next?.customerAddress, next ? progress : null].filter(Boolean).join(', ');
 
   return (
     <Screen testID="home-screen">
@@ -102,7 +117,7 @@ export default function Home() {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
-          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: font.xl * 1.25, fontWeight: '800' }}>
+          <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: headingLineHeight(font.xl, i18n.language), fontWeight: '800' }}>
             {name}
           </Text>
         </View>
@@ -119,6 +134,8 @@ export default function Home() {
       </Row>
       {boot?.tenant.name ? <Body muted style={{ marginTop: -spacing.xs }}>{boot.tenant.name}</Body> : null}
       <ModuleNoticeBanner />
+      <PermissionWarningCard />
+      <NotificationRationaleCard />
 
       {gate?.kind === 'RECOMMENDED_UPDATE' ? (
         <Card testID="recommended-update-banner">
@@ -161,7 +178,7 @@ export default function Home() {
             </Row>
             <View style={{ gap: 4 }}>
               <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{formatDay(new Date(), i18n.language)}</Text>
-              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: (next ? font.xxl : font.lg) * 1.2, fontWeight: '800' }}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.onHero, fontSize: next ? font.xxl : font.lg, lineHeight: headingLineHeight(next ? font.xxl : font.lg, i18n.language, 1.2), fontWeight: '800' }}>
                 {heroTitle}
               </Text>
               {next?.customerAddress ? <Text numberOfLines={1} style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{next.customerAddress}</Text> : null}
@@ -170,7 +187,7 @@ export default function Home() {
               <Row style={{ flex: 1 }}>
                 <Icon name="checklist" size={16} color={theme.onHeroMuted} />
                 <Text style={{ flex: 1, color: theme.onHeroMuted, fontSize: font.sm, fontWeight: '600' }}>
-                  {visits.length ? t('home.visitsProgress', { done, total: visits.length }) : t('home.noNext')}
+                  {visits.length ? progress : t('home.noNext')}
                 </Text>
               </Row>
               <ArrowCircle />
@@ -183,7 +200,7 @@ export default function Home() {
           <Card
             onPress={() => router.push('/(app)/attendance')}
             testID="home-attendance"
-            accessibilityLabel={`${t('home.attendance')}, ${attStatus}`}
+            accessibilityLabel={[t('home.attendance'), attStatus, data?.onBreakSince ? t('home.onBreakSince', { time: formatTime(data.onBreakSince, i18n.language) }) : null].filter(Boolean).join(', ')}
             accessibilityHint={!att?.checkInAt ? t('home.openAttendance') : undefined}
           >
             <Row style={{ gap: spacing.md }}>
@@ -191,6 +208,7 @@ export default function Home() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Body style={{ fontWeight: '700' }}>{t('home.attendance')}</Body>
                 <Body muted style={{ fontSize: font.sm }}>{attStatus}</Body>
+                {data?.onBreakSince ? <Body testID="home-on-break" style={{ color: theme.warning, fontWeight: '700', fontSize: font.sm }}>{t('home.onBreakSince', { time: formatTime(data.onBreakSince, i18n.language) })}</Body> : null}
                 {!att?.checkInAt ? <Body style={{ color: theme.primaryText, fontWeight: '700', fontSize: font.sm }}>{t('home.openAttendance')}</Body> : null}
               </View>
               <Icon name="chevronRight" size={16} color={theme.textMuted} />
@@ -198,7 +216,27 @@ export default function Home() {
           </Card>
           ) : null}
 
+          {/* PHASE10 §1.2 #11/#12: Start field work after check-in, when the policy step is on. */}
+          {fieldStep && att?.checkInAt && !att.checkOutAt && !fieldStartedAt ? (
+            <Card testID="home-field-start" onPress={() => router.push('/(app)/field-start')} accessibilityLabel={t('fieldStart.title')}>
+              <Row style={{ gap: spacing.md }}>
+                <IconChip name="route" tone="warning" />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Body style={{ fontWeight: '700' }}>{t('fieldStart.title')}</Body>
+                  <Body muted style={{ fontSize: font.sm }}>{t('fieldStart.homeHint')}</Body>
+                </View>
+                <Icon name="chevronRight" size={16} color={theme.textMuted} />
+              </Row>
+            </Card>
+          ) : null}
+          {trackerProblem ? (
+            <Card testID="home-tracking-off" onPress={() => router.push('/(app)/permissions')} accessibilityLabel={t(`tracking.reason.${trackerProblem}`)}>
+              <Body style={{ color: theme.danger, fontWeight: '700' }}>{t(`tracking.reason.${trackerProblem}`)}</Body>
+            </Card>
+          ) : null}
+
           {sections.has('targets-card') ? <HomeTargetsCard /> : null}
+          <HomeCards cards={visibleHomeCards(boot)} />
 
           <SectionTitle
             title={t('home.overview')}
@@ -206,7 +244,7 @@ export default function Home() {
           />
           <Card>
             <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
-              {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={visits.length} label={t('home.planned')} /> : null}
+              {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={dayCounts.planned} label={t('home.planned')} /> : null}
               {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} /> : null}
               <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={issues ? 'danger' : attention ? 'warning' : 'primary'} />
             </Row>

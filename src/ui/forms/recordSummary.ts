@@ -43,6 +43,9 @@ function formatScalar(v: unknown, info: FieldInfo | undefined, lang: string, t: 
   if (typeof v === 'number') return formatNumber(v, lang, { type: info?.type === 'number' ? 'number' : 'decimal' });
   if (typeof v !== 'string') return null;
   if (info?.options[v]) return info.options[v]!;
+  // Simulator round 5 L6: a period sent as "from..to" reads as two dates.
+  const range = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(v);
+  if (range) return `${formatDateValue(range[1]!, lang)} – ${formatDateValue(range[2]!, lang)}`;
   if (info?.type === 'date' || (!info?.type && parseDateValue(v))) return formatDateValue(v, lang);
   if (info?.type === 'time' || (!info?.type && parseTimeValue(v))) return formatTimeValue(v, lang);
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !Number.isNaN(Date.parse(v))) return formatDateTime(v, lang);
@@ -54,6 +57,8 @@ export type SummaryOptions = {
   hide?: (key: string, value: unknown) => boolean;
   label?: (key: string) => string | null;
   value?: (key: string, value: unknown) => string | null;
+  /** One entry of a nested group of values (e.g. amounts by expense type), said by the caller; null = not sayable. */
+  entry?: (key: string, subKey: string, value: unknown) => string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +85,11 @@ export function recordSummary(data: Record<string, unknown>, rawSchema: unknown,
     if (Array.isArray(v)) {
       const parts = v.map((x) => formatScalar(x, fi, lang, t));
       value = parts.every((x): x is string => x !== null) ? parts.join(', ') : null;
+    } else if (isObj(v) && opts.entry) {
+      // Simulator round 5 L6: a flat group the caller can say (amounts by expense type …), entry by entry, instead of
+      // "Details on the web"; anything else nested stays for the web.
+      const parts = Object.entries(v).filter(([, x]) => x !== null && x !== '').map(([k2, x]) => opts.entry!(key, k2, x));
+      value = parts.length && parts.every((x): x is string => typeof x === 'string') ? parts.join(', ') : null;
     } else value = formatScalar(v, fi, lang, t);
     return { key, label, value: value ?? t('approvals.moreOnWeb'), empty: value === null };
   });

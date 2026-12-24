@@ -4,11 +4,14 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { label, stateOf } from '../../../core/workflow/workflow';
-import { dayProgress, visitPhase } from '../../../core/visitProgress';
+import { ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { visitCountsText } from '../../../ui/visitCounts';
 import { formatDay } from '../../../i18n';
 import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
 import { useLocalQuery } from '../../../ui/hooks';
 import { Icon } from '../../../ui/icons';
+import { hasPosition, type MapPoint } from '../../../core/map/provider';
+import { MapSwitch, PlaceMap, useMapMode } from '../../../ui/map/PlaceMap';
 import { font, radius, spacing, useTheme } from '../../../ui/theme';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate } from '../../../ui/permissionGate';
@@ -54,11 +57,13 @@ function Beat() {
   const { data: pq, loading, error, reload } = useLocalQuery(async () => {
     // Review B4: my own visits only (a manager's phone also holds the team's, for a later team view).
     const visits = await repos.visits.listForDate(today, meId ? { mine: meId } : undefined);
-    if (!plansOn) return { visits, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
+    // The day on a map: a visit is drawn where its customer is saved.
+    const places = new Map((await repos.customers.byIds([...new Set(visits.map((v) => v.customerId))])).filter(hasPosition).map((c) => [c.id, { lat: c.lat!, lng: c.lng! }]));
+    if (!plansOn) return { visits, places, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
     const [byVisit, plans] = await Promise.all([repos.plans.itemsForVisits(visits.map((v) => v.id)), repos.plans.overlapping(today, today)]);
     const day = dayPlan(plans, today);
     const waiting = day?.published ? itemsWithoutVisit(day.items, new Set(visits.map((v) => v.id))) : [];
-    return { visits, byVisit, waiting };
+    return { visits, places, byVisit, waiting };
   }, [today, plansOn, meId]);
   const data = pq?.visits ?? null;
   const planMasters = useMasters(PLAN_LISTS);
@@ -77,18 +82,26 @@ function Beat() {
   // shown with its own state, neither done nor pending; everything else is pending.
   // H3: closed on the phone but not taken by the server yet → waiting / refused, never done.
   const phase = (v: { status: string; syncStatus?: string | null }) => visitPhase(wf, v.status, v.syncStatus);
-  const doneCount = dayProgress(wf, all).done;
+  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(wf, all), i18n.language) });
   const needle = q.trim().toLowerCase();
   const shown = all
     .map((v, index) => ({ v, index }))
     .filter(({ v }) => (filter === 'all' ? true : filter === 'done' ? phase(v) === 'done' : ['open', 'waiting', 'refused'].includes(phase(v))))
     .filter(({ v }) => !needle || `${v.customerName ?? ''} ${v.customerAddress ?? ''}`.toLowerCase().includes(needle));
 
+  const points: MapPoint[] = shown.flatMap(({ v }) => {
+    const at = pq?.places.get(v.customerId);
+    const st = wf ? stateOf(wf, v.status) : undefined;
+    const ph = phase(v);
+    return at ? [{ ...at, id: v.id, title: v.customerName ?? '—', detail: [v.sequence !== null ? t('beat.sequence', { n: v.sequence }) : null, label(st?.labels, i18n.language, v.status)].filter(Boolean).join(' · '), tone: ph === 'done' ? 'success' : ph === 'closed' || ph === 'refused' ? 'danger' : 'primary' }] : [];
+  });
+  const map = useMapMode(points.length, 'list');
+
   const header = (
     <ScreenHeader
       menu
       title={t('beat.title')}
-      subtitle={all.length ? `${formatDay(new Date(), i18n.language)} · ${t('home.visitsProgress', { done: doneCount, total: all.length })}` : formatDay(new Date(), i18n.language)}
+      subtitle={all.length ? `${formatDay(new Date(), i18n.language)} · ${progress}` : formatDay(new Date(), i18n.language)}
     >
       <SearchBar
         testID="beat-search"
@@ -158,10 +171,15 @@ function Beat() {
           />
         </View>
       ) : null}
+      {map.supported && all.length ? <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}><MapSwitch testID="beat-map-view" state={map} /></View> : null}
       {loading ? (
         <View style={{ padding: spacing.lg }}><Loading variant="list" /></View>
       ) : error ? (
         <ErrorView message={t('common.loadFailed')} onRetry={reload} />
+      ) : map.mode === 'map' ? (
+        <View style={{ flex: 1, paddingTop: spacing.md }}>
+          <PlaceMap testID="beat-map" points={points} missing={shown.length - points.length} onFail={map.fail} onOpen={{ title: t('home.openVisit'), go: (id) => router.push(`/(app)/visit/${id}`) }} />
+        </View>
       ) : (
         <FlatList
           data={shown}
@@ -195,7 +213,7 @@ function Beat() {
             const planItem = pq?.byVisit.get(item.id) ?? null;
             const history = planItem ? historyText(planItem) : null;
             const badge = planItem ? sourceBadge(planItem) : null;
-            const a11y = [seq, item.customerName ?? '—', status, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
+            const a11y = [seq, item.customerName ?? '—', status, item.joint ? t('visit.joint.badge') : null, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             return (
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
@@ -232,6 +250,7 @@ function Beat() {
                   {seq ? <Pill label={seq} /> : null}
                   <Pill label={status} tone={ph === 'refused' ? 'danger' : ph === 'waiting' ? 'info' : st ? TONE[st.category] : 'neutral'} />
                   {planItem ? <PlanSourceBadge item={planItem} testID={`visit-source-${index}`} /> : null}
+                  {item.joint ? <Pill testID={`visit-joint-${index}`} icon="team" tone="info" label={t('visit.joint.badge')} /> : null}
                   <SyncBadge status={item.syncStatus} />
                 </Row>
                 {history ? <View style={{ marginLeft: 56 }}><PlanHistoryLine text={history} testID={`visit-history-${index}`} /></View> : null}

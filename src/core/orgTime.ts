@@ -51,3 +51,38 @@ export function orgDayOf(timeZone: string, now: Date = new Date()): string {
   const d = new Date(now.getTime() + offset * 60_000);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
+
+/** `date` + `HH:MM` in the organization's time zone → ISO instant (what the server stores). */
+export function zonedInstant(date: string, hhmm: string, timeZone: string): string {
+  const [h, m] = hhmm.split(':').map(Number) as [number, number];
+  const guess = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), h, m);
+  // Offset of the zone at that moment (Intl; no tz database of our own).
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        .formatToParts(new Date(guess))
+        .map((p) => [p.type, p.value]),
+    );
+    const asZone = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute));
+    return new Date(guess - (asZone - guess)).toISOString();
+  } catch {
+    return new Date(guess).toISOString();
+  }
+}
+
+/** ISO instant → `{ date: YYYY-MM-DD, time: HH:MM }` on the organization's clock (inverse of zonedInstant). */
+export function zonedParts(iso: string, timeZone: string): { date: string; time: string } | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        .formatToParts(new Date(ms))
+        .map((x) => [x.type, x.value]),
+    );
+    return { date: `${p.year}-${p.month}-${p.day}`, time: `${String(Number(p.hour) % 24).padStart(2, '0')}:${p.minute}` };
+  } catch {
+    const d = new Date(ms).toISOString();
+    return { date: d.slice(0, 10), time: d.slice(11, 16) };
+  }
+}

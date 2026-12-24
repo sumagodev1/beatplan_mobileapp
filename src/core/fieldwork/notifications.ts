@@ -27,9 +27,12 @@ export const unreadOf = (list: readonly NotificationItem[]) => list.filter((n) =
 
 /**
  * Server route (navigation key or path, e.g. `issues`, `/issues/:id`, `my-plan`) + params → an app route, or null
- * when the phone has no such screen. App structure (like navItems SCREEN_ALIASES), not a business rule.
+ * when the phone has no such screen. App structure (like navItems SCREEN_ALIASES), not a business rule. PHASE10 §5:
+ * every `link.route` of the server catalogue (src/core/api/notificationCatalogue.generated.ts) maps here — checked by
+ * deepLinkCoverage.test.ts.
  */
-const ROUTES: Record<string, { list: string; detail?: string }> = {
+type RouteDef = { list: string; detail?: string; /** detail param name on the phone (default `id`) */ param?: string };
+const ROUTES: Record<string, RouteDef> = {
   issues: { list: '/(app)/issues', detail: '/(app)/issues/[id]' },
   issue: { list: '/(app)/issues', detail: '/(app)/issues/[id]' },
   'my-issues': { list: '/(app)/issues', detail: '/(app)/issues/[id]' },
@@ -40,6 +43,8 @@ const ROUTES: Record<string, { list: string; detail?: string }> = {
   targets: { list: '/(app)/targets' },
   'my-targets': { list: '/(app)/targets' },
   attendance: { list: '/(app)/attendance' },
+  'attendance-correction': { list: '/(app)/attendance/history' },
+  corrections: { list: '/(app)/attendance/history' },
   visit: { list: '/(app)/(tabs)/beat', detail: '/(app)/visit/[id]' },
   visits: { list: '/(app)/(tabs)/beat', detail: '/(app)/visit/[id]' },
   today: { list: '/(app)/(tabs)/beat' },
@@ -47,31 +52,98 @@ const ROUTES: Record<string, { list: string; detail?: string }> = {
   customers: { list: '/(app)/(tabs)/customers', detail: '/(app)/customer/[id]' },
   sync: { list: '/(app)/(tabs)/sync' },
   notifications: { list: '/(app)/notifications' },
-  // §11.2 also names exceptions, tasks, expenses, leave and tracking.alerts: no phone screen yet (Phase 10) → nothing opens.
+  // PHASE10 §5
+  tasks: { list: '/(app)/tasks', detail: '/(app)/tasks/[id]' },
+  task: { list: '/(app)/tasks', detail: '/(app)/tasks/[id]' },
+  'my-tasks': { list: '/(app)/tasks', detail: '/(app)/tasks/[id]' },
+  expenses: { list: '/(app)/expenses', detail: '/(app)/expenses/[id]' },
+  expense: { list: '/(app)/expenses', detail: '/(app)/expenses/[id]' },
+  claim: { list: '/(app)/expenses', detail: '/(app)/expenses/[id]' },
+  'my-expenses': { list: '/(app)/expenses', detail: '/(app)/expenses/[id]' },
+  leave: { list: '/(app)/leave' },
+  'my-leave': { list: '/(app)/leave' },
+  exceptions: { list: '/(app)/team/exceptions', detail: '/(app)/team/exception/[id]' },
+  exception: { list: '/(app)/team/exceptions', detail: '/(app)/team/exception/[id]' },
+  replanning: { list: '/(app)/team/exceptions', detail: '/(app)/team/replanning/[id]' },
+  'tracking.alerts': { list: '/(app)/team/map' },
+  alerts: { list: '/(app)/team/map' },
+  team: { list: '/(app)/(tabs)/team', detail: '/(app)/team/member/[userId]', param: 'userId' },
+  forms: { list: '/(app)/forms' },
+  permissions: { list: '/(app)/permissions' },
+  // `record` / `records` (entityKey + id) are handled in linkOf (two params).
+  records: { list: '/(app)/records' },
+  record: { list: '/(app)/records' },
 };
 
 export type AppLink = { pathname: string; params?: Record<string, string> };
 
 /**
- * Events whose recipient acts somewhere else than the link's own screen (app structure, not a business rule):
- * `plan.submitted` goes to the owner's MANAGER, whose work is the approvals inbox (the `plans` link names the
- * owner's plan, which the phone's "My plan" screen does not show to someone else).
+ * Notifications whose recipient acts somewhere else than the link's own screen (app structure, not a business rule),
+ * keyed by catalogue template key (or event code): the link names the record, the recipient's audience picks the
+ * screen. `plan.submitted` → the owner's manager, whose work is the approvals inbox; a submitted / escalated task →
+ * its creator's team task screen; tracking alerts → the person's day on the team screens; `plan.cancelled` → my own
+ * daily plan, whose screen says why it is gone;
+ * when the link names my weekly plan (`weekPlanId`), that week.
  */
-const EVENT_SCREENS: Record<string, AppLink> = {
-  'plan.submitted': { pathname: '/(app)/approvals' },
+const EVENT_SCREENS: Record<string, (params: Record<string, string>) => AppLink> = {
+  'plan.submitted': () => ({ pathname: '/(app)/approvals' }),
+  'plan.cancelled': (p): AppLink => {
+    if (p.weekPlanId) return { pathname: '/(app)/plans', params: { plan: p.weekPlanId } };
+    return p.id ? { pathname: '/(app)/day-plan', params: { id: p.id } } : { pathname: '/(app)/plans' };
+  },
+  'task.submitted': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
+  'task.escalated': (p) => (p.id ? { pathname: '/(app)/team/task/[id]', params: { id: p.id } } : { pathname: '/(app)/team/tasks' }),
+  'tracking.offline': (p) => memberOrTeam(p),
+  'tracking.gps_off': (p) => memberOrTeam(p),
+  'tracking.mock_location': (p) => memberOrTeam(p),
+  'attendance.late_check_in': (p) => memberOrTeam(p),
+  'visit.missed': () => ({ pathname: '/(app)/team/exceptions' }),
 };
+function memberOrTeam(p: Record<string, string>): AppLink {
+  return p.userId ? { pathname: '/(app)/team/member/[userId]', params: { userId: p.userId } } : { pathname: '/(app)/(tabs)/team' };
+}
 
-export function linkOf(link: NotificationItem['link'], eventCode?: string | null): AppLink | null {
-  const byEvent = eventCode ? EVENT_SCREENS[eventCode] : undefined;
-  if (byEvent) return byEvent;
+/**
+ * Catalogue entries with a link but no phone screen for their recipient (decided on the web, D-27): the notification
+ * is read in the inbox only. Entries without a link are inbox-only too.
+ */
+export const INBOX_ONLY: readonly string[] = ['leave.requested', 'leave.cancelled', 'expense.submitted', 'attendance.correction_requested'];
+
+const stringParams = (params: Record<string, unknown> | undefined): Record<string, string> =>
+  Object.fromEntries(Object.entries(params ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''));
+
+/** `eventCode` / `templateKey`: either may carry the catalogue key (older rows send the key as event code). */
+export function linkOf(link: NotificationItem['link'], eventCode?: string | null, templateKey?: string | null): AppLink | null {
+  const keys = [templateKey, eventCode].filter((k): k is string => !!k);
+  if (keys.some((k) => INBOX_ONLY.includes(k))) return null;
+  const params = stringParams(link?.params);
+  const special = keys.map((k) => EVENT_SCREENS[k]).find(Boolean);
+  if (special) return special(params);
   if (!link?.route) return null;
   const parts = link.route.split('/').filter((p) => p && !p.startsWith(':') && !/^\(.*\)$/.test(p));
   const key = parts.find((p) => ROUTES[p]);
   const r = key ? ROUTES[key] : undefined;
-  if (!r) return null;
-  const rawId = link.params?.id ?? link.params?.recordId ?? (key ? parts[parts.indexOf(key) + 1] : undefined);
-  const id = typeof rawId === 'string' && rawId ? rawId : null;
-  if (id && r.detail) return { pathname: r.detail, params: { id } };
+  if (!r || !key) return null;
+  if (key === 'record' || key === 'records') {
+    const entity = params.entityKey ?? params.entity ?? parts[parts.indexOf(key) + 1];
+    const id = params.id ?? params.recordId ?? parts[parts.indexOf(key) + 2];
+    if (entity && id) return { pathname: '/(app)/records/[entity]/[id]', params: { entity, id } };
+    if (entity) return { pathname: '/(app)/records/[entity]', params: { entity } };
+    return { pathname: r.list };
+  }
+  // Simulator round 3: a decided attendance correction (or any attendance link with a day) opens that day.
+  if ((key === 'attendance' || key === 'attendance-correction' || key === 'corrections') && /^\d{4}-\d{2}-\d{2}$/.test(params.date ?? '')) {
+    return { pathname: '/(app)/attendance/day', params: { date: params.date! } };
+  }
+  // My plans: the week of the link's day (`date`, backend f7bdeee: a rejected / cancelled plan is shown there with its
+  // reason) or one of my weekly plans (`id`).
+  if (key === 'plans' || key === 'my-plan') {
+    const p = { ...(params.date ? { week: params.date } : {}), ...(params.id ? { plan: params.id } : {}) };
+    return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
+  }
+  const name = r.param ?? 'id';
+  const rawId = params[name] ?? params.id ?? params.recordId ?? parts[parts.indexOf(key) + 1];
+  if (rawId && r.detail) return { pathname: r.detail, params: { [name]: rawId } };
   return { pathname: r.list };
 }
 

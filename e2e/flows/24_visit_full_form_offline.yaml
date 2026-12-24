@@ -1,0 +1,204 @@
+appId: ${APP_ID}
+name: PHASE10 §3 / P10-B1 — visit purpose form (every field type) + follow-up offline, app killed mid-form, resumed, synced once
+---
+# The mock's first visit has purpose ORDER, whose form is `visit_order` (all field types, KPI fields orderValue /
+# collectionAmount, a QR code). It is downloaded at sign-in (online), then everything below runs offline.
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-0"
+# What Complete needs is said before it is opened
+- extendedWaitUntil:
+    visible:
+      id: "visit-needs"
+    timeout: 10000
+- tapOn:
+    id: "visit-check-in"
+- tapOn:
+    id: "visit-complete"
+- tapOn:
+    id: "outcome-ORDER"
+- scrollUntilVisible:
+    element:
+      id: "visit-form-section"
+    direction: DOWN
+# Number / currency / decimal (KPI fields first)
+- tapOn:
+    id: "visit-form-orderValue"
+- inputText: "1200"
+- tapOn:
+    id: "visit-form-collectionAmount"
+- inputText: "300"
+- tapOn:
+    id: "visit-form-cases"
+- inputText: "12"
+- tapOn:
+    id: "visit-form-discount"
+- inputText: "5"
+- hideKeyboard
+# App killed mid-form: the form draft (autosaved every 2 s) comes back with the Complete draft
+- waitForAnimationToEnd:
+    timeout: 3000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-0"
+- extendedWaitUntil:
+    visible:
+      id: "visit-draft-restored"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "visit-form-orderValue"
+    direction: DOWN
+- assertVisible:
+    text: "1200"
+# Dropdown (sheet), multiselect / radio (chips), checkbox, rating
+- scrollUntilVisible:
+    element:
+      id: "visit-form-paymentMode"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-paymentMode"
+- tapOn:
+    id: "visit-form-paymentMode-sheet-UPI"
+- tapOn:
+    id: "visit-form-schemes-FESTIVE"
+- tapOn:
+    id: "visit-form-stockLevel-OK"
+- tapOn:
+    id: "visit-form-displayOk"
+- tapOn:
+    id: "visit-form-rating-4"
+# Date, time, date-time
+- scrollUntilVisible:
+    element:
+      id: "visit-form-deliveryDate-now"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-deliveryDate-now"
+- tapOn:
+    id: "visit-form-deliveryTime-now"
+- tapOn:
+    id: "visit-form-nextCallAt-date"
+- tapOn:
+    id: "visit-form-nextCallAt-date-picker-today"
+# QR (simulated scanner in the mock build), photo, signature, geo
+- scrollUntilVisible:
+    element:
+      id: "visit-form-schemeCode-scan"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-schemeCode-scan"
+- tapOn:
+    id: "visit-form-schemeCode-scanner-simulate"
+- scrollUntilVisible:
+    element:
+      id: "visit-form-shelf-add-camera"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-shelf-add-camera"
+- scrollUntilVisible:
+    element:
+      id: "visit-form-ownerSign-sign"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-ownerSign-sign"
+- tapOn:
+    id: "visit-form-ownerSign-pad-done"
+- scrollUntilVisible:
+    element:
+      id: "visit-form-where-capture"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-where-capture"
+# Lookup (master) and a repeat row
+- scrollUntilVisible:
+    element:
+      id: "visit-form-category"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-category"
+- tapOn:
+    id: "visit-form-category-sheet-A"
+- scrollUntilVisible:
+    element:
+      id: "visit-form-lines-add"
+    direction: DOWN
+- tapOn:
+    id: "visit-form-lines-add"
+- tapOn:
+    id: "visit-form-lines-0-sku"
+- inputText: "SKU-1"
+- tapOn:
+    id: "visit-form-lines-0-qty"
+- inputText: "6"
+- hideKeyboard
+- tapOn:
+    id: "visit-form-remarks"
+- inputText: "Shelf refilled"
+- hideKeyboard
+# P10-B2: a follow-up task for today
+- scrollUntilVisible:
+    element:
+      id: "visit-follow-up-kind-TASK"
+    direction: DOWN
+- tapOn:
+    id: "visit-follow-up-kind-TASK"
+- tapOn:
+    id: "visit-follow-up-date"
+- tapOn:
+    id: "visit-follow-up-date-picker-today"
+# Visit evidence (photo + signature) as before
+- scrollUntilVisible:
+    element:
+      id: "visit-photos-add-camera"
+    direction: UP
+- tapOn:
+    id: "visit-photos-add-camera"
+- tapOn:
+    id: "visit-signature-sign"
+- tapOn:
+    id: "visit-signature-pad-done"
+- scrollUntilVisible:
+    element:
+      id: "visit-submit"
+    direction: DOWN
+- tapOn:
+    id: "visit-submit"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- tapOn:
+    id: "tab-sync"
+- assertVisible:
+    id: "sync-tab-queue-count"
+- runFlow: ../subflows/toggle_offline.yaml
+- tapOn:
+    id: "tab-sync"
+- extendedWaitUntil:
+    visible:
+      id: "all-synced"
+    timeout: 20000
+# What the server did with the follow-up
+- tapOn:
+    id: "tab-beat"
+- tapOn:
+    id: "visit-card-0"
+- extendedWaitUntil:
+    visible:
+      id: "visit-follow-up-sent"
+    timeout: 10000

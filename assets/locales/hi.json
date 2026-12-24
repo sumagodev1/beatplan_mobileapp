@@ -1,0 +1,9 @@
+{
+  "NSLocationWhenInUseUsageDescription": "Beatplan आपके काम के समय में उपस्थिति और ग्राहक विज़िट की पुष्टि के लिए आपकी लोकेशन का उपयोग करता है।",
+  "NSLocationAlwaysAndWhenInUseUsageDescription": "जब आपका संगठन फ़ील्ड कार्य ट्रैक करता है और आपने सहमति दी है, तब Beatplan केवल काम के समय में बैकग्राउंड में आपकी लोकेशन दर्ज करता है।",
+  "NSCameraUsageDescription": "Beatplan उपस्थिति सेल्फ़ी, विज़िट फ़ोटो, रसीदों और कोड स्कैन करने के लिए कैमरे का उपयोग करता है।",
+  "NSPhotoLibraryUsageDescription": "Beatplan आपको अपनी चुनी हुई फ़ोटो विज़िट के प्रमाण या रसीद के रूप में जोड़ने देता है।",
+  "NSFaceIDUsageDescription": "Beatplan ऐप को जल्दी खोलने और आपका कार्य डेटा सुरक्षित रखने के लिए Face ID का उपयोग करता है।",
+  "NSLocationAlwaysUsageDescription": "जब आपका संगठन फ़ील्ड कार्य ट्रैक करता है और आपने सहमति दी है, तब Beatplan केवल काम के समय में बैकग्राउंड में आपकी लोकेशन दर्ज करता है।",
+  "NSMotionUsageDescription": "Beatplan आपके काम का रास्ता दर्ज करते समय बैटरी बचाने के लिए गति की जानकारी का उपयोग कर सकता है।"
+}

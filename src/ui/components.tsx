@@ -1,11 +1,11 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
+import { font, headingLineHeight, radius, shadow, spacing, TOUCH_MIN, useTheme } from './theme';
 import { useApp } from '../core/app';
 import { attentionTotal, type SyncStatus } from '../core/sync/types';
 import { resolveNavigation } from './navItems';
@@ -24,8 +24,15 @@ import { useFocusStatusBar } from './statusBar';
  * rounded top corners that overlaps the header.
  * `padded={false}` + `scroll={false}` hands the full sheet to a list (FlatList screens).
  */
-export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true }: {
+export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef, offline }: {
   children: ReactNode; scroll?: boolean; edges?: Edge[]; testID?: string; footer?: ReactNode; header?: ReactNode; padded?: boolean;
+  /**
+   * What the offline banner says on a screen whose work is not queued (online-only steps): the default promises that the
+   * work syncs automatically, which would contradict the screen (simulator part 2).
+   */
+  offline?: { text: string; testID: string };
+  /** Lets a screen bring a section into view (simulator M11: the Complete form opening below the fold). */
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -34,6 +41,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   const pad = padded ? spacing.lg : 0;
   const body = scroll ? (
     <ScrollView
+      ref={scrollRef}
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: pad, paddingTop: header ? spacing.xl : pad, gap: spacing.md, paddingBottom: footer ? spacing.lg : spacing.xxl }}
       keyboardShouldPersistTaps="handled"
@@ -70,7 +78,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
           style={{ flex: 1, marginTop: -radius.sheet, backgroundColor: footer ? t.surface : t.sheet, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: 'hidden' }}
         >
           <View style={{ flex: 1, backgroundColor: t.sheet }}>
-            <OfflineBanner />
+            <OfflineBanner text={offline?.text} testID={offline?.testID} />
             {content}
           </View>
         </SafeAreaView>
@@ -80,7 +88,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: footer ? t.surface : t.bg }} edges={bottomEdges} testID={testID}>
       <View style={{ flex: 1, backgroundColor: t.bg }}>
-        <OfflineBanner />
+        <OfflineBanner text={offline?.text} testID={offline?.testID} />
         {content}
       </View>
     </SafeAreaView>
@@ -153,7 +161,8 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
         inline ? null : { position: 'absolute', top: -4, right: -4 },
       ]}
     >
-      <Text style={{ color: t.onDanger, fontSize: 10, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
+      {/* Sim run 2 L6: a fixed 18 pt bubble — the number keeps its size at the largest text sizes (was clipped). */}
+      <Text allowFontScaling={false} numberOfLines={1} style={{ color: t.onDanger, fontSize: 10, lineHeight: 12, fontWeight: '800' }}>{count > 99 ? '99+' : count}</Text>
     </View>
   );
 }
@@ -170,11 +179,14 @@ export function CountBadge({ count, border, testID, inline }: { count: number; b
  */
 export const HEADING_MAX_FONT_SCALE = 1.4;
 
+/** Simulator M4: true inside the dark brand header — ghost buttons there use the on-hero colour. */
+const OnHeroContext = createContext(false);
+
 export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right, children }: {
   title: string; subtitle?: string | null; onBack?: () => void; backTestID?: string; menu?: boolean; right?: ReactNode; children?: ReactNode;
 }) {
   const t = useTheme();
-  const { t: tr } = useTranslation();
+  const { t: tr, i18n } = useTranslation();
   const left = onBack ? <HeaderButton testID={backTestID} icon="back" label={tr('common.back')} onPress={onBack} /> : menu ? <MenuButton /> : null;
   return (
     <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.lg, gap: spacing.md }}>
@@ -185,10 +197,10 @@ export function ScreenHeader({ title, subtitle, onBack, backTestID, menu, right,
         </View>
       ) : null}
       <View style={{ gap: spacing.xs }}>
-        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: font.xxl * 1.25, fontWeight: '800' }}>{title}</Text>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: t.onHeroMuted, fontSize: font.md, lineHeight: 22 }}>{subtitle}</Text> : null}
       </View>
-      {children}
+      <OnHeroContext.Provider value>{children}</OnHeroContext.Provider>
     </View>
   );
 }
@@ -240,22 +252,27 @@ export function SearchBar({ value, onChangeText, placeholder, label, testID, onF
   );
 }
 
-export function OfflineBanner() {
+export const OFFLINE_BANNER_MAX_FONT_SCALE = 1.3;
+export const OFFLINE_BANNER_LINES = 3;
+export function OfflineBanner({ text, testID = 'offline-banner' }: { text?: string; testID?: string } = {}) {
   const t = useTheme();
   const { t: tr } = useTranslation();
   const online = useApp((s) => s.online);
   if (online) return null;
   return (
-    <View accessibilityRole="alert" testID="offline-banner" style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+    // Simulator round 4 L2: at the largest text size the banner stays a strip (text scale capped, at most 3 lines; the
+    // whole sentence is its accessibility label), never half the screen.
+    <View accessibilityRole="alert" accessibilityLabel={text ?? tr('network.offline')} testID={testID} style={{ backgroundColor: t.warningBg, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
       <Icon name="offline" size={18} color={t.warning} />
-      <Text style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{tr('network.offline')}</Text>
+      <Text testID={`${testID}-text`} numberOfLines={OFFLINE_BANNER_LINES} maxFontSizeMultiplier={OFFLINE_BANNER_MAX_FONT_SCALE} style={{ flex: 1, color: t.warning, fontSize: font.sm, fontWeight: '600', lineHeight: 20 }}>{text ?? tr('network.offline')}</Text>
     </View>
   );
 }
 
 export function Title({ children }: { children: ReactNode }) {
   const t = useTheme();
-  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: font.xl * 1.3, fontWeight: '800', color: t.text }}>{children}</Text>;
+  const { i18n } = useTranslation();
+  return <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ fontSize: font.xl, lineHeight: headingLineHeight(font.xl, i18n.language, 1.3), fontWeight: '800', color: t.text }}>{children}</Text>;
 }
 /** Body text line height: 1.5 × the font size, so Devanagari matras (hi / mr) never clip on long paragraphs. */
 export const BODY_LINE_HEIGHT = font.md * 1.5;
@@ -283,9 +300,10 @@ export function SectionLabel({ text, testID }: { text: string; testID?: string }
 /** Section heading with an optional trailing link ("See all →"). */
 export function SectionTitle({ title, action }: { title: string; action?: { label: string; onPress: () => void; testID?: string } }) {
   const t = useTheme();
+  const { i18n } = useTranslation();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm }}>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: font.lg * 1.3, fontWeight: '800', color: t.text }}>{title}</Text>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ flexShrink: 1, fontSize: font.lg, lineHeight: headingLineHeight(font.lg, i18n.language, 1.3), fontWeight: '800', color: t.text }}>{title}</Text>
       {action ? <LinkText label={action.label} onPress={action.onPress} testID={action.testID} /> : null}
     </View>
   );
@@ -311,7 +329,8 @@ type ButtonProps = {
 export function Button({ title, onPress, variant = 'primary', disabled, loading, testID, style, accessibilityHint, icon }: ButtonProps) {
   const t = useTheme();
   const bg = { primary: t.primary, secondary: t.surface, danger: t.danger, ghost: 'transparent' }[variant];
-  const fg = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.onDanger : variant === 'ghost' ? t.primaryText : t.primaryText;
+  const onHero = useContext(OnHeroContext);
+  const fg = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.onDanger : variant === 'ghost' ? (onHero ? t.onHero : t.primaryText) : t.primaryText;
   const inactive = disabled || loading;
   return (
     <Pressable
@@ -326,6 +345,7 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
         styles.button,
         { backgroundColor: bg, opacity: inactive ? 0.5 : pressed ? 0.85 : 1 },
         variant === 'secondary' && { borderWidth: 1.5, borderColor: t.primarySoft },
+        variant === 'ghost' && onHero && { borderWidth: 1, borderColor: t.onHeroMuted },
         style,
       ]}
     >
@@ -410,11 +430,12 @@ export function ArrowCircle({ size = 48, icon = 'arrowUpRight' }: { size?: numbe
 /** Stat tile inside a card: pale-mint rounded tile, teal icon, bold value, small unit/label. */
 export function StatTile({ icon, value, label, testID, tone = 'primary' }: { icon: IconName; value: string | number; label: string; testID?: string; tone?: 'primary' | 'warning' | 'danger' }) {
   const t = useTheme();
+  const { i18n } = useTranslation();
   const [bg, fg] = { primary: [t.primaryBg, t.primaryText], warning: [t.warningBg, t.warning], danger: [t.dangerBg, t.danger] }[tone];
   return (
     <View testID={testID} accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1, backgroundColor: bg, borderRadius: radius.md, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, gap: spacing.xs, alignItems: 'flex-start' }}>
       <Icon name={icon} size={20} color={fg} />
-      <Text style={{ color: t.text, fontSize: font.xl, fontWeight: '800', lineHeight: font.xl * 1.2 }}>{value}</Text>
+      <Text style={{ color: t.text, fontSize: font.xl, fontWeight: '800', lineHeight: headingLineHeight(font.xl, i18n.language, 1.2) }}>{value}</Text>
       <Text numberOfLines={2} style={{ color: t.textMuted, fontSize: font.xs, lineHeight: 16, fontWeight: '600' }}>{label}</Text>
     </View>
   );
@@ -623,11 +644,15 @@ const styles = StyleSheet.create({
  * Sticky call-to-action bar (dark brand colour): icon, two-line text and a round white arrow button.
  * Place it in <Screen footer={...}/> so it stays reachable above the keyboard and the home indicator.
  */
+/** Text scale (system setting) from which wide controls give their words more room (simulator round 6 L5). */
+export const LARGE_TEXT_SCALE = 1.4;
 export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabled, accessibilityHint }: {
   icon: IconName; title: string; subtitle?: string | null; onPress: () => void; testID?: string; loading?: boolean; disabled?: boolean; accessibilityHint?: string;
 }) {
   const t = useTheme();
   const inactive = disabled || loading;
+  // Simulator round 6 L5: at the largest text sizes the title gets the room of the icon and a third line.
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   return (
     <Pressable
       testID={testID}
@@ -642,9 +667,10 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
         paddingVertical: spacing.sm + 2, paddingLeft: spacing.md, paddingRight: spacing.sm + 2, minHeight: 68, opacity: inactive ? 0.6 : pressed ? 0.9 : 1,
       })}
     >
-      <IconChip name={icon} tone="hero" size={44} />
+      {large ? null : <IconChip name={icon} tone="hero" size={44} />}
       <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
+        {/* Simulator round 5 L7: two lines, so "New claim" / "Apply for leave" are whole at the largest text. */}
+        <Text testID={testID ? `${testID}-title` : undefined} numberOfLines={large ? 4 : 2} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text numberOfLines={1} style={{ color: t.onHeroMuted, fontSize: font.sm }}>{subtitle}</Text> : null}
       </View>
       {loading ? (
@@ -659,13 +685,18 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
 }
 
 /** Feature chip for detail screens: tinted icon, small caption, bold value (4 in a row). */
-export function FeatureChip({ icon, caption, value, testID }: { icon: IconName; caption: string; value: string; testID?: string }) {
+export function FeatureChip({ icon, caption, value, testID, lines = 1 }: { icon: IconName; caption: string; value: string; testID?: string; lines?: number }) {
   const t = useTheme();
   return (
     <View testID={testID} accessible accessibilityLabel={`${caption}: ${value}`} style={{ flex: 1, alignItems: 'center', gap: spacing.xs, backgroundColor: t.surface, borderRadius: radius.lg, paddingVertical: spacing.md, paddingHorizontal: 4, ...shadow(t) }}>
       <IconChip name={icon} size={36} />
       <Text numberOfLines={1} style={{ color: t.textMuted, fontSize: 11, fontWeight: '600' }}>{caption}</Text>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%' }}>{value}</Text>
+      {/* Simulator round 6 L7: a long value (a refused state) wraps at its normal size instead of shrinking unreadably. */}
+      {lines > 1 ? (
+        <Text testID={testID ? `${testID}-value` : undefined} numberOfLines={lines} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%', textAlign: 'center' }}>{value}</Text>
+      ) : (
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%' }}>{value}</Text>
+      )}
     </View>
   );
 }

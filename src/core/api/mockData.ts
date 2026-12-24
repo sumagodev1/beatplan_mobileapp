@@ -26,6 +26,12 @@ const systemRolePermissions = (key: string): string[] => {
   return [...role.permissionKeys];
 };
 export const FIELD_EMPLOYEE_PERMISSIONS = systemRolePermissions('FIELD_EMPLOYEE');
+/**
+ * PHASE10 §11.2: the demo tenant grants its field role the Asset entity and standalone forms (an Org Admin choice in
+ * the studio, like the backend asset-entity e2e) — the seeded system role itself has none.
+ * §11.9.1: plan.own.create = the DEMO role SELF_PLANNER of the field user.
+ */
+export const DEMO_FIELD_GRANTS = ['entity.asset.view', 'entity.asset.create', 'entity.asset.update', 'form.submission.create', 'plan.own.create'] as const;
 export const MANAGER_PERMISSIONS = systemRolePermissions('MANAGER');
 export const ORG_ADMIN_PERMISSIONS = systemRolePermissions('ORG_ADMIN');
 
@@ -44,7 +50,7 @@ export function mockScopesByPermission(permissions: readonly string[], dataScope
 }
 
 export const demoUsers: DemoUser[] = [
-  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: [...FIELD_EMPLOYEE_PERMISSIONS], dataScope: 'OWN' },
+  { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, email: null, employeeCode: 'EMP-0001', channels: ['MOBILE'], roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee', dataScope: 'OWN', scopeMaxDepth: null }], permissions: [...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS], dataScope: 'OWN' },
   { id: 'u-2', name: 'Sneha Kulkarni', mobile: '9876543211', email: null, employeeCode: 'EMP-0001-M', channels: ['WEB', 'MOBILE'], roles: [{ key: 'MANAGER', name: 'Manager', dataScope: 'REPORTING_SUBTREE', scopeMaxDepth: null }], permissions: MANAGER_PERMISSIONS, dataScope: 'REPORTING_SUBTREE' },
   { id: 'u-3', name: 'Org Admin', mobile: '9876543212', email: 'admin@demo.local', employeeCode: 'EMP-0001-A', channels: ['WEB', 'MOBILE'], roles: [{ key: 'ORG_ADMIN', name: 'Organization Admin', dataScope: 'ORG', scopeMaxDepth: null }], permissions: ORG_ADMIN_PERMISSIONS, dataScope: 'ORG' },
 ];
@@ -58,7 +64,8 @@ export const demoNavigation: Navigation = seedMobileNavigation();
 /** Effective policy seed (PHASE4_CONTRACT §6; section / field names as the web policy editor). */
 export const demoEffectivePolicy: EffectivePolicy = {
   gps: { mode: 'CHECKIN_ONLY', workWindowOnly: true },
-  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false },
+  // trackBreaks on in the demo so breaks can be tried (server default: off).
+  attendance: { offlineAllowed: true, selfieRequired: false, geofenceRequired: false, trackBreaks: true },
   visit: { radiusM: 200, allowUnplanned: true, requireAttendance: true, minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK' },
   beat: { approvalRequired: true, allowAdhoc: true },
   device: { maxDevicesPerUser: 1, bindingRequired: true, biometricUnlock: true },
@@ -87,7 +94,7 @@ export const DEMO_COUNTRY = 'IN';
  * tasks, expenses, approvals) so the field-execution plumbing (tracking consent, tasks / expenses / leave datasets) is
  * exercised in mock mode (DECISIONS 2026-12-21 "Mock demo org on the Growth modules").
  */
-export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals'] as const;
+export const DEMO_MODULES = ['beat_planning', 'visits', 'attendance', 'customers', 'notifications', 'reports', 'gps_tracking', 'targets', 'tasks', 'expenses', 'approvals', 'dynamic_entities'] as const;
 
 /**
  * Hierarchy seed (PHASE5_CONTRACT §7) — mirrors beatplan_back prisma/seed-hierarchy.ts (DEMO_TREES): reporting tree
@@ -151,17 +158,19 @@ export const demoBootstrap: Bootstrap = {
     subscriptionActive: true,
   },
   modules: [...DEMO_MODULES],
-  permissions: [...FIELD_EMPLOYEE_PERMISSIONS],
+  permissions: [...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 200 },
   channels: ['MOBILE'],
   dataScope: 'OWN',
-  scopesByPermission: mockScopesByPermission(FIELD_EMPLOYEE_PERMISSIONS, 'OWN'),
+  scopesByPermission: mockScopesByPermission([...FIELD_EMPLOYEE_PERMISSIONS, ...DEMO_FIELD_GRANTS], 'OWN'),
   roles: [{ key: 'FIELD_EMPLOYEE', name: 'Field Employee' }],
   authzVersion: 1,
   policy: demoEffectivePolicy,
   mustAcceptLocationDisclosure: false,
   locationDisclosure: { currentVersion: AUTHZ_SEED.locationDisclosure.currentVersion },
   navigation: demoNavigation,
+  // PHASE10 §11.2: published standalone forms (demo: mockEntities.ts MOCK_SURVEY_FORM).
+  forms: [{ key: 'site_survey', version: 1, purpose: 'custom', updatedAt: '2026-12-01T00:00:00.000Z' }, { key: 'visit_order', version: 1, purpose: 'visit', updatedAt: '2026-12-01T00:00:00.000Z' }],
   hierarchy: { reporting: demoPosition(reportingPath, 4), territory: demoPosition(territoryPath, 2) },
   workflows: {
     visit: {
@@ -194,7 +203,8 @@ export const demoBootstrap: Bootstrap = {
   visitRules: {
     minDurationMin: 2, shortDurationAction: 'FLAG', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK',
     purposes: [
-      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
+      // P10-B1: the order form is offered (optional) on ORDER visits — the first demo visit
+      { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: 'visit_order', outcomeRequired: false, minDurationMin: null },
       { code: 'COLLECTION', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
       { code: 'SURVEY', photoMin: 1, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null },
     ],
@@ -204,6 +214,22 @@ export const demoBootstrap: Bootstrap = {
 /** Master lists added by Phase 7 (PHASE7_CONTRACT §0, seed A2.1): seed data, never read by screens directly. */
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
 export const demoMasters: { listKey: string; code: string; sort: number; labels: Labels; metadata?: Record<string, unknown> }[] = [
+  // Phase 9 / PHASE10 §1.2 lists (codes and metadata as prisma/seed-masters.ts)
+  { listKey: 'task_category', code: 'COLLECTION_FOLLOW_UP', sort: 1, labels: L('Collection follow-up', 'वसूली फ़ॉलो-अप', 'वसुली पाठपुरावा'), metadata: { evidence: { photo: false, gps: true } } },
+  { listKey: 'task_category', code: 'MERCHANDISING', sort: 3, labels: L('Merchandising', 'मर्चेंडाइज़िंग', 'मर्चेंडायझिंग'), metadata: { evidence: { photo: true, gps: true } } },
+  { listKey: 'task_category', code: 'STOCK_CHECKING', sort: 6, labels: L('Stock checking', 'स्टॉक जाँच', 'साठा तपासणी'), metadata: { evidence: { photo: true, gps: true } } },
+  { listKey: 'leave_type', code: 'CASUAL', sort: 1, labels: L('Casual', 'आकस्मिक', 'नैमित्तिक'), metadata: { halfDayAllowed: true, paid: true } },
+  { listKey: 'leave_type', code: 'SICK', sort: 2, labels: L('Sick', 'बीमारी', 'आजारपण'), metadata: { halfDayAllowed: true, paid: true, documentAfterDays: 2 } },
+  { listKey: 'expense_type', code: 'TA_DA', sort: 1, labels: L('TA / DA', 'टीए / डीए', 'टीए / डीए'), metadata: { distanceBased: true, receiptRequired: false } },
+  { listKey: 'expense_type', code: 'CLIENT_MEALS', sort: 4, labels: L('Client meals', 'ग्राहक भोजन', 'ग्राहक भोजन'), metadata: { distanceBased: false, receiptRequired: true } },
+  { listKey: 'expense_type', code: 'LODGING', sort: 3, labels: L('Lodging', 'ठहरना', 'निवास'), metadata: { distanceBased: false, receiptRequired: true } },
+  { listKey: 'expense_type', code: 'MISC', sort: 5, labels: L('Miscellaneous', 'विविध', 'इतर'), metadata: { distanceBased: false, receiptRequired: false } },
+  { listKey: 'work_type', code: 'FIELD', sort: 1, labels: L('Field work', 'फ़ील्ड कार्य', 'फील्ड काम') },
+  { listKey: 'work_type', code: 'OFFICE', sort: 2, labels: L('Office', 'ऑफ़िस', 'ऑफिस') },
+  { listKey: 'attendance_correction_reason', code: 'FORGOT_CHECK_IN', sort: 1, labels: L('Forgot to check in', 'चेक-इन करना भूल गए', 'चेक-इन करायला विसरलो') },
+  { listKey: 'attendance_correction_reason', code: 'FORGOT_CHECK_OUT', sort: 2, labels: L('Forgot to check out', 'चेक-आउट करना भूल गए', 'चेक-आउट करायला विसरलो') },
+  { listKey: 'attendance_correction_reason', code: 'NO_NETWORK', sort: 4, labels: L('No network', 'नेटवर्क नहीं', 'नेटवर्क नाही') },
+  { listKey: 'attendance_correction_reason', code: 'OTHER', sort: 7, labels: L('Other', 'अन्य', 'इतर'), metadata: { remarkRequired: true } },
   { listKey: 'customer_type', code: 'RETAILER', sort: 1, labels: L('Retailer', 'खुदरा विक्रेता', 'किरकोळ विक्रेता') },
   { listKey: 'customer_type', code: 'WHOLESALER', sort: 2, labels: L('Wholesaler', 'थोक विक्रेता', 'घाऊक विक्रेता') },
   { listKey: 'customer_type', code: 'DISTRIBUTOR', sort: 3, labels: L('Distributor', 'वितरक', 'वितरक') },
@@ -398,6 +424,24 @@ export function demoEmployeeProfileFor(userId: string): MeEmployeeProfile | null
 }
 
 /** Published custom fields of customers (PHASE6 §11.3 shape; GET /custom-fields/customer). */
+/** P10 §3.3 demo claim custom fields (custom_field_schemas target `claim`): optional, so the demo flows still submit. */
+export const demoClaimCustomFields = {
+  target: 'claim',
+  version: 1,
+  publishedAt: '2026-12-01T00:00:00.000Z',
+  wired: true,
+  schema: {
+    schemaVersion: 1,
+    fields: [
+      { key: 'tripPurpose', type: 'text', labels: L('Trip purpose', 'यात्रा का उद्देश्य', 'प्रवासाचा उद्देश'), maxLength: 200 },
+      { key: 'costCentre', type: 'dropdown', labels: L('Cost centre', 'लागत केंद्र', 'खर्च केंद्र'), options: [
+        { value: 'SALES', labels: L('Sales', 'बिक्री', 'विक्री') },
+        { value: 'SERVICE', labels: L('Service', 'सेवा', 'सेवा') },
+      ] },
+    ],
+  },
+};
+
 export const demoCustomerCustomFields = {
   target: 'customer',
   version: 1,
@@ -422,6 +466,7 @@ export function demoVisits(today: string) {
     id: `v-${today}-${i + 1}`,
     customerId: `c-${i + 1}`,
     plannedDate: today,
+    purposeCode: i === 0 ? 'ORDER' : null,
     sequence: i + 1,
     status: 'PLANNED',
     outcome: null,
@@ -471,7 +516,7 @@ export function demoPlans(today: string, week: readonly string[]): WorkPlanDetai
       itemType: 'VISIT', userId: 'u-1', userName: 'Rahul Patil', customerCode: `CUST-${String(c).padStart(4, '0')}`, customerName: names[c - 1]![0] ?? null,
       customerLat: null, customerLng: null, beatId: null, beatCode: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null,
       priorityCode: null, expectedOutcome: null, taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED',
-      originItemId: null, sourceItemId: null, state: 'PLANNED', visitId: null, visitStatus: null, origin: null, version: 1, ...p,
+      originItemId: null, originIssueId: null, sourceItemId: null, state: 'PLANNED', visitId: null, visitStatus: null, origin: null, version: 1, ...p,
     };
   };
   const weekDayItems = [1, 2, 3, 4, 5].map((n) => item({
@@ -498,7 +543,7 @@ export function demoPlans(today: string, week: readonly string[]): WorkPlanDetai
     nodeId: null, nodeName: null, ownerUserId: 'u-1', ownerName: 'Rahul Patil', parentPlanId: null, title: '', status: 'APPROVED',
     statusLabels: { en: 'Approved', hi: 'स्वीकृत', mr: 'मंजूर' }, statusCategory: 'IN_PROGRESS', workflowVersion: 1, locked: true, lockedReason: 'APPROVED',
     itemCount: p.items.length, visitCount: p.items.filter((i) => i.visitId).length, submittedAt: `${week[0]}T03:00:00.000Z`, approvedAt: `${week[0]}T03:30:00.000Z`,
-    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, origin: null, canDecide: false, version: 1, createdAt: `${week[0]}T03:00:00.000Z`, updatedAt: `${week[0]}T03:30:00.000Z`,
     notes: null, customData: {}, actions: [], editable: false, changeRequests: [], versions: [],
     // §11.9: the owner's effective planning policy (seed defaults).
     policy: { maxVisitsPerDay: 12, allowDuplicateVisits: false, carryForwardEscalateAfter: 3, reapproveOnEdit: true }, ...p,

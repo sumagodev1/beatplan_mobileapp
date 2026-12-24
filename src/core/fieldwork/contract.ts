@@ -70,6 +70,8 @@ export const trackingConfigSchema = z.object({
   uploadEveryMinutes: numOrNull,
   batchMaxSamples: z.number().catch(500),
   serverTime: isoOrNull,
+  /** Code review H1 #6: points older than this many days are dropped by the server (`dropped.tooOld`); default 90. */
+  rawRetentionDays: z.number().nullish().catch(null),
 });
 export type TrackingConfig = z.infer<typeof trackingConfigSchema>;
 
@@ -105,6 +107,18 @@ export const notificationItemSchema = z.object({
 export type NotificationItem = z.infer<typeof notificationItemSchema>;
 export type NotificationPage = { items: NotificationItem[]; nextCursor: string | null };
 export type NotificationStatusFilter = 'unread' | 'all';
+
+/** PHASE9 §2 / PHASE10 §11.5 settings: my channel choices per event. IN_APP and mandatory PUSH / EMAIL are locked. */
+export const NOTIFY_CHANNELS = ['IN_APP', 'PUSH', 'EMAIL', 'SMS', 'WHATSAPP'] as const;
+const prefChannel = z.object({ channel: z.string(), available: z.boolean().catch(false), enabled: z.boolean().catch(false), locked: z.boolean().catch(true) });
+const prefEvent = z.object({ eventCode: z.string(), labels: labels.catch({}), mandatory: z.boolean().catch(false), channels: z.array(z.unknown()).catch([]).transform((xs) => xs.flatMap((x) => { const r = prefChannel.safeParse(x); return r.success ? [r.data] : []; })) });
+export const notificationPreferencesSchema = z.object({
+  version: z.number().int().catch(1),
+  quietHours: z.object({ start: z.string().nullable().catch(null), end: z.string().nullable().catch(null), editable: z.boolean().catch(false) }).catch({ start: null, end: null, editable: false }),
+  events: z.array(z.unknown()).catch([]).transform((xs) => xs.flatMap((x) => { const r = prefEvent.safeParse(x); return r.success ? [r.data] : []; })),
+});
+export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
+export type NotificationPreferencesUpdate = { version: number; events: { eventCode: string; channel: string; enabled: boolean }[] };
 
 /** A page of the inbox: rows this build cannot read are skipped (one bad row never hides the others). */
 export function parseNotificationItems(raw: unknown): NotificationItem[] {
@@ -181,6 +195,8 @@ export const fileMetaSchema = z.object({
   purpose: z.string(),
   status: z.string(),
   flags: z.array(z.string()).catch([]),
+  /** The record the file is attached to (FileView.parent); a visit form's files hang under the form submission. */
+  parent: z.object({ type: z.string(), id: z.string() }).nullable().optional().catch(null),
 });
 export type FileMetaLite = z.infer<typeof fileMetaSchema>;
 
@@ -230,6 +246,9 @@ export const expenseClaimSchema = z.object({
   approvedAmount: numOrNull,
   itemCount: z.number().catch(0),
   violationCount: z.number().catch(0),
+  // Simulator round 3: the decision's reason (a rejected or returned claim says why). Asked of the backend; null until sent.
+  decidedByName: strOrNull,
+  decisionComment: strOrNull,
   version: z.number().catch(0),
 });
 export type ExpenseClaimRecord = z.infer<typeof expenseClaimSchema>;
@@ -246,6 +265,9 @@ export const leaveRequestSchema = z.object({
   status: z.string().catch(''),
   statusLabels: labels.nullable().catch(null),
   reason: strOrNull,
+  // Simulator round 3: the decision's reason (a rejection says why) — on the list, not only in the notification.
+  decidedByName: strOrNull,
+  decisionComment: strOrNull,
   version: z.number().catch(0),
 });
 export type LeaveRequestRecord = z.infer<typeof leaveRequestSchema>;

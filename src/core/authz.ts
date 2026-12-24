@@ -29,11 +29,24 @@ export function permissionsKnown(a: AuthzLike): boolean {
   return !!a && Array.isArray(a.permissions) && typeof a.authzVersion === 'number';
 }
 
+/**
+ * PHASE10 §11.1: a navigation key may hold `*` for exactly one key segment (`entity.*.view` ⇒ any
+ * `entity.<key>.view`) — same rule as the server's `holdsKey()` (src/rbac/navigation.ts).
+ */
+export function holdsKey(held: readonly string[], key: string): boolean {
+  if (!key.includes('*')) return held.includes(key);
+  const want = key.split('.');
+  return held.some((h) => {
+    const got = h.split('.');
+    return got.length === want.length && want.every((w, i) => w === '*' ? !!got[i] : w === got[i]);
+  });
+}
+
 /** Any of `keys` granted. No keys = no permission needed. Unknown permission set = allowed (server enforces). */
 export function hasAnyPermission(a: AuthzLike, keys: readonly string[] | null | undefined): boolean {
   if (!keys || keys.length === 0) return true;
   if (!permissionsKnown(a)) return true;
-  return keys.some((k) => a!.permissions!.includes(k));
+  return keys.some((k) => holdsKey(a!.permissions!, k));
 }
 
 /**
@@ -75,7 +88,7 @@ export const CAPABILITIES = Object.fromEntries(
  */
 export function gateAllows(a: AuthzLike, keys: readonly string[]): boolean {
   if (!permissionsKnown(a)) return true;
-  return keys.some((k) => a!.permissions!.includes(k));
+  return keys.some((k) => holdsKey(a!.permissions!, k));
 }
 
 export function can(a: AuthzLike, cap: Capability): boolean {
@@ -130,6 +143,8 @@ export function pushPermissionsFor(op: Pick<OutboxOperation, 'entity' | 'op'>): 
 // the seed does not have is an EMPTY set, i.e. denied once the permissions are known (never silently granted).
 export const PHASE9_GATE_KEYS = [
   'mobile.attendance.correction', 'mobile.leave', 'mobile.tasks', 'mobile.task.execute', 'mobile.expenses', 'mobile.expense.submit', 'mobile.tracking',
+  // PHASE10 §11.2.
+  'mobile.records', 'mobile.forms',
 ] as const;
 export type Phase9Gate = (typeof PHASE9_GATE_KEYS)[number];
 /** Any-of permission set of a Phase 9 gate (seed; [] when missing → denied). */
@@ -143,8 +158,10 @@ export const PHASE9_PUSH_GATE: Readonly<Record<string, Phase9Gate>> = {
   leave_request: 'mobile.leave',
   task: 'mobile.task.execute',
   expense_claim: 'mobile.expense.submit',
+  entity_record: 'mobile.records',
+  form_submission: 'mobile.forms',
 };
-export const PHASE9_PULL_GATE: Readonly<Record<string, Phase9Gate>> = { tasks: 'mobile.tasks', expenses: 'mobile.expenses', leave: 'mobile.leave' };
+export const PHASE9_PULL_GATE: Readonly<Record<string, Phase9Gate>> = { tasks: 'mobile.tasks', expenses: 'mobile.expenses', leave: 'mobile.leave', entity_records: 'mobile.records' };
 
 export const canRequestCorrection = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.attendance.correction'));
 export const canUseLeave = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.leave'));
@@ -152,6 +169,8 @@ export const canViewTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobil
 export const canExecuteTasks = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.task.execute'));
 export const canViewExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expenses'));
 export const canSubmitExpenses = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.expense.submit'));
+export const canUseRecords = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.records'));
+export const canFillForms = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.forms'));
 export const canBeTracked = (a: AuthzLike) => gateAllows(a, phase9GateSet('mobile.tracking'));
 
 /**
@@ -180,7 +199,12 @@ export const PLAN_CHANGE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobi
 export const TARGET_VIEW_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.targets'];
 export const ISSUE_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.issues'];
 export const canViewPlans = (a: AuthzLike) => gateAllows(a, PLAN_VIEW_PERMISSIONS);
+/** My own daily plan (PHASE10 §11.9.1): create, edit, send, take back. */
+export const PLAN_OWN_PERMISSIONS: readonly string[] = PERMISSION_GATES['mobile.plan.own'];
+export const canPlanOwnDay = (a: AuthzLike) => gateAllows(a, PLAN_OWN_PERMISSIONS);
 export const canViewTargets = (a: AuthzLike) => gateAllows(a, TARGET_VIEW_PERMISSIONS);
+/** Activity of a customer (PHASE10 §11.9.2): visits of colleagues are in it, so it needs the record permission itself. */
+export const canViewCustomerActivity = (a: AuthzLike) => gateAllows(a, ['customer.record.view']);
 /** Issues: one gate for list / read / raise / reply (the server checks every route against `mobile.issues`). */
 export const canUseIssues = (a: AuthzLike) => gateAllows(a, ISSUE_PERMISSIONS);
 /** Effective policy that lets field users propose plan changes (seed default true; PHASE8 §11.0). */
@@ -305,17 +329,25 @@ export function forbiddenInfo(op: Pick<OutboxOperation, 'lastErrorCode' | 'lastE
  * bootstrap now allows them: the disclosure was accepted, or the missing permission was granted.
  * A FORBIDDEN without a known permission is left for the user's manual Retry.
  */
+export const FIELD_WORK_NOT_STARTED_REASON = 'FIELD_WORK_NOT_STARTED';
 export function releasableForbiddenOps<
   T extends Pick<OutboxOperation, 'operationId' | 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
 >(
   ops: readonly T[],
   a: AuthzLike,
+  ctx: { fieldWorkConfirmedOn?: ReadonlySet<string> } = {},
 ): T[] {
+  const started = ctx.fieldWorkConfirmedOn ?? new Set<string>();
   return ops.filter((op) => {
     if (op.status !== 'BLOCKED_BY_POLICY' && op.status !== 'FAILED') return false;
     const info = forbiddenInfo(op);
     if (!info) return false;
     if (info.reason === LOCATION_DISCLOSURE_REASON) return !needsLocationDisclosure(a);
+    // Review M11: lifted once the day's "Start field work" is accepted (details.dayId; any confirmed day when absent).
+    if (info.reason === FIELD_WORK_NOT_STARTED_REASON) {
+      const dayId = typeof (op.lastErrorDetails as Record<string, unknown> | null)?.dayId === 'string' ? ((op.lastErrorDetails as Record<string, unknown>).dayId as string) : null;
+      return dayId ? started.has(dayId) : started.size > 0;
+    }
     // details.permission is the first key of the server's any-of set: holding ANY key of that set is enough.
     if (info.permission) return permissionsKnown(a) && hasAnyPermission(a, [info.permission, ...pushPermissionsFor(op)]);
     return false;

@@ -28,6 +28,13 @@ name: Offline visit → app killed → reopen → sync without duplicates
     id: "visit-complete"
 - tapOn:
     id: "outcome-ORDER"
+# PHASE10 N.9: photo + signature evidence travel with the completion
+- tapOn:
+    id: "visit-photos-add-camera"
+- tapOn:
+    id: "visit-signature-sign"
+- tapOn:
+    id: "visit-signature-pad-done"
 - tapOn:
     id: "visit-submit"
 - tapOn:
@@ -35,6 +42,9 @@ name: Offline visit → app killed → reopen → sync without duplicates
 - assertVisible:
     id: "sync-tab-queue-count"
     text: "2"
+# Evidence files wait for the visit (sync centre file rows)
+- assertVisible:
+    id: "sync-files-pending"
 # Kill the app with work pending
 - stopApp
 - launchApp

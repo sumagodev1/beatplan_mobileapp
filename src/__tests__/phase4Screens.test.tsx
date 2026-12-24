@@ -16,7 +16,7 @@ import SyncCentre from '../app/(app)/(tabs)/sync';
 import { PermissionDenied, useFieldAction } from '../ui/permissionGate';
 import { FloatingTabBar } from '../ui/FloatingTabBar';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Avatar, Body, HEADING_MAX_FONT_SCALE, MenuButton, ScreenHeader, Title } from '../ui/components';
+import { Avatar, Body, HEADING_MAX_FONT_SCALE, MenuButton, OFFLINE_BANNER_LINES, OFFLINE_BANNER_MAX_FONT_SCALE, OfflineBanner, ScreenHeader, Title } from '../ui/components';
 import { DrawerContext } from '../ui/drawerContext';
 
 jest.mock('expo-router', () => {
@@ -336,6 +336,28 @@ describe('Dynamic Type at the accessibility sizes (mobile-tester P4)', () => {
   it('the fixed dark header (subtitle too) is capped: at AX5 it covered the whole screen (mobile-tester P5)', () => {
     render(<ScreenHeader title="Profile" subtitle="Your account and app settings" />);
     expect(screen.getByText('Your account and app settings').props.maxFontSizeMultiplier).toBe(HEADING_MAX_FONT_SCALE);
+  });
+
+  it('simulator round 4 L2: the offline banner stays a strip at the largest text size (capped scale, at most 3 lines, whole sentence read out)', () => {
+    useApp.setState({ online: false });
+    render(<OfflineBanner />);
+    const text = screen.getByTestId('offline-banner-text');
+    expect(text.props.maxFontSizeMultiplier).toBe(OFFLINE_BANNER_MAX_FONT_SCALE);
+    expect(OFFLINE_BANNER_MAX_FONT_SCALE).toBeLessThanOrEqual(HEADING_MAX_FONT_SCALE);
+    expect(text.props.numberOfLines).toBe(OFFLINE_BANNER_LINES);
+    expect(screen.getByTestId('offline-banner').props.accessibilityLabel).toBe(tr('network.offline'));
+    useApp.setState({ online: true });
+  });
+
+  it('simulator round 4 L2: the Sync tab number keeps its size (never cut at the largest text size); the label says it', () => {
+    useApp.setState({ counts: { pending: 0, failed: 120, conflicts: 0, blocked: 0, held: 0 } });
+    render(<FloatingTabBar {...tabProps()} />);
+    const n = screen.getByTestId('tab-sync-badge-text');
+    expect(n.props.allowFontScaling).toBe(false);
+    expect(n.props.numberOfLines).toBe(1);
+    expect(n).toHaveTextContent('99+');
+    expect(screen.getByTestId('tab-sync-badge').props.style).toMatchObject({ minHeight: 18 });
+    expect(screen.getByTestId('tab-sync').props.accessibilityLabel).toContain(tr('tabs.badge', { count: 120 }));
   });
 
   it('avatar initials inside the fixed circle do not scale (they overflowed it)', () => {

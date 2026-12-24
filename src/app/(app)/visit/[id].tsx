@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
-import { Linking } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Alert, Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { actions, repos, useApp } from '../../../core/app';
+import { actions, draftKey, followUpModules, repos, useApp, useOrgToday, visitFormDraftKey } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -10,6 +10,7 @@ import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButto
 import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
+import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { Sheet } from '../../../ui/forms/pickers';
 import { InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
@@ -20,11 +21,20 @@ import { useMasters } from '../../../ui/customers';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 import { LocatingNotice, useLocate } from '../../../ui/locate';
 import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
+import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, visitRequirementsFor } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, radiusVerdict, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
+import { EMPTY_FOLLOW_UP, followUpKinds, followUpResult, followUpWire, requestedFollowUp, type FollowUpDraft } from '../../../core/fieldwork/followUp';
+import { FollowUpResultLine, FollowUpSection } from '../../../ui/visitFollowUp';
+import { orgDayOf, orgTimeZone } from '../../../core/orgTime';
+import { locationPermission } from '../../../core/location';
 import { RecordFlags } from '../../../ui/recordFlags';
+import type { NewFileRef } from '../../../core/fieldwork/files';
+import { EvidenceStrip } from '../../../ui/fieldwork';
+import { SignatureSheet } from '../../../ui/signaturePad';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -45,6 +55,7 @@ export default function VisitScreenRoute() {
 }
 
 /** Days after the visit searched for the follow-up of moved work (the plans pull keeps about five weeks). */
+const FOLLOW_UP_LISTS = [MASTER_LIST.visitPurpose, MASTER_LIST.taskCategory];
 const FOLLOW_UP_DAYS = 42;
 
 function VisitScreen() {
@@ -53,12 +64,16 @@ function VisitScreen() {
   const wf = useApp((s) => s.bootstrap?.workflows.visit);
   // H3a: effective visit policy from the bootstrap (minimum duration, evidence) — warned before submitting.
   const visitPolicy = useApp((s) => s.bootstrap?.policy?.visit);
+  const radiusFallback = useApp((s) => s.bootstrap?.policies?.visitRadiusMeters ?? null);
+  const [noFix, setNoFix] = useState<{ rule: RadiusRule; reason: NoFixReason } | null>(null);
   const visitRules = useApp((s) => s.bootstrap?.visitRules);
   const theme = useTheme();
   // PHASE4 §7: check-in / outcome need visit.record.create; without it the visit is view-only. They are field actions
   // (location disclosure first).
   const canAct = useCan('visit.execute');
   const meId = useApp((s) => s.bootstrap?.user.id ?? null);
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
+  const followUpKindsOn = useApp((s) => followUpKinds(followUpModules(s.bootstrap)).join(','));
   const { locating, locate, skip } = useLocate();
   const plansOn = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'beat_planning') && canViewPlans(s.bootstrap));
   const fieldAction = useFieldAction();
@@ -81,26 +96,166 @@ function VisitScreen() {
     // H3a: the purpose's master metadata overrides the visit policy (photoMin, minDurationMin, signatureRequired).
     const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
     const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
-    return { visit, customer, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null };
-  }, [id, plansOn]);
+    // PHASE10 §4: my JOINT participation (joined from a team member's day) — "Leave joint visit".
+    // Sim run 2 H1: the active participants decide (role JOINT alone came on every team visit).
+    const joint = joinedByMe(extras as never, meId);
+    const leaving = joint ? (await actions.technicalVisitOps())[id]?.action === 'leave_joint' : false;
+    // P10-B2: the follow-up asked at Complete and what the server made of it (a task for this visit, a plan item).
+    const asked = requestedFollowUp(extras);
+    const askedResult = visit && asked
+      ? followUpResult(asked, {
+          synced: visit.syncStatus === 'SYNCED',
+          visitId: visit.id,
+          customerId: visit.customerId,
+          planItemIds: planItem ? [planItem.id, planItem.sourceItemId, planItem.originItemId].filter((x): x is string => !!x) : [],
+          tasks: asked.kind === 'TASK' ? (await repos.fieldRecords.list('task')).map((r) => ({ id: r.id, visitId: typeof r.record.visitId === 'string' ? r.record.visitId : null, dueAt: typeof r.record.dueAt === 'string' ? r.record.dueAt : null })) : [],
+          items: asked.kind === 'VISIT' ? (await repos.plans.overlapping(asked.date, addDays(asked.date, FOLLOW_UP_DAYS))).flatMap((p) => p.items) : [],
+          dayOf: (iso) => orgDayOf(zone, new Date(iso)),
+        })
+      : null;
+    // Sim run 2 L8: a team member's customer that is not on this phone: the name the visit carries, if any.
+    const carriedName = typeof extras.customerName === 'string' && extras.customerName ? extras.customerName : null;
+    // Simulator round 5 H3: a completion the server refused for something added here (photos, form, minimum time …).
+    const fix = visit ? await actions.refusedCompletion(visit.id) : null;
+    return { visit, customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+  }, [id, plansOn, meId, zone]);
+  const today = useOrgToday();
+  const online = useApp((s) => s.online);
+  // P10-B1: what Complete needs (policy + purpose + the completing transition's evidence.form), known before opening it.
+  const needs = useMemo(() => {
+    const v = data?.visit;
+    if (!v || !wf) return null;
+    return withTransitionForm(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), (transitionFor(wf, v.status, 'complete') ?? wf.transitions.find((x) => x.action === 'complete'))?.evidence?.form);
+  }, [data, wf, visitRules, visitPolicy]);
+  const formKey = needs?.form?.key ?? null;
+  const formRequired = needs?.form?.required ?? false;
+  const formNeed = useMemo(() => (formKey ? { key: formKey, required: formRequired } : null), [formKey, formRequired]);
   const planMasters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(planMasters.labelOf);
 
   const [mode, setMode] = useState<'complete' | 'missed' | null>(null);
   // H3a: the duration warning is measured when the Complete form opens (render stays pure).
   const [completeOpenedAt, setCompleteOpenedAt] = useState(0);
+  // Simulator H10: the duration is measured live while the form is open (a ticking clock), not frozen at opening.
+  const [clock, setClock] = useState(0);
+  // Simulator M11: the opened form (and any error after Submit) is scrolled into view.
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const showForm = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80);
+  // Sim run 2 L2: opening Complete / Missed shows the START of the form (its first question), not its end; an error
+  // after Submit still scrolls to the message at the end.
+  const formTop = useRef<number | null>(null);
+  const showFormTop = () => setTimeout(() => (formTop.current !== null ? scroller.current?.scrollTo({ y: Math.max(0, formTop.current - spacing.md), animated: true }) : undefined), 80);
+  useEffect(() => {
+    if (mode) showFormTop();
+    else formTop.current = null;
+  }, [mode]);
+  useEffect(() => {
+    if (mode !== 'complete') return;
+    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [mode]);
   const openComplete = () => {
     setCompleteOpenedAt(Date.now());
     setMode('complete');
+    // Review 3bcfab4 #3: a completion put back in progress left all it carried in the draft — Complete brings it back.
+    void actions.loadDraft(draftKey('visit', 'complete', id)).then((d) => d && restoreDraft.current?.(d), () => undefined);
   };
+  const restoreDraft = useRef<((d: NonNullable<Awaited<ReturnType<typeof actions.loadDraft>>>) => void) | null>(null);
   /** The generic workflow action waiting for confirmation (+ its reason) in the confirm sheet. */
   const [pending, setPending] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  // P10-B2: optional follow-up asked at Complete.
+  const [followUp, setFollowUp] = useState<FollowUpDraft>(EMPTY_FOLLOW_UP);
+  const [followUpErrors, setFollowUpErrors] = useState<Record<string, string>>({});
+  const followUpMasters = useMasters(FOLLOW_UP_LISTS);
+  // PHASE10 N.9: completion evidence captured on the phone (photos / signature / documents), queued with the visit.
+  const [photos, setPhotos] = useState<NewFileRef[]>([]);
+  const [signature, setSignature] = useState<NewFileRef | null>(null);
+  const [docs, setDocs] = useState<NewFileRef[]>([]);
+  const [signing, setSigning] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [formErrorsShown, setFormErrorsShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fieldError = useFieldError(errors);
+  // Review M5: the completion form and its evidence are autosaved while it is open (an app kill while the camera is
+  // open loses nothing); reopening the visit reopens the form with what was captured.
+  const dKey = draftKey('visit', 'complete', id);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const completeSnap = useMemo(
+    () => (mode === 'complete' ? { values: { choice, notes, followUp }, files: [...photos, ...(signature ? [signature] : []), ...docs].map((f) => ({ ...f, slot: photos.includes(f) ? 'photo' : docs.includes(f) ? 'doc' : 'signature' })) } : null),
+    [mode, choice, notes, followUp, photos, signature, docs],
+  );
+  const autosave = useDraftAutosave(dKey, completeSnap, draftLoaded && mode === 'complete', { auto: true });
+  /** Puts a saved Complete draft back on screen (after an app kill, or a refused completion opened again). */
+  const applyDraft = useCallback((d: Awaited<ReturnType<typeof actions.loadDraft>>) => {
+    if (d) {
+      const v = d.values as { choice?: string | null; notes?: string; followUp?: FollowUpDraft };
+      const of = (want: string) =>
+        d.files.filter((f) => (f as NewFileRef & { slot?: string }).slot === want).map((f) => {
+          const { slot: _slot, ...ref } = f as NewFileRef & { slot?: string };
+          return ref as NewFileRef;
+        });
+      setChoice(v.choice ?? null);
+      setNotes(v.notes ?? '');
+      setFollowUp(v.followUp ? { ...EMPTY_FOLLOW_UP, ...v.followUp } : EMPTY_FOLLOW_UP);
+      setPhotos(of('photo'));
+      setDocs(of('doc'));
+      setSignature(of('signature')[0] ?? null);
+      setCompleteOpenedAt(Date.now());
+      setMode('complete');
+      setDraftRestored(true);
+    }
+    setDraftLoaded(true);
+  }, []);
+  useEffect(() => {
+    restoreDraft.current = applyDraft;
+  }, [applyDraft]);
+  useEffect(() => {
+    let alive = true;
+    void actions.loadDraft(dKey).then(
+      (d) => alive && applyDraft(d),
+      () => alive && setDraftLoaded(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [dKey, applyDraft]);
+  /** Simulator round 5 H3: the refused completion comes back into Complete with all it carried. */
+  const reopenFix = async () => {
+    if (!data?.fix) return;
+    setErr(null);
+    if (await actions.reopenRefusedCompletion(data.fix.operationId).catch(() => false)) applyDraft(await actions.loadDraft(dKey).catch(() => null));
+  };
+
+  /**
+   * Review 3bcfab4 #3: the refused completion cannot be fixed now (a signature and the customer gone): taken back,
+   * confirmed — everything entered stays in the visit's drafts; Missed and the other steps work again.
+   */
+  const confirmWithdraw = () => {
+    const fix = data?.fix;
+    if (!fix) return;
+    Alert.alert(t('visit.fix.withdrawTitle'), t('visit.fix.withdrawBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('visit.fix.withdrawConfirm'),
+        onPress: () => {
+          void (async () => {
+            setErr(null);
+            const done = await actions.withdrawRefusedCompletion(fix.operationId).catch(() => false);
+            if (!done) setErr(t('visit.fix.withdrawFailed'));
+            reload();
+          })();
+        },
+      },
+    ]);
+  };
+
+  const vf = useVisitForm(id, formNeed, mode === 'complete', today);
+  /** Review 2 #4: the person already said to complete without the saved answers of a form that cannot be shown. */
+  const formDraftAsked = useRef(false);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/beat'));
   const bare = (body: ReactNode) => (
@@ -121,6 +276,50 @@ function VisitScreen() {
   const workflowActs = availableActions(wf, visit.status);
   /** The device position for this step: "Getting location…" while waiting; skippable when the step needs no GPS. */
   const where = (action: string) => locate(needsGps(transitionFor(wf, visit.status, action)));
+  /**
+   * Simulator H8: check-in with the organization's radius rule. No position (refused / never asked / no fix) is never
+   * skipped silently: BLOCK → no check-in, with how to fix it; FLAG → a visible warning first, then the check-in goes
+   * without a position and the server records NO_FIX.
+   */
+  const flow = wf;
+  async function checkIn(withoutLocation = false) {
+    const rule = radiusRuleOf(visitPolicy, radiusFallback, data?.customer);
+    const reason = noFix?.reason ?? null;
+    setNoFix(null);
+    if (withoutLocation) {
+      await run(async () => actions.checkInVisit(visit!.id, null, reason));
+      return;
+    }
+    const tr = transitionFor(flow, visit!.status, 'check_in');
+    const loc = await locate(needsGps(tr) || !!rule, !!rule);
+    if (!loc && rule) {
+      const reason: NoFixReason = (await locationPermission().catch(() => 'undetermined')) === 'granted' ? 'UNAVAILABLE' : 'PERMISSION_DENIED';
+      setNoFix({ rule, reason });
+      return;
+    }
+    // Sim run 2 M1: the server's radius rule, on the phone at once (both positions are known). BLOCK: no check-in, the
+    // distance and the limit said; FLAG: asked first (the server flags it).
+    let verdict = loc && rule ? radiusVerdict(rule, loc, data?.customer) : null;
+    // Code review 3 G: before refusing, online, the customer's newest position (moved on the web) is fetched (a short
+    // wait); offline the phone's copy decides as before.
+    if (verdict && !verdict.inside && rule!.action === 'BLOCK' && online && visit) {
+      setBusy(true);
+      const fresh = await actions.freshCustomer(visit.customerId).catch(() => null);
+      setBusy(false);
+      const again = fresh && loc ? radiusVerdict(rule!, loc, fresh) : null;
+      if (again) verdict = again;
+    }
+    if (verdict && !verdict.inside) {
+      const text = t('errors.field.OUT_OF_RADIUS_m', { distance: verdict.distanceM, radius: Math.round(rule!.radiusM) });
+      if (rule!.action === 'BLOCK') return setErr(text);
+      Alert.alert(t('visit.radius.flagTitle'), `${text} ${t('visit.radius.flagBody')}`, [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('visit.radius.checkInAnyway'), onPress: () => void run(async () => actions.checkInVisit(visit!.id, loc)) },
+      ]);
+      return;
+    }
+    await run(async () => actions.checkInVisit(visit!.id, loc));
+  }
   const acts = canExecute ? workflowActs : [];
   const opts = (list: { code: string; labels: Record<string, string | undefined> }[]) => list.map((m) => ({ value: m.code, label: label(m.labels, i18n.language, m.code) }));
 
@@ -156,12 +355,93 @@ function VisitScreen() {
     setErrors({});
   };
 
+  const requirements = () => needs ?? visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta });
+  // Review 3bcfab4 #7: a refused completion sent again keeps its recorded time (unless it ends now): the minimum is
+  // measured at that time, as the server will.
+  const fix = data?.fix ?? null;
+  const warnings = (at = Math.max(completeOpenedAt, clock)) =>
+    completionWarnings(requirements(), { checkInAt: visit?.checkInAt ?? null, now: fix && !fix.retimed ? fixTime(fix.at, at) : at, photos: photos.length, signature: !!signature });
+
   async function submit() {
     if (mode === 'complete') {
       const v = validate(visitCompleteSchema, { outcome: choice ?? '', notes });
-      if (!v.ok) return setErrors(v.errors);
+      if (!v.ok) {
+        showForm();
+        return setErrors(v.errors);
+      }
+      // Evidence the policy BLOCKs on is asked for here, before anything is queued (the server checks again).
+      // Simulator H10: measured at the moment of Submit; the message names what blocks (time, photos, signature).
+      const blocking = warnings(Date.now()).filter((w) => w.blocking);
+      setClock(Date.now());
+      if (blocking.length) {
+        showForm();
+        const shortOnly = blocking.every((w) => w.key.startsWith('visit.warn.short'));
+        return setErrors({ evidence: { key: shortOnly ? 'visit.tooShort' : 'visit.evidenceMissing' } } as FieldErrors);
+      }
+      // P10-B1: the purpose's form — a required one that is not on the phone / not offered blocks; its engine errors
+      // (required, ranges, required-if …) are shown on the fields before anything is queued.
+      if (vf.opening) {
+        showForm();
+        return setErrors({ evidence: { key: 'visitForm.blockedLoading' } } as FieldErrors);
+      }
+      if (vf.blocked) {
+        showForm();
+        return setErrors({ evidence: { key: vf.status === 'UNAVAILABLE' ? 'visitForm.blockedUnavailable' : 'visitForm.blockedNotCached' } } as FieldErrors);
+      }
+      // Review 2 #4: an optional form that cannot be shown here, with answers saved earlier: they are not sent — asked
+      // first; the saved answers stay on the phone either way.
+      if (vf.need && vf.status !== 'READY' && !formDraftAsked.current) {
+        const saved = (await actions.loadDraft(visitFormDraftKey(visit!.id, vf.need.key)).catch(() => null)) ?? (await actions.loadDraft(visitFormDraftKey(visit!.id, null)).catch(() => null));
+        if (saved && Object.keys(saved.values).length) {
+          Alert.alert(t('visitForm.savedNotSentTitle'), t('visitForm.savedNotSentBody'), [
+            { text: t('common.cancel'), style: 'cancel' },
+            {
+              text: t('visitForm.completeWithout'),
+              onPress: () => {
+                formDraftAsked.current = true;
+                void submit();
+              },
+            },
+          ]);
+          return;
+        }
+      }
+      const formIssues = vf.errors();
+      if (formIssues.length) {
+        setFormErrorsShown(true);
+        showForm();
+        return setErrors({ evidence: { key: 'visitForm.fixErrors', params: { count: formIssues.length } } } as FieldErrors);
+      }
+      // P10-B2: a follow-up needs a day from today on (the server moves an earlier day; the phone asks first).
+      const fu = followUpWire(followUp, today);
+      setFollowUpErrors(fu.errors);
+      if (Object.keys(fu.errors).length) {
+        showForm();
+        return setErrors({ evidence: { key: 'followUp.err.fix' } } as FieldErrors);
+      }
       setErrors({});
-      if (await run(async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete')))) goBack();
+      const form = vf.wire();
+      const extras = {
+        ...(form ? { form } : {}),
+        ...(fu.wire ? { followUp: fu.wire } : {}),
+        ...(photos.length ? { photoFileIds: photos.map((f) => f.id) } : {}),
+        ...(signature ? { signatureFileId: signature.id } : {}),
+        ...(docs.length ? { documentFileIds: docs.map((f) => f.id) } : {}),
+      };
+      const files = [...photos, ...(signature ? [signature] : []), ...docs];
+      // Review 2 #17: autosave stops only once the completion is queued (a refusal here keeps the last edits saved).
+      const fix = data?.fix ?? null;
+      const send = fix
+        ? // review 3bcfab4 #1: a new position only when it is part of what changes (GPS missing / the visit ends now)
+          async () => actions.resendCompletion(fix.operationId, v.data.outcome, v.data.notes, fix.place ? await locate(fix.gps) : null, extras, files, vf.session.files)
+        : async () => actions.completeVisit(visit!.id, v.data.outcome, v.data.notes, await where('complete'), extras, files, vf.session.files);
+      if (await run(send)) {
+        vf.session.settle();
+        // an autosave that ran while the completion was queued must not bring the sent answers back
+        if (form) await vf.session.discard().catch(() => undefined);
+        await autosave.clear();
+        goBack();
+      }
     } else if (mode === 'missed') {
       // PHASE8 §3: the remark is required when the chosen reason's master metadata says so (tenant data).
       const needsRemark = (code: string) => remarkRequired(data?.reasons.find((r) => r.code === code));
@@ -188,6 +468,16 @@ function VisitScreen() {
   const pendingTarget = pendingTransition ? stateOf(wf, pendingTransition.to) : undefined;
   const pendingDestructive = pendingTarget?.category === 'CANCELLED';
 
+  // P10-B1: shown on the visit before Complete is opened.
+  const needList = needs
+    ? [
+        ...(needs.form ? [t(needs.form.required ? 'visitForm.needForm' : 'visitForm.needFormOptional')] : []),
+        ...(needs.photoMin > 0 ? [t('visitForm.needPhotos', { count: needs.photoMin })] : []),
+        ...(needs.signatureRequired ? [t('visitForm.needSignature')] : []),
+        ...(needs.minDurationMin ? [t('visitForm.needMinutes', { count: needs.minDurationMin })] : []),
+      ]
+    : [];
+  const needsText = needList.length ? t('visitForm.needs', { list: needList.join(' · ') }) : null;
   const customer = data?.customer;
   // H3: closed here but not taken by the server → "waiting to sync" / "refused — action needed" (server wins).
   const phase = visitPhase(wf, visit.status, visit.syncStatus);
@@ -204,7 +494,38 @@ function VisitScreen() {
     ) : mode !== null ? (
       <>
         <Button testID="visit-submit" title={t('visit.submit')} loading={busy} onPress={submit} />
-        <Button title={t('common.cancel')} variant="ghost" onPress={() => setMode(null)} />
+        <Button
+          testID="visit-cancel"
+          title={t('common.cancel')}
+          variant="ghost"
+          onPress={() => {
+            const close = () => {
+              if (mode === 'complete') {
+                setFollowUp(EMPTY_FOLLOW_UP);
+                setFollowUpErrors({});
+                void autosave.clear();
+                void vf.session.discard();
+                setFormErrorsShown(false);
+              }
+              setMode(null);
+            };
+            // Review 2 #16: Cancel throws away what was filled in Complete (outcome, notes, form answers, follow-up,
+            // evidence) — asked first.
+            const filled = mode === 'complete' && (!!choice || !!notes.trim() || !!followUp.kind || photos.length > 0 || !!signature || docs.length > 0 || vf.filled);
+            if (!filled) return close();
+            // Review 3bcfab4 #8: fixing a refused completion — nothing is lost by stopping (the refused one keeps it all).
+            if (mode === 'complete' && data?.fix) {
+              return Alert.alert(t('visit.fix.cancelTitle'), t('visit.fix.cancelBody'), [
+                { text: t('visit.keepEditing'), style: 'cancel' },
+                { text: t('visit.fix.cancelConfirm'), style: 'destructive', onPress: close },
+              ]);
+            }
+            Alert.alert(t('visit.cancelCompleteTitle'), t('visit.cancelCompleteBody'), [
+              { text: t('visit.keepEditing'), style: 'cancel' },
+              { text: t('visit.discardCompletion'), style: 'destructive', onPress: close },
+            ]);
+          }}
+        />
       </>
     ) : primary === 'check_in' ? (
       <CtaBar
@@ -213,7 +534,7 @@ function VisitScreen() {
         title={t('visit.checkIn')}
         subtitle={customer?.name ?? null}
         loading={busy}
-        onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))}
+        onPress={() => fieldAction(() => checkIn())}
       />
     ) : primary === 'complete' ? (
       <CtaBar testID="visit-complete" icon="check" title={t('visit.complete')} subtitle={customer?.name ?? null} onPress={() => fieldAction(() => openComplete())} />
@@ -222,10 +543,11 @@ function VisitScreen() {
   return (
     <Screen
       testID="visit-screen"
+      scrollRef={scroller}
       footer={footer}
       header={
         <ScreenHeader
-          title={customer?.name ?? '—'}
+          title={customer?.name ?? data?.carriedName ?? t('visit.customerNotHere')}
           subtitle={customer?.address ?? null}
           onBack={goBack}
           backTestID="visit-header-back"
@@ -240,9 +562,9 @@ function VisitScreen() {
     >
       <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
         <FeatureChip icon="route" caption={t('visit.stop')} value={visit.sequence != null ? String(visit.sequence) : '—'} />
-        <FeatureChip icon="flag" caption={t('visit.status')} value={statusLabel} />
+        <FeatureChip testID="visit-status-tile" icon="flag" caption={t('visit.status')} value={statusLabel} lines={4} />
         <FeatureChip icon="clock" caption={t('visit.time')} value={time} />
-        <FeatureChip icon="cloudUpload" caption={t('visit.sync')} value={t(`status.${visit.syncStatus}`)} />
+        <FeatureChip icon="cloudUpload" caption={t('visit.sync')} value={t(`status.${visit.syncStatus}`)} lines={3} />
       </Row>
 
       <SectionTitle title={t('visit.overview')} />
@@ -258,15 +580,55 @@ function VisitScreen() {
         <PlanHistoryLine text={data?.planItem ? historyText(data.planItem) : null} testID="visit-plan-history" />
         <RecordFlags flags={data?.flags ?? []} testID="visit-flags" />
         {data?.followUp ? <PlanHistoryLine text={t(data.followUp.key, { day: formatDay(data.followUp.date, i18n.language) })} testID="visit-follow-up" /> : null}
+        <FollowUpResultLine result={data?.askedResult ?? null} />
+        {(acts.includes('complete') || acts.includes('check_in')) && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
       </Card>
-      {!own ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
+      {!own && !data?.joint ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
+      {!own && data?.joint ? (
+        <View style={{ gap: spacing.sm }}>
+          <InfoNotice testID="visit-joint" title={t('visit.joint.title')} body={data.leaving ? t('visit.joint.leaving') : t('visit.joint.body')} />
+          {!data.leaving ? (
+            <Button testID="visit-leave-joint" variant="secondary" icon="logout" title={t('visit.joint.leave')} loading={busy} onPress={() => void run(async () => actions.leaveJointVisit(visit.id, await locate(false)))} />
+          ) : null}
+        </View>
+      ) : null}
       <InlineError testID="visit-error" message={err} />
+      {noFix ? (
+        <Card testID={`visit-nofix-${noFix.rule.action === 'BLOCK' ? 'block' : 'flag'}`}>
+          <Body style={{ color: noFix.rule.action === 'BLOCK' ? theme.danger : theme.warning, fontWeight: '700' }}>
+            {t(noFix.rule.action === 'BLOCK' ? 'visit.noFix.blockTitle' : 'visit.noFix.flagTitle')}
+          </Body>
+          <Body>
+            {t(noFix.reason === 'PERMISSION_DENIED' ? 'visit.noFix.denied' : 'visit.noFix.unavailable')}{' '}
+            {t(noFix.rule.action === 'BLOCK' ? 'visit.noFix.blockBody' : 'visit.noFix.flagBody', { radius: noFix.rule.radiusM })}
+          </Body>
+          <Row style={{ flexWrap: 'wrap' }}>
+            <Button testID="visit-nofix-retry" variant="secondary" icon="refresh" title={t('visit.noFix.retry')} loading={busy} onPress={() => void checkIn()} />
+            {noFix.reason === 'PERMISSION_DENIED' ? <Button testID="visit-nofix-settings" variant="secondary" icon="settings" title={t('visit.noFix.settings')} onPress={() => void Linking.openSettings()} /> : null}
+            {noFix.rule.action === 'FLAG' ? <Button testID="visit-nofix-continue" variant="danger" title={t('visit.noFix.continue')} loading={busy} onPress={() => void checkIn(true)} /> : null}
+          </Row>
+        </Card>
+      ) : null}
 
+      {data?.fix && own ? (
+        <Card testID="visit-fix">
+          <Body style={{ color: theme.danger, fontWeight: '700' }}>{t('visit.fix.title')}</Body>
+          <Body>{mode === 'complete' ? t('visit.fix.formNote') : t('visit.fix.body')}</Body>
+          {data.fix.missing.map((k) => (
+            <Body key={k} testID={`visit-fix-kind-${k}`} muted>
+              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+            </Body>
+          ))}
+          {data.fix.retimed ? <Body testID="visit-fix-ends-now">{t('visit.fix.endsNow')}</Body> : null}
+          {mode === null ? <Button testID="visit-fix-open" icon="checklist" title={t('visit.fix.open')} onPress={() => fieldAction(() => void reopenFix())} /> : null}
+          {mode === null ? <Button testID="visit-fix-withdraw" variant="secondary" title={t('visit.fix.withdraw')} loading={busy} onPress={() => fieldAction(() => confirmWithdraw())} /> : null}
+        </Card>
+      ) : null}
       {mode === null ? (
         <>
           {acts.includes('check_in') && primary !== 'check_in' ? (
-            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => run(async () => actions.checkInVisit(visit.id, await where('check_in'))))} />
+            <Button testID="visit-check-in" title={t('visit.checkIn')} loading={busy} onPress={() => fieldAction(() => checkIn())} />
           ) : null}
           {acts.includes('complete') && primary !== 'complete' ? <Button testID="visit-complete" title={t('visit.complete')} onPress={() => fieldAction(() => openComplete())} /> : null}
           {acts.includes('mark_missed') ? <Button testID="visit-missed" icon="flag" title={t('visit.markMissed')} variant="secondary" onPress={() => fieldAction(() => setMode('missed'))} /> : null}
@@ -277,6 +639,11 @@ function VisitScreen() {
           {own && !primary && !acts.includes('mark_missed') && !otherActs.length && (canExecute || !workflowActs.length) ? <Body muted>{t('visit.noActions')}</Body> : null}
         </>
       ) : (
+        <View testID="visit-form-panel" onLayout={(e) => {
+          const first = formTop.current === null;
+          formTop.current = e.nativeEvent.layout.y;
+          if (first) showFormTop();
+        }}>
         <Card>
           <Choice
             testIDPrefix={mode === 'complete' ? 'outcome' : 'reason'}
@@ -296,15 +663,62 @@ function VisitScreen() {
             maxLength={500}
             error={fieldError('notes')}
           />
+          {mode === 'complete' ? (
+            <View style={{ gap: spacing.md }}>
+              {draftRestored ? <InfoNotice testID="visit-draft-restored" title={t('forms.draft.restored')} /> : null}
+              <EvidenceStrip
+                testID="visit-photos"
+                label={t('visit.evidence.photos')}
+                required={requirements().photoMin > 0}
+                files={photos}
+                onChange={setPhotos}
+                request={{ purpose: 'VISIT_PHOTO', parentType: 'visit', parentId: visit.id }}
+                sources={['camera', 'library']}
+                max={Math.max(10, requirements().photoMin)}
+              />
+              <View style={{ gap: spacing.xs }}>
+                <Body>{requirements().signatureRequired ? `${t('visit.evidence.signature')} · ${t('media.required')}` : t('visit.evidence.signature')}</Body>
+                {signature ? <Body muted testID="visit-signature-done">{t('visit.evidence.signed')}</Body> : null}
+                <Row>
+                  <Button testID="visit-signature-sign" variant="secondary" icon="signature" title={signature ? t('signature.again') : t('signature.sign')} onPress={() => setSigning(true)} style={{ flex: 1 }} />
+                  {signature ? <Button testID="visit-signature-remove" variant="ghost" title={t('media.removeShort')} onPress={() => setSignature(null)} /> : null}
+                </Row>
+              </View>
+              <VisitFormSection state={vf} showErrors={formErrorsShown} today={today} online={online} />
+              <FollowUpSection
+                value={followUp}
+                onChange={setFollowUp}
+                kinds={followUpKindsOn ? (followUpKindsOn.split(',') as ('VISIT' | 'TASK')[]) : []}
+                today={today}
+                purposeOptions={followUpMasters.options(MASTER_LIST.visitPurpose)}
+                categoryOptions={followUpMasters.options(MASTER_LIST.taskCategory)}
+                errors={followUpErrors}
+              />
+              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
+              {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
+              <SignatureSheet
+                visible={signing}
+                title={t('visit.evidence.signature')}
+                testID="visit-signature-pad"
+                request={{ purpose: 'VISIT_SIGNATURE', parentType: 'visit', parentId: visit.id }}
+                onClose={() => setSigning(false)}
+                onDone={(f) => {
+                  setSignature(f);
+                  setSigning(false);
+                }}
+              />
+            </View>
+          ) : null}
           {mode === 'missed' ? <Body muted testID="visit-missed-offline">{t('visit.missedOfflineNote')}</Body> : null}
           {mode === 'complete'
-            ? completionWarnings(visitRequirementsFor(visitRules, data?.purposeCode ?? null, { policy: visitPolicy, purposeMetadata: data?.purposeMeta }), { checkInAt: visit.checkInAt, now: completeOpenedAt, photos: 0, signature: false }).map((w) => (
+            ? warnings().map((w) => (
                 <Body key={w.key} testID={`visit-warn-${w.key.split('.').pop()}`} style={{ color: w.blocking ? theme.danger : theme.warning }}>
                   {t(w.key, w.params)}
                 </Body>
               ))
             : null}
         </Card>
+        </View>
       )}
       <Sheet
         visible={!!pending}
@@ -342,4 +756,10 @@ function VisitScreen() {
       </Sheet>
     </Screen>
   );
+}
+
+/** Review 3bcfab4 #7: the recorded time of a refused completion (ms), else `fallback`. */
+function fixTime(iso: string, fallback: number): number {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : fallback;
 }

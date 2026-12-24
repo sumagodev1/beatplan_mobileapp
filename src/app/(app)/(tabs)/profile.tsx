@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Platform, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { roleLabel } from '../../../i18n';
 import { actions, useApp } from '../../../core/app';
 import { env } from '../../../config/env';
 import { Avatar, Body, Button, Card, Divider, HEADING_MAX_FONT_SCALE, ListRow, MenuButton, Row, Screen, ScreenHeader, SectionLabel } from '../../../ui/components';
@@ -71,7 +72,7 @@ export default function Profile() {
       {boot?.roles?.length || boot?.dataScope || typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
         <Card testID="access-card">
           <SectionLabel text={t('authz.access')} />
-          {boot?.roles?.length ? <ListRow testID="profile-roles" icon="person" title={t('authz.roles')} value={boot.roles.map((r) => r.name).join(', ')} /> : null}
+          {boot?.roles?.length ? <ListRow testID="profile-roles" icon="person" title={t('authz.roles')} value={boot.roles.map((r) => roleLabel(r, i18n.language)).join(', ')} /> : null}
           {boot?.dataScope ? <ListRow testID="profile-data-scope" icon="building" title={t('authz.dataScope')} value={t(`authz.scope.${boot.dataScope}`, { defaultValue: boot.dataScope })} /> : null}
           {typeof boot?.mustAcceptLocationDisclosure === 'boolean' ? (
             <ListRow
@@ -129,6 +130,9 @@ export default function Profile() {
           value={t(`language.${i18n.language}`)}
           onPress={() => router.push('/language')}
         />
+        <Divider />
+        {/* PHASE10 §2.7: the Permission centre is always reachable from Profile. */}
+        <ListRow testID="profile-permissions" icon="shield" title={t('perm.openCentre')} onPress={() => router.push('/(app)/permissions')} />
         <Divider />
         <ListRow
           testID="app-version"

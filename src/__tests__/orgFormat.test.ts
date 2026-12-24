@@ -17,10 +17,15 @@ afterEach(async () => {
 describe('orgFormatOf', () => {
   it('reads the wire values; anything unknown falls back to the server defaults', () => {
     expect(orgFormatOf(null)).toEqual(DEFAULT_ORG_FORMAT);
-    expect(orgFormatOf({ dateFormat: 'MM/DD/YYYY', timeFormat: 'hh:mm A', distanceUnit: 'MI' })).toEqual({ dateFormat: 'MM/DD/YYYY', hour12: true, distanceUnit: 'MI' });
+    expect(orgFormatOf({ dateFormat: 'MM/DD/YYYY', timeFormat: 'hh:mm A', distanceUnit: 'MI' })).toEqual({ dateFormat: 'MM/DD/YYYY', hour12: true, distanceUnit: 'MI', weekStart: 1 });
     expect(orgFormatOf({ dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' })).toMatchObject({ dateFormat: 'YYYY-MM-DD', hour12: false, distanceUnit: 'KM' });
     expect(orgFormatOf({ dateFormat: 'DD/DD/YYYY', timeFormat: '' }).dateFormat).toBe('DD/MM/YYYY');
     expect(orgFormatOf({ dateFormat: '<script>', timeFormat: null }).dateFormat).toBe('DD/MM/YYYY');
+  });
+  it('simulator low: the week starts where the organization says (ISO number or day code; unknown → Monday)', () => {
+    expect(orgFormatOf({ weekStart: 7 }).weekStart).toBe(7);
+    expect(orgFormatOf({ weekStart: 'sat' }).weekStart).toBe(6);
+    expect(orgFormatOf({ weekStart: 9 }).weekStart).toBe(1);
   });
 });
 
@@ -46,8 +51,20 @@ describe('dates follow the organization format', () => {
     setOrgFormat(null);
     expect(formatDay(day, 'en')).toBe('Wed, 16 Dec');
   });
-  it('Marathi digits and month names come from the language', () => {
-    expect(formatDate(day, 'mr')).toBe('१६/१२/२०२६');
+  it('PHASE10 N.2: Latin digits in every language (no Devanagari / Latin mix); month names from the language', () => {
+    expect(formatDate(day, 'mr')).toBe('16/12/2026');
+    expect(formatDate(day, 'hi')).toBe('16/12/2026');
+    expect(formatDay(day, 'mr')).toMatch(/डिसें/);
+  });
+  it('PHASE10 N.2: AM / PM words in Hindi and Marathi (never a single letter)', () => {
+    setOrgFormat({ timeFormat: 'hh:mm A' });
+    expect(formatClock('09:05', 'hi')).toBe('09:05 पूर्वाह्न');
+    expect(formatClock('21:05', 'hi')).toBe('09:05 अपराह्न');
+    expect(formatClock('12:00', 'mr')).toBe('12:00 म.नं.');
+    expect(formatClock('00:30', 'mr')).toBe('12:30 म.पू.');
+    expect(formatClock('21:05', 'en')).toMatch(/^09:05 (PM|pm)$/);
+    setOrgFormat(null);
+    expect(formatClock('21:05', 'hi')).toBe('21:05');
   });
   it('empty / invalid values print nothing (never "Invalid Date")', () => {
     expect(formatDate(null, 'en')).toBe('');
@@ -88,9 +105,9 @@ describe('distances (L12): org unit + translated unit words', () => {
   it('Hindi and Marathi unit words', () => {
     expect(formatDistance(1500, 'hi')).toBe('1.5 किमी');
     expect(formatDistance(40, 'hi')).toBe('40 मी');
-    expect(formatDistance(1500, 'mr')).toBe('१.५ किमी');
+    expect(formatDistance(1500, 'mr')).toBe('1.5 किमी');
     setOrgFormat({ distanceUnit: 'MI' });
-    expect(formatDistance(3218.688, 'mr')).toBe('२.० मैल');
+    expect(formatDistance(3218.688, 'mr')).toBe('2.0 मैल');
   });
 });
 

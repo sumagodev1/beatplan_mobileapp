@@ -63,6 +63,8 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { actions, api, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { native } = require('../core/native/registry') as typeof import('../core/native/registry');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
 
 jest.setTimeout(20_000);
@@ -183,6 +185,25 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(useApp.getState().authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
   });
 
+  it('simulator C1: CHANNEL_NOT_ALLOWED on one action (bulk approval) refuses that action only; the session stays', async () => {
+    mockRoutes.set('/approvals/bulk', err(403, 'CHANNEL_NOT_ALLOWED', { allowed: ['WEB'] }));
+    await expect(api.approvalsBulk({ decision: 'APPROVE', items: [] } as never, 'k-1')).rejects.toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+    await settle();
+    expect(useApp.getState().session).toBe('signedIn');
+    expect(useApp.getState().authNotice).toBeNull();
+    expect(mockSecure.has(KEYS.accessToken)).toBe(true);
+    mockRoutes.delete('/approvals/bulk');
+  });
+
+  it('simulator C1: CHANNEL_NOT_ALLOWED from the bootstrap (session level) still ends the session', async () => {
+    mockRoutes.set('/mobile/bootstrap', err(403, 'CHANNEL_NOT_ALLOWED', { allowed: ['WEB'] }));
+    await api.bootstrap().catch(() => undefined);
+    await settle();
+    mockRoutes.delete('/mobile/bootstrap');
+    expect(useApp.getState().session).toBe('signedOut');
+    expect(useApp.getState().authNotice).toMatchObject({ code: 'CHANNEL_NOT_ALLOWED' });
+  });
+
   it('refresh fails with DEVICE_REVOKED wipe:true → DB destroyed, org forgotten, DEVICE_REVOKED notice wins', async () => {
     mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
     mockRoutes.set('/auth/refresh', err(403, 'DEVICE_REVOKED', { wipe: true }));
@@ -195,6 +216,38 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     expect(s.authNotice).toEqual({ code: 'DEVICE_REVOKED', details: { wipe: true } });
     expect(mockSecure.has(KEYS.accessToken)).toBe(false);
     expect(mockSecure.has(KEYS.refreshToken)).toBe(false);
+  });
+
+  it.each([
+    ['session expired (UNAUTHENTICATED)', err(401, 'UNAUTHENTICATED'), 'SESSION_EXPIRED'],
+    ['device revoked without wipe', err(403, 'DEVICE_REVOKED', { wipe: false }), 'DEVICE_REVOKED'],
+    ['device revoked with wipe', err(403, 'DEVICE_REVOKED', { wipe: true }), 'DEVICE_REVOKED'],
+  ])('review H4: %s stops background tracking (OS service off, no samples recorded)', async (_n, refresh, code) => {
+    const bg = native().background;
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    expect((await bg.status()).running).toBe(true);
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', refresh);
+    await api.me().catch(() => undefined);
+    await settle();
+    expect(useApp.getState().authNotice).toMatchObject({ code });
+    expect((await bg.status()).running).toBe(false);
+    expect(useApp.getState().tracker.running).toBe(false);
+  });
+
+  it('simulator H2: after a revoke the OS tracking stays stopped across an app restart (signed-out start stops it again)', async () => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', err(403, 'DEVICE_REVOKED', { wipe: true }));
+    await api.me().catch(() => undefined);
+    await settle();
+    const bg = native().background;
+    // The OS relaunches the task after the "restart" (e.g. iOS significant-change relaunch) …
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    actions.dispose();
+    await actions.start();
+    await settle();
+    expect(useApp.getState().session).toBe('signedOut');
+    expect((await bg.status()).running).toBe(false); // … and the signed-out start stops it again
   });
 
   it('two calls failing with 401 at the same time share ONE refresh request', async () => {
@@ -216,10 +269,23 @@ describe('server gates during a session (live HTTP client)', () => {
     expect(database.wipeDatabase).not.toHaveBeenCalled();
   });
 
+  it('simulator M3: a 426 keeps the server\'s store address and reason (BLOCKED_BUILD), nothing hard-coded', async () => {
+    mockRoutes.set('/auth/me', err(426, 'FORCE_UPDATE_REQUIRED', { reason: 'BLOCKED_BUILD', storeUrl: 'https://store.example.invalid/x', latestVersionName: '1.4.0', minimumSupportedBuild: 2 }));
+    await expect(api.me()).rejects.toMatchObject({ code: 'FORCE_UPDATE_REQUIRED' });
+    expect(useApp.getState().gate).toEqual({ kind: 'FORCE_UPDATE', reason: 'BLOCKED_BUILD', storeUrl: 'https://store.example.invalid/x', latestVersionName: '1.4.0' });
+  });
+
   it('MAINTENANCE_BLOCKED opens the maintenance gate', async () => {
     mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: { en: 'Back soon' } }));
     await expect(api.me()).rejects.toMatchObject({ code: 'MAINTENANCE_BLOCKED' });
-    expect(useApp.getState().gate).toMatchObject({ kind: 'MAINTENANCE' });
+    // sim run 2 L4: the admin's text is on the first maintenance screen (it was only after "Try again")
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Back soon' } });
+    mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: 'Upgrade until 6 pm' }));
+    await api.me().catch(() => undefined);
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Upgrade until 6 pm' } });
+    mockRoutes.set('/auth/me', err(503, 'MAINTENANCE_BLOCKED', { message: null }));
+    await api.me().catch(() => undefined);
+    expect(useApp.getState().gate).toEqual({ kind: 'MAINTENANCE', message: { en: 'Upgrade until 6 pm' } }); // kept
   });
 
   it('TENANT_SUSPENDED with status ARCHIVED keeps the session (read-only organization)', async () => {

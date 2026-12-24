@@ -6,6 +6,7 @@ import { Body, Button, Card, Screen, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
 import { useErrorText } from '../../ui/hooks';
 import { goAfterSignIn, routeAuthError } from '../../ui/authFlow';
+import { pendingWorkList } from '../../ui/logout';
 
 /**
  * M9: a different person is signing in while the previous user's work is still unsynced on this phone.
@@ -65,6 +66,7 @@ export default function PreviousUserData() {
       <Title>{t('previousUser.title')}</Title>
       <Card>
         <Body testID="previous-user-count">{t('previousUser.body', { count: pending.count })}</Body>
+        {pendingWorkList(t, pending) ? <Body muted testID="previous-user-list">{pendingWorkList(t, pending)}</Body> : null}
       </Card>
       <Body muted>{t('previousUser.hint')}</Body>
       {!online ? <Body muted>{t('auth.needsInternet')}</Body> : null}

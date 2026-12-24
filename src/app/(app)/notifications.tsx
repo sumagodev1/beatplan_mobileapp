@@ -94,7 +94,7 @@ function Notifications() {
         setActionError(e);
       }
     }
-    const link = actions.notificationLink(n.link, n.eventCode);
+    const link = actions.notificationLink(n.link, n.eventCode, n.templateKey);
     if (link) router.push((link.params ? { pathname: link.pathname, params: link.params } : link.pathname) as Href);
   }
   async function markAll() {

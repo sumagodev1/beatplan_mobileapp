@@ -46,3 +46,31 @@ export function dayProgress(wf: WorkflowDef | null | undefined, visits: readonly
 export function isOwnVisit(v: { userId?: string | null }, meId: string | null | undefined): boolean {
   return !v.userId || !meId || v.userId === meId;
 }
+
+/**
+ * "Visits done" with one definition everywhere (coordinator decision on sim run 2 "8 of 13"): planned visits done of
+ * the planned ones, and unplanned visits done apart. `plannedDone` / `unplannedDone` null = an older server that sends
+ * only `done` (unplanned included) and `planned`: the numbers are then shown without "of".
+ */
+export type VisitCounts = { planned: number; done: number; plannedDone: number | null; unplannedDone: number | null };
+
+/** A visit of my day is unplanned when the server says so (`source`); one made on this phone has no stop number. */
+export function isUnplannedVisit(v: { source?: string | null; sequence?: number | null }): boolean {
+  return v.source ? v.source === 'UNPLANNED' : v.sequence == null;
+}
+
+/** My own day on this phone, by the same definition as the server's team counts. */
+export function ownDayCounts(wf: WorkflowDef | null | undefined, visits: readonly { status: string; syncStatus?: string | null; source?: string | null; sequence?: number | null }[]): VisitCounts {
+  let planned = 0;
+  let plannedDone = 0;
+  let unplannedDone = 0;
+  for (const v of visits) {
+    const done = visitPhase(wf, v.status, v.syncStatus) === 'done';
+    if (isUnplannedVisit(v)) unplannedDone += done ? 1 : 0;
+    else {
+      planned += 1;
+      plannedDone += done ? 1 : 0;
+    }
+  }
+  return { planned, done: plannedDone + unplannedDone, plannedDone, unplannedDone };
+}

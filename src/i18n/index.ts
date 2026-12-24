@@ -5,13 +5,19 @@ import en from './locales/en.json';
 import hi from './locales/hi.json';
 import mr from './locales/mr.json';
 import * as fmt from '../core/orgFormat';
+import { latinDigits } from '../core/digits';
 
 export const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 export const resources = { en: { translation: en }, hi: { translation: hi }, mr: { translation: mr } } as const;
 
 /** BCP-47 locale used for dates/numbers. */
-export const LOCALE_TAG: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN' };
+/**
+ * PHASE10 N.2 (GAPS "Hindi / Marathi number and time formatting"): one digit system everywhere — Latin digits in all
+ * three languages (`-u-nu-latn`), so a Marathi date, a count in a sentence, an amount and a typed phone number never mix
+ * Devanagari and Latin digits. Month / weekday names and AM / PM stay in the language (orgFormat DAY_PERIODS).
+ */
+export const LOCALE_TAG: Record<Language, string> = { en: 'en-IN', hi: 'hi-IN-u-nu-latn', mr: 'mr-IN-u-nu-latn' };
 
 export function isSupported(lang: string | null | undefined): lang is Language {
   return !!lang && (SUPPORTED_LANGUAGES as readonly string[]).includes(lang);
@@ -28,7 +34,29 @@ export function pickInitialLanguage(stored: string | null, deviceLanguageCodes: 
 type TermMap = Record<string, Partial<Record<Language, string>>>;
 let tenantTerms: TermMap = {};
 /** `tax_id` (review L12): the tax-ID label is terminology, neutral "Tax ID" unless the organization renames it (e.g. GSTIN). `pin_code` (P7 review L3): the postal-code label, neutral "Postal code" in English. */
-const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code'] as const;
+// P10-I18N6: attendance, manager, employee, approval (keys of the server's term catalogue).
+// PHASE10 §1.4: task(s), claim(s), leave, team, record added (tenant terminology; defaults in term.*).
+export const TERM_KEYS = ['customer', 'customers', 'beat', 'visit', 'visits', 'position', 'territory', 'tax_id', 'pin_code', 'task', 'tasks', 'claim', 'claims', 'leave', 'team', 'record', 'attendance', 'manager', 'employee', 'approval'] as const;
+
+/** Marathi people terms are plural out of respect ("व्यवस्थापकांना"); a renamed one takes "यां": "Area head यांना". */
+const MR_PEOPLE: readonly string[] = ['manager', 'employee'];
+
+/**
+ * Sim run 2 L7, P10-I18N9: `{{<key>_obl}}` = the term as it stands before a postposition ("रजेसाठी", "दावे के").
+ * Marathi writes the postposition on the word, so the string has no space: "{{leave_obl}}साठी". Hindi keeps its space.
+ * The oblique form is known for the default term (`term_obl.<key>`), also as the last word of a longer one ("खर्च दावा" →
+ * "खर्च दाव्या"). Any other name of the organization stays as written: in Marathi joined to a Devanagari word ("आउटलेटचे"),
+ * after a space for a Latin one ("Time off साठी").
+ */
+const DEVANAGARI_END = /[\u0900-\u097F]$/;
+function obliqueTerm(key: string, term: string, lang: string): string {
+  const base = i18n.t(`term.${key}`, { lng: lang });
+  if (term === base || term.endsWith(` ${base}`)) return term.slice(0, term.length - base.length) + i18n.t(`term_obl.${key}`, { lng: lang });
+  if (lang !== 'mr') return term;
+  if (MR_PEOPLE.includes(key)) return `${term} यां`;
+  // Simulator part 2: a Devanagari name takes the postposition on the word ("आउटलेटचे"); a Latin one keeps a space.
+  return DEVANAGARI_END.test(term) ? term : `${term} `;
+}
 
 function applyTerminology(lang: string) {
   const vars: Record<string, string> = {};
@@ -36,8 +64,24 @@ function applyTerminology(lang: string) {
     // `||` so an empty tenant label never wins over the next fallback.
     vars[key] = tenantTerms[key]?.[lang as Language] || tenantTerms[key]?.en || i18n.t(`term.${key}`, { lng: lang });
   }
+  for (const key of TERM_KEYS) vars[`${key}_obl`] = obliqueTerm(key, vars[key]!, lang);
   // i18next reads defaultVariables on every t() call, so terms appear in every string ({{customer}}, {{beat}}, {{visit}}).
   i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: vars };
+}
+
+/** A tenant term in a language (e.g. `role_field_employee`), or null when the organization has none. */
+export function termLabel(key: string, lang: string): string | null {
+  const t = tenantTerms[key];
+  return t?.[lang as Language] || t?.en || null;
+}
+
+/**
+ * PHASE10 §11.1: a role's display name — the organization's terminology `role_<template key>` in the user's language
+ * (hi / mr defaults from the server), else the name the server sent.
+ */
+export function roleLabel(role: { key: string; name: string; templateKey?: string | null }, lang: string): string {
+  const base = (role.templateKey || role.key || '').toLowerCase();
+  return (base && termLabel(`role_${base}`, lang)) || role.name;
 }
 
 export function setTenantTerminology(terms: TermMap) {
@@ -78,7 +122,7 @@ const tagOf = (lang: string) => LOCALE_TAG[(isSupported(lang) ? lang : 'en') as 
 /** Set from `bootstrap.orgSettings` (null / missing → defaults); re-renders every useTranslation() subscriber. */
 export function setOrgFormat(settings: Parameters<typeof fmt.orgFormatOf>[0]) {
   const next = fmt.orgFormatOf(settings);
-  if (next.dateFormat === orgFormat.dateFormat && next.hour12 === orgFormat.hour12 && next.distanceUnit === orgFormat.distanceUnit) return;
+  if (next.dateFormat === orgFormat.dateFormat && next.hour12 === orgFormat.hour12 && next.distanceUnit === orgFormat.distanceUnit && next.weekStart === orgFormat.weekStart) return;
   orgFormat = next;
   if (i18n.isInitialized) i18n.emit('languageChanged', i18n.language);
 }
@@ -89,25 +133,51 @@ export function getOrgFormat(): fmt.OrgFormat {
 /** A count in the language's number format ("1,234" / "१,२३४" where the locale uses its digits). */
 export function formatCount(n: number, lang: string): string {
   try {
-    return new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n);
+    return latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 0 }).format(n));
   } catch {
     return String(Math.round(n));
+  }
+}
+/** A quantity that may be fractional (leave days 0.5, km 12.4): up to `maxFractionDigits`, no trailing zeros. */
+export function formatDecimal(n: number, lang: string, maxFractionDigits = 2): string {
+  try {
+    return latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: maxFractionDigits }).format(n));
+  } catch {
+    return String(Math.round(n * 10 ** maxFractionDigits) / 10 ** maxFractionDigits);
+  }
+}
+/** A month `YYYY-MM` as "December 2026" in the user's language. */
+export function formatMonth(month: string, lang: string): string {
+  const [y, m] = month.split('-').map(Number);
+  if (!y || !m) return month;
+  try {
+    return latinDigits(new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(tagOf(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' }));
+  } catch {
+    return month;
   }
 }
 /** Money in its currency, in the language's number format ("₹5,400.00"); an unknown currency code → "XYZ 5,400". */
 export function formatMoney(value: number, currency: string | null | undefined, lang: string): string {
   try {
-    if (currency) return new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
+    if (currency) return latinDigits(new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value));
   } catch {
     // unknown ISO code: code + number
   }
-  return [currency, new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 2 }).format(value)].filter(Boolean).join(' ');
+  return [currency, latinDigits(new Intl.NumberFormat(tagOf(lang), { maximumFractionDigits: 2 }).format(value))].filter(Boolean).join(' ');
 }
 /** The organization's date pattern: "16/12/2026". */
 export function formatDate(date: Date | string | number | null | undefined, lang: string): string {
   return fmt.formatDate(date, tagOf(lang), orgFormat);
 }
 /** "Mon, 14 Dec" (order from the organization's date format) in the user's language (hero cards, list days). */
+/**
+ * Sim run 2 L6: a number stays on one line with the word next to it ("23 Dec", "10:30 AM", "5 min"): at the largest
+ * text sizes a date / time wrapped between them (or mid-number). Spaces after punctuation ("Wed, ") may still wrap.
+ */
+export function keepTogether(text: string): string {
+  return text.replace(/(\p{Nd})[ \u202F](?=\S)/gu, '$1\u00A0').replace(/([\p{L}\p{M}])[ \u202F](?=\p{Nd})/gu, '$1\u00A0');
+}
+
 export function formatDay(date: Date | string | number, lang: string): string {
   return fmt.formatDay(date, tagOf(lang), orgFormat);
 }

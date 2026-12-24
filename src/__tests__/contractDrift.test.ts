@@ -6,6 +6,8 @@
  *
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
+import { livePositionSchema, teamPersonSchema, teamSummarySchema } from '../core/team/reads';
+import { daySummarySchema } from '../core/fieldwork/reads';
 import type {
   BeatplanApi,
   Bootstrap,
@@ -47,6 +49,7 @@ import type { BootstrapCalendar, BootstrapHoliday, BootstrapOrgSettings, Bootstr
 import { CORRECTABLE_FIELDS, type MeEmployeeProfile, type ProfileConfirmInput, type ProfileConfirmResult, type ProfileCorrection } from '../core/employeeProfile';
 import { createPayload, emptyCustomer, type CustomerContactWire, type CustomerRecordWire, type DuplicateOverride } from '../core/customers/record';
 import { DEFAULT_DUPLICATE_RULES, type DuplicateCandidate } from '../core/customers/duplicates';
+import type { DayPlanCreateBody, PlanEditBody } from '../core/ownPlan';
 import type { BeatRecordWire } from '../core/beats';
 import type { Visit } from '../core/db/models';
 import { DATASET_MODULE } from '../core/modules';
@@ -135,6 +138,7 @@ const bootstrap: Required<Bootstrap> = {
   tracking: null,
   team: { hasTeam: false, directCount: 0, subtreeCount: 0 },
   visitRules: { minDurationMin: 0, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK', purposes: [] },
+  forms: [{ key: '', version: 1, purpose: '', updatedAt: '' }],
 };
 const purposeRule: Required<BootstrapVisitRules['purposes'][number]> = { code: '', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
@@ -180,7 +184,7 @@ const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVe
 const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
 const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '' };
 const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true };
-const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [] };
+const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [], pinned: true };
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
 const me: Required<Me> = {
@@ -207,7 +211,7 @@ const pushErrorDetails: Required<PushErrorDetails> = {
   permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', recordedDate: '', recordedAt: '', distanceM: 0, radiusM: 0, permanent: true,
 };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
-const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {} };
+const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {}, cancellation: { status: '', reason: null, kind: '', date: '', weekPlanId: null } };
 const pullResponse: Required<PullResponse> = { changes: [], nextCursor: '', hasMore: false, resetRequired: false };
 
 d('mobile ↔ backend contract (docs/openapi.json)', () => {
@@ -516,6 +520,7 @@ const inboxItem: Required<ApprovalSummary> = {
   step: { index: 0, count: 1, mode: 'ANY', dueAt: null, overdue: false }, mine: { via: 'ROUTE', delegatedFrom: PERSON }, version: 1, createdAt: '', updatedAt: '',
   period: { start: '', end: '', label: '' }, amount: { value: 0, currency: '' }, subject: { id: '', name: '' },
   facts: { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null },
+  titleParts: { personName: null, customerName: null, number: null, periodKind: null, text: null },
 };
 const approver: Required<ApprovalStep['approvers'][number]> = { userId: '', name: '', status: '', via: '', delegatedFrom: PERSON, reason: { code: '', params: {} }, decidedAt: null };
 const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', startedAt: null, dueAt: null, escalationLevel: 0, approvers: [approver] };
@@ -527,9 +532,11 @@ const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
 const requestDetail: Required<ApprovalDetail> = {
   ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },
   steps: [stepView], history: [historyEntry], can: { approve: true, reject: true, return: true, delegate: true, comment: true, cancel: true },
+  planStops: [{ itemId: '', date: null, sequence: null, customerId: null, customerName: null, customerCode: null, city: null, areaName: null, purposeCode: null, timeFrom: null, timeTo: null }],
+  planStopsTruncated: false,
 };
 const actionResult: Required<ApprovalActionResult> = { requestId: '', action: '', status: '', stepIndex: 0, replayed: false, version: 1 };
-const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '' };
+const actionRequest: Required<ApprovalActionBody> = { action: 'APPROVE', operationId: '', version: 1, comment: '', delegateToUserId: '' };
 const actionRequestRequired: ReqList<ApprovalActionBody> = { action: true, operationId: true, version: true };
 /** Fields of the masters pull record the phone reads (src/core/db/repositories.ts masterRecord). */
 const MASTER_PULL_FIELDS = ['active', 'code', 'color', 'id', 'labels', 'listKey', 'metadata', 'parentCode', 'parentValueId', 'sort'];
@@ -552,6 +559,7 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(inboxItem.subject!)).toEqual(nested('ApprovalInboxItem', 'subject'));
     expect(sorted(inboxItem.facts!)).toEqual(keysOf('ApprovalFacts'));
     expect(requiredOf('ApprovalFacts')).toEqual(sorted(inboxItem.facts!));
+    expect(sorted(inboxItem.titleParts!)).toEqual(keysOf('ApprovalTitleParts'));
   });
 
   it('ApprovalRequestDetail: same fields (record / form / workflow / can)', () => {
@@ -560,6 +568,7 @@ d('approvals (§11.6) and masters pull (§11.2) ↔ docs/openapi.json', () => {
     expect(sorted(detailForm)).toEqual(nested('ApprovalRequestDetail', 'form'));
     expect(sorted(requestDetail.workflow)).toEqual(nested('ApprovalRequestDetail', 'workflow'));
     expect(sorted(requestDetail.can)).toEqual(nested('ApprovalRequestDetail', 'can'));
+    expect(sorted(requestDetail.planStops![0]!)).toEqual(Object.keys(schemas().ApprovalPlanStops?.items?.properties ?? {}).sort());
     // §11.8.4: record.dataSource values are the phone's (LIVE / SNAPSHOT / HIDDEN).
     const ds = ref(propsOf('ApprovalRequestDetail', 'record'))?.properties?.dataSource as Schema | undefined;
     expect([...(ds?.enum ?? [])].sort()).toEqual([...RECORD_DATA_SOURCES].sort());
@@ -730,7 +739,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     expect(propsOf('BeatRecord', 'preferredDays')?.items?.enum).toEqual(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     const spec = JSON.parse(fs.readFileSync(OPENAPI, 'utf8')) as { paths: Record<string, { get?: { parameters?: { name: string; schema?: { enum?: string[] } }[] } }> };
     const datasets = spec.paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
-    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true, tasks: true, expenses: true, leave: true };
+    const phone: Record<PullDataset, true> = { customers: true, visits: true, attendance: true, masters: true, terminology: true, beats: true, plans: true, tasks: true, expenses: true, leave: true, entity_records: true };
     // PHASE9 ratchet: datasets the phone already knows that the spec does not list yet (contract §10.3) — see the
     // PHASE9 block below. Everything else must be exactly the server's.
     expect([...datasets].sort()).toEqual(sorted(phone).filter((k) => !PHASE9_PENDING.datasets.includes(k)));
@@ -767,7 +776,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const item: Required<PlanItemWire> = {
     id: '', planId: '', itemType: 'VISIT', userId: null, userName: null, customerId: null, customerCode: null, customerName: null, customerLat: null, customerLng: null,
     beatId: null, beatCode: null, date: null, endDate: null, sequence: null, timeFrom: null, timeTo: null, purposeCode: null, priorityCode: null, expectedOutcome: null,
-    taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED', originItemId: null, sourceItemId: null, state: 'PLANNED',
+    taskRef: null, targetRef: null, metricCode: null, value: null, title: null, source: 'GENERATED', originItemId: null, originIssueId: null, sourceItemId: null, state: 'PLANNED',
     visitId: null, visitStatus: null, origin, version: 1,
   };
   const action: Required<PlanActionWire> = { action: '', to: '', labels: {}, reasonRequired: false };
@@ -780,7 +789,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const plan: Required<WorkPlanDetailWire> = {
     id: '', kind: 'WEEK', periodId: '', periodStart: '', periodEnd: '', nodeId: null, nodeName: null, ownerUserId: null, ownerName: null, parentPlanId: null, title: '',
     status: '', statusLabels: {}, statusCategory: '', workflowVersion: 1, locked: true, lockedReason: null, itemCount: 0, visitCount: 0, submittedAt: null, approvedAt: null,
-    publishedAt: null, approvalRequestId: null, pendingApproval: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
+    publishedAt: null, approvalRequestId: null, pendingApproval: false, ownPlan: false, origin: null, canDecide: false, version: 1, createdAt: '', updatedAt: '', notes: null, customData: {}, items: [item],
     actions: [action], editable: false, changeRequests: [changeRow], versions: [version],
     policy: { maxVisitsPerDay: 0, allowDuplicateVisits: false, carryForwardEscalateAfter: 0, reapproveOnEdit: false },
   };
@@ -816,7 +825,9 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.7 plans pull record = WorkPlanDetail (items, origin, moves, actions, versions, change requests)', () => {
     expect(keysOf('WorkPlanDetail')).toEqual(sorted(plan));
-    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan));
+    // PHASE10 §11.9.1 / §11.9.7: `ownPlan`, `origin` and `canDecide` are optional on the wire.
+    expect(fieldsOf(at('PullChange', 'cancellation'))).toEqual(sorted(pullChange.cancellation));
+    expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => !['ownPlan', 'origin', 'canDecide'].includes(k)));
     expect(keysOf('PlanItem')).toEqual(sorted(item));
     expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
     expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));
@@ -827,6 +838,15 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
     expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));
+  });
+
+  it('PHASE10 §11.9.1 own daily plan: the create and edit bodies match the server', () => {
+    const create: Required<DayPlanCreateBody> = { date: '', items: [], notes: '', submit: true };
+    const edit: Required<PlanEditBody> = { version: 1, reason: '', add: [], update: [], remove: [], sequences: [] };
+    // `title` is optional on the server; the phone does not offer one.
+    expect(keysOf('MobileDayPlanCreateRequest').filter((k) => k !== 'title')).toEqual(sorted(create));
+    expect(keysOf('PlanEditRequest')).toEqual(sorted(edit));
+    expect(requiredOf('PlanEditRequest')).toEqual(expect.arrayContaining(['version', 'reason']));
   });
 
   it('§11.6 / §11.9 my week summary: WeekSummary, totals and employee rows; the figures the phone shows exist', () => {
@@ -972,9 +992,10 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
   const enumOf = (name: string, path: string) => [...(propsOf(name, path)?.enum ?? [])].sort();
 
   it('§11.5 TrackingConfig / TrackingConsentState / TrackingConsentRequest: same fields, all required, same enums', () => {
+    // Code review H1 #6: `rawRetentionDays` (server 1b2980a; the phone reads it as optional for older servers).
     const cfg: Required<TrackingConfig> = {
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
-      workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null,
+      workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
       consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null },
     };
     expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
@@ -1025,7 +1046,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(requiredOf('FileUploadTicket')).toEqual(sorted(ticket));
     expect(enumOf('FileUploadTicket', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
     expect(enumOf('FileMeta', 'status')).toEqual([...SERVER_FILE_STATUSES].sort());
-    const meta: Required<FileMetaLite> = { id: '', purpose: '', status: '', flags: [] };
+    const meta: Required<FileMetaLite> = { id: '', purpose: '', status: '', flags: [], parent: null };
     expect(sorted(meta).filter((k) => !keysOf('FileMeta').includes(k))).toEqual([]);
     expect(keysOf('FileCompleteRequest')).toEqual(['sha256']);
     expect(spec().paths['/api/v1/files/{id}/complete']?.post).toBeDefined();
@@ -1186,5 +1207,28 @@ d('PHASE9 §11.6–§11.11 ↔ docs/openapi.json + authz-seed.json', () => {
     const pushed = Object.entries(push).filter(([k]) => k.startsWith('task') || k.startsWith('expense_claim'));
     expect(pushed.length).toBeGreaterThan(0);
     for (const [key, gate] of pushed) expect([key, gate]).toEqual([key, PHASE9_PUSH_GATE[key.split('/')[0]!]]);
+  });
+});
+
+d('backend 3e8f562: visits done split (decision on sim run 2 "8 of 13")', () => {
+  const nestedKeys = (name: string, path: string) => Object.keys(propsAt(name, path)?.properties ?? {}).sort();
+  const propsAt = (name: string, path: string) => {
+    let cur: Schema | undefined = schemas()[name];
+    for (const p of path.split('.').filter(Boolean)) {
+      cur = cur?.properties?.[p];
+      if (cur?.$ref) cur = schemas()[cur.$ref.split('/').pop()!];
+    }
+    return cur;
+  };
+  it('team summary, team people, live positions and day summary: the phone reads every visits field', () => {
+    const split = { plannedDone: 1, unplannedDone: 1 };
+    const sum = teamSummarySchema.parse({ generatedAt: 'x', total: 1, visits: { planned: 1, done: 2, ...split, missed: 0, inProgress: 0 } });
+    expect(sorted(sum.visits!)).toEqual(nestedKeys('TeamLiveSummary', 'visits'));
+    const person = teamPersonSchema.parse({ userId: 'p', name: 'P', depth: 1, directReports: 0, visits: { planned: 1, done: 2, ...split, missed: 0, inProgress: 0 }, flags: [] });
+    expect(sorted(person.visits!)).toEqual(nestedKeys('TeamLivePerson', 'visits'));
+    const pos = livePositionSchema.parse({ userId: 'p', userName: 'P', status: 'LIVE', attendanceState: 'CHECKED_IN', visits: { done: 2, planned: 1, ...split } });
+    expect(sorted(pos.visits)).toEqual(nestedKeys('LivePosition', 'visits'));
+    const day = daySummarySchema.parse({ date: 'd', visits: { planned: 1, completed: 2, missed: 0, pending: 0, unplanned: 1, productive: 1, ...split }, openExceptions: 0 });
+    expect(sorted(day.visits)).toEqual(nestedKeys('DaySummary', 'visits'));
   });
 });

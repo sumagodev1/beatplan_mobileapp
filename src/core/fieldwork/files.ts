@@ -89,6 +89,14 @@ export class FileReadError extends Error {
 }
 
 /** The record a file waits for before it is uploaded ("files after data"). */
+/**
+ * Review M8: may the local bytes of this file go? Only when the server confirmed it complete (UPLOADED + READY),
+ * its owner record has nothing unsynced (queued / failed / conflict), and no draft refers to it.
+ */
+export function localCopyReleasable(f: Pick<LocalFileRef, 'status' | 'serverStatus' | 'ownerEntityId' | 'parentId'>, ownerUnsynced: boolean, inDraft: boolean): boolean {
+  return f.status === 'UPLOADED' && f.serverStatus === 'READY' && !ownerUnsynced && !inDraft;
+}
+
 export const ownerOf = (f: Pick<LocalFileRef, 'ownerEntityId' | 'parentId'>) => f.ownerEntityId ?? f.parentId;
 
 /** Server refusals a re-send cannot fix (the file is kept and shown; the user re-captures in Phase 10 screens). */
@@ -133,6 +141,11 @@ export function evidenceStateOf(f: Pick<LocalFileRef, 'status'>): EvidenceState 
   }
 }
 
+/** i18n key saying why a file was refused (`files.reason.*`, else the general error text); never the raw code. */
+export function fileReasonKey(code: string, exists: (key: string) => boolean): string {
+  return [`files.reason.${code}`, `errors.${code}`].find(exists) ?? 'errors.UNKNOWN';
+}
+
 /** §11.12 SEC9-L9: the server refuses files of a record whose module the organization switched off. Not an error of the user. */
 export const FILE_MODULE_OFF = 'MODULE_NOT_ENABLED';
 export function isHeldFile(f: Pick<LocalFileRef, 'status' | 'lastError'>): boolean {
@@ -166,6 +179,8 @@ export class FileUploadQueue {
       uuid: () => string;
       now?: () => number;
       jitter?: () => number;
+      /** Review M8: the bytes are on the server — the local copy can go (never throws into the queue). */
+      onUploaded?: (f: LocalFileRef) => void | Promise<void>;
     },
   ) {
     this.now = deps.now ?? Date.now;
@@ -213,6 +228,12 @@ export class FileUploadQueue {
           // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
           report.uploaded++;
+          try {
+            // Only once the server confirms the file complete (READY); a scan still running keeps the local copy.
+            if (done.status === 'READY') await this.deps.onUploaded?.({ ...f, status: 'UPLOADED', serverStatus: done.status });
+          } catch {
+            // a copy left behind is removed by the next sweep
+          }
         } else {
           await this.deps.store.update(f.id, { status: 'FAILED', serverStatus: done.status, attempts: f.attempts + 1, lastError: done.status, updatedAt: this.now() });
           report.failed++;

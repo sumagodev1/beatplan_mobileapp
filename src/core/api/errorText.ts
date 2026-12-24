@@ -20,6 +20,9 @@ export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails
   return { date: str(d.date), recordedDate: str(d.recordedDate), recordedAt: str(d.recordedAt) };
 }
 
+/** Security audit 3 A2: the day events a check-out may not be earlier than, each with its own sentence. */
+const BEFORE_LAST_EVENT_KINDS = ['BREAK_START', 'BREAK_END', 'FIELD_WORK_STARTED'] as const;
+
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   const retry = detailNumber(e, 'retryAfterSeconds');
@@ -51,6 +54,7 @@ export function describeError(e: unknown): ErrorText {
     const distanceM = detailNumber(e, 'distanceM');
     const radiusM = detailNumber(e, 'radiusM');
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
+    if (field === 'NO_FIX' && radiusM !== null) return { key: 'errors.field.NO_FIX_m', params: { radius: Math.round(radiusM) } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
     // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
     const day = attendanceDayOf(e);
@@ -60,6 +64,14 @@ export function describeError(e: unknown): ErrorText {
     return { key: `errors.field.${field}` };
   }
   if (e.code === 'VALIDATION_FAILED') {
+    // Security audit 3 A2 (backend 3c1c93c): a check-out earlier than an event the server already recorded for the day
+    // (issue clientTime BEFORE_LAST_EVENT { lastEventAt, lastEventKind, checkOutAt }): both times and what the event was.
+    const early = validationIssues(e).find((i) => i.code === 'BEFORE_LAST_EVENT');
+    if (early) {
+      const kind = typeof early.params?.lastEventKind === 'string' ? early.params.lastEventKind : '';
+      const known = (BEFORE_LAST_EVENT_KINDS as readonly string[]).includes(kind);
+      return { key: known ? `errors.field.BEFORE_LAST_EVENT_${kind}` : 'errors.field.BEFORE_LAST_EVENT', params: { eventAt: early.params?.lastEventAt, checkOutAt: early.params?.checkOutAt } };
+    }
     const hit = validationIssues(e).find((i) => (FIELD_ISSUE_CODES as readonly string[]).includes(i.code));
     if (hit?.code === 'MIN_DURATION') {
       // Issue params { minutes, required }, or details { actualMinutes, minMinutes } (simulator run M1).
@@ -69,6 +81,10 @@ export function describeError(e: unknown): ErrorText {
       if (typeof minutes === 'number' && typeof required === 'number') return { key: 'errors.field.MIN_DURATION_n', params: { minutes: Math.floor(minutes), required } };
     }
     if (hit) return { key: `errors.field.${hit.code}` };
+    const named = validationIssues(e).map(namedFieldIssue).find((k) => k !== null);
+    if (named) return { key: named };
+    // §11.10 M3: an extra (custom) field the organization requires — the fields are marked on the form.
+    if (validationIssues(e).some((i) => i.path.startsWith('customData.'))) return { key: 'errors.customDataInvalid' };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
     const available = detailNumber(e, 'available');
@@ -104,6 +120,16 @@ export const FIELD_REASONS = [
   'DATE_MISMATCH', 'DAY_CLOSED',
   // simulator re-test (1): phone check before a visit check-in — the day's attendance is already checked out.
   'DAY_CHECKED_OUT',
+  // PHASE10 §11.8 / review M11: the day's "Start field work" is missing (lifted once it is accepted).
+  'FIELD_WORK_NOT_STARTED',
+  // PHASE10 §11.8 / simulator H8: radius rule BLOCK and the check-in had no position.
+  'NO_FIX',
+  // P10-S1: phone checks of check-in / check-out (never a silent no-op).
+  'ALREADY_CHECKED_IN', 'ALREADY_CHECKED_OUT', 'NOT_CHECKED_IN',
+  // Code review H1 #5: the day was marked present by a correction without times (a correction with times, not a check-in).
+  'MARKED_BY_CORRECTION',
+  // PHASE9 §3.3 breaks: phone checks, and the server's break refusals in words (src/core/fieldwork/breaks.ts).
+  'BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;
@@ -149,12 +175,35 @@ export function policyFailures(e: unknown): PasswordRule[] {
   return Array.isArray(rules) ? rules.filter(isPasswordRule) : [];
 }
 
+/** Issues whose text depends on the field (§11.9.8: what a refused task action names): a missing comment, a file that may not be attached. */
+function namedFieldIssue(i: ValidationIssue): string | null {
+  const field = i.path.split('.').at(-1);
+  if (field === 'comment' && i.code === 'REQUIRED') return 'errors.EVIDENCE_REQUIRED_comment';
+  if (/^(fileIds|evidenceFileIds)(\.|$)/.test(i.path.replace(/^payload\./, '')) && i.code === 'NOT_ALLOWED') return 'errors.field.FILE_NOT_ALLOWED';
+  return null;
+}
+
+/**
+ * Simulator round 3: the fields a VALIDATION_FAILED names, by their label (`label(key)` → null for unknown keys), in
+ * the server's order, each once. The path's first segment after `payload.` / `data.` / `customData.` is the field key.
+ */
+export function refusedFieldLabels(e: unknown, label: (key: string) => string | null): string[] {
+  const out: string[] = [];
+  for (const i of validationIssues(e)) {
+    const key = i.path.replace(/^payload\./, '').replace(/^(data|customData)\./, '').split('.')[0] ?? '';
+    const l = key ? label(key) : null;
+    if (l && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
 /** One field-level problem of a 400 VALIDATION_FAILED (PHASE6_CONTRACT §11.8.5: details are always this list). */
 export type ValidationIssue = { path: string; code: string; params?: Record<string, unknown> };
 
 /**
  * VALIDATION_FAILED `details` → `[{ path, code, params? }]`. `details` is the list itself (HTTP errors) or an object with
- * `issues` (sync push results, simulator run M1). Entries without a string path / code are skipped; any other error (or
+ * `issues` (sync push results, simulator run M1; task operations since backend §11.9.8 — older servers sent the bare list,
+ * and such refusals may still be stored on the phone). Entries without a string path / code are skipped; any other error (or
  * another details shape) gives []. Clients translate `code`, never the server's English text.
  */
 export function validationIssues(e: unknown): ValidationIssue[] {

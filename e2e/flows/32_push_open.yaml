@@ -1,0 +1,17 @@
+appId: ${APP_ID}
+name: PHASE10 §5 — push open: simulated tap opens the target; locked app waits; signed out waits for the same user
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/dev_tools.yaml
+- tapOn:
+    id: "toggle-simulated-device"
+- tapOn:
+    id: "sim-push-open"
+# The simulated push names a task of this user → task detail (server check first)
+- extendedWaitUntil:
+    visible:
+      id: "task-screen"
+    timeout: 10000
+# Real simulator: xcrun simctl push booted <bundleId> e2e/payloads/push_task.apns

@@ -9,12 +9,15 @@
  * - Screen readers: each day reads its full date ("Wednesday, 16 December 2026, today"); hours and minutes are radios.
  */
 import { useState, type ReactNode } from 'react';
+import { useSheetStatusBar } from '../statusBar';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
 import { Button } from '../components';
 import { Icon } from '../icons';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
+import { latinDigits } from '../../core/digits';
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^(\d{2}):(\d{2})$/;
@@ -49,7 +52,7 @@ const utc = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d))
 /** Number in the user's digits (Marathi: Devanagari), no grouping. */
 export function localDigits(n: number, lang: string, minDigits = 1): string {
   try {
-    return n.toLocaleString(tagOf(lang), { minimumIntegerDigits: minDigits, useGrouping: false });
+    return latinDigits(n.toLocaleString(tagOf(lang), { minimumIntegerDigits: minDigits, useGrouping: false }));
   } catch {
     return String(n).padStart(minDigits, '0');
   }
@@ -57,7 +60,7 @@ export function localDigits(n: number, lang: string, minDigits = 1): string {
 
 function fmt(date: Date, lang: string, opts: Intl.DateTimeFormatOptions): string {
   try {
-    return date.toLocaleDateString(tagOf(lang), { ...opts, timeZone: 'UTC' });
+    return latinDigits(date.toLocaleDateString(tagOf(lang), { ...opts, timeZone: 'UTC' }));
   } catch {
     return date.toISOString().slice(0, 10);
   }
@@ -78,9 +81,12 @@ export function formatTimeValue(v: unknown, lang: string): string {
   return `${localDigits(p.h, lang, 2)}:${localDigits(p.min, lang, 2)}`;
 }
 
-/** Days of a month as weeks (Sunday first, as on Indian wall calendars); null = blank cell. */
-export function monthWeeks(y: number, m: number): (number | null)[][] {
-  const first = utc(y, m, 1).getUTCDay();
+/**
+ * Days of a month as weeks starting on `weekStart` (ISO 1 = Monday … 7 = Sunday; simulator low: the organization's
+ * week, not always Sunday); null = blank cell.
+ */
+export function monthWeeks(y: number, m: number, weekStart = 7): (number | null)[][] {
+  const first = (utc(y, m, 1).getUTCDay() - (weekStart % 7) + 7) % 7;
   const days = utc(y, m + 1, 0).getUTCDate();
   const cells: (number | null)[] = [...Array<null>(first).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
   while (cells.length % 7) cells.push(null);
@@ -93,26 +99,31 @@ function chunk<T>(a: T[], n: number): T[][] {
   return out;
 }
 
-/** Sunday 13 Dec 2026 + i → weekday names in the user's language. */
-function weekdayNames(lang: string, style: 'short' | 'long'): string[] {
-  return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + i), lang, { weekday: style }));
+/** Weekday names from `weekStart` (Sunday 13 Dec 2026 is ISO 7) in the user's language. */
+function weekdayNames(lang: string, style: 'short' | 'long', weekStart = 7): string[] {
+  return Array.from({ length: 7 }, (_, i) => fmt(utc(2026, 12, 13 + (weekStart % 7) + i), lang, { weekday: style }));
 }
 
-export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel }: {
+export function Sheet({ visible, title, onClose, testID, children, footer, closeLabel, scrollEnabled = true }: {
   visible: boolean; title: string; onClose: () => void; testID: string; children: ReactNode; footer: ReactNode;
   /** Text of the dismiss button (default "Cancel"); e.g. "Close" when the sheet itself is about cancelling something. */
   closeLabel?: string;
+  /** Simulator H6: false for a drawing surface (signature) — the sheet must not take vertical strokes as scrolls. */
+  scrollEnabled?: boolean;
 }) {
   const t = useTheme();
   const { t: tr } = useTranslation();
+  // Simulator M13: the title clears the status bar / Dynamic Island, the footer the home indicator.
+  const insets = useSafeAreaInsets();
+  useSheetStatusBar(visible, t.isDark);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
-      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: spacing.xxl }}>
+      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: Math.max(insets.top + spacing.sm, spacing.xxl), paddingBottom: insets.bottom }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>
           <Button testID={`${testID}-cancel`} variant="ghost" title={closeLabel ?? tr('common.cancel')} onPress={onClose} />
         </View>
-        <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
+        <ScrollView testID={`${testID}-scroll`} scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>{children}</ScrollView>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderTopColor: t.border }}>{footer}</View>
       </View>
     </Modal>
@@ -162,7 +173,8 @@ function Calendar(p: DatePickerProps) {
     const n = v.m - 1 + delta;
     return { y: v.y + Math.floor(n / 12), m: ((n % 12) + 12) % 12 + 1 };
   });
-  const short = weekdayNames(p.lang, 'short');
+  const weekStart = getOrgFormat().weekStart;
+  const short = weekdayNames(p.lang, 'short', weekStart);
   const monthTitle = fmt(utc(view.y, view.m, 1), p.lang, { month: 'long', year: 'numeric' });
   const selected = typeof p.value === 'string' ? p.value : null;
   return (
@@ -180,7 +192,7 @@ function Calendar(p: DatePickerProps) {
           <Text key={i} maxFontSizeMultiplier={1.6} style={{ flex: 1, textAlign: 'center', fontSize: font.xs, fontWeight: '700', color: t.textMuted }}>{w}</Text>
         ))}
       </View>
-      {monthWeeks(view.y, view.m).map((week, wi) => (
+      {monthWeeks(view.y, view.m, weekStart).map((week, wi) => (
         <View key={wi} style={{ flexDirection: 'row' }}>
           {week.map((d, di) => {
             if (d === null) return <View key={di} style={{ flex: 1, minHeight: TOUCH_MIN }} />;

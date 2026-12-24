@@ -13,7 +13,7 @@ type R = Record<string, unknown>;
 export type FieldOp = { op: NewOperation; local: { entity: string; id: string; dataset: string; record: R } | null };
 
 export class FieldOpError extends Error {
-  constructor(public readonly path: string, public readonly code: 'REQUIRED' | 'INVALID' | 'TOO_MANY' | 'ORDER') {
+  constructor(public readonly path: string, public readonly code: 'REQUIRED' | 'INVALID' | 'TOO_MANY' | 'ORDER' | 'EMPTY') {
     super(`${path}: ${code}`);
     this.name = 'FieldOpError';
   }
@@ -73,14 +73,24 @@ export function correctionOp(id: string, input: CorrectionInput, today: string):
 
 // §7 Task (ACTION accept / start / submit; UPDATE progressNote) ---------------------------------------------------
 export type TaskEvidence = { comment?: string | null; evidenceFileIds?: string[]; lat?: number | null; lng?: number | null; accuracyM?: number | null };
-export function taskActionOp(id: string, action: string, version: number | null, evidence: TaskEvidence = {}): FieldOp {
+/**
+ * `next` (simulator M10): the local copy moves to the transition's target state at once, so the next action of the
+ * workflow can be chained offline (accept → start → submit). The ops go in order; the server's answers replace the copy.
+ */
+export function taskActionOp(
+  id: string, action: string, version: number | null, evidence: TaskEvidence = {},
+  next: { current: R; status: string; statusCategory: string | null; statusLabels?: Record<string, unknown> | null } | null = null,
+): FieldOp {
   need(/^[a-z_]{1,64}$/.test(action), 'action', 'INVALID');
   const payload: R = {};
   if (text(evidence.comment)) payload.comment = text(evidence.comment);
   if (evidence.evidenceFileIds?.length) payload.evidenceFileIds = [...evidence.evidenceFileIds];
   if (typeof evidence.lat === 'number' && typeof evidence.lng === 'number') Object.assign(payload, { lat: evidence.lat, lng: evidence.lng });
   if (typeof evidence.accuracyM === 'number') payload.accuracyM = evidence.accuracyM;
-  return { op: { entity: 'task', entityId: id, op: 'ACTION', action, payload, baseVersion: version }, local: null };
+  return {
+    op: { entity: 'task', entityId: id, op: 'ACTION', action, payload, baseVersion: version },
+    local: next ? { entity: 'task', id, dataset: 'tasks', record: { ...next.current, status: next.status, statusCategory: next.statusCategory, statusLabels: next.statusLabels ?? null } } : null,
+  };
 }
 export function taskProgressOp(id: string, version: number | null, progressNote: string): FieldOp {
   need(text(progressNote), 'progressNote');
@@ -126,4 +136,52 @@ export function expenseDraftOp(id: string, draft: ExpenseDraftInput, existing: {
 /** §11.8 ACTION submit / withdraw `{ comment? }` (withdraw of a DRAFT cancels it). */
 export function expenseActionOp(id: string, action: 'submit' | 'withdraw', version: number | null, comment?: string | null): FieldOp {
   return { op: { entity: 'expense_claim', entityId: id, op: 'ACTION', action, payload: text(comment) ? { comment: text(comment) } : {}, baseVersion: version }, local: null };
+}
+
+// PHASE10 §11.2 Custom records (entity_record CREATE / UPDATE / ACTION transition) and form submissions ------------
+/** Record CREATE: the phone names the record id; owner / node are decided by the server's scope. */
+export function entityRecordCreateOp(id: string, entityKey: string, data: R, now: string): FieldOp {
+  need(/^[a-z][a-zA-Z0-9_-]{1,39}$/.test(entityKey), 'entityKey', 'INVALID');
+  const payload: R = { entityKey, data: { ...data } };
+  return {
+    op: { entity: 'entity_record', entityId: id, op: 'CREATE', payload, baseVersion: null },
+    // Local copy until the server's arrives (no state / title of its own: "waiting to sync").
+    local: { entity: 'entity_record', id, dataset: 'entity_records', record: { id, entityKey, data: { ...data }, stateKey: null, version: 0, createdAt: now, updatedAt: now } },
+  };
+}
+/** Record UPDATE: only the changed keys (`null` clears a key), against the version edited. */
+export function entityRecordUpdateOp(id: string, baseVersion: number | null, changed: R, current: R): FieldOp {
+  need(Object.keys(changed).length > 0, 'data', 'EMPTY');
+  return {
+    op: { entity: 'entity_record', entityId: id, op: 'UPDATE', payload: { data: { ...changed } }, baseVersion },
+    local: { entity: 'entity_record', id, dataset: 'entity_records', record: { ...current, data: { ...((current.data as R | undefined) ?? {}), ...changed } } },
+  };
+}
+export function entityRecordTransitionOp(id: string, baseVersion: number | null, transitionKey: string, comment?: string | null): FieldOp {
+  need(/^[A-Za-z0-9_.-]{1,64}$/.test(transitionKey), 'transitionKey', 'INVALID');
+  const c = text(comment);
+  return { op: { entity: 'entity_record', entityId: id, op: 'ACTION', action: 'transition', payload: { transitionKey, ...(c ? { comment: c } : {}) }, baseVersion }, local: null };
+}
+export type FormContext = { customerId?: string | null; recordId?: string | null };
+export function formSubmissionOp(id: string, formKey: string, formVersion: number | null, values: R, context: FormContext, now: string): FieldOp {
+  need(/^[A-Za-z0-9_.:-]{1,64}$/.test(formKey), 'formKey', 'INVALID');
+  const ctx: R = {};
+  if (context.customerId) ctx.customerId = context.customerId;
+  if (context.recordId) ctx.recordId = context.recordId;
+  const payload: R = { formKey, values: { ...values }, ...(formVersion ? { formVersion } : {}), ...(Object.keys(ctx).length ? { context: ctx } : {}) };
+  return {
+    op: { entity: 'form_submission', entityId: id, op: 'CREATE', payload, baseVersion: null },
+    local: { entity: 'form_submission', id, dataset: 'submissions', record: { id, formKey, formVersion, values: { ...values }, ...ctx, createdAt: now } },
+  };
+}
+
+/** Keys whose value differs (deep, JSON) between the stored data and the edited values; removed keys → null. */
+export function changedKeys(before: R, after: R): R {
+  const out: R = {};
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const a = before[k] === undefined ? null : before[k];
+    const b = after[k] === undefined ? null : after[k];
+    if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = b;
+  }
+  return out;
 }

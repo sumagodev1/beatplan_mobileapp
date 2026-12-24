@@ -1,17 +1,30 @@
 import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
+import { createLiveMineApi } from '../mine/api';
+import { createLiveTeamApi } from '../team/api';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
-import { approvalActionResultSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
+import { approvalActionResultSchema, approvalCountSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
 import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
-import { parseChangeRequestRow, parsePlan } from '../plans';
-import { fileMetaSchema, fileUploadTicketSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
+import { parseChangeRequestRow, parsePlan, parsePlansOnDay } from '../plans';
+import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
+import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
+import { fileMetaSchema, fileUploadTicketSchema, notificationItemSchema, notificationPreferencesSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
 
 /** Real backend (beatplan_back). Paths per BUILD_GUIDE H.2 and docs/generated/PHASE2_CONTRACT.md. */
 export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi {
+  /** A plan call answers with the plan itself (WorkPlanDetail). */
+  const planCall = async (route: string, body: unknown, operationId: string) => {
+    const record = await http.request<Record<string, unknown>>(route, { method: 'POST', body, idempotencyKey: operationId });
+    const plan = parsePlan(record);
+    if (!plan) throw new ApiError('UNKNOWN', 'Invalid plan payload', true);
+    return { plan, record };
+  };
   return {
+    ...createLiveTeamApi(http),
+    ...createLiveMineApi(http),
     async appConfig() {
       const raw = await http.request<unknown>('/app-config', { auth: false });
       const policy = parsePolicy(raw);
@@ -43,9 +56,12 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       http.request('/mobile/sync/push', { method: 'POST', body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}) }, idempotencyKey: uuid() }),
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),
     publishedForm: (key) => http.request(`/forms/${encodeURIComponent(key)}/published`),
-    async approvalsInbox({ box, cursor, limit }) {
+    workForm: (key) => http.request(`/mobile/work-forms/${encodeURIComponent(key)}`),
+    approvalCount: async () => approvalCountSchema.parse(await http.request<unknown>('/approvals/inbox/count')),
+    async approvalsInbox({ box, cursor, limit, status }) {
       const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null; hasMore?: boolean } | null }>('/approvals/inbox', {
-        query: { box, cursor, limit, status: 'PENDING' },
+        // Waiting boxes ask for PENDING; `status: null` = any status (requested / decided boxes).
+        query: { box, cursor, limit, status: status === undefined ? 'PENDING' : (status ?? undefined) },
         envelope: true,
       });
       const page = parseInboxPage(res.data);
@@ -70,12 +86,11 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     async planChangeRequest(planId, body, operationId) {
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
     },
-    async planTransition(planId, body, operationId) {
-      const record = await http.request<Record<string, unknown>>(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, { method: 'POST', body, idempotencyKey: operationId });
-      const plan = parsePlan(record);
-      if (!plan) throw new ApiError('UNKNOWN', 'Invalid plan payload', true);
-      return { plan, record };
-    },
+    planTransition: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/transitions`, body, operationId),
+    myDayPlan: async (date) => parsePlan((await http.request<{ day?: unknown } | null>('/mobile/plans', { query: { date } }))?.day),
+    myPlansOn: async (date) => parsePlansOnDay(await http.request<unknown>('/mobile/plans', { query: { date } })),
+    createDayPlan: (body, operationId) => planCall('/mobile/plans/day', body, operationId),
+    editDayPlan: (planId, body, operationId) => planCall(`/mobile/plans/${encodeURIComponent(planId)}/edit`, body, operationId),
     myIssues: async (box, page) => {
       const res = await http.request<{ data: unknown; pagination: unknown }>('/mobile/issues', { query: { box, page, pageSize: ISSUE_PAGE_SIZE }, envelope: true });
       return parseIssuePage(res.data, res.pagination, page);
@@ -105,6 +120,10 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       if (!c) throw new ApiError('UNKNOWN', 'Invalid tracking config payload', true);
       return c;
     },
+    async trackingBatch(body) {
+      const r = await http.request<{ received?: unknown; stored?: unknown; active?: unknown; inactiveReason?: unknown }>('/mobile/tracking/batches', { method: 'POST', body, idempotencyKey: body.batchId });
+      return { received: Number(r?.received ?? 0), stored: Number(r?.stored ?? 0), active: r?.active === true, inactiveReason: typeof r?.inactiveReason === 'string' ? r.inactiveReason : null };
+    },
     trackingConsent: async (body, idempotencyKey) =>
       trackingConsentSchema.parse(await http.request<unknown>('/mobile/tracking/consent', { method: 'POST', body, idempotencyKey })),
     async notifications({ status, cursor, limit }) {
@@ -115,6 +134,13 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const next = res.pagination?.hasMore === false ? null : (res.pagination?.nextCursor ?? null);
       return { items: parseNotificationItems(res.data), nextCursor: next };
     },
+    async notification(id) {
+      const r = notificationItemSchema.safeParse(await http.request<unknown>(`/me/notifications/${encodeURIComponent(id)}`));
+      if (!r.success) throw new ApiError('INTERNAL_ERROR', 'Unreadable notification', false);
+      return r.data;
+    },
+    notificationPreferences: async () => notificationPreferencesSchema.parse(await http.request<unknown>('/me/notification-preferences')),
+    updateNotificationPreferences: async (body) => notificationPreferencesSchema.parse(await http.request<unknown>('/me/notification-preferences', { method: 'PUT', body })),
     notificationCount: async () => parseUnreadCount(await http.request<unknown>('/me/notifications/count')),
     markNotificationsRead: (body) => http.request('/me/notifications/read', { method: 'POST', body }),
     registerPushToken: (body) => http.request('/me/push-tokens', { method: 'POST', body, idempotencyKey: uuid() }),
@@ -128,5 +154,28 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     completeFile: async (id, sha256) =>
       fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { sha256 } })),
     getFile: async (id) => fileMetaSchema.parse(await http.request<unknown>(`/files/${encodeURIComponent(id)}`)),
+    // ---- PHASE10 N.11 ----
+    filePurposes: async () => parseFilePurposes(await http.request<unknown>('/files/purposes')),
+    async myLeave() {
+      const v = parseMobileLeave(await http.request<unknown>('/mobile/leave'));
+      if (!v) throw new ApiError('UNKNOWN', 'Invalid leave payload', true);
+      return v;
+    },
+    leavePreview: async (q) => leavePreviewSchema.parse(await http.request<unknown>('/mobile/leave/preview', { query: { ...q, fromHalf: q.fromHalf ?? undefined, toHalf: q.toHalf ?? undefined } })),
+    async expensePolicy(date) {
+      const v = parseExpensePolicy(await http.request<unknown>('/mobile/expenses/policy', { query: { date } }));
+      if (!v) throw new ApiError('UNKNOWN', 'Invalid expense policy payload', true);
+      return v;
+    },
+    expenseDistance: async (date) => expenseDistanceSchema.parse(await http.request<unknown>('/mobile/expenses/distance', { query: { date } })),
+    daySummary: async (date) => daySummarySchema.parse(await http.request<unknown>('/mobile/attendance/day-summary', { query: { date } })),
+    attendanceHistory: async (month) => parseAttendanceHistory(await http.request<unknown>('/mobile/attendance/history', { query: { month } })),
+    myCorrections: async () => parseCorrections(await http.request<unknown>('/mobile/attendance/corrections')),
+    // ---- PHASE10 N.10 ----
+    publishedEntities: async () => parsePublishedEntities(await http.request<unknown>('/entities')) ?? [],
+    entityRecords: async (key, q = {}) =>
+      parseEntityRecords(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records`, { query: { ...(q.search ? { search: q.search } : {}), limit: q.limit ?? 30 } })),
+    entityRecord: async (key, id) => entityRecordSchema.parse(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records/${encodeURIComponent(id)}`)),
+    recordWorkflow: async (key, id) => recordWorkflowSchema.parse(await http.request<unknown>(`/entities/${encodeURIComponent(key)}/records/${encodeURIComponent(id)}/workflow`)),
   };
 }

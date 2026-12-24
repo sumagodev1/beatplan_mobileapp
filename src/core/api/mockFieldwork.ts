@@ -11,27 +11,51 @@ import type { WorkflowDef, WorkflowState } from './contracts';
 import type { KeyValue } from './mockApi';
 import type { PullChange, PullResponse, PushRequestItem, PushResult } from '../sync/types';
 import type {
-  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationStatusFilter, PushTokenRequest, TeamBlock,
+  FileMetaLite, FilePresignUploadRequest, FileUploadTicket, NotificationItem, NotificationPage, NotificationPreferences, NotificationPreferencesUpdate, NotificationStatusFilter, PushTokenRequest, TeamBlock,
   TrackingConfig, TrackingConsent, TrackingConsentRequest,
 } from '../fieldwork/contract';
+import {
+  parseCorrections, parseExpensePolicy, parseMobileLeave, type CorrectionRow, type ExpenseDistance, type LeavePreview, type LeavePreviewQuery, type MobileLeave,
+  type MyExpensePolicy,
+} from '../fieldwork/reads';
+import type { PurposeRule } from '../media/capture';
+import { evaluate, migrate } from '../forms/engine';
+import { demoClaimCustomFields } from './mockData';
+import { fillTitle, MOCK_ASSET_APPROVAL, MOCK_ASSET_ENTITY, MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM } from './mockEntities';
 
 export const MOCK_FIELDWORK_KEY = 'mock-fieldwork-v1';
 /** Dev tools: the mock "Org Admin" changes the tracking policy (new policy hash → consent asked again). */
 export const MOCK_TRACKING_REVISION_KEY = 'mock-tracking-revision-v1';
 
 type Rec = Record<string, unknown> & { id: string; version: number; _seq: number; _deleted?: boolean; _user: string };
-type FieldEntity = 'task' | 'expense_claim' | 'leave_request' | 'leave_balance' | 'attendance_correction';
+type FieldEntity = 'task' | 'expense_claim' | 'leave_request' | 'leave_balance' | 'attendance_correction' | 'entity_record' | 'form_submission';
 type State = {
   seq: number;
   seededFor: string[];
   records: Record<FieldEntity, Record<string, Rec>>;
   consents: Record<string, { disclosureVersion: string; policyHash: string; acceptedAt: string }>;
   notifications: Record<string, NotificationItem[]>;
+  /** PHASE10 settings: per user, channels switched off (`EVENT:CHANNEL`) + version. */
+  prefs?: Record<string, { version: number; off: string[] }>;
   pushTokens: Record<string, { id: string; userId: string; provider: string; token: string }>;
-  files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string }>;
+  /** `parentType` / `parentId`: set by the first presign that names one, or by a record that attaches it (a form submission). */
+  files: Record<string, { id: string; userId: string; sha256: string; purpose: string; status: string; parentType?: string | null; parentId?: string | null }>;
 };
 
 const L = (en: string, hi: string, mr: string) => ({ en, hi, mr });
+
+/** Demo leave types (master `leave_type` metadata on the real server). */
+const MOCK_LEAVE_TYPES = [
+  { code: 'CASUAL', labels: L('Casual', 'आकस्मिक', 'नैमित्तिक'), halfDayAllowed: true, documentAfterDays: null, allowNegative: false, paid: true },
+  { code: 'SICK', labels: L('Sick', 'बीमारी', 'आजारपण'), halfDayAllowed: true, documentAfterDays: 2, allowNegative: false, paid: true },
+];
+/** Demo expense policy (expense_type metadata + expense_policies on the real server). */
+const MOCK_EXPENSE_TYPES = [
+  { typeCode: 'TA_DA', labels: L('Travel (per km)', 'यात्रा (प्रति कि.मी.)', 'प्रवास (प्रति कि.मी.)'), distanceBased: true, receiptRequired: false, policyCode: 'TRAVEL', period: 'PER_DAY', capAmount: 600, ratePerKm: 4, receiptRequiredAbove: null, distanceTolerancePct: 10 },
+  { typeCode: 'CLIENT_MEALS', labels: L('Client meals', 'ग्राहक भोजन', 'ग्राहक भोजन'), distanceBased: false, receiptRequired: false, policyCode: 'MEALS', period: 'PER_DAY', capAmount: 300, ratePerKm: null, receiptRequiredAbove: 200, distanceTolerancePct: null },
+  { typeCode: 'LODGING', labels: L('Lodging', 'ठहरना', 'निवास'), distanceBased: false, receiptRequired: true, policyCode: 'LODGING', period: 'PER_DAY', capAmount: 2500, ratePerKm: null, receiptRequiredAbove: null, distanceTolerancePct: null },
+  { typeCode: 'MISC', labels: L('Miscellaneous', 'विविध', 'इतर'), distanceBased: false, receiptRequired: false, policyCode: null, period: null, capAmount: null, ratePerKm: null, receiptRequiredAbove: null, distanceTolerancePct: null },
+];
 
 /**
  * §11.1 presign: is the file's parent visible to the caller? Only the parents this mock keeps are checked (the visit
@@ -55,6 +79,8 @@ const DATASET_ENTITIES: Record<string, FieldEntity[]> = {
   expenses: ['expense_claim'],
   // §11.4: leave requests only (balances: GET /mobile/leave; corrections: GET /mobile/attendance/corrections).
   leave: ['leave_request'],
+  // PHASE10 §11.2: own records of mobileOffline entities.
+  entity_records: ['entity_record'],
 };
 /** Demo status labels (tenant workflow data in the real server). */
 const STATUS: Record<string, { labels: Record<string, string>; category: string }> = {
@@ -123,6 +149,27 @@ function hash(s: string): string {
   return `ph-${(h >>> 0).toString(16)}`;
 }
 
+const MOCK_PREF_EVENTS = [
+  { eventCode: 'APPROVAL_PENDING', labels: { en: 'Approval waiting', hi: 'मंज़ूरी बाकी', mr: 'मंजुरी बाकी' }, mandatory: true },
+  { eventCode: 'TASK_ASSIGNED', labels: { en: 'Task assigned', hi: 'कार्य सौंपा गया', mr: 'काम सोपवले' }, mandatory: false },
+  { eventCode: 'VISIT_MISSED', labels: { en: 'Visit missed', hi: 'विज़िट छूटी', mr: 'भेट चुकली' }, mandatory: false },
+];
+function prefsView(cur: { version: number; off: string[] } | null): NotificationPreferences {
+  const off = new Set(cur?.off ?? []);
+  return {
+    version: cur?.version ?? 1,
+    quietHours: { start: '21:00', end: '08:00', editable: false },
+    events: MOCK_PREF_EVENTS.map((e) => ({
+      ...e,
+      channels: (['IN_APP', 'PUSH', 'EMAIL', 'SMS', 'WHATSAPP'] as const).map((ch) => {
+        const available = ch === 'IN_APP' || ch === 'PUSH' || ch === 'EMAIL';
+        const locked = ch === 'IN_APP' || (e.mandatory && (ch === 'PUSH' || ch === 'EMAIL'));
+        return { channel: ch, available, locked, enabled: available && (locked || !off.has(`${e.eventCode}:${ch}`)) };
+      }),
+    })),
+  };
+}
+
 export function createMockFieldwork(deps: {
   kv: KeyValue;
   now: () => number;
@@ -133,6 +180,8 @@ export function createMockFieldwork(deps: {
   /** Accepting the tracking consent also records the Phase 4 acceptance (same server table, §5.1 alias). */
   acceptPhase4Disclosure: (textVersion: string) => Promise<void>;
   gpsPolicy: () => Record<string, unknown>;
+  /** files.service complete → the parent resolver's onReady (an attendance day takes its selfie: version + 1). */
+  fileReady?: (parent: { type: string; id: string }) => Promise<void>;
 }) {
   let state: State | null = null;
   const iso = () => new Date(deps.now()).toISOString();
@@ -142,7 +191,10 @@ export function createMockFieldwork(deps: {
       const raw = await deps.kv.getItem(MOCK_FIELDWORK_KEY);
       state = raw
         ? (JSON.parse(raw) as State)
-        : { seq: 0, seededFor: [], records: { task: {}, expense_claim: {}, leave_request: {}, leave_balance: {}, attendance_correction: {} }, consents: {}, notifications: {}, pushTokens: {}, files: {} };
+        : { seq: 0, seededFor: [], records: { task: {}, expense_claim: {}, leave_request: {}, leave_balance: {}, attendance_correction: {}, entity_record: {}, form_submission: {} }, consents: {}, notifications: {}, pushTokens: {}, files: {} };
+      // PHASE10: tables added after a stored demo state was written.
+      state.records.entity_record ??= {};
+      state.records.form_submission ??= {};
     }
     const u = await deps.user();
     if (!state.seededFor.includes(u.id)) {
@@ -166,6 +218,68 @@ export function createMockFieldwork(deps: {
     void _user;
     return rest;
   };
+
+  /** PHASE10 §11.2 entity_record / form_submission push (Asset demo entity, standalone forms). */
+  async function applyRecordOp(
+    s: State, userId: string, op: PushRequestItem, table: Record<string, Rec>, existing: Rec | undefined,
+    reject: (code: string, message: string, details?: Record<string, unknown>) => PushResult, done: (r: Rec) => Promise<PushResult>,
+  ): Promise<PushResult> {
+    const p = op.payload as Record<string, unknown>;
+    const ent = MOCK_ASSET_ENTITY;
+    const issuesOf = (data: Record<string, unknown>) =>
+      evaluate(migrate(ent.definition.schema), data, { today: deps.today() }).errors.map((e) => ({ path: e.path, code: e.code, ...(e.params ? { params: e.params } : {}) }));
+    const conflict = (r: Rec, reason?: string): PushResult => ({ operationId: op.operationId, status: 'CONFLICT', serverVersion: r.version, serverRecord: strip(r), error: { code: 'CONFLICT', message: 'Record changed on server', ...(reason ? { details: { reason } } : {}) } });
+    if (op.entity === 'form_submission') {
+      if (op.op !== 'CREATE') return reject('VALIDATION_FAILED', 'Submissions are create-only');
+      if (existing) return done(existing);
+      if (p.formKey !== MOCK_SURVEY_FORM.key) return reject('CONFLICT', 'Form not active', { reason: 'STALE_VERSION', permanent: true });
+      const values = (p.values ?? {}) as Record<string, unknown>;
+      const issues = evaluate(migrate(MOCK_SURVEY_FORM.schema), values, { today: deps.today() }).errors.map((e) => ({ path: e.path, code: e.code }));
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid values', { issues });
+      put(s, 'form_submission', { id: op.entityId, _user: userId, version: 1, formKey: p.formKey, formVersion: MOCK_SURVEY_FORM.version, entityKey: null, recordId: null, customerId: null, values, submittedBy: userId, createdAt: new Date(deps.now()).toISOString() });
+      return done(table[op.entityId]!);
+    }
+    const iso = new Date(deps.now()).toISOString();
+    if (op.op === 'DELETE') return reject('VALIDATION_FAILED', 'Records are deleted on the web');
+    if (op.op === 'CREATE') {
+      if (existing) return reject('DUPLICATE', 'Record already exists');
+      if (p.entityKey !== ent.key) return reject('NOT_FOUND', 'Unknown entity');
+      const data = (p.data ?? {}) as Record<string, unknown>;
+      const issues = issuesOf(data);
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid record', { issues });
+      const calc = evaluate(migrate(ent.definition.schema), data, { today: deps.today() }).calculated;
+      const full = { ...data, ...calc };
+      const initial = ent.workflow.states.find((x) => x.initial)?.code ?? null;
+      put(s, 'entity_record', { id: op.entityId, _user: userId, entityKey: ent.key, entityVersion: ent.version, title: fillTitle(ent.definition.titleTemplate, full), data: full, nodeId: null, ownerUserId: userId, workflowKey: ent.workflow.key, workflowVersion: 1, stateKey: initial, pendingApprovalRequestId: null, lockedFields: [], version: 1, createdBy: userId, createdAt: iso, updatedAt: iso });
+      return done(table[op.entityId]!);
+    }
+    if (!existing || existing._deleted) return reject('NOT_FOUND', 'Record not found');
+    if (op.baseVersion !== existing.version || existing.pendingApprovalRequestId) return conflict(existing, existing.pendingApprovalRequestId ? 'PENDING_APPROVAL' : undefined);
+    if (existing.stateKey && ent.workflow.states.find((x) => x.code === existing.stateKey && 'terminal' in x && x.terminal)) return reject('CONFLICT', 'Record locked', { reason: 'RECORD_LOCKED', permanent: true });
+    const bump = (patch: Record<string, unknown>) => {
+      put(s, 'entity_record', { ...existing, ...patch, version: existing.version + 1, updatedAt: iso });
+      return done(table[op.entityId]!);
+    };
+    if (op.op === 'UPDATE') {
+      const merged = { ...(existing.data as Record<string, unknown>) };
+      for (const [k, v] of Object.entries((p.data ?? {}) as Record<string, unknown>)) {
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      }
+      const issues = issuesOf(merged);
+      if (issues.length) return reject('VALIDATION_FAILED', 'Invalid record', { issues });
+      const full = { ...merged, ...evaluate(migrate(ent.definition.schema), merged, { today: deps.today() }).calculated };
+      return bump({ data: full, title: fillTitle(ent.definition.titleTemplate, full) });
+    }
+    const key = String(p.transitionKey ?? '');
+    const tr = ent.workflow.transitions.find((t) => t.action === key && t.from === existing.stateKey);
+    if (!tr) return reject('INVALID_TRANSITION', 'Not from this state', { reason: 'NOT_FROM_STATE', permanent: true });
+    const data = existing.data as Record<string, unknown>;
+    if (key === MOCK_ASSET_APPROVAL.action && Number(data[MOCK_ASSET_APPROVAL.field] ?? 0) > MOCK_ASSET_APPROVAL.above) {
+      return bump({ pendingApprovalRequestId: `00000000-0000-4000-9300-${String(s.seq + 1).padStart(12, '0')}` });
+    }
+    return bump({ stateKey: tr.to });
+  }
   const withStatus = (code: string) => ({ status: code, statusLabels: STATUS[code]?.labels ?? L(code, code, code), statusCategory: STATUS[code]?.category ?? 'OPEN' });
 
   function seed(s: State, userId: string) {
@@ -191,14 +305,14 @@ export function createMockFieldwork(deps: {
       title: 'December travel', periodFrom: `${today.slice(0, 8)}01`, periodTo: today, ...withStatus('DRAFT'), currency: 'INR',
       totalAmount: 640, approvedAmount: null, itemCount: 2, violationCount: 0, items: [], actions: [], submittedAt: null,
     });
-    for (const [code, available] of [['CL', 6], ['SL', 4.5]] as const) {
+    for (const [code, available] of [['CASUAL', 6], ['SICK', 4.5]] as const) {
       put(s, 'leave_balance', {
         id: `${userId}:${code}:${today.slice(0, 4)}`, _user: userId, version: 1, typeCode: code, year: Number(today.slice(0, 4)),
         opening: 0, accrued: available, used: 0, pending: 0, adjusted: 0, available,
       });
     }
     put(s, 'leave_request', {
-      id: `00000000-0000-4000-9200-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, typeCode: 'CL',
+      id: `00000000-0000-4000-9200-${userId === 'u-1' ? '000000000001' : '000000000101'}`, _user: userId, version: 1, typeCode: 'CASUAL',
       typeLabels: L('Casual leave', 'आकस्मिक अवकाश', 'नैमित्तिक रजा'), fromDate: due(7).slice(0, 10), toDate: due(7).slice(0, 10), fromHalf: null,
       toHalf: null, days: 1, ...withStatus('PENDING'), reason: 'Family function', documentFileId: null, createdAt: iso(),
     });
@@ -222,6 +336,20 @@ export function createMockFieldwork(deps: {
       id: `n-${templateKey}-${ageH}-${Math.round(deps.now() / 1000)}`, eventCode, eventLabels: null, templateKey, title, body, titleLabels: labels.title, bodyLabels: labels.body, link, urgent: false,
       mandatory: false, readAt: read ? at : null, createdAt: at,
     };
+  }
+
+  async function leaveView(): Promise<MobileLeave> {
+    await requireModule('attendance');
+    const s = await load();
+    const u = await deps.user();
+    const year = Number(deps.today().slice(0, 4));
+    const mine = (e: FieldEntity) => Object.values(s.records[e]).filter((r) => r._user === u.id && !r._deleted).map(strip);
+    const requests = mine('leave_request');
+    const balances = mine('leave_balance').map((b) => {
+      const pending = requests.filter((r) => r.status === 'PENDING' && r.typeCode === b.typeCode).reduce((n, r) => n + Number(r.days ?? 0), 0);
+      return { ...b, typeLabels: MOCK_LEAVE_TYPES.find((t) => t.code === b.typeCode)?.labels ?? {}, pending, available: Number(b.accrued ?? 0) - Number(b.used ?? 0) - pending };
+    });
+    return parseMobileLeave({ year, balances, requests, types: MOCK_LEAVE_TYPES, policy: { allowNegative: false, backdateDays: 7, yearStartMonth: 1 } })!;
   }
 
   async function requireModule(key: string) {
@@ -251,16 +379,41 @@ export function createMockFieldwork(deps: {
       mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
       workWindowOnly: p.workWindowOnly !== false, mockLocationAction: 'FLAG', active: false,
       inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: iso(),
+      // Code review H1 #6 (server): points older than this are dropped (policy gps.rawRetentionDays).
+      rawRetentionDays: 90,
     };
   }
 
   return {
     trackingConfig,
+    /** A notification of another mock module for the current user (plan.cancelled, texts of the server's templates). */
+    async notify(templateKey: string, eventCode: string, day: string, link: NonNullable<NotificationItem['link']>) {
+      const s = await load();
+      const u = await deps.user();
+      const title = L('Plan cancelled', 'प्लान रद्द', 'प्लॅन रद्द');
+      const body = L(`Your plan from ${day} was cancelled`, `${day} से आपका प्लान रद्द हुआ`, `${day} पासूनचा तुमचा प्लॅन रद्द झाला`);
+      s.notifications[u.id] = [{ ...note(templateKey, eventCode, title.en!, body.en!, link, false, 0, { title, body }), id: `n-${templateKey}-${link.params?.id ?? day}` }, ...(s.notifications[u.id] ?? [])];
+      await save();
+    },
     /** Bootstrap blocks (§10.1 team, §5.1 tracking) — null when the module is off. */
     async bootstrapExtras(userId: string): Promise<{ team: TeamBlock; tracking: TrackingConfig | null }> {
       const team: TeamBlock = userId === 'u-2' ? { hasTeam: true, directCount: 1, subtreeCount: 1 } : userId === 'u-3' ? { hasTeam: true, directCount: 1, subtreeCount: 2 } : { hasTeam: false, directCount: 0, subtreeCount: 0 };
       const tracking = (await deps.modules()).includes('gps_tracking') ? await trackingConfig() : null;
       return { team, tracking };
+    },
+    /** PHASE10 §11.4 tracking batch (mock): idempotent by batchId; stores every valid sample (the work window is not simulated). */
+    async trackingBatch(body: { batchId: string; deviceTime: string; samples: unknown[]; meta?: Record<string, unknown> }) {
+      await requireModule('gps_tracking');
+      if (!/^[0-9a-f-]{36}$/i.test(body.batchId) || !body.deviceTime || !Array.isArray(body.samples) || body.samples.length > 500) {
+        throw new ApiError('VALIDATION_FAILED', 'Invalid batch', false, [{ path: 'batchId', code: 'INVALID' }], 400);
+      }
+      const s = await load();
+      const seen = ((s as unknown as { batches?: Record<string, number> }).batches ??= {});
+      const dup = body.batchId in seen;
+      if (!dup) seen[body.batchId] = body.samples.length;
+      await save();
+      const cfg = await trackingConfig();
+      return { received: body.samples.length, stored: dup ? 0 : body.samples.length, active: cfg.consent.accepted, inactiveReason: cfg.consent.accepted ? null : 'CONSENT_REQUIRED' };
     },
     async trackingConsent(body: TrackingConsentRequest): Promise<TrackingConsent> {
       await requireModule('gps_tracking');
@@ -289,6 +442,43 @@ export function createMockFieldwork(deps: {
       const limit = Math.min(params.limit ?? 20, 100);
       const items = list.slice(start, start + limit);
       return { items, nextCursor: start + limit < list.length ? String(start + limit) : null };
+    },
+    /** PHASE10 §11.5: one own notification (404 otherwise); marks it read (first readAt kept). */
+    async notification(id: string): Promise<NotificationItem> {
+      await requireModule('notifications');
+      const s = await load();
+      const n = (s.notifications[(await deps.user()).id] ?? []).find((x) => x.id === id);
+      if (!n) throw new ApiError('NOT_FOUND', 'Notification not found', false, undefined, 404);
+      n.readAt ??= iso();
+      await save();
+      return { ...n };
+    },
+    /** GET / PUT /me/notification-preferences (mock: three events, mandatory one locked, quiet hours from the org). */
+    async notificationPreferences(): Promise<NotificationPreferences> {
+      await requireModule('notifications');
+      const s = await load();
+      return prefsView(s.prefs?.[(await deps.user()).id] ?? null);
+    },
+    async updateNotificationPreferences(body: NotificationPreferencesUpdate): Promise<NotificationPreferences> {
+      await requireModule('notifications');
+      const s = await load();
+      const uid = (await deps.user()).id;
+      const cur = s.prefs?.[uid] ?? { version: 1, off: [] as string[] };
+      if (body.version !== cur.version) throw new ApiError('CONFLICT', 'Changed elsewhere', false, { reason: 'VERSION_CONFLICT', currentVersion: cur.version }, 409);
+      for (const e of body.events) {
+        const ev = MOCK_PREF_EVENTS.find((x) => x.eventCode === e.eventCode);
+        if (!ev) throw new ApiError('VALIDATION_FAILED', 'Unknown event', false, [{ path: 'events', code: 'INVALID' }], 400);
+        if (e.channel === 'IN_APP' || (ev.mandatory && (e.channel === 'PUSH' || e.channel === 'EMAIL'))) {
+          if (!e.enabled) throw new ApiError('CONFLICT', 'Mandatory', false, { reason: 'MANDATORY_EVENT' }, 409);
+          continue;
+        }
+        const k = `${e.eventCode}:${e.channel}`;
+        cur.off = e.enabled ? cur.off.filter((x) => x !== k) : [...new Set([...cur.off, k])];
+      }
+      cur.version += 1;
+      (s.prefs ??= {})[uid] = cur;
+      await save();
+      return prefsView(cur);
     },
     async notificationCount(): Promise<number> {
       await requireModule('notifications');
@@ -350,7 +540,15 @@ export function createMockFieldwork(deps: {
       if (parentModule) await requireModule(parentModule);
       // §11.1: the parent must be visible to the caller (404 while its record has not reached the server).
       if (!prev && body.parent && !parentVisible(s, u.id, body.parent)) throw new ApiError('NOT_FOUND', 'Parent record not found', false, { parent: body.parent.type }, 404);
-      s.files[id] = prev ?? { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD' };
+      // Mirrors files.service presignUpload: a file already attached elsewhere (a form's files belong to the submission)
+      // refuses another parent — VALIDATION_FAILED parent MISMATCH; no parent keeps the one it has.
+      if (prev && body.parent && prev.parentId && (prev.parentType !== body.parent.type || prev.parentId !== body.parent.id)) {
+        throw new ApiError('VALIDATION_FAILED', 'Validation failed', false, [{ path: 'parent', code: 'MISMATCH' }], 400);
+      }
+      if (prev && prev.purpose !== body.purpose) throw new ApiError('VALIDATION_FAILED', 'Validation failed', false, [{ path: 'purpose', code: 'MISMATCH', params: { expected: prev.purpose } }], 400);
+      s.files[id] = prev
+        ? { ...prev, sha256: prev.status === 'PENDING_UPLOAD' ? body.sha256 : prev.sha256, ...(body.parent && !prev.parentId ? { parentType: body.parent.type, parentId: body.parent.id } : {}) }
+        : { id, userId: u.id, sha256: body.sha256, purpose: body.purpose, status: 'PENDING_UPLOAD', parentType: body.parent?.type ?? null, parentId: body.parent?.id ?? null };
       await save();
       return { fileId: id, method: 'PUT', url: `mock://files/blob/${id}`, headers: { 'Content-Type': body.mime }, expiresAt: new Date(deps.now() + 600_000).toISOString(), maxBytes: 20 * 1024 * 1024, status: s.files[id]!.status };
     },
@@ -363,14 +561,152 @@ export function createMockFieldwork(deps: {
       if (f.status !== 'PENDING_UPLOAD') throw new ApiError('CONFLICT', 'File is not pending', false, { reason: 'NOT_PENDING', status: f.status }, 409);
       f.status = 'READY';
       await save();
+      if (f.parentType && f.parentId) await deps.fileReady?.({ type: f.parentType, id: f.parentId });
       return { id, purpose: f.purpose, status: 'READY', flags: [] };
+    },
+    /**
+     * Mirrors forms.service submit: the form's file ids become this user's PENDING_UPLOAD references (when unknown) and
+     * are attached to the submission (parent form_submission) — never to the visit.
+     */
+    async attachFiles(ids: readonly string[], purpose: string, parent: { type: string; id: string }) {
+      const s = await load();
+      const u = await deps.user();
+      for (const id of ids) {
+        const f = s.files[id] ?? { id, userId: u.id, sha256: '', purpose, status: 'PENDING_UPLOAD' };
+        s.files[id] = { ...f, parentType: parent.type, parentId: parent.id };
+      }
+      await save();
+    },
+    async fileParent(id: string) {
+      const f = (await load()).files[id];
+      return f ? { type: f.parentType ?? null, id: f.parentId ?? null, status: f.status } : null;
     },
     async getFile(id: string): Promise<FileMetaLite> {
       const s = await load();
       const f = s.files[id];
       const u = await deps.user();
       if (!f || f.userId !== u.id) throw new ApiError('NOT_FOUND', 'File not found', false, undefined, 404);
-      return { id, purpose: f.purpose, status: f.status, flags: [] };
+      return { id, purpose: f.purpose, status: f.status, flags: [], parent: f.parentType && f.parentId ? { type: f.parentType, id: f.parentId } : null };
+    },
+
+    // ---- PHASE10 N.11: online reads of the field screens (PHASE9 §11 shapes) ----
+    filePurposes(): PurposeRule[] {
+      const img = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
+      const doc = [...img, 'application/pdf'];
+      const MB = 1024 * 1024;
+      return [
+        { key: 'ATTENDANCE_SELFIE', allowedMime: img, maxBytes: 5 * MB }, { key: 'VISIT_PHOTO', allowedMime: img, maxBytes: 10 * MB },
+        { key: 'VISIT_SIGNATURE', allowedMime: img, maxBytes: 2 * MB }, { key: 'VISIT_DOCUMENT', allowedMime: doc, maxBytes: 20 * MB },
+        ...(['TASK_EVIDENCE', 'EXPENSE_RECEIPT', 'CUSTOMER_PHOTO', 'FORM_FILE', 'LEAVE_DOCUMENT', 'CORRECTION_EVIDENCE', 'ENTITY_ATTACHMENT'] as const).map((key) => ({ key, allowedMime: doc, maxBytes: 10 * MB })),
+      ];
+    },
+    myLeave: () => leaveView(),
+    async leavePreview(q: LeavePreviewQuery): Promise<LeavePreview> {
+      await requireModule('attendance');
+      const type = MOCK_LEAVE_TYPES.find((t) => t.code === q.typeCode);
+      if (!type) throw new ApiError('VALIDATION_FAILED', 'Unknown leave type', false, [{ path: 'typeCode', code: 'UNKNOWN_VALUE' }], 400);
+      if (q.fromDate > q.toDate) throw new ApiError('VALIDATION_FAILED', 'toDate before fromDate', false, [{ path: 'toDate', code: 'BEFORE_START' }], 400);
+      const dayList = leaveDayList(q);
+      const days = dayList.reduce((n, x) => n + x.amount, 0);
+      const bal = (await leaveView()).balances.find((b) => b.typeCode === q.typeCode);
+      const available = bal?.available ?? 0;
+      const s = await load();
+      const u = await deps.user();
+      const overlap = Object.values(s.records.leave_request).find((r) => r._user === u.id && !r._deleted && (r.status === 'PENDING' || r.status === 'APPROVED') && String(r.fromDate) <= q.toDate && String(r.toDate) >= q.fromDate);
+      return { days, dayList, available, afterApproval: available - days, plannedVisits: 0, documentRequired: type.documentAfterDays != null && days > type.documentAfterDays, overlapping: overlap ? String(overlap.id) : null };
+    },
+    async expensePolicy(date: string): Promise<MyExpensePolicy> {
+      await requireModule('expenses');
+      return parseExpensePolicy({ date, currency: 'INR', submitWithinDays: 30, types: MOCK_EXPENSE_TYPES })!;
+    },
+    async expenseDistance(date: string): Promise<ExpenseDistance> {
+      await requireModule('expenses');
+      const km = date === deps.today() ? 18.4 : 23.6;
+      return { date, distanceKm: km, source: date === deps.today() ? 'LIVE' : 'SUMMARY', ratePerKm: 4, suggestedAmount: Math.round(km * 4 * 100) / 100 };
+    },
+    async corrections(): Promise<CorrectionRow[]> {
+      await requireModule('attendance');
+      const s = await load();
+      const u = await deps.user();
+      // The server's row shape (attendance-corrections.service list): the asked-for times under `requested`.
+      return parseCorrections(Object.values(s.records.attendance_correction).filter((r) => r._user === u.id && !r._deleted).map((r) => {
+        const { requestedCheckInAt, requestedCheckOutAt, workTypeCode, ...rest } = strip(r) as Record<string, unknown>;
+        return { ...rest, requested: { checkInAt: requestedCheckInAt ?? null, checkOutAt: requestedCheckOutAt ?? null, workTypeCode: workTypeCode ?? null } };
+      }));
+    },
+    /** Dev tools / tests (mockApi MOCK_RESET_ATTENDANCE_KEY): a fresh day — no correction requests. */
+    async forgetCorrections() {
+      const s = await load();
+      s.records.attendance_correction = {};
+      await save();
+    },
+    /**
+     * Dev tools / tests (mockApi MOCK_DECIDE_CORRECTION_KEY): a manager decides a PENDING correction — the stored
+     * request after the decision (version + 1), or null when there is none to decide.
+     */
+    async decideCorrection(id: string, status: 'APPROVED' | 'REJECTED'): Promise<Rec | null> {
+      const s = await load();
+      const r = s.records.attendance_correction[id];
+      if (!r || r._deleted || r.status !== 'PENDING') return null;
+      put(s, 'attendance_correction', { ...r, ...withStatus(status), version: Number(r.version) + 1, decidedAt: iso() });
+      await save();
+      return s.records.attendance_correction[id]!;
+    },
+    /** Day summary parts this mock owns (tasks due / done / overdue on the day, draft expense amount). */
+    async dayParts(date: string): Promise<{ tasks: { due: number; done: number; overdue: number } | null; draftExpenseAmount: number | null }> {
+      const s = await load();
+      const u = await deps.user();
+      const mods = await deps.modules();
+      const tasks = Object.values(s.records.task).filter((r) => r._user === u.id && !r._deleted);
+      const dueOn = tasks.filter((t) => String(t.dueAt ?? '').slice(0, 10) === date);
+      const drafts = Object.values(s.records.expense_claim).filter((r) => r._user === u.id && !r._deleted && r.status === 'DRAFT');
+      const items = drafts.flatMap((c) => (Array.isArray(c.items) ? (c.items as Record<string, unknown>[]) : [])).filter((i) => i.date === date);
+      return {
+        tasks: mods.includes('tasks') ? { due: dueOn.length, done: dueOn.filter((t) => t.statusCategory === 'DONE').length, overdue: tasks.filter((t) => t.overdue === true).length } : null,
+        draftExpenseAmount: mods.includes('expenses') && items.length ? items.reduce((n, i) => n + Number(i.amount ?? 0), 0) : null,
+      };
+    },
+
+    // ---- PHASE10 §11.2 custom records + form submissions (mock server) ----
+    async publishedEntities() {
+      return [MOCK_ASSET_ENTITY];
+    },
+    async entityRecords(key: string, q: { search?: string | null } = {}) {
+      const s = await load();
+      const u = await deps.user();
+      const needle = (q.search ?? '').trim().toLowerCase();
+      return Object.values(s.records.entity_record)
+        .filter((r) => r.entityKey === key && !r._deleted && (r._user === u.id || needle))
+        .filter((r) => !needle || JSON.stringify(r.data).toLowerCase().includes(needle) || String(r.title).toLowerCase().includes(needle))
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .map(strip);
+    },
+    async entityRecord(key: string, id: string) {
+      const s = await load();
+      const r = s.records.entity_record[id];
+      if (!r || r._deleted || r.entityKey !== key) throw new ApiError('NOT_FOUND', 'Record not found', false, undefined, 404);
+      return strip(r);
+    },
+    async recordWorkflow(key: string, id: string) {
+      const s = await load();
+      const r = s.records.entity_record[id];
+      if (!r || r.entityKey !== key) throw new ApiError('NOT_FOUND', 'Record not found', false, undefined, 404);
+      const wf = MOCK_ASSET_ENTITY.workflow;
+      const st = wf.states.find((x) => x.code === r.stateKey) ?? null;
+      return {
+        workflowKey: wf.key, workflowVersion: wf.version, state: st ? { code: st.code, labels: st.labels, category: st.category, color: null } : null,
+        pendingApprovalRequestId: r.pendingApprovalRequestId ?? null,
+        available: r.pendingApprovalRequestId ? [] : wf.transitions.filter((t) => t.from === r.stateKey && t.action !== 'approve')
+          .map((t) => ({ action: t.action, to: t.to, labels: t.labels, evidence: {}, reasonRequired: false, needsApproval: t.action === MOCK_ASSET_APPROVAL.action && Number((r.data as Record<string, unknown>)?.[MOCK_ASSET_APPROVAL.field] ?? 0) > MOCK_ASSET_APPROVAL.above })),
+        history: [],
+      };
+    },
+    mockForms: () => [MOCK_SURVEY_FORM, MOCK_VISIT_ORDER_FORM],
+    /** My live records of one kind (PHASE10 §11.9: task thread, my submissions). */
+    async ownRecords(entity: 'task' | 'form_submission'): Promise<Rec[]> {
+      const s = await load();
+      const u = await deps.user();
+      return Object.values(s.records[entity]).filter((r) => r._user === u.id && !r._deleted);
     },
 
     /** Pull of a Phase 9 dataset (own records; seq cursor; tombstones for deleted). */
@@ -403,6 +739,7 @@ export function createMockFieldwork(deps: {
         await save();
         return accepted(r);
       };
+      if (entity === 'entity_record' || entity === 'form_submission') return applyRecordOp(s, u.id, op, table, existing, reject, done);
       if (op.op === 'CREATE') {
         if (existing) return reject('DUPLICATE', 'Record already exists');
         if (entity === 'leave_request') {
@@ -410,16 +747,32 @@ export function createMockFieldwork(deps: {
           if (Object.values(table).some((r) => r._user === u.id && !r._deleted && r.status === 'PENDING' && String(r.fromDate) <= String(p.toDate) && String(r.toDate) >= String(p.fromDate))) {
             return { operationId: op.operationId, status: 'CONFLICT', error: { code: 'CONFLICT', message: 'Overlapping leave' } };
           }
-          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), days: 1, createdAt: iso() });
+          put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), days: leaveDayList(p as unknown as LeavePreviewQuery).reduce((n, x) => n + x.amount, 0), createdAt: iso() });
           return done(table[op.entityId]!);
         }
         if (entity === 'attendance_correction') {
           if (!p.date || !p.kind || !p.reasonCode) return reject('VALIDATION_FAILED', 'date, kind, reasonCode required', { issues: [{ path: 'payload', code: 'REQUIRED' }] });
           if (String(p.date) > deps.today()) return reject('VALIDATION_FAILED', 'Future day', { issues: [{ path: 'payload.date', code: 'FUTURE_DAY' }] });
+          // Mirrors attendance-corrections.service create: the kind's time, each time from the day's start to the end
+          // of the NEXT day (a night shift) and not in the future, the check-out after the check-in.
+          const inAt = typeof p.requestedCheckInAt === 'string' ? Date.parse(p.requestedCheckInAt) : null;
+          const outAt = typeof p.requestedCheckOutAt === 'string' ? Date.parse(p.requestedCheckOutAt) : null;
+          const need = (ok: boolean, path: string) => (ok ? null : reject('VALIDATION_FAILED', 'Missing value', { issues: [{ path, code: 'REQUIRED' }] }));
+          const missing = (p.kind === 'MISSED_CHECK_IN' && need(inAt !== null, 'requestedCheckInAt')) || (p.kind === 'MISSED_CHECK_OUT' && need(outAt !== null, 'requestedCheckOutAt'))
+            || (p.kind === 'WRONG_TIME' && need(inAt !== null || outAt !== null, 'requestedCheckInAt'));
+          if (missing) return missing;
+          const lo = new Date(`${String(p.date)}T00:00:00`).getTime();
+          const hi = lo + 2 * 86_400_000;
+          for (const [t, path] of [[inAt, 'requestedCheckInAt'], [outAt, 'requestedCheckOutAt']] as const) {
+            if (t !== null && (Number.isNaN(t) || t < lo || t >= hi || t > deps.now())) return reject('VALIDATION_FAILED', 'The time is outside this day', { issues: [{ path, code: 'OUTSIDE_DAY' }] });
+          }
+          if (inAt !== null && outAt !== null && outAt <= inAt) return reject('VALIDATION_FAILED', 'Check-out must be after check-in', { issues: [{ path: 'requestedCheckOutAt', code: 'BEFORE_CHECK_IN' }] });
           put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, ...withStatus('PENDING'), createdAt: iso() });
           return done(table[op.entityId]!);
         }
         if (entity === 'expense_claim') {
+          const bad = claimCustomIssues(p.customData);
+          if (bad.length) return reject('VALIDATION_FAILED', 'Claim custom fields invalid', { issues: bad });
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           const total = items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0);
           put(s, entity, { ...p, id: op.entityId, _user: u.id, version: 1, number: `CLM-${deps.today().slice(0, 4)}-${String(s.seq + 1).padStart(5, '0')}`, ...withStatus('DRAFT'), currency: 'INR', totalAmount: total, itemCount: items.length, violationCount: 0, approvedAmount: null });
@@ -465,6 +818,9 @@ export function createMockFieldwork(deps: {
           return { operationId: op.operationId, status: 'CONFLICT', serverVersion: existing.version, serverRecord: strip(existing), error: { code: 'CONFLICT', message: 'Only a draft can be edited', details: { reason: 'NOT_DRAFT' } } };
         }
         if (op.op === 'UPDATE') {
+          const merged = Object.fromEntries(Object.entries({ ...((existing.customData as object) ?? {}), ...((p.customData as object) ?? {}) }).filter(([, v]) => v !== null));
+          const bad = claimCustomIssues(merged);
+          if (bad.length) return reject('VALIDATION_FAILED', 'Claim custom fields invalid', { issues: bad });
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           return next({ ...p, itemCount: items.length, totalAmount: items.reduce((n, i) => n + (typeof i.amount === 'number' ? i.amount : 0), 0) });
         }
@@ -481,3 +837,21 @@ export function createMockFieldwork(deps: {
   };
 }
 export type MockFieldwork = ReturnType<typeof createMockFieldwork>;
+
+/** §11.10 M3 (backend 9fc50cf): a claim's custom fields are checked on every write (paths customData.<key>); nothing is stored when they fail. */
+function claimCustomIssues(customData: unknown): { path: string; code: string }[] {
+  const values = customData && typeof customData === 'object' ? (customData as Record<string, unknown>) : {};
+  return evaluate(migrate(demoClaimCustomFields.schema), values, { today: new Date().toISOString().slice(0, 10) }).errors.map((e) => ({ path: `customData.${e.path}`, code: e.code }));
+}
+
+/** The demo working days of a leave range (Sunday off; first / last half days count 0.5) — preview and CREATE agree. */
+export function leaveDayList(q: Pick<LeavePreviewQuery, 'fromDate' | 'toDate' | 'fromHalf' | 'toHalf'>): { date: string; amount: number }[] {
+  const out: { date: string; amount: number }[] = [];
+  for (let d = new Date(`${q.fromDate}T00:00:00Z`); d.toISOString().slice(0, 10) <= q.toDate; d.setUTCDate(d.getUTCDate() + 1)) {
+    const date = d.toISOString().slice(0, 10);
+    if (d.getUTCDay() === 0) continue; // the demo weekly off (Sunday)
+    const half = (date === q.fromDate && q.fromHalf === 'SECOND') || (date === q.toDate && q.toHalf === 'FIRST');
+    out.push({ date, amount: half ? 0.5 : 1 });
+  }
+  return out;
+}

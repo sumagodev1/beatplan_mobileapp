@@ -1,0 +1,46 @@
+appId: ${APP_ID}
+name: PHASE10 §3.4 — "Asset" record created offline (Phase 6 exit), killed, synced
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/toggle_offline.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "records"
+- extendedWaitUntil:
+    visible:
+      id: "records-screen"
+    timeout: 10000
+- tapOn:
+    id: "records-entity-asset"
+- tapOn:
+    id: "entity-records-new"
+- extendedWaitUntil:
+    visible:
+      id: "record-edit-screen"
+    timeout: 10000
+- assertVisible:
+    id: "record-edit-offline"
+- tapOn:
+    id: "field-assetTag"
+- inputText: "LP-0099"
+- tapOn:
+    id: "record-save"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 15000
+- runFlow: ../subflows/toggle_offline.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "records"
+- tapOn:
+    id: "records-entity-asset"
+- assertVisible:
+    id: "entity-records-list"
+    timeout: 10000

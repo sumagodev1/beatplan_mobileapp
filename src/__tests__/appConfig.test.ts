@@ -1,0 +1,192 @@
+/**
+ * PHASE10 §6 / §2.6 — app config snapshot: permissions, plist keys, privacy manifest, plugins, per-environment ids,
+ * production https rule, no secrets; and the no-HTTP-cache config plugin.
+ */
+import type { ExpoConfig } from 'expo/config';
+
+type Factory = (ctx: { config: Partial<ExpoConfig> }) => ExpoConfig;
+
+function load(envOver: Record<string, string | undefined>): ExpoConfig {
+  const saved = { ...process.env };
+  for (const [k, v] of Object.entries(envOver)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    let cfg!: ExpoConfig;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../../app.config') as { default: Factory };
+      cfg = mod.default({ config: {} });
+    });
+    return cfg;
+  } finally {
+    process.env = saved;
+  }
+}
+
+const PROD_ENV = { EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns', EXPO_PUBLIC_BG_LOCATION: 'expo' };
+const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined, EXPO_PUBLIC_MAP_PROVIDER: undefined, EXPO_PUBLIC_MAP_TILE_URL: undefined, GOOGLE_MAPS_ANDROID_API_KEY: undefined };
+const pluginNames = (c: ExpoConfig) => (c.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
+
+describe('app.config (§2.6, §6)', () => {
+  const dev = load(base);
+
+  it('iOS usage texts, background modes and privacy manifest', () => {
+    const plist = dev.ios!.infoPlist!;
+    for (const k of ['NSLocationWhenInUseUsageDescription', 'NSLocationAlwaysAndWhenInUseUsageDescription', 'NSCameraUsageDescription', 'NSPhotoLibraryUsageDescription']) {
+      expect(typeof plist[k]).toBe('string');
+    }
+    expect(plist.UIBackgroundModes).toEqual(['location', 'remote-notification', 'fetch']);
+    // Simulator M6: the per-screen status-bar style (StatusBar.setStyle) only takes effect with this off.
+    expect(plist.UIViewControllerBasedStatusBarAppearance).toBe(false);
+    const pm = dev.ios!.privacyManifests!;
+    expect(pm.NSPrivacyTracking).toBe(false);
+    expect(pm.NSPrivacyAccessedAPITypes!.map((a) => [a.NSPrivacyAccessedAPIType, a.NSPrivacyAccessedAPITypeReasons[0]])).toEqual([
+      ['NSPrivacyAccessedAPICategoryUserDefaults', 'CA92.1'],
+      ['NSPrivacyAccessedAPICategoryFileTimestamp', 'C617.1'],
+      ['NSPrivacyAccessedAPICategorySystemBootTime', '35F9.1'],
+      ['NSPrivacyAccessedAPICategoryDiskSpace', 'E174.1'],
+    ]);
+    const collected = (pm as unknown as { NSPrivacyCollectedDataTypes: { NSPrivacyCollectedDataType: string; NSPrivacyCollectedDataTypeTracking: boolean }[] }).NSPrivacyCollectedDataTypes;
+    expect(collected.map((c) => c.NSPrivacyCollectedDataType)).toEqual(expect.arrayContaining(['NSPrivacyCollectedDataTypePreciseLocation', 'NSPrivacyCollectedDataTypePhotosorVideos', 'NSPrivacyCollectedDataTypeDeviceID', 'NSPrivacyCollectedDataTypeEmailAddress']));
+    expect(collected.every((c) => c.NSPrivacyCollectedDataTypeTracking === false)).toBe(true);
+    expect(dev.locales).toEqual({ hi: './assets/locales/hi.json', mr: './assets/locales/mr.json' });
+  });
+
+  it('Android permissions: background location + foreground service, no storage / audio / battery request', () => {
+    const p = dev.android!.permissions!;
+    for (const k of ['ACCESS_FINE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'FOREGROUND_SERVICE_LOCATION', 'CAMERA', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED']) expect(p).toContain(k);
+    expect(p).not.toContain('REQUEST_IGNORE_BATTERY_OPTIMIZATIONS');
+    expect(dev.android!.blockedPermissions).toEqual(expect.arrayContaining(['android.permission.RECORD_AUDIO', 'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']));
+  });
+
+  it('plugins: camera without audio, location background, notifications, task manager, no-cache', () => {
+    expect(pluginNames(dev)).toEqual(expect.arrayContaining(['expo-camera', 'expo-image-picker', 'expo-location', 'expo-notifications', 'expo-task-manager', './plugins/withNoHttpCache', '@react-native-community/datetimepicker']));
+    const cam = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-camera') as [string, Record<string, unknown>])[1];
+    expect(cam).toEqual(expect.objectContaining({ recordAudioAndroid: false, microphonePermission: false }));
+    const loc = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-location') as [string, Record<string, unknown>])[1];
+    expect(loc).toEqual(expect.objectContaining({ isAndroidBackgroundLocationEnabled: true, isAndroidForegroundServiceEnabled: true, isIosBackgroundLocationEnabled: true }));
+    // P10-I18N3: every usage text is ours (no "Allow $(PRODUCT_NAME) to …") and translated.
+    for (const k of ['locationAlwaysPermission', 'motionUsagePermission', 'locationFullAccuracyPermission']) expect(loc[k]).toMatch(/^Beatplan /);
+    for (const l of [require('../../assets/locales/hi.json'), require('../../assets/locales/mr.json')] as Record<string, string>[]) {
+      for (const k of ['NSLocationWhenInUseUsageDescription', 'NSLocationAlwaysUsageDescription', 'NSMotionUsageDescription', 'NSCameraUsageDescription']) expect(l[k]).toMatch(/[ऀ-ॿ]/);
+    }
+    expect(dev.updates).toEqual({ enabled: false });
+  });
+
+  it('per-environment ids; build number from version.json', () => {
+    expect(dev.ios!.bundleIdentifier).toBe('com.sumago.beatplan.development');
+    const staging = load({ ...base, APP_ENV: 'staging' });
+    expect(staging.android!.package).toBe('com.sumago.beatplan.staging');
+    const prod = load({ ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' });
+    expect(prod.ios!.bundleIdentifier).toBe('com.sumago.beatplan');
+    expect(prod.name).toBe('Sumago Beatplan');
+    const v = require('../../version.json') as { buildNumber: number };
+    expect(prod.android!.versionCode).toBe(v.buildNumber);
+    expect(prod.ios!.buildNumber).toBe(String(v.buildNumber));
+  });
+
+  it('production refuses a non-https API', () => {
+    expect(() => load({ ...base, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'http://10.0.0.1:3000/api/v1' })).toThrow(/https/);
+    expect(() => load({ ...base, APP_ENV: 'production' })).toThrow(/https/);
+  });
+
+  it('review LOW 2: production refuses the mock API, mock push and a mock location provider', () => {
+    const https = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' };
+    expect(() => load(https)).not.toThrow();
+    expect(() => load({ ...https, EXPO_PUBLIC_API_MODE: 'mock' })).toThrow(/EXPO_PUBLIC_API_MODE=live/);
+    expect(() => load({ ...https, EXPO_PUBLIC_API_MODE: undefined })).toThrow(/EXPO_PUBLIC_API_MODE=live/);
+    expect(() => load({ ...https, EXPO_PUBLIC_PUSH: 'mock' })).toThrow(/EXPO_PUBLIC_PUSH=mock/);
+    expect(() => load({ ...https, EXPO_PUBLIC_BG_LOCATION: undefined })).toThrow(/EXPO_PUBLIC_BG_LOCATION=mock/);
+  });
+
+  it('review M9: Android backup / device transfer is off', () => {
+    expect(dev.android!.allowBackup).toBe(false);
+    expect(load({ ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://a.example.invalid' }).android!.allowBackup).toBe(false);
+  });
+
+  it('optional EAS project and Firebase files only when provided', () => {
+    expect((dev.extra as Record<string, unknown>).eas).toBeUndefined();
+    expect(dev.android!.googleServicesFile).toBeUndefined();
+    const withEas = load({ ...base, EAS_PROJECT_ID: 'proj-1', GOOGLE_SERVICES_JSON: './g.json' });
+    expect((withEas.extra as { eas: { projectId: string } }).eas.projectId).toBe('proj-1');
+    expect(withEas.android!.googleServicesFile).toBe('./g.json');
+  });
+
+  it('no secrets in the public config', () => {
+    const json = JSON.stringify(dev);
+    expect(json).not.toMatch(/(api[_-]?key|secret|password|private[_-]?key|BEGIN )/i);
+  });
+});
+
+describe('eas.json (§6)', () => {
+  type Profile = { developmentClient?: boolean; distribution?: string; channel?: string; extends?: string; autoIncrement?: boolean; env?: Record<string, string>; ios?: Record<string, unknown>; android?: Record<string, unknown> };
+  const eas = require('../../eas.json') as { cli: { appVersionSource: string }; build: Record<string, Profile>; submit: { production: { ios?: Record<string, string>; android?: Record<string, string> } } };
+  const b = eas.build;
+
+  it('development: dev client, mock API / push, expo background location; simulator variant', () => {
+    expect(b.development).toEqual(expect.objectContaining({ developmentClient: true, distribution: 'internal', channel: 'development' }));
+    expect(b.development!.env).toEqual({ APP_ENV: 'development', EXPO_PUBLIC_API_MODE: 'mock', EXPO_PUBLIC_BG_LOCATION: 'expo', EXPO_PUBLIC_PUSH: 'mock' });
+    expect(b['development-simulator']).toEqual({ extends: 'development', ios: { simulator: true } });
+  });
+
+  it('preview: internal apk, live staging placeholder URL, native push', () => {
+    expect(b.preview).toEqual(expect.objectContaining({ distribution: 'internal', channel: 'preview', android: { buildType: 'apk' } }));
+    expect(b.preview!.env).toEqual(expect.objectContaining({ APP_ENV: 'staging', EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns' }));
+    expect(b.preview!.env!.EXPO_PUBLIC_API_BASE_URL).toMatch(/^https:\/\/.*\.invalid\//);
+  });
+
+  it('production: app bundle, build number only from version.json (no auto increment), placeholders for submit', () => {
+    expect(eas.cli.appVersionSource).toBe('local');
+    expect(b.production).toEqual(expect.objectContaining({ channel: 'production', autoIncrement: false, android: { buildType: 'app-bundle' } }));
+    expect(b.production!.env).toEqual(expect.objectContaining({ APP_ENV: 'production', EXPO_PUBLIC_API_MODE: 'live' }));
+    // The real production URL is set by the owner in EAS env (app.config throws without an https URL).
+    expect(b.production!.env!.EXPO_PUBLIC_API_BASE_URL).toBeUndefined();
+    expect(Object.values({ ...eas.submit.production.ios, ...eas.submit.production.android }).filter((v) => v !== 'internal').every((v) => v.startsWith('OWNER_SETS_'))).toBe(true);
+  });
+
+  it('no secrets in eas.json', () => {
+    expect(JSON.stringify(eas)).not.toMatch(/(api[_-]?key|secret|password|private[_-]?key|BEGIN |token)/i);
+  });
+});
+
+describe('withNoHttpCache plugin', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const plugin = require('../../plugins/withNoHttpCache') as { patchSwift: (s: string) => string; patchKotlin: (s: string) => string; MARK: string };
+  const swift = 'public override func application(\n    _ application: UIApplication,\n    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil\n  ) -> Bool {\n    let x = 1\n';
+  const kotlin = 'class MainApplication {\n  override fun onCreate() {\n    super.onCreate()\n    foo()\n';
+
+  it('iOS: zero-capacity URLCache at launch, once', () => {
+    const out = plugin.patchSwift(swift);
+    expect(out).toContain('URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)');
+    expect(plugin.patchSwift(out)).toBe(out);
+  });
+  it('Android: OkHttp client without cache, once', () => {
+    const out = plugin.patchKotlin(kotlin);
+    expect(out).toContain('createClientBuilder().cache(null).build()');
+    expect(out.indexOf(plugin.MARK)).toBeGreaterThan(out.indexOf('super.onCreate()'));
+    expect(plugin.patchKotlin(out)).toBe(out);
+  });
+  it('fails loudly when the template changed', () => {
+    expect(() => plugin.patchSwift('nothing')).toThrow();
+    expect(() => plugin.patchKotlin('nothing')).toThrow();
+  });
+});
+
+describe('maps (D-20)', () => {
+  const PROD = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.com' };
+  it('OpenStreetMap in development only; a store build needs its own tile server', () => {
+    expect(load(base).extra).toMatchObject({ mapProvider: 'osm', androidMapsKey: false });
+    expect(load(PROD).extra).toMatchObject({ mapProvider: 'none' });
+    expect(() => load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm' })).toThrow(/EXPO_PUBLIC_MAP_TILE_URL/);
+    expect(load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm', EXPO_PUBLIC_MAP_TILE_URL: 'https://t.example.com/{z}/{x}/{y}.png' }).extra).toMatchObject({ mapProvider: 'osm' });
+  });
+  it('the Android key goes to the config plugin only, never to the app bundle', () => {
+    expect(pluginNames(load(base))).not.toContain('react-native-maps');
+    const c = load({ ...base, GOOGLE_MAPS_ANDROID_API_KEY: 'placeholder-key' });
+    expect(pluginNames(c)).toContain('react-native-maps');
+    expect(c.extra).toMatchObject({ androidMapsKey: true });
+    expect(JSON.stringify(c.extra)).not.toContain('placeholder-key');
+  });
+});

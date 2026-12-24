@@ -13,6 +13,8 @@ export async function changeLanguage(lang: Language, i18n: { changeLanguage: (l:
   await i18n.changeLanguage(lang);
   // §11.14: notifications follow the person's language (sent now, or on the next heartbeat when offline).
   void actions.syncLanguage();
+  // Texts the system keeps: Android notification channel names and the tracking notification.
+  void actions.refreshSystemTexts();
 }
 
 export default function LanguageScreen() {

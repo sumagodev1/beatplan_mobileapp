@@ -22,6 +22,18 @@ export function label(labels: Labels | undefined, lang: string, fallback = ''): 
   return labels[lang as keyof Labels] || labels.en || fallback;
 }
 
+/**
+ * Simulator round 4 L4: a code shown when no tenant label is on the phone (a value retired from the master list, a
+ * record kept from before the lists loaded) — as words ("CASUAL_LEAVE" → "Casual leave"), never the raw code.
+ */
+export function codeWords(code: string): string {
+  return code.toLowerCase().replace(/_/g, ' ').replace(/^\p{L}/u, (c) => c.toUpperCase());
+}
+/** Labels that name something in `lang` (or en): an empty object or blank values do not count. */
+export function hasLabel(labels: Labels | null | undefined, lang: string): labels is Labels {
+  return !!labels && !!(labels[lang as keyof Labels] || labels.en);
+}
+
 /** The transition `action` leaves `from` by (null = not allowed from there). */
 export function transitionFor(wf: WorkflowDef, from: string, action: string): WorkflowTransition | null {
   return wf.transitions.find((t) => t.from === from && t.action === action) ?? null;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Stack, router, useSegments } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
+import { applyStatusBar } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
@@ -12,6 +12,16 @@ import { spacing, useTheme } from '../ui/theme';
 import { KEYS, kv } from '../core/storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { BootScreen } from '../ui/BootScreen';
+import { PushToast } from '../ui/pushToast';
+import { usePushLanding } from '../ui/pushLanding';
+import { gateBlocks } from '../core/version/versionPolicy';
+// PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
+import '../core/tracking/task';
+import { setMockFileResolver } from '../core/native/registry';
+import { assetMockFiles } from '../core/native/mockAssets';
+
+// Simulated camera / signature (Developer tools, simulator) use the bundled test files.
+setMockFileResolver(assetMockFiles);
 
 // Keep the native splash until the JS boot screen (identical artwork) is on screen — no white flash.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -21,6 +31,9 @@ export default function RootLayout() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // Simulator M6: one imperative owner of the status bar (a declarative <StatusBar> here would reset every
+    // screen's choice whenever the root re-renders); screens set theirs on focus.
+    applyStatusBar('auto');
     SplashScreen.hide();
     (async () => {
       try {
@@ -39,7 +52,6 @@ export default function RootLayout() {
   return (
     <I18nextProvider i18n={i18n}>
       <SafeAreaProvider>
-        <StatusBar style="auto" />
         {ready && LIVE_API_BLOCKED_ON_WEB ? (
           <WebLiveBlocked />
         ) : ready ? (
@@ -77,13 +89,25 @@ function Gatekeeper() {
   const segments = useSegments();
   const top = segments[0] as string | undefined;
 
+  // PHASE10 §5: a push link waits for the session, lock and gates, then for the app proper (sim run 2 H4); opens once.
+  const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
+  const clear = session === 'signedIn' && !locked && !gateBlocks(gate) && !notice && !needsProfileConfirm;
+  usePushLanding(clear);
+
   useEffect(() => {
     if (gate?.kind === 'FORCE_UPDATE' && top !== 'update-required') router.replace('/update-required');
     else if (gate?.kind === 'MAINTENANCE' && top !== 'maintenance') router.replace('/maintenance');
     else if (notice && top !== 'account-state' && top !== undefined) router.replace('/account-state');
     else if (session === 'signedIn' && locked && top !== 'unlock' && top !== undefined) router.replace('/unlock');
     else if (session === 'signedOut' && (top === '(app)' || top === 'unlock')) router.replace('/(auth)/org-code');
+    // Simulator M2: the block was lifted (foreground re-check, retry): leave the gate screen.
+    else if (!gateBlocks(gate) && (top === 'update-required' || top === 'maintenance')) router.replace('/');
   }, [gate, session, top, locked, notice]);
 
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }} />
+      {clear ? <PushToast /> : null}
+    </>
+  );
 }

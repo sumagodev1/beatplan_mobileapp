@@ -8,7 +8,7 @@ import { ApiError } from '../core/api/types';
 import { describeError, validationIssues } from '../core/api/errorText';
 import { resolveUploadUrl, verifyPutResponse, type PutResponse } from '../core/fieldwork/uploadPut';
 import { FileUploadQueue, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
-import { completionWarnings, visitRequirementsFor, visitRequirementsOf, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
+import { completionWarnings, visitRequirementsFor, visitRequirementsOf, withTransitionForm, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { CORRECTION_KINDS } from '../core/fieldwork/ops';
 import { planFieldChange } from '../core/fieldwork/records';
 import { taskRecordSchema } from '../core/fieldwork/contract';
@@ -16,7 +16,7 @@ import { availableActions, nextStateFor } from '../core/workflow/workflow';
 import { dayProgress, visitPhase } from '../core/visitProgress';
 import { canDiscard, retryUseless } from '../core/sync/refusals';
 import type { OutboxOperation } from '../core/sync/types';
-import { isOwnFile, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
+import { CACHE_TEMP_DIRS, deleteTempSource, isOwnFile, sweepEvidence, wipeEvidenceFiles, type LocalFs } from '../core/fieldwork/localFiles';
 import { approvalFactParts, hasFacts, readableApprovalTitle } from '../core/approvals';
 import { isIdRow, recordSummary } from '../ui/forms/recordSummary';
 import { opTitle } from '../ui/syncGroups';
@@ -77,10 +77,10 @@ describe('H2: upload PUT', () => {
 
 describe('H3a: visit completion requirements from the bootstrap', () => {
   it('policy + purpose metadata; nothing invented when the bootstrap has none', () => {
-    expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true, shortDurationAction: 'FLAG' })).toEqual({ minDurationMin: 5, photoMin: 1, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'BLOCK' });
+    expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true, shortDurationAction: 'FLAG' })).toEqual({ minDurationMin: 5, photoMin: 1, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'BLOCK', form: null, outcomeRequired: false });
     expect(visitRequirementsOf({ minDurationMinutes: 7 }).minDurationMin).toBe(7);
     expect(visitRequirementsOf({ minDurationMin: 5, photoRequired: true }, { photoMin: 2, minDurationMin: 10, signatureRequired: true })).toMatchObject({ minDurationMin: 10, photoMin: 2, signatureRequired: true });
-    expect(visitRequirementsOf(undefined)).toEqual({ minDurationMin: null, photoMin: 0, signatureRequired: false, shortDurationAction: 'BLOCK', evidenceMissingAction: 'BLOCK' });
+    expect(visitRequirementsOf(undefined)).toEqual({ minDurationMin: null, photoMin: 0, signatureRequired: false, shortDurationAction: 'BLOCK', evidenceMissingAction: 'BLOCK', form: null, outcomeRequired: false });
   });
   it('warns before submitting: too short (BLOCK vs FLAG), photo, signature', () => {
     const now = Date.parse('2026-12-22T10:03:00Z');
@@ -162,24 +162,56 @@ describe('M3: evidence wipe', () => {
     const fs: LocalFs = {
       roots: () => ['file:///D/', 'file:///C/'],
       deleteDirectory: (r, n) => void calls.push(`${r}/${n}`),
+      emptyDirectory: (r, n) => void calls.push(`empty ${r}${n ? `/${n}` : ''}`),
       deleteFile: (u) => {
         if (u.endsWith('bad.jpg')) throw new Error('locked');
         calls.push(u);
       },
     };
     expect(wipeEvidenceFiles(fs, ['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'file:///D/bad.jpg', 'content://media/1', 'file:///other/c.jpg', 'file:///D/../etc'])).toBe(1);
-    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', 'cache/evidence']);
+    // Review M8: the cache folders other modules write temporary copies to go too.
+    expect(calls).toEqual(['file:///D/evidence/a.jpg', 'file:///C/x/b.jpg', 'document/evidence', ...CACHE_TEMP_DIRS.map((d) => `empty cache/${d}`), 'empty cache', 'empty tmp']);
+    expect(CACHE_TEMP_DIRS).toEqual(expect.arrayContaining(['ImagePicker', 'ImageManipulator', 'DocumentPicker', 'evidence']));
     expect(isOwnFile('file:///D/a', ['file:///D'])).toBe(true);
     expect(isOwnFile('file:///Dx/a', ['file:///D'])).toBe(false);
+  });
+});
+
+describe('review M8: evidence bytes are cleaned up', () => {
+  const fsWith = (files: string[]) => {
+    const gone: string[] = [];
+    const fs: LocalFs = {
+      roots: () => ['file:///D/', 'file:///C/'],
+      deleteDirectory: () => undefined,
+      emptyDirectory: () => undefined,
+      deleteFile: (u) => void gone.push(u),
+      listDirectory: (r, n) => (r === 'document' && n === 'evidence' ? files : []),
+    };
+    return { fs, gone };
+  };
+  it('sweep: files nothing refers to are removed; referenced ones stay', () => {
+    const { fs, gone } = fsWith(['file:///D/evidence/a.jpg', 'file:///D/evidence/b.jpg', 'file:///D/evidence/c.png']);
+    expect(sweepEvidence(fs, ['file:///D/evidence/b.jpg'])).toBe(2);
+    expect(gone).toEqual(['file:///D/evidence/a.jpg', 'file:///D/evidence/c.png']);
+  });
+  it('a capture\'s temporary source is deleted only when it is in our cache', () => {
+    const { fs, gone } = fsWith([]);
+    expect(deleteTempSource(fs, 'file:///C/ImageManipulator/x.jpg', 'file:///D/evidence/x.jpg')).toBe(true);
+    expect(deleteTempSource(fs, 'content://media/external/1', 'file:///D/evidence/y.jpg')).toBe(false);
+    expect(deleteTempSource(fs, 'file:///D/evidence/z.jpg', 'file:///D/evidence/z.jpg')).toBe(false);
+    expect(deleteTempSource(fs, 'file:///D/other/z.jpg', '')).toBe(false); // documents are never a temp source
+    expect(gone).toEqual(['file:///C/ImageManipulator/x.jpg']);
   });
 });
 
 describe('L1: approvals', () => {
   const f = { date: (d: string) => d.split('-').reverse().join('/'), leaveType: (c: string) => (c === 'CASUAL' ? 'Casual' : null) };
   it('title: leave type label and days in the org format', () => {
-    expect(readableApprovalTitle('Rahul Patil · CASUAL · 2026-12-29–2026-12-29', 'leave_request', f)).toBe('Rahul Patil · Casual · 29/12/2026–29/12/2026');
+    // sim run 2 L8: a one-day range is one day; a code without a master on the phone is a word, never raw
+    expect(readableApprovalTitle('Rahul Patil · CASUAL · 2026-12-29–2026-12-29', 'leave_request', f)).toBe('Rahul Patil · Casual · 29/12/2026');
+    expect(readableApprovalTitle('CASUAL · 2026-12-30–2026-12-31', 'leave_request', f)).toBe('Casual · 30/12/2026–31/12/2026');
     expect(readableApprovalTitle('CLM-2026-DEMO01 · Rahul Patil', 'expense_claim', f)).toBe('CLM-2026-DEMO01 · Rahul Patil');
-    expect(readableApprovalTitle('X · UNKNOWN · 2026-01-02', 'leave_request', f)).toBe('X · UNKNOWN · 02/01/2026');
+    expect(readableApprovalTitle('X · SICK_LEAVE · 2026-01-02', 'leave_request', f)).toBe('X · Sick leave · 02/01/2026');
   });
   it('record rows: no user ids; the caller hides / relabels / reformats', () => {
     const t = ((k: string) => k) as never;
@@ -226,12 +258,25 @@ describe('backend 115cb33 alignment', () => {
   };
   it('bootstrap visitRules win over policy visit.* / master metadata; purpose rule nulls fall back to the policy values', () => {
     const fallback = { policy: { minDurationMin: 99, photoRequired: true }, purposeMetadata: { photoMin: 9 } };
-    expect(visitRequirementsFor(rules, 'SURVEY', fallback)).toEqual({ minDurationMin: 15, photoMin: 2, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
-    expect(visitRequirementsFor(rules, 'ORDER', fallback)).toEqual({ minDurationMin: 5, photoMin: 0, signatureRequired: true, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG' });
+    expect(visitRequirementsFor(rules, 'SURVEY', fallback)).toEqual({ minDurationMin: 15, photoMin: 2, signatureRequired: false, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG', form: null, outcomeRequired: false });
+    expect(visitRequirementsFor(rules, 'ORDER', fallback)).toEqual({ minDurationMin: 5, photoMin: 0, signatureRequired: true, shortDurationAction: 'FLAG', evidenceMissingAction: 'FLAG', form: null, outcomeRequired: true });
     expect(visitRequirementsFor(rules, null, fallback).minDurationMin).toBe(5);
     // older server / cached bootstrap: the previous reading
     expect(visitRequirementsFor(undefined, 'SURVEY', fallback)).toMatchObject({ minDurationMin: 99, photoMin: 9 });
     expect(visitRequirementsFor(demoBootstrap.visitRules, 'SURVEY', { policy: undefined }).photoMin).toBe(1);
+  });
+  it('P10-B1: the purpose form (key + required) comes from visitRules, else the purpose metadata; a transition evidence.form makes it required', () => {
+    const withForm: BootstrapVisitRules = { ...rules, purposes: [{ code: 'SURVEY', photoMin: null, signatureRequired: null, formRequired: true, formKey: 'shop_audit', outcomeRequired: false, minDurationMin: null }, { code: 'ORDER', photoMin: null, signatureRequired: null, formRequired: false, formKey: 'visit_order', outcomeRequired: false, minDurationMin: null }] };
+    expect(visitRequirementsFor(withForm, 'SURVEY', { policy: undefined }).form).toEqual({ key: 'shop_audit', required: true });
+    expect(visitRequirementsFor(withForm, 'ORDER', { policy: undefined }).form).toEqual({ key: 'visit_order', required: false });
+    expect(visitRequirementsFor(withForm, 'COLLECTION', { policy: undefined }).form).toBeNull();
+    // older server: master metadata (as visit-execution's purposeRuleOf reads it)
+    expect(visitRequirementsFor(undefined, 'SURVEY', { policy: {}, purposeMetadata: { formKey: 'shop_audit', formRequired: true } }).form).toEqual({ key: 'shop_audit', required: true });
+    expect(visitRequirementsFor(undefined, 'SURVEY', { policy: {}, purposeMetadata: { formKey: '  ' } }).form).toBeNull();
+    const optional = visitRequirementsFor(withForm, 'ORDER', { policy: undefined });
+    expect(withTransitionForm(optional, 'other_form').form).toEqual({ key: 'visit_order', required: true });
+    expect(withTransitionForm(visitRequirementsFor(withForm, 'COLLECTION', { policy: undefined }), 'site_check').form).toEqual({ key: 'site_check', required: true });
+    expect(withTransitionForm(optional, null)).toBe(optional);
   });
   it('MIN_DURATION params { minMinutes, actualMinutes } (older { minutes, required } still read)', () => {
     const e = new ApiError('VALIDATION_FAILED', '', false, { issues: [{ path: 'payload', code: 'MIN_DURATION', params: { minMinutes: 10, actualMinutes: 4.2 } }] });

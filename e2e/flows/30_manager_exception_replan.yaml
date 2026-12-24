@@ -1,0 +1,62 @@
+appId: ${APP_ID}
+name: PHASE10 §4 — manager: reassign a missed-visit exception; mark absent → replanning
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login_manager.yaml
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "team-exceptions"
+- extendedWaitUntil:
+    visible:
+      id: "exceptions-status-OPEN"
+    timeout: 10000
+- tapOn:
+    id: "exception-ex-1"
+- extendedWaitUntil:
+    visible:
+      id: "exception-actions"
+    timeout: 10000
+- tapOn:
+    id: "exception-action-REASSIGN"
+- tapOn:
+    id: "exception-sheet-person"
+- tapOn:
+    id: "exception-sheet-people-u-4"
+- tapOn:
+    id: "exception-sheet-reason"
+- inputText: "Rahul on leave"
+- tapOn:
+    id: "exception-sheet-send"
+- extendedWaitUntil:
+    visible:
+      id: "exception-done"
+    timeout: 10000
+- tapOn:
+    id: "exception-back"
+- tapOn:
+    id: "exceptions-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "team"
+- tapOn:
+    id: "team-person-u-1"
+- tapOn:
+    id: "member-absent"
+- tapOn:
+    id: "absent-reason"
+- inputText: "Sick"
+- tapOn:
+    id: "absent-save"
+- extendedWaitUntil:
+    visible:
+      id: "replanning-facts"
+    timeout: 10000
+- tapOn:
+    id: "replanning-apply"
+- extendedWaitUntil:
+    visible:
+      id: "replanning-result"
+    timeout: 10000

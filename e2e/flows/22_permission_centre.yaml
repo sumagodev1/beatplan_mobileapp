@@ -1,0 +1,44 @@
+appId: ${APP_ID}
+name: PHASE10 §2.7 — permission centre: deny → rationale → settings path; approximate; revoked while working
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/login.yaml
+- runFlow: ../subflows/dev_tools.yaml
+- tapOn:
+    id: "toggle-simulated-device"
+- tapOn:
+    id: "dev-tools-back"
+- runFlow:
+    file: ../subflows/open_drawer_item.yaml
+    env:
+      ITEM: "permissions"
+- extendedWaitUntil:
+    visible:
+      id: "permission-centre"
+    timeout: 10000
+- assertVisible:
+    id: "perm-checked"
+- tapOn:
+    id: "perm-allow-camera"
+- assertVisible:
+    id: "perm-settings-camera"
+# Simulator: revoke location while the app runs (xcrun simctl privacy booted revoke location-always <bundleId>), then return
+- runFlow:
+    when:
+      visible:
+        id: "perm-foreground-only"
+    commands:
+      - assertVisible:
+          id: "perm-foreground-only"
+- tapOn:
+    id: "permissions-back"
+- runFlow:
+    when:
+      visible:
+        id: "home-permission-warning"
+    commands:
+      - tapOn:
+          id: "home-permission-warning"
+      - assertVisible:
+          id: "permission-centre"

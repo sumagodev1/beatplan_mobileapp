@@ -24,7 +24,8 @@
 import { ApiError } from './types';
 import type { KeyValue } from './mockApi';
 import type { PublishedForm } from './contracts';
-import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary, InboxBox } from '../approvals';
+import { delegatedFrom } from '../approvals';
+import type { ApprovalCount, ApprovalBox, ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalSummary } from '../approvals';
 
 const STATE_KEY = 'mock-approvals-state-v3';
 /** PHASE8 §11.0 core objects: no entity record / form on the server — the detail shows the SNAPSHOT, form schema null. */
@@ -159,11 +160,14 @@ const current = (r: MockRequest) => (r.status === 'PENDING' ? (r.steps.find((s) 
 /** My pending rows in the current step (as approver and / or delegate). */
 const myPending = (r: MockRequest, userId: string) => current(r)?.approvers.filter((a) => a.userId === userId && a.status === 'PENDING') ?? [];
 
-function boxes(r: MockRequest, userId: string): Set<InboxBox> {
+function boxes(r: MockRequest, userId: string): Set<ApprovalBox> {
   const rows = myPending(r, userId);
-  const out = new Set<InboxBox>();
+  const out = new Set<ApprovalBox>();
   if (rows.length) out.add('mine');
   if (rows.some((a) => a.via === 'DELEGATED')) out.add('delegated');
+  // PHASE10 §4: my own requests, and the ones I decided (any status now).
+  if (r.requesterId === userId) out.add('requested');
+  if (r.history.some((h) => h.actorId === userId && (h.action === 'APPROVE' || h.action === 'REJECT' || h.action === 'RETURN'))) out.add('decided');
   return out;
 }
 /** Requester or an approver / delegate whose row was not REMOVED (re-routed away, revoked delegation). */
@@ -192,7 +196,7 @@ function summary(r: MockRequest, userId: string): ApprovalSummary {
 }
 
 /** PHASE9 §11.9: period / amount / subject from the request's snapshot data (same rules as the server). */
-function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject' | 'facts'> {
+function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' | 'subject' | 'facts' | 'titleParts'> {
   const d = (r.snapshot?.data ?? r.record.data) as Record<string, unknown>;
   const str = (k: string) => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : null);
   const start = str('periodStart') ?? str('periodFrom') ?? str('fromDate') ?? str('date');
@@ -212,7 +216,27 @@ function inboxExtras(r: MockRequest): Pick<ApprovalSummary, 'period' | 'amount' 
       kindCode: r.entityKey === 'attendance_correction' ? str('kind') : null,
       reasonCode: str('reasonCode'), categoryCode: str('categoryCode'), purposeCode: str('purposeCode'), dueAt: str('dueAt'), number: str('number'),
     },
+    // backend f7bdeee (same rule as the server)
+    titleParts: {
+      personName: person(r.requesterId)?.name ?? str('ownerName') ?? str('userName'),
+      customerName: str('customerName') ?? (r.entityKey === 'customer_verification' ? str('name') : null),
+      number: str('number'),
+      periodKind: !start ? null : ((['DAY', 'WEEK', 'MONTH'] as const).find((k) => k === (str('kind') ?? str('planKind') ?? str('periodKind'))) ?? 'RANGE'),
+      text: DERIVED_TITLE.has(r.entityKey) ? null : r.title || null,
+    },
   };
+}
+const DERIVED_TITLE = new Set(['leave_request', 'attendance_correction', 'plan', 'plan_change', 'visit', 'carry_forward', 'target', 'customer_verification', 'expense_claim']);
+/** Backend f7bdeee N4: the outlets of a plan request (the server reads the plan's items; the mock lists a few). */
+function mockPlanStops(r: MockRequest): ApprovalDetail['planStops'] {
+  if (r.entityKey !== 'plan') return null;
+  const d = (r.snapshot?.data ?? r.record.data) as { periodStart?: string };
+  const start = typeof d.periodStart === 'string' ? d.periodStart : null;
+  const outlets = [['Shree Ganesh Traders', 'OUT-PUN-0012', 'Kothrud', 'Pune', 'ORDER'], ['Patil General Store', 'OUT-PUN-0054', 'Baner', 'Pune', 'COLLECTION'], ['Om Sai Kirana', 'OUT-PUN-0031', 'Aundh', 'Pune', null]] as const;
+  return outlets.map(([customerName, customerCode, areaName, city, purposeCode], i) => ({
+    itemId: `${r.id}-stop-${i + 1}`, date: start, sequence: i + 1, customerId: `c-${customerCode}`, customerName, customerCode, city, areaName, purposeCode,
+    timeFrom: i === 0 ? '10:00' : null, timeTo: i === 0 ? '10:30' : null,
+  }));
 }
 
 function detail(r: MockRequest, userId: string, permissions: string[]): ApprovalDetail {
@@ -228,6 +252,8 @@ function detail(r: MockRequest, userId: string, permissions: string[]): Approval
   return {
     ...summary(r, userId),
     ruleVersion: r.ruleVersion, comment: r.comment, decidedAt: r.decidedAt,
+    planStops: participant(r, userId) ? mockPlanStops(r) : null,
+    planStopsTruncated: false,
     record: {
       id: r.recordId, entityKey: r.entityKey, title: dataSource === 'LIVE' ? r.title : snap.title, dataSource, data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
       stateKey: r.record.stateKey, version: r.record.version, formKey: r.entityKey, formVersion: form?.version ?? 1,
@@ -276,7 +302,7 @@ export function createMockApprovals(deps: {
   });
 
   return {
-    async inbox(params: { box?: InboxBox; status?: string; limit?: number; cursor?: string | null } = {}) {
+    async inbox(params: { box?: ApprovalBox; status?: string; limit?: number; cursor?: string | null } = {}) {
       const u = await moduleOn();
       if (!u.permissions.includes('approval.inbox.view')) throw forbidden({ permission: 'approval.inbox.view' });
       const s = await load();
@@ -289,6 +315,10 @@ export function createMockApprovals(deps: {
       const page = all.slice(start, start + limit);
       const hasMore = start + limit < all.length;
       return { items: page.map((r) => summary(r, u.id)), nextCursor: hasMore ? page[page.length - 1]!.id : null };
+    },
+    async count(): Promise<ApprovalCount> {
+      const { items } = await this.inbox({ box: 'mine', status: 'PENDING', limit: 200 });
+      return { mine: items.length, delegated: items.filter((i) => delegatedFrom(i)).length, overdue: items.filter((i) => i.step.overdue).length };
     },
     async request(id: string) {
       const u = await moduleOn();
@@ -309,10 +339,40 @@ export function createMockApprovals(deps: {
       if (!r || !visible(r, u.id, u.permissions)) throw new ApiError('NOT_FOUND', 'Approval request not found', false, undefined, 404);
       if (r.status !== 'PENDING') throw conflict('ALREADY_DECIDED', { status: r.status, currentVersion: r.version });
       if (body.version !== r.version) throw conflict('REQUEST_CHANGED', { currentVersion: r.version });
-      if (!['APPROVE', 'REJECT', 'RETURN'].includes(body.action)) {
+      if (!['APPROVE', 'REJECT', 'RETURN', 'COMMENT', 'CANCEL', 'DELEGATE'].includes(body.action)) {
         throw new ApiError('VALIDATION_FAILED', 'Invalid action', false, [{ path: 'action', code: 'INVALID' }], 400);
       }
       const comment = (body.comment ?? '').trim();
+      // PHASE10 §4: comment (any participant, no state change), cancel (requester only), delegate (a pending approver
+      // hands this step to someone else; reason required).
+      if (body.action === 'COMMENT' || body.action === 'CANCEL' || body.action === 'DELEGATE') {
+        const at = new Date(deps.now()).toISOString();
+        if ((body.action === 'COMMENT' || body.action === 'DELEGATE') && !comment) throw new ApiError('VALIDATION_FAILED', 'A comment is required', false, [{ path: 'comment', code: 'REQUIRED' }], 400);
+        if (body.action === 'CANCEL') {
+          if (r.requesterId !== u.id) throw forbidden({ reason: 'NOT_REQUESTER' });
+          r.status = 'CANCELLED';
+          r.decidedAt = at;
+          for (const st of r.steps) if (st.status === 'PENDING' || st.status === 'WAITING') st.status = 'CANCELLED';
+          r.version += 1;
+        } else if (body.action === 'DELEGATE') {
+          const to = (body as { delegateToUserId?: string }).delegateToUserId;
+          if (!to) throw new ApiError('VALIDATION_FAILED', 'Pick a person', false, [{ path: 'delegateToUserId', code: 'REQUIRED' }], 400);
+          if (to === r.requesterId) throw forbidden({ reason: 'SELF_APPROVAL_FORBIDDEN' });
+          const rows = myPending(r, u.id);
+          if (!rows.length) throw forbidden({ reason: 'NOT_APPROVER' });
+          const st = current(r)!;
+          const row = rows[0]!;
+          row.status = 'SKIPPED';
+          row.decidedAt = at;
+          st.approvers.push({ userId: to, status: 'PENDING', via: 'DELEGATED', delegatedFrom: row.delegatedFrom ?? row.userId, decidedAt: null });
+          r.version += 1;
+        } else if (!participant(r, u.id)) throw forbidden({ reason: 'NOT_APPROVER' });
+        r.history.push({ id: `${r.id}-h${r.history.length + 1}`, action: body.action, stepIndex: current(r)?.index ?? null, actorId: u.id, onBehalfOfId: null, comment: comment || null, createdAt: at });
+        s.operations[body.operationId] = { userId: u.id, requestId: id };
+        r.updatedAt = at;
+        await save();
+        return result(r, body.action, false);
+      }
       if ((body.action === 'REJECT' || body.action === 'RETURN') && !comment) {
         throw new ApiError('VALIDATION_FAILED', 'A comment is required', false, [{ path: 'comment', code: 'REQUIRED' }], 400);
       }

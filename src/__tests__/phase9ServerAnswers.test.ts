@@ -55,10 +55,16 @@ describe('refusals a retry never fixes', () => {
     expect(correctionNeeded(op({ lastErrorCode: 'VALIDATION_FAILED', lastErrorDetails: { reason: 'OTHER' } }))).toBeNull();
   });
   it('alreadyOnServer: FAILED DUPLICATE only; canDiscard covers left-scope, correction and duplicate', () => {
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE' }))).toBe(true);
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE', status: 'QUEUED' }))).toBe(false);
-    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE_SUSPECTED' }))).toBe(false);
-    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    // Simulator round 4 H1: an attendance check-in refused DUPLICATE is NOT "already on the server" (see
+    // sim4CheckInPlaceholder.test.ts); every other record keeps the rule.
+    const rec = { entity: 'customer' } as const;
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE', status: 'QUEUED' }))).toBe(false);
+    expect(alreadyOnServer(op({ ...rec, lastErrorCode: 'DUPLICATE_SUSPECTED' }))).toBe(false);
+    expect(canDiscard(op({ ...rec, lastErrorCode: 'DUPLICATE' }))).toBe(true);
+    expect(alreadyOnServer(op({ lastErrorCode: 'DUPLICATE' }))).toBe(false);
+    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE' }))).toBe(false);
+    expect(canDiscard(op({ lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'ALREADY_CHECKED_IN', date: '2026-12-20' } }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: 'INVALID_TRANSITION', lastErrorDetails: { reason: 'DAY_CLOSED' } }))).toBe(true);
     expect(canDiscard(op({ lastErrorCode: CUSTOMER_LEFT_SCOPE.code, lastErrorDetails: { reason: CUSTOMER_LEFT_SCOPE.reason } }))).toBe(true);
     // Simulator run M1: any refused op may be removed, except those with their own flow; never one still queued.
@@ -100,7 +106,7 @@ describe('files: MODULE_NOT_ENABLED holds the file (never FAILED)', () => {
     expect(fileCounts(await store.listAll())).toEqual({ pending: 0, failed: 0, missing: 0, held: 0 });
   });
   it('held text in every language (plural)', () => {
-    for (const loc of [en, hi, mr] as { files: Record<string, string> }[]) {
+    for (const loc of [en, hi, mr] as unknown as { files: Record<string, string> }[]) {
       expect(loc.files.heldModule_one).toBeTruthy();
       expect(loc.files.heldModule_other).toContain('{{count}}');
     }
@@ -112,7 +118,7 @@ describe('record flags: readable labels, shown only', () => {
     for (const f of ['SHORT_DURATION', 'EVIDENCE_MISSING', 'FOLLOW_UP_DATE_ADJUSTED', 'CLOCK_SKEW', 'AUTO_CHECKOUT_CAPPED', 'NO_DEVICE_TIME']) expect(isKnownFlag(f)).toBe(true);
     for (const loc of [en, hi, mr] as { flags: Record<string, string> }[]) {
       for (const f of RECORD_FLAGS) expect(loc.flags[f]).toBeTruthy();
-      expect(Object.keys(loc.flags).sort()).toEqual([...RECORD_FLAGS].sort());
+      expect(Object.keys(loc.flags).sort()).toEqual([...RECORD_FLAGS, 'OTHER'].sort());
     }
   });
   it('flagsOf: strings only, unique, server order', () => {

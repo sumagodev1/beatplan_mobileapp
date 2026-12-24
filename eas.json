@@ -7,18 +7,46 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "env": { "APP_ENV": "development", "EXPO_PUBLIC_API_MODE": "mock" }
+      "channel": "development",
+      "env": {
+        "APP_ENV": "development",
+        "EXPO_PUBLIC_API_MODE": "mock",
+        "EXPO_PUBLIC_BG_LOCATION": "expo",
+        "EXPO_PUBLIC_PUSH": "mock"
+      }
+    },
+    "development-simulator": {
+      "extends": "development",
+      "ios": { "simulator": true }
     },
     "preview": {
       "distribution": "internal",
-      "env": { "APP_ENV": "staging", "EXPO_PUBLIC_API_MODE": "live" },
+      "channel": "preview",
+      "env": {
+        "APP_ENV": "staging",
+        "EXPO_PUBLIC_API_MODE": "live",
+        "EXPO_PUBLIC_API_BASE_URL": "https://staging-api.example.invalid/api/v1",
+        "EXPO_PUBLIC_BG_LOCATION": "expo",
+        "EXPO_PUBLIC_PUSH": "fcm-apns"
+      },
       "android": { "buildType": "apk" }
     },
     "production": {
-      "env": { "APP_ENV": "production", "EXPO_PUBLIC_API_MODE": "live" }
+      "channel": "production",
+      "autoIncrement": false,
+      "env": {
+        "APP_ENV": "production",
+        "EXPO_PUBLIC_API_MODE": "live",
+        "EXPO_PUBLIC_BG_LOCATION": "expo",
+        "EXPO_PUBLIC_PUSH": "fcm-apns"
+      },
+      "android": { "buildType": "app-bundle" }
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": { "ascAppId": "OWNER_SETS_ASC_APP_ID" },
+      "android": { "serviceAccountKeyPath": "OWNER_SETS_PLAY_SERVICE_ACCOUNT_JSON", "track": "internal" }
+    }
   }
 }

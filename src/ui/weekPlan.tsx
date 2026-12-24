@@ -10,25 +10,32 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday, uuid } from '../core/app';
 import { canRequestPlanChange, canSubmitOwnPlan } from '../core/authz';
-import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf } from '../core/calendar';
+import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf, weekParam } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
+import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
-import { formatClock, formatCount, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { formatClock, formatCount, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { cancelText } from '../core/ownPlan';
 import type { MyWeekSummary } from '../core/weekSummary';
-import { Button, Card, Empty, ErrorView, Loading, Pill, Row } from './components';
+import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, SectionLabel } from './components';
 import { useMasters } from './customers';
 import { useErrorText, useLocalQuery } from './hooks';
 import { Icon } from './icons';
+import { DroppedWeekPlans, OwnDayPlans } from './ownPlans';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from './plans';
 import { font, radius, spacing, useTheme } from './theme';
+import { latinDigits } from '../core/digits';
 
 /** Item states worth a pill on the week (PLANNED = the default, moved-away states are not on the day). */
 const STATE_TONE: Partial<Record<PlanItem['state'], 'success' | 'danger' | 'warning'>> = { EXECUTED: 'success', MISSED: 'danger', PENDING: 'warning' };
 
 type Row_ = { kind: 'day'; key: string; date: string; plan: DayPlan } | { kind: 'item'; key: string; item: PlanItem; onPhone: boolean };
 
-export function WeekPlan() {
+/**
+ * `at` = the week to open (a link): the week of a day, or of one of my weekly plans on this phone. Anything else, also a
+ * plan that is not here (yet), opens the current week.
+ */
+export function WeekPlan({ at }: { at?: { week?: unknown; plan?: unknown } }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const syncing = useApp((s) => s.syncing);
@@ -39,7 +46,16 @@ export function WeekPlan() {
   const settings = useMemo(() => parseOrgSettings(rawSettings), [rawSettings]);
   const cal = useMemo(() => parseCalendar(rawCal), [rawCal]);
   const today = useOrgToday();
-  const week = useMemo(() => weekOf(today, settings?.weekStart ?? 'MON'), [today, settings]);
+  const [thisWeek, setThisWeek] = useState(false);
+  const named = weekParam(at?.week, today);
+  const planId = !named && typeof at?.plan === 'string' && at.plan ? at.plan : null;
+  const found = useLocalQuery(async () => {
+    const mine = planId ? await repos.plans.overlapping(addDays(today, -UPCOMING_DAYS), addDays(today, UPCOMING_DAYS)) : [];
+    return { start: mine.find((p) => p.id === planId && p.kind === 'WEEK')?.periodStart ?? null };
+  }, [planId, today]);
+  const shown = thisWeek ? today : (named ?? found.data?.start ?? today);
+  const week = useMemo(() => weekOf(shown, settings?.weekStart ?? 'MON'), [shown, settings]);
+  const current = week.includes(today);
   const masters = useMasters(PLAN_LISTS);
   const historyText = usePlanHistoryText(masters.labelOf);
   const { data, loading, error, reload } = useLocalQuery(async () => {
@@ -60,10 +76,11 @@ export function WeekPlan() {
     return out;
   }, [data]);
 
-  if (loading) return <View style={{ padding: spacing.lg }}><Loading variant="list" /></View>;
+  if (loading || (planId && found.loading && !found.data)) return <View style={{ padding: spacing.lg }}><Loading variant="list" /></View>;
   if (error) return <ErrorView message={t('common.loadFailed')} onRetry={reload} />;
 
-  const changeButton = mayChange && data?.any ? (
+  // A change request covers the rest of the current week only.
+  const changeButton = mayChange && data?.any && current ? (
     <View style={{ gap: spacing.xs }}>
       <Button
         testID="plan-change-open"
@@ -88,10 +105,19 @@ export function WeekPlan() {
       refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void actions.syncNow(true)} tintColor={theme.primary} colors={[theme.primary]} />}
       ListHeaderComponent={
         <View style={{ gap: spacing.md }}>
+          {current ? null : (
+            <Card testID="week-plan-other">
+              <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{t('plan.upcoming.range', { from: formatDay(week[0]!, i18n.language), to: formatDay(week[6]!, i18n.language) })}</Text>
+              <Button testID="week-plan-current" variant="secondary" icon="calendar" title={t('fieldScreens.plan.thisWeek')} onPress={() => setThisWeek(true)} />
+            </Card>
+          )}
           {/* No weekly plan on the phone → no figures card (it would only show zeros above the empty state). */}
-          {data?.any ? <WeekSummaryCard date={today} /> : null}
+          {data?.any ? <WeekSummaryCard date={current ? today : week[0]!} /> : null}
           {data?.lastChange ? <ChangeRequestLine change={data.lastChange} testID="plan-last-change" /> : null}
           {changeButton}
+          {named ? <ClosedPlansOn date={named} /> : null}
+          <DroppedWeekPlans />
+          <OwnDayPlans />
           <UpcomingPlans week={week} />
         </View>
       }
@@ -108,7 +134,7 @@ export function WeekPlan() {
                 <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{formatDay(r.date, i18n.language)}</Text>
                 {r.date === today ? <Pill tone="primary" label={t('plan.today')} /> : null}
                 {p ? <Pill tone={p.published ? 'success' : 'neutral'} label={p.published ? t('plan.published') : t('plan.notPublished')} /> : null}
-                {p?.plan.status ? <Pill label={label(p.plan.statusLabels ?? undefined, i18n.language, p.plan.status)} /> : null}
+                {p?.plan.status ? <Pill label={label(p.plan.statusLabels ?? undefined, i18n.language, t('plan.state.UNKNOWN'))} /> : null}
               </Row>
               <Text style={{ color: theme.textMuted, fontSize: font.sm }}>
                 {[off, p ? t('plan.stops', { count: p.items.filter(isLiveItem).length }) : t('plan.noPlanDay')].filter(Boolean).join(' · ')}
@@ -157,6 +183,49 @@ export function WeekPlan() {
 }
 
 /**
+ * Simulator part 2 N6 (backend f7bdeee): opened from a notification for a day — my plans of that day that were
+ * rejected or cancelled and have no live successor, with the reason and who decided. Online only (the plans pull only
+ * sends a tombstone); nothing is shown offline or when there is none.
+ */
+export function ClosedPlansOn({ date }: { date: string }) {
+  const { t, i18n } = useTranslation();
+  const online = useApp((s) => s.online);
+  const dataVersion = useApp((s) => s.dataVersion);
+  const [closed, setClosed] = useState<{ key: string; list: ClosedPlan[] } | null>(null);
+  const key = `${date}:${online}:${dataVersion}`;
+  useEffect(() => {
+    let live = true;
+    actions.plansOn(date).then(
+      (r) => live && setClosed({ key, list: r ? [r.closedWeek, r.closedDay].filter((x): x is ClosedPlan => !!x) : [] }),
+      () => live && setClosed({ key, list: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [date, key]);
+  const list = closed?.key === key ? closed.list : [];
+  if (!list.length) return null;
+  return (
+    <View testID="plans-closed" style={{ gap: spacing.sm }}>
+      <SectionLabel text={t('plan.closed.title')} />
+      {list.map((p) => {
+        const why = cancelText(p.reason, p.status);
+        const head = p.kind === 'WEEK'
+          ? t('plan.closed.week', { from: formatDay(p.periodStart, i18n.language), to: formatDay(p.periodEnd, i18n.language) })
+          : t('plan.closed.day', { day: formatDay(p.periodStart, i18n.language) });
+        return (
+          <Card key={p.id} testID={`plans-closed-${p.kind.toLowerCase()}`}>
+            <Body style={{ fontWeight: '700' }}>{head}</Body>
+            <Body testID={`plans-closed-${p.kind.toLowerCase()}-why`}>{t(why.key, why.params)}</Body>
+            {p.decidedBy ? <Body muted>{t('plan.closed.by', { name: p.decidedBy.name, at: p.decidedAt ? formatDateTime(p.decidedAt, i18n.language) : '' }).replace(/, $/, '')}</Body> : null}
+          </Card>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
  * My week in figures (§11.6, review L13): `GET /mobile/plans/week-summary` — planned / done / missed / pending / carried
  * forward and adherence, as the server computes them (null → "—"). Online only; hidden offline, without a weekly plan or
  * when the request fails (the week list below stays the offline source).
@@ -182,7 +251,7 @@ export function WeekSummaryCard({ date }: { date: string }) {
   const s = state?.summary;
   if (!online || !s) return null;
   const n = (v: number | null) => (v === null ? '—' : formatCount(v, i18n.language));
-  const pct = (v: number | null) => (v === null ? '—' : `${new Intl.NumberFormat(LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'], { maximumFractionDigits: 1 }).format(v)}%`);
+  const pct = (v: number | null) => (v === null ? '—' : `${latinDigits(new Intl.NumberFormat(LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'], { maximumFractionDigits: 1 }).format(v))}%`);
   const cells: [string, string, string][] = [
     ['planned', t('plan.summary.planned'), n(s.figures.planned)],
     ['completed', t('plan.summary.completed'), n(s.figures.completed)],
