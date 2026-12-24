@@ -3,13 +3,17 @@
  * K1: the keyboard covered fields and buttons on Android (New Outlet: Save hidden; sign-in ~60 px; the task comment
  * sheet). iOS must not change.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
 import * as RN from 'react-native';
 import { Screen } from '../ui/components';
 import { actions, useApp } from '../core/app';
 import Unlock from '../app/unlock';
 import { router } from 'expo-router';
 import i18n from '../i18n';
+import { parseTrackingConfig, type TrackingConfig } from '../core/fieldwork/contract';
+import { recordingIntervalSec, trackingSummary } from '../core/fieldwork/tracking';
+import { backgroundConfigFor } from '../core/tracking/tracker';
+import { useWhyText } from '../ui/devicePermission';
 import { Sheet } from '../ui/forms/pickers';
 import * as keyboard from '../ui/keyboard';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -124,5 +128,61 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
     expect(alert).not.toHaveBeenCalled();
     expect(out).toHaveBeenCalledTimes(1);
     expect(router.replace).toHaveBeenCalledWith('/(auth)/login');
+  });
+});
+
+describe('K6: the location notice states the real recording interval of the active mode', () => {
+  const config = (over: Partial<TrackingConfig> = {}): TrackingConfig =>
+    parseTrackingConfig({
+      mode: 'LIVE', periodicMinutes: 15, liveSeconds: 60, accuracyThresholdM: 100, trackingDays: 'ALL_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
+      workWindowOnly: true, mockLocationAction: 'FLAG', active: false, inactiveReason: 'NOT_CHECKED_IN',
+      consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false, acceptedAt: null }, uploadEveryMinutes: 1, batchMaxSamples: 500, serverTime: null,
+      ...over,
+    })!;
+  const line = (c: TrackingConfig, os = 'android') => trackingSummary(c, os).find((l) => l.key.startsWith('interval')) ?? null;
+  const said = (c: TrackingConfig, os = 'android', lng = 'en') => {
+    const l = line(c, os);
+    return l ? i18n.t(`tracking.line.${l.text ?? l.key}`, { ...l.params, lng }) : null;
+  };
+
+  it('Live: every 60 seconds (as recorded), not the periodic 15 minutes — in en, hi and mr', () => {
+    expect(said(config())).toBe('Your location is recorded about every minute.');
+    expect(said(config({ liveSeconds: 30 }))).toBe('Your location is recorded about every 30 seconds.');
+    expect(said(config({ liveSeconds: 30 }), 'android', 'hi')).toBe('आपकी लोकेशन लगभग हर 30 सेकंड में दर्ज की जाती है।');
+    expect(said(config({ liveSeconds: 30 }), 'android', 'mr')).toBe('तुमचे लोकेशन साधारण दर 30 सेकंदांनी नोंदवले जाते.');
+    for (const c of [config(), config({ liveSeconds: 30 }), config({ liveSeconds: 5 })]) {
+      expect(line(c)!.params.count).toBe(backgroundConfigFor(c, 'LIVE', { title: '', body: '' }).intervalSec % 60 === 0 ? backgroundConfigFor(c, 'LIVE', { title: '', body: '' }).intervalSec / 60 : backgroundConfigFor(c, 'LIVE', { title: '', body: '' }).intervalSec);
+    }
+    expect(said(config({ liveSeconds: 5 }))).toBe('Your location is recorded about every 10 seconds.'); // the tracker's floor
+  });
+
+  it('Periodic and geofence: the minutes the tracker uses (15 when the policy leaves it out); nothing for modes that do not record', () => {
+    expect(said(config({ mode: 'PERIODIC', periodicMinutes: 10 }))).toBe('Your location is recorded about every 10 minutes.');
+    expect(said(config({ mode: 'PERIODIC', periodicMinutes: 1 }))).toBe('Your location is recorded about every minute.');
+    expect(said(config({ mode: 'PERIODIC', periodicMinutes: null }))).toBe('Your location is recorded about every 15 minutes.');
+    expect(said(config({ mode: 'GEOFENCE', periodicMinutes: 20 }))).toBe('Your location is recorded about every 20 minutes.');
+    expect(line(config({ mode: 'CHECKIN_ONLY' }))).toBeNull();
+    expect(line(config({ mode: 'DISABLED' }))).toBeNull();
+    expect(recordingIntervalSec(config({ mode: 'CHECKIN_ONLY' }))).toBeNull();
+  });
+
+  it('iPhone: by movement, at most as often as the active mode records', () => {
+    expect(said(config(), 'ios')).toBe('On iPhone your location is recorded each time you move about 50 metres (at most about once a minute). While you stay in one place, nothing new is recorded.');
+    expect(said(config({ mode: 'PERIODIC', periodicMinutes: 15 }), 'ios')).toContain('at most about every 15 minutes');
+  });
+
+  it('the permission explanation for background location names the same interval', () => {
+    for (const [c, text] of [
+      [config(), 'Your location is recorded about every minute.'],
+      [config({ mode: 'GEOFENCE', periodicMinutes: 20 }), 'Your location is recorded about every 20 minutes.'],
+    ] as const) {
+      useApp.setState({ trackingConfig: c });
+      const { result } = renderHook(() => useWhyText());
+      expect(result.current('backgroundLocation')).toContain(text);
+    }
+    useApp.setState({ trackingConfig: config({ mode: 'PERIODIC', periodicMinutes: null }) });
+    const { result } = renderHook(() => useWhyText());
+    expect(result.current('backgroundLocation')).toBe(i18n.t('perm.why.backgroundPeriodic', { minutes: 15 }));
+    useApp.setState({ trackingConfig: null });
   });
 });

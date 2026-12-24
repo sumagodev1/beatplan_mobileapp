@@ -123,7 +123,7 @@ export default function LocationDisclosure() {
           <Body style={{ fontWeight: '700' }}>{t('tracking.summaryTitle')}</Body>
           {trackingSummary(tracking, Platform.OS).map((l) => (
             <Body key={l.key} testID={`tracking-${l.key}`}>
-              {t(`tracking.line.${l.key}`, {
+              {t(`tracking.line.${l.text ?? l.key}`, {
                 ...l.params,
                 mode: l.key === 'mode' ? t(`tracking.mode.${tracking.mode}`, { defaultValue: tracking.mode }) : undefined,
                 days: l.key === 'days' && tracking.trackingDays ? t(`tracking.days.${tracking.trackingDays}`, { defaultValue: tracking.trackingDays }) : undefined,

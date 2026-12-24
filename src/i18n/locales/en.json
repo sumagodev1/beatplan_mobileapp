@@ -1715,11 +1715,17 @@
     "version": "Version {{version}}",
     "line": {
       "mode": "Tracking: {{mode}}",
-      "interval": "Your location is recorded about every {{minutes}} minutes.",
       "hours": "Only between {{start}} and {{end}}.",
       "days": "Days: {{days}}.",
       "window": "Only while you are checked in for work.",
-      "intervalIos": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about every {{minutes}} minutes). While you stay in one place, nothing new is recorded."
+      "everyMinutes_one": "Your location is recorded about every minute.",
+      "everyMinutes_other": "Your location is recorded about every {{count}} minutes.",
+      "everySeconds_one": "Your location is recorded about every second.",
+      "everySeconds_other": "Your location is recorded about every {{count}} seconds.",
+      "iosMinutes_one": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about once a minute). While you stay in one place, nothing new is recorded.",
+      "iosMinutes_other": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about every {{count}} minutes). While you stay in one place, nothing new is recorded.",
+      "iosSeconds_one": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about once a second). While you stay in one place, nothing new is recorded.",
+      "iosSeconds_other": "On iPhone your location is recorded each time you move about {{metres}} metres (at most about every {{count}} seconds). While you stay in one place, nothing new is recorded."
     },
     "mode": {
       "DISABLED": "Off",

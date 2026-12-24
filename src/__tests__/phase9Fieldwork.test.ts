@@ -69,9 +69,9 @@ describe('§5.1 tracking consent helpers', () => {
   });
   it('summary lines show only what the policy sets', () => {
     expect(trackingSummary(config()).map((l) => l.key)).toEqual(['mode', 'interval', 'hours', 'days', 'window']);
-    expect(trackingSummary(config({ periodicMinutes: null, trackingStart: null, trackingDays: null, workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
+    expect(trackingSummary(config({ mode: 'CHECKIN_ONLY', trackingStart: null, trackingDays: null, workWindowOnly: false })).map((l) => l.key)).toEqual(['mode']);
     // P10-S7: iPhone says it records by movement (~50 m), not "about every N minutes"
-    expect(trackingSummary(config(), 'ios').find((l) => l.key.startsWith('interval'))).toEqual({ key: 'intervalIos', params: { minutes: config().periodicMinutes!, metres: 50 } });
+    expect(trackingSummary(config(), 'ios').find((l) => l.key.startsWith('interval'))).toEqual({ key: 'intervalIos', text: 'iosMinutes', params: { count: config().periodicMinutes!, metres: 50 } });
   });
   it('malformed config / bootstrap blocks → null (the Phase 4 flow applies)', () => {
     expect(parseTrackingConfig({ mode: 1 })).toBeNull();

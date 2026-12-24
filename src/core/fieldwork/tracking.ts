@@ -62,7 +62,27 @@ export function isStaleConsent(e: unknown): boolean {
 }
 
 /** Lines of "what is tracked" for the consent screen (values are the server's; labels are i18n keys). */
-export type TrackingSummaryLine = { key: 'mode' | 'interval' | 'intervalIos' | 'hours' | 'days' | 'window'; params: Record<string, string | number> };
+export type TrackingSummaryLine = {
+  key: 'mode' | 'interval' | 'intervalIos' | 'hours' | 'days' | 'window';
+  params: Record<string, string | number>;
+  /** The text under tracking.line (default: `key`); the interval lines name their unit (minutes / seconds, plural by count). */
+  text?: string;
+};
+
+/** Modes that record in the background, and the defaults the tracker uses when the policy leaves the value out. */
+const RECORDING_MODES = new Set(['PERIODIC', 'LIVE', 'GEOFENCE']);
+export const DEFAULT_PERIODIC_MINUTES = 15;
+export const DEFAULT_LIVE_SECONDS = 60;
+/**
+ * Android report 1 K6: the seconds between two recordings the tracker really asks the OS for (tracker.ts
+ * backgroundConfigFor uses this): LIVE `liveSeconds` (at least 10), else `periodicMinutes`; null for a mode that records
+ * nothing in the background (DISABLED, CHECKIN_ONLY).
+ */
+export function recordingIntervalSec(c: Pick<TrackingConfig, 'mode' | 'periodicMinutes' | 'liveSeconds'>): number | null {
+  if (!RECORDING_MODES.has(c.mode)) return null;
+  if (c.mode === 'LIVE') return Math.max(10, c.liveSeconds ?? DEFAULT_LIVE_SECONDS);
+  return Math.max(1, c.periodicMinutes ?? DEFAULT_PERIODIC_MINUTES) * 60;
+}
 /**
  * P10-S7: iOS has no time-based background location — the phone records when it has moved about
  * {@link IOS_DISTANCE_FILTER_M} metres (the policy interval is then only the shortest gap), so the iPhone line says that
@@ -71,8 +91,15 @@ export type TrackingSummaryLine = { key: 'mode' | 'interval' | 'intervalIos' | '
  */
 export function trackingSummary(c: TrackingConfig, os: string = 'android'): TrackingSummaryLine[] {
   const out: TrackingSummaryLine[] = [{ key: 'mode', params: { mode: c.mode } }];
-  if (typeof c.periodicMinutes === 'number' && c.periodicMinutes > 0) {
-    out.push(os === 'ios' ? { key: 'intervalIos', params: { minutes: c.periodicMinutes, metres: IOS_DISTANCE_FILTER_M } } : { key: 'interval', params: { minutes: c.periodicMinutes } });
+  // Android report 1 K6: the interval of the ACTIVE mode, as the tracker records it (Live: seconds), never a fixed text
+  const sec = recordingIntervalSec(c);
+  if (sec !== null) {
+    const minutes = sec % 60 === 0;
+    const count = minutes ? sec / 60 : sec;
+    const unit = minutes ? 'Minutes' : 'Seconds';
+    out.push(os === 'ios'
+      ? { key: 'intervalIos', text: `ios${unit}`, params: { count, metres: IOS_DISTANCE_FILTER_M } }
+      : { key: 'interval', text: `every${unit}`, params: { count } });
   }
   if (c.trackingStart && c.trackingEnd) out.push({ key: 'hours', params: { start: c.trackingStart, end: c.trackingEnd } });
   if (c.trackingDays) out.push({ key: 'days', params: { days: c.trackingDays } });

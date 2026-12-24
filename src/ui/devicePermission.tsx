@@ -18,6 +18,7 @@ import { openPermissionSettings, requestPermission, usePermissions, refreshPermi
 import type { DeviceCapability } from '../core/native/types';
 import { useApp } from '../core/app';
 import { trackingOf } from '../core/fieldwork/contract';
+import { DEFAULT_PERIODIC_MINUTES, recordingIntervalSec } from '../core/fieldwork/tracking';
 import { BODY_LINE_HEIGHT, Button, Card, IconChip, Row } from './components';
 import { Icon, type IconName } from './icons';
 import { font, radius, spacing, useTheme } from './theme';
@@ -33,9 +34,12 @@ export function useWhyText() {
   return (cap: DeviceCapability): string => {
     if (cap !== 'backgroundLocation') return t(`perm.why.${cap}`);
     const mode = String(tracking?.mode ?? '').toUpperCase();
-    if (mode === 'LIVE') return t('perm.why.backgroundLive');
-    if (mode === 'GEOFENCE') return t('perm.why.backgroundGeofence');
-    return t('perm.why.backgroundPeriodic', { minutes: tracking?.periodicMinutes ?? 15 });
+    // Android report 1 K6: the interval the tracker really records at in the active mode (Live: seconds)
+    const sec = tracking ? recordingIntervalSec({ ...tracking, mode }) : null;
+    const every = sec === null ? '' : sec % 60 === 0 ? t('tracking.line.everyMinutes', { count: sec / 60 }) : t('tracking.line.everySeconds', { count: sec });
+    if (mode === 'LIVE') return [t('perm.why.backgroundLive'), every].filter(Boolean).join(' ');
+    if (mode === 'GEOFENCE') return [t('perm.why.backgroundGeofence'), every].filter(Boolean).join(' ');
+    return t('perm.why.backgroundPeriodic', { minutes: sec !== null && sec % 60 === 0 ? sec / 60 : (tracking?.periodicMinutes ?? DEFAULT_PERIODIC_MINUTES) });
   };
 }
 

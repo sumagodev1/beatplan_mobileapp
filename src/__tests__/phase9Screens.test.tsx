@@ -132,7 +132,7 @@ describe.each(CASES)('PHASE9 screens in %s / %s', (lng, scheme) => {
     // P10-S7: the Jest platform is iOS — the iPhone line says it records by movement (~50 m), not by the interval.
     for (const k of ['mode', 'intervalIos', 'hours', 'days', 'window']) expect(screen.getByTestId(`tracking-${k}`)).toBeTruthy();
     expect(screen.queryByTestId('tracking-interval')).toBeNull();
-    expect(screen.getByTestId('tracking-intervalIos')).toHaveTextContent(tr('tracking.line.intervalIos', { metres: 50, minutes: tracking.periodicMinutes }));
+    expect(screen.getByTestId('tracking-intervalIos')).toHaveTextContent(tr('tracking.line.iosMinutes', { metres: 50, count: tracking.periodicMinutes }));
     expect(screen.getByText(tr('tracking.version', { version: 'v2' }))).toBeTruthy();
     expect(screen.getByText(tr('disclosure.accept'))).toBeTruthy();
     expect(bg('tracking-summary')).toBe(surface);
