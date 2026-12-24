@@ -197,8 +197,8 @@ export function createMockApi(deps: {
     if (!raw || raw === '[]') return;
     await deps.kv.setItem(MOCK_DECIDE_CORRECTION_KEY, '[]');
     const me = (await currentUser()).id;
-    for (const d of JSON.parse(raw) as { id: string; status: 'APPROVED' | 'REJECTED' }[]) {
-      const c = await field.decideCorrection(d.id, d.status);
+    for (const d of JSON.parse(raw) as { id: string; status: 'APPROVED' | 'REJECTED'; comment?: string }[]) {
+      const c = await field.decideCorrection(d.id, d.status, d.comment);
       if (!c || d.status !== 'APPROVED') continue;
       const date = String(c.date);
       const live = Object.values(s.records.attendance).find((r) => !r._deleted && r.date === date && (!r.userId || r.userId === me));

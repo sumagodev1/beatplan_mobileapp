@@ -2511,6 +2511,23 @@ export const actions = {
     }
     return found ?? (rejected && !approved ? 'REJECTED' : null);
   },
+  /**
+   * Review of 7eb7d14 (8): the newest request for a day's check-out (MISSED_CHECK_OUT, or any with a check-out time) as
+   * the person's card shows it — on its way, waiting, or decided (with the decision's comment and who gave it).
+   */
+  async checkOutCorrectionFor(date: string): Promise<{ state: 'SENDING' | 'PENDING' | 'REJECTED' | 'APPROVED'; comment: string | null; by: string | null } | null> {
+    const unsent = new Set((await engine.listOperations()).filter((o) => o.entity === 'attendance_correction' && o.op === 'CREATE' && o.status !== 'SYNCED' && !(o.status === 'FAILED' && isFinalRefusal(o))).map((o) => o.entityId));
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+    const rows = (await repos.fieldRecords.list('attendance_correction'))
+      .filter((r) => r.record.date === date)
+      .filter((r) => r.record.kind === 'MISSED_CHECK_OUT' || !!str(r.record.requestedCheckOutAt) || !!str((r.record.requested as { checkOutAt?: unknown } | null | undefined)?.checkOutAt))
+      .sort((a, b) => String(b.record.createdAt ?? '').localeCompare(String(a.record.createdAt ?? '')));
+    if (rows.some((r) => unsent.has(r.id))) return { state: 'SENDING', comment: null, by: null };
+    if (rows.some((r) => r.record.status === 'PENDING')) return { state: 'PENDING', comment: null, by: null };
+    const last = rows.find((r) => ['PENDING', 'REJECTED', 'APPROVED'].includes(String(r.record.status)));
+    if (!last) return null;
+    return { state: last.record.status as 'PENDING' | 'REJECTED' | 'APPROVED', comment: str(last.record.decisionComment), by: str(last.record.decidedByName) };
+  },
   /** Simulator round 6 L2: a correction shown as waiting is read again now (online), so a decision is seen at once. */
   async refreshCorrections(): Promise<void> {
     if (!get().online || !canRequestCorrection(get().bootstrap)) return;

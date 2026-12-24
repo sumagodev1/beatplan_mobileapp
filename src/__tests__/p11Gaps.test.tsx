@@ -572,6 +572,34 @@ describe('G5 the small Sync points', () => {
     expect(cardWith('op-request-correction')).toHaveLength(0);
   });
 
+  it('review of 7eb7d14 (8): a rejected request for the missed check-out is said on the card, with the reason', async () => {
+    const out = await refusedCheckOut();
+    const corr = await actions.requestCorrection({ date: todayStr(), kind: 'MISSED_CHECK_OUT', requestedCheckOutAt: String(out.localChange?.checkOutAt ?? out.clientTime), reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    await AsyncStorage.setItem(MOCK_DECIDE_CORRECTION_KEY, JSON.stringify([{ id: corr, status: 'REJECTED', comment: 'No visit that evening' }]));
+    await sync();
+    await actions.myCorrections();
+    await issuesTab();
+    const text = await screen.findByTestId('op-correction-rejected', {}, { timeout: 8000 });
+    expect(text).toHaveTextContent(tr('sync.checkOutCorrectionRejected', { date: formatDate(todayStr(), 'en') }));
+    expect(screen.getByTestId('op-correction-reason')).toHaveTextContent(tr('sync.correctionReason', { comment: 'No visit that evening' }));
+    // the window is still open: the person may ask again
+    expect(cardWith('op-request-correction')).toHaveLength(1);
+  });
+  it('review of 7eb7d14 (8, dead end): rejected and the window closed — no button, the reason and who can still help', async () => {
+    const out = await refusedCheckOut();
+    const old = new Date(Date.parse(`${todayStr()}T12:00:00Z`) - 40 * 86_400_000).toISOString().slice(0, 10);
+    await (await getDb()).runAsync('UPDATE attendance SET date = ? WHERE id = ?', [old, out.entityId]);
+    await repos.fieldRecords.put({ entity: 'attendance_correction', id: 'corr-old', dataset: 'corrections', version: 2, record: { id: 'corr-old', date: old, kind: 'MISSED_CHECK_OUT', requested: { checkOutAt: String(out.localChange?.checkOutAt) }, status: 'REJECTED', decidedByName: 'Asha', decisionComment: 'Too late', createdAt: new Date().toISOString(), version: 2 } });
+    useApp.setState({ online: false });
+    await issuesTab();
+    const when = formatDate(old, 'en');
+    expect(await screen.findByTestId('op-correction-rejected', {}, { timeout: 8000 })).toHaveTextContent(tr('sync.checkOutCorrectionRejectedClosed', { date: when }));
+    expect(screen.getByTestId('op-correction-reason')).toHaveTextContent(tr('sync.correctionReasonBy', { name: 'Asha', comment: 'Too late' }));
+    expect(screen.getByTestId('op-correction-closed-help')).toHaveTextContent(tr('sync.correctionClosedHelp', { date: when }));
+    expect(cardWith('op-request-correction')).toHaveLength(0);
+  });
+
   it('B4 the check-in card of a day whose server has an earlier check-out says so (not "until a correction gives the day its check-out")', async () => {
     const { date } = await earlierOnServer(false);
     await issuesTab();

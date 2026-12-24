@@ -647,7 +647,12 @@
     "keepServerCheckOutChanged": "The server's day {{date}} changed in the meantime, so nothing was removed. Look at the card again.",
     "keepServerCheckOutNotRead": "The server's day {{date}} could not be read again, so nothing was removed. Try again when the connection is good.",
     "checkInServerHasEarlierCheckOut": "The server already has {{date}} with an earlier check-out than this phone's. Choose on the check-out card: ask for an {{attendance}} correction with this phone's time, or keep the server's.",
-    "keepServerCheckOutGone": "This check-out of {{date}} was already removed from this phone; the server keeps its time."
+    "keepServerCheckOutGone": "This check-out of {{date}} was already removed from this phone; the server keeps its time.",
+    "checkOutCorrectionRejected": "The request for the check-out of {{date}} was rejected. You can ask again.",
+    "checkOutCorrectionRejectedClosed": "The request for the check-out of {{date}} was rejected, and the time to ask for a correction of that day is over.",
+    "correctionClosedHelp": "A request for {{date}} can no longer be made here. Your {{manager}} can still put that day right: ask them to correct its {{attendance}}.",
+    "correctionReason": "Reason: {{comment}}",
+    "correctionReasonBy": "Reason from {{name}}: {{comment}}"
   },
   "status": {
     "NOT_SYNCED": "Not synced",

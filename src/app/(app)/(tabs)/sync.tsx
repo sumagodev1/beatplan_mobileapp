@@ -348,6 +348,7 @@ function MarkedByCorrection({ op, change = null, checkOut = null, settled = NONE
         <Body testID="op-check-in-marked-by-correction">{t('sync.checkInMarkedByCorrection', { date: when })}</Body>
       )}
       {waiting.data === 'REJECTED' ? <Body testID="op-correction-rejected" muted>{t(open ? 'sync.correctionRejected' : 'sync.correctionRejectedClosed', { date: when })}</Body> : null}
+      {waiting.data === 'REJECTED' && !open ? <Body testID="op-correction-closed-help" muted>{t('sync.correctionClosedHelp', { date: when })}</Body> : null}
       {waiting.data === 'SENDING' || waiting.data === 'PENDING' ? (
         <Body testID="op-correction-waiting" muted>{t(waiting.data === 'SENDING' ? 'sync.correctionWaitingSend' : 'sync.correctionWaiting', { date: when })}</Body>
       ) : prefill && !waiting.loading && !(waiting.data === 'REJECTED' && !open) ? (
@@ -437,27 +438,49 @@ function RefusedCheckOutCorrection({ op }: { op: OutboxOperation }) {
   const date = day.data?.date ?? null;
   const open = useApp((s) => !!date && canRequestCorrection(s.bootstrap) && correctionAllowed(date, today, (s.bootstrap?.policy?.attendance as { correctionWindowDays?: unknown } | undefined)?.correctionWindowDays));
   const outAt = checkOutTimeOf(op);
-  // a request of that day already asked for is said, and not asked for twice
-  const waiting = useLocalQuery(async () => (date ? actions.correctionWaitingFor(date) : null), [op.operationId, date]);
-  if (!date || !outAt || waiting.loading) return null;
-  if (waiting.data === 'SENDING' || waiting.data === 'PENDING') {
-    return <Body testID="op-correction-waiting" muted>{t(waiting.data === 'SENDING' ? 'sync.correctionWaitingSend' : 'sync.correctionWaiting', { date: formatDate(date, i18n.language) })}</Body>;
+  // a request of that day already asked for is said, and not asked for twice; review of 7eb7d14 (8): a rejected one is
+  // said too, with the reason given
+  const asked = useLocalQuery(async () => (date ? actions.checkOutCorrectionFor(date) : null), [op.operationId, date]);
+  if (!date || !outAt || asked.loading) return null;
+  const when = formatDate(date, i18n.language);
+  const state = asked.data?.state ?? null;
+  if (state === 'SENDING' || state === 'PENDING') {
+    return <Body testID="op-correction-waiting" muted>{t(state === 'SENDING' ? 'sync.correctionWaitingSend' : 'sync.correctionWaiting', { date: when })}</Body>;
   }
-  if (!open) return null;
+  const rejected = state === 'REJECTED' ? (
+    <>
+      <Body testID="op-correction-rejected" muted>{t(open ? 'sync.checkOutCorrectionRejected' : 'sync.checkOutCorrectionRejectedClosed', { date: when })}</Body>
+      {asked.data?.comment ? (
+        <Body testID="op-correction-reason" muted>{asked.data.by ? t('sync.correctionReasonBy', { name: asked.data.by, comment: asked.data.comment }) : t('sync.correctionReason', { comment: asked.data.comment })}</Body>
+      ) : null}
+    </>
+  ) : null;
+  // the old dead end: no request can be asked for any more — who can still put the day right
+  if (!open) {
+    return (
+      <>
+        {rejected}
+        <Body testID="op-correction-closed-help" muted>{t('sync.correctionClosedHelp', { date: when })}</Body>
+      </>
+    );
+  }
   return (
-    <Button
-      testID="op-request-correction"
-      icon="attendance"
-      variant="secondary"
-      title={t('sync.requestCorrection')}
-      onPress={() =>
-        router.push({
-          pathname: '/(app)/attendance/correction/new',
-          // the server has the day's check-in (else this card would wait on it): only the check-out is asked for
-          params: { date, kind: 'MISSED_CHECK_OUT', out: zonedParts(outAt, zone)?.time ?? '', outAt },
-        })
-      }
-    />
+    <>
+      {rejected}
+      <Button
+        testID="op-request-correction"
+        icon="attendance"
+        variant="secondary"
+        title={t('sync.requestCorrection')}
+        onPress={() =>
+          router.push({
+            pathname: '/(app)/attendance/correction/new',
+            // the server has the day's check-in (else this card would wait on it): only the check-out is asked for
+            params: { date, kind: 'MISSED_CHECK_OUT', out: zonedParts(outAt, zone)?.time ?? '', outAt },
+          })
+        }
+      />
+    </>
   );
 }
 /**

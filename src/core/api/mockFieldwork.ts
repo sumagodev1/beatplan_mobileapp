@@ -645,11 +645,11 @@ export function createMockFieldwork(deps: {
      * Dev tools / tests (mockApi MOCK_DECIDE_CORRECTION_KEY): a manager decides a PENDING correction — the stored
      * request after the decision (version + 1), or null when there is none to decide.
      */
-    async decideCorrection(id: string, status: 'APPROVED' | 'REJECTED'): Promise<Rec | null> {
+    async decideCorrection(id: string, status: 'APPROVED' | 'REJECTED', comment?: string): Promise<Rec | null> {
       const s = await load();
       const r = s.records.attendance_correction[id];
       if (!r || r._deleted || r.status !== 'PENDING') return null;
-      put(s, 'attendance_correction', { ...r, ...withStatus(status), version: Number(r.version) + 1, decidedAt: iso() });
+      put(s, 'attendance_correction', { ...r, ...withStatus(status), version: Number(r.version) + 1, decidedAt: iso(), ...(comment ? { decisionComment: comment } : {}) });
       await save();
       return s.records.attendance_correction[id]!;
     },
