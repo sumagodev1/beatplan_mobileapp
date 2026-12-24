@@ -255,10 +255,11 @@ export class SqliteSampleStore implements SampleStore {
     const args = ranges.flatMap((h) => [h.from, ...(h.until === null ? [] : [h.until]), ...(h.afterId == null ? [] : [h.afterId]), ...(h.untilId == null ? [] : [h.untilId])]);
     return { sql: `(${parts.join(' OR ')})`, args };
   }
-  async removeInRanges(ranges: readonly SampleRange[]) {
+  async removeInRanges(ranges: readonly SampleRange[], keep: readonly number[] = []) {
     const r = SqliteSampleStore.rangesSql(ranges);
     if (!r) return 0;
-    return (await (await this.db()).runAsync(`DELETE FROM gps_samples WHERE sent_at IS NULL AND ${r.sql}`, r.args)).changes;
+    const notIn = keep.length ? ` AND id NOT IN (${keep.map(() => '?').join(',')})` : '';
+    return (await (await this.db()).runAsync(`DELETE FROM gps_samples WHERE sent_at IS NULL${notIn} AND ${r.sql}`, [...keep, ...r.args])).changes;
   }
   async newestId() {
     const r = await (await this.db()).getFirstAsync<{ n: number | null }>("SELECT MAX(seq) AS n FROM sqlite_sequence WHERE name = 'gps_samples'");

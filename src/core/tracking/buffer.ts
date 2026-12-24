@@ -17,7 +17,8 @@ export const UPLOAD_AT = 200;
 export const UPLOAD_EVERY_MS = 15 * 60_000;
 
 export type StoredSample = BackgroundSample & { id: number; sentAt?: number | null };
-export type InFlight = { batchId: string; ids: number[]; dropped: number };
+/** `renewed`: this id replaced one the server refused for other content (round 10) — one try, then on. */
+export type InFlight = { batchId: string; ids: number[]; dropped: number; renewed?: boolean };
 /** Sent samples stay on the phone this long for the own day map (review M15), then they are pruned. */
 export const KEEP_SENT_MS = 36 * 3_600_000;
 
@@ -58,7 +59,8 @@ export interface SampleStore {
   /** The newest `limit` samples recorded since an ISO time (sent or not), oldest first (own map / timeline). */
   since(iso: string, limit: number): Promise<StoredSample[]>;
   /** Phase 11: deletes the UNSENT samples in any of the ranges (one statement); returns how many. */
-  removeInRanges(ranges: readonly SampleRange[]): Promise<number>;
+  /** Round 10: never the ids in `keep` (the batch under way). */
+  removeInRanges(ranges: readonly SampleRange[], keep?: readonly number[]): Promise<number>;
   /** Phase 11: the id of the newest stored sample (sent or not), null when there is none. */
   newestId(): Promise<number | null>;
 }
@@ -166,6 +168,12 @@ const codeOf = (e: unknown) => {
   return typeof st === 'number' ? `HTTP_${st}` : 'NETWORK_ERROR';
 };
 
+/** Round 10: 409 CONFLICT, not retryable and not ALREADY_SAVED — the batch id was already used for other content. */
+const isOtherContent = (e: unknown) => {
+  const x = e as { code?: unknown; retryable?: unknown } | null;
+  return !!x && statusOf(e) === 409 && x.code === 'CONFLICT' && x.retryable !== true && !isAlreadySaved(e);
+};
+
 export type UploadResult = { sent: number; batches: number; dropped: number; stoppedBy: unknown };
 
 export class GpsBuffer {
@@ -246,7 +254,9 @@ export class GpsBuffer {
     const sure = next.filter((r) => !r.keep);
     return this.withState(async (st) => {
       // Phase 11 (gaps of 47f1fda, 3): one DELETE in the store, no points loaded
-      const removed = sure.length ? await this.store.removeInRanges(sure) : 0;
+      // Round 10: the batch under way is left unchanged (its answer may have been lost; the same batchId with fewer
+      // samples is 409 for other content). The server drops its points outside the work window by itself.
+      const removed = sure.length ? await this.store.removeInRanges(sure, st.inFlight?.ids ?? []) : 0;
       const same = JSON.stringify(st.offDuty ?? []) === JSON.stringify(next);
       return same ? { out: removed } : { next: { ...st, offDuty: next }, out: removed };
     });
@@ -317,7 +327,7 @@ export class GpsBuffer {
     let batches = 0;
     let dropped = 0;
     for (let i = 0; i < maxBatches; i++) {
-      const flight = await this.withState(async (st) => {
+      let flight = await this.withState<InFlight | null>(async (st) => {
         if (st.inFlight) return { out: st.inFlight };
         const next = await this.store.oldest(BATCH_MAX, notToSend(st, this.deps.now()));
         if (!next.length) return { out: null };
@@ -330,7 +340,15 @@ export class GpsBuffer {
         await this.withState(async (st) => (st.flush && !(await this.store.count(notToSend(st, this.deps.now()))) ? { next: { ...st, flush: false }, out: null } : { out: null }));
         break;
       }
-      const rows = await this.store.byIds(flight.ids);
+      let rows = await this.store.byIds(flight.ids);
+      if (rows.length !== flight.ids.length) {
+        // Round 10: its points changed on the phone since it was formed — other content goes under a new id.
+        const ids = rows.map((r) => r.id);
+        flight = { ...flight, batchId: this.deps.uuid(), ids, renewed: false };
+        const f = flight;
+        await this.withState(async (st) => ({ next: { ...st, inFlight: f }, out: null }));
+        rows = await this.store.byIds(ids);
+      }
       const body: BatchWire = {
         batchId: flight.batchId,
         deviceTime: new Date(this.deps.now()).toISOString(),
@@ -366,6 +384,21 @@ export class GpsBuffer {
             }));
           }
           continue;
+        }
+        if (isOtherContent(e)) {
+          // Round 10: this batch id was used for other content (a key the server keeps for 24 h). It must never hold
+          // up the newer points: a new id, one try at once; refused again — released, so the next upload forms it
+          // under a new id again (nothing is lost, nothing waits for the old key).
+          if (!flight.renewed) {
+            const f: InFlight = { ...flight, batchId: this.deps.uuid(), renewed: true };
+            await this.withState(async (st) => ({ next: { ...st, inFlight: f }, out: null }));
+            continue;
+          }
+          await this.withState(async (st) => {
+            const failures = (st.failures ?? 0) + 1;
+            return { next: { ...st, inFlight: null, droppedPending: st.droppedPending + flight!.dropped, lastError: codeOf(e), failures, retryAt: this.deps.now() + retryPauseMs(failures) }, out: null };
+          });
+          return { sent, batches, dropped, stoppedBy: e };
         }
         // Kept with the SAME batch id; the next try waits (P10-S8: no try on every point while offline).
         await this.withState(async (st) => {
@@ -435,9 +468,10 @@ export class MemorySampleStore implements SampleStore {
   async since(iso: string, limit: number) {
     return this.rows.filter((r) => r.t >= iso).slice(-limit);
   }
-  async removeInRanges(ranges: readonly SampleRange[]) {
+  async removeInRanges(ranges: readonly SampleRange[], keep: readonly number[] = []) {
     const n = this.rows.length;
-    this.rows = this.rows.filter((r) => !(r.sentAt == null && ranges.some((x) => sampleInRange(r, x))));
+    const k = new Set(keep);
+    this.rows = this.rows.filter((r) => k.has(r.id) || !(r.sentAt == null && ranges.some((x) => sampleInRange(r, x))));
     return n - this.rows.length;
   }
   async newestId() {

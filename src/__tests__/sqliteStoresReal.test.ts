@@ -228,6 +228,10 @@ describe('Phase 11 (gaps of 47f1fda, 3): off-duty points go in one statement (re
     expect((await store.oldest(100)).map((x) => x.t)).toEqual([0, 1, 2].map((i) => s(i).t));
     expect(await store.removeInRanges([{ from: s(0).t, until: s(1).t }])).toBe(1);
     expect(await store.removeInRanges([])).toBe(0);
+    // round 10: the ids of the batch under way are never deleted
+    const left = await store.oldest(100);
+    expect(await store.removeInRanges([{ from: s(0).t, until: null }], [left[0]!.id])).toBe(left.length - 1);
+    expect((await store.oldest(100)).map((x) => x.id)).toEqual([left[0]!.id]);
     // the newest id stays the newest ever stored (AUTOINCREMENT), also after its point was deleted
     expect(await store.newestId()).toBe(newest);
     await store.append([s(9)]);
