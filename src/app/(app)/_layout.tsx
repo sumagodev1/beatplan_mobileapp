@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { Redirect, Stack, usePathname, useSegments } from 'expo-router';
+import { Redirect, Stack, usePathname, useSegments, useUnstableGlobalHref } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
 import Splash from '../index';
@@ -32,6 +32,8 @@ export default function AppLayout() {
   const storageUnavailable = useApp((s) => s.storageUnavailable);
   const segments = useSegments() as string[];
   const pathname = usePathname();
+  // Review of da06dd6 (1): the whole href (query parameters too: /customer-new?id=c7 is that record's edit screen)
+  const href = useUnstableGlobalHref();
   usePermissionWatch(session === 'signedIn' && !locked && !storageUnavailable);
   // Review of e7b22d3 (1): only a known, signed-in session renders anything here. The stored session could not be
   // read (or is not known yet): the splash's message right here — a link into the app never passes the lock that way.
@@ -40,7 +42,7 @@ export default function AppLayout() {
   if (session === 'signedOut') return <Redirect href="/(auth)/org-code" />;
   // Nothing behind the lock is rendered (no flash of tenant data).
   if (locked) {
-    rememberLockedScreen(pathname); // F8: opened again after the unlock (a link from outside, or where the person was)
+    rememberLockedScreen(pathname === '/' ? null : href); // F8: opened again after the unlock (a link from outside, or where the person was)
     return <Redirect href="/unlock" />;
   }
   // MB-05: the one-time confirmation cannot be skipped by deep links / back navigation.

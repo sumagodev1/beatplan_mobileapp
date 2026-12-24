@@ -67,6 +67,7 @@ jest.mock('expo-router', () => {
     useSegments: () => mockBox.segments,
     Tabs: () => null,
     usePathname: () => '/',
+    useUnstableGlobalHref: () => '/',
     Link: () => null,
   };
 });

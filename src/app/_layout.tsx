@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Stack, router, usePathname, useSegments } from 'expo-router';
+import { Stack, router, usePathname, useSegments, useUnstableGlobalHref } from 'expo-router';
 import { applyStatusBar } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
@@ -95,6 +95,8 @@ function Gatekeeper() {
   const segments = useSegments();
   const top = segments[0] as string | undefined;
   const pathname = usePathname();
+  // Review of da06dd6 (1): the whole href (query parameters too: /customer-new?id=c7 is that record's edit screen)
+  const href = useUnstableGlobalHref();
 
   // PHASE10 §5: a push link waits for the session, lock and gates, then for the app proper (sim run 2 H4); opens once.
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
@@ -104,10 +106,10 @@ function Gatekeeper() {
   useEffect(() => {
     const to = gateRedirect({ gate, session, locked, notice, storageUnavailable, orgKnown }, top);
     // F8: the screen inside the app the lock replaces opens again after the unlock
-    if (to === '/unlock' && top === '(app)') rememberLockedScreen(pathname);
+    if (to === '/unlock' && top === '(app)') rememberLockedScreen(pathname === '/' ? null : href);
     if (session !== 'signedIn') forgetLockedScreen();
     if (to) router.replace(to as never);
-  }, [gate, session, top, locked, notice, storageUnavailable, orgKnown, pathname]);
+  }, [gate, session, top, locked, notice, storageUnavailable, orgKnown, pathname, href]);
 
   return (
     <>

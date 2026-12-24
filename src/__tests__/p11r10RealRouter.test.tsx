@@ -66,6 +66,10 @@ const routes = () => ({
   '(app)/(tabs)/_layout': () => <Stack screenOptions={{ headerShown: false }} />,
   '(app)/(tabs)/index': stub('home'),
   '(app)/customer/[id]': stub('customer'),
+  '(app)/customer-new': counted(function CustomerEdit() {
+    const { id } = jest.requireActual('expo-router').useLocalSearchParams();
+    return <Text testID="stub-customer-edit">{`edit:${id ?? 'new'}`}</Text>;
+  }),
   '(app)/profile-confirm': stub('profile-confirm'),
   '(app)/location-disclosure': stub('location-disclosure'),
   '(app)/biometric-setup': stub('biometric-setup'),
@@ -173,6 +177,29 @@ describe('F5: the content is covered while away and never shows before the lock'
     const views = await away(6);
     expect(views.some((v) => v.cover)).toBe(false);
     expect(seen()).toMatchObject({ screens: ['stub-customer'], unlock: false });
+    r.unmount();
+  });
+});
+
+describe('review of da06dd6 (1): the screen after the unlock keeps its query parameters', () => {
+  const editing = () => screen.queryByTestId('stub-customer-edit')?.props.children as string | undefined;
+  it('the edit screen of a record (?id=) opens again with that record, not as an empty new one', async () => {
+    const r = await signedInWithLock('/customer-new?id=c7');
+    expect(editing()).toBe('edit:c7');
+    await away(6);
+    expect(seen().unlock).toBe(true);
+    await act(async () => mockAuth.next?.('success'));
+    await wait();
+    expect(editing()).toBe('edit:c7');
+    r.unmount();
+  });
+  it('a link with a query parameter opened while locked opens with it after the unlock', async () => {
+    const r = await signedInWithLock('/');
+    await away(6, '/customer-new?id=c8');
+    expect(seen().unlock).toBe(true);
+    await act(async () => mockAuth.next?.('success'));
+    await wait();
+    expect(editing()).toBe('edit:c8');
     r.unmount();
   });
 });
