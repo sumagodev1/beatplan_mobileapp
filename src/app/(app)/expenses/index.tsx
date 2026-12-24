@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { FlatList, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../../core/app';
+import { parseOrgSettings } from '../../../core/calendar';
 import { canSubmitExpenses, canViewExpenses } from '../../../core/authz';
 import { expenseClaimSchema, parseWith, type ExpenseClaimRecord } from '../../../core/fieldwork/contract';
 import type { LocalSyncInfo } from '../../../core/fieldwork/views';
@@ -33,6 +34,8 @@ export default function ExpensesRoute() {
 function Claims() {
   const { t, i18n } = useTranslation();
   const canWrite = useApp((s) => canSubmitExpenses(s.bootstrap));
+  // Simulator round 6 L3: a claim without its own currency yet shows the organization's (what the server gives it).
+  const orgCurrency = useApp((s) => parseOrgSettings(s.bootstrap?.orgSettings)?.currency ?? null);
   const { data, loading, error, reload } = useLocalQuery(() => actions.fieldRecordsWithSync('expense_claim'), []);
   const claims = useMemo(
     () =>
@@ -63,7 +66,7 @@ function Claims() {
                 <Body>{c.title || c.number || t('expenses.untitled')}</Body>
                 <Body muted>{t('expenses.period', { from: formatDate(c.periodFrom, i18n.language), to: formatDate(c.periodTo, i18n.language) })}</Body>
               </View>
-              <Body testID={`claim-${c.id}-total`}>{formatMoney(c.totalAmount, c.currency, i18n.language)}</Body>
+              <Body testID={`claim-${c.id}-total`}>{formatMoney(c.totalAmount, c.currency ?? orgCurrency, i18n.language)}</Body>
             </Row>
             <Row style={{ flexWrap: 'wrap' }}>
               {c.status ? <StatusPill code={c.status} labels={c.statusLabels} category={c.statusCategory} testID={`claim-${c.id}-status`} /> : null}

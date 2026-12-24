@@ -433,19 +433,35 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
     const l = expenseTypes.labelOf(MASTER_LIST.expenseType, code);
     return l && l !== code ? l : codeWords(code);
   };
+  const money = (v: number) => (typeof data.currency === 'string' ? text.amount({ value: v, currency: data.currency }) : formatCount(v, i18n.language));
+  /**
+   * Simulator round 6 L4: the server sends a claim's amounts by type as a list of { typeCode, amount } (expenses.service
+   * submit); said entry by entry ("TA / DA: ₹1,200, Lodging: ₹3,000"). Null when an entry is not of that shape.
+   */
+  const byTypeList = (v: unknown): string | null => {
+    if (!Array.isArray(v) || !v.length) return null;
+    const parts = v.map((x) => {
+      const e = (x ?? {}) as { typeCode?: unknown; amount?: unknown };
+      const amount = typeof e.amount === 'number' ? e.amount : typeof e.amount === 'string' && e.amount.trim() !== '' && Number.isFinite(Number(e.amount)) ? Number(e.amount) : null;
+      return typeof e.typeCode === 'string' && amount !== null ? `${typeLabel(e.typeCode)}: ${money(amount)}` : null;
+    });
+    return parts.every((x): x is string => x !== null) ? parts.join(', ') : null;
+  };
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
     hide: (k) => dup.has(k),
     label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
     value: (k, v) =>
       k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
         ? text.leaveType(v)
+        : entityKey === 'expense_claim' && Array.isArray(v)
+          ? byTypeList(v)
         : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'
           ? text.amount({ value: v, currency: data.currency })
           : null,
     // Simulator round 5 L6: a claim's amounts by expense type ("TA / DA: ₹1,200, Lodging: ₹3,000").
     entry: (_k, code, v) =>
       entityKey === 'expense_claim' && typeof v === 'number'
-        ? `${typeLabel(code)}: ${typeof data.currency === 'string' ? text.amount({ value: v, currency: data.currency }) : formatCount(v, i18n.language)}`
+        ? `${typeLabel(code)}: ${money(v)}`
         : null,
   });
   return (

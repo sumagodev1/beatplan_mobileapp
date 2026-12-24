@@ -562,9 +562,9 @@ function VisitScreen() {
     >
       <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
         <FeatureChip icon="route" caption={t('visit.stop')} value={visit.sequence != null ? String(visit.sequence) : '—'} />
-        <FeatureChip icon="flag" caption={t('visit.status')} value={statusLabel} />
+        <FeatureChip testID="visit-status-tile" icon="flag" caption={t('visit.status')} value={statusLabel} lines={4} />
         <FeatureChip icon="clock" caption={t('visit.time')} value={time} />
-        <FeatureChip icon="cloudUpload" caption={t('visit.sync')} value={t(`status.${visit.syncStatus}`)} />
+        <FeatureChip icon="cloudUpload" caption={t('visit.sync')} value={t(`status.${visit.syncStatus}`)} lines={3} />
       </Row>
 
       <SectionTitle title={t('visit.overview')} />

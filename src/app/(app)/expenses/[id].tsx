@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, uuid, useApp, useOrgToday } from '../../../core/app';
+import { parseOrgSettings } from '../../../core/calendar';
 import { canSubmitExpenses, canViewExpenses } from '../../../core/authz';
 import { expenseClaimSchema, parseWith } from '../../../core/fieldwork/contract';
 import type { NewFileRef } from '../../../core/fieldwork/files';
@@ -118,7 +119,7 @@ function Claim() {
         policyCode: null, period: null, capAmount: null, ratePerKm: null, receiptRequiredAbove: null, distanceTolerancePct: null,
       }));
   const typeOf = (code: string) => types.find((x) => x.typeCode === code);
-  const currency = claim?.currency ?? policy.data?.currency ?? null;
+  const currency = claim?.currency ?? policy.data?.currency ?? parseOrgSettings(boot?.orgSettings)?.currency ?? null;
 
   const status = claim?.status ?? '';
   const sync = stored.data?.sync ?? null;

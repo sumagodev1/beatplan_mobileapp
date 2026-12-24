@@ -405,7 +405,7 @@ describe('M1 / L3: the check-out of a day marked by a correction', () => {
     expect(within(card).queryByTestId('retry-op')).toBeNull();
     fireEvent.press(within(card).getByTestId('op-request-correction'));
     const clock = (iso: string) => zonedParts(iso, zone())!.time;
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(day.checkInAt!), out: clock(day.checkOutAt!) } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(day.checkInAt!), inAt: day.checkInAt!, out: clock(day.checkOutAt!), outAt: day.checkOutAt! } });
     view.unmount();
     // L3: the correction is asked for — both cards say it waits, and do not offer a second one
     useApp.setState({ online: false });
@@ -513,7 +513,8 @@ describe('H3.3: an entity record made offline is checked in the state the server
 describe('L7 and team cards', () => {
   it('a call-to-action title may take two lines (never "New C…" at the largest text)', () => {
     render(<CtaBar icon="add" title="New claim" testID="cta" onPress={() => undefined} />);
-    expect(screen.getByText('New claim').props.numberOfLines).toBe(2);
+    // H5 L5: two lines at normal sizes, four (and no icon) at the largest (Jest's window reports a large font scale)
+    expect(screen.getByText('New claim').props.numberOfLines).toBeGreaterThanOrEqual(2);
   });
   it('"Last seen" and "Fake location" of an earlier day say the day; today\'s only the time', () => {
     const seen: { current: ReturnType<typeof useSeenText> | null } = { current: null };

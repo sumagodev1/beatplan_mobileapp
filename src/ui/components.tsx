@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
@@ -644,11 +644,15 @@ const styles = StyleSheet.create({
  * Sticky call-to-action bar (dark brand colour): icon, two-line text and a round white arrow button.
  * Place it in <Screen footer={...}/> so it stays reachable above the keyboard and the home indicator.
  */
+/** Text scale (system setting) from which wide controls give their words more room (simulator round 6 L5). */
+export const LARGE_TEXT_SCALE = 1.4;
 export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabled, accessibilityHint }: {
   icon: IconName; title: string; subtitle?: string | null; onPress: () => void; testID?: string; loading?: boolean; disabled?: boolean; accessibilityHint?: string;
 }) {
   const t = useTheme();
   const inactive = disabled || loading;
+  // Simulator round 6 L5: at the largest text sizes the title gets the room of the icon and a third line.
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   return (
     <Pressable
       testID={testID}
@@ -663,10 +667,10 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
         paddingVertical: spacing.sm + 2, paddingLeft: spacing.md, paddingRight: spacing.sm + 2, minHeight: 68, opacity: inactive ? 0.6 : pressed ? 0.9 : 1,
       })}
     >
-      <IconChip name={icon} tone="hero" size={44} />
+      {large ? null : <IconChip name={icon} tone="hero" size={44} />}
       <View style={{ flex: 1, gap: 2 }}>
         {/* Simulator round 5 L7: two lines, so "New claim" / "Apply for leave" are whole at the largest text. */}
-        <Text numberOfLines={2} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
+        <Text testID={testID ? `${testID}-title` : undefined} numberOfLines={large ? 4 : 2} style={{ color: t.onHero, fontSize: font.md, fontWeight: '800' }}>{title}</Text>
         {subtitle ? <Text numberOfLines={1} style={{ color: t.onHeroMuted, fontSize: font.sm }}>{subtitle}</Text> : null}
       </View>
       {loading ? (
@@ -681,13 +685,18 @@ export function CtaBar({ icon, title, subtitle, onPress, testID, loading, disabl
 }
 
 /** Feature chip for detail screens: tinted icon, small caption, bold value (4 in a row). */
-export function FeatureChip({ icon, caption, value, testID }: { icon: IconName; caption: string; value: string; testID?: string }) {
+export function FeatureChip({ icon, caption, value, testID, lines = 1 }: { icon: IconName; caption: string; value: string; testID?: string; lines?: number }) {
   const t = useTheme();
   return (
     <View testID={testID} accessible accessibilityLabel={`${caption}: ${value}`} style={{ flex: 1, alignItems: 'center', gap: spacing.xs, backgroundColor: t.surface, borderRadius: radius.lg, paddingVertical: spacing.md, paddingHorizontal: 4, ...shadow(t) }}>
       <IconChip name={icon} size={36} />
       <Text numberOfLines={1} style={{ color: t.textMuted, fontSize: 11, fontWeight: '600' }}>{caption}</Text>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%' }}>{value}</Text>
+      {/* Simulator round 6 L7: a long value (a refused state) wraps at its normal size instead of shrinking unreadably. */}
+      {lines > 1 ? (
+        <Text testID={testID ? `${testID}-value` : undefined} numberOfLines={lines} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%', textAlign: 'center' }}>{value}</Text>
+      ) : (
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: t.text, fontSize: font.sm, fontWeight: '800', maxWidth: '100%' }}>{value}</Text>
+      )}
     </View>
   );
 }
