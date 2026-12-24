@@ -618,7 +618,7 @@
     },
     "checkOutMarkedByCorrection": "{{date}} was marked by a correction without times, so this check-out at {{time}} cannot be added on its own. It is the only copy of that time, so it stays on this phone: ask for an {{attendance}} correction with it — the time is filled in.",
     "checkOutMarkedByCorrectionNoTime": "{{date}} was marked by a correction without times, so this check-out cannot be added on its own. It stays on this phone: ask for an {{attendance}} correction with your check-out time.",
-    "correctionWaiting": "A correction for {{date}} is waiting for {{approval}}.",
+    "correctionWaiting": "A correction for {{date}} is waiting for {{approval}}. If it takes long, ask your {{manager}} to decide it: until then the changes of that day stay on this phone.",
     "correctionWaitingSend": "A correction for {{date}} is on this phone, waiting to be sent.",
     "openRecord": "Open {{record}}",
     "waitsForCorrection": "It waits for the {{attendance}} correction of {{date}}. Nothing to do here: it is sent by itself once the correction is accepted. If no correction of that day is waiting, ask for one on the check-in card.",
@@ -626,7 +626,14 @@
     "correctionApplied": "The correction of {{date}} was applied: the server has that day's times. This copy is no longer needed; you can remove it (its check-out goes with it).",
     "correctionAppliedCheckOut": "The correction of {{date}} was applied: the server has that day's times. This check-out is no longer needed; it is removed together with that day's check-in.",
     "correctionRejected": "The last correction of {{date}} was rejected. You can ask again.",
-    "correctionAppliedDayChange": "The correction of {{date}} was applied with that day's check-in and check-out times only, so this change of that day cannot be sent. It is removed together with that day's check-in."
+    "correctionAppliedDayChange": "The correction of {{date}} was applied with that day's check-in and check-out times only, so this change of that day cannot be sent. It is removed together with that day's check-in.",
+    "serverHasDay": "The server already has this day ({{date}}) with its times. This copy is no longer needed; you can remove it (its check-out goes with it).",
+    "serverHasDayCheckOut": "The server already has this day ({{date}}) with its check-out. This check-out is no longer needed; it is removed together with that day's check-in.",
+    "serverHasDayChange": "The server already has this day ({{date}}) with its own times, so this change of that day cannot be sent. It is removed together with that day's check-in.",
+    "checkOutNotOnServer": "The server has {{date}} without this check-out at {{time}}. It is the only copy of that time, so it stays on this phone: ask for an {{attendance}} correction with it — the times are filled in.",
+    "checkOutNotOnServerNoTime": "The server has {{date}} without this check-out. It stays on this phone: ask for an {{attendance}} correction with your check-out time.",
+    "checkInKeepsCheckOut": "Your check-out of {{date}} waits on this check-in and is not on the server, so it stays on this phone until a correction gives the day its check-out.",
+    "correctionRejectedClosed": "The last correction of {{date}} was rejected, and the time to ask for a correction of that day is over."
   },
   "status": {
     "NOT_SYNCED": "Not synced",

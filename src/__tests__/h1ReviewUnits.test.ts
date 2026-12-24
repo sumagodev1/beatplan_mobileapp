@@ -216,19 +216,22 @@ describe('#6 which days\' points stay on the phone', () => {
     expect(trackingHolds([checkIn({ status: 'SYNCED' })], [], NONE, 90, NOW)).toEqual([]);
     expect(trackingHolds([checkIn({ status: 'FAILED', lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'ALREADY_CHECKED_IN' } })], [], NONE, 90, NOW)).toEqual([]);
   });
+  // third column: a new request still allowed (H5 R1: a rejection releases nothing then); fourth: the window is over
+  // (review of f098e13 (2): held only while a request with a time is on its way)
   it.each([
-    ['no correction yet (possible)', [], 'CORRECTION'],
-    ['a correction pending', [c('PENDING')], 'CORRECTION'],
-    ['a correction not sent yet (no status)', [c(null)], 'CORRECTION'],
-    ['a correction approved, its day not pulled yet (re-check P2: APPROVED alone proves nothing)', [c('APPROVED')], 'CORRECTION'],
-    ['only an approved correction WITHOUT times (a day marked present: no interval)', [c('APPROVED', '2026-12-24', false)], 'CORRECTION'],
-    ['the correction rejected', [c('REJECTED')], null],
-    ['the correction cancelled', [c('CANCELLED')], null],
-    ['one rejected, another pending', [c('REJECTED'), c('PENDING')], 'CORRECTION'],
-    ['a correction for another day', [c('REJECTED', '2026-12-23')], 'CORRECTION'],
-  ] as const)('refused for good, needs a correction — %s', (_n, corrections, reason) => {
-    const h = trackingHolds([closed()], corrections, NONE, 90, NOW);
-    expect(h.map((x) => x.reason)).toEqual(reason ? [reason] : []);
+    ['no correction yet (possible)', [], 'CORRECTION', null],
+    ['a correction pending', [c('PENDING')], 'CORRECTION', 'CORRECTION'],
+    ['a correction not sent yet (no status)', [c(null)], 'CORRECTION', 'CORRECTION'],
+    ['a correction approved, its day not pulled yet (re-check P2: APPROVED alone proves nothing)', [c('APPROVED')], 'CORRECTION', 'CORRECTION'],
+    ['only an approved correction WITHOUT times (a day marked present: no interval)', [c('APPROVED', '2026-12-24', false)], 'CORRECTION', null],
+    ['the correction rejected', [c('REJECTED')], 'CORRECTION', null],
+    ['the correction cancelled', [c('CANCELLED')], 'CORRECTION', null],
+    ['one rejected, another pending', [c('REJECTED'), c('PENDING')], 'CORRECTION', 'CORRECTION'],
+    ['a correction for another day', [c('REJECTED', '2026-12-23')], 'CORRECTION', null],
+  ] as const)('refused for good, needs a correction — %s', (_n, corrections, open, over) => {
+    expect(trackingHolds([closed()], corrections, NONE, 90, NOW).map((x) => x.reason)).toEqual(open ? [open] : []);
+    expect(trackingHolds([closed()], corrections, NONE, 90, NOW, () => true).map((x) => x.reason)).toEqual(open ? [open] : []);
+    expect(trackingHolds([closed()], corrections, NONE, 90, NOW, () => false).map((x) => x.reason)).toEqual(over ? [over] : []);
   });
   it('re-check P2: released once the server has the day with a check-in (the attendance pull brings it), whatever the corrections say', () => {
     const day = new Set(['2026-12-24']);

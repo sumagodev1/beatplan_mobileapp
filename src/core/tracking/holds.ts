@@ -14,8 +14,10 @@
  *    pulled yet (reason CORRECTION). Simulator round 6 R1: a rejected or cancelled request does not release them while
  *    a NEW request for that date is still allowed (`correctionOpen`: the organization's correction window) and the
  *    check-in is still on the phone (removing it ends the hold) — a second request may be approved, and its day then
- *    keeps the route. An approved correction alone proves nothing: a day marked present by a correction without times
- *    has one, and gives the points no interval;
+ *    keeps the route. Review of f098e13 (2): with no request on its way and the window over (or no right to ask) they
+ *    are not held. `correctionOpen` defaults to "open" (a caller that does not know never releases points early). An
+ *    approved correction alone proves nothing: a day marked present by a correction without times has one, and gives
+ *    the points no interval;
  *  - otherwise → not held (the server decides).
  * Each hold ends by itself at the check-in time + the retention (older points are dropped by the server anyway).
  */
@@ -49,7 +51,7 @@ export function correctionState(record: Record<string, unknown>): CorrectionStat
  */
 export function trackingHolds(
   ops: readonly OutboxOperation[], corrections: readonly CorrectionState[], serverDates: ReadonlySet<string>, retentionDays: number | null | undefined, now: number,
-  correctionOpen: (date: string) => boolean = () => false,
+  correctionOpen: (date: string) => boolean = () => true,
 ): HeldDay[] {
   const keepMs = (retentionDays && retentionDays > 0 ? retentionDays : DEFAULT_RETENTION_DAYS) * 86_400_000;
   const checkIns = ops.filter((o) => isCheckIn(o) && at(o)).sort((a, b) => (at(a)! < at(b)! ? -1 : 1));
@@ -64,9 +66,11 @@ export function trackingHolds(
     else {
       const day = correctableDate(o);
       if (day && !serverDates.has(day)) {
-        const timed = corrections.filter((c) => c.date === day && c.givesCheckIn);
-        const allAgainst = timed.length > 0 && timed.every((c) => c.status !== null && DECIDED_AGAINST.has(c.status));
-        if (!allAgainst || correctionOpen(day)) reason = 'CORRECTION';
+        // Review of f098e13 (2): held while a request with a time is on its way (not sent yet, pending, approved but its
+        // day not pulled yet) or a new one is still allowed — never only because none was made (a request that can
+        // never be sent is left out by the caller)
+        const live = corrections.some((c) => c.date === day && c.givesCheckIn && (c.status === null || !DECIDED_AGAINST.has(c.status)));
+        if (live || correctionOpen(day)) reason = 'CORRECTION';
       }
     }
     if (!reason) return;
