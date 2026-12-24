@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
@@ -14,6 +14,9 @@ import { SkeletonDashboard, SkeletonList } from './skeleton';
 import { useDrawer } from './drawerContext';
 import { useFocusStatusBar } from './statusBar';
 import { measureWindowY } from './keyboard';
+
+/** F4: room kept between a focused field and the keyboard on the iPhone (a button below the field). */
+export const KEYBOARD_ROOM_BELOW = TOUCH_MIN + spacing.lg * 2;
 
 /**
  * Screen shell: safe area, offline banner, scrolling body and keyboard handling.
@@ -51,9 +54,32 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   const [windowY, setWindowY] = useState(0);
   const around = useRef<ComponentRef<typeof View>>(null);
   const measureAround = useCallback(() => measureWindowY(around.current, setWindowY), []);
+  // F4 (iPhone, no footer): the scroll view's own keyboard insets only bring the caret into view (a note field showed
+  // one line, its button stayed hidden). When the keyboard is shown the focused field is scrolled up so that its bottom
+  // and the space of a button below it are above the keyboard — with the scroll view's window position, which RN's
+  // helper leaves out (the same parent-relative fault as K1).
+  const scroller = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const setScroller = useCallback(
+    (r: ComponentRef<typeof ScrollView> | null) => {
+      scroller.current = r;
+      if (typeof scrollRef === 'function') scrollRef(r);
+      else if (scrollRef) (scrollRef as { current: unknown }).current = r;
+    },
+    [scrollRef],
+  );
+  useEffect(() => {
+    if (!ios || footer || !scroll) return;
+    const sub = Keyboard.addListener('keyboardDidShow', () => {
+      const input = TextInput.State.currentlyFocusedInput();
+      const sv = scroller.current;
+      if (!input || !sv) return;
+      measureWindowY(sv as never, (y) => sv.scrollResponderScrollNativeHandleToKeyboard(input as never, y + KEYBOARD_ROOM_BELOW, true));
+    });
+    return () => sub.remove();
+  }, [ios, footer, scroll]);
   const body = scroll ? (
     <ScrollView
-      ref={scrollRef}
+      ref={setScroller}
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: pad, paddingTop: header ? spacing.xl : pad, gap: spacing.md, paddingBottom: (footer ? spacing.lg : spacing.xxl) + navBar }}
       keyboardShouldPersistTaps="handled"

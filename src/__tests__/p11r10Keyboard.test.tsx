@@ -6,7 +6,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as RN from 'react-native';
-import { Screen } from '../ui/components';
+import { KEYBOARD_ROOM_BELOW, Screen } from '../ui/components';
 import { Sheet } from '../ui/forms/pickers';
 import * as keyboard from '../ui/keyboard';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -61,6 +61,29 @@ describe('F4: Screens with a footer', () => {
     render(<Screen testID="s" header={<RN.Text>Sign in</RN.Text>}><RN.TextInput testID="otp" /></Screen>);
     expect(screen.UNSAFE_queryByType(RN.KeyboardAvoidingView)).toBeNull();
     expect(screen.UNSAFE_getByType(RN.ScrollView).props.automaticallyAdjustKeyboardInsets).toBe(true);
+  });
+});
+
+describe('F4: iPhone Screens without a footer (a note field and its button)', () => {
+  it('the focused field is scrolled up with the scroll view\'s window position and room for a button below it', async () => {
+    RN.Platform.OS = 'ios';
+    jest.spyOn(keyboard, 'measureWindowY').mockImplementation((_v, done) => done(330));
+    render(<Screen testID="s" header={<RN.Text>Task details</RN.Text>}><RN.TextInput testID="note" multiline /></Screen>);
+    const sv = screen.UNSAFE_getByType(RN.ScrollView).instance as unknown as { scrollResponderScrollNativeHandleToKeyboard: jest.Mock };
+    sv.scrollResponderScrollNativeHandleToKeyboard = jest.fn();
+    const field = { focused: true };
+    jest.spyOn(RN.TextInput.State, 'currentlyFocusedInput').mockReturnValue(field as never);
+    await act(async () => RN.DeviceEventEmitter.emit('keyboardDidShow', { endCoordinates: { screenX: 0, screenY: 516, width: 390, height: 336 }, duration: 0 }));
+    expect(sv.scrollResponderScrollNativeHandleToKeyboard).toHaveBeenCalledWith(field, 330 + KEYBOARD_ROOM_BELOW, true);
+  });
+  it('nothing focused: nothing scrolls', async () => {
+    RN.Platform.OS = 'ios';
+    render(<Screen testID="s" header={<RN.Text>Task details</RN.Text>}><RN.TextInput testID="note" /></Screen>);
+    const sv = screen.UNSAFE_getByType(RN.ScrollView).instance as unknown as { scrollResponderScrollNativeHandleToKeyboard: jest.Mock };
+    sv.scrollResponderScrollNativeHandleToKeyboard = jest.fn();
+    jest.spyOn(RN.TextInput.State, 'currentlyFocusedInput').mockReturnValue(null as never);
+    await act(async () => RN.DeviceEventEmitter.emit('keyboardDidShow', { endCoordinates: { screenX: 0, screenY: 516, width: 390, height: 336 }, duration: 0 }));
+    expect(sv.scrollResponderScrollNativeHandleToKeyboard).not.toHaveBeenCalled();
   });
 });
 
