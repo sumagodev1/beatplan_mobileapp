@@ -31,7 +31,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, 
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import type { AccountStateCode } from './api/errorText';
-import { destroyDatabase, getDb, wipeDatabase } from './db/database';
+import { destroyDatabase, getDb, onDatabaseOpenFailures, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
@@ -190,6 +190,11 @@ type AppStore = {
   tracker: TrackerState;
   /** A tracking consent accepted offline, waiting to be sent. */
   consentQueued: boolean;
+  /**
+   * Round 5 (6): the database file failed to open DB_RESET_OFFER_AFTER times in a row. The app then offers a reset that
+   * deletes the file — only after the person confirms, never by itself.
+   */
+  dbUnreadable: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
   consentStale: boolean;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
@@ -297,6 +302,7 @@ export const useApp = create<AppStore>(() => ({
   trackingConfig: null,
   tracker: IDLE_TRACKER,
   consentQueued: false,
+  dbUnreadable: false,
   consentStale: false,
   notificationsUnread: 0,
   pushNav: null,
@@ -317,6 +323,16 @@ useApp.subscribe((s, prev) => {
 });
 const set = useApp.setState;
 const get = useApp.getState;
+
+/** Round 5 (6): after how many failed opens in a row the reset is offered. */
+export const DB_RESET_OFFER_AFTER = 3;
+// (a test may replace the database module without this function)
+if (typeof onDatabaseOpenFailures === 'function') {
+  onDatabaseOpenFailures((failures) => {
+    const unreadable = failures >= DB_RESET_OFFER_AFTER;
+    if (unreadable !== get().dbUnreadable) set({ dbUnreadable: unreadable });
+  });
+}
 
 /**
  * Phase 7 review H3: "today" of every Phase 7 rule (beat windows, holidays / weekly offs, an unplanned visit's planned
@@ -2896,6 +2912,20 @@ export const actions = {
     if (!body.trim()) return;
     await commentQueue.add(taskId, body.trim());
     await afterLocalWrite();
+  },
+  /**
+   * Round 5 (6): the person confirmed the reset of an app storage that cannot be opened. The file itself is deleted
+   * (destroyDatabase): wipeDatabase would have to open it first. What only it held is gone (unsent changes, photos
+   * waiting to upload, positions, drafts, comments); confirmations / consents waiting in the app's settings stay. The
+   * session ends (its profile copy was in the file): the person signs in again. Does nothing unless offered.
+   */
+  async resetUnreadableDatabase(): Promise<boolean> {
+    if (!get().dbUnreadable) return false;
+    await destroyDatabase();
+    await wipeLocalEvidence(); // their references were in the file: the photos can never be sent now
+    set((s) => ({ dbUnreadable: false, dataVersion: s.dataVersion + 1 }));
+    if (get().session === 'signedIn') await actions.logout(false);
+    return true;
   },
   /** Third review of 12f7f38 (9): a profile correction request that could not be confirmed for about a day. */
   async unconfirmedProfileCorrection(): Promise<{ since: number; fields: string[] } | null> {

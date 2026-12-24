@@ -223,6 +223,16 @@ export function transactionActive(): boolean {
 async function open(): Promise<SQLite.SQLiteDatabase> {
   const key = await getKey();
   const db = serializeTransactions(await SQLite.openDatabaseAsync(DB_NAME));
+  try {
+    return await prepare(db, key);
+  } catch (e) {
+    // Round 5 (6): a file that cannot be read is closed again, so it can be deleted (a reset) and opened later.
+    await db.closeAsync().catch(() => undefined);
+    throw e;
+  }
+}
+
+async function prepare(db: SQLite.SQLiteDatabase, key: string): Promise<SQLite.SQLiteDatabase> {
   // Must be the first statement on the connection. Hex key, so no quoting issues.
   await db.execAsync(`PRAGMA key = "x'${key}'";`);
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
@@ -248,16 +258,42 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
   return openShared();
 }
 
+/**
+ * Round 5 (6): opens of the database file that failed in a row (0 after an open that worked, and after the file was
+ * deleted). Listeners hear every change; the app offers a reset to the person after a few — never by itself.
+ */
+let openFailures = 0;
+const openListeners = new Set<(failures: number) => void>();
+export function databaseOpenFailures(): number {
+  return openFailures;
+}
+export function onDatabaseOpenFailures(listener: (failures: number) => void): () => void {
+  openListeners.add(listener);
+  return () => openListeners.delete(listener);
+}
+function noteOpen(failures: number) {
+  if (failures === openFailures) return;
+  openFailures = failures;
+  for (const l of openListeners) l(failures);
+}
+
 /** Internal: open (or join the open of) the database, ignoring the sign-in lock. */
 function openShared(): Promise<SQLite.SQLiteDatabase> {
   if (destroying) {
     const gate = destroying;
     return gate.then(() => openShared());
   }
-  dbPromise ??= open().catch((e) => {
-    dbPromise = null;
-    throw e;
-  });
+  dbPromise ??= open().then(
+    (db) => {
+      noteOpen(0);
+      return db;
+    },
+    (e) => {
+      dbPromise = null;
+      noteOpen(openFailures + 1);
+      throw e;
+    },
+  );
   return dbPromise;
 }
 
@@ -294,6 +330,7 @@ export function destroyDatabase(): Promise<void> {
       }
       await SQLite.deleteDatabaseAsync(DB_NAME);
       await secure.remove(KEYS.dbKey);
+      noteOpen(0); // a new file comes with the next open
     } finally {
       destroying = null;
     }

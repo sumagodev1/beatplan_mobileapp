@@ -2901,5 +2901,12 @@
     "unplanned_other": "+{{n}} unplanned",
     "plain": "{{done}} · {{planned}} planned",
     "done": "Done: {{counts}}"
+  },
+  "dbReset": {
+    "title": "The app's storage on this phone cannot be opened",
+    "body": "The app tried several times. A reset deletes it and starts again empty. What was only on this phone is then lost for good: changes not sent yet, photos and files waiting to upload, location points, saved drafts and comments not sent. Everything already on the server stays. You will have to sign in again.",
+    "button": "Reset app storage",
+    "confirmTitle": "Reset app storage?",
+    "confirmBody": "Anything on this phone that is not on the server is deleted for good. This cannot be undone."
   }
 }

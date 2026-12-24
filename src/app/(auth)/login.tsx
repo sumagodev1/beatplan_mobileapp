@@ -7,6 +7,7 @@ import { ApiError } from '../../core/api/types';
 import { mobileSchema, validate, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Choice, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
+import { DatabaseResetOffer } from '../../ui/databaseReset';
 import { useErrorText, useFieldError } from '../../ui/hooks';
 import { routeAuthError } from '../../ui/authFlow';
 import { PasswordSignInFields, usePasswordSignIn } from '../../ui/passwordSignIn';
@@ -56,6 +57,7 @@ export default function Login() {
   return (
     <Screen testID="login-screen" footer={footer}>
       <BrandMark />
+      <DatabaseResetOffer />
       <Title>{t('auth.loginTitle', { org: orgCode ?? '' })}</Title>
       {both ? (
         <Choice

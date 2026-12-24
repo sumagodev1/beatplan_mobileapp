@@ -21,6 +21,7 @@ import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { fieldLabelOf, parseSchema } from '../../../ui/forms/formSession';
 import { WaitingComments } from '../../../ui/taskComments';
 import { UnconfirmedProfileCorrection } from '../../../ui/unconfirmedProfile';
+import { DatabaseResetOffer } from '../../../ui/databaseReset';
 import { font, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ApiError, toErrorCode } from '../../../core/api/types';
 import { refusedFieldLabels } from '../../../core/api/errorText';
@@ -113,6 +114,7 @@ export default function SyncCentre() {
 
   return (
     <Screen testID="sync-screen" header={header}>
+      <DatabaseResetOffer />
       <Button testID="sync-now" icon="sync" title={syncing ? t('sync.syncing') : t('sync.syncNow')} loading={syncing} disabled={!online} onPress={() => actions.syncNow(true)} />
       {allSynced ? (
         <Card>
