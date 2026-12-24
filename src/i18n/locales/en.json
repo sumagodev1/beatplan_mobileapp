@@ -811,7 +811,8 @@
       "PLAN_VERSION_UNKNOWN": "Your plan on this phone is not up to date. It is syncing now; try again in a moment.",
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
-      "APPROVAL_PENDING": "This is already waiting for {{approval}}."
+      "APPROVAL_PENDING": "This is already waiting for {{approval}}.",
+      "PLAN_EMPTY": "This plan has no {{visits}} or activities yet, so it was not sent. Add them in the web portal or ask your {{manager}}, then send it. The plan stays a draft until then."
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough {{leave}} balance for these days.",
@@ -1621,7 +1622,8 @@
       "noStops": "No stops yet",
       "send": "Send for {{approval}}",
       "sent": "Sent to your {{manager}} for {{approval}}.",
-      "needsOnline": "Connect to the internet to send the plan."
+      "needsOnline": "Connect to the internet to send the plan.",
+      "empty": "No {{visits}} or activities in this plan yet. Add them in the web portal or ask your {{manager}}; then you can send it for {{approval}}. It stays a draft until then."
     },
     "closed": {
       "title": "Closed plans for this day",

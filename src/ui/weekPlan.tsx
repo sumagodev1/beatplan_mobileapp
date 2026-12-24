@@ -12,7 +12,7 @@ import { actions, repos, useApp, useOrgToday, uuid } from '../core/app';
 import { canRequestPlanChange, canSubmitOwnPlan } from '../core/authz';
 import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf, weekParam } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { canSendForApproval, isLiveItem, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
+import { canSendForApproval, isLiveItem, planHasWork, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
 import { label } from '../core/workflow/workflow';
 import { formatClock, formatCount, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../i18n';
 import { cancelText } from '../core/ownPlan';
@@ -317,7 +317,9 @@ export function UpcomingPlans({ week }: { week: readonly string[] }) {
       {data.map((p) => {
         const perDay = stopsPerDay(p);
         const total = perDay.reduce((n, d) => n + d.count, 0);
-        const sendable = maySend && canSendForApproval(p);
+        // backend e1311b2 (PLAN_EMPTY): nothing to send without a visit or an activity — said instead of the button
+        const draftSide = maySend && canSendForApproval(p);
+        const sendable = draftSide && planHasWork(p);
         const mine = result?.id === p.id ? result : null;
         return (
           <Card key={p.id} testID={`upcoming-plan-${p.id}`}>
@@ -343,6 +345,7 @@ export function UpcomingPlans({ week }: { week: readonly string[] }) {
                 {!online ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center' }}>{t('plan.upcoming.needsOnline')}</Text> : null}
               </View>
             ) : null}
+            {draftSide && !sendable ? <Text testID={`upcoming-plan-empty-${p.id}`} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('plan.upcoming.empty')}</Text> : null}
             {p.changeRequests.length ? <ChangeRequestLine change={latestChangeRequest([p])!} testID={`upcoming-plan-change-${p.id}`} /> : null}
             {mine ? <Text testID={`upcoming-plan-result-${p.id}`} style={{ color: mine.ok ? theme.success : theme.danger, fontSize: font.sm }}>{mine.text}</Text> : null}
           </Card>

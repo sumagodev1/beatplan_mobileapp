@@ -697,6 +697,47 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
     expect(await screen.findByText('Sent to your Manager for Approval.')).toBeTruthy();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: 'w-next', version: 2 }), 'id-1');
   });
+  describe('backend e1311b2: an empty weekly plan (PLAN_EMPTY)', () => {
+    const empty: Plan = { ...draft, items: draft.items.map((i) => ({ ...i, state: 'REMOVED' as never })) };
+    const onlyActivity: Plan = { ...draft, items: [{ ...draft.items[0]!, itemType: 'ACTIVITY', customerId: null }] };
+    const show = (p: Plan) => jest.spyOn(repos.plans, 'overlapping').mockImplementation(async (from: string, to: string) => (to > WEEK[6]! ? [...plans, p] : plans).filter((x) => x.periodEnd >= from && x.periodStart <= to));
+    it('the phone sees it is empty: no "Send", it says why and what to do; the plan stays a draft', async () => {
+      useApp.setState({ bootstrap: withSubmit() });
+      show(empty);
+      const send = jest.spyOn(actions, 'submitMyPlan');
+      render(<PlansScreen />);
+      expect(await screen.findByTestId('upcoming-plan-empty-w-next')).toBeTruthy();
+      expect(screen.getByText(i18n.t('plan.upcoming.empty'))).toBeTruthy();
+      expect(screen.queryByTestId('upcoming-plan-send-w-next')).toBeNull();
+      expect(screen.getByText('Draft')).toBeTruthy();
+      expect(send).not.toHaveBeenCalled();
+    });
+    it('an activity alone counts: "Send" is there', async () => {
+      useApp.setState({ bootstrap: withSubmit() });
+      show(onlyActivity);
+      render(<PlansScreen />);
+      expect(await screen.findByTestId('upcoming-plan-send-w-next')).toBeTruthy();
+      expect(screen.queryByTestId('upcoming-plan-empty-w-next')).toBeNull();
+    });
+    it('the server answers 409 PLAN_EMPTY: its own words, not "changed by someone else" (en, hi, mr)', async () => {
+      useApp.setState({ bootstrap: withSubmit() });
+      jest.spyOn(actions, 'submitMyPlan').mockRejectedValue(new ApiError('CONFLICT', 'An empty plan cannot be submitted', false, { reason: 'PLAN_EMPTY' }, 409));
+      render(<PlansScreen />);
+      fireEvent.press(await screen.findByTestId('upcoming-plan-send-w-next'));
+      expect(await screen.findByText(i18n.t('errors.planning.PLAN_EMPTY'))).toBeTruthy();
+      for (const lng of ['en', 'hi', 'mr']) {
+        const text = i18n.t('errors.planning.PLAN_EMPTY', { lng });
+        expect(text).not.toBe('errors.planning.PLAN_EMPTY');
+        expect(text).not.toBe(i18n.t('errors.CONFLICT', { lng }));
+      }
+    });
+    it('submitMyPlan refuses an empty weekly plan before sending (nothing goes to the server)', async () => {
+      useApp.setState({ bootstrap: withSubmit(), online: true });
+      const transition = jest.spyOn(api, 'planTransition');
+      await expect(actions.submitMyPlan(empty, 'op-1')).rejects.toMatchObject({ code: 'CONFLICT', details: { reason: 'PLAN_EMPTY' } });
+      expect(transition).not.toHaveBeenCalled();
+    });
+  });
   it('without plan.record.submit there is no send button', async () => {
     render(<PlansScreen />);
     expect(await screen.findByTestId('upcoming-plan-w-next')).toBeTruthy();

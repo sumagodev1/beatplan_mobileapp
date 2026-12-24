@@ -76,7 +76,7 @@ import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
 import { isOwnVisit, visitPhase } from './visitProgress';
 import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
-import { changeRequestBody, type Plan, type PlanChange, type PlansOnDay } from './plans';
+import { changeRequestBody, planHasWork, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
 import { flagsOf } from './fieldwork/flags';
@@ -3423,8 +3423,10 @@ export const actions = {
    * `plan.record.submit`. One operationId per attempt from the screen (Idempotency-Key: a retry after a lost answer is
    * replayed). The approval goes to my manager (owner-based routing); the result comes back through the `plans` pull.
    */
-  async submitMyPlan(plan: Pick<Plan, 'id' | 'version' | 'kind'>, operationId: string): Promise<Plan> {
+  async submitMyPlan(plan: Pick<Plan, 'id' | 'version' | 'kind'> & Partial<Pick<Plan, 'items'>>, operationId: string): Promise<Plan> {
     if (!canSubmitOwnPlan(get().bootstrap)) throw new ApiError('FORBIDDEN', 'Your role cannot send plans for approval', false, { permission: PLAN_SUBMIT_PERMISSION });
+    // backend e1311b2: the phone sees the plan is empty → said before sending (the server answers 409 PLAN_EMPTY too)
+    if (plan.kind === 'WEEK' && plan.items && !planHasWork({ items: plan.items })) throw new ApiError('CONFLICT', 'An empty plan cannot be submitted', false, { reason: 'PLAN_EMPTY' });
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Sending a plan needs a connection', true);
     if (plan.version === null || plan.version === undefined) {
       void actions.syncNow();

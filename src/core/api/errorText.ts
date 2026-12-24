@@ -145,6 +145,8 @@ export const PLANNING_REASONS = [
   'PLAN_VERSION_UNKNOWN',
   // §11.10: a move / change already waiting for approval.
   'APPROVAL_PENDING',
+  // backend e1311b2: a weekly plan without any live item (visit or activity) is not sent (409; it stays a draft).
+  'PLAN_EMPTY',
 ] as const;
 /** VALIDATION_FAILED issue codes of a change request / missed visit with their own text. */
 export const PLANNING_ISSUE_CODES = [

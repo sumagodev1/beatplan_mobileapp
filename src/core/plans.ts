@@ -648,6 +648,14 @@ export function stopsPerDay(p: Pick<Plan, 'items'>): { date: string; count: numb
 }
 
 /**
+ * Backend e1311b2 (PLAN_EMPTY): does the plan hold any live item — a visit OR an activity (the server accepts a plan
+ * with only an activity)? An empty weekly plan is not sent for approval.
+ */
+export function planHasWork(p: Pick<Plan, 'items'>): boolean {
+  return p.items.some(isLiveItem);
+}
+
+/**
  * May this plan be sent for approval from the phone? Draft side (status category OPEN), not already waiting for an
  * approval and not locked (a SUBMITTED plan is OPEN too but locked / pending). The workflow is not on the phone: the
  * server still decides (409 INVALID_TRANSITION).
