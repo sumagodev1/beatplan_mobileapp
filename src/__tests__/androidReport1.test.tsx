@@ -91,7 +91,7 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
     useApp.setState({ session: 'signedIn', online: impact.online, locked: true });
     jest.spyOn(actions, 'unlock').mockResolvedValue('cancelled');
     jest.spyOn(actions, 'lockFallbackImpact').mockResolvedValue(impact);
-    const out = jest.spyOn(actions, 'lockFallbackToLogin').mockResolvedValue(impact.online);
+    const out = jest.spyOn(actions, 'lockFallbackToLogin').mockResolvedValue(impact.online ? 'SIGNED_OUT' : 'OFFLINE');
     const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
     (router.replace as jest.Mock).mockClear();
     return { out, alert };
@@ -135,6 +135,25 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
     expect(out).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(1);
     expect(alert.mock.calls[0]![1]).toContain(i18n.t('biometric.signInAgainUnknown'));
+  });
+
+  it('round 5 (1): online but our server does not answer → the screen says so; the button is busy while it checks', async () => {
+    const { out } = setUp({ online: true, dayOpen: false, work: { ops: 0, files: 0, samples: 0, drafts: 0 } });
+    let answer!: (r: 'UNREACHABLE') => void;
+    out.mockReturnValue(new Promise((r) => (answer = r)));
+    render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
+    const button = await screen.findByTestId('unlock-fallback');
+    await act(async () => {
+      fireEvent.press(button); // not awaited: the server check is still running
+    });
+    expect(out).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('unlock-fallback')).toHaveProp('accessibilityState', expect.objectContaining({ busy: true }));
+    await act(async () => answer('UNREACHABLE'));
+    expect(screen.getByTestId('unlock-fallback')).toHaveProp('accessibilityState', expect.objectContaining({ busy: false }));
+    expect(screen.getByTestId('unlock-unreachable')).toHaveTextContent(/cannot be reached/);
+    expect(screen.queryByTestId('unlock-offline')).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it('online with nothing open or waiting: signs in again straight away (as before)', async () => {

@@ -1066,7 +1066,8 @@
     "signInAgainTitle": "Sign in again?",
     "signInAgainDayOpen": "You are checked in. Until you have signed in again, no location is recorded.",
     "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again.",
-    "signInAgainUnknown": "It could not be checked whether everything on this phone was sent."
+    "signInAgainUnknown": "It could not be checked whether everything on this phone was sent.",
+    "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later."
   },
   "previousUser": {
     "title": "Unsynced work from another user",

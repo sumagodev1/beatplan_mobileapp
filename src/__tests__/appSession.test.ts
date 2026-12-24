@@ -226,7 +226,7 @@ describe('biometric lock', () => {
     await signIn();
     useApp.setState({ locked: true, online: false });
     const token = mockSecure.get(KEYS.refreshToken);
-    await expect(actions.lockFallbackToLogin()).resolves.toBe(false);
+    await expect(actions.lockFallbackToLogin()).resolves.toBe('OFFLINE');
     expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
     expect(mockSecure.get(KEYS.refreshToken)).toBe(token);
     await expect(actions.lockFallbackImpact()).resolves.toMatchObject({ online: false });
@@ -235,7 +235,7 @@ describe('biometric lock', () => {
     expect(useApp.getState().locked).toBe(false);
     // online it signs out as before (keeping the data)
     useApp.setState({ locked: true, online: true });
-    await expect(actions.lockFallbackToLogin()).resolves.toBe(true);
+    await expect(actions.lockFallbackToLogin()).resolves.toBe('SIGNED_OUT');
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
     expect(wipeDatabase).not.toHaveBeenCalled();
   });
@@ -246,7 +246,7 @@ describe('biometric lock', () => {
     const token = mockSecure.get(KEYS.refreshToken);
     const ping = jest.spyOn(api, 'appConfig').mockRejectedValue(new ApiError('NETWORK_ERROR', 'no route to host', true));
     try {
-      await expect(actions.lockFallbackToLogin()).resolves.toBe(false);
+      await expect(actions.lockFallbackToLogin()).resolves.toBe('UNREACHABLE');
       expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
       expect(mockSecure.get(KEYS.refreshToken)).toBe(token);
       // no answer at all (a captive portal holding the request) → the same, after a short wait
@@ -254,7 +254,7 @@ describe('biometric lock', () => {
       ping.mockReturnValue(new Promise(() => undefined));
       const out = actions.lockFallbackToLogin();
       await jest.advanceTimersByTimeAsync(5_000);
-      await expect(out).resolves.toBe(false);
+      await expect(out).resolves.toBe('UNREACHABLE');
       jest.useRealTimers();
       expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true });
       expect(ping).toHaveBeenCalledTimes(2);
@@ -263,7 +263,7 @@ describe('biometric lock', () => {
       ping.mockRestore();
     }
     // the server answers → signed out as before
-    await expect(actions.lockFallbackToLogin()).resolves.toBe(true);
+    await expect(actions.lockFallbackToLogin()).resolves.toBe('SIGNED_OUT');
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
   });
 });

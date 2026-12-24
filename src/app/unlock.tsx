@@ -32,19 +32,28 @@ function Locked() {
   const [busy, setBusy] = useState(false);
   const [attempts, setAttempts] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [offlineHelp, setOfflineHelp] = useState(false);
+  /** Why signing in again did nothing: offline, or online but our server did not answer (round 5 (1)). */
+  const [help, setHelp] = useState<'OFFLINE' | 'UNREACHABLE' | null>(null);
+  /** Round 5 (1): checking whether our server answers takes up to 5 s — the button shows it is working. */
+  const [checking, setChecking] = useState(false);
   const online = useApp((s) => s.online);
   const prompted = useRef(false);
 
   const signInAgain = useCallback(async () => {
-    if (await actions.lockFallbackToLogin()) router.replace('/(auth)/login');
-    else setOfflineHelp(true);
+    setChecking(true);
+    try {
+      const result = await actions.lockFallbackToLogin();
+      if (result === 'SIGNED_OUT') router.replace('/(auth)/login');
+      else setHelp(result);
+    } finally {
+      setChecking(false);
+    }
   }, []);
 
   const fallback = useCallback(async () => {
     const impact = await actions.lockFallbackImpact();
-    if (!impact.online) return setOfflineHelp(true);
-    setOfflineHelp(false);
+    if (!impact.online) return setHelp('OFFLINE');
+    setHelp(null);
     const total = impact.work ? pendingWorkTotal(impact.work) : 0;
     // Third review of 12f7f38 (must 2): unsent work that could not be checked is said, never taken as none
     const unknown = !impact.work || !!impact.work.unknown;
@@ -86,9 +95,10 @@ function Locked() {
       <Title>{t('biometric.lockedTitle')}</Title>
       <Body muted>{t('biometric.lockedBody', { method })}</Body>
       <InlineError message={error} />
-      {offlineHelp && !online ? <Body testID="unlock-offline">{t('biometric.signInNeedsInternet', { method })}</Body> : null}
+      {help === 'OFFLINE' && !online ? <Body testID="unlock-offline">{t('biometric.signInNeedsInternet', { method })}</Body> : null}
+      {help === 'UNREACHABLE' ? <Body testID="unlock-unreachable">{t('biometric.signInServerUnreachable', { method })}</Body> : null}
       <Button testID="unlock-button" title={t('biometric.unlock')} onPress={unlock} loading={busy} />
-      <Button testID="unlock-fallback" title={t('biometric.signInAgain')} variant={attempts >= LOCK_POLICY.maxPromptAttempts ? 'primary' : 'ghost'} onPress={fallback} />
+      <Button testID="unlock-fallback" title={t('biometric.signInAgain')} variant={attempts >= LOCK_POLICY.maxPromptAttempts ? 'primary' : 'ghost'} loading={checking} disabled={checking} onPress={fallback} />
     </Screen>
   );
 }

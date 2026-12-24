@@ -222,6 +222,11 @@ export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 
  * `unknown`: a part could not be read (third review of 12f7f38, must 2) — the counts are a lower bound, and "nothing
  * unsent" must not be concluded: never wipe on unknown.
  */
+/**
+ * What "Sign in with OTP or password" on the locked screen did: signed out, or nothing because the phone is offline or
+ * our server did not answer (round 5 (1)).
+ */
+export type LockFallbackResult = 'SIGNED_OUT' | 'OFFLINE' | 'UNREACHABLE';
 export type PendingWork = { ops: number; files: number; samples: number; drafts: number; unknown?: true };
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
 export const PENDING_WORK_UNKNOWN = 'PENDING_WORK_UNKNOWN';
@@ -1643,14 +1648,14 @@ export const actions = {
    * Android report 1 K7: signing in needs the internet — offline nothing happens (false): the session, the queue and the
    * tracking stay as they are and the lock screen explains it. A revoked device / session still ends elsewhere.
    */
-  async lockFallbackToLogin(): Promise<boolean> {
-    if (!get().online) return false;
+  async lockFallbackToLogin(): Promise<LockFallbackResult> {
+    if (!get().online) return 'OFFLINE';
     // Third review of 12f7f38 (5): "online" can be a network without our server (captive portal, server down). Signing
     // in again needs it: no answer → nothing is signed out (the screen says that signing in needs the internet).
-    if (!(await serverAnswers(LOCK_REACH_TIMEOUT_MS))) return false;
-    if (!get().online || get().session !== 'signedIn') return false;
+    if (!(await serverAnswers(LOCK_REACH_TIMEOUT_MS))) return 'UNREACHABLE';
+    if (!get().online || get().session !== 'signedIn') return 'OFFLINE';
     await endSession(null);
-    return true;
+    return 'SIGNED_OUT';
   },
 
   /** K7: what signing in again would interrupt — the open day (tracking stops until the next sign-in) and unsent work. */
