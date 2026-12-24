@@ -6,7 +6,8 @@
  *  - a server fault on one comment holds back only the later comments of the same task;
  *  - a refusal stays visible as failed, with its reason, until the person retries or removes it;
  *  - one that has only got RESULT_UNKNOWN for about a day (the server forgets its key after 24 h) is no longer sent by
- *    itself: UNCONFIRMED, "Could not be confirmed yet", until the person sends it again or removes it.
+ *    itself: UNCONFIRMED, "Could not be confirmed yet", until the person sends it again or removes it. Before that the
+ *    task's thread is read once (round 6, 6): the comment is in it → it was saved (SENT), nobody is asked.
  */
 import { ApiError, isAlreadySaved, isResultUnknown, RESULT_UNKNOWN_ASK_AFTER_MS, type ErrorCode } from '../api/types';
 import { isMobileAccessForbidden } from '../authz';
@@ -23,6 +24,11 @@ export type CommentQueueDeps = {
   put(row: Row): Promise<unknown>;
   remove(id: string): Promise<unknown>;
   send(taskId: string, body: string, key: string): Promise<unknown>;
+  /**
+   * Round 6 (6): reads the task's thread and says whether this comment is in it (throws when it cannot be read).
+   * Optional: without it a comment is asked about as before.
+   */
+  foundOnServer?(c: QueuedComment): Promise<boolean>;
   uuid(): string;
   now(): number;
 };
@@ -53,6 +59,27 @@ function answerOf(e: unknown): Answer {
   // NETWORK_ERROR with a status is a 5xx without our error body: the server was reached and failed on this request.
   if (e.code === 'NETWORK_ERROR' && !e.status) return 'STOP';
   return e.retryable || e.code === 'NETWORK_ERROR' ? 'SKIP_TASK' : 'REFUSED';
+}
+
+/** Round 6 (6): how far the server's clock may be behind the phone's when a comment is looked for in its thread. */
+export const THREAD_CLOCK_SKEW_MS = 10 * 60_000;
+export type ThreadEntry = { kind: string; comment: string | null; actorUserId?: string | null; source?: string | null; at: string };
+/**
+ * Round 6 (6): is this comment in the task's thread? The server keeps no key with a comment, so it is told by what it
+ * says: a COMMENT with the same text, by this person (when the thread names the author) from the phone (when it names
+ * the source), saved after the comment was written (allowing for the server's clock).
+ */
+export function threadHasComment(history: readonly ThreadEntry[], c: Pick<QueuedComment, 'body' | 'createdAt'>, myUserId: string | null): boolean {
+  const since = Date.parse(c.createdAt) - THREAD_CLOCK_SKEW_MS;
+  const body = c.body.trim();
+  return history.some(
+    (h) =>
+      h.kind === 'COMMENT' &&
+      (h.comment ?? '').trim() === body &&
+      (h.actorUserId == null || myUserId == null || h.actorUserId === myUserId) &&
+      (h.source == null || h.source === 'MOBILE') &&
+      !(Date.parse(h.at) < since),
+  );
 }
 
 export class CommentQueue {
@@ -117,6 +144,27 @@ export class CommentQueue {
         continue;
       }
       if (c.unknownSince != null && this.deps.now() - c.unknownSince >= RESULT_UNKNOWN_ASK_AFTER_MS) {
+        // Round 6 (6): before asking, the task's thread is read once: the comment is there → it was saved.
+        let found = false;
+        if (this.deps.foundOnServer) {
+          try {
+            found = await this.deps.foundOnServer(c);
+          } catch (e) {
+            // not readable now (connection, session, app): asked later, after a read that worked; a refusal to show
+            // the thread cannot confirm it — asked now
+            if (unclearResult(e) || answerOf(e) === 'STOP') {
+              held.add(c.taskId);
+              if (answerOf(e) === 'STOP') break;
+              continue;
+            }
+          }
+        }
+        if (!live()) break;
+        if (found) {
+          await this.write({ ...c, state: 'SENT', sentAt: this.deps.now() });
+          touched.add(c.taskId);
+          continue;
+        }
         await this.write({ ...c, state: 'UNCONFIRMED' });
         touched.add(c.taskId);
         held.add(c.taskId);

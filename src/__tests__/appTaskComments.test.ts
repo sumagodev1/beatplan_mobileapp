@@ -83,6 +83,33 @@ it('offline comment: kept, counted as unsent, sent once on reconnect', async () 
   expect(await actions.queuedComments(TASK)).toEqual([]);
 });
 
+it('round 6 (6): saved on the server, but only an unclear answer came back for a day: the thread says it is there — done', async () => {
+  useApp.setState({ online: true });
+  const real = api.taskComment.bind(api);
+  // every try reaches the server (saved once under its key), every answer is lost
+  const send = jest.spyOn(api, 'taskComment').mockImplementation(async (...a: Parameters<typeof api.taskComment>) => {
+    await real(...a);
+    throw new ApiError('INTERNAL_ERROR', 'x', false, { reason: 'RESULT_UNKNOWN' }, 503);
+  });
+  await actions.addTaskComment(TASK, 'Cheque collected');
+  await actions.syncNow(true);
+  expect(await actions.queuedComments(TASK)).toMatchObject([{ body: 'Cheque collected', state: 'WAITING' }]);
+  const tries = send.mock.calls.length;
+  const later = Date.now() + 24 * 3_600_000;
+  jest.spyOn(Date, 'now').mockReturnValue(later);
+  try {
+    await actions.syncNow(true);
+  } finally {
+    (Date.now as jest.Mock).mockRestore();
+  }
+  expect(send).toHaveBeenCalledTimes(tries); // after the day: not posted again, not asked — found in the thread
+  expect(await actions.queuedComments(TASK)).toMatchObject([{ body: 'Cheque collected', state: 'SENT' }]);
+  expect((await actions.pendingWork()).ops).toBe(0);
+  const thread = await actions.taskThread(TASK);
+  expect(commentsOf(thread.cached!.data.history).filter((c) => c.body === 'Cheque collected')).toHaveLength(1);
+  send.mockRestore();
+});
+
 it.each(['NOT_FOUND', 'FORBIDDEN', 'SCOPE_VIOLATION'] as const)('review 2 no. 10: %s removes the kept copy; other failures keep it', async (code) => {
   const ID = `lost-${code}`;
   const answer = { id: ID, title: 'Collect cheque', status: 'OPEN', history: [] };

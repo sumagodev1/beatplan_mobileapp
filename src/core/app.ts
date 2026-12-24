@@ -3,7 +3,7 @@
  * Screens talk to `useApp` (state) and `actions` (commands); never to the network directly.
  */
 import { LEARNED_YEAR_RANGE_MS, restoreYearRange, setYearRange, yearRangeIn, type LearnedYearRange } from './forms/yearRange';
-import { COMMENT_QUEUE, CommentQueue } from './mine/commentQueue';
+import { COMMENT_QUEUE, CommentQueue, threadHasComment } from './mine/commentQueue';
 import { customerTimelineSchema, localSubmission, mergeSubmissions, mySubmissionPageSchema, type CustomerPhoto, type MySubmission, type QueuedComment, type SubmissionRow } from './mine/reads';
 import { exceptionDetailSchema, exceptionListSchema, livePositionsSchema, memberDaySchema, parseOr, replanDetailSchema, replanListSchema, teamLiveSchema, teamSummarySchema, teamTaskDetailSchema, teamTaskListSchema, timelineSchema } from './team/reads';
 import type { ApprovalBulkBody, Delegation, DelegationBody, ExceptionActionBody, ReplanCreateBody, ReplanTransitionBody, TeamTaskCreateBody, TeamTaskQuery, TeamTaskTransitionBody } from './team/api';
@@ -678,8 +678,14 @@ const commentQueue = new CommentQueue({
   put: (row) => repos.fieldRecords.put(row),
   remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id),
   send: (taskId, body, key) => api.taskComment(taskId, body, key),
+  // round 6 (6): the thread as the server has it now (not the cached copy)
+  async foundOnServer(c) {
+    const detail = parseOr(teamTaskDetailSchema, await api.taskThread(c.taskId));
+    if (!detail) return false; // a thread that does not read as one cannot confirm it: asked
+    return threadHasComment(detail.history, c, get().me?.user.id ?? null);
+  },
   uuid,
-  now: Date.now,
+  now: () => Date.now(),
 });
 async function sendComments() {
   const epoch = sessionEpoch;
