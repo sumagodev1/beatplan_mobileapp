@@ -56,6 +56,8 @@ export const KEYS = {
   lastUserId: 'auth.lastUserId',
   needsProfileConfirm: 'auth.needsProfileConfirm',
   pendingProfileConfirm: 'auth.pendingProfileConfirm',
+  /** Round 5 (7): a queued confirmation was removed offline — /auth/me decides at the next refresh. */
+  profileRecheck: 'auth.profileRecheck',
   configVersion: 'device.configVersion',
   tenantConfigVersion: 'tenant.configVersion',
   /** PHASE4: authorization version the stored bootstrap belongs to (heartbeat authzVersion change → refresh). */

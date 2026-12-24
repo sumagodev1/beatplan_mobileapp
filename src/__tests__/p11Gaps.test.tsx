@@ -666,6 +666,26 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       expect(await kv.getItem(KEYS.needsProfileConfirm)).toBe('1');
       await kv.setItem(KEYS.needsProfileConfirm, '0'); // nothing of this reaches the tests after it
     });
+    it('round 5 (7): removed offline → the confirmation screen comes back at the next refresh online', async () => {
+      const t0 = Date.now() - 24 * 3_600_000;
+      const notConfirmed = await me(false);
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk-7', unknownSince: t0 });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true, online: false });
+      const meSpy = jest.spyOn(api, 'me');
+      await actions.discardProfileCorrection();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+      expect(useApp.getState().needsProfileConfirm).toBe(false); // not known yet
+      meSpy.mockResolvedValue(notConfirmed);
+      await actions.flushProfileConfirm(); // still offline: nothing read
+      expect(useApp.getState().needsProfileConfirm).toBe(false);
+      useApp.setState({ online: true });
+      await actions.flushProfileConfirm(); // the next refresh online
+      expect(meSpy).toHaveBeenCalled();
+      expect(useApp.getState().needsProfileConfirm).toBe(true);
+      expect(await kv.getItem(KEYS.needsProfileConfirm)).toBe('1');
+      expect(await kv.getItem(KEYS.profileRecheck)).toBeNull();
+      await kv.setItem(KEYS.needsProfileConfirm, '0'); // nothing of this reaches the tests after it
+    });
     it('third review of 12f7f38 (9): a confirmation without a correction is not asked about (a repeat sets the same state)', async () => {
       const t0 = Date.parse('2026-12-24T06:00:00.000Z');
       jest.spyOn(Date, 'now').mockReturnValue(t0 + 30 * 3_600_000);

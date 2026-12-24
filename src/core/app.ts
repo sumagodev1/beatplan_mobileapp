@@ -1509,7 +1509,8 @@ export const actions = {
   },
   async flushProfileConfirm(): Promise<void> {
     const queued = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
-    if (!queued || !get().online || get().session !== 'signedIn') return;
+    if (!get().online || get().session !== 'signedIn') return;
+    if (!queued) return recheckProfileAfterRemoval();
     if (profileAwaitsDecision(queued, Date.now())) return; // the person decides in the Sync centre
     const { idempotencyKey, unknownSince, ...body } = queued;
     if (!idempotencyKey) {
@@ -2944,15 +2945,10 @@ export const actions = {
   async discardProfileCorrection() {
     await kv.removeItem(KEYS.pendingProfileConfirm);
     set((s) => ({ profileConfirmQueued: false, dataVersion: s.dataVersion + 1 }));
-    try {
-      const me = withValidHierarchy(await api.me(), Date.now());
-      await sessionVault.setJSON(KEYS.me, me);
-      // not confirmed on the server → the confirmation screen comes again (nothing is taken as done)
-      if (!me.user.profileConfirmedAt) await kv.setItem(KEYS.needsProfileConfirm, '1');
-      set({ me, ...(me.user.profileConfirmedAt ? {} : { needsProfileConfirm: true }) });
-    } catch {
-      // read at the next refresh
-    }
+    // Round 5 (7): offline (or the read fails) /auth/me decides at the next refresh — flushProfileConfirm, which runs at
+    // every start, reconnect and sync, reads it then.
+    await kv.setItem(KEYS.profileRecheck, '1');
+    await recheckProfileAfterRemoval();
   },
   async retryTaskComment(id: string) {
     await commentQueue.retry(id);
@@ -3864,7 +3860,7 @@ const SESSION_KEYS: WipeKeys = {
   wipeSecure: [],
   // Round 5 (3): the queued profile confirmation, location disclosure and tracking consent are unsent work — not here
   // (QUEUED_ACCEPTANCE_KEYS, removed only with a wipe).
-  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingDecisions,
+  sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.profileRecheck, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingDecisions,
     KEYS.trackingConfig, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
     // Security audit 4 P2: the work window and its start name the person (sign-out and wipe leave nothing of them).
     TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY],
@@ -4100,6 +4096,24 @@ function consentAcceptedOnServer(config: TrackingConfig | null, body: TrackingCo
   const c = config?.consent;
   return !!c?.accepted && c.disclosureVersion === body.disclosureVersion && c.policyHash === body.policyHash;
 }
+/**
+ * Round 5 (7): after the person removed a queued confirmation, /auth/me decides once it can be read: not confirmed on
+ * the server → the confirmation screen comes again (nothing is taken as done). Kept for the next refresh otherwise.
+ */
+async function recheckProfileAfterRemoval(): Promise<void> {
+  if ((await kv.getItem(KEYS.profileRecheck).catch(() => null)) !== '1') return;
+  if (!get().online || get().session !== 'signedIn') return;
+  try {
+    const me = withValidHierarchy(await api.me(), Date.now());
+    await sessionVault.setJSON(KEYS.me, me);
+    if (!me.user.profileConfirmedAt) await kv.setItem(KEYS.needsProfileConfirm, '1');
+    await kv.removeItem(KEYS.profileRecheck);
+    set({ me, ...(me.user.profileConfirmedAt ? {} : { needsProfileConfirm: true }) });
+  } catch {
+    // not readable now: the next refresh tries again
+  }
+}
+
 /**
  * Third review of 12f7f38 (7): does the server's profile show exactly this confirmation — confirmed, with the name and
  * e-mail that were sent? A correction request in it is never taken as done from the profile (it stays queued).
