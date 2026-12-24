@@ -4565,7 +4565,7 @@ async function reconcileTrackingHold(): Promise<void> {
   const outs = ops.filter(isUnsentCheckOut).map(checkOutAt).filter(Boolean).sort();
   // (the UTC date of a check-out is never after the organization's date of it)
   const later = outs.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, outs[0]!.slice(0, 10)).catch(() => []) : [];
-  offDutyNow = offDutyRanges(ops, later.map((d) => d.checkInAt));
+  offDutyNow = offDutyRanges(ops, later.map((d) => ({ id: d.id, date: d.date, checkInAt: d.checkInAt })));
   await gpsBuffer().setOffDuty(offDutyNow);
   holdsKey = key;
 }
@@ -4577,16 +4577,25 @@ function isUnsentCheckOut(o: OutboxOperation): boolean {
 /**
  * Round 8 T1: from each such check-out until the next check-in after it (this phone's or the server's), if any. A
  * check-out the person removed is SYNCED/DISCARDED and makes no range (the day is open again).
+ * Phase 11 (phone clock behind): never the check-out's own day (its row, or the server's row of that date: one day per
+ * date), and a check-in of this phone only when it was made after the check-out (queue order) — so a check-out time
+ * before its own check-in still ends the work.
  */
-export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly string[]): { from: string; until: string | null; afterId?: number }[] {
-  const ins = [
-    ...ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string').map((o) => String(o.payload.checkInAt)),
-    ...serverCheckIns,
-  ].map((t) => new Date(Date.parse(t)).toISOString());
+export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly (string | { id: string; date?: string; checkInAt: string })[]): { from: string; until: string | null; afterId?: number }[] {
+  const iso = (t: string) => new Date(Date.parse(t)).toISOString();
+  const phoneIns = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string');
+  const serverIns = serverCheckIns.map((x) => (typeof x === 'string' ? { id: null, date: undefined, checkInAt: x } : x));
   return ops.filter(isUnsentCheckOut).flatMap((o) => {
     const at = Date.parse(checkOutAt(o));
     if (!Number.isFinite(at)) return [];
-    const next = ins.filter((t) => Date.parse(t) > at).sort()[0] ?? null;
+    // a check-in made on this phone after the check-out ends the range whatever its clock time (then none is off duty)
+    const ownDate = phoneIns.find((c) => c.entityId === o.entityId)?.payload.date;
+    const phoneNext = phoneIns.filter((c) => c.entityId !== o.entityId && c.seq > o.seq).sort((x, y) => x.seq - y.seq)[0];
+    const ins = [
+      ...(phoneNext ? [String(phoneNext.payload.checkInAt)] : []),
+      ...serverIns.filter((d) => d.id !== o.entityId && !(ownDate && d.date === ownDate) && Date.parse(d.checkInAt) > at).map((d) => d.checkInAt),
+    ].map(iso);
+    const next = ins.sort()[0] ?? null;
     const afterId = o.localChange?.lastPointId;
     return [{ from: new Date(at).toISOString(), until: next, ...(typeof afterId === 'number' ? { afterId } : {}) }];
   });

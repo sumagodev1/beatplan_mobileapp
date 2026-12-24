@@ -23,6 +23,7 @@ import { KEYS } from '../core/storage';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
 import { trackingBuffer } from '../core/tracking/sink';
+import * as appModule from '../core/app';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { orgTimeZone, zonedParts } from '../core/orgTime';
 
@@ -235,6 +236,26 @@ describe('G1 the "closed on this phone" rule and the clock', () => {
     expect(await repos.attendance.openDay(todayStr(), t.me)).toBeNull();
     expect(useApp.getState().tracker.running).toBe(false);
     expect(useApp.getState().tracker.reason).toBe('CHECKED_OUT');
+  });
+
+  it('(1) …and the points after such a check-out are off duty: the day\'s own check-in is no "next check-in"', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    jest.spyOn(api, 'trackingBatch').mockRejectedValue(Object.assign(new Error('offline'), { status: 503 }));
+    // the phone's clock behind at the check-out: its time 30 minutes before the day's check-in
+    const t = await t1Day(undefined, async () => {
+      const all = await ops();
+      const out = all.find((o) => o.entity === 'attendance' && o.payload.checkOut === true)!;
+      const ci = all.find((o) => o.entity === 'attendance' && o.op === 'CREATE')!;
+      await checkOutClock(out.operationId, at(String(ci.payload.checkInAt), -30));
+    });
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await trackingBuffer().add([sample(later)]);
+    const sent = batches();
+    useApp.setState({ online: true });
+    await actions.uploadGps(true);
+    expect(appModule.offDutyRanges(await ops(), [{ id: 'server-row', date: t.date, checkInAt: t.inAt }])).toEqual([expect.objectContaining({ from: at(t.inAt, -30), until: null })]);
+    expect([...sent, ...mem.rows.map((r) => r.t)]).not.toContain(later);
   });
 
   it('(1) a check-in made on this phone after the check-out (a second session) stays open, whatever the clock', async () => {
