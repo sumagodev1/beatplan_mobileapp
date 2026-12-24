@@ -1486,9 +1486,10 @@ export const actions = {
         return;
       }
       // backend 58f69c9: not known whether it was saved → kept (never dropped); retryable → the same key next time;
-      // otherwise the server's profile decides (confirmed there → done; else it stays queued)
+      // otherwise the server's profile decides: confirmed there with this name and e-mail → done; else it stays
+      // queued. A queued correction request is never concluded from the profile (third review of 12f7f38, 7).
       if (isResultUnknown(e)) {
-        if (!(e as ApiError).retryable && (await serverHas(async () => !!(await api.me()).user.profileConfirmedAt))) {
+        if (!(e as ApiError).retryable && (await serverHas(async () => profileOnServerMatches(await api.me(), body)))) {
           await kv.removeItem(KEYS.pendingProfileConfirm);
           await applyProfileFromServer(body);
         }
@@ -3994,6 +3995,17 @@ async function serverHas(read: () => Promise<boolean>): Promise<boolean> {
 function consentAcceptedOnServer(config: TrackingConfig | null, body: TrackingConsentRequest): boolean {
   const c = config?.consent;
   return !!c?.accepted && c.disclosureVersion === body.disclosureVersion && c.policyHash === body.policyHash;
+}
+/**
+ * Third review of 12f7f38 (7): does the server's profile show exactly this confirmation — confirmed, with the name and
+ * e-mail that were sent? A correction request in it is never taken as done from the profile (it stays queued).
+ */
+function profileOnServerMatches(me: Me, body: ProfileConfirmInput): boolean {
+  if (!me.user.profileConfirmedAt || body.correction) return false;
+  const same = (a: string | null | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+  if (body.name !== undefined && (me.user.name ?? '').trim() !== body.name.trim()) return false;
+  if (body.email !== undefined && !same(me.user.email, body.email)) return false;
+  return true;
 }
 /** A confirmation saved earlier (ALREADY_SAVED / found saved): the profile as the server has it now. */
 async function applyProfileFromServer(input: ProfileConfirmInput) {

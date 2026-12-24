@@ -561,9 +561,9 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
 
   describe('profile confirmation', () => {
     const queue = () => kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', idempotencyKey: 'pk-1' });
-    const me = async (confirmed: boolean) => {
+    const me = async (confirmed: boolean, user: { name?: string; email?: string | null } = { name: 'Ravi K' }) => {
       const real = await api.me();
-      return { ...real, user: { ...real.user, profileConfirmedAt: confirmed ? '2026-12-24T06:00:00.000Z' : null } };
+      return { ...real, user: { ...real.user, ...user, profileConfirmedAt: confirmed ? '2026-12-24T06:00:00.000Z' : null } };
     };
     it('ALREADY_SAVED: done — the queue is empty and the profile counts as confirmed', async () => {
       await queue();
@@ -589,6 +589,29 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       meSpy.mockResolvedValue(await me(true));
       await actions.flushProfileConfirm();
       expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+    });
+    it('third review of 12f7f38 (7): confirmed on the server with another name or e-mail → not this confirmation, kept', async () => {
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', email: 'ravi@example.com', idempotencyKey: 'pk-2' });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true });
+      jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(false));
+      const meSpy = jest.spyOn(api, 'me').mockResolvedValue(await me(true, { name: 'Ravi Kumar', email: 'ravi@example.com' }));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-2' });
+      meSpy.mockResolvedValue(await me(true, { name: 'Ravi K', email: 'old@example.com' }));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-2' });
+      meSpy.mockResolvedValue(await me(true, { name: 'Ravi K', email: 'Ravi@Example.com' }));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toBeNull();
+    });
+    it('third review of 12f7f38 (7): a queued correction request is never concluded "done" from the profile', async () => {
+      await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: 'wrong' }, idempotencyKey: 'pk-3' });
+      useApp.setState({ needsProfileConfirm: false, profileConfirmQueued: true });
+      jest.spyOn(api, 'confirmProfile').mockRejectedValue(unknown(false));
+      jest.spyOn(api, 'me').mockResolvedValue(await me(true));
+      await actions.flushProfileConfirm();
+      expect(await kv.getJSON(KEYS.pendingProfileConfirm)).toMatchObject({ idempotencyKey: 'pk-3', correction: { fields: ['designation'] } });
+      expect(useApp.getState().profileConfirmQueued).toBe(true);
     });
     it('online, the first attempt answers RESULT_UNKNOWN (not retryable): queued with the same key, not an error', async () => {
       await kv.removeItem(KEYS.pendingProfileConfirm);
