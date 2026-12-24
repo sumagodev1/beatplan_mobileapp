@@ -8,7 +8,9 @@
  */
 import { useMemo, useState } from 'react';
 import { useSheetStatusBar } from '../statusBar';
-import { FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { sheetBottomPadding, useAndroidKeyboardHeight } from '../keyboard';
 import { useTranslation } from 'react-i18next';
 import { evaluate, isEmpty, isMultiValue, masterKeyOf, optionsOf, phoneContextData } from '../../core/forms/engine';
 import { orgClockNow, orgToday, useApp } from '../../core/app';
@@ -569,9 +571,13 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
   const [q, setQ] = useState('');
   const shown = q.trim() ? options.filter((o) => optLabel(o).toLowerCase().includes(q.trim().toLowerCase())) : options;
   useSheetStatusBar(visible, t.isDark);
+  // Android report 1 K1 / K3: the list ends above the keyboard (search open) and the navigation bar; Android only
+  const insets = useSafeAreaInsets();
+  const keyboard = useAndroidKeyboardHeight();
+  const android = Platform.OS === 'android';
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
-      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, paddingTop: spacing.xxl, gap: spacing.md }}>
+      <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, paddingTop: android ? Math.max(insets.top + spacing.sm, spacing.xxl) : spacing.xxl, paddingBottom: spacing.lg + (android ? sheetBottomPadding(insets.bottom, keyboard) : 0), gap: spacing.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>
           <Button testID={`${testID}-done`} variant="ghost" title={tr('forms.done')} onPress={onClose} />
