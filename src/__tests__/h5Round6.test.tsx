@@ -17,6 +17,7 @@ import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { actions, api, engine, repos, setGpsStoreForTests, todayStr, useApp } from '../core/app';
 import { MOCK_DECIDE_CORRECTION_KEY, MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
+import * as authz from '../core/authz';
 import { getDb } from '../core/db/database';
 import { sessionVault } from '../core/db/sessionVault';
 import { orgTimeZone, zonedParts } from '../core/orgTime';
@@ -274,6 +275,8 @@ describe('R2 / L6: a day marked present without times — what waits for its cor
     const { log } = server();
     await sync();
     await sync();
+    // the decision as the corrections list brings it (review of f098e13 (4): "applied" only for an approved request)
+    await actions.refreshCorrections();
     expect(log).toContain('visit complete -> ACCEPTED');
     expect((await ops()).filter((o) => o.entityId === visitId).every((o) => o.status === 'SYNCED')).toBe(true);
     const view = await issuesTab();
@@ -294,23 +297,141 @@ describe('R2 / L6: a day marked present without times — what waits for its cor
     view.unmount();
   });
 
-  it('a check-in removable after its correction never takes a visit step with it', async () => {
+  it('a check-in whose correction gave the day both times is never removed while another record waits on it', async () => {
     const { date, inAt } = await markedDayWithVisit();
-    // corrected with a check-in AFTER the visit: the visit stays outside the day and still waits on the check-in
-    const corr = await actions.requestCorrection({ date, kind: 'MISSED_CHECK_IN', requestedCheckInAt: new Date(Date.now() - 60_000).toISOString(), reasonCode: 'FORGOT_CHECK_IN' });
+    const outOp = (await ops()).find((o) => o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true)!;
+    const corr = await actions.requestCorrection({ date, kind: 'WRONG_TIME', requestedCheckInAt: inAt, requestedCheckOutAt: String(outOp.localChange?.checkOutAt ?? outOp.clientTime), reasonCode: 'FORGOT_CHECK_IN' });
     await sync();
     await decide(corr, 'APPROVED');
     server();
     await sync();
-    const waits = await actions.correctionWaits(await ops());
     const ci = (await ops()).find((o) => o.entity === 'attendance' && o.op === 'CREATE')!;
-    const behind = await engine.dependentsOf(ci.operationId);
-    if (behind.some((o) => o.entity !== 'attendance')) {
-      expect(waits.settled).not.toContain(date);
-      useApp.setState({ online: true });
-      expect(await actions.discardUnsendableOp(ci.operationId)).toBeNull();
-    } else expect(waits.settled).toContain(date);
-    expect(inAt).toBeTruthy();
+    // a task change held on that check-in (nothing releases it: it is not a visit step)
+    const d = await getDb();
+    const seq = ((await d.getFirstAsync<{ n: number }>('SELECT MAX(seq) AS n FROM outbox'))?.n ?? 0) + 1;
+    await d.runAsync(
+      "INSERT INTO outbox (operation_id, seq, entity, entity_id, op, payload, status, client_time, created_at, updated_at, depends_on, last_error_code, last_error_details) VALUES ('op-task-held', ?, 'task', 'task-held', 'ACTION', '{}', 'FAILED', ?, 1, 1, ?, 'DEPENDENCY_REFUSED', ?)",
+      [seq, inAt, ci.operationId, JSON.stringify({ dependsOn: ci.operationId, refusedCode: ci.lastErrorCode })],
+    );
+    const waits = await actions.correctionWaits(await ops());
+    expect(waits.settled).not.toContain(ci.operationId);
+    useApp.setState({ online: true });
+    expect(await actions.discardUnsendableOp(ci.operationId)).toBeNull();
+    const after = await ops();
+    expect(after.find((o) => o.operationId === 'op-task-held')?.status).toBe('FAILED');
+    expect(after.find((o) => o.operationId === ci.operationId)?.status).toBe('FAILED');
+  });
+});
+
+describe('Review of f098e13 (blocker): a correction with the check-in only never settles a day whose check-out waits on the phone', () => {
+  it('asked while at work, checked out later, approved: the check-out card asks for a new request with both times; nothing can be removed', async () => {
+    const date = await markedToday();
+    await actions.attendanceCheckIn(LOC);
+    const inAt = await checkInEarlier(120);
+    server();
+    await sync();
+    const corr = await actions.requestCorrection({ date, kind: 'MISSED_CHECK_IN', requestedCheckInAt: inAt, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    useApp.setState({ online: false });
+    await actions.attendanceCheckOut(LOC);
+    await decide(corr, 'APPROVED');
+    await sync();
+    await sync();
+    const all = await ops();
+    const ci = all.find((o) => o.entity === 'attendance' && o.op === 'CREATE')!;
+    const out = all.find((o) => o.entity === 'attendance' && o.payload.checkOut === true)!;
+    expect(ci.status).toBe('FAILED');
+    expect(out.status).toBe('FAILED');
+    const day = (await repos.attendance.serverCheckIns(useApp.getState().bootstrap!.user.id, date)).find((x) => x.date === date)!;
+    expect(day.checkInAt).toBeTruthy();
+    expect(day.checkOutAt).toBeNull();
+    const waits = await actions.correctionWaits(all);
+    expect(waits.settled).toEqual([]);
+    expect(waits.keepsCheckOut).toEqual([ci.operationId]);
+    // the screen: the check-out card keeps the old card (its time, a new request with both times), no Remove anywhere
+    const view = await issuesTab();
+    const card = (await screen.findAllByTestId('op-check-out-not-on-server', {}, { timeout: 8000 }))[0]!;
+    expect(screen.queryAllByTestId('op-correction-applied')).toHaveLength(0);
+    expect(screen.queryAllByTestId('discard-op')).toHaveLength(0);
+    expect(card).toBeTruthy();
+    const outCard = cardWith('op-check-out-not-on-server')[0]!;
+    fireEvent.press(await within(outCard).findByTestId('op-request-correction'));
+    const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
+    const clock = (iso: string) => zonedParts(iso, zone())!.time;
+    const outAt = String(out.localChange?.checkOutAt ?? out.clientTime);
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(app)/attendance/correction/new', params: { date, kind: 'WRONG_TIME', in: clock(inAt), inAt, out: clock(outAt), outAt } });
+    view.unmount();
+    // the action refuses too (not only the screen): the only copy of the check-out time stays
+    useApp.setState({ online: true });
+    expect(await actions.discardUnsendableOp(ci.operationId)).toBeNull();
+    expect((await ops()).find((o) => o.operationId === out.operationId)?.status).toBe('FAILED');
+    // a second request with both times, approved: now the day is settled and the copies may go
+    const second = await actions.requestCorrection({ date, kind: 'WRONG_TIME', requestedCheckInAt: inAt, requestedCheckOutAt: outAt, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    await decide(second, 'APPROVED');
+    await sync();
+    await sync();
+    expect((await actions.correctionWaits(await ops())).settled).toEqual([ci.operationId]);
+    useApp.setState({ online: true });
+    expect(await actions.discardUnsendableOp(ci.operationId)).not.toBeNull();
+    expect((await ops()).filter((o) => o.entity === 'attendance' && o.status !== 'SYNCED')).toEqual([]);
+  });
+
+  it('two check-ins of one date: the server\'s day settles the first session, not the second one\'s later check-out', async () => {
+    const date = todayStr();
+    const me = useApp.getState().bootstrap!.user.id;
+    const h = (n: number) => new Date(Date.parse(`${date}T00:00:00Z`) - 5.5 * 3_600_000 + n * 3_600_000).toISOString();
+    const d = await getDb();
+    await d.runAsync("INSERT INTO attendance (id, user_id, date, check_in_at, check_out_at, version, updated_at, data) VALUES ('srv-day', ?, ?, ?, ?, 1, 1, '{}')", [me, date, h(9), h(12)]);
+    const refused = { status: 'FAILED', lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'ALREADY_CHECKED_IN', date } };
+    const mk = (id: string, seq: number, extra: Record<string, unknown>) => ({ operationId: id, seq, entityId: id.slice(0, 2), clientTime: h(9), createdAt: 1, updatedAt: 1, attempts: 1, nextAttemptAt: 0, baseVersion: null, action: null, dependsOn: null, localChange: null, ...extra }) as unknown as OutboxOperation;
+    const ops2 = [
+      mk('p1-in', 1, { entity: 'attendance', op: 'CREATE', payload: { date, checkInAt: h(9) }, ...refused }),
+      mk('p1-out', 2, { entity: 'attendance', op: 'UPDATE', payload: { checkOut: true }, clientTime: h(12), status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'p1-in' }, dependsOn: 'p1-in' }),
+      mk('p2-in', 3, { entity: 'attendance', op: 'CREATE', payload: { date, checkInAt: h(14) }, ...refused }),
+      mk('p2-out', 4, { entity: 'attendance', op: 'UPDATE', payload: { checkOut: true }, clientTime: h(18), status: 'FAILED', lastErrorCode: 'DEPENDENCY_REFUSED', lastErrorDetails: { dependsOn: 'p2-in' }, dependsOn: 'p2-in' }),
+    ].map((o) => ({ ...o, entityId: o.operationId.slice(0, 2) }));
+    const w = await actions.correctionWaits(ops2);
+    expect(w.settled).toEqual(['p1-in']);
+    expect(w.keepsCheckOut).toEqual(['p2-in']);
+  });
+});
+
+describe('Review of f098e13 (2): no request on its way and no new one possible — nothing waits for a correction', () => {
+  it('the rule: a request on its way holds; none, a rejected one or one never sent does not, once the window is over', () => {
+    const IN = '2026-12-24T03:30:00.000Z';
+    const op = { operationId: 'o', seq: 1, entity: 'attendance', entityId: 'd', op: 'CREATE', status: 'FAILED', lastErrorCode: 'DUPLICATE', lastErrorDetails: { reason: 'MARKED_BY_CORRECTION', date: '2026-12-24' }, payload: { date: '2026-12-24', checkInAt: IN } } as unknown as OutboxOperation;
+    const NOW = Date.parse(IN) + 3_600_000;
+    const closed = () => false;
+    const c = (status: string | null) => [{ date: '2026-12-24', status, givesCheckIn: true }];
+    expect(trackingHolds([op], [], new Set(), 90, NOW, closed)).toEqual([]);
+    expect(trackingHolds([op], c('REJECTED'), new Set(), 90, NOW, closed)).toEqual([]);
+    for (const st of [null, 'PENDING', 'APPROVED']) expect(trackingHolds([op], c(st), new Set(), 90, NOW, closed)).toMatchObject([{ reason: 'CORRECTION' }]);
+    // R1 unchanged: the window open keeps them, with or without a request
+    expect(trackingHolds([op], [], new Set(), 90, NOW, () => true)).toMatchObject([{ reason: 'CORRECTION' }]);
+    expect(trackingHolds([op], c('REJECTED'), new Set(), 90, NOW, () => true)).toMatchObject([{ reason: 'CORRECTION' }]);
+  });
+
+  it('without the right to ask, and with a request refused before the server stored it: the points go, the visit steps get Remove back', async () => {
+    const date = await markedToday();
+    await actions.attendanceCheckIn(LOC);
+    const at = await checkInEarlier(60);
+    await mem.append(points(at, [1, 2, 3]));
+    const visitId = await offlineVisit();
+    server((op) => (op.entity === 'attendance_correction' ? reject(op, 'VALIDATION_FAILED', 'OUTSIDE_WINDOW') : null));
+    await sync();
+    // a request the server refused for good (never stored): no request on its way
+    await actions.requestCorrection({ date, kind: 'MISSED_CHECK_IN', requestedCheckInAt: at, reasonCode: 'FORGOT_CHECK_IN' });
+    await sync();
+    await actions.uploadGps(true);
+    expect((await mem.getState()).holds).toMatchObject([{ reason: 'CORRECTION' }]); // the window is still open (R1)
+    jest.spyOn(authz, 'canRequestCorrection').mockReturnValue(false);
+    await actions.uploadGps(true);
+    expect((await mem.getState()).holds).toEqual([]);
+    const waits = await actions.correctionWaits(await ops());
+    const visitFailed = (await ops()).filter((o) => o.entityId === visitId && o.status === 'FAILED');
+    expect(visitFailed.length).toBeGreaterThan(0);
+    for (const o of visitFailed) expect(waits.waits[o.operationId]).toBeUndefined();
   });
 });
 

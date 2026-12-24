@@ -62,6 +62,18 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+/** The system text size the window reports (null: Jest's own). */
+const mockFontScale: { value: number | null } = { value: null };
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => {
+  const actual = jest.requireActual('react-native/Libraries/Utilities/useWindowDimensions');
+  return {
+    __esModule: true,
+    default: () => {
+      const d = actual.default();
+      return mockFontScale.value === null ? d : { ...d, fontScale: mockFontScale.value };
+    },
+  };
+});
 
 const { useLocalSearchParams } = jest.requireMock('expo-router') as { useLocalSearchParams: jest.Mock };
 const ops = () => engine.listOperations();
@@ -515,6 +527,16 @@ describe('L7 and team cards', () => {
     render(<CtaBar icon="add" title="New claim" testID="cta" onPress={() => undefined} />);
     // H5 L5: two lines at normal sizes, four (and no icon) at the largest (Jest's window reports a large font scale)
     expect(screen.getByText('New claim').props.numberOfLines).toBeGreaterThanOrEqual(2);
+  });
+  it('at the normal text size the title has two lines and the icon stays', () => {
+    mockFontScale.value = 1;
+    try {
+      const { UNSAFE_root } = render(<CtaBar icon="add" title="New claim" testID="cta-normal" onPress={() => undefined} />);
+      expect(screen.getByTestId('cta-normal-title').props.numberOfLines).toBe(2);
+      expect(UNSAFE_root.findAll((n) => n.props?.name === 'add' && n.props?.tone === 'hero').length).toBeGreaterThan(0);
+    } finally {
+      mockFontScale.value = null;
+    }
   });
   it('"Last seen" and "Fake location" of an earlier day say the day; today\'s only the time', () => {
     const seen: { current: ReturnType<typeof useSeenText> | null } = { current: null };
