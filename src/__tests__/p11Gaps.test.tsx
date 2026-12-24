@@ -364,9 +364,14 @@ describe('G2 (B3) points between the server\'s earlier check-out and the phone\'
       const mem = new MemorySampleStore();
       setGpsStoreForTests(mem);
       const r = await earlierOnServer(false);
-      const skew = skewMin * 60_000;
-      // the person worked until the server's check-out (real time); the phone stamps its own (skewed) clock
-      const work = [30, 20, 10, 1].map((m) => new Date(Date.parse(r.serverOut) - m * 60_000 + skew).toISOString());
+      // the phone's points are never stamped in its own future: on a short day (00:30 on the organization's clock) an
+      // hour ahead becomes as much as the day leaves — still well over the server's 2-minute tolerance
+      const skew = skewMin > 2 ? Math.min(skewMin * 60_000, Date.now() - Date.parse(r.serverOut) - 60_000) : skewMin * 60_000;
+      if (skewMin > 2) expect(skew).toBeGreaterThan(5 * 60_000);
+      // the person worked through the server's day (real time; at 00:30 on the organization's clock that day is short);
+      // the phone stamps its own (skewed) clock
+      const dayMs = Date.parse(r.serverOut) - Date.parse(r.inAt);
+      const work = [0.2, 0.4, 0.6, 0.8].map((f) => new Date(Date.parse(r.inAt) + Math.round(f * dayMs) + skew).toISOString());
       const after = [1, 5, 10].map((m) => new Date(Date.parse(r.serverOut) + m * 60_000 + skew).toISOString());
       await trackingBuffer().add([...work, ...after].map(sample));
       const sent: string[] = [];
