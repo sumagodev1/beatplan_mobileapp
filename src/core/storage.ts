@@ -26,7 +26,9 @@ export const kv = {
  */
 export const DB_KEY_COPY_SERVICE = 'beatplan.dbKeyCopy';
 /** Entries kept under their own keychainService (every other entry uses the default one). */
-const SERVICE_OF: Readonly<Record<string, string>> = { db_encryption_key_copy: DB_KEY_COPY_SERVICE };
+/** Review of 5f6e767 (copy 1): the entry the key store is tested with before the copy is read (its own service). */
+export const KEY_STORE_PROBE_SERVICE = 'beatplan.keyStoreProbe';
+const SERVICE_OF: Readonly<Record<string, string>> = { db_encryption_key_copy: DB_KEY_COPY_SERVICE, key_store_probe: KEY_STORE_PROBE_SERVICE };
 const serviceOf = (k: string) => (SERVICE_OF[k] ? { keychainService: SERVICE_OF[k] } : {});
 
 /** Sensitive values (tokens, DB key) in Keychain / Keystore. Never logged. */
@@ -121,4 +123,6 @@ export const KEYS = {
   dbKey: 'db_encryption_key',
   /** The second copy of dbKey (own keychainService, see DB_KEY_COPY_SERVICE). */
   dbKeyCopy: 'db_encryption_key_copy',
+  /** Review of 5f6e767 (copy 1): a short-lived test entry (own keychainService), removed right after the test. */
+  keyStoreProbe: 'key_store_probe',
 } as const;

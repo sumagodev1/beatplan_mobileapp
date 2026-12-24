@@ -190,22 +190,23 @@ export function setForegroundCheckForTests(check: () => boolean) {
   inForeground = check;
 }
 
-async function getKey(): Promise<string> {
+/** The key to open with; `fromCopy`: the second copy — the first entry is written only after the open worked. */
+async function getKey(): Promise<{ key: string; fromCopy: boolean }> {
   const key = await secure.get(KEYS.dbKey); // a locked key store throws: no key is made then either
   if (key) {
     await clearKeyMissingMark();
-    return key;
+    return { key, fromCopy: false };
   }
   // The second copy (read only at a later start than the one that found the first entry missing).
   const copy = await keyFromCopy();
-  if (copy.state === 'RESTORED') return copy.key;
+  if (copy.state === 'FOUND') return { key: copy.key, fromCopy: true };
   const content = await databaseFileContent();
   // "Provably gone" only once the copy was read and is missing too
   if (content !== 'EMPTY') throw new DatabaseKeyMissingError(content === 'CONTENT' && copy.state === 'NONE');
   const bytes = await Crypto.getRandomBytesAsync(32);
   const made = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   await secure.set(KEYS.dbKey, made);
-  return made;
+  return { key: made, fromCopy: false };
 }
 
 /**
@@ -225,20 +226,46 @@ let thisStart = newStartId();
 function newStartId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
-type CopyResult = { state: 'RESTORED'; key: string } | { state: 'WAIT' } | { state: 'NONE' };
+/** `checked`: the copy's key check equals db.keyCheck (else db.keyCheck is not known and only an open can tell). */
+type CopyResult = { state: 'FOUND'; key: string; checked: boolean } | { state: 'WAIT' } | { state: 'NONE' };
+/** Thrown when the key store failed its own test: nothing is decided, the copy is not read. */
+export class KeyStoreFaultError extends Error {
+  constructor() {
+    super('The key store does not work right now');
+    this.name = 'KeyStoreFaultError';
+  }
+}
+/**
+ * Review of 5f6e767 (copy 1): on Android a READ of an entry the key store cannot decrypt deletes it; a fault lasting
+ * over two app starts would delete the copy too. Before the copy is read, the key store is tested with an entry of
+ * its own (own keychainService): a random value written and read back. A write that throws, a read that throws or a
+ * value that differs → KeyStoreFaultError (nothing decided, the copy not touched). The test entry is removed again.
+ */
+async function testKeyStore(): Promise<void> {
+  const value = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  let back: string | null = null;
+  try {
+    await secure.set(KEYS.keyStoreProbe, value);
+    back = await secure.get(KEYS.keyStoreProbe);
+  } catch {
+    back = null;
+  } finally {
+    await secure.remove(KEYS.keyStoreProbe).catch(() => undefined);
+  }
+  if (back !== value) throw new KeyStoreFaultError();
+}
 async function keyFromCopy(): Promise<CopyResult> {
   const missingAt = await deviceGet(KEY_MISSING_AT);
   if (missingAt === null || missingAt === thisStart) {
     if (missingAt === null) await deviceSet(KEY_MISSING_AT, thisStart);
     return { state: 'WAIT' };
   }
+  await testKeyStore();
   const copy = await secure.get(KEYS.dbKeyCopy); // throws like the first entry: a key store error, no decision
   if (!copy) return { state: 'NONE' };
   const known = await deviceGet(KEY_CHECK);
   if (known && known !== keyCheckOf(copy)) return { state: 'NONE' }; // not this file's key
-  await secure.set(KEYS.dbKey, copy);
-  await clearKeyMissingMark();
-  return { state: 'RESTORED', key: copy };
+  return { state: 'FOUND', key: copy, checked: !!known };
 }
 async function clearKeyMissingMark() {
   if ((await deviceGet(KEY_MISSING_AT)) !== null) await deviceSet(KEY_MISSING_AT, null);
@@ -376,8 +403,9 @@ async function deviceSet(k: string, v: string | null): Promise<void> {
 
 async function open(): Promise<SQLite.SQLiteDatabase> {
   let key: string;
+  let fromCopy = false;
   try {
-    key = await getKey();
+    ({ key, fromCopy } = await getKey());
   } catch (e) {
     // Round 6b: KEY_GONE only when the key store said "no such entry", the file holds something and the app is in the
     // foreground (phone unlocked); a key missing with any doubt is KEY_MISSING.
@@ -392,6 +420,10 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
     await db.closeAsync().catch(() => undefined);
     throw withKind(e, stage.migrating || !isUnreadableFileError(e) ? 'OTHER' : await unreadableKind(key));
   }
+  // Review of 5f6e767 (copy 2): the copy opened the file — only now does it become the first entry again (a copy that
+  // could not be checked against db.keyCheck is never written there untested). A failed write: the copy is read
+  // again at the next start.
+  if (fromCopy) await secure.set(KEYS.dbKey, key).catch(() => undefined);
   const check = keyCheckOf(key);
   if ((await deviceGet(KEY_CHECK)) !== check) await deviceSet(KEY_CHECK, check);
   await keepKeyCopy(key);
@@ -600,6 +632,11 @@ export async function checkDatabaseKeyWithoutOpening(): Promise<void> {
     return;
   }
   if (copy.state !== 'NONE') {
+    // checked against db.keyCheck (always known here): the first entry is written again without opening the file
+    if (copy.state === 'FOUND' && copy.checked) {
+      await secure.set(KEYS.dbKey, copy.key).catch(() => undefined);
+      await clearKeyMissingMark();
+    }
     if (keyGoneStarts !== 0) await noteKeyGoneStarts(0);
     return;
   }
@@ -705,8 +742,10 @@ export function destroyDatabase(): Promise<void> {
         await db?.closeAsync().catch(() => undefined);
       }
       await SQLite.deleteDatabaseAsync(DB_NAME);
-      await secure.remove(KEYS.dbKey);
-      await secure.remove(KEYS.dbKeyCopy);
+      // Review of 5f6e767 (copy 3): each key on its own — a removal that fails does not stop the rest (the file is
+      // gone: a key left behind only opens the next, empty file, or is replaced by a new one).
+      await secure.remove(KEYS.dbKey).catch(() => undefined);
+      await secure.remove(KEYS.dbKeyCopy).catch(() => undefined);
       await deviceSet(KEY_CHECK, null);
       await deviceSet(KEY_COPY, null);
       await deviceSet(KEY_MISSING_AT, null);
