@@ -2906,7 +2906,7 @@
   },
   "dbReset": {
     "title": "The app's storage on this phone cannot be read",
-    "body": "The app could not read its storage on this phone in several starts in a row. First restart the phone, unlock it and open the app again — that is often enough. Only if it still cannot be read: a reset deletes the storage and starts again empty. What was only on this phone is then lost for good: changes not sent yet, photos and files waiting to upload, location points, saved drafts and comments not sent. This may be another person's work, not only yours. Everything already on the server stays. You will have to sign in again.",
+    "body": "The app could not read its storage on this phone in several starts in a row. First restart the phone, unlock it and open the app again — that is often enough. Only if it still cannot be read: a reset deletes the storage and starts again empty. What was only on this phone is then lost for good: changes not sent yet, photos and files waiting to upload, location points, saved drafts, comments not sent, and profile confirmations, consents and answers to the location notice not sent yet. This may be another person's work, not only yours. Everything already on the server stays. You will have to sign in again.",
     "button": "Reset app storage",
     "confirmTitle": "Reset app storage?",
     "confirmBody": "Anything on this phone that is not on the server is deleted for good — it may be another person's work. This cannot be undone. The app tries to open the storage once more first and deletes nothing if that works.",

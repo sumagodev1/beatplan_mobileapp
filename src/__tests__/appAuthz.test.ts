@@ -17,18 +17,13 @@ import { resolveNavigation } from '../ui/navItems';
 import i18n from '../i18n';
 import { stopApp } from '../testing/stopApp';
 
-const mockDb = {
-  execAsync: jest.fn(async () => undefined),
-  getFirstAsync: jest.fn(async () => null),
-  getAllAsync: jest.fn(async () => []),
-  runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
-  withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
-  closeAsync: jest.fn(async () => undefined),
-};
+// round 6 (5): queued answers are in the encrypted session values: the stand-in keeps those (and nothing else)
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const mockDb = (require('../testing/vaultOnlyDb') as typeof import('../testing/vaultOnlyDb')).createVaultOnlyDb();
 jest.mock('../core/db/database', () => ({
   getDb: jest.fn(async () => mockDb),
-  wipeDatabase: jest.fn(async () => undefined),
-  destroyDatabase: jest.fn(async () => undefined),
+  wipeDatabase: jest.fn(async () => mockDb.wipe()),
+  destroyDatabase: jest.fn(async () => mockDb.wipe()),
 }));
 const mockSecure = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -190,13 +185,13 @@ describe('location disclosure (PHASE4_CONTRACT §7)', () => {
     await expect(actions.acceptLocationDisclosure()).resolves.toBe('QUEUED');
     expect(useApp.getState()).toMatchObject({ disclosureQueued: true });
     expect(needsLocationDisclosure(useApp.getState().bootstrap)).toBe(false);
-    expect(await AsyncStorage.getItem(KEYS.pendingLocationDisclosure)).toBeTruthy();
+    expect(JSON.parse(mockDb.vault.get(KEYS.pendingLocationDisclosure)!)).toMatchObject({ userId: useApp.getState().me?.user.id }); // encrypted, with its person
     await expect(actions.createCustomer(customer)).resolves.toEqual(expect.any(String));
     // A bootstrap refresh before the flush must not ask again.
     useApp.setState({ online: true });
     await actions.syncNow(true);
     expect(useApp.getState().disclosureQueued).toBe(false);
-    expect(await AsyncStorage.getItem(KEYS.pendingLocationDisclosure)).toBeNull();
+    expect(mockDb.vault.has(KEYS.pendingLocationDisclosure)).toBe(false);
     const mockState = JSON.parse((await AsyncStorage.getItem(MOCK_AUTH_STATE_KEY))!);
     expect(mockState.disclosures['u-1']).toBeTruthy();
   });

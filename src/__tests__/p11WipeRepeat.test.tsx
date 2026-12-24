@@ -13,6 +13,7 @@ import { actions, api, engine, fileQueue, useApp } from '../core/app';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
 import { KEYS, kv } from '../core/storage';
+import { queueAs, queuedEntry } from '../testing/queued';
 import i18n from '../i18n';
 import { pendingWorkList } from '../ui/logout';
 type NodeFs = {
@@ -264,15 +265,15 @@ describe('third review of 12f7f38 (must 2): unsent work that cannot be read is "
 });
 
 describe('round 5 (3): queued confirmations and consents are unsent work', () => {
-  const queued = () => Promise.all([KEYS.pendingProfileConfirm, KEYS.pendingTrackingConsent, KEYS.pendingLocationDisclosure].map((k) => kv.getItem(k)));
+  const queued = () => Promise.all(([KEYS.pendingProfileConfirm, KEYS.pendingTrackingConsent, KEYS.pendingLocationDisclosure] as const).map((k) => queuedEntry(k).catch(() => null)));
   async function queueAll() {
-    await kv.setJSON(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk' });
+    await queueAs(KEYS.pendingProfileConfirm, { name: 'Ravi K', correction: { fields: ['designation'], note: null }, idempotencyKey: 'pk' });
     // the pair the server asks for now (an older pair is dropped on purpose: the screen asks again)
     useApp.setState({ online: true });
     const consent = (await api.trackingConfig())?.consent;
     useApp.setState({ online: false });
-    await kv.setJSON(KEYS.pendingTrackingConsent, { disclosureVersion: consent?.disclosureVersion ?? 'v1', policyHash: consent?.policyHash ?? 'h', idempotencyKey: 'ck' });
-    await kv.setJSON(KEYS.pendingLocationDisclosure, { accepted: true, textVersion: 'v1', idempotencyKey: 'dk' });
+    await queueAs(KEYS.pendingTrackingConsent, { disclosureVersion: consent?.disclosureVersion ?? 'v1', policyHash: consent?.policyHash ?? 'h', idempotencyKey: 'ck' });
+    await queueAs(KEYS.pendingLocationDisclosure, { accepted: true, textVersion: 'v1', idempotencyKey: 'dk' });
   }
   it('counted, kept by a session end that keeps the work, asked about at another person\'s sign-in', async () => {
     await signIn(A);

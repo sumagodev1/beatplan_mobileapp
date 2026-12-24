@@ -12,18 +12,13 @@ import { KEYS } from '../core/storage';
 import { authenticateBiometric } from '../core/security/biometric';
 import { stopApp } from '../testing/stopApp';
 
-const mockDb = {
-  execAsync: jest.fn(async () => undefined),
-  getFirstAsync: jest.fn(async () => null),
-  getAllAsync: jest.fn(async () => []),
-  runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
-  withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => fn()),
-  closeAsync: jest.fn(async () => undefined),
-};
+// round 6 (5): queued answers are in the encrypted session values: the stand-in keeps those (and nothing else)
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const mockDb = (require('../testing/vaultOnlyDb') as typeof import('../testing/vaultOnlyDb')).createVaultOnlyDb();
 jest.mock('../core/db/database', () => ({
   getDb: jest.fn(async () => mockDb),
-  wipeDatabase: jest.fn(async () => undefined),
-  destroyDatabase: jest.fn(async () => undefined),
+  wipeDatabase: jest.fn(async () => mockDb.wipe()),
+  destroyDatabase: jest.fn(async () => mockDb.wipe()),
 }));
 const mockSecure = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -112,10 +107,11 @@ describe('profile confirmation (MB-05)', () => {
     useApp.setState({ online: false });
     await expect(actions.confirmProfile({ name: 'Rahul P' })).resolves.toBe('QUEUED');
     expect(useApp.getState()).toMatchObject({ needsProfileConfirm: false, profileConfirmQueued: true });
+    expect(JSON.parse(mockDb.vault.get(KEYS.pendingProfileConfirm)!)).toMatchObject({ name: 'Rahul P', userId: 'u-1' });
     useApp.setState({ online: true });
     await actions.flushProfileConfirm();
     expect(useApp.getState().profileConfirmQueued).toBe(false);
-    expect(await AsyncStorage.getItem(KEYS.pendingProfileConfirm)).toBeNull();
+    expect(mockDb.vault.has(KEYS.pendingProfileConfirm)).toBe(false);
     expect(useApp.getState().bootstrap?.user.name).toBe('Rahul P');
   });
 });

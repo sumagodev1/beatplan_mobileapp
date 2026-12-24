@@ -53,6 +53,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
+import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
 import { createScopeRefresh } from './sync/scopeRefresh';
@@ -253,9 +254,18 @@ export const pendingWorkTotal = (w: PendingWork) => w.ops + w.files + w.samples 
  * keeps the work keeps them (they go with the next sign-in of the same person); only a wipe — "Log out anyway", the
  * confirmed switch to another person, a revocation with wipe — removes them. Consent is evidence: never lost silently.
  */
-const QUEUED_ACCEPTANCE_KEYS = [KEYS.pendingProfileConfirm, KEYS.pendingLocationDisclosure, KEYS.pendingTrackingConsent] as const;
 async function removeQueuedAcceptances(): Promise<void> {
-  await Promise.all(QUEUED_ACCEPTANCE_KEYS.map((k) => kv.removeItem(k).catch(() => undefined)));
+  // round 6 (5): in the encrypted storage (and an older build's plain copy)
+  await Promise.all(QUEUED_ACCEPTANCE_KEYS.map((k) => removeQueued(k)));
+}
+/**
+ * Round 6 (5): the signed-in person and the session epoch now. `live()` says whether the session is still the same:
+ * an answer that comes back later is written (or applied) only then — never into the next person's session.
+ */
+function sessionMark() {
+  const epoch = sessionEpoch;
+  const userId = get().me?.user.id ?? null;
+  return { userId, live: () => epoch === sessionEpoch && (get().me?.user.id ?? null) === userId };
 }
 
 export class PreviousUserDataError extends Error {
@@ -692,7 +702,7 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
     orUnknown(gpsStore().count()),
     orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
     orUnknown(commentQueue.unsent().then((c) => c.length)),
-    orUnknown(Promise.all(QUEUED_ACCEPTANCE_KEYS.map((k) => kv.getItem(k))).then((v) => v.filter((x) => x !== null).length)),
+    orUnknown(countQueued()),
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
   return { ops: ops + comments, files, samples, drafts, acceptances, ...(unknown ? { unknown: true as const } : {}) };
@@ -1053,13 +1063,13 @@ export const actions = {
       kv.getJSON<LoginMethod[]>(KEYS.loginMethods),
       kv.getJSON<Partial<PasswordPolicy>>(KEYS.passwordPolicy),
       kv.getItem(KEYS.needsProfileConfirm),
-      kv.getItem(KEYS.pendingProfileConfirm),
+      Promise.resolve(null),
       kv.getItem(KEYS.biometricEnabled),
       kv.getJSON<AuthNotice>(KEYS.authNotice),
       getBiometricCapability(),
       kv.getJSON<Branding>(KEYS.discoverBranding),
       kv.getItem(KEYS.country),
-      kv.getItem(KEYS.pendingLocationDisclosure),
+      Promise.resolve(null),
     ]);
     setPhoneCountry(country);
     // Simulator low: an older build's HTTP cache (signed URLs with tokens) goes once, signed in or not.
@@ -1068,6 +1078,20 @@ export const actions = {
     }
     const signedIn = !!(at && boot);
     accessToken = signedIn ? at : null;
+    // Round 6 (5): queued answers are in the encrypted storage, each with its person. An older build's plain copies
+    // move over for the person whose session (or kept work) is on the phone.
+    let queuedOwnConfirm: unknown = queuedConfirm;
+    let queuedOwnDisclosure: unknown = queuedDisclosure;
+    if (!storageUnavailable) {
+      const owner = signedIn ? (me?.user.id ?? null) : await kv.getItem(KEYS.lastUserId).catch(() => null);
+      await moveLegacyQueued(owner).catch(() => undefined);
+      if (signedIn) {
+        [queuedOwnConfirm, queuedOwnDisclosure] = await Promise.all([
+          readQueued(KEYS.pendingProfileConfirm, me?.user.id).catch(() => null),
+          readQueued(KEYS.pendingLocationDisclosure, me?.user.id).catch(() => null),
+        ]);
+      }
+    }
     const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };
     set({
       orgCode: org,
@@ -1083,8 +1107,8 @@ export const actions = {
       session: signedIn ? 'signedIn' : storageUnavailable ? 'unknown' : 'signedOut',
       storageUnavailable,
       needsProfileConfirm: signedIn && needsConfirm === '1',
-      profileConfirmQueued: signedIn && !!queuedConfirm,
-      disclosureQueued: signedIn && !!queuedDisclosure,
+      profileConfirmQueued: signedIn && !!queuedOwnConfirm,
+      disclosureQueued: signedIn && !!queuedOwnDisclosure,
       biometric,
       locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
@@ -1361,9 +1385,10 @@ export const actions = {
       if (!mobileAccessAllowed(fetched)) {
         throw new ApiError('CHANNEL_NOT_ALLOWED', 'Mobile login is not allowed for this account', false, { allowedChannels: fetched.channels, permission: MOBILE_ACCESS_PERMISSION });
       }
-      const queuedDisclosure = await kv.getItem(KEYS.pendingLocationDisclosure);
+      // round 6 (5): only this person's queued answers count (another person's are removed, never used)
+      const queuedDisclosure = await readQueued(KEYS.pendingLocationDisclosure, me.user.id).catch(() => null);
       const boot = withLocalDisclosure(fetched, !!queuedDisclosure);
-      const queued = await kv.getItem(KEYS.pendingProfileConfirm);
+      const queued = await readQueued(KEYS.pendingProfileConfirm, me.user.id).catch(() => null);
       const needsProfileConfirm = !me.user.profileConfirmedAt && !queued;
       const cap = await getBiometricCapability();
       const offered = (await kv.getItem(KEYS.biometricOffered)) === '1';
@@ -1466,9 +1491,12 @@ export const actions = {
     }
     const idempotencyKey = uuid();
     const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap) };
+    const mark = sessionMark();
+    if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
         await api.acceptLocationDisclosure(body, idempotencyKey);
+        if (!mark.live()) throw new StaleSessionError();
         await applyDisclosureAccepted(false);
         return 'ACCEPTED';
       } catch (e) {
@@ -1481,7 +1509,8 @@ export const actions = {
         if (!(e instanceof ApiError) || !e.retryable) throw e;
       }
     }
-    await kv.setJSON(KEYS.pendingLocationDisclosure, { ...body, idempotencyKey } satisfies QueuedDisclosure);
+    if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never into the next person's session
+    await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...body, idempotencyKey } satisfies QueuedDisclosure);
     await applyDisclosureAccepted(true);
     return 'QUEUED';
   },
@@ -1490,11 +1519,15 @@ export const actions = {
     set({ disclosureDeferred: true });
   },
   async flushLocationDisclosure(): Promise<void> {
-    const queued = await kv.getJSON<QueuedDisclosure>(KEYS.pendingLocationDisclosure);
-    if (!queued || !get().online || get().session !== 'signedIn') return;
-    const { idempotencyKey, ...body } = queued;
+    if (!get().online || get().session !== 'signedIn') return;
+    const mark = sessionMark();
+    const queued = await readQueued<QueuedDisclosure & { userId?: string }>(KEYS.pendingLocationDisclosure, mark.userId).catch(() => null);
+    if (!queued || !mark.live()) return;
+    const { idempotencyKey, userId: _owner, ...body } = queued;
+    void _owner;
     const done = async () => {
-      await kv.removeItem(KEYS.pendingLocationDisclosure);
+      if (!mark.live()) return; // round 6 (5): the session changed meanwhile — nothing is written
+      await removeQueued(KEYS.pendingLocationDisclosure);
       set({ disclosureQueued: false });
       // Review M6: ops pushed while the acceptance was still queued were refused (LOCATION_DISCLOSURE): send them now.
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
@@ -1515,9 +1548,10 @@ export const actions = {
         if (!(e as ApiError).retryable && (await serverHas(async () => !(await api.bootstrap()).mustAcceptLocationDisclosure))) await done();
         return;
       }
+      if (!mark.live()) return;
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
-        await kv.removeItem(KEYS.pendingLocationDisclosure);
+        await removeQueued(KEYS.pendingLocationDisclosure);
         const boot = get().bootstrap;
         const next = boot ? { ...boot, mustAcceptLocationDisclosure: true } : boot;
         if (next) await sessionVault.setJSON(KEYS.bootstrap, next);
@@ -1535,9 +1569,12 @@ export const actions = {
     const body: ProfileConfirmInput = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), ...(input.correction ? { correction: input.correction } : {}) };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
     const idempotencyKey = uuid();
+    const mark = sessionMark();
+    if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
         const result = await api.confirmProfile(body, idempotencyKey);
+        if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never on the next person's profile
         await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
@@ -1546,30 +1583,38 @@ export const actions = {
       }
     }
     const queued: QueuedProfileConfirm = { ...body, idempotencyKey };
-    await kv.setJSON(KEYS.pendingProfileConfirm, queued);
+    if (!mark.live()) throw new StaleSessionError();
+    await writeQueued(KEYS.pendingProfileConfirm, mark.userId, queued);
     await kv.setItem(KEYS.needsProfileConfirm, '0');
     set({ needsProfileConfirm: false, profileConfirmQueued: true });
     return 'QUEUED';
   },
   async flushProfileConfirm(): Promise<void> {
-    const queued = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
     if (!get().online || get().session !== 'signedIn') return;
-    if (!queued) return recheckProfileAfterRemoval();
+    // Round 6 (5): only the signed-in person's entry; whatever comes back is written only while it is the same session.
+    const mark = sessionMark();
+    const own = await readQueued<QueuedProfileConfirm & { userId?: string }>(KEYS.pendingProfileConfirm, mark.userId).catch(() => undefined);
+    if (own === undefined || !mark.live()) return; // the storage cannot be read now: tried again later
+    if (!own) return recheckProfileAfterRemoval();
+    const { userId: _owner, ...queued } = own;
+    void _owner;
     if (profileAwaitsDecision(queued, Date.now())) return; // the person decides in the Sync centre
     const { idempotencyKey, unknownSince, ...body } = queued;
     if (!idempotencyKey) {
       // Queued by an older build without a key: give it one now and keep it for every later retry.
-      await kv.setJSON(KEYS.pendingProfileConfirm, { ...queued, idempotencyKey: uuid() });
+      await writeQueued(KEYS.pendingProfileConfirm, mark.userId!, { ...queued, idempotencyKey: uuid() });
       return actions.flushProfileConfirm();
     }
     try {
       const result = await api.confirmProfile(body, idempotencyKey);
-      await kv.removeItem(KEYS.pendingProfileConfirm);
+      if (!mark.live()) return;
+      await removeQueued(KEYS.pendingProfileConfirm);
       await applyProfileConfirmed(body, result);
     } catch (e) {
+      if (!mark.live()) return; // round 6 (5): A's late answer never lands in B's session
       // backend b2e4d64: saved by the first attempt → done; the profile as the server has it now
       if (isAlreadySaved(e)) {
-        await kv.removeItem(KEYS.pendingProfileConfirm);
+        await removeQueued(KEYS.pendingProfileConfirm);
         await applyProfileFromServer(body);
         return;
       }
@@ -1577,17 +1622,19 @@ export const actions = {
       // otherwise the server's profile decides: confirmed there with this name and e-mail → done; else it stays
       // queued. A queued correction request is never concluded from the profile (third review of 12f7f38, 7).
       if (isResultUnknown(e)) {
-        if (!(e as ApiError).retryable && (await serverHas(async () => profileOnServerMatches(await api.me(), body)))) {
-          await kv.removeItem(KEYS.pendingProfileConfirm);
+        const found = !(e as ApiError).retryable && (await serverHas(async () => profileOnServerMatches(await api.me(), body)));
+        if (!mark.live()) return;
+        if (found) {
+          await removeQueued(KEYS.pendingProfileConfirm);
           await applyProfileFromServer(body);
         } else if (unknownSince == null) {
-          await kv.setJSON(KEYS.pendingProfileConfirm, { ...queued, unknownSince: Date.now() });
+          await writeQueued(KEYS.pendingProfileConfirm, mark.userId!, { ...queued, unknownSince: Date.now() });
         }
         return;
       }
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
-        await kv.removeItem(KEYS.pendingProfileConfirm);
+        await removeQueued(KEYS.pendingProfileConfirm);
         await kv.setItem(KEYS.needsProfileConfirm, '1');
         set({ needsProfileConfirm: true, profileConfirmQueued: false });
       }
@@ -2382,9 +2429,12 @@ export const actions = {
     if (!config) return 'NONE';
     const body = consentBody(config, disclosureTextVersion(get().bootstrap));
     const idempotencyKey = uuid();
+    const mark = sessionMark();
+    if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
         const consent = await api.trackingConsent(body, idempotencyKey);
+        if (!mark.live()) throw new StaleSessionError(); // round 6 (5)
         await rememberConsent(body);
         await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
         await applyDisclosureAccepted(false);
@@ -2401,18 +2451,23 @@ export const actions = {
         if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
       }
     }
-    await kv.setJSON(KEYS.pendingTrackingConsent, { ...body, idempotencyKey });
+    if (!mark.live()) throw new StaleSessionError();
+    await writeQueued(KEYS.pendingTrackingConsent, mark.userId, { ...body, idempotencyKey });
     set({ consentQueued: true, consentStale: false });
     await applyTrackingConfig(config);
     await applyDisclosureAccepted(true);
     return 'QUEUED';
   },
   async flushTrackingConsent(): Promise<void> {
-    const queued = await kv.getJSON<TrackingConsentRequest & { idempotencyKey: string }>(KEYS.pendingTrackingConsent);
-    if (!queued || !get().online || get().session !== 'signedIn') return;
-    const { idempotencyKey, ...body } = queued;
+    if (!get().online || get().session !== 'signedIn') return;
+    const mark = sessionMark();
+    const queued = await readQueued<TrackingConsentRequest & { idempotencyKey: string; userId?: string }>(KEYS.pendingTrackingConsent, mark.userId).catch(() => null);
+    if (!queued || !mark.live()) return;
+    const { idempotencyKey, userId: _owner, ...body } = queued;
+    void _owner;
     const done = async () => {
-      await kv.removeItem(KEYS.pendingTrackingConsent);
+      if (!mark.live()) return; // round 6 (5): the session changed meanwhile — nothing is written
+      await removeQueued(KEYS.pendingTrackingConsent);
       await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
@@ -2430,9 +2485,10 @@ export const actions = {
         if (!(e as ApiError).retryable && (await serverHas(async () => consentAcceptedOnServer(await api.trackingConfig(), body)))) await done();
         return;
       }
+      if (!mark.live()) return;
       if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
         // The pair is not current any more: ask again (never retried forever), and say why.
-        await kv.removeItem(KEYS.pendingTrackingConsent);
+        await removeQueued(KEYS.pendingTrackingConsent);
         set({ consentQueued: false, consentStale: isStaleConsent(e), disclosureDeferred: false });
         await actions.refreshTrackingConfig();
       }
@@ -2963,7 +3019,8 @@ export const actions = {
    * it the file is opened once more: it opens → nothing is deleted (OPENS_AGAIN); it fails for any reason but an
    * unreadable file (key store locked, key missing or changed, busy, full …) → nothing is deleted (NOT_DELETED). Only
    * then is the file itself deleted (destroyDatabase): wipeDatabase would have to open it first. What only it held is
-   * gone (unsent changes, photos waiting to upload, positions, drafts, comments). The session ends (its profile copy
+   * gone (unsent changes, photos waiting to upload, positions, drafts, comments, and — round 6 (5) — queued profile
+   * confirmations, consents and disclosure answers). The session ends (its profile copy
    * was in the file): the person signs in again. Does nothing unless offered.
    */
   async resetUnreadableDatabase(): Promise<DbResetOutcome> {
@@ -2982,20 +3039,21 @@ export const actions = {
   },
   /** Third review of 12f7f38 (9): a profile correction request that could not be confirmed for about a day. */
   async unconfirmedProfileCorrection(): Promise<{ since: number; fields: string[] } | null> {
-    const q = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm).catch(() => null);
+    const q = await readQueued<QueuedProfileConfirm>(KEYS.pendingProfileConfirm, get().me?.user.id).catch(() => null);
     return q && profileAwaitsDecision(q, Date.now()) ? { since: q.unknownSince!, fields: [...(q.correction?.fields ?? [])] } : null;
   },
   /** The person chose to send it again (it may then be there twice): sent as new, with a new key. */
   async resendProfileCorrection() {
-    const q = await kv.getJSON<QueuedProfileConfirm>(KEYS.pendingProfileConfirm);
-    if (!q) return;
-    await kv.setJSON(KEYS.pendingProfileConfirm, { ...q, unknownSince: null, idempotencyKey: uuid() });
+    const userId = get().me?.user.id;
+    const q = await readQueued<QueuedProfileConfirm>(KEYS.pendingProfileConfirm, userId);
+    if (!q || !userId) return;
+    await writeQueued(KEYS.pendingProfileConfirm, userId, { ...q, unknownSince: null, idempotencyKey: uuid() });
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
     await actions.flushProfileConfirm();
   },
   /** The person removes it from the phone; the profile as the server has it decides again at the next read. */
   async discardProfileCorrection() {
-    await kv.removeItem(KEYS.pendingProfileConfirm);
+    await removeQueued(KEYS.pendingProfileConfirm);
     set((s) => ({ profileConfirmQueued: false, dataVersion: s.dataVersion + 1 }));
     // Round 5 (7): offline (or the read fails) /auth/me decides at the next refresh — flushProfileConfirm, which runs at
     // every start, reconnect and sync, reads it then.
@@ -4155,8 +4213,10 @@ function consentAcceptedOnServer(config: TrackingConfig | null, body: TrackingCo
 async function recheckProfileAfterRemoval(): Promise<void> {
   if ((await kv.getItem(KEYS.profileRecheck).catch(() => null)) !== '1') return;
   if (!get().online || get().session !== 'signedIn') return;
+  const mark = sessionMark();
   try {
     const me = withValidHierarchy(await api.me(), Date.now());
+    if (!mark.live()) return; // round 6 (5)
     await sessionVault.setJSON(KEYS.me, me);
     if (!me.user.profileConfirmedAt) await kv.setItem(KEYS.needsProfileConfirm, '1');
     await kv.removeItem(KEYS.profileRecheck);
@@ -4301,7 +4361,7 @@ export { i18n };
 async function restoreFieldworkState() {
   const [config, queued] = await Promise.all([
     sessionVault.getJSON<TrackingConfig>(KEYS.trackingConfig).catch(() => null),
-    kv.getJSON<TrackingConsentRequest>(KEYS.pendingTrackingConsent).catch(() => null),
+    readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null),
   ]);
   set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null });
 }
@@ -4314,10 +4374,10 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     await stopTracker('NO_CONFIG');
     return;
   }
-  const queued = await kv.getJSON<TrackingConsentRequest>(KEYS.pendingTrackingConsent);
+  const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
   // An offline acceptance of an older pair is no acceptance of the new one: it is dropped and the screen asks again.
   if (queued && !queuedConsentStillCurrent(queued, config)) {
-    await kv.removeItem(KEYS.pendingTrackingConsent);
+    await removeQueued(KEYS.pendingTrackingConsent);
     set({ consentQueued: false, consentStale: true, disclosureDeferred: false });
   }
   const next = withLocalConsent(config, queuedConsentStillCurrent(queued, config) ? queued : null);
