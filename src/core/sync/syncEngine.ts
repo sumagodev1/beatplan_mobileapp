@@ -173,6 +173,9 @@ export class TransportError extends Error {
 }
 
 /** The server's waiting time of a temporary fault (details.retryAfterSeconds), seconds; null without one. */
+/** The longest wait before an op is tried again after a busy answer (Retry-After and its spread together). */
+const MAX_RETRY_WAIT_MS = 15 * 60_000;
+
 function retryAfterOf(details: unknown): number | null {
   const v = details && typeof details === 'object' ? (details as { retryAfterSeconds?: unknown }).retryAfterSeconds : null;
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, 15 * 60) : null;
@@ -807,7 +810,10 @@ export class SyncEngine {
   private async scheduleRetry(op: OutboxOperation, code: string, message?: string, retryAfterSeconds?: number | null) {
     const attempts = op.attempts + 1;
     const jitter = this.deps.jitter ?? Math.random;
-    const wait = retryAfterSeconds && retryAfterSeconds > 0 ? Math.round(retryAfterSeconds * 1000 * (1 + jitter())) : backoffDelayMs(attempts, { jitter: this.deps.jitter });
+    // Third review of 12f7f38 (4): at most 15 minutes in all, the random spread included — the spread lies between the
+    // server's wait and twice it, as far as the 15 minutes leave room.
+    const asked = retryAfterSeconds && retryAfterSeconds > 0 ? Math.min(retryAfterSeconds * 1000, MAX_RETRY_WAIT_MS) : null;
+    const wait = asked !== null ? Math.round(asked + Math.min(asked, MAX_RETRY_WAIT_MS - asked) * jitter()) : backoffDelayMs(attempts, { jitter: this.deps.jitter });
     await this.deps.store.update(op.operationId, {
       status: 'QUEUED',
       attempts,

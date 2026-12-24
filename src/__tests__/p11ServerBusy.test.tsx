@@ -64,18 +64,18 @@ describe('http: Retry-After', () => {
 });
 
 describe('sync: a busy server is a temporary fault', () => {
-  function world(answers: ('BUSY' | 'OK')[]) {
+  function world(answers: ('BUSY' | 'OK')[], busy: { retryAfterSeconds: number; jitter: number } = { retryAfterSeconds: 2, jitter: 0.25 }) {
     let clock = 1_000_000;
     const sent: string[][] = [];
     const store = new MemoryOutboxStore();
     let n = 0;
     const e = new SyncEngine({
-      store, uuid: () => `op-${++n}`, now: () => clock, jitter: () => 0.25, cursors: new MemoryCursorStore(), datasets: [],
+      store, uuid: () => `op-${++n}`, now: () => clock, jitter: () => busy.jitter, cursors: new MemoryCursorStore(), datasets: [],
       applier: { async onAccepted() {}, async applyServerRecord() {}, async applyChanges() {}, async resetDataset() {} },
       transport: {
         async push(ops) {
           sent.push(ops.map((o) => o.operationId));
-          if (answers.shift() === 'BUSY') throw new TransportError('INTERNAL_ERROR', 'busy', true, { reason: 'SERVER_BUSY', retryAfterSeconds: 2 });
+          if (answers.shift() === 'BUSY') throw new TransportError('INTERNAL_ERROR', 'busy', true, { reason: 'SERVER_BUSY', retryAfterSeconds: busy.retryAfterSeconds });
           return ops.map((o) => ({ operationId: o.operationId, status: 'ACCEPTED' as const, serverVersion: 1 }));
         },
         async pull() {
@@ -100,6 +100,18 @@ describe('sync: a busy server is a temporary fault', () => {
     await w.e.syncNow({ pull: false });
     expect(w.sent).toEqual([[op.operationId], [op.operationId]]);
     expect((await w.store.listAll()).filter((o) => o.status !== 'SYNCED')).toEqual([]);
+  });
+  it.each([
+    [900, 1, 15],
+    [3600, 1, 15],
+    [600, 1, 15],
+    [600, 0, 10],
+    [300, 1, 10],
+  ])('third review of 12f7f38 (4): Retry-After %i s, spread %f → %i minutes; never more than 15 in all', async (ra, jitter, minutes) => {
+    const w = world(['BUSY'], { retryAfterSeconds: ra, jitter });
+    await w.e.enqueue({ entity: 'customer', entityId: 'c1', op: 'CREATE', payload: { name: 'A' }, baseVersion: null, clientTime: new Date(w.now()).toISOString() });
+    await w.e.syncNow({ pull: false }).catch(() => undefined);
+    expect(((await w.store.listAll())[0]!.nextAttemptAt! - 1_000_000) / 60_000).toBe(minutes);
   });
 });
 
