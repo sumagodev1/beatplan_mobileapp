@@ -197,7 +197,9 @@
     "checkOutConfirmOpenDay_one": "{{date}} के लिए आपका चेक-आउट हो जाएगा। 1 {{visit}} अभी चल रही है।",
     "checkOutConfirmOpenDay_other": "{{date}} के लिए आपका चेक-आउट हो जाएगा। {{count}} {{visits}} अभी चल रही हैं।",
     "breaksNoTimes": "इस दिन के ब्रेक के समय इस फ़ोन पर नहीं हैं; ऊपर का कुल समय सर्वर से है।",
-    "leaveOnDay": "इस दिन के लिए {{leave}} दर्ज है: {{type}}"
+    "leaveOnDay": "इस दिन के लिए {{leave}} दर्ज है: {{type}}",
+    "checkOutNotOnServer": "{{time}} का आपका चेक-आउट इस फ़ोन पर है, अभी सर्वर पर नहीं: सर्वर ने इसे ऐसे नहीं लिया। सिंक › समस्याएँ में आप इसके साथ {{attendance}} सुधार का अनुरोध कर सकते हैं।",
+    "checkOutNotOnServerOpen": "सिंक › समस्याएँ खोलें"
   },
   "beat": {
     "title": "{{beat}} — आज",
@@ -642,7 +644,8 @@
     "keepServerCheckOutTitle": "सर्वर का चेक-आउट रखें?",
     "keepServerCheckOutBody": "सर्वर पर {{date}} का आपका चेक-आउट {{serverTime}} रहेगा। इस फ़ोन पर दर्ज {{phoneTime}} का चेक-आउट हटा दिया जाएगा, साथ में चेक-इन और उस दिन के बाकी बदलाव जो इस फ़ोन पर रुके हैं। इसे वापस नहीं किया जा सकता।",
     "keepServerCheckOutConfirm": "{{phoneTime}} हटाएँ",
-    "keepServerCheckOutChanged": "इस बीच सर्वर पर {{date}} का दिन बदल गया, इसलिए कुछ नहीं हटाया गया। कार्ड फिर से देखें।"
+    "keepServerCheckOutChanged": "इस बीच सर्वर पर {{date}} का दिन बदल गया, इसलिए कुछ नहीं हटाया गया। कार्ड फिर से देखें।",
+    "keepServerCheckOutNotRead": "सर्वर पर {{date}} का दिन फिर से पढ़ा नहीं जा सका, इसलिए कुछ नहीं हटाया गया। कनेक्शन ठीक होने पर फिर से कोशिश करें।"
   },
   "status": {
     "NOT_SYNCED": "सिंक नहीं हुआ",

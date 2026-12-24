@@ -76,6 +76,11 @@ export type BufferState = {
   holds?: HeldDay[] | null;
   /** Simulator round 4 H1: when the server last STORED points (an answer with `stored` > 0) — "sent" means accepted. */
   lastAcceptedAt?: number | null;
+  /**
+   * Simulator round 8 T1: times the person was not at work by this phone — after a check-out still on the phone (until
+   * the next check-in, if any). Points in them are deleted and never sent (also by the background task, from the state).
+   */
+  offDuty?: SampleRange[] | null;
 };
 export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
 /** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
@@ -89,6 +94,10 @@ export const MAX_HELD_DAYS = 62;
 /** The holds in force at `now` (expired ones end by themselves). */
 export function activeHolds(st: Pick<BufferState, 'holds'>, now: number): HeldDay[] {
   return (st.holds ?? []).filter((h) => h.expiresAt > now);
+}
+/** Round 8 T1: what an upload leaves out — the held days and the off-duty times. */
+function notToSend(st: Pick<BufferState, 'holds' | 'offDuty'>, now: number): SampleRange[] {
+  return [...activeHolds(st, now), ...(st.offDuty ?? [])];
 }
 export const retryPauseMs = (failures: number) => Math.min(UPLOAD_EVERY_MS, RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
 
@@ -202,6 +211,25 @@ export class GpsBuffer {
   }
 
   /**
+   * Simulator round 8 T1: the off-duty times now (after a check-out still on the phone). Points recorded in them, not
+   * sent yet, are deleted now; the ranges are kept with the state so no upload (foreground or background) sends one.
+   */
+  async setOffDuty(ranges: readonly SampleRange[]): Promise<number> {
+    const next = [...ranges].sort((a, b) => (a.from < b.from ? -1 : 1));
+    return this.withState(async (st) => {
+      let removed = 0;
+      if (next.length) {
+        const from = next[0]!.from;
+        const gone = (await this.store.since(from, this.deps.cap ?? BUFFER_CAP)).filter((r) => r.sentAt == null && next.some((x) => inRange(r.t, x))).map((r) => r.id);
+        if (gone.length) await this.store.remove(gone);
+        removed = gone.length;
+      }
+      const same = JSON.stringify(st.offDuty ?? []) === JSON.stringify(next);
+      return same ? { out: removed } : { next: { ...st, offDuty: next }, out: removed };
+    });
+  }
+
+  /**
    * Should an upload run now? PHASE10 §2.2: at 200 waiting points or 15 minutes after the last upload (the first point
    * of a day goes at once) — except during the pause after a failed upload (P10-S8).
    * Simulator round 3 T2: also when the oldest waiting point is 15 minutes old (the OS handed over a held batch just
@@ -210,7 +238,7 @@ export class GpsBuffer {
   async due(): Promise<boolean> {
     const st = await this.store.getState();
     const now = this.deps.now();
-    const held = activeHolds(st, now);
+    const held = notToSend(st, now);
     const waiting = await this.store.count(held);
     if (!waiting) return false;
     if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
@@ -253,7 +281,7 @@ export class GpsBuffer {
     for (let i = 0; i < maxBatches; i++) {
       const flight = await this.withState(async (st) => {
         if (st.inFlight) return { out: st.inFlight };
-        const next = await this.store.oldest(BATCH_MAX, activeHolds(st, this.deps.now()));
+        const next = await this.store.oldest(BATCH_MAX, notToSend(st, this.deps.now()));
         if (!next.length) return { out: null };
         const f: InFlight = { batchId: this.deps.uuid(), ids: next.map((s) => s.id), dropped: st.droppedPending };
         return { next: { ...st, inFlight: f, droppedPending: 0 }, out: f };
@@ -261,7 +289,7 @@ export class GpsBuffer {
       if (!flight) {
         // Nothing left to send: a flush asked for at the end of tracking is done. Code review re-check P3: held points
         // (they go later, when their day is on the server) do not keep it on — else every new point went on its own.
-        await this.withState(async (st) => (st.flush && !(await this.store.count(activeHolds(st, this.deps.now()))) ? { next: { ...st, flush: false }, out: null } : { out: null }));
+        await this.withState(async (st) => (st.flush && !(await this.store.count(notToSend(st, this.deps.now()))) ? { next: { ...st, flush: false }, out: null } : { out: null }));
         break;
       }
       const rows = await this.store.byIds(flight.ids);

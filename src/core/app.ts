@@ -2036,8 +2036,12 @@ export const actions = {
    */
   async keepServerCheckOut(checkInOperationId: string, seen: EarlierCheckOut): Promise<'REMOVED' | 'CHANGED'> {
     if (!get().online) throw new ApiError('NETWORK_ERROR', 'Removing needs a connection', true);
+    // Review of 50789b7: a run in flight may have read the day already — wait for it, then read the day again; a read
+    // that failed (the run, or only the attendance data) removes nothing.
+    if (!(await engine.whenIdle(SYNC_STOP_TIMEOUT_MS))) throw new ApiError('NETWORK_ERROR', 'The day could not be read', true);
     await engine.refetchDataset('attendance');
-    await actions.syncNow(true);
+    const report = await actions.syncNow(true);
+    if (!report || report.error || report.skipped || report.skippedDatasets?.includes('attendance')) throw new ApiError('NETWORK_ERROR', 'The day could not be read', true);
     const all = await engine.listOperations();
     const target = all.find((o) => o.operationId === checkInOperationId);
     if (!target || target.entity !== 'attendance' || target.op !== 'CREATE' || typeof target.payload.date !== 'string') return 'CHANGED';
@@ -3947,7 +3951,12 @@ async function crossDependency(op: NewOperation): Promise<string | null> {
   // Code review H1 #1: only when the organization asks for attendance before visits (a visit that needs none never
   // waits for — nor is refused with — a check-in the server did not take).
   if (op.entity === 'visit' && get().bootstrap?.policy?.visit?.requireAttendance !== false) {
-    const dayId = (await actions.workingDay()).day?.id;
+    const w = (await actions.workingDay()).day;
+    // Round 8 T1: the working day may now be the phone's own row (its check-out still here) while the server took the
+    // day by a correction — a visit then waits for nothing refused for good on it (as before the rule: the server's row)
+    const wCreate = w ? (await engine.unsyncedOpsFor(w.id)).find((o) => o.op === 'CREATE') : undefined;
+    const serverHasIt = !!w && !!wCreate && refusedForGood(wCreate) && (await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, w.date)).some((d) => d.date === w.date);
+    const dayId = serverHasIt ? undefined : w?.id;
     add(dayId);
     // Review M11: a visit waits for today's "Start field work" that has not reached the server yet (never in the
     // same batch: the engine sends a child only after its parent is SYNCED).
@@ -4502,14 +4511,42 @@ async function holdInputsKey(): Promise<string | null> {
   );
   return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}|${canRequestCorrection(get().bootstrap)}` : null;
 }
+let offDutyNow: { from: string; until: string | null }[] = [];
 async function reconcileTrackingHold(): Promise<void> {
   const key = await holdInputsKey().catch(() => null);
-  if (key !== null && key === holdsKey) return;
+  // round 8 T1: points recorded since in an off-duty time go too (the ranges change only with the inputs)
+  if (key !== null && key === holdsKey) return void (await gpsBuffer().setOffDuty(offDutyNow));
   const [ops, rows] = await Promise.all([engine.listOperations(), repos.fieldRecords.list('attendance_correction').catch(() => [])]);
   const checkInDates = ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.status !== 'SYNCED').map((o) => String(o.payload.date ?? '')).filter(Boolean).sort();
   const days = checkInDates.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, checkInDates[0]!) : [];
   await gpsBuffer().setHolds(trackingHolds(ops, correctionStatesOf(ops, rows), new Set(days.map((d) => d.date)), get().trackingConfig?.rawRetentionDays ?? null, Date.now(), correctionOpenOn()));
+  // Round 8 T1: after a check-out still on the phone the person is not at work — those points are deleted, never sent
+  const outs = ops.filter(isUnsentCheckOut).map(checkOutAt).filter(Boolean).sort();
+  // (the UTC date of a check-out is never after the organization's date of it)
+  const later = outs.length ? await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, outs[0]!.slice(0, 10)).catch(() => []) : [];
+  offDutyNow = offDutyRanges(ops, later.map((d) => d.checkInAt));
+  await gpsBuffer().setOffDuty(offDutyNow);
   holdsKey = key;
+}
+/** Round 8 T1: the person's own check-out, on this phone and not discarded (waiting, held or refused). */
+function isUnsentCheckOut(o: OutboxOperation): boolean {
+  return o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true && o.status !== 'SYNCED';
+}
+/**
+ * Round 8 T1: from each such check-out until the next check-in after it (this phone's or the server's), if any. A
+ * check-out the person removed is SYNCED/DISCARDED and makes no range (the day is open again).
+ */
+export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly string[]): { from: string; until: string | null }[] {
+  const ins = [
+    ...ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string').map((o) => String(o.payload.checkInAt)),
+    ...serverCheckIns,
+  ].map((t) => new Date(Date.parse(t)).toISOString());
+  return ops.filter(isUnsentCheckOut).flatMap((o) => {
+    const at = Date.parse(checkOutAt(o));
+    if (!Number.isFinite(at)) return [];
+    const next = ins.filter((t) => Date.parse(t) > at).sort()[0] ?? null;
+    return [{ from: new Date(at).toISOString(), until: next }];
+  });
 }
 /** Simulator round 6 R1: the organization's correction window (policy attendance.correctionWindowDays). */
 function correctionWindowDays(): unknown {

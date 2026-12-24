@@ -185,6 +185,8 @@ function AttendanceScreen() {
     }
   }
 
+  // Round 8 T1: a check-out the server did not take as it is (refused, in conflict, blocked) stays the day's end here
+  const outNotSent = !!att?.checkOutAt && (['FAILED', 'CONFLICT', 'BLOCKED_BY_POLICY'] as string[]).includes(att.syncStatus);
   const action = !canMark ? undefined : !att?.checkInAt ? (
     <CtaBar testID="attendance-check-in" icon="location" title={t('attendance.checkIn')} subtitle={dayLabel} loading={busy} disabled={blockedOffline} onPress={() => fieldAction(() => mark('in'))} />
   ) : !att.checkOutAt ? (
@@ -228,6 +230,12 @@ function AttendanceScreen() {
           <Body style={{ fontWeight: '700' }}>{t('attendance.closedDayTitle')}</Body>
           {closedOps.map((o) => <ClosedDayNotice key={o.operationId} op={o} testID={`attendance-closed-day-${o.op === 'UPDATE' ? 'checkout' : 'break'}`} />)}
         </Card>
+      ) : att?.checkOutAt && outNotSent ? (
+        // Simulator round 8 T1: the check-out is on this phone only (refused or held): the day is not open again here
+        <Card testID="attendance-checkout-not-on-server">
+          <Body>{t('attendance.checkOutNotOnServer', { time: formatTime(att.checkOutAt, i18n.language) })}</Body>
+          <Button testID="attendance-checkout-issues" icon="sync" variant="secondary" title={t('attendance.checkOutNotOnServerOpen')} onPress={() => router.navigate('/(app)/(tabs)/sync')} />
+        </Card>
       ) : att?.checkOutAt && att.syncStatus !== 'SYNCED' ? (
         <Body muted testID="attendance-checkout-waiting">{t('attendance.checkOutWaiting')}</Body>
       ) : null}
@@ -261,7 +269,7 @@ function AttendanceScreen() {
       ) : null}
       {blockedOffline && canMark ? <Body muted>{t('attendance.offlineNotAllowed')}</Body> : null}
       {!canMark && !(att?.checkInAt && att.checkOutAt) ? <Body testID="attendance-view-only" muted>{t('authz.viewOnly')}</Body> : null}
-      {att?.checkInAt && att.checkOutAt ? (
+      {att?.checkInAt && att.checkOutAt && !outNotSent ? (
         <Card>
           <Row style={{ gap: spacing.md }}>
             <IconChip name="check" size={40} tone="success" />

@@ -21,6 +21,20 @@ type R = Record<string, unknown>;
 const SYNC_STATUS_SQL = (alias: string) =>
   `COALESCE((SELECT o.status FROM outbox o WHERE o.entity_id = ${alias}.id ORDER BY o.seq DESC LIMIT 1), 'SYNCED') AS sync_status`;
 
+/**
+ * Simulator round 8 T1 — THE rule for "is the person at work": a day row is closed on this phone while the person's
+ * own check-out of that date is on the phone and not discarded (waiting, held or refused: any status but SYNCED; a
+ * removed one is SYNCED/DISCARDED) and was made at or after this row's check-in. So the server's copy of a day opened by
+ * a correction (no check-out yet) is not open while the phone holds the check-out; a later check-in of the same date
+ * (a second session), the next day, and a night shift's own date stay as they are. Used by openDay / forDate, i.e. by
+ * workingDay and everything built on it (tracking, Attendance, Home, breaks, field work, visit steps).
+ */
+export const CLOSED_ON_PHONE_SQL = (alias: string) =>
+  `EXISTS (SELECT 1 FROM outbox co LEFT JOIN attendance cb ON cb.id = co.entity_id
+     WHERE co.entity = 'attendance' AND co.op <> 'CREATE' AND co.status <> 'SYNCED' AND json_extract(co.payload, '$.checkOut') = 1
+       AND COALESCE(cb.date, (SELECT json_extract(cc.payload, '$.date') FROM outbox cc WHERE cc.entity = 'attendance' AND cc.entity_id = co.entity_id AND cc.op = 'CREATE' LIMIT 1)) = ${alias}.date
+       AND COALESCE(json_extract(co.local_change, '$.checkOutAt'), co.client_time) >= ${alias}.check_in_at)`;
+
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
 /** A visit's stop number starts at 1; the server sends 0 for an unplanned visit (no stop) — treat it as none. */
 const stopNo = (v: unknown) => {
@@ -469,7 +483,9 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       // closed ABSENT / WEEKLY_OFF / HOLIDAY) has its own id; should the placeholder come back with a pull before the
       // check-in is sent, the row with the check-in is the day (never the placeholder, never two days).
       const r = await d.getFirstAsync<R>(
-        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql} ORDER BY a.check_in_at IS NULL, a.user_id IS NULL, a.updated_at DESC LIMIT 1`,
+        // Round 8 T1: a row that looks open but whose day the phone checked out (the server's copy) is never the day.
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.date = ?${m.sql}
+           ORDER BY (a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND ${CLOSED_ON_PHONE_SQL('a')}), a.check_in_at IS NULL, a.user_id IS NULL, a.updated_at DESC LIMIT 1`,
         [date, ...m.args],
       );
       return r ? attendanceFromRow(r) : null;
@@ -477,12 +493,14 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     /**
      * P10-S1: the latest day still open on this phone (checked in, no check-out — a queued offline check-out counts as
      * one), on or before `maxDate`: a night shift or a day left open past midnight. Only the person's own days.
+     * Round 8 T1: never a row closed on the phone (CLOSED_ON_PHONE_SQL).
      */
     async openDay(maxDate: string, me: string | null | undefined) {
       const d = await db();
       const m = mineSql(me);
       const r = await d.getFirstAsync<R>(
-        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ?${m.sql} ORDER BY a.date DESC LIMIT 1`,
+        `SELECT a.*, ${SYNC_STATUS_SQL('a')} FROM attendance a WHERE a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND a.date <= ?${m.sql}
+           AND NOT ${CLOSED_ON_PHONE_SQL('a')} ORDER BY a.date DESC LIMIT 1`,
         [maxDate, ...m.args],
       );
       return r ? attendanceFromRow(r) : null;

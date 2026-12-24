@@ -384,7 +384,8 @@ function KeepServerCheckOut({ checkIn, earlier, date }: { checkIn: OutboxOperati
       const outcome = await actions.keepServerCheckOut(checkIn.operationId, earlier);
       if (outcome === 'CHANGED') Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutChanged', { date }));
     } catch {
-      Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.discardNeedsConnection'));
+      // offline, or the server's day could not be read again: nothing was removed (never the error's own text)
+      Alert.alert(t('sync.keepServerCheckOutTitle'), t('sync.keepServerCheckOutNotRead', { date }));
     } finally {
       setBusy(false);
     }
