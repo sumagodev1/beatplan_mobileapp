@@ -376,10 +376,13 @@ export function createMockFieldwork(deps: {
     const consent = await consentState(s, u.id);
     const p = deps.gpsPolicy();
     const mode = typeof p.mode === 'string' ? p.mode : 'CHECKIN_ONLY';
+    const periodicMinutes = 10;
     return {
-      mode, periodicMinutes: 10, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
+      mode, periodicMinutes, liveSeconds: null, accuracyThresholdM: 100, trackingDays: 'WORK_DAYS', trackingStart: '09:00', trackingEnd: '19:00',
       workWindowOnly: p.workWindowOnly !== false, mockLocationAction: 'FLAG', active: false,
-      inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent, uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: iso(),
+      inactiveReason: consent.accepted ? 'NOT_CHECKED_IN' : 'CONSENT_REQUIRED', consent,
+      // as the server's uploadEveryMinutes (tracking-policy.ts): Live every minute, else the interval up to 15
+      uploadEveryMinutes: mode === 'LIVE' ? 1 : mode === 'CHECKIN_ONLY' || mode === 'DISABLED' ? 15 : Math.max(1, Math.min(15, periodicMinutes)), batchMaxSamples: 500, serverTime: iso(),
       // Code review H1 #6 (server): points older than this are dropped (policy gps.rawRetentionDays).
       rawRetentionDays: 90,
     };

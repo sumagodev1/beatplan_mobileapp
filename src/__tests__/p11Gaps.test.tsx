@@ -22,7 +22,7 @@ import type { BreakState } from '../core/fieldwork/breaks';
 import { KEYS } from '../core/storage';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
-import { loadTrackingWindow, trackingBuffer } from '../core/tracking/sink';
+import { loadTrackingWindow, trackingBuffer, trackingStore } from '../core/tracking/sink';
 import * as appModule from '../core/app';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { orgTimeZone, zonedParts } from '../core/orgTime';
@@ -539,6 +539,19 @@ describe('second review of 7eb7d14..db2af86 (4): a check-out the server accepted
     await trackingOn();
     await actions.uploadGps(true); // the hold is decided again before anything is sent
     expect(mem.rows.filter((x) => after.includes(x.t) && x.sentAt != null).length).toBe(1);
+  });
+});
+
+describe('Android report 1 K8: uploads follow the server\'s uploadEveryMinutes', () => {
+  it('a Live policy (every minute) reaches the buffer\'s state, where the app and the background task read it', async () => {
+    const base = await trackingOn();
+    jest.spyOn(api, 'trackingConfig').mockResolvedValue({ ...base, mode: 'LIVE', liveSeconds: 60, uploadEveryMinutes: 1 });
+    useApp.setState({ online: true });
+    await actions.refreshTrackingConfig();
+    expect((await trackingStore().getState()).uploadEveryMs).toBe(60_000);
+    jest.spyOn(api, 'trackingConfig').mockResolvedValue({ ...base, mode: 'PERIODIC', uploadEveryMinutes: 15 });
+    await actions.refreshTrackingConfig();
+    expect((await trackingStore().getState()).uploadEveryMs).toBe(15 * 60_000);
   });
 });
 

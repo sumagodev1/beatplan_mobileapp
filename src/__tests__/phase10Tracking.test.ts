@@ -6,7 +6,7 @@
 import { createMockFieldwork } from '../core/api/mockFieldwork';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import type { BackgroundSample } from '../core/native/types';
-import { BATCH_MAX, GpsBuffer, MemorySampleStore, UPLOAD_AT, UPLOAD_EVERY_MS, wireSample, type BatchWire } from '../core/tracking/buffer';
+import { BATCH_MAX, GpsBuffer, MemorySampleStore, UPLOAD_AT, UPLOAD_EVERY_MS, uploadEveryMsOf, wireSample, type BatchWire } from '../core/tracking/buffer';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision } from '../core/tracking/tracker';
 
 const sample = (i: number, over: Partial<BackgroundSample> = {}): BackgroundSample => ({
@@ -183,6 +183,33 @@ describe('GPS buffer', () => {
     await buf.upload(ok, 'mock');
     await buf.add(Array.from({ length: UPLOAD_AT }, (_, i) => sample(10 + i)));
     expect(await buf.due()).toBe(true);
+  });
+
+  it('Android report 1 K8: Live mode follows the server\'s uploadEveryMinutes (1): a minute after the last upload is due', async () => {
+    const { buf, tick } = mk();
+    await buf.setUploadEvery(1);
+    await buf.add([sample(1)]);
+    await buf.upload(ok, 'mock');
+    tick(30_000);
+    await buf.add([sample(3630)]); // a fresh point
+    expect(await buf.due()).toBe(false);
+    tick(30_000);
+    expect(await buf.due()).toBe(true); // 1 minute, not 15
+    await buf.upload(ok, 'mock');
+    // the value is kept in the buffer's state, where the background task reads it as well
+    const again = new GpsBuffer((buf as unknown as { store: MemorySampleStore }).store, { uuid: () => 'x', now: () => Date.parse('2026-12-22T05:01:00Z') + 60_000 });
+    await buf.add([sample(3700)]);
+    expect(await again.due()).toBe(true);
+    // bounded 1 … 15 minutes; nothing named → 15
+    expect(uploadEveryMsOf(0.1)).toBe(60_000);
+    expect(uploadEveryMsOf(60)).toBe(UPLOAD_EVERY_MS);
+    expect(uploadEveryMsOf(null)).toBeNull();
+    await buf.setUploadEvery(null);
+    tick(2 * 60_000);
+    await buf.upload(ok, 'mock');
+    tick(60_000);
+    await buf.add([sample(3900)]);
+    expect(await buf.due()).toBe(false);
   });
 
   it('wire rows: unknown accuracy → 9999, out-of-range optional values omitted, mock flagged', () => {

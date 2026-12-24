@@ -4030,6 +4030,8 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
   const next = withLocalConsent(config, queuedConsentStillCurrent(queued, config) ? queued : null);
   await sessionVault.setJSON(KEYS.trackingConfig, next).catch(() => undefined);
   set({ trackingConfig: next });
+  // Android report 1 K8: uploads follow the server's interval (Live: every minute), also from the background task
+  await gpsBuffer().setUploadEvery(next.uploadEveryMinutes).catch(() => undefined);
   // PHASE10 §2.2: a policy / consent change starts or stops the background tracker.
   if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined);
 }

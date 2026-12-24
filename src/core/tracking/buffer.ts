@@ -97,7 +97,16 @@ export type BufferState = {
    * the next check-in, if any). Points in them are deleted and never sent (also by the background task, from the state).
    */
   offDuty?: SampleRange[] | null;
+  /**
+   * Android report 1 K8: the server's `uploadEveryMinutes` (Live: 1) as ms — kept in the state so the background task
+   * follows it too. Absent: UPLOAD_EVERY_MS.
+   */
+  uploadEveryMs?: number | null;
 };
+/** K8: the server's upload interval in ms, bounded to 1 … 15 minutes; null when it names none. */
+export function uploadEveryMsOf(minutes: unknown): number | null {
+  return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? Math.min(UPLOAD_EVERY_MS, Math.max(60_000, Math.round(minutes * 60_000))) : null;
+}
 export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
 /** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
 export const RETRY_FIRST_MS = 2 * 60_000;
@@ -250,7 +259,7 @@ export class GpsBuffer {
   }
 
   /**
-   * Should an upload run now? PHASE10 §2.2: at 200 waiting points or 15 minutes after the last upload (the first point
+   * Should an upload run now? PHASE10 §2.2: at 200 waiting points or the server's interval (default 15 minutes; K8) after the last upload (the first point
    * of a day goes at once) — except during the pause after a failed upload (P10-S8).
    * Simulator round 3 T2: also when the oldest waiting point is 15 minutes old (the OS handed over a held batch just
    * after an upload: those points do not wait another round), and when tracking ended (`flush`).
@@ -262,9 +271,11 @@ export class GpsBuffer {
     const waiting = await this.store.count(held);
     if (!waiting) return false;
     if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
-    if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= UPLOAD_EVERY_MS) return true;
+    // Android report 1 K8: the server's interval (Live mode: every minute), else 15 minutes
+    const every = st.uploadEveryMs ?? UPLOAD_EVERY_MS;
+    if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= every) return true;
     const oldest = Date.parse((await this.store.oldest(1, held))[0]?.t ?? '');
-    return Number.isFinite(oldest) && now - oldest >= UPLOAD_EVERY_MS;
+    return Number.isFinite(oldest) && now - oldest >= every;
   }
 
   /** The days held now (code review H1 #6). */
@@ -276,6 +287,12 @@ export class GpsBuffer {
   async requestFlush(): Promise<void> {
     if (!(await this.store.count(activeHolds(await this.store.getState(), this.deps.now())))) return;
     await this.withState(async (st) => ({ next: { ...st, flush: true }, out: null }));
+  }
+
+  /** K8: follow the server's upload interval (null: the default 15 minutes). */
+  async setUploadEvery(minutes: unknown): Promise<void> {
+    const ms = uploadEveryMsOf(minutes);
+    await this.withState(async (st) => ((st.uploadEveryMs ?? null) === ms ? { out: null } : { next: { ...st, uploadEveryMs: ms }, out: null }));
   }
 
   /** Back online (or the person tapped Send now): the pause after a failed upload ends. */
