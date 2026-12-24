@@ -1,6 +1,6 @@
 import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
 import { JOINED_BY_ME_SQL } from '../fieldwork/visitWire';
-import { closedDayOp } from '../fieldwork/breaks';
+import { closedDayOp, EARLY_CHECK_OUT_SQL } from '../fieldwork/breaks';
 import { isFinalRefusal } from '../sync/refusals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
@@ -28,10 +28,13 @@ const SYNC_STATUS_SQL = (alias: string) =>
  * a correction (no check-out yet) is not open while the phone holds the check-out; a later check-in of the same date
  * (a second session), the next day, and a night shift's own date stay as they are. Used by openDay / forDate, i.e. by
  * workingDay and everything built on it (tracking, Attendance, Home, breaks, field work, visit steps).
+ * Review of 47f1fda: never a check-out refused as earlier than an event of the day (BEFORE_LAST_EVENT): the server's
+ * day stays open and the phone opens it again (reopenEarlyCheckOuts) — the person is still at work and checks out again.
  */
 export const CLOSED_ON_PHONE_SQL = (alias: string) =>
   `EXISTS (SELECT 1 FROM outbox co LEFT JOIN attendance cb ON cb.id = co.entity_id
      WHERE co.entity = 'attendance' AND co.op <> 'CREATE' AND co.status <> 'SYNCED' AND json_extract(co.payload, '$.checkOut') = 1
+       AND NOT ${EARLY_CHECK_OUT_SQL('co')}
        AND COALESCE(cb.date, (SELECT json_extract(cc.payload, '$.date') FROM outbox cc WHERE cc.entity = 'attendance' AND cc.entity_id = co.entity_id AND cc.op = 'CREATE' LIMIT 1)) = ${alias}.date
        AND COALESCE(json_extract(co.local_change, '$.checkOutAt'), co.client_time) >= ${alias}.check_in_at)`;
 

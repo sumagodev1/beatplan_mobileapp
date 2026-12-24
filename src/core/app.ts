@@ -4530,7 +4530,8 @@ async function reconcileTrackingHold(): Promise<void> {
 }
 /** Round 8 T1: the person's own check-out, on this phone and not discarded (waiting, held or refused). */
 function isUnsentCheckOut(o: OutboxOperation): boolean {
-  return o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true && o.status !== 'SYNCED';
+  // review of 47f1fda: an early check-out (BEFORE_LAST_EVENT) leaves the day open — same meaning as CLOSED_ON_PHONE_SQL
+  return o.entity === 'attendance' && o.op !== 'CREATE' && o.payload.checkOut === true && o.status !== 'SYNCED' && !earlyCheckOut(o);
 }
 /**
  * Round 8 T1: from each such check-out until the next check-in after it (this phone's or the server's), if any. A

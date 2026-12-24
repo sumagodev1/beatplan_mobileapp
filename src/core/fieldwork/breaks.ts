@@ -162,6 +162,17 @@ export function earlyCheckOut(op: Pick<OutboxOperation, 'entity' | 'op' | 'statu
   const issues = (op.lastErrorDetails as { issues?: unknown } | null | undefined)?.issues;
   return Array.isArray(issues) && issues.some((i) => (i as { code?: unknown } | null)?.code === 'BEFORE_LAST_EVENT');
 }
+/**
+ * Review of 47f1fda: `earlyCheckOut` as SQL over an outbox row (alias `o`), for the "closed on this phone" rule
+ * (repositories CLOSED_ON_PHONE_SQL). The two must mean the same; a test runs both over the same rows.
+ */
+export const EARLY_CHECK_OUT_SQL = (o: string) =>
+  `(${o}.entity = 'attendance' AND ${o}.op = 'UPDATE' AND ${o}.status = 'FAILED' AND ${o}.last_error_code = 'VALIDATION_FAILED'
+     AND json_extract(${o}.payload, '$.checkOut') IS NOT NULL AND json_extract(${o}.payload, '$.checkOut') NOT IN (0, '')
+     AND CASE WHEN json_valid(${o}.last_error_details) AND json_type(${o}.last_error_details, '$.issues') = 'array'
+       THEN EXISTS (SELECT 1 FROM json_each(${o}.last_error_details, '$.issues') ei
+         WHERE (CASE WHEN ei.type = 'object' THEN json_extract(ei.value, '$.code') END) = 'BEFORE_LAST_EVENT')
+       ELSE 0 END)`;
 
 /**
  * A check-out (or break action) sent for a day the server had already closed — the automatic check-out at the day's

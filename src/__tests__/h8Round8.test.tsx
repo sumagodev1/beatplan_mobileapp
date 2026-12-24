@@ -29,6 +29,7 @@ import * as appModule from '../core/app';
 import { KEYS } from '../core/storage';
 import { sessionVault } from '../core/db/sessionVault';
 import { MemorySampleStore } from '../core/tracking/buffer';
+import { EARLY_CHECK_OUT_SQL, earlyCheckOut } from '../core/fieldwork/breaks';
 import { loadTrackingWindow, persistSamples, trackingBuffer } from '../core/tracking/sink';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 
@@ -426,4 +427,99 @@ describe('review of 50789b7: the server\'s day must be read again before "keep" 
     expect(after.find((o) => o.operationId === out.operationId)?.status).toBe('FAILED');
     view.unmount();
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review of 47f1fda: a check-out refused as earlier than an event of the day (BEFORE_LAST_EVENT) leaves the day open
+// ---------------------------------------------------------------------------------------------------------------
+const earlyAnswer = (op: PushRequestItem): PushResult | null =>
+  op.entity === 'attendance' && (op.payload as { checkOut?: boolean })?.checkOut
+    ? ({ operationId: op.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'The check-out is earlier than an event already recorded for the day', details: { issues: [{ path: 'clientTime', code: 'BEFORE_LAST_EVENT', params: {} }] } } } as unknown as PushResult)
+    : null;
+
+describe('review of 47f1fda: an early check-out (BEFORE_LAST_EVENT) never counts as "not at work"', () => {
+  it('the SQL and the JS meaning of "early" agree on every kind of row', async () => {
+    const d = await getDb();
+    const issues = (code: unknown) => JSON.stringify({ issues: [{ path: 'clientTime', code }] });
+    const rows: [string, string, string, string, string | null, string | null][] = [
+      // op, status, payload, error code, error details, label
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', issues('BEFORE_LAST_EVENT'), 'early'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', JSON.stringify({ issues: ['x', 5, null, { code: 'BEFORE_LAST_EVENT' }] }), 'mixed issues'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', issues('OTHER'), 'other issue'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', JSON.stringify({ issues: 'BEFORE_LAST_EVENT' }), 'not an array'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', '"BEFORE_LAST_EVENT"', 'a string'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', null, 'no details'],
+      ['UPDATE', 'FAILED', '{"checkOut":true}', 'INVALID_TRANSITION', issues('BEFORE_LAST_EVENT'), 'other code'],
+      ['UPDATE', 'QUEUED', '{"checkOut":true}', 'VALIDATION_FAILED', issues('BEFORE_LAST_EVENT'), 'queued again'],
+      ['UPDATE', 'FAILED', '{"checkOut":false}', 'VALIDATION_FAILED', issues('BEFORE_LAST_EVENT'), 'no check-out'],
+      ['UPDATE', 'FAILED', '{}', 'VALIDATION_FAILED', issues('BEFORE_LAST_EVENT'), 'no flag'],
+      ['ACTION', 'FAILED', '{"checkOut":true}', 'VALIDATION_FAILED', issues('BEFORE_LAST_EVENT'), 'an action'],
+    ];
+    let i = 0;
+    for (const [op, status, payload, code, details] of rows) {
+      i += 1;
+      await d.runAsync(
+        'INSERT INTO outbox (operation_id, seq, entity, entity_id, op, payload, status, client_time, created_at, updated_at, last_error_code, last_error_details) VALUES (?, ?, \'attendance\', ?, ?, ?, ?, ?, 1, 1, ?, ?)',
+        [`p-${i}`, 5000 + i, `e-${i}`, op, payload, status, new Date().toISOString(), code, details],
+      );
+    }
+    const sqlEarly = new Set((await d.getAllAsync<{ id: string }>(`SELECT o.operation_id AS id FROM outbox o WHERE ${EARLY_CHECK_OUT_SQL('o')}`, [])).map((r) => r.id));
+    const all = (await ops()).filter((o) => o.operationId.startsWith('p-'));
+    expect(all).toHaveLength(rows.length);
+    for (const o of all) expect([o.operationId, sqlEarly.has(o.operationId)]).toEqual([o.operationId, earlyCheckOut(o)]);
+    expect([...sqlEarly].sort()).toEqual(['p-1', 'p-2']);
+  });
+
+  for (const night of [false, true]) {
+    it(`${night ? 'a day carried past midnight' : 'the same day'}: the day stays open, points are kept and sent, checking out again works`, async () => {
+      useApp.setState({ online: true });
+      server();
+      await actions.attendanceCheckIn(LOC);
+      await sync();
+      const d = await getDb();
+      const row = (await actions.workingDay()).day!;
+      const prev = new Date(Date.parse(`${todayStr()}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+      await d.runAsync('UPDATE attendance SET check_in_at = ?, date = ? WHERE id = ?', [new Date(Date.now() - 4 * 3_600_000).toISOString(), night ? prev : row.date, row.id]);
+      useApp.setState({ online: false });
+      await actions.attendanceCheckOut(LOC);
+      server(earlyAnswer);
+      await sync();
+      await sync();
+      const early = (await ops()).find((o) => o.entity === 'attendance' && o.payload.checkOut === true)!;
+      expect(earlyCheckOut(early)).toBe(true);
+      const me = useApp.getState().bootstrap!.user.id;
+      // the day is open again on the phone (reopenEarlyCheckOuts) and by the rule
+      expect((await repos.attendance.openDay(todayStr(), me))?.id).toBe(row.id);
+      expect(offDutyRanges(await ops(), [])).toEqual([]);
+      await trackingOn();
+      await actions.syncTracking();
+      expect(useApp.getState().tracker.running).toBe(true);
+      // points recorded after the reopening are kept and sent
+      const mem = new MemorySampleStore();
+      setGpsStoreForTests(mem);
+      const sent: string[] = [];
+      jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => {
+        sent.push(...b.samples.map((x) => x.recordedAt));
+        return { received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null };
+      });
+      const pts = [1, 2, 3].map((m) => new Date(Date.now() + m * 60_000).toISOString());
+      await trackingBuffer().add(pts.map(sample));
+      useApp.setState({ online: true });
+      await actions.uploadGps(true);
+      expect(sent.map((t) => Date.parse(t)).sort()).toEqual(pts.map((t) => Date.parse(t)));
+      setGpsStoreForTests(null);
+      // checking out again works, and nothing waits for ever on the early check-out
+      server();
+      useApp.setState({ online: false });
+      await actions.attendanceCheckOut(LOC); // throws NOT_CHECKED_IN when the day is not open
+      await sync();
+      await sync();
+      const after = (await ops()).filter((o) => o.entity === 'attendance' && o.status !== 'SYNCED' && o.operationId !== early.operationId);
+      expect(after.filter((o) => o.dependsOn)).toEqual([]);
+      expect((await d.getFirstAsync<{ c: string | null }>('SELECT check_out_at AS c FROM attendance WHERE id = ?', [row.id]))?.c).toBeTruthy();
+      expect(await repos.attendance.openDay(todayStr(), me)).toBeNull();
+      await actions.syncTracking();
+      expect(useApp.getState().tracker.running).toBe(false);
+    });
+  }
 });
