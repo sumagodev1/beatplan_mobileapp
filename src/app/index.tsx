@@ -12,7 +12,7 @@ import { DatabaseResetOffer } from '../ui/databaseReset';
 export default function Splash() {
   const { t } = useTranslation();
   const theme = useTheme();
-  const { gate, gateChecked, session, locked, authNotice, storageUnavailable } = useApp();
+  const { gate, gateChecked, session, locked, authNotice, storageUnavailable, storageHint } = useApp();
   const [langChosen, setLangChosen] = useState<boolean | null>(null);
   const [timedOut, setTimedOut] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -38,20 +38,21 @@ export default function Splash() {
         <Card>
           <Title>{t('storage.unavailableTitle')}</Title>
           <Body testID="storage-unavailable-body">{t('storage.unavailableBody')}</Body>
+          {storageHint ? <Body testID="storage-hint">{t('storage.repeatedHint')}</Body> : null}
           <Button testID="storage-retry" title={t('storage.retry')} loading={retrying} onPress={() => void retry()} />
         </Card>
         <DatabaseResetOffer />
       </Screen>
     );
   }
-  // Review of e7b22d3 (2): a session that is not known yet (a start running) is never "signed out".
-  if ((gateChecked || timedOut) && langChosen !== null && session !== 'unknown') {
+  if ((gateChecked || timedOut) && langChosen !== null) {
     if (gate?.kind === 'FORCE_UPDATE') return <Redirect href="/update-required" />;
     if (gate?.kind === 'MAINTENANCE') return <Redirect href="/maintenance" />;
     if (!langChosen) return <Redirect href="/language" />;
     if (authNotice) return <Redirect href="/account-state" />;
     if (session === 'signedIn' && locked) return <Redirect href="/unlock" />;
-    return <Redirect href={session === 'signedIn' ? actions.nextRoute() : '/(auth)/org-code'} />;
+    // Review of e7b22d3 (2): a session that is not known yet (a start running) is never "signed out": it waits here.
+    if (session !== 'unknown') return <Redirect href={session === 'signedIn' ? actions.nextRoute() : '/(auth)/org-code'} />;
   }
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg, gap: 12 }}>

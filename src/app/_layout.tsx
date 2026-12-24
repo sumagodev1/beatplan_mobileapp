@@ -42,6 +42,9 @@ export default function RootLayout() {
         await actions.start();
       } catch (e) {
         console.error('[boot] startup failed', e);
+        // Review of 5f6e767 (3): a start that threw would leave "checking" for ever: while the session is not known,
+        // the splash says the storage could not be read and offers to try again.
+        if (useApp.getState().session === 'unknown') useApp.setState({ storageUnavailable: true });
       } finally {
         setReady(true);
       }

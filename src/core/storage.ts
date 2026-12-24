@@ -64,6 +64,8 @@ export const KEYS = {
   country: 'auth.country',
   me: 'auth.me',
   lastUserId: 'auth.lastUserId',
+  /** Review of 5f6e767 (7): app starts in a row whose stored session could not be read. */
+  storageUnavailableStarts: 'storage.unavailableStarts',
   needsProfileConfirm: 'auth.needsProfileConfirm',
   pendingProfileConfirm: 'auth.pendingProfileConfirm',
   /** Round 5 (7): a queued confirmation was removed offline — /auth/me decides at the next refresh. */

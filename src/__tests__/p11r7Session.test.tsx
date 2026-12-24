@@ -12,7 +12,8 @@
  */
 import * as React from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
-import { actions, QUEUED_ANSWERS_UNKNOWN, useApp } from '../core/app';
+import { actions, engine, QUEUED_ANSWERS_UNKNOWN, STORAGE_HINT_AFTER, useApp } from '../core/app';
+import { nativeFs } from '../core/fieldwork/localFiles';
 import * as database from '../core/db/database';
 import { sessionVault } from '../core/db/sessionVault';
 import { KEYS, kv } from '../core/storage';
@@ -23,6 +24,7 @@ import { warmUpReactNative } from '../testing/warmUp';
 import { gateRedirect, pushClear, type GateRouteState } from '../ui/gateRoute';
 import { usePushLanding } from '../ui/pushLanding';
 import Splash from '../app/index';
+import i18n from '../i18n';
 import AppLayout from '../app/(app)/_layout';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -108,6 +110,16 @@ const layoutTarget = () => {
   r.unmount();
   return out;
 };
+/** Review of 5f6e767 (2): the app layout shows the splash's message itself (no redirect, nothing of the app). */
+const layoutShowsMessage = async () => {
+  mockBox.href.length = 0;
+  const r = render(<AppLayout />);
+  await act(settle);
+  const shown = !!screen.queryByTestId('storage-unavailable');
+  const out = [...mockBox.href];
+  r.unmount();
+  return { shown, redirects: out };
+};
 
 beforeAll(async () => {
   await warmUpReactNative();
@@ -143,8 +155,8 @@ describe('(1) the app lock cannot be passed while the session is not known', () 
       ['(app)', 'profile-confirm'],
     ]) {
       mockBox.segments = link;
-      expect(layoutTarget()).toEqual(['/']);
-      expect(gateRedirect(routeState(), link[0])).toBe('/');
+      expect(await layoutShowsMessage()).toEqual({ shown: true, redirects: [] });
+      expect(gateRedirect(routeState(), link[0])).toBeNull(); // stays: the layout says it
     }
     // the splash shows the message (no redirect anywhere)
     mockBox.href.length = 0;
@@ -155,15 +167,25 @@ describe('(1) the app lock cannot be passed while the session is not known', () 
     screen.unmount();
   });
 
-  it('a session not known yet (a start running) renders nothing either', () => {
+  it('a session not known yet (a start running) renders nothing of the app either', async () => {
     useApp.setState({ session: 'unknown', storageUnavailable: false });
-    expect(layoutTarget()).toEqual(['/']);
+    expect(await layoutShowsMessage()).toEqual({ shown: false, redirects: [] }); // the splash's waiting view
     useApp.setState({ session: 'signedIn' });
   });
 
   it('every screen outside the app goes to the splash; the update / maintenance screens stay', () => {
+    // review of 5f6e767 (1): while the gate blocks no other rule applies; an account notice before the lock
+    const k: GateRouteState = { gate: { kind: 'MAINTENANCE' } as never, session: 'signedIn', locked: true, notice: { code: 'X' }, storageUnavailable: true };
+    expect(gateRedirect(k, 'maintenance')).toBeNull();
+    expect(gateRedirect({ ...k, gate: { kind: 'FORCE_UPDATE' } as never }, 'update-required')).toBeNull();
+    expect(gateRedirect(k, 'unlock')).toBe('/maintenance');
+    const n: GateRouteState = { gate: { kind: 'OK' } as never, session: 'signedIn', locked: true, notice: { code: 'X' }, storageUnavailable: false };
+    expect(gateRedirect(n, 'account-state')).toBeNull();
+    expect(gateRedirect(n, 'unlock')).toBe('/account-state');
+    expect(gateRedirect(n, '(app)')).toBe('/account-state');
     const s: GateRouteState = { gate: { kind: 'OK' } as never, session: 'unknown', locked: false, notice: null, storageUnavailable: true };
-    for (const top of ['(app)', '(auth)', 'unlock', 'account-state', 'language', 'dev-tools', '+not-found']) expect([top, gateRedirect(s, top)]).toEqual([top, '/']);
+    for (const top of ['(auth)', 'unlock', 'account-state', 'language', 'dev-tools', '+not-found']) expect([top, gateRedirect(s, top)]).toEqual([top, '/']);
+    expect(gateRedirect(s, '(app)')).toBeNull(); // the app layout shows the message itself
     expect(gateRedirect(s, undefined)).toBeNull(); // the splash itself
     expect(gateRedirect({ ...s, gate: { kind: 'FORCE_UPDATE' } as never }, 'update-required')).toBeNull();
     expect(gateRedirect({ ...s, gate: { kind: 'MAINTENANCE' } as never }, 'maintenance')).toBeNull();
@@ -272,7 +294,7 @@ describe('(3) a key store locked before the first unlock', () => {
     await act(settle);
     expect(screen.getByTestId('storage-unavailable')).toBeTruthy();
     expect(mockBox.href).toEqual([]);
-    expect(gateRedirect(routeState(), '(app)')).toBe('/');
+    expect(gateRedirect(routeState(), '(app)')).toBeNull();
     // the phone is unlocked, the app comes to the front (a start in the background followed by opening the app)
     mockBox.locked = false;
     await act(async () => actions.onResume());
@@ -340,5 +362,63 @@ describe('(5) queued answers at the sign-in', () => {
     expect(await kv.getItem(KEYS.pendingProfileConfirm)).toBeNull();
     expect(await queuedEntry(KEYS.pendingProfileConfirm)).toMatchObject({ name: 'Plain A', userId: id });
     await unqueue(KEYS.pendingProfileConfirm);
+  });
+});
+
+describe('review of 5f6e767 (4, 5, 7): the start\'s listeners, the sweep in a retry, a key store that fails at every start', () => {
+  it('(4) the sync engine listener of a start is removed with it: starts in a row do not add up', async () => {
+    const listeners = (engine as unknown as { listeners: Set<unknown> }).listeners;
+    (await restart(0)).mockRestore();
+    const after1 = listeners.size;
+    for (let i = 0; i < 3; i++) (await restart(0)).mockRestore();
+    expect(listeners.size).toBe(after1);
+    actions.dispose();
+    expect(listeners.size).toBe(after1 - 1);
+    (await restart(0)).mockRestore();
+  });
+
+  it('(5) the orphan sweep runs at a cold start, not in a retry of the start', async () => {
+    const D = 'file:///mock/document/evidence/';
+    jest.spyOn(nativeFs, 'listDirectory').mockReturnValue([`${D}orphan.jpg`]);
+    const del = jest.spyOn(nativeFs, 'deleteFile').mockImplementation(() => undefined);
+    (await restart(0)).mockRestore();
+    expect(del.mock.calls.map((c) => c[0])).toContain(`${D}orphan.jpg`);
+    del.mockClear();
+    const spy = await restart(99);
+    spy.mockRestore();
+    await actions.retryStart();
+    await settle();
+    expect(useApp.getState().session).toBe('signedIn');
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('(7) the storage cannot be read at every start: from the third a hint (restart, administrator), no reset; retries do not count', async () => {
+    await kv.removeItem(KEYS.storageUnavailableStarts);
+    mockBox.locked = true;
+    const hints: boolean[] = [];
+    for (let i = 0; i < STORAGE_HINT_AFTER; i++) {
+      actions.dispose();
+      await database.newAppStartForTests();
+      useApp.setState({ session: 'unknown', storageUnavailable: false });
+      await actions.start();
+      hints.push(useApp.getState().storageHint);
+      if (i === 0) {
+        await actions.retryStart(); // a retry is not a start
+        expect(useApp.getState().storageHint).toBe(false);
+      }
+    }
+    expect(hints).toEqual([false, false, true]);
+    mockBox.href.length = 0;
+    render(<Splash />);
+    await act(settle);
+    expect(screen.getByTestId('storage-hint')).toHaveTextContent(i18n.t('storage.repeatedHint'));
+    expect(screen.queryByTestId('db-reset-button')).toBeNull();
+    screen.unmount();
+    for (const lng of ['hi', 'mr']) expect(i18n.t('storage.repeatedHint', { lng })).not.toBe('storage.repeatedHint');
+    // a start that reads: the count and the hint are gone
+    mockBox.locked = false;
+    await actions.retryStart();
+    expect(useApp.getState()).toMatchObject({ session: 'signedIn', storageHint: false });
+    expect(await kv.getItem(KEYS.storageUnavailableStarts)).toBeNull();
   });
 });

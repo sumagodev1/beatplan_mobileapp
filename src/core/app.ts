@@ -209,6 +209,12 @@ type AppStore = {
    * the person is told and can try again. "Could not be read" is never taken as "nobody is signed in".
    */
   storageUnavailable: boolean;
+  /**
+   * Review of 5f6e767 (7): the storage could not be read at STORAGE_HINT_AFTER app starts in a row (a key store that
+   * fails at every start): the message adds what the person can do — restart the phone, then ask the administrator.
+   * No reset is offered for this.
+   */
+  storageHint: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
   consentStale: boolean;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
@@ -330,6 +336,7 @@ export const useApp = create<AppStore>(() => ({
   dbUnreadable: false,
   dbKeyGone: false,
   storageUnavailable: false,
+  storageHint: false,
   consentStale: false,
   notificationsUnread: 0,
   pushNav: null,
@@ -432,6 +439,30 @@ export function useOrgToday(): string {
 let accessToken: string | null = null;
 /** Review of e7b22d3 (2): one "Try again" / return to the front at a time. */
 let retryingStart: Promise<void> | null = null;
+/** Review of 5f6e767 (7): app starts in a row whose stored session could not be read, before the hint shows. */
+export const STORAGE_HINT_AFTER = 3;
+/**
+ * Counts app starts (not retries) whose storage could not be read; a start that reads sets it back to 0. Returns
+ * whether the hint shows. The count lives in plain AsyncStorage (no personal data), which is not the failing part.
+ */
+async function noteStorageStart(unavailable: boolean): Promise<boolean> {
+  try {
+    if (!unavailable) {
+      if ((await kv.getItem(KEYS.storageUnavailableStarts)) !== null) await kv.removeItem(KEYS.storageUnavailableStarts);
+      return false;
+    }
+    let n = Number(await kv.getItem(KEYS.storageUnavailableStarts)) || 0;
+    if (!startIsRetry) {
+      n += 1;
+      await kv.setItem(KEYS.storageUnavailableStarts, String(n));
+    }
+    return n >= STORAGE_HINT_AFTER;
+  } catch {
+    return false;
+  }
+}
+/** Review of 5f6e767 (5): the start running is a retry (Try again / back in front), not a cold start. */
+let startIsRetry = false;
 let deviceId: string | null = null;
 
 let backgroundedAt: number | null = null;
@@ -1080,7 +1111,9 @@ export const actions = {
         void actions.onResume();
       }
     });
-    engine.subscribe(() => void refreshCounts());
+    // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
+    const unCounts = engine.subscribe(() => void refreshCounts());
+    disposers.push(unCounts);
     // Every minute in the foreground: sync, and a heartbeat (throttled to 30 s) so a change made by the Org Admin
     // while the app stays open — person moved in the hierarchy, role / permission / scope changed (authzVersion),
     // tenant settings — reaches the phone within about a minute. A pull only says resetRequired when the user's data
@@ -1095,6 +1128,7 @@ export const actions = {
     // Round 6 (4): a session that cannot be read now is not "no session": the tokens stay, the person is told.
     const stored = await readStoredSessionWithRetry();
     const storageUnavailable = stored === null;
+    const storageHint = await noteStorageStart(storageUnavailable);
     const storedToken = stored?.token ?? null;
     if (stored && !storedToken) {
       await finishUnfinishedWipe().catch(() => undefined);
@@ -1155,6 +1189,7 @@ export const actions = {
       // Round 6 (4): storage not readable → neither signed in nor out (the splash says so and offers to try again)
       session: signedIn ? 'signedIn' : storageUnavailable ? 'unknown' : 'signedOut',
       storageUnavailable,
+      storageHint,
       needsProfileConfirm: signedIn && needsConfirm === '1',
       profileConfirmQueued: signedIn && !!queuedOwnConfirm,
       disclosureQueued: signedIn && !!queuedOwnDisclosure,
@@ -1175,7 +1210,8 @@ export const actions = {
       await migrateStoredFileUris(await getDb(), DRAFT_ENTITY).catch(() => undefined);
       // Sim run 2 M5: files an older build lost through an old container path, but present now, upload again.
       await releaseFoundFiles(await getDb(), evidenceNamesOnPhone(), Date.now()).catch(() => 0);
-      await sweepOrphanEvidence().catch(() => 0);
+      // review of 5f6e767 (5): not in a retry of the start — the app is running, screens may hold files being written
+      if (!startIsRetry) await sweepOrphanEvidence().catch(() => 0);
       await refreshCounts();
       void actions.heartbeat(true);
       void actions.flushProfileConfirm();
@@ -1206,10 +1242,14 @@ export const actions = {
     // Review of e7b22d3 (2): the message stays until start() itself sets session and storageUnavailable at its end —
     // no moment with 'unknown' and no message, in which the splash would send the person to the sign-in screen.
     if (retryingStart) return retryingStart;
+    startIsRetry = true;
     retryingStart = (async () => {
       actions.dispose();
       await actions.start();
-    })().finally(() => (retryingStart = null));
+    })().finally(() => {
+      retryingStart = null;
+      startIsRetry = false;
+    });
     return retryingStart;
   },
 

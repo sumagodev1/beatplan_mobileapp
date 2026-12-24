@@ -2921,7 +2921,8 @@
   "storage": {
     "unavailableTitle": "The app's storage cannot be opened right now",
     "unavailableBody": "You are still signed in and nothing was deleted. This often happens right after the phone was restarted and before it was unlocked, or when the phone is very full. Unlock the phone and try again; if it keeps happening, restart the phone.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "repeatedHint": "This has happened at several starts. Restart the phone and open the app again. If it still cannot be read, contact your administrator. Nothing on this phone was deleted."
   },
   "dbKeyGone": {
     "title": "This phone no longer has the key to the app's data",
