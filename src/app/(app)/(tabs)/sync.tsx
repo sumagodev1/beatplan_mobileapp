@@ -99,7 +99,7 @@ export default function SyncCentre() {
   const droppedDrafts = useApp((s) => s.droppedDrafts);
   const closedObsolete = useApp((s) => s.closedObsolete);
   const fileCounts = useApp((s) => s.fileCounts);
-  const counts = syncTabCounts(lists, fileCounts);
+  const counts = syncTabCounts(lists, fileCounts, comments.data ?? []);
   const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => counts[k] === 0);
 
   const header = (
