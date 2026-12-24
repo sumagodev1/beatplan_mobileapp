@@ -119,9 +119,10 @@ export function Sheet({ visible, title, onClose, testID, children, footer, close
   const insets = useSafeAreaInsets();
   // Android report 1 K1: the keyboard (the task comment sheet did not move); Android only
   const keyboard = useAndroidKeyboardHeight();
-  useSheetStatusBar(visible, t.isDark);
+  // K4: on Android the Modal shows once the status-bar colour is set
+  const shown = useSheetStatusBar(visible, t.isDark);
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
+    <Modal visible={shown} animationType="slide" onRequestClose={onClose} transparent={false}>
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, paddingTop: Math.max(insets.top + spacing.sm, spacing.xxl), paddingBottom: sheetBottomPadding(insets.bottom, keyboard) }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>

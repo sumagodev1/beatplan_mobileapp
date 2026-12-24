@@ -570,13 +570,14 @@ function OptionSheet({ visible, title, options, selected, multi, optLabel, onTog
   const { t: tr } = useTranslation();
   const [q, setQ] = useState('');
   const shown = q.trim() ? options.filter((o) => optLabel(o).toLowerCase().includes(q.trim().toLowerCase())) : options;
-  useSheetStatusBar(visible, t.isDark);
+  // K4: on Android the Modal shows once the status-bar colour is set
+  const open = useSheetStatusBar(visible, t.isDark);
   // Android report 1 K1 / K3: the list ends above the keyboard (search open) and the navigation bar; Android only
   const insets = useSafeAreaInsets();
   const keyboard = useAndroidKeyboardHeight();
   const android = Platform.OS === 'android';
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
+    <Modal visible={open} animationType="slide" onRequestClose={onClose} transparent={false}>
       <View testID={testID} style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, paddingTop: android ? Math.max(insets.top + spacing.sm, spacing.xxl) : spacing.xxl, paddingBottom: spacing.lg + (android ? sheetBottomPadding(insets.bottom, keyboard) : 0), gap: spacing.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: font.lg, fontWeight: '800', color: t.text }}>{title}</Text>

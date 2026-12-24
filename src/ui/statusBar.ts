@@ -1,4 +1,5 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar, type StatusBarStyle } from 'expo-status-bar';
 
@@ -32,9 +33,25 @@ export function useFocusStatusBar(style: StatusBarStyle) {
  * status bar text on its light background — unreadable. While the sheet is open the text follows the sheet's colour
  * (dark text on light, light on dark); closing restores the screen's style.
  */
-export function useSheetStatusBar(visible: boolean, isDark: boolean) {
+/**
+ * Android report 1 K4 (white text on a light sheet, a27 / a31 / a57, not every time): on Android a Modal is its own
+ * window, which copies the status-bar text colour from the activity's window when it is created. The colour was set in
+ * an effect — sometimes after the Modal's window existed. On Android the sheet therefore shows one frame after the
+ * colour is set: returns whether to show the Modal now. iOS shows it at once, as before.
+ */
+export function useSheetStatusBar(visible: boolean, isDark: boolean): boolean {
+  const android = Platform.OS === 'android';
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!visible) return;
-    return overrideStatusBar(isDark ? 'light' : 'dark');
-  }, [visible, isDark]);
+    const restore = overrideStatusBar(isDark ? 'light' : 'dark');
+    const frame = android ? requestAnimationFrame(() => setReady(true)) : null;
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      restore();
+      // closed (or the colour changes): the next opening waits for its colour again
+      setReady(false);
+    };
+  }, [visible, isDark, android]);
+  return android ? visible && ready : visible;
 }

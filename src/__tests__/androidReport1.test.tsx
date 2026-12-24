@@ -73,6 +73,7 @@ describe('K1: the keyboard on Android', () => {
     for (const os of ['android', 'ios'] as const) {
       RN.Platform.OS = os;
       const view = render(<Sheet visible title="Comment" testID="sheet" onClose={() => undefined} footer={<RN.Text>Send</RN.Text>}><RN.TextInput testID="comment" /></Sheet>);
+      await act(async () => new Promise((r) => setTimeout(r, 50))); // K4: on Android the sheet shows a frame later
       const before = flat(screen.getByTestId('sheet').props.style).paddingBottom as number;
       await act(async () => RN.DeviceEventEmitter.emit('keyboardDidShow', { endCoordinates: { screenX: 0, screenY: 480, width: 400, height: 300 }, duration: 0 }));
       const after = flat(screen.getByTestId('sheet').props.style).paddingBottom as number;
@@ -99,6 +100,7 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
   it('offline: nothing is signed out; the screen says that signing in needs the internet and that nothing changed', async () => {
     const { out, alert } = setUp({ online: false, dayOpen: true, work });
     render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
     await act(async () => fireEvent.press(await screen.findByTestId('unlock-fallback')));
     expect(out).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
@@ -110,6 +112,7 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
   it('online with an open day and unsent work: a warning first; Cancel keeps everything, "Sign in again" signs out', async () => {
     const { out, alert } = setUp({ online: true, dayOpen: true, work });
     render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
     await act(async () => fireEvent.press(await screen.findByTestId('unlock-fallback')));
     expect(out).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(1);
@@ -127,6 +130,7 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
   it('online with nothing open or waiting: signs in again straight away (as before)', async () => {
     const { out, alert } = setUp({ online: true, dayOpen: false, work: { ops: 0, files: 0, samples: 0, drafts: 0 } });
     render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
     await act(async () => fireEvent.press(await screen.findByTestId('unlock-fallback')));
     expect(alert).not.toHaveBeenCalled();
     expect(out).toHaveBeenCalledTimes(1);
@@ -180,12 +184,14 @@ describe('K6: the location notice states the real recording interval of the acti
       [config({ mode: 'GEOFENCE', periodicMinutes: 20 }), 'Your location is recorded about every 20 minutes.'],
     ] as const) {
       useApp.setState({ trackingConfig: c });
-      const { result } = renderHook(() => useWhyText());
+      const { result, unmount } = renderHook(() => useWhyText());
       expect(result.current('backgroundLocation')).toContain(text);
+      unmount();
     }
     useApp.setState({ trackingConfig: config({ mode: 'PERIODIC', periodicMinutes: null }) });
-    const { result } = renderHook(() => useWhyText());
+    const { result, unmount } = renderHook(() => useWhyText());
     expect(result.current('backgroundLocation')).toBe(i18n.t('perm.why.backgroundPeriodic', { minutes: 15 }));
+    unmount();
     useApp.setState({ trackingConfig: null });
   });
 });
@@ -233,5 +239,27 @@ describe('K2 / K3: nothing ends behind the navigation bar on Android (edge-to-ed
     view = render(<Screen testID="s"><RN.Text>last line</RN.Text></Screen>);
     expect(contentBottom()).toBe(32);
     view.unmount();
+  });
+});
+
+describe('K4: a light full-screen sheet gets dark status-bar text before its window exists (Android)', () => {
+  const { StatusBar } = jest.requireMock('expo-status-bar') as { StatusBar: { setStyle: jest.Mock } };
+  it('Android: the Modal shows only after the colour is set; iOS shows it at once', async () => {
+    RN.Platform.OS = 'android';
+    StatusBar.setStyle.mockClear();
+    const order: string[] = [];
+    StatusBar.setStyle.mockImplementation((style: string) => void order.push(`style:${style}`));
+    const view = render(<Sheet visible title="Date" testID="sheet" onClose={() => undefined} footer={<RN.Text>OK</RN.Text>}><RN.Text>x</RN.Text></Sheet>);
+    const modal = () => screen.UNSAFE_getByType(RN.Modal).props.visible as boolean;
+    order.push(`modal:${modal()}`);
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    order.push(`modal:${modal()}`);
+    expect(order).toEqual(['style:dark', 'modal:false', 'modal:true']);
+    view.unmount();
+    expect(StatusBar.setStyle).toHaveBeenLastCalledWith('auto', true); // the screen's style back
+    RN.Platform.OS = 'ios';
+    render(<Sheet visible title="Date" testID="sheet" onClose={() => undefined} footer={<RN.Text>OK</RN.Text>}><RN.Text>x</RN.Text></Sheet>);
+    expect(screen.UNSAFE_getByType(RN.Modal).props.visible).toBe(true);
+    StatusBar.setStyle.mockImplementation(() => undefined);
   });
 });
