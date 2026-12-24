@@ -11,6 +11,8 @@ import { useDrawer } from '../../../ui/drawerContext';
 import { Icon } from '../../../ui/icons';
 import { font, headingLineHeight, radius, shadow, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { useLocalQuery } from '../../../ui/hooks';
+import { greetingKey } from '../../../ui/greeting';
+import { orgTimeZone } from '../../../core/orgTime';
 import { ModuleNoticeBanner, SubscriptionInactiveCard } from '../../../ui/moduleGate';
 import { PermissionWarningCard } from '../../../ui/devicePermission';
 import { NotificationRationaleCard } from '../../../ui/pushToast';
@@ -31,14 +33,11 @@ function chunk<T>(list: T[], n: number): T[][] {
   return out;
 }
 
-function greetingKey(now = new Date()) {
-  const h = now.getHours();
-  return h < 12 ? 'home.goodMorning' : h < 17 ? 'home.goodAfternoon' : 'home.goodEvening';
-}
 
 export default function Home() {
   const { t, i18n } = useTranslation();
   const boot = useApp((s) => s.bootstrap);
+  const zone = useApp((s) => orgTimeZone(s.bootstrap, s.me));
   const gate = useApp((s) => s.gate);
   const counts = useApp((s) => s.counts);
   const modules = useApp((s) => s.bootstrap?.modules);
@@ -116,7 +115,7 @@ export default function Home() {
           <Avatar name={name} size={TOUCH_MIN + 4} tone="solid" />
         </Pressable>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey())}</Text>
+          <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{t(greetingKey(zone))}</Text>
           <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={HEADING_MAX_FONT_SCALE} style={{ color: theme.text, fontSize: font.xl, lineHeight: headingLineHeight(font.xl, i18n.language), fontWeight: '800' }}>
             {name}
           </Text>
