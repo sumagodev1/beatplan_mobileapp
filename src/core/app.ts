@@ -2067,8 +2067,9 @@ export const actions = {
     const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
     if (!now || !same(now.serverOut, seen.serverOut) || !same(now.phoneOut, seen.phoneOut)) return 'CHANGED';
     if (!(await removeUnsendable(checkInOperationId, true))) return 'CHANGED';
-    // Phase 11 B3: the points held between the two times go with the phone's check-out (the day ends at the server's)
-    await gpsBuffer().removeInRanges([{ from: new Date(Date.parse(now.serverOut)).toISOString(), until: new Date(Date.parse(now.phoneOut)).toISOString() }]).catch(() => 0);
+    // Review of 7eb7d14 (1): nothing is deleted here — the server's time and the phone's are on different clocks. The
+    // hold ends with the check-in; the points go up and the server keeps only what lies in its day (it corrects the
+    // phone's clock by the batch's device time, tracking.service).
     await refreshGpsCounts().catch(() => undefined);
     return 'REMOVED';
   },

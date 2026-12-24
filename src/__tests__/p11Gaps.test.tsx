@@ -348,13 +348,58 @@ describe('G2 (B3) points between the server\'s earlier check-out and the phone\'
     expect(sent.filter((t) => pts.includes(t)).sort()).toEqual(pts.map(iso));
   });
 
-  it('deleted when the person keeps the server\'s time', async () => {
-    const { pts, sent, mem, ci, serverOut, phoneOut } = await between();
+  /**
+   * Review of 7eb7d14 (1): keeping the server's time deletes nothing on the phone — the two times are on different
+   * clocks. The points go up; the server keeps only what lies in its day. `serverKeeps` is the server's rule
+   * (beatplan_back tracking.service.ts ingest): the batch's device time against its own clock gives the skew, ignored up to
+   * 2 minutes, and a point is stored only inside a check-in … check-out interval of the day.
+   */
+  const SKEW_IGNORE_MS = 2 * 60_000;
+  const serverKeeps = (phoneT: string, skewMs: number, dayIn: string, dayOut: string) => {
+    const t = Date.parse(phoneT) - (Math.abs(skewMs) > SKEW_IGNORE_MS ? skewMs : 0);
+    return t >= Date.parse(dayIn) && t <= Date.parse(dayOut);
+  };
+  for (const [name, skewMin] of [['an hour ahead', 60], ['90 seconds ahead', 1.5], ['right', 0]] as const) {
+    it(`kept server's time, phone clock ${name}: points of the server's day arrive, none after its check-out is stored, nothing deleted`, async () => {
+      const mem = new MemorySampleStore();
+      setGpsStoreForTests(mem);
+      const r = await earlierOnServer(false);
+      const skew = skewMin * 60_000;
+      // the person worked until the server's check-out (real time); the phone stamps its own (skewed) clock
+      const work = [30, 20, 10, 1].map((m) => new Date(Date.parse(r.serverOut) - m * 60_000 + skew).toISOString());
+      const after = [1, 5, 10].map((m) => new Date(Date.parse(r.serverOut) + m * 60_000 + skew).toISOString());
+      await trackingBuffer().add([...work, ...after].map(sample));
+      const sent: string[] = [];
+      jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => {
+        sent.push(...b.samples.map((x) => new Date(Date.parse(x.recordedAt)).toISOString()));
+        return { received: b.samples.length, stored: b.samples.length, active: false, inactiveReason: null };
+      });
+      useApp.setState({ online: true });
+      expect(await actions.keepServerCheckOut(r.ci.operationId, { serverOut: r.serverOut, phoneOut: r.phoneOut })).toBe('REMOVED');
+      await actions.uploadGps(true);
+      const stored = sent.filter((t) => serverKeeps(t, skew, r.inAt, r.serverOut));
+      // nothing deleted on the phone: every point went up, none is left behind
+      expect(sent.filter((t) => work.includes(t)).sort()).toEqual([...work].sort());
+      expect(mem.rows.filter((x) => [...work, ...after].includes(x.t) && x.sentAt == null)).toEqual([]);
+      // the server keeps no point after its check-out …
+      expect(stored.filter((t) => after.includes(t))).toEqual([]);
+      // … and the work inside its day (with a skew under 2 minutes, the last minute stamped after it is the server's call)
+      expect(stored.filter((t) => work.includes(t)).length).toBeGreaterThanOrEqual(skewMin > 0 && skewMin < 2 ? 3 : 4);
+    });
+  }
+  it('kept server\'s time, phone clock 90 seconds BEHIND: the server\'s own 2-minute tolerance may keep a point stamped up to 90 s after its check-out', async () => {
+    const mem = new MemorySampleStore();
+    setGpsStoreForTests(mem);
+    const r = await earlierOnServer(false);
+    const skew = -90_000;
+    const after = new Date(Date.parse(r.serverOut) + 60_000 + skew).toISOString(); // 1 minute after, real time
+    await trackingBuffer().add([sample(after)]);
+    const sent = batches();
+    useApp.setState({ online: true });
+    await actions.keepServerCheckOut(r.ci.operationId, { serverOut: r.serverOut, phoneOut: r.phoneOut });
     await actions.uploadGps(true);
-    expect(await actions.keepServerCheckOut(ci.operationId, { serverOut, phoneOut })).toBe('REMOVED');
-    await actions.uploadGps(true);
-    expect(sent.filter((t) => pts.includes(t))).toEqual([]);
-    expect(mem.rows.filter((x) => pts.includes(x.t))).toEqual([]);
+    expect(sent).toContain(after);
+    expect(serverKeeps(after, skew, r.inAt, r.serverOut)).toBe(true);
   });
 });
 
