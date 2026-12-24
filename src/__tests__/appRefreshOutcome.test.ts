@@ -196,7 +196,7 @@ describe('another user signs in on a phone with unsynced work (M9)', () => {
     mockOutboxRows = [row('QUEUED'), row('CONFLICT')];
     await expect(actions.finishSignIn()).rejects.toMatchObject({ name: 'PreviousUserDataError', count: 2 });
     expect(database.wipeDatabase).not.toHaveBeenCalled();
-    expect(useApp.getState().previousUserPending).toEqual({ count: 2, ops: 2, files: 0, samples: 0, drafts: 0 });
+    expect(useApp.getState().previousUserPending).toEqual({ count: 2, ops: 2, files: 0, samples: 0, drafts: 0, acceptances: 0 });
     expect(useApp.getState().session).toBe('signedOut');
     expect(mockSecure.get(KEYS.accessToken)).toBe('old-access'); // kept for "discard and continue"
   });
