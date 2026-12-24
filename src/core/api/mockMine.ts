@@ -11,7 +11,7 @@ import type { KeyValue } from './mockApi';
 import { ApiError } from './types';
 
 type Rec = Record<string, unknown> & { id: string };
-type Comment = { id: string; body: string; actorName: string; at: string; actorUserId?: string; source?: string };
+type Comment = { id: string; body: string; actorName: string; at: string; actorUserId?: string; source?: string; clientId?: string };
 type State = { comments: Record<string, Comment[]>; keys: Record<string, true> };
 const KEY = 'mock-mine-v1';
 export const MOCK_LINK_MS = 5 * 60_000;
@@ -90,16 +90,16 @@ export function createMockMine(deps: {
       const comments = [...first, ...((await load()).comments[id] ?? [])];
       return teamTaskDetailSchema.parse({
         ...t, assignee: { id: u.id, name: u.name }, actions: [],
-        history: comments.map((c) => ({ id: c.id, kind: 'COMMENT', action: null, fromState: null, toState: null, comment: c.body, actorName: c.actorName, actorUserId: c.actorUserId ?? null, source: c.source ?? 'WEB', at: c.at })),
+        history: comments.map((c) => ({ id: c.id, kind: 'COMMENT', action: null, fromState: null, toState: null, comment: c.body, actorName: c.actorName, actorUserId: c.actorUserId ?? null, source: c.source ?? 'WEB', clientId: c.clientId ?? null, at: c.at })),
       });
     },
-    async taskComment(id, body, idempotencyKey) {
+    async taskComment(id, body, idempotencyKey, clientId) {
       const u = await guard('tasks', PERMISSION_GATES['mobile.tasks']);
       await task(id);
       const s = await load();
       if (s.keys[idempotencyKey]) return;
       if (!body.trim()) throw new ApiError('VALIDATION_FAILED', 'body: REQUIRED', false, [{ path: 'body', code: 'REQUIRED' }], 400);
-      (s.comments[id] ??= []).push({ id: idempotencyKey, body: body.trim(), actorName: u.name, actorUserId: u.id, source: 'MOBILE', at: new Date(deps.now()).toISOString() });
+      (s.comments[id] ??= []).push({ id: `h-${idempotencyKey}`, body: body.trim(), actorName: u.name, actorUserId: u.id, source: 'MOBILE', ...(clientId ? { clientId } : {}), at: new Date(deps.now()).toISOString() });
       s.keys[idempotencyKey] = true;
       await deps.kv.setItem(KEY, JSON.stringify(s));
     },

@@ -7,7 +7,8 @@
  *  - a refusal stays visible as failed, with its reason, until the person retries or removes it;
  *  - one that has only got RESULT_UNKNOWN for about a day (the server forgets its key after 24 h) is no longer sent by
  *    itself: UNCONFIRMED, "Could not be confirmed yet", until the person sends it again or removes it. Before that the
- *    task's thread is read once (round 6, 6): the comment is in it → it was saved (SENT), nobody is asked.
+ *    task's thread is read once (round 6, 6): the comment is in it → it was saved (SENT), nobody is asked. An entry
+ *    with the comment's client id is it (P11-K38); without ids, one entry of the thread stands for one comment only.
  */
 import { ApiError, isAlreadySaved, isResultUnknown, RESULT_UNKNOWN_ASK_AFTER_MS, type ErrorCode } from '../api/types';
 import { isMobileAccessForbidden } from '../authz';
@@ -25,10 +26,12 @@ export type CommentQueueDeps = {
   remove(id: string): Promise<unknown>;
   send(taskId: string, body: string, key: string): Promise<unknown>;
   /**
-   * Round 6 (6): reads the task's thread and says whether this comment is in it (throws when it cannot be read).
-   * Optional: without it a comment is asked about as before.
+   * Round 6 (6): the task's thread as the server has it now (throws when it cannot be read). Optional: without it a
+   * comment is asked about as before.
    */
-  foundOnServer?(c: QueuedComment): Promise<boolean>;
+  readThread?(taskId: string): Promise<readonly ThreadEntry[]>;
+  /** The signed-in person (the author of the comments on this phone). */
+  myUserId?(): string | null;
   uuid(): string;
   now(): number;
 };
@@ -63,23 +66,37 @@ function answerOf(e: unknown): Answer {
 
 /** Round 6 (6): how far the server's clock may be behind the phone's when a comment is looked for in its thread. */
 export const THREAD_CLOCK_SKEW_MS = 10 * 60_000;
-export type ThreadEntry = { kind: string; comment: string | null; actorUserId?: string | null; source?: string | null; at: string };
+export type ThreadEntry = { id: string; kind: string; comment: string | null; actorUserId?: string | null; source?: string | null; clientId?: string | null; at: string };
 /**
- * Round 6 (6): is this comment in the task's thread? The server keeps no key with a comment, so it is told by what it
- * says: a COMMENT with the same text, by this person (when the thread names the author) from the phone (when it names
- * the source), saved after the comment was written (allowing for the server's clock).
+ * Round 6 (6) / review of e7b22d3 (4): the entry of the task's thread that is this comment, or null.
+ *  - An entry that carries a client id (server P11-K38) is compared by it and nothing else: the comment's id.
+ *  - Entries without one are told by what they say: a COMMENT with the same text, by this person (when the thread
+ *    names the author), from the phone (when it names the source), saved after the comment was written (allowing for
+ *    the server's clock) — and one entry stands for one comment only: entries another comment on the phone was found
+ *    as are not used, and each comment of the same task with the same text already sent (its entry not known) takes
+ *    one of them. Only an entry left over is this comment. ("ok", "ok": the first sent, the second lost → the one
+ *    entry is the first one's; the second is asked about.)
  */
-export function threadHasComment(history: readonly ThreadEntry[], c: Pick<QueuedComment, 'body' | 'createdAt'>, myUserId: string | null): boolean {
+export function findInThread(history: readonly ThreadEntry[], c: QueuedComment, phone: readonly QueuedComment[], myUserId: string | null): string | null {
+  const comments = history.filter((h) => h.kind === 'COMMENT');
+  const byId = comments.find((h) => !!h.clientId && h.clientId === c.id);
+  if (byId) return byId.id;
   const since = Date.parse(c.createdAt) - THREAD_CLOCK_SKEW_MS;
   const body = c.body.trim();
-  return history.some(
+  const others = phone.filter((o) => o.id !== c.id);
+  const taken = new Set(others.map((o) => o.serverEntryId).filter((x): x is string => !!x));
+  const candidates = comments.filter(
     (h) =>
-      h.kind === 'COMMENT' &&
+      !h.clientId &&
+      !taken.has(h.id) &&
       (h.comment ?? '').trim() === body &&
       (h.actorUserId == null || myUserId == null || h.actorUserId === myUserId) &&
       (h.source == null || h.source === 'MOBILE') &&
       !(Date.parse(h.at) < since),
   );
+  const sentTwins = others.filter((o) => o.taskId === c.taskId && o.state === 'SENT' && !o.serverEntryId && o.body.trim() === body).length;
+  if (candidates.length <= sentTwins) return null;
+  return [...candidates].sort((a, b) => b.at.localeCompare(a.at))[0]!.id; // the newest left over
 }
 
 export class CommentQueue {
@@ -114,9 +131,19 @@ export class CommentQueue {
     const c = (await this.all()).find((x) => x.id === id);
     if (c?.state === 'FAILED' || c?.state === 'UNCONFIRMED') await this.deps.remove(id);
   }
-  /** The server's thread was read again: comments sent before that read began are in it now. */
+  /**
+   * The server's thread was read again: comments sent before that read began are in it now. Review of e7b22d3 (4): a
+   * sent copy stays while a comment of its task with the same text still waits to be looked up (it says which thread
+   * entry is already taken).
+   */
   async forgetSent(ids: readonly string[]): Promise<void> {
-    for (const id of ids) await this.deps.remove(id);
+    const all = await this.all();
+    const pending = all.filter((c) => c.state === 'WAITING' && c.unknownSince != null);
+    for (const id of ids) {
+      const c = all.find((x) => x.id === id);
+      if (c && pending.some((p) => p.taskId === c.taskId && p.body.trim() === c.body.trim())) continue;
+      await this.deps.remove(id);
+    }
   }
 
   /**
@@ -145,10 +172,10 @@ export class CommentQueue {
       }
       if (c.unknownSince != null && this.deps.now() - c.unknownSince >= RESULT_UNKNOWN_ASK_AFTER_MS) {
         // Round 6 (6): before asking, the task's thread is read once: the comment is there → it was saved.
-        let found = false;
-        if (this.deps.foundOnServer) {
+        let found: string | null = null;
+        if (this.deps.readThread) {
           try {
-            found = await this.deps.foundOnServer(c);
+            found = findInThread(await this.deps.readThread(c.taskId), c, await this.all(), this.deps.myUserId?.() ?? null);
           } catch (e) {
             // not readable now (connection, session, app): asked later, after a read that worked; a refusal to show
             // the thread cannot confirm it — asked now
@@ -161,7 +188,7 @@ export class CommentQueue {
         }
         if (!live()) break;
         if (found) {
-          await this.write({ ...c, state: 'SENT', sentAt: this.deps.now() });
+          await this.write({ ...c, state: 'SENT', sentAt: this.deps.now(), serverEntryId: found });
           touched.add(c.taskId);
           continue;
         }

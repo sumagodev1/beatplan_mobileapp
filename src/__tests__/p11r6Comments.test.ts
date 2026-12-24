@@ -3,7 +3,8 @@
  * thread was read once: when the comment is in it, it was saved — done, nobody is asked, nothing is posted twice.
  */
 import { ApiError } from '../core/api/types';
-import { CommentQueue, THREAD_CLOCK_SKEW_MS, threadHasComment, type ThreadEntry } from '../core/mine/commentQueue';
+import { CommentQueue, findInThread, THREAD_CLOCK_SKEW_MS, type ThreadEntry } from '../core/mine/commentQueue';
+import type { QueuedComment } from '../core/mine/reads';
 
 const unknown = () => new ApiError('INTERNAL_ERROR', 'Result unknown', false, { reason: 'RESULT_UNKNOWN' }, 503);
 const yes = () => true;
@@ -26,9 +27,12 @@ function setup(found?: (c: { body: string }) => Promise<boolean>) {
     },
     ...(found
       ? {
-          foundOnServer: async (c: { body: string }) => {
+          // the thread holds the comment (as an entry the server wrote) when `found` says so
+          readThread: async () => {
+            const c = [...rows.values()].find((r) => r.state === 'WAITING' && r.unknownSince != null) as { body: string; createdAt: string } | undefined;
+            if (!c) return [];
             lookups.push(c.body);
-            return found(c);
+            return (await found(c)) ? [{ id: `h-${c.body}`, kind: 'COMMENT', comment: c.body, at: new Date(Date.parse(c.createdAt) + 1000).toISOString() }] : [];
           },
         }
       : {}),
@@ -108,8 +112,9 @@ describe('round 6 (6): before "could not be confirmed", the thread is read once'
 });
 
 describe('round 6 (6): is the comment in the thread?', () => {
-  const c = { body: '  Shop closed, back at 4 ', createdAt: '2026-12-24T06:00:00.000Z' };
-  const entry = (more: Partial<ThreadEntry> = {}): ThreadEntry => ({ kind: 'COMMENT', comment: 'Shop closed, back at 4', actorUserId: 'u-1', source: 'MOBILE', at: '2026-12-24T06:00:05.000Z', ...more });
+  const c: QueuedComment = { id: 'q-1', taskId: 't1', body: '  Shop closed, back at 4 ', createdAt: '2026-12-24T06:00:00.000Z', state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null, unknownSince: 1 };
+  const entry = (more: Partial<ThreadEntry> = {}): ThreadEntry => ({ id: 'h-1', kind: 'COMMENT', comment: 'Shop closed, back at 4', actorUserId: 'u-1', source: 'MOBILE', at: '2026-12-24T06:00:05.000Z', ...more });
+  const threadHasComment = (h: ThreadEntry[], q: QueuedComment, me: string) => findInThread(h, q, [q], me) !== null;
   it('the same text by this person from the phone, saved after it was written', () => {
     expect(threadHasComment([entry()], c, 'u-1')).toBe(true);
     expect(threadHasComment([entry({ at: new Date(Date.parse(c.createdAt) - THREAD_CLOCK_SKEW_MS + 1000).toISOString() })], c, 'u-1')).toBe(true); // server clock a little behind

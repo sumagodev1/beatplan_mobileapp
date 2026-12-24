@@ -90,6 +90,11 @@ export const queuedCommentSchema = z.object({
    * After RESULT_UNKNOWN_ASK_AFTER_MS the comment becomes UNCONFIRMED and waits for the person's decision.
    */
   unknownSince: z.number().nullable().optional().catch(null),
+  /**
+   * Review of e7b22d3 (4): the server's history entry this comment was found as (looked up after unclear answers).
+   * One entry stands for one comment only.
+   */
+  serverEntryId: z.string().nullable().optional().catch(null),
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
 
