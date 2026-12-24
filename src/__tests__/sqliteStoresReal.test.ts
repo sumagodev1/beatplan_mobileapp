@@ -211,3 +211,26 @@ describe('location samples (real SQLite)', () => {
     expect(await store.getState()).toEqual(EMPTY_STATE);
   });
 });
+
+describe('Phase 11 (gaps of 47f1fda, 3): off-duty points go in one statement (real SQLite)', () => {
+  const store = new SqliteSampleStore(getDb);
+  const s = (i: number): BackgroundSample => ({ t: new Date(Date.UTC(2026, 11, 23, 10, 0, i)).toISOString(), lat: 19, lng: 73, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' });
+  it('removeInRanges deletes unsent points in the ranges (time, and after an id), never sent ones; newestId never goes back', async () => {
+    await (await getDb()).runAsync('DELETE FROM gps_samples', []);
+    await store.append([0, 1, 2, 3, 4, 5].map(s));
+    const all = await store.oldest(100);
+    await store.markSent([all[4]!.id], Date.now());
+    const newest = await store.newestId();
+    expect(newest).toBe(all[5]!.id);
+    // from second 2: but only ids after the 3rd point (a clock set back: the time alone would take point 2)
+    const n = await store.removeInRanges([{ from: s(2).t, until: null, afterId: all[2]!.id }]);
+    expect(n).toBe(2); // points 3 and 5 (4 is sent)
+    expect((await store.oldest(100)).map((x) => x.t)).toEqual([0, 1, 2].map((i) => s(i).t));
+    expect(await store.removeInRanges([{ from: s(0).t, until: s(1).t }])).toBe(1);
+    expect(await store.removeInRanges([])).toBe(0);
+    // the newest id stays the newest ever stored (AUTOINCREMENT), also after its point was deleted
+    expect(await store.newestId()).toBe(newest);
+    await store.append([s(9)]);
+    expect((await store.oldest(100)).at(-1)!.id).toBeGreaterThan(newest!);
+  });
+});

@@ -260,9 +260,13 @@ describe('round 8 T1: a day the phone checked out is not open, whatever the serv
   });
 
   it('points after the phone\'s check-out are deleted and never sent; points before it go as before', async () => {
-    const { inAt, phoneOut } = await t1Day();
+    // (the store the check-out saw: its newest point id is kept with the check-out)
     const mem = new MemorySampleStore();
     setGpsStoreForTests(mem);
+    const { inAt, phoneOut, out } = await t1Day();
+    // the position taken at the check-out itself is a working point (it may be sent); later ones are off duty
+    const lastId = Number(out.localChange?.lastPointId);
+    expect(Number.isFinite(lastId)).toBe(true);
     const before = [at(inAt, 1), at(inAt, 2)];
     const after = [at(phoneOut, 1), at(phoneOut, 3)];
     await trackingBuffer().add([...before, ...after].map(sample));
@@ -275,13 +279,13 @@ describe('round 8 T1: a day the phone checked out is not open, whatever the serv
     await actions.uploadGps(true);
     expect(sent.filter((t) => t >= phoneOut)).toEqual([]);
     // after the check-out: deleted; before it: still on the phone or sent (held as before, R1) — never lost
-    expect(mem.rows.filter((r) => r.t >= phoneOut)).toEqual([]);
+    expect(mem.rows.filter((r) => r.t >= phoneOut && r.id > lastId)).toEqual([]);
     expect([...sent, ...mem.rows.map((r) => r.t)].filter((t) => before.includes(t)).sort()).toEqual(expect.arrayContaining(before));
     // a point recorded later (the OS task) is not kept either
     await trackingBuffer().add([sample(at(phoneOut, 9))]);
     await actions.uploadGps(true);
     expect(sent.filter((t) => t >= phoneOut)).toEqual([]);
-    expect(mem.rows.filter((r) => r.t >= phoneOut)).toEqual([]);
+    expect(mem.rows.filter((r) => r.t >= phoneOut && r.id > lastId)).toEqual([]);
     setGpsStoreForTests(null);
   });
 

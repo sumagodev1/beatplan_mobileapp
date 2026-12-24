@@ -20,9 +20,15 @@ export type InFlight = { batchId: string; ids: number[]; dropped: number };
 /** Sent samples stay on the phone this long for the own day map (review M15), then they are pruned. */
 export const KEEP_SENT_MS = 36 * 3_600_000;
 
-/** Code review H1 #6: a stretch of recorded times whose points are not sent now (`until` null: open-ended). */
-export type SampleRange = { from: string; until: string | null };
+/**
+ * Code review H1 #6: a stretch of recorded times whose points are not sent now (`until` null: open-ended).
+ * Phase 11 (gaps of 47f1fda, 2): `afterId` — only points stored after that one (an off-duty time starts with the
+ * newest point at the check-out, so a clock set back just before it never takes working points with it).
+ */
+export type SampleRange = { from: string; until: string | null; afterId?: number | null };
 export const inRange = (t: string, r: SampleRange) => t >= r.from && (r.until === null || t < r.until);
+/** A stored point in a range: its time, and its id after `afterId` when the range has one. */
+export const sampleInRange = (s: { t: string; id: number }, r: SampleRange) => inRange(s.t, r) && (r.afterId == null || s.id > r.afterId);
 
 export interface SampleStore {
   append(samples: readonly BackgroundSample[]): Promise<void>;
@@ -44,6 +50,10 @@ export interface SampleStore {
   setState(s: BufferState): Promise<void>;
   /** The newest `limit` samples recorded since an ISO time (sent or not), oldest first (own map / timeline). */
   since(iso: string, limit: number): Promise<StoredSample[]>;
+  /** Phase 11: deletes the UNSENT samples in any of the ranges (one statement); returns how many. */
+  removeInRanges(ranges: readonly SampleRange[]): Promise<number>;
+  /** Phase 11: the id of the newest stored sample (sent or not), null when there is none. */
+  newestId(): Promise<number | null>;
 }
 export type BufferState = {
   inFlight: InFlight | null;
@@ -217,16 +227,17 @@ export class GpsBuffer {
   async setOffDuty(ranges: readonly SampleRange[]): Promise<number> {
     const next = [...ranges].sort((a, b) => (a.from < b.from ? -1 : 1));
     return this.withState(async (st) => {
-      let removed = 0;
-      if (next.length) {
-        const from = next[0]!.from;
-        const gone = (await this.store.since(from, this.deps.cap ?? BUFFER_CAP)).filter((r) => r.sentAt == null && next.some((x) => inRange(r.t, x))).map((r) => r.id);
-        if (gone.length) await this.store.remove(gone);
-        removed = gone.length;
-      }
+      // Phase 11 (gaps of 47f1fda, 3): one DELETE in the store, no points loaded
+      const removed = next.length ? await this.store.removeInRanges(next) : 0;
       const same = JSON.stringify(st.offDuty ?? []) === JSON.stringify(next);
       return same ? { out: removed } : { next: { ...st, offDuty: next }, out: removed };
     });
+  }
+
+
+  /** Phase 11: the newest stored point's id (kept with a check-out: later points are the ones after it). */
+  async newestId(): Promise<number | null> {
+    return this.store.newestId();
   }
 
   /**
@@ -347,7 +358,7 @@ export class MemorySampleStore implements SampleStore {
   private seq = 0;
   private state: BufferState = { ...EMPTY_STATE };
   private unsent(held?: readonly SampleRange[]) {
-    return this.rows.filter((r) => r.sentAt == null && !(held ?? []).some((h) => inRange(r.t, h)));
+    return this.rows.filter((r) => r.sentAt == null && !(held ?? []).some((h) => sampleInRange(r, h)));
   }
   async append(samples: readonly BackgroundSample[]) {
     for (const s of samples) this.rows.push({ ...s, id: ++this.seq, sentAt: null });
@@ -395,5 +406,13 @@ export class MemorySampleStore implements SampleStore {
   }
   async since(iso: string, limit: number) {
     return this.rows.filter((r) => r.t >= iso).slice(-limit);
+  }
+  async removeInRanges(ranges: readonly SampleRange[]) {
+    const n = this.rows.length;
+    this.rows = this.rows.filter((r) => !(r.sentAt == null && ranges.some((x) => sampleInRange(r, x))));
+    return n - this.rows.length;
+  }
+  async newestId() {
+    return this.seq || null;
   }
 }

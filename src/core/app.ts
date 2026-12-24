@@ -2864,6 +2864,9 @@ export const actions = {
     if (first.checkOutAt) throw new ApiError('INVALID_TRANSITION', 'Already checked out', false, { reason: 'ALREADY_CHECKED_OUT', date: first.date });
     // Simulator round 3 T1: the route ends where the day ends (the OS may still hold the last minute of points).
     await recordTrackingPoint(loc);
+    // Phase 11 (gaps of 47f1fda, 2): the newest point at the check-out — if the check-out stays on the phone, only
+    // points stored after it are off duty, whatever the clock said
+    const lastPointId = await gpsBuffer().newestId().then((n) => n ?? 0, () => null);
     const patch = { checkOutAt: new Date().toISOString(), checkOutLat: loc?.lat ?? null, checkOutLng: loc?.lng ?? null };
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -2876,7 +2879,7 @@ export const actions = {
       const createOp = ops.find((o) => o.entityId === a.id && o.op === 'CREATE' && o.status !== 'SYNCED');
       // Server contract (AttendanceUpdatePayload): checkOut must be true; the server stamps checkOutAt itself.
       const payload = { checkOut: true, checkOutLat: patch.checkOutLat, checkOutLng: patch.checkOutLng, ...positionEvidence(loc) };
-      const next = await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: patch });
+      const next = await engine.enqueue({ entity: 'attendance', entityId: a.id, op: 'UPDATE', payload, baseVersion: a.version, dependsOn: createOp?.operationId ?? null, localChange: { ...patch, lastPointId } });
       // Security audit 3 A2: a check-out the server refused as too early is replaced by this one (same transaction);
       // what waited on it (the next day's check-in) now waits on this one.
       const early = ops.filter((o) => o.entityId === a.id && earlyCheckOut(o));
@@ -4511,7 +4514,7 @@ async function holdInputsKey(): Promise<string | null> {
   );
   return r?.k ? `${r.k}|${get().trackingConfig?.rawRetentionDays ?? ''}|${get().bootstrap?.user.id ?? ''}|${todayStr()}|${String(correctionWindowDays())}|${canRequestCorrection(get().bootstrap)}` : null;
 }
-let offDutyNow: { from: string; until: string | null }[] = [];
+let offDutyNow: { from: string; until: string | null; afterId?: number }[] = [];
 async function reconcileTrackingHold(): Promise<void> {
   const key = await holdInputsKey().catch(() => null);
   // round 8 T1: points recorded since in an off-duty time go too (the ranges change only with the inputs)
@@ -4537,7 +4540,7 @@ function isUnsentCheckOut(o: OutboxOperation): boolean {
  * Round 8 T1: from each such check-out until the next check-in after it (this phone's or the server's), if any. A
  * check-out the person removed is SYNCED/DISCARDED and makes no range (the day is open again).
  */
-export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly string[]): { from: string; until: string | null }[] {
+export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: readonly string[]): { from: string; until: string | null; afterId?: number }[] {
   const ins = [
     ...ops.filter((o) => o.entity === 'attendance' && o.op === 'CREATE' && o.resolution !== 'DISCARDED' && typeof o.payload.checkInAt === 'string').map((o) => String(o.payload.checkInAt)),
     ...serverCheckIns,
@@ -4546,7 +4549,8 @@ export function offDutyRanges(ops: readonly OutboxOperation[], serverCheckIns: r
     const at = Date.parse(checkOutAt(o));
     if (!Number.isFinite(at)) return [];
     const next = ins.filter((t) => Date.parse(t) > at).sort()[0] ?? null;
-    return [{ from: new Date(at).toISOString(), until: next }];
+    const afterId = o.localChange?.lastPointId;
+    return [{ from: new Date(at).toISOString(), until: next, ...(typeof afterId === 'number' ? { afterId } : {}) }];
   });
 }
 /** Simulator round 6 R1: the organization's correction window (policy attendance.correctionWindowDays). */

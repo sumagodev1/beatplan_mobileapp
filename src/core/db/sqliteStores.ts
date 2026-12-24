@@ -243,10 +243,25 @@ export class SqliteSampleStore implements SampleStore {
     });
   }
   // Code review H1 #6: points inside a held range (a day waiting for its check-in / correction) stay (t: ISO, UTC 'Z').
-  private static heldSql(held?: readonly SampleRange[]): { sql: string; args: string[] } {
-    if (!held?.length) return { sql: '', args: [] };
-    const parts = held.map((h) => (h.until === null ? '(t >= ?)' : '(t >= ? AND t < ?)'));
-    return { sql: ` AND NOT (${parts.join(' OR ')})`, args: held.flatMap((h) => (h.until === null ? [h.from] : [h.from, h.until])) };
+  private static heldSql(held?: readonly SampleRange[]): { sql: string; args: (string | number)[] } {
+    const r = SqliteSampleStore.rangesSql(held);
+    return r ? { sql: ` AND NOT ${r.sql}`, args: r.args } : { sql: '', args: [] };
+  }
+  /** The ranges as one condition (time, and id after `afterId` when given — sampleInRange). */
+  private static rangesSql(ranges?: readonly SampleRange[]): { sql: string; args: (string | number)[] } | null {
+    if (!ranges?.length) return null;
+    const parts = ranges.map((h) => `(t >= ?${h.until === null ? '' : ' AND t < ?'}${h.afterId == null ? '' : ' AND id > ?'})`);
+    const args = ranges.flatMap((h) => [h.from, ...(h.until === null ? [] : [h.until]), ...(h.afterId == null ? [] : [h.afterId])]);
+    return { sql: `(${parts.join(' OR ')})`, args };
+  }
+  async removeInRanges(ranges: readonly SampleRange[]) {
+    const r = SqliteSampleStore.rangesSql(ranges);
+    if (!r) return 0;
+    return (await (await this.db()).runAsync(`DELETE FROM gps_samples WHERE sent_at IS NULL AND ${r.sql}`, r.args)).changes;
+  }
+  async newestId() {
+    const r = await (await this.db()).getFirstAsync<{ n: number | null }>("SELECT MAX(seq) AS n FROM sqlite_sequence WHERE name = 'gps_samples'");
+    return r?.n ?? null;
   }
   async count(held?: readonly SampleRange[]) {
     const h = SqliteSampleStore.heldSql(held);

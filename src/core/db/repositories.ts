@@ -28,6 +28,10 @@ const SYNC_STATUS_SQL = (alias: string) =>
  * a correction (no check-out yet) is not open while the phone holds the check-out; a later check-in of the same date
  * (a second session), the next day, and a night shift's own date stay as they are. Used by openDay / forDate, i.e. by
  * workingDay and everything built on it (tracking, Attendance, Home, breaks, field work, visit steps).
+ * Phase 11 (gaps of 47f1fda, 1): the check-out closes its own row always; another row of the date (the server's copy)
+ * when its check-in is not after the check-out OR not after the phone's own row's check-in — so a phone clock behind by
+ * more than the time worked (check-out before the server's check-in) still closes it; a check-in made on this phone
+ * after the check-out (a second session) is never closed by it.
  * Review of 47f1fda: never a check-out refused as earlier than an event of the day (BEFORE_LAST_EVENT): the server's
  * day stays open and the phone opens it again (reopenEarlyCheckOuts) — the person is still at work and checks out again.
  */
@@ -36,7 +40,9 @@ export const CLOSED_ON_PHONE_SQL = (alias: string) =>
      WHERE co.entity = 'attendance' AND co.op <> 'CREATE' AND co.status <> 'SYNCED' AND json_extract(co.payload, '$.checkOut') = 1
        AND NOT ${EARLY_CHECK_OUT_SQL('co')}
        AND COALESCE(cb.date, (SELECT json_extract(cc.payload, '$.date') FROM outbox cc WHERE cc.entity = 'attendance' AND cc.entity_id = co.entity_id AND cc.op = 'CREATE' LIMIT 1)) = ${alias}.date
-       AND COALESCE(json_extract(co.local_change, '$.checkOutAt'), co.client_time) >= ${alias}.check_in_at)`;
+       AND (co.entity_id = ${alias}.id OR (
+         NOT EXISTS (SELECT 1 FROM outbox ci WHERE ci.entity = 'attendance' AND ci.op = 'CREATE' AND ci.entity_id = ${alias}.id AND ci.seq > co.seq)
+         AND (COALESCE(json_extract(co.local_change, '$.checkOutAt'), co.client_time) >= ${alias}.check_in_at OR cb.check_in_at >= ${alias}.check_in_at))))`;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : v == null ? null : Number(v));
 /** A visit's stop number starts at 1; the server sends 0 for an unplanned visit (no stop) — treat it as none. */
