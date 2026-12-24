@@ -601,7 +601,16 @@ async function wipeLocalEvidence(): Promise<void> {
   } catch {
     // Database already gone / locked: the folders are still removed.
   }
-  wipeEvidenceFiles(nativeFs, uris);
+  await noteWipe(wipeEvidenceFiles(nativeFs, uris));
+}
+/** Review of 7eb7d14 (2): a wipe that left files or folders behind is remembered, so it is tried again. */
+async function noteWipe(failed: number): Promise<void> {
+  await (failed > 0 ? kv.setItem(KEYS.wipeUnfinished, String(failed)) : kv.removeItem(KEYS.wipeUnfinished)).catch(() => undefined);
+}
+/** …again while nobody is signed in (app start without a session, or a sign-in before its data comes). */
+async function finishUnfinishedWipe(): Promise<void> {
+  if (!(await kv.getItem(KEYS.wipeUnfinished).catch(() => null))) return;
+  await noteWipe(wipeEvidenceFiles(nativeFs, []));
 }
 
 const fileTransport: FileTransport = {
@@ -907,6 +916,7 @@ export const actions = {
     // Session restore (works offline: data and bootstrap are local).
     // Bootstrap and profile are in the encrypted database (review L4): only opened when there is a session.
     const storedToken = await secure.get(KEYS.accessToken);
+    if (!storedToken) await finishUnfinishedWipe().catch(() => undefined);
     const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
       Promise.resolve(storedToken),
       kv.getItem(KEYS.orgCode),
@@ -1185,6 +1195,7 @@ export const actions = {
       }
       // A different person signing in on this phone never sees the previous user's local data — but the
       // previous user's unsynced work is never wiped silently either (M9): ask first.
+      await finishUnfinishedWipe().catch(() => undefined);
       const lastUser = await kv.getItem(KEYS.lastUserId);
       if (lastUser && lastUser !== me.user.id) {
         if (!opts.discardPreviousUserData) {

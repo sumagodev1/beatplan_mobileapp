@@ -11,6 +11,7 @@ import { clearLegacyUrlCache, clearPictureCache, nativeFs, wipeEvidenceFiles } f
 import { createMockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import { stopApp } from '../testing/stopApp';
+import { KEYS } from '../core/storage';
 
 type Dirent = { name: string; parentPath: string; isFile(): boolean; isDirectory(): boolean };
 type NodeFs = {
@@ -27,7 +28,7 @@ const path = require('node:path') as { join(...p: string[]): string; dirname(p: 
 /** React Native's own folder for temporary files (RCTTempFilePath), made once per app start. */
 const RN_TMP_DIR = 'ReactNative';
 /** `locked`: file name → how many more deletes of it fail (in use by the system). */
-const mockBox = { root: '', locked: {} as Record<string, number> };
+const mockBox = { root: '', locked: {} as Record<string, number>, unreadable: '' };
 jest.mock('expo-file-system', () => {
   const nfs = jest.requireActual('node:fs') as NodeFs;
   const plain = (u: string) => u.replace(/^file:\/\//, '');
@@ -58,7 +59,10 @@ jest.mock('expo-file-system', () => {
     uri: string;
     constructor(...parts: unknown[]) { this.uri = `${join(parts).replace(/\/$/, '')}/`; }
     get exists() { return nfs.existsSync(plain(this.uri)) && nfs.statSync(plain(this.uri)).isDirectory(); }
-    list() { return nfs.readdirSync(plain(this.uri), { withFileTypes: true }).map((e) => (e.isDirectory() ? new Directory(this.uri, e.name) : new File(this.uri, e.name))); }
+    list() {
+      if (mockBox.unreadable && this.uri.endsWith(`/${mockBox.unreadable}/`)) throw new Error('cannot be read');
+      return nfs.readdirSync(plain(this.uri), { withFileTypes: true }).map((e) => (e.isDirectory() ? new Directory(this.uri, e.name) : new File(this.uri, e.name)));
+    }
     delete() { nfs.rmSync(plain(this.uri), { recursive: true, force: true }); }
     create() { nfs.mkdirSync(plain(this.uri), { recursive: true }); }
   }
@@ -196,6 +200,25 @@ describe('round 7 S1: a sign-out keeps the folders libraries made, removes every
 describe('Phase 11 (final phone review 1, 2): a wipe counts and retries a file it cannot delete; map tile folders go', () => {
   beforeEach(() => {
     mockBox.locked = {};
+    mockBox.unreadable = '';
+  });
+  it('review of 7eb7d14 (2): one folder that cannot be read never stops the rest; it is counted', () => {
+    const later = firstPersonFiles().filter((f) => !f.includes(`${path.join(cache, 'aaa-system')}`));
+    put(path.join(cache, 'aaa-system', 'kept.db'));
+    mockBox.unreadable = 'aaa-system';
+    expect(wipeEvidenceFiles(nativeFs, [])).toBe(1);
+    expect(later.filter((f) => fs.existsSync(f))).toEqual([]);
+  });
+  it('review of 7eb7d14 (2): a sign-out wipe that left something is tried again at the next app start without a session', async () => {
+    const stuck = put(path.join(cache, 'aaa-system', 'kept.db'));
+    mockBox.unreadable = 'aaa-system';
+    await actions.logout(true);
+    expect(fs.existsSync(stuck)).toBe(true);
+    expect(await AsyncStorage.getItem(KEYS.wipeUnfinished)).toBe('1');
+    mockBox.unreadable = '';
+    await actions.start();
+    expect(fs.existsSync(stuck)).toBe(false);
+    expect(await AsyncStorage.getItem(KEYS.wipeUnfinished)).toBeNull();
   });
   it('a file in use a moment is deleted by the second try; one always in use is counted', () => {
     const once = put(path.join(cache, 'ImagePicker', 'busy-once.jpg'));

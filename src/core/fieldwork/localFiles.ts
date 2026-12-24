@@ -57,7 +57,8 @@ export const nativeFs: LocalFs = {
     const dir = name ? new Directory(base, name) : new Directory(base);
     if (!dir.exists) return 0;
     const stuck: File[] = [];
-    emptyTree(dir, stuck);
+    const unread: Directory[] = [];
+    emptyTree(dir, stuck, unread);
     // Phase 11: in use a moment ago (the system writing it) — one more try, then counted
     return stuck.filter((f) => {
       try {
@@ -66,7 +67,7 @@ export const nativeFs: LocalFs = {
       } catch {
         return true;
       }
-    }).length;
+    }).length + unread.filter((d) => d.exists).length; // review of 7eb7d14 (2): a folder that could not be read counts
   },
   ensureDirectory(root, name) {
     const base = root === 'tmp' ? tmpRootOf(Paths.cache.uri) : null;
@@ -90,12 +91,20 @@ export const nativeFs: LocalFs = {
   },
 };
 
-/** Every file below `dir` goes; every folder (a library may need it until the next app start) stays. */
-function emptyTree(dir: Directory, stuck: File[], depth = 0): void {
+/**
+ * Every file below `dir` goes; every folder (a library may need it until the next app start) stays. Review of 7eb7d14
+ * (2): a folder that cannot be read is noted and the rest goes on (never one folder stopping the wipe of the others).
+ */
+function emptyTree(dir: Directory, stuck: File[], unread: Directory[], depth = 0): void {
   if (depth > 32) return;
   for (const e of dir.list()) {
-    if (e instanceof Directory) emptyTree(e, stuck, depth + 1);
-    else {
+    if (e instanceof Directory) {
+      try {
+        emptyTree(e, stuck, unread, depth + 1);
+      } catch {
+        unread.push(e);
+      }
+    } else {
       try {
         e.delete();
       } catch {

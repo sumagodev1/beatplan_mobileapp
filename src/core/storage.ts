@@ -42,6 +42,8 @@ export const KEYS = {
   versionPolicy: 'version.policy.cache',
   dismissedRecommendedBuild: 'version.recommended.dismissed',
   lastSyncAt: 'sync.lastAt',
+  /** Review of 7eb7d14 (2): the last wipe of local files left some behind — tried again while nobody is signed in. */
+  wipeUnfinished: 'files.wipeUnfinished',
   bootstrap: 'auth.bootstrap',
   devOffline: 'dev.simulateOffline',
   loginMethods: 'auth.loginMethods',
