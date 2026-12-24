@@ -248,10 +248,12 @@ export class FileUploadQueue {
         const code = (e as { code?: string }).code ?? 'NETWORK_ERROR';
         const retryable = (e as { retryable?: boolean }).retryable;
         // backend b2e4d64 / 58f69c9: saved by an earlier attempt, or not known whether it was saved — never FAILED.
-        // The server's copy of the file decides: there (READY / scan running) → uploaded; else it waits and goes again.
+        // The server's copy of the file decides: only READY means stored. PENDING_UPLOAD there is "no confirmed file
+        // yet" (the row exists from the presign on; the scan runs inside complete, and a rolled-back complete has also
+        // lost the staging object) → it waits and goes again from the start: a new presign key, PUT, complete.
         if (isAlreadySaved(e) || isResultUnknown(e)) {
           const meta = await this.deps.transport.get(f.id).catch(() => null);
-          if (meta && (meta.status === 'READY' || meta.status === 'PENDING_UPLOAD')) {
+          if (meta?.status === 'READY') {
             await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: meta.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
             report.uploaded++;
             if (meta.status === 'READY') await Promise.resolve(this.deps.onUploaded?.({ ...f, status: 'UPLOADED', serverStatus: meta.status })).catch(() => undefined);

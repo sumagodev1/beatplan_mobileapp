@@ -82,12 +82,20 @@ describe('comment queue', () => {
 
 describe('upload queue', () => {
   const file = (id: string) => ({ id, purpose: 'TASK_EVIDENCE' as const, localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), parentType: null, parentId: null });
-  function setup(complete: () => Promise<{ status: string }>, onServer: () => string | null) {
+  /** The server's row exists from the presign on (PENDING_UPLOAD); only a complete that was saved makes it READY. */
+  function setup(presign: () => Promise<unknown>, complete: () => Promise<{ status: string }>, onServer: () => string | null) {
     const store = new MemoryFileRefStore();
+    const calls = { keys: [] as string[], puts: 0, completes: 0 };
     const t = {
-      presign: async () => ({ url: 'mock://x', headers: {}, status: 'PENDING_UPLOAD' }),
-      put: async () => undefined,
-      complete,
+      presign: async (_b: unknown, key: string) => {
+        calls.keys.push(key);
+        return presign();
+      },
+      put: async () => void calls.puts++,
+      complete: async () => {
+        calls.completes++;
+        return complete();
+      },
       get: async () => {
         const s = onServer();
         if (!s) throw new ApiError('NOT_FOUND', 'x', false, undefined, 404);
@@ -95,23 +103,42 @@ describe('upload queue', () => {
       },
     } as unknown as FileTransport;
     const q = new FileUploadQueue({ store, transport: t, parentSynced: async () => true, uuid: () => 'u', now: () => 1_000, jitter: () => 1 });
-    return { store, q };
+    return { store, q, calls };
   }
-  it('ALREADY_SAVED at complete: the server has the file → uploaded, not failed', async () => {
-    const { store, q } = setup(() => Promise.reject(saved()), () => 'READY');
+  const ticket = async () => ({ url: 'mock://x', headers: {}, status: 'PENDING_UPLOAD' });
+  it('ALREADY_SAVED at complete: the server has the file READY → uploaded, not failed', async () => {
+    const { store, q } = setup(ticket, () => Promise.reject(saved()), () => 'READY');
     await q.add(file('f1'));
     expect((await q.run({ force: true })).uploaded).toBe(1);
     expect((await store.get('f1'))?.status).toBe('UPLOADED');
   });
-  it('RESULT_UNKNOWN, not retryable, and the server has no complete file → it waits and goes again (never FAILED)', async () => {
+  it('third review (1): RESULT_UNKNOWN at complete, the server row only PENDING_UPLOAD → not uploaded; next time PUT again under a new key', async () => {
     let answer: ApiError | null = unknown(false);
-    const { store, q } = setup(() => (answer ? Promise.reject(answer) : Promise.resolve({ status: 'READY' })), () => 'PENDING');
+    const { store, q, calls } = setup(ticket, () => (answer ? Promise.reject(answer) : Promise.resolve({ status: 'READY' })), () => 'PENDING_UPLOAD');
     await q.add(file('f2'));
     const r = await q.run({ force: true });
-    expect(r.failed).toBe(0);
+    expect(r).toMatchObject({ uploaded: 0, failed: 0 });
     expect((await store.get('f2'))?.status).toBe('PENDING_UPLOAD');
     answer = null;
+    // the staging object is gone after a rolled-back complete: the photo is sent again, not only complete
     expect((await q.run({ force: true })).uploaded).toBe(1);
+    expect(calls.puts).toBe(2);
+    expect(calls.completes).toBe(2);
+    expect(new Set(calls.keys).size).toBe(2);
+  });
+  it('third review (1): ALREADY_SAVED / RESULT_UNKNOWN at the presign with the row PENDING_UPLOAD → waits, never UPLOADED', async () => {
+    for (const err of [saved(), unknown(true)]) {
+      let fail = true;
+      const { store, q, calls } = setup(() => (fail ? Promise.reject(err) : ticket()), async () => ({ status: 'READY' }), () => 'PENDING_UPLOAD');
+      await q.add(file('f3'));
+      await q.run({ force: true });
+      expect((await store.get('f3'))?.status).toBe('PENDING_UPLOAD');
+      fail = false;
+      await q.run({ force: true });
+      expect((await store.get('f3'))?.status).toBe('UPLOADED');
+      expect(calls.puts).toBe(1);
+      expect(new Set(calls.keys).size).toBe(2);
+    }
   });
 });
 
