@@ -156,6 +156,18 @@ describe('K7: "Sign in with OTP or password" on the locked screen', () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
+  it('round 5 (2): maintenance or a forced update announced → no help text, no sign-in screen (the gate screen opens)', async () => {
+    const { out } = setUp({ online: true, dayOpen: false, work: { ops: 0, files: 0, samples: 0, drafts: 0 } });
+    out.mockResolvedValue('BLOCKED');
+    render(<Unlock />);
+    await act(async () => undefined); // the biometric prompt at open (cancelled)
+    await act(async () => fireEvent.press(await screen.findByTestId('unlock-fallback')));
+    expect(out).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalledWith('/(auth)/login');
+    expect(screen.queryByTestId('unlock-unreachable')).toBeNull();
+    expect(screen.queryByTestId('unlock-offline')).toBeNull();
+  });
+
   it('online with nothing open or waiting: signs in again straight away (as before)', async () => {
     const { out, alert } = setUp({ online: true, dayOpen: false, work: { ops: 0, files: 0, samples: 0, drafts: 0 } });
     render(<Unlock />);

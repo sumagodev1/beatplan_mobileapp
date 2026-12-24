@@ -51,7 +51,7 @@ import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, t
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
-import { gateBlocks, type GateDecision } from './version/versionPolicy';
+import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -226,7 +226,7 @@ export const LIVE_API_BLOCKED_ON_WEB = Platform.OS === 'web' && env.apiMode === 
  * What "Sign in with OTP or password" on the locked screen did: signed out, or nothing because the phone is offline or
  * our server did not answer (round 5 (1)).
  */
-export type LockFallbackResult = 'SIGNED_OUT' | 'OFFLINE' | 'UNREACHABLE';
+export type LockFallbackResult = 'SIGNED_OUT' | 'OFFLINE' | 'UNREACHABLE' | 'BLOCKED';
 export type PendingWork = { ops: number; files: number; samples: number; drafts: number; unknown?: true };
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
 export const PENDING_WORK_UNKNOWN = 'PENDING_WORK_UNKNOWN';
@@ -361,16 +361,16 @@ const SYNC_STOP_TIMEOUT_MS = 5_000;
 /** Third review of 12f7f38 (5): how long the locked screen waits for our server before it signs anything out. */
 const LOCK_REACH_TIMEOUT_MS = 5_000;
 
-/** One short call to our server (the public app configuration); true only when it answered in time. */
-async function serverAnswers(timeoutMs: number): Promise<boolean> {
+/** One short call to our server (the public app configuration); its answer, or null when none came in time. */
+async function serverPolicy(timeoutMs: number): Promise<Awaited<ReturnType<typeof api.appConfig>> | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
   });
   try {
-    return await Promise.race([api.appConfig().then(() => true as const), late]);
+    return await Promise.race([api.appConfig(), late]);
   } catch {
-    return false;
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -1652,7 +1652,15 @@ export const actions = {
     if (!get().online) return 'OFFLINE';
     // Third review of 12f7f38 (5): "online" can be a network without our server (captive portal, server down). Signing
     // in again needs it: no answer → nothing is signed out (the screen says that signing in needs the internet).
-    if (!(await serverAnswers(LOCK_REACH_TIMEOUT_MS))) return 'UNREACHABLE';
+    const policy = await serverPolicy(LOCK_REACH_TIMEOUT_MS);
+    if (!policy) return 'UNREACHABLE';
+    // Round 5 (2): maintenance or a forced update → that screen, not a sign-out (signing in could not work anyway)
+    const decision = evaluateVersionPolicy(env.buildNumber, policy);
+    if (gateBlocks(decision)) {
+      await kv.setJSON(KEYS.versionPolicy, { policy, fetchedAt: Date.now() } satisfies CachedPolicy).catch(() => undefined);
+      set({ gate: decision, gateChecked: true });
+      return 'BLOCKED';
+    }
     if (!get().online || get().session !== 'signedIn') return 'OFFLINE';
     await endSession(null);
     return 'SIGNED_OUT';

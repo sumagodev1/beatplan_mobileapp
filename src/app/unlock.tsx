@@ -44,7 +44,8 @@ function Locked() {
     try {
       const result = await actions.lockFallbackToLogin();
       if (result === 'SIGNED_OUT') router.replace('/(auth)/login');
-      else setHelp(result);
+      // round 5 (2): maintenance / forced update — the gate screen opens (root layout); nothing is signed out
+      else setHelp(result === 'BLOCKED' ? null : result);
     } finally {
       setChecking(false);
     }

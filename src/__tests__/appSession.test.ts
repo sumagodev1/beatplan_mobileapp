@@ -262,6 +262,20 @@ describe('biometric lock', () => {
       jest.useRealTimers();
       ping.mockRestore();
     }
+    // round 5 (2): the server announces maintenance or a forced update → that screen, nobody is signed out
+    const real = await api.appConfig();
+    for (const [policy, kind] of [[{ ...real, maintenanceMode: true }, 'MAINTENANCE'], [{ ...real, minimumSupportedBuild: 999_999 }, 'FORCE_UPDATE']] as const) {
+      const gate = jest.spyOn(api, 'appConfig').mockResolvedValue(policy);
+      try {
+        await expect(actions.lockFallbackToLogin()).resolves.toBe('BLOCKED');
+      } finally {
+        gate.mockRestore();
+      }
+      expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true, gate: { kind } });
+      expect(mockSecure.get(KEYS.refreshToken)).toBe(token);
+    }
+    await actions.checkGate(); // the real policy again (cache and gate), nothing of this reaches later tests
+    expect(useApp.getState().gate).toMatchObject({ kind: 'OK' });
     // the server answers → signed out as before
     await expect(actions.lockFallbackToLogin()).resolves.toBe('SIGNED_OUT');
     expect(useApp.getState()).toMatchObject({ session: 'signedOut', locked: false });
