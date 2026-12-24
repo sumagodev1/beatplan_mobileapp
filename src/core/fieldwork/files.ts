@@ -18,6 +18,9 @@ import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './
 
 export type LocalFileStatus = 'PENDING_UPLOAD' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'LOCAL_MISSING';
 
+/** Round 5 (8): after this many unconfirmed tries the file gets a note in the Sync centre. */
+export const FILE_UNCONFIRMED_NOTE_AFTER = 5;
+
 export type LocalFileRef = {
   id: string;
   purpose: FilePurpose;
@@ -42,6 +45,11 @@ export type LocalFileRef = {
   nextAttemptAt: number;
   /** The server's status after complete (READY / QUARANTINED / REJECTED …). */
   serverStatus: string | null;
+  /**
+   * Round 5 (8): tries whose result the server could not confirm (ALREADY_SAVED / RESULT_UNKNOWN without a READY copy).
+   * From FILE_UNCONFIRMED_NOTE_AFTER on the Sync centre puts a note on the file. Missing / null = 0.
+   */
+  unconfirmedTries?: number | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -110,7 +118,7 @@ export function newFileRef(input: NewFileRef, now: number): LocalFileRef {
   return {
     parentType: null, parentId: null, ownerEntityId: null, fileName: null, capturedAt: null, lat: null, lng: null,
     ...input,
-    status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null, createdAt: now, updatedAt: now,
+    status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null, unconfirmedTries: 0, createdAt: now, updatedAt: now,
   };
 }
 
@@ -261,7 +269,7 @@ export class FileUploadQueue {
           }
           const attempts = f.attempts + 1;
           await this.deps.store.update(f.id, {
-            status: 'PENDING_UPLOAD', attempts, lastError: code,
+            status: 'PENDING_UPLOAD', attempts, lastError: code, unconfirmedTries: (f.unconfirmedTries ?? 0) + 1,
             nextAttemptAt: this.now() + backoffDelayMs(attempts, { jitter: this.deps.jitter }), updatedAt: this.now(),
           });
           report.retrying++;

@@ -162,6 +162,8 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE outbox ADD COLUMN local_change TEXT;`,
   // Code review 3 D: ids a full pull after resetRequired sent; rows not seen go once its last page arrived.
   `CREATE TABLE IF NOT EXISTS pull_seen (dataset TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dataset, id));`,
+  // Round 5 (8): tries of an upload whose result the server could not confirm (ALREADY_SAVED / RESULT_UNKNOWN, not READY).
+  `ALTER TABLE files ADD COLUMN unconfirmed_tries INTEGER DEFAULT 0;`,
 ];
 
 async function getKey(): Promise<string> {

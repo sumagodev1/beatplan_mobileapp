@@ -173,7 +173,7 @@ const FILE_COLS: Record<keyof LocalFileRef, string> = {
   id: 'id', purpose: 'purpose', parentType: 'parent_type', parentId: 'parent_id', ownerEntityId: 'owner_entity_id', localUri: 'local_uri', mime: 'mime',
   sizeBytes: 'size_bytes', sha256: 'sha256', fileName: 'file_name', capturedAt: 'captured_at', lat: 'lat', lng: 'lng',
   status: 'status', attempts: 'attempts', lastError: 'last_error', nextAttemptAt: 'next_attempt_at', serverStatus: 'server_status',
-  createdAt: 'created_at', updatedAt: 'updated_at',
+  unconfirmedTries: 'unconfirmed_tries', createdAt: 'created_at', updatedAt: 'updated_at',
 };
 
 function fileFromRow(r: Record<string, unknown>): LocalFileRef {

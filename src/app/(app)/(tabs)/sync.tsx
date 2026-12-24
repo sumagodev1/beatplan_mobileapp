@@ -7,7 +7,7 @@ import { canRequestCorrection } from '../../../core/authz';
 import { correctionAllowed } from '../../../core/tracking/holds';
 import { isCode } from '../../../core/codes';
 import { MASTER_LIST } from '../../../core/masterLists';
-import { fileReasonKey } from '../../../core/fieldwork/files';
+import { FILE_UNCONFIRMED_NOTE_AFTER, fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
@@ -1064,6 +1064,9 @@ function FilesCard() {
             <Pill testID={`sync-file-${f.id}-state`} label={t(`files.state.${f.status}`)} tone={f.status === 'FAILED' || f.status === 'LOCAL_MISSING' ? 'danger' : f.status === 'UPLOADING' ? 'info' : 'neutral'} />
           </Row>
           <Body muted>{[formatFileSize(f.sizeBytes, i18n.language), f.capturedAt ? formatDateTime(f.capturedAt, i18n.language) : null].filter(Boolean).join(' · ')}</Body>
+          {f.status !== 'FAILED' && (f.unconfirmedTries ?? 0) >= FILE_UNCONFIRMED_NOTE_AFTER ? (
+            <Body muted testID={`sync-file-${f.id}-unconfirmed`}>{t('files.unconfirmed', { count: f.unconfirmedTries ?? 0 })}</Body>
+          ) : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { reason: t(fileReasonKey(f.lastError, (k) => i18n.exists(k))) })}</Body> : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-code`} style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: f.lastError })}</Body> : null}
           {f.status === 'FAILED' ? <Button testID={`sync-file-${f.id}-retry`} variant="ghost" icon="refresh" title={t('common.retry')} disabled={!online} loading={rowBusy === f.id} onPress={() => void retryOne(f.id)} /> : null}

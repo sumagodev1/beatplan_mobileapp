@@ -1966,7 +1966,9 @@
       "CONFLICT": "The server already has a different file in its place.",
       "FORBIDDEN": "You are not allowed to add a file here.",
       "NOT_FOUND": "The record this file belongs to was not found on the server."
-    }
+    },
+    "unconfirmed_one": "The server has not confirmed this file after {{count}} try. The app keeps trying; the file stays on this phone until it is confirmed.",
+    "unconfirmed_other": "The server has not confirmed this file after {{count}} tries. The app keeps trying; the file stays on this phone until it is confirmed."
   },
   "flags": {
     "OUTSIDE_GEOFENCE": "Outside the work area",

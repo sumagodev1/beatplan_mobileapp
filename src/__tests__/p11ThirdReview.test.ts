@@ -6,6 +6,8 @@
  */
 import { offDutyRanges } from '../core/app';
 import i18n from '../i18n';
+import { getDb } from '../core/db/database';
+import { SqliteFileRefStore } from '../core/db/sqliteStores';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
@@ -43,5 +45,16 @@ describe('(6) background location: recorded also when the app is closed or not i
     for (const key of ['backgroundPeriodic', 'backgroundLive', 'backgroundGeofence']) {
       expect(t(`perm.why.${key}`, { minutes: 10, manager: 'M', manager_obl: 'M' })).toMatch(closed[lng]!);
     }
+  });
+});
+
+describe('round 5 (8): the unconfirmed tries of an upload are kept in the database', () => {
+  it('stored, read back, and 0 for a new file', async () => {
+    const store = new SqliteFileRefStore(getDb);
+    const now = 1_000;
+    await store.insert({ id: 'fz', purpose: 'VISIT_PHOTO', parentType: null, parentId: null, ownerEntityId: null, localUri: 'file:///fz.jpg', mime: 'image/jpeg', sizeBytes: 1, sha256: 'a'.repeat(64), fileName: null, capturedAt: null, lat: null, lng: null, status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0, serverStatus: null, unconfirmedTries: 0, createdAt: now, updatedAt: now });
+    expect((await store.get('fz'))?.unconfirmedTries).toBe(0);
+    await store.update('fz', { unconfirmedTries: 6 });
+    expect((await store.get('fz'))?.unconfirmedTries).toBe(6);
   });
 });

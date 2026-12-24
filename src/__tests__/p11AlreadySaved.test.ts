@@ -210,6 +210,17 @@ describe('upload queue', () => {
     expect(calls.completes).toBe(2);
     expect(new Set(calls.keys).size).toBe(2);
   });
+  it('round 5 (8): every try the server could not confirm is counted on the file; other failures are not', async () => {
+    let answer: ApiError = unknown(false);
+    const { store, q } = setup(ticket, () => Promise.reject(answer), () => 'PENDING_UPLOAD');
+    await q.add(file('f5'));
+    for (let i = 0; i < 5; i++) await q.run({ force: true });
+    expect((await store.get('f5'))?.unconfirmedTries).toBe(5);
+    answer = new ApiError('NETWORK_ERROR', 'x', true);
+    await q.run({ force: true });
+    expect((await store.get('f5'))?.unconfirmedTries).toBe(5);
+    expect((await store.get('f5'))?.status).toBe('PENDING_UPLOAD');
+  });
   it('third review (1): ALREADY_SAVED / RESULT_UNKNOWN at the presign with the row PENDING_UPLOAD → waits, never UPLOADED', async () => {
     for (const err of [saved(), unknown(true)]) {
       let fail = true;

@@ -716,6 +716,19 @@ describe('backend b2e4d64 / 58f69c9: ALREADY_SAVED is done, RESULT_UNKNOWN never
       buttons.find((b) => b.style === 'destructive')!.onPress!();
       expect(discard).toHaveBeenCalledWith('c-u');
     });
+    it('round 5 (8): a file the server could not confirm after many tries has a note in the Sync centre', async () => {
+      const f = (id: string, tries: number) => ({ id, purpose: 'VISIT_PHOTO' as const, parentType: 'visit', parentId: 'v1', ownerEntityId: 'v1', localUri: `file:///${id}.jpg`, mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64), fileName: null, capturedAt: null, lat: null, lng: null, status: 'PENDING_UPLOAD' as const, attempts: tries, lastError: 'INTERNAL_ERROR', nextAttemptAt: 0, serverStatus: null, unconfirmedTries: tries, createdAt: 1, updatedAt: 1 });
+      jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([f('many', 5), f('few', 4)]);
+      const counts = useApp.getState().fileCounts;
+      useApp.setState({ fileCounts: { pending: 2, failed: 0, missing: 0, held: 0 } });
+      try {
+        render(<SyncCentre />);
+        expect(await screen.findByTestId('sync-file-many-unconfirmed')).toHaveTextContent(i18n.t('files.unconfirmed', { count: 5 }));
+        expect(screen.queryByTestId('sync-file-few-unconfirmed')).toBeNull();
+      } finally {
+        useApp.setState({ fileCounts: counts });
+      }
+    });
     it('round 5 (5): later comments of the task say why they wait; other tasks\' comments do not', async () => {
       jest.spyOn(repos.fieldRecords, 'get').mockResolvedValue(null);
       const base = { errorCode: null, errorDetails: null, sentAt: null, unknownSince: null };
