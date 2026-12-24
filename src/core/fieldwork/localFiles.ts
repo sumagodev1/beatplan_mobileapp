@@ -124,8 +124,12 @@ export function isOwnFile(uri: string, roots: readonly string[]): boolean {
  * Remove the evidence folders and the referenced own files. Never throws (logout must finish); returns how many
  * deletions failed, for the caller's log.
  */
-/** `folders: false` deletes only the listed own files (one removed change), not the whole evidence folders. */
-export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[], opts: { folders?: boolean } = {}): number {
+/**
+ * `folders: false` deletes only the listed own files (one removed change), not the whole evidence folders.
+ * `evidence: false` leaves `<documents>/evidence` itself alone (the temporary folders are still emptied): for a wipe
+ * repeated later, when somebody may have taken photos since (second review of 7eb7d14..db2af86).
+ */
+export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[], opts: { folders?: boolean; evidence?: boolean } = {}): number {
   let failed = 0;
   const attempt = (fn: () => number | void) => {
     try {
@@ -140,7 +144,7 @@ export function wipeEvidenceFiles(fs: LocalFs, localUris: readonly string[], opt
   });
   for (const uri of new Set(localUris)) if (isOwnFile(uri, roots)) attempt(() => fs.deleteFile(uri));
   if (opts.folders !== false) {
-    attempt(() => fs.deleteDirectory('document', EVIDENCE_DIR));
+    if (opts.evidence !== false) attempt(() => fs.deleteDirectory('document', EVIDENCE_DIR));
     for (const dir of CACHE_TEMP_DIRS) attempt(() => fs.emptyDirectory('cache', dir));
     // Simulator H3: every other copy in the cache and temporary folders goes too — the files, never the folders
     // (round 7 S1: tmp/ReactNative is made once per app start; without it no signature could be saved).

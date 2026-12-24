@@ -616,10 +616,18 @@ async function wipeLocalEvidence(): Promise<void> {
 async function noteWipe(failed: number): Promise<void> {
   await (failed > 0 ? kv.setItem(KEYS.wipeUnfinished, String(failed)) : kv.removeItem(KEYS.wipeUnfinished)).catch(() => undefined);
 }
-/** …again while nobody is signed in (app start without a session, or a sign-in before its data comes). */
+/**
+ * …again while nobody is signed in (app start without a session, or a sign-in before its data comes).
+ * Second review of 7eb7d14..db2af86 (must-fix): by now somebody may have taken photos again — the next person, or the
+ * previous one whose work waits behind the "unsent work" question. So the evidence folder is never removed as a whole
+ * here: the temporary folders are emptied, then the evidence folder is swept like at an app start (what a draft or an
+ * unsent change names stays; nothing goes when the database cannot be read). The whole-folder wipes stay only where
+ * the data goes in the same step (logout with "Log out anyway", the confirmed user switch, a revocation with wipe).
+ */
 async function finishUnfinishedWipe(): Promise<void> {
   if (!(await kv.getItem(KEYS.wipeUnfinished).catch(() => null))) return;
-  await noteWipe(wipeEvidenceFiles(nativeFs, []));
+  await noteWipe(wipeEvidenceFiles(nativeFs, [], { evidence: false }));
+  await sweepOrphanEvidence().catch(() => 0);
 }
 
 const fileTransport: FileTransport = {
