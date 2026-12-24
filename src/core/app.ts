@@ -4822,6 +4822,9 @@ export function offDutyRanges(
     const phoneAt = phoneNext ? iso(String(phoneNext.payload.checkInAt)) : null;
     const serverAt = serverIns.filter((d) => d.id !== o.entityId && !(ownDate && d.date === ownDate) && Date.parse(d.checkInAt) > at).map((d) => iso(d.checkInAt)).sort()[0] ?? null;
     const next = [phoneAt, serverAt].filter((x): x is string => x !== null).sort()[0] ?? null;
+    // Third review of 12f7f38 (3): a server check-in of a later day than this check-out's own day, but not later than its
+    // time (one of the two clocks was off) — where the next day began is unknown, so nothing here is sure.
+    const laterDayEarlier = !!ownDate && serverIns.some((d) => d.id !== o.entityId && typeof d.date === 'string' && d.date > ownDate && Date.parse(d.checkInAt) <= at);
     const afterId = o.localChange?.lastPointId;
     // Review of 7eb7d14 (3): …and at that check-in's newest point (its clock may have been ahead: its time alone would
     // take the new day's points with it)
@@ -4829,7 +4832,7 @@ export function offDutyRanges(
     // Review of 7eb7d14 (3, 4): deleted only when both ends are sure — the start by the check-out's newest point, the end
     // open or by the next check-in's newest point. A server check-in time (another clock) or an older build's op is a
     // guess: those points are held, never deleted, and go up once the check-out is sent (the server decides).
-    const sure = typeof afterId === 'number' && (next === null || (next === phoneAt && typeof untilId === 'number'));
+    const sure = !laterDayEarlier && typeof afterId === 'number' && (next === null || (next === phoneAt && typeof untilId === 'number'));
     // Second review (4): after a check-out the server accepted with CLOCK_SKEW only the points that are sure on both
     // sides go — stored after the check-out (point id) AND recorded after it on the same phone clock (time), up to this
     // phone's next check-in by its newest point. Anything less sure is not held for ever: it is sent as before and the
