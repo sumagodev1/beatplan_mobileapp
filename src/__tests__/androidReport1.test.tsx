@@ -13,7 +13,10 @@ import i18n from '../i18n';
 import { parseTrackingConfig, type TrackingConfig } from '../core/fieldwork/contract';
 import { recordingIntervalSec, trackingSummary } from '../core/fieldwork/tracking';
 import { backgroundConfigFor } from '../core/tracking/tracker';
-import { useWhyText } from '../ui/devicePermission';
+import { useDevicePermission, useWhyText } from '../ui/devicePermission';
+import { DrawerContext } from '../ui/drawerContext';
+import { createMockAdapters } from '../core/native/mocks';
+import { setNativeAdapters } from '../core/native/registry';
 import { Sheet } from '../ui/forms/pickers';
 import * as keyboard from '../ui/keyboard';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -184,5 +187,51 @@ describe('K6: the location notice states the real recording interval of the acti
     const { result } = renderHook(() => useWhyText());
     expect(result.current('backgroundLocation')).toBe(i18n.t('perm.why.backgroundPeriodic', { minutes: 15 }));
     useApp.setState({ trackingConfig: null });
+  });
+});
+
+describe('K2 / K3: nothing ends behind the navigation bar on Android (edge-to-edge)', () => {
+  const insets = jest.requireMock('react-native-safe-area-context').useSafeAreaInsets as jest.Mock;
+  beforeEach(() => insets.mockReturnValue({ top: 24, bottom: 48, left: 0, right: 0 }));
+  afterEach(() => insets.mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 }));
+
+  function Probe() {
+    const gate = useDevicePermission('camera');
+    return (
+      <>
+        <RN.Text testID="probe" onPress={() => void gate.ensure()}>go</RN.Text>
+        {gate.sheet}
+      </>
+    );
+  }
+  it('K2: the permission explanation keeps "Not now" above the navigation bar; iOS unchanged', async () => {
+    for (const [os, bottom] of [['android', 24 + 48], ['ios', 24]] as const) {
+      RN.Platform.OS = os;
+      const dev = createMockAdapters();
+      dev.permissions.set('camera', { state: 'undetermined', canAskAgain: true });
+      setNativeAdapters(dev);
+      const view = render(<Probe />);
+      await act(async () => fireEvent.press(screen.getByTestId('probe')));
+      expect(flat(screen.getByTestId('perm-sheet-rationale').props.style).paddingBottom).toBe(bottom);
+      view.unmount();
+    }
+  });
+
+  const contentBottom = () => flat(screen.UNSAFE_getByType(RN.ScrollView).props.contentContainerStyle).paddingBottom;
+  it('K3: a screen without a footer ends its last line above the navigation bar; not in the tabs, not with a footer, not on iOS', () => {
+    RN.Platform.OS = 'android';
+    let view = render(<Screen testID="s"><RN.Text>last line</RN.Text></Screen>);
+    expect(contentBottom()).toBe(32 + 48);
+    view.unmount();
+    view = render(<DrawerContext.Provider value={{ open: () => undefined, close: () => undefined, isOpen: false }}><Screen testID="s"><RN.Text>tab</RN.Text></Screen></DrawerContext.Provider>);
+    expect(contentBottom()).toBe(32); // the tab bar keeps the inset
+    view.unmount();
+    view = render(<Screen testID="s" footer={<RN.Text>Save</RN.Text>}><RN.Text>x</RN.Text></Screen>);
+    expect(contentBottom()).toBe(16); // the footer keeps it
+    view.unmount();
+    RN.Platform.OS = 'ios';
+    view = render(<Screen testID="s"><RN.Text>last line</RN.Text></Screen>);
+    expect(contentBottom()).toBe(32);
+    view.unmount();
   });
 });

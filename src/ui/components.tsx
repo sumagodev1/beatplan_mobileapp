@@ -43,6 +43,10 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   const ios = Platform.OS === 'ios';
   useFocusStatusBar(header ? 'light' : 'auto');
   const pad = padded ? spacing.lg : 0;
+  // Android report 1 K3: edge-to-edge — without a footer (which keeps the bottom edge) and outside the tabs (whose bar
+  // keeps it), the last line ends above the navigation bar. Android only; iOS unchanged.
+  const inTabs = !!useDrawer();
+  const navBar = !ios && !footer && !edges.includes('bottom') && !inTabs ? insets.bottom : 0;
   // K1 (Android): where the keyboard-avoiding area starts in the window
   const [windowY, setWindowY] = useState(0);
   const around = useRef<ComponentRef<typeof View>>(null);
@@ -51,7 +55,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
     <ScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: pad, paddingTop: header ? spacing.xl : pad, gap: spacing.md, paddingBottom: footer ? spacing.lg : spacing.xxl }}
+      contentContainerStyle={{ padding: pad, paddingTop: header ? spacing.xl : pad, gap: spacing.md, paddingBottom: (footer ? spacing.lg : spacing.xxl) + navBar }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode={ios ? 'interactive' : 'on-drag'}
       automaticallyAdjustKeyboardInsets={ios && !footer}
@@ -59,7 +63,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
       {children}
     </ScrollView>
   ) : (
-    <View style={{ flex: 1, padding: pad, paddingTop: header && padded ? spacing.xl : pad, gap: spacing.md }}>{children}</View>
+    <View style={{ flex: 1, padding: pad, paddingTop: header && padded ? spacing.xl : pad, paddingBottom: pad + navBar, gap: spacing.md }}>{children}</View>
   );
   const footerView = footer ? (
     <View testID={testID ? `${testID}-footer` : undefined} style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md, gap: spacing.sm, backgroundColor: t.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, ...shadow(t, 'float') }}>

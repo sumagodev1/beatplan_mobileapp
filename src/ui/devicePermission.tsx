@@ -11,6 +11,7 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { native } from '../core/native/registry';
 import { gateStep, isUsable } from '../core/native/permissionState';
@@ -99,10 +100,13 @@ function PermissionSheet({ cap, kind, title, body, note, onPrimary, onCancel }: 
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
+  // Android report 1 K2: edge-to-edge — "Not now" ends above the navigation bar (Android only; iOS unchanged)
+  const insets = useSafeAreaInsets();
+  const bottom = Platform.OS === 'android' ? spacing.xl + insets.bottom : spacing.xl;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onCancel}>
       <Pressable accessibilityLabel={t('perm.action.notNow')} onPress={onCancel} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }} />
-      <View testID={`perm-sheet-${kind}`} style={{ backgroundColor: theme.surface, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, padding: spacing.xl, gap: spacing.md }}>
+      <View testID={`perm-sheet-${kind}`} style={{ backgroundColor: theme.surface, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, padding: spacing.xl, paddingBottom: bottom, gap: spacing.md }}>
         <IconChip name={CAPABILITY_ICON[cap]} tone={kind === 'settings' ? 'warning' : 'primary'} />
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: font.lg, fontWeight: '800' }}>{title}</Text>
         <Text style={{ color: theme.text, fontSize: font.md, lineHeight: BODY_LINE_HEIGHT }}>{body}</Text>
