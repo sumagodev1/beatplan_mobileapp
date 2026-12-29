@@ -42,8 +42,9 @@ function MemberDay() {
   const today = useOrgToday();
   const online = useApp((s) => s.online);
   const boot = useApp((s) => s.bootstrap);
-  const { userId = '', name } = useLocalSearchParams<{ userId: string; name?: string }>();
-  const [date, setDate] = useState(today);
+  const { userId = '', name, date: asked } = useLocalSearchParams<{ userId: string; name?: string; date?: string }>();
+  // P3: the calendar opens a person's past day here (a day ahead has nothing to mirror yet)
+  const [date, setDate] = useState(typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today ? asked : today);
   const view = useCachedRead(() => actions.memberDay(userId, date), [userId, date]);
   usePolling(view.reload);
   const pending = useLocalQuery(() => actions.technicalVisitOps(), []);

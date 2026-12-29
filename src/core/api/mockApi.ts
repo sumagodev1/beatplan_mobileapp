@@ -20,6 +20,7 @@ import { createMockFieldwork, mockFieldWorkflows } from './mockFieldwork';
 import { createMockMine } from './mockMine';
 import { createMockTeam } from './mockTeam';
 import { createMockInsights } from './mockInsights';
+import { createMockCalendar } from './mockCalendar';
 import type { MineApi } from '../mine/api';
 import type { TeamApi } from '../team/api';
 import { parseAttendanceHistory } from '../fieldwork/reads';
@@ -174,6 +175,8 @@ export function createMockApi(deps: {
   });
   // PHASE11 §8.2a / §8.2b: team figures (values, people, team filter) until B4a / B5.
   const insights = createMockInsights({ now: deps.now ?? Date.now, user: async () => { const u = await currentUser(); return { id: u.id, permissions: [...u.permissions] }; } });
+  // PHASE11 P3: calendar and map layers (B9's shapes)
+  const calendars = createMockCalendar({ now: deps.now ?? Date.now, modules: enabledModules, user: async () => { const u = await currentUser(); return { id: u.id, name: u.name, permissions: [...u.permissions] }; } });
   // PHASE10 §11.9: customer photos / activity, the assignee's task thread, my form submissions.
   const mine = createMockMine({
     kv: deps.kv, now: deps.now ?? Date.now, modules: enabledModules,
@@ -903,7 +906,19 @@ export function createMockApi(deps: {
       online();
       await wait();
       await guardMobileRoute();
-      return insights.filterOptions(q);
+      return q.for === 'KPI' ? insights.filterOptions(q) : calendars.personOptions(q);
+    },
+    calendar: async (q) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return calendars.calendar(q);
+    },
+    layerMap: async (q) => {
+      online();
+      await wait();
+      await guardMobileRoute();
+      return calendars.layerMap(q);
     },
     myTargets: async (periodKind) => {
       online();

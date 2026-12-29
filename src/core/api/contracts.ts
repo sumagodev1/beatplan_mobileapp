@@ -20,6 +20,8 @@ import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } fro
 import type { MyTargets, TargetPeriodKind } from '../targets';
 import type { FilterOptions, FilterOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
 import type { KpiBreakdown, KpiValues } from '../insights/kpi';
+import type { CalendarAnswer, CalendarQuery } from '../insights/calendar';
+import type { LayerMapAnswer, LayerMapQuery } from '../insights/layerMap';
 import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
 import type { MyWeekSummary } from '../weekSummary';
 import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult, PlansOnDay } from '../plans';
@@ -316,6 +318,10 @@ export interface BeatplanApi extends TeamApi, MineApi {
   kpiBreakdown(body: KpiBreakdownRequest): Promise<KpiBreakdown>;
   /** GET /mobile/filter-options?for=KPI&key=…&kind=TEAM → FilterOptions. */
   filterOptions(q: FilterOptionsQuery): Promise<FilterOptions>;
+  /** PHASE11 §7.1 (B9): GET /mobile/calendar — own (`mine=1`) or a person in scope; ≤ 42 days (CalendarAnswer). */
+  calendar(q: CalendarQuery): Promise<CalendarAnswer>;
+  /** PHASE11 §7.2 (B9): GET /mobile/map — layers of a day, own or a person in scope (MapAnswer). Online only. */
+  layerMap(q: LayerMapQuery): Promise<LayerMapAnswer>;
   /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
   planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
   /**

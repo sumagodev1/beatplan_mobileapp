@@ -3102,5 +3102,86 @@
     "saved": "Your answer is saved on this phone and will be sent when you are online.",
     "later": "Ask me later",
     "notTaken": "Your yes was not saved: a no that you gave later counts. Check the time on this phone and try again."
+  },
+  "workCalendar": {
+    "whose": "Whose calendar",
+    "me": "Me",
+    "prevMonth": "Previous month",
+    "nextMonth": "Next month",
+    "thisMonth": "This month",
+    "layer": {
+      "planned_visits": "Planned {{visits}}",
+      "completed_visits": "Completed {{visits}}",
+      "pending_visits": "Pending {{visits}}",
+      "tasks": "{{tasks}} due",
+      "leave": "{{leave}}",
+      "attendance": "{{attendance}}"
+    },
+    "short": {
+      "planned_visits": "planned",
+      "completed_visits": "done",
+      "pending_visits": "pending",
+      "tasks": "tasks",
+      "leave": "leave",
+      "attendance": "present"
+    },
+    "missed": "{{count}} of these missed",
+    "unknown": "Not known",
+    "reason": {
+      "NO_BASE": "Counted once the day has passed",
+      "BUILDING": "Older figures are still being prepared",
+      "RETENTION": "Figures this old are no longer kept"
+    },
+    "weeklyOff": "Weekly off",
+    "holiday": "Holiday",
+    "half": "half day",
+    "optional": "optional",
+    "basis": {
+      "mine": "Holidays and weekly offs: from your own calendar.",
+      "person": "Holidays and weekly offs: from {{name}}’s own calendar.",
+      "org": "Holidays and weekly offs: the organization’s usual calendar."
+    },
+    "mixed": "Some people here have other holidays or weekly offs, so a day off shown here may not apply to everybody.",
+    "omitted": "Not shown, you don’t have access: {{layers}}",
+    "omittedModule": "Not shown, not switched on for your organization: {{layers}}",
+    "more_one": "{{count}} more on this day",
+    "more_other": "{{count}} more on this day",
+    "offlineOther": "Another person’s calendar needs internet.",
+    "offlineEmpty": "This month is not on this phone yet. Open it once with internet.",
+    "dayA11y": "{{date}}: {{parts}}",
+    "nothing": "nothing",
+    "open": "Open",
+    "today": "Today"
+  },
+  "layerMap": {
+    "title": "Map",
+    "whose": "Whose places",
+    "day": "Day",
+    "layersTitle": "Show on the map",
+    "layer": {
+      "customers": "{{customers}}",
+      "visits_planned": "Planned {{visits}}",
+      "visits_completed": "Completed {{visits}}",
+      "visits_pending": "Pending {{visits}}",
+      "territories": "{{territory}} areas",
+      "beats": "{{beat}} routes",
+      "geofences": "Geofences"
+    },
+    "cluster_one": "{{count}} place here",
+    "cluster_other": "{{count}} places here",
+    "atCustomer": "Shown at the {{customer}}’s place",
+    "atCheckIn": "Shown where the {{visit}} started",
+    "total_one": "{{count}} in this layer",
+    "total_other": "{{count}} in this layer",
+    "clustered": "Too many to show one by one: grouped by area. Zoom in on the web to see each one.",
+    "without_one": "{{count}} without a saved location",
+    "without_other": "{{count}} without a saved location",
+    "stops_one": "{{count}} stop",
+    "stops_other": "{{count}} stops",
+    "circle": "Circle, {{m}} m",
+    "area": "Area",
+    "offline": "The map layers need internet. Your own day is under “My day on the map”.",
+    "empty": "Nothing to show for this day.",
+    "chooseLayers": "Choose at least one layer."
   }
 }

@@ -102,6 +102,8 @@ import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
+import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
+import { layerMapQuery, type MapLayer } from './insights/layerMap';
 import { parseTeamFigures, peopleRequest, TEAM_FIGURE_CODES_FALLBACK, TEAM_FIGURES_PERMISSIONS, teamOptionsQuery, valuesRequest, type TeamFiguresQuery } from './insights/teamFigures';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
@@ -3321,6 +3323,18 @@ export const actions = {
   teamPeoplePage: (q: TeamFiguresQuery, codes: readonly string[], page: number) => online(() => api.kpiBreakdown(peopleRequest(q, codes, page))),
   /** Teams the caller may filter by (§8.2b); online only. */
   teamFilterOptions: (search?: string | null) => online(() => api.filterOptions(teamOptionsQuery(TEAM_FIGURE_CODES_FALLBACK, search))),
+  /**
+   * PHASE11 P3 calendar (§7.1, §10): my own month is kept on the phone (one copy per month, with the authz version in
+   * its key, so a copy from before a role or scope change is never shown); another person's month is online only.
+   */
+  calendar: (month: string, userId: string | null) =>
+    userId
+      ? online(() => api.calendar(calendarQuery(month, userId))).then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error }))
+      : cachedRead(`calendar:${get().bootstrap?.authzVersion ?? 0}:me:${month}`, true, () => api.calendar(calendarQuery(month, null)), parseCalendar),
+  /** People the caller may open the calendar or map of (§8.2b); online only. */
+  placePeople: (surface: 'CALENDAR' | 'MAP', search?: string | null) => online(() => api.filterOptions(personOptionsQuery(surface, search))),
+  /** PHASE11 P3 map layers (§7.2): online only, nothing kept (other people's places stay on the server). */
+  layerMap: (layers: readonly MapLayer[], date: string, userId: string | null) => online(() => api.layerMap(layerMapQuery(layers, date, userId))),
   memberDay: (userId: string, date: string) =>
     cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
   liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),

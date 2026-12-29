@@ -1,0 +1,115 @@
+/**
+ * PHASE11 §7.2 / §10 / P3: map layers on the phone from `GET /mobile/map` (B9) — customers, visits of a day by state,
+ * territories, beats and geofences, each with its own key, module and scope on the server (a layer it leaves out comes
+ * back in `omitted`). Online only: other people's places are not kept on the phone (§10 "other layers online").
+ *
+ * A completed visit is drawn where the server puts it. `at: 'CUSTOMER'` means "drawn at the customer's place": it is the
+ * same whether the visit had no check-in position or one the caller may not see (§2.8b, P11-B9-3), so the phone says
+ * nothing more about it. Google Roads is not used (P11-MAP7). Read leniently: an unknown layer or object is left out.
+ */
+import { z } from 'zod';
+import type { MapPoint, MapTone } from '../map/provider';
+
+export const MAP_LAYERS = ['customers', 'visits_planned', 'visits_completed', 'visits_pending', 'territories', 'beats', 'geofences'] as const;
+export type MapLayer = (typeof MAP_LAYERS)[number];
+/** Layers asked for when the screen opens: the day's work and the customers. Shapes are one tap away. */
+export const DEFAULT_MAP_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
+export const POINT_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
+
+const layer = z.enum(MAP_LAYERS);
+const lenientList = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(z.unknown()).catch([]).transform((xs) => xs.flatMap((x) => {
+    const p = item.safeParse(x);
+    return p.success ? [p.data as z.infer<T>] : [];
+  }));
+const num = z.number().finite();
+const link = z.object({ kind: z.string(), id: z.string() });
+
+const pointSchema = z.object({
+  id: z.string().min(1),
+  lat: num,
+  lng: num,
+  title: z.string().catch(''),
+  state: z.string().optional().catch(undefined),
+  at: z.enum(['CHECK_IN', 'CUSTOMER']).optional().catch(undefined),
+  link,
+});
+const shapeSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().catch(''),
+  link,
+  kind: z.enum(['POLYGON', 'CIRCLE']),
+  geometry: z.unknown().optional(),
+  center: z.object({ lat: num, lng: num }).optional().catch(undefined),
+  radiusM: num.optional().catch(undefined),
+});
+const pathSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().catch(''),
+  link,
+  stops: lenientList(z.object({ id: z.string(), lat: num, lng: num, title: z.string().catch('') })),
+});
+export const mapLayerSchema = z.object({
+  layer,
+  total: z.number().int().catch(0),
+  points: lenientList(pointSchema).optional(),
+  clusters: lenientList(z.object({ lat: num, lng: num, count: z.number().int() })).optional(),
+  shapes: lenientList(shapeSchema).optional(),
+  paths: lenientList(pathSchema).optional(),
+  withoutPosition: z
+    .object({ count: z.number().int().catch(0), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), link })) })
+    .catch({ count: 0, items: [] }),
+});
+export type MapLayerAnswer = z.infer<typeof mapLayerSchema>;
+export type MapShape = NonNullable<MapLayerAnswer['shapes']>[number];
+export type MapPath = NonNullable<MapLayerAnswer['paths']>[number];
+export const mapAnswerSchema = z.object({
+  date: z.string(),
+  layers: lenientList(mapLayerSchema),
+  omitted: lenientList(z.object({ layer, reason: z.enum(['PERMISSION', 'MODULE', 'SCOPE']) })),
+});
+export type LayerMapAnswer = z.infer<typeof mapAnswerSchema>;
+export function parseLayerMap(raw: unknown): LayerMapAnswer | null {
+  const r = mapAnswerSchema.safeParse(raw);
+  return r.success ? r.data : null;
+}
+
+export type LayerMapQuery = { layers: string; date: string; userId?: string; bbox?: string };
+export function layerMapQuery(layers: readonly MapLayer[], date: string, userId: string | null): LayerMapQuery {
+  const ordered = MAP_LAYERS.filter((l) => layers.includes(l));
+  return { layers: ordered.join(','), date, ...(userId ? { userId } : {}) };
+}
+
+const TONE: Record<MapLayer, MapTone> = {
+  customers: 'neutral',
+  visits_planned: 'primary',
+  visits_completed: 'success',
+  visits_pending: 'warning',
+  territories: 'neutral',
+  beats: 'primary',
+  geofences: 'neutral',
+};
+export function toneOf(l: MapLayer): MapTone {
+  return TONE[l];
+}
+
+/** The pins of the point layers: one per object, or one per cluster of the server's grid (above 2 000 in the box). */
+export function pinsOf(answer: LayerMapAnswer, label: (l: MapLayer, n?: number) => string): MapPoint[] {
+  return answer.layers.flatMap((l) => {
+    if (l.clusters?.length)
+      return l.clusters.map((c, i) => ({ id: `${l.layer}:cluster:${i}`, lat: c.lat, lng: c.lng, title: label(l.layer, c.count), tone: toneOf(l.layer) }));
+    return (l.points ?? []).map((p) => ({ id: `${l.layer}:${p.id}`, lat: p.lat, lng: p.lng, title: p.title, detail: label(l.layer), tone: toneOf(l.layer) }));
+  });
+}
+/** Objects without a position, all layers together (they are only in the list). */
+export function withoutPositionCount(answer: LayerMapAnswer): number {
+  return answer.layers.reduce((n, l) => n + l.withoutPosition.count, 0);
+}
+/** A polygon's outer ring as points (GeoJSON Polygon or MultiPolygon, lng/lat); null when it does not read. */
+export function ringsOf(geometry: unknown): { lat: number; lng: number }[][] {
+  const g = geometry as { type?: string; coordinates?: unknown } | null;
+  const ring = (r: unknown) => (Array.isArray(r) ? r.flatMap((p) => (Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number' ? [{ lng: p[0] as number, lat: p[1] as number }] : [])) : []);
+  if (g?.type === 'Polygon' && Array.isArray(g.coordinates)) return [ring(g.coordinates[0])].filter((r) => r.length >= 3);
+  if (g?.type === 'MultiPolygon' && Array.isArray(g.coordinates)) return (g.coordinates as unknown[]).map((p) => ring(Array.isArray(p) ? p[0] : null)).filter((r) => r.length >= 3);
+  return [];
+}

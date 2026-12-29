@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import { kpiBreakdownSchema, kpiValuesSchema, type KpiBreakdown, type KpiValues } from './kpi';
+import type { PlaceOptionsQuery } from './calendar';
 
 export const TEAM_FIGURE_PERIODS = ['TODAY', 'THIS_WEEK', 'THIS_MONTH'] as const;
 export type TeamFigurePeriod = (typeof TEAM_FIGURE_PERIODS)[number];
@@ -33,7 +34,9 @@ export type KpiBreakdownRequest = {
   page: number;
   pageSize: number;
 };
-export type FilterOptionsQuery = { for: 'KPI'; key: string; kind: 'TEAM'; q?: string; page: number; pageSize: number };
+export type KpiOptionsQuery = { for: 'KPI'; key: string; kind: 'TEAM'; q?: string; page: number; pageSize: number };
+/** §8.2b: the KPI team filter, or a person of the calendar / map (P3, core/insights/calendar). */
+export type FilterOptionsQuery = KpiOptionsQuery | PlaceOptionsQuery;
 
 const filters = (q: TeamFiguresQuery) => (q.teamId ? { filters: { teamId: q.teamId } } : {});
 export function valuesRequest(q: TeamFiguresQuery, codes: readonly string[]): KpiValuesRequest {
@@ -42,7 +45,7 @@ export function valuesRequest(q: TeamFiguresQuery, codes: readonly string[]): Kp
 export function peopleRequest(q: TeamFiguresQuery, codes: readonly string[], page = 1): KpiBreakdownRequest {
   return { codes: codes.slice(0, BREAKDOWN_MAX_CODES), period: { preset: q.period }, by: 'PEOPLE', ...filters(q), sort: { by: 'NAME', dir: 'ASC' }, page, pageSize: PEOPLE_PAGE_SIZE };
 }
-export function teamOptionsQuery(codes: readonly string[], q?: string | null): FilterOptionsQuery {
+export function teamOptionsQuery(codes: readonly string[], q?: string | null): KpiOptionsQuery {
   return { for: 'KPI', key: codes.join(','), kind: 'TEAM', ...(q ? { q } : {}), page: 1, pageSize: 20 };
 }
 

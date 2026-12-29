@@ -40,6 +40,17 @@ export function mapSupport(cfg: MapConfig, platform: string, hasNativeModule: bo
 export type LatLng = { lat: number; lng: number };
 export type MapTone = 'primary' | 'success' | 'warning' | 'danger' | 'neutral';
 export type MapPoint = LatLng & { id: string; title: string; detail?: string | null; tone?: MapTone };
+/** P3 map layers: a territory or geofence outline, drawn under the pins (never tapped: the list names it). */
+export type MapOutline = { id: string; tone?: MapTone } & ({ kind: 'POLYGON'; rings: LatLng[][] } | { kind: 'CIRCLE'; center: LatLng; radiusM: number });
+/** P3 map layers: a beat as its customers in order. */
+export type MapLine = { id: string; points: LatLng[]; tone?: MapTone };
+/** Every position of the outlines and lines (for the first region). */
+export function outlinePoints(outlines: readonly MapOutline[] = [], lines: readonly MapLine[] = []): LatLng[] {
+  return [
+    ...outlines.flatMap((o) => (o.kind === 'POLYGON' ? o.rings.flat() : [o.center])),
+    ...lines.flatMap((l) => l.points),
+  ].filter(hasPosition);
+}
 
 /** A usable position: numbers inside the world, and not the 0,0 of an empty GPS fix. */
 export function hasPosition(p: { lat: number | null | undefined; lng: number | null | undefined }): p is LatLng {

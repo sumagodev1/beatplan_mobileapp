@@ -74,6 +74,8 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   settings: { key: 'settings', href: '/(app)/settings', icon: 'settings', labelKey: 'settings.title', testID: 'tab-settings' },
   // PHASE11 P2: either surface key (navigation seed `team-figures`); the server decides each figure's scope.
   'team-figures': { key: 'team-figures', href: '/(app)/team-figures', icon: 'chart', labelKey: 'insights.teamFigures', testID: 'tab-team-figures', anyOf: TEAM_FIGURES_PERMISSIONS },
+  // PHASE11 P3: own calendar, no key (navigation seed `calendar`); each layer is checked on the server.
+  calendar: { key: 'calendar', href: '/(app)/calendar', icon: 'calendar', labelKey: 'insights.calendar', testID: 'tab-calendar' },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */

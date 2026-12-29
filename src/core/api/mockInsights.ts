@@ -8,7 +8,7 @@
  */
 import { ApiError } from './types';
 import { MOCK_TEAM } from './mockTeam';
-import type { FilterOptions, FilterOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
+import type { FilterOptions, KpiOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
 import type { KpiBreakdown, KpiUnit, KpiValue, KpiValues } from '../insights/kpi';
 
 type Def = { label: string; unit: KpiUnit; direction: 'UP' | 'DOWN' | 'NONE'; kind: 'SUM' | 'RATIO'; gps?: true };
@@ -127,7 +127,7 @@ export function createMockInsights(deps: { user: () => Promise<Caller>; now: () 
         ...(leftOut ? { hiddenPeople: true as const } : {}),
       } as KpiBreakdown;
     },
-    async filterOptions(q: FilterOptionsQuery): Promise<FilterOptions> {
+    async filterOptions(q: KpiOptionsQuery): Promise<FilterOptions> {
       await guard();
       if (q.kind !== 'TEAM') return { available: false, items: [], page: 1, hasMore: false };
       const term = (q.q ?? '').toLowerCase();

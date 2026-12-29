@@ -1,0 +1,173 @@
+/**
+ * PHASE11 §7.2 / §10 / P3: map layers — customers, the day's visits by state, territories, beats and geofences — from
+ * `GET /mobile/map`. The map beside a list (PlaceMap): the list is the full version, also for objects without a position,
+ * offline-less builds and screen readers. Online only (other people's places are not kept on the phone); offline the
+ * screen points to the own day's map, which works from the phone. Each layer is the server's: one it leaves out is named
+ * with the reason. A completed visit shown at its customer says only that (never why: P11-B9-3). No Google Roads.
+ */
+import { useState } from 'react';
+import { router } from 'expo-router';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { actions, useApp } from '../../core/app';
+import { addDays } from '../../core/calendar';
+import {
+  DEFAULT_MAP_LAYERS, MAP_LAYERS, pinsOf, ringsOf, toneOf, withoutPositionCount, type LayerMapAnswer, type MapLayer, type MapLayerAnswer,
+} from '../../core/insights/layerMap';
+import { hasPosition, type MapLine, type MapOutline } from '../../core/map/provider';
+import { formatCount, formatDay } from '../../i18n';
+import { Body, Button, Card, Empty, ErrorView, Loading, Row, SectionLabel } from '../components';
+import { useCachedRead } from '../fieldwork';
+import { useErrorText } from '../hooks';
+import { InfoNotice } from '../moduleGate';
+import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
+import { MapSwitch, PlaceMap, useMapMode } from './PlaceMap';
+
+export function outlinesOf(answer: LayerMapAnswer): MapOutline[] {
+  return answer.layers.flatMap((l) =>
+    (l.shapes ?? []).flatMap((s): MapOutline[] => {
+      if (s.kind === 'CIRCLE') return s.center && s.radiusM && hasPosition(s.center) ? [{ id: `${l.layer}:${s.id}`, kind: 'CIRCLE', center: s.center, radiusM: s.radiusM, tone: toneOf(l.layer) }] : [];
+      const rings = ringsOf(s.geometry);
+      return rings.length ? [{ id: `${l.layer}:${s.id}`, kind: 'POLYGON', rings, tone: toneOf(l.layer) }] : [];
+    }),
+  );
+}
+export function linesOf(answer: LayerMapAnswer): MapLine[] {
+  return answer.layers.flatMap((l) => (l.paths ?? []).map((p) => ({ id: `${l.layer}:${p.id}`, points: p.stops.filter(hasPosition), tone: toneOf(l.layer) })));
+}
+
+export function LayerMap({ date: firstDate, userId }: { date: string; userId: string | null }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const errorText = useErrorText();
+  const online = useApp((s) => s.online);
+  const authz = useApp((s) => s.bootstrap?.authzVersion ?? 0);
+  const [date, setDate] = useState(firstDate);
+  const [layers, setLayers] = useState<readonly MapLayer[]>(DEFAULT_MAP_LAYERS);
+  const read = useCachedRead<LayerMapAnswer>(
+    () =>
+      layers.length
+        ? actions.layerMap(layers, date, userId).then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error }))
+        : Promise.resolve({ cached: null }),
+    [layers.join(','), date, userId, authz],
+  );
+  const data = read.data;
+  const label = (l: MapLayer, n?: number) => (n === undefined ? t(`layerMap.layer.${l}`) : t('layerMap.cluster', { count: n }));
+  const pins = data ? pinsOf(data, label) : [];
+  const outlines = data ? outlinesOf(data) : [];
+  const lines = data ? linesOf(data) : [];
+  const map = useMapMode(pins.length + outlines.length + lines.length, 'list');
+  const toggle = (l: MapLayer) => setLayers((cur) => (cur.includes(l) ? cur.filter((x) => x !== l) : MAP_LAYERS.filter((x) => x === l || cur.includes(x))));
+
+  let body;
+  if (!layers.length) body = <Body muted testID="layer-map-none">{t('layerMap.chooseLayers')}</Body>;
+  else if (!online) {
+    body = (
+      <Empty
+        icon="offline"
+        message={t('layerMap.offline')}
+        action={{ title: t('map.title'), onPress: () => router.push('/(app)/map') }}
+      />
+    );
+  } else if (read.loading && !data) body = <Loading variant="list" count={4} />;
+  else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
+  else {
+    const empty = data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0);
+    body = (
+      <>
+        <Omitted answer={data} />
+        {empty ? <Body muted testID="layer-map-empty">{t('layerMap.empty')}</Body> : null}
+        {map.mode === 'map' ? (
+          <View style={{ height: 420, marginHorizontal: -spacing.lg }}>
+            <PlaceMap testID="layer-map-view" points={pins} outlines={outlines} lines={lines} missing={withoutPositionCount(data)} onFail={map.fail} />
+          </View>
+        ) : null}
+        {data.layers.map((l) => <LayerList key={l.layer} layer={l} />)}
+      </>
+    );
+  }
+
+  return (
+    <ScrollView
+      testID="layer-map"
+      contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+      refreshControl={<RefreshControl refreshing={read.loading && !!data} onRefresh={() => void read.reload()} tintColor={theme.primary} colors={[theme.primary]} />}
+    >
+      <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <Button testID="layer-map-prev" variant="ghost" icon="back" title={t('team.day.prev')} onPress={() => setDate(addDays(date, -1))} />
+        <Text accessibilityRole="header" testID="layer-map-date" style={{ color: theme.text, fontSize: font.md, fontWeight: '800', flexShrink: 1, textAlign: 'center' }}>{formatDay(date, i18n.language)}</Text>
+        <Button testID="layer-map-next" variant="ghost" icon="chevronRight" title={t('team.day.next')} onPress={() => setDate(addDays(date, 1))} />
+      </Row>
+      <View accessibilityRole="none" accessibilityLabel={t('layerMap.layersTitle')} style={{ gap: spacing.xs }}>
+        <Text style={{ color: theme.text, fontSize: font.sm, fontWeight: '700' }}>{t('layerMap.layersTitle')}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          {MAP_LAYERS.map((l) => {
+            const on = layers.includes(l);
+            return (
+              <Pressable
+                key={l}
+                testID={`layer-map-layer-${l}`}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: on }}
+                accessibilityLabel={t(`layerMap.layer.${l}`)}
+                onPress={() => toggle(l)}
+                style={{ minHeight: TOUCH_MIN, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? theme.primary : theme.border, backgroundColor: on ? theme.primaryBg : theme.surface }}
+              >
+                <Text style={{ color: theme.text, fontWeight: on ? '700' : '500' }}>{`${on ? '✓ ' : ''}${t(`layerMap.layer.${l}`)}`}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+      {online && data && layers.length ? <MapSwitch testID="layer-map-mode" state={map} /> : null}
+      {body}
+    </ScrollView>
+  );
+}
+
+function Omitted({ answer }: { answer: LayerMapAnswer }) {
+  const { t } = useTranslation();
+  const of = (module: boolean) => answer.omitted.filter((o) => (o.reason === 'MODULE') === module).map((o) => t(`layerMap.layer.${o.layer}`)).join(', ');
+  const access = of(false);
+  const module = of(true);
+  return (
+    <>
+      {access ? <InfoNotice testID="layer-map-omitted" title={t('workCalendar.omitted', { layers: access })} /> : null}
+      {module ? <InfoNotice testID="layer-map-omitted-module" title={t('workCalendar.omittedModule', { layers: module })} /> : null}
+    </>
+  );
+}
+
+/** One layer as a list: what the map shows, plus what it cannot (no position). */
+function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const name = t(`layerMap.layer.${l.layer}`);
+  const where = (at: string | undefined) => (at === 'CUSTOMER' ? t('layerMap.atCustomer') : at === 'CHECK_IN' ? t('layerMap.atCheckIn') : null);
+  const row = (key: string, title: string, detail: string | null) => (
+    <View key={key} testID={`layer-map-row-${key}`} style={{ minHeight: TOUCH_MIN, justifyContent: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingVertical: spacing.xs }}>
+      <Text style={{ color: theme.text, fontSize: font.md }}>{title}</Text>
+      {detail ? <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{detail}</Text> : null}
+    </View>
+  );
+  return (
+    <Card testID={`layer-map-list-${l.layer}`}>
+      <SectionLabel text={`${name} · ${t('layerMap.total', { count: l.total })}`} />
+      {l.clusters?.length ? (
+        <>
+          <Body muted testID={`layer-map-clustered-${l.layer}`}>{t('layerMap.clustered')}</Body>
+          {l.clusters.map((c, i) => row(`${l.layer}-cluster-${i}`, t('layerMap.cluster', { count: c.count }), null))}
+        </>
+      ) : null}
+      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, [p.state ?? null, l.layer === 'visits_completed' ? where(p.at) : null].filter(Boolean).join(' · ') || null))}
+      {(l.shapes ?? []).map((s) => row(`${l.layer}-${s.id}`, s.title, s.kind === 'CIRCLE' && s.radiusM ? t('layerMap.circle', { m: formatCount(s.radiusM, i18n.language) }) : t('layerMap.area')))}
+      {(l.paths ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, t('layerMap.stops', { count: p.stops.length })))}
+      {l.withoutPosition.count ? (
+        <>
+          <Body muted testID={`layer-map-without-${l.layer}`}>{t('layerMap.without', { count: l.withoutPosition.count })}</Body>
+          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, w.state ?? null))}
+        </>
+      ) : null}
+    </Card>
+  );
+}

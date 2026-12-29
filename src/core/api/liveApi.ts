@@ -5,6 +5,8 @@ import { createLiveMineApi } from '../mine/api';
 import { createLiveTeamApi } from '../team/api';
 import { kpiValuesSchema } from '../insights/kpi';
 import { parseBreakdown, parseFilterOptions } from '../insights/teamFigures';
+import { parseCalendar } from '../insights/calendar';
+import { parseLayerMap } from '../insights/layerMap';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, approvalCountSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
@@ -101,6 +103,16 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const o = parseFilterOptions(await http.request<unknown>('/mobile/filter-options', { query: q }));
       if (!o) throw new ApiError('UNKNOWN', 'Invalid filter options payload', true);
       return o;
+    },
+    async calendar(q) {
+      const c = parseCalendar(await http.request<unknown>('/mobile/calendar', { query: q }));
+      if (!c) throw new ApiError('UNKNOWN', 'Invalid calendar payload', true);
+      return c;
+    },
+    async layerMap(q) {
+      const m = parseLayerMap(await http.request<unknown>('/mobile/map', { query: q }));
+      if (!m) throw new ApiError('UNKNOWN', 'Invalid map payload', true);
+      return m;
     },
     async planChangeRequest(planId, body, operationId) {
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));
