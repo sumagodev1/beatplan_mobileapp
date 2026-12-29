@@ -102,6 +102,7 @@ import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
+import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
@@ -1227,6 +1228,7 @@ export const actions = {
     // tenant settings — reaches the phone within about a minute. A pull only says resetRequired when the user's data
     // scope binding changed, which an OWN-scope person moved to another node never sees (PHASE5 mobile test).
     const timer = setInterval(() => void actions.foregroundTick(), 60_000);
+    disposers.push(watchNotificationPermission());
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Phase 11: the year range the server last named (forms/yearRange); the default until it names one
@@ -1403,6 +1405,7 @@ export const actions = {
   },
 
   async onResume() {
+    if (noticeDue) setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
     backgroundSend.leave();
     void endedSessions.flush();
     if (get().session === 'signedOut') void stopUpdates(() => get().session === 'signedOut');
@@ -2748,6 +2751,7 @@ export const actions = {
     if (!get().online) return get().trackingConfig;
     const epoch = sessionEpoch;
     try {
+      trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
@@ -3847,7 +3851,18 @@ export const actions = {
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
-    await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
+    let off: string | null = null;
+    const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
+      const answer = await api.trackingBatch(b);
+      off = answer.active ? null : answer.inactiveReason;
+      return answer;
+    }), native().background.provider);
+    // Phase 11: behind the screen no heartbeat brings a new policy — the upload's answer does (a new consent is needed,
+    // tracking was switched off), and otherwise it is read again with an upload every 15 minutes.
+    if (r.stoppedBy instanceof ApiError && r.stoppedBy.code === 'CONSENT_REQUIRED') off = 'CONSENT_REQUIRED';
+    const cfg = get().trackingConfig;
+    const news = (off === 'CONSENT_REQUIRED' && !needsTrackingConsent(cfg)) || (off === 'MODE_DISABLED' && backgroundNeeded(cfg));
+    if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) void actions.refreshTrackingConfig().catch(() => undefined);
     await refreshGpsCounts();
   },
   /**
@@ -4804,6 +4819,39 @@ async function restoreFieldworkState() {
   const route = await sessionVault.getJSON<RouteSharing>(KEYS.routeSharing).catch(() => null);
   set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null, routeSharing: config ? route : null });
 }
+
+/** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
+let trackingConfigReadAt = 0;
+const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
+
+/**
+ * Phase 11 (Android 13+): the notice of the running recording stays hidden while notifications are not allowed, and
+ * allowing them does not bring it back. The recording is started again in place, which posts the notice; Android takes
+ * that only while the app is in front, so it also waits for the return from the permission question or the settings.
+ */
+let noticeDue = false;
+function showTrackingNotice() {
+  if (!noticeDue || !inFront()) return;
+  noticeDue = false;
+  if (!get().tracker.running) return;
+  trackerKey = null;
+  void actions.syncTracking().catch(() => undefined);
+}
+function watchNotificationPermission(): () => void {
+  let before: boolean | null = null;
+  return usePermissions.subscribe((s) => {
+    const row = s.rows.notifications;
+    if (!row) return;
+    const now = isUsable(row.status.state);
+    if (before === false && now) {
+      noticeDue = true;
+      setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
+    }
+    before = now;
+  });
+}
+/** The app is in front again a moment after the answer to the permission question. */
+const NOTICE_AFTER_MS = 700;
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {

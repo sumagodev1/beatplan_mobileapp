@@ -113,6 +113,8 @@ export const KEYS = {
   notificationsReadLater: 'notify.readLater',
   /** §2.4: the person answered the Home rationale card for notifications ("Not now" or asked) — not shown again. */
   pushRationaleDone: 'notify.rationaleDone',
+  /** Phase 11: before a check-in the notice of the recording was explained once (Android 13+); device-level. */
+  trackingNoticeAsked: 'notify.trackingNoticeAsked',
   /** Settings: theme (system | light | dark) — device-level. */
   themePreference: 'device.theme',
   /** Capabilities that were usable on the last check (§2.7 "revoked" = was usable, now not). Device-level, not personal. */

@@ -98,6 +98,18 @@ export function shouldOfferBackground(opts: {
   if (!isUsable(opts.location.state)) return false;
   return !isUsable(opts.background.state) && opts.background.state !== 'unavailable';
 }
+/**
+ * Phase 11 (Android 13+): the notice "your work route is being recorded" needs the notification permission. Asked before
+ * a check-in starts the recording, while the phone has never asked; a refusal is final (tracking goes on without it).
+ */
+export async function claimTrackingNoticeAsk(tracking: { mode?: string | null } | null | undefined, os: string = Platform.OS): Promise<boolean> {
+  if (os !== 'android' || !backgroundNeeded(tracking)) return false;
+  if (await kv.getItem(KEYS.trackingNoticeAsked).catch(() => '1')) return false;
+  const row = (await refreshPermissions().catch(() => null))?.notifications;
+  if (!row || row.display !== 'undetermined') return false;
+  await kv.setItem(KEYS.trackingNoticeAsked, '1').catch(() => undefined);
+  return true;
+}
 /** Remembers the offer BEFORE it is shown (a kill while it is open never asks a second time). */
 export async function claimBackgroundOffer(userId: string | null | undefined): Promise<boolean> {
   if (!userId) return false;
