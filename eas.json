@@ -38,6 +38,7 @@
         "APP_ENV": "production",
         "EXPO_PUBLIC_API_MODE": "live",
         "EXPO_PUBLIC_BG_LOCATION": "expo",
+        "EXPO_PUBLIC_MAP_PROVIDER": "native",
         "EXPO_PUBLIC_PUSH": "fcm-apns"
       },
       "android": { "buildType": "app-bundle" }

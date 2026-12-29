@@ -34,6 +34,18 @@ if (isProd && MAP_PROVIDER === 'osm' && !process.env.EXPO_PUBLIC_MAP_TILE_URL) {
 }
 // Owner's Google Maps key for Android (EAS secret). Absent → nothing added to the manifest and the phone shows lists.
 const GOOGLE_MAPS_ANDROID_API_KEY = process.env.GOOGLE_MAPS_ANDROID_API_KEY || null;
+// P11-MAP9 (owner): every production Android build carries the owner's Google Maps key. A store build without it would
+// ship without a map and say nothing, so it stops here. The message names the variable, never a value. A production
+// build names its map on purpose (no silent default), and `none` is the only way to build it without a map. iOS
+// (Apple Maps) needs no key: an iOS-only build says so with EAS_BUILD_PLATFORM=ios (EAS sets it on its build machines).
+if (isProd && !process.env.EXPO_PUBLIC_MAP_PROVIDER) {
+  throw new Error('APP_ENV=production needs EXPO_PUBLIC_MAP_PROVIDER set on purpose (native, osm or none)');
+}
+if (isProd && MAP_PROVIDER !== 'none' && process.env.EAS_BUILD_PLATFORM !== 'ios' && !GOOGLE_MAPS_ANDROID_API_KEY) {
+  throw new Error(
+    'APP_ENV=production for Android needs GOOGLE_MAPS_ANDROID_API_KEY (a protected build variable, never in the repository); without it the app would ship without a map',
+  );
+}
 // Optional EAS project (Expo push tokens) and Firebase / APNs files (owner, EAS file secrets). Absent → nothing added.
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID || null;
 const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || null;
