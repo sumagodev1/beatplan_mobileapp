@@ -28,7 +28,8 @@ export const TRACKING_WINDOW_KEY = 'tracking.window';
  * only points inside [start, check-out]; the OS's first delivery is often its last fix from before the check-in, which
  * the server would always drop: not kept, not sent, not counted.
  */
-export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null };
+/** `openedAt` (Phase 11): when recording was switched on this time, on the phone's clock (see openTrackingWindow). */
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -60,6 +61,34 @@ export function configureTrackingSink(opts: { uuid?: () => string; store?: Sampl
 
 export async function saveTrackingWindow(w: TrackingWindow): Promise<void> {
   await kv.setJSON(TRACKING_WINDOW_KEY, w).catch(() => undefined);
+}
+/**
+ * Phase 11 (owner's phone: a point from the time nobody was signed in): recording is on from now. Only points taken
+ * after it was switched on count — the system hands over its last known position first, which may come from a signed-out
+ * time, a stop or the night. A window that is still open (an app restart, a new policy) keeps the moment it opened.
+ */
+export async function openTrackingWindow(w: { until: number | null; userId: string | null; from: number | null }): Promise<void> {
+  const now = Date.now();
+  const before = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
+  const goesOn = before?.active === true && (before.userId ?? null) === w.userId && (typeof before.until !== 'number' || now < before.until);
+  // never later than now: a phone clock set back would drop the points until it has caught up
+  const openedAt = !goesOn ? now : typeof before.openedAt === 'number' ? Math.min(before.openedAt, now) : null;
+  const from = w.from === null ? openedAt : openedAt === null ? w.from : Math.max(w.from, openedAt);
+  await saveTrackingWindow({ active: true, until: w.until, userId: w.userId, from, openedAt });
+}
+/**
+ * Phase 11: the system's location updates stop, and that is checked — still registered (or the stop failed): again, at
+ * most three times and only while `wanted`. False: not certain; the closed window keeps nothing meanwhile, and every
+ * later delivery, app start and return to a signed-out app stops them again.
+ */
+export async function stopUpdates(wanted: () => boolean = () => true): Promise<boolean> {
+  const bg = native().background;
+  for (let i = 0; i < 3 && wanted(); i++) {
+    const stopped = await bg.stop().then(() => true, () => false);
+    const running = await bg.status().then((s) => s.running, () => !stopped);
+    if (!running) return true;
+  }
+  return false;
 }
 export const TRACKING_WINDOW_START_KEY = 'tracking.windowStart';
 /**
@@ -112,9 +141,7 @@ export async function persistSamples(samples: readonly BackgroundSample[], now =
   const windowEnded = !w.active || (w.until !== null && now >= w.until);
   if (windowEnded) {
     await saveTrackingWindow({ active: false, until: w.until, userId: w.userId ?? null });
-    await native()
-      .background.stop()
-      .catch(() => undefined);
+    await stopUpdates();
   }
   return { stored, windowEnded };
 }

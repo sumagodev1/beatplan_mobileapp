@@ -67,7 +67,8 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
     await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, expoTaskOptions(config));
   },
   async stop() {
-    if (await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    // not known → stopped anyway (Phase 11: updates went on after a sign-out)
+    if (await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => true)) await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
   },
   async status(): Promise<BackgroundStatus> {
     const running = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false);

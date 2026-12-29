@@ -51,6 +51,8 @@ export const KEYS = {
   language: 'pref.language',
   orgCode: 'auth.orgCode',
   deviceId: 'device.id',
+  /** Secure storage: sessions ended here the server has not confirmed (security/endedSessions). In no wipe list on purpose. */
+  endedSessions: 'auth.endedSessions',
   versionPolicy: 'version.policy.cache',
   dismissedRecommendedBuild: 'version.recommended.dismissed',
   lastSyncAt: 'sync.lastAt',
