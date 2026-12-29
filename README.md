@@ -171,7 +171,10 @@ variables, visibility *Secret*). For a local release build, export it into the b
 can read, without printing it. `app.config.ts` stops a production build without it with a message naming
 `GOOGLE_MAPS_ANDROID_API_KEY` (never a value) — the app would otherwise ship without a map. Only `EXPO_PUBLIC_MAP_PROVIDER=none`
 (no map on purpose) or an iOS-only build (`EAS_BUILD_PLATFORM=ios`, set by EAS on its iOS machines) builds without it.
-Development, test and staging builds need no key (Android then shows the lists). In the Google Cloud console the key is
+Development, test and staging builds need no key (Android then shows the lists). The key goes only into the Android
+manifest (`android.config.googleMaps.apiKey`, which Expo leaves out of the public config and of the `app.config` inside the
+app); it is never an option of a config plugin, because plugin options are public. Anybody can still read it from the
+APK's manifest, so the console restriction below is what protects it. In the Google Cloud console the key is
 restricted to the Maps SDK for Android and to the app's package `com.sumago.beatplan` with the store signing
 certificate's SHA-1 (Play App Signing shows it).
 The build scripts are not run in CI (they need an Expo account); CI runs typecheck, lint, Jest (including the
