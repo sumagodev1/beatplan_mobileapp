@@ -12,7 +12,7 @@ import { DROPPED_OWN_PLAN, dropNote } from '../ownPlan';
 import type { PublishedForm } from '../api/contracts';
 import { inboxBoxOf, type ApprovalDetail, type ApprovalSummary, type InboxBox } from '../approvals';
 import { FIELD_ENTITY_DATASET, fieldRowOfServerRecord, isFieldDataset, parseStoredRecord, planFieldChange, type FieldRecordRow } from '../fieldwork/records';
-import { CUSTOMER_LEFT_SCOPE, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
+import { CUSTOMER_LEFT_SCOPE, handedOver, type LocalApplier, type OutboxOperation, type PullChange, type PullDataset, type PushResult, type SyncEntity, type SyncStatus } from '../sync/types';
 
 type Db = () => Promise<SQLiteDatabase>;
 type R = Record<string, unknown>;
@@ -744,7 +744,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
    * a check-out / break on a day it already closed) — its closed copy may replace the local one (the refusals stay
    * under Sync). Otherwise one refused break kept the auto-closed day open on the phone past the cursor.
    */
-  async function onlyDeadOps(entityId: string) {
+  async function onlyDeadOps(entityId: string, dead: (op: OutboxOperation) => boolean = (op) => isFinalRefusal(op) || !!closedDayOp(op)) {
     const d = await db();
     const rows = await d.getAllAsync<R>(
       "SELECT entity, op, action, status, payload, server_record, last_error_code, last_error_message, last_error_details FROM outbox WHERE entity_id = ? AND status IN ('QUEUED','SYNCING','FAILED','CONFLICT','BLOCKED_BY_POLICY')",
@@ -757,7 +757,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
         serverRecord: json(r.server_record), lastErrorCode: (r.last_error_code as string | null) ?? null, lastErrorMessage: (r.last_error_message as string | null) ?? null,
         lastErrorDetails: json(r.last_error_details),
       } as unknown as OutboxOperation & { lastErrorMessage: string | null };
-      return isFinalRefusal(op) || !!closedDayOp(op);
+      return dead(op);
     });
   }
 
@@ -945,7 +945,10 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             // (reassigned back) — there is no local copy to protect, and skipping it would lose it past the cursor.
             const gone = dataset === 'customers' && !ch.deleted && !!ch.record && !(await d.getFirstAsync('SELECT 1 AS x FROM customers WHERE id = ?', [ch.id]));
             const closedDay = dataset === 'attendance' && !ch.deleted && typeof ch.record?.checkOutAt === 'string' && !!ch.record.checkOutAt && (await onlyDeadOps(ch.id));
-            if (!gone && !closedDay) continue;
+            // Review of 6a1e12d (3): only work the server kept for the office after a hand-over is left: the visit's
+            // copy on the server (it came back, planned again) replaces the local one; the records stay under Sync.
+            const handedBack = dataset === 'visits' && !ch.deleted && !!ch.record && (await onlyDeadOps(ch.id, handedOver));
+            if (!gone && !closedDay && !handedBack) continue;
           }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);

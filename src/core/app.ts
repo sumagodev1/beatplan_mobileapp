@@ -790,7 +790,11 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
   const [ops, files, samples, drafts, comments, acceptances, no] = await Promise.all([
-    orUnknown(engine.counts().then(unsyncedTotal)),
+    // Review of 6a1e12d (4): handed-over work is on the server (kept for the office); a sign-out deletes nothing of it.
+    // Its files are counted with the files.
+    orUnknown(
+      Promise.all([engine.counts(), engine.listOperations()]).then(([c, all]) => unsyncedTotal(c) - all.filter((o) => handedOver(o) && !handedOverSeen(o)).length),
+    ),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
         const c = fileCounts(all);
@@ -876,20 +880,31 @@ async function opsHoldingFiles(ownerId: string): Promise<OutboxOperation[]> {
 /**
  * P11-C49: handed-over work the person has seen goes from the phone once none of its record's files still waits to
  * be sent (the server has confirmed them, or they stopped for their own reason, shown under Files). Logged.
+ * Review of 6a1e12d (must 1): the pull skipped the record's changes while this work waited, so once nothing of it is
+ * left on the phone the local copy is forgotten and the server's copy fetched again (as removeUnsendable does): a visit
+ * that left the person goes, one that came back shows as the server has it (planned again), never "completed" for good.
  */
 async function settleHandedOver(): Promise<number> {
   const seen = (await engine.listOperations()).filter(handedOverSeen);
   if (!seen.length) return 0;
   const files = await new SqliteFileRefStore(syncDb).listAll();
-  let n = 0;
+  const settled: OutboxOperation[] = [];
   for (const op of seen) {
     if (files.some((f) => ownerOf(f) === op.entityId && (f.status === 'PENDING_UPLOAD' || f.status === 'UPLOADING'))) continue;
     const gone = await engine.discard(op.operationId, handedOverSeen, (o) =>
       syncRepos.opLog.add('HANDED_OVER_SEEN', o, { userId: get().bootstrap?.user.id ?? null, details: o.lastErrorDetails ?? null }),
     );
-    if (gone) n++;
+    if (gone) settled.push(gone);
   }
-  return n;
+  const refetch = new Set<PullDataset>();
+  for (const r of new Map(settled.map((o) => [`${o.entity}:${o.entityId}`, o])).values()) {
+    if ((await engine.unsyncedOpsFor(r.entityId)).length) continue;
+    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+    const ds = DISCARD_REFETCH[r.entity];
+    if (ds) refetch.add(ds);
+  }
+  for (const ds of refetch) await engine.refetchDataset(ds);
+  return settled.length;
 }
 export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),

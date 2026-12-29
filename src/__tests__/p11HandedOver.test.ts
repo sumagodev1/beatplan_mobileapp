@@ -180,6 +180,8 @@ describe('P11-C49: work on a handed-over visit', () => {
     const complete = (await opsOf(id)).find((o) => o.action === 'complete')!;
     expect([complete.status, complete.resolution]).toEqual(['FAILED', null]);
     expect((await repos.visits.get(id))?.status).toBe('COMPLETED');
-    expect((await actions.evidenceFiles()).filter((f) => f.ownerEntityId === id).map((f) => f.status)).toEqual(['PENDING_UPLOAD']);
+    // its own photo (a visit given back by an earlier case is planned again and may be this one, with older files)
+    const own = (complete.payload.photoFileIds as string[])[0];
+    expect((await actions.evidenceFiles()).filter((f) => f.id === own).map((f) => f.status)).toEqual(['PENDING_UPLOAD']);
   });
 });
