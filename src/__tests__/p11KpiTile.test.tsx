@@ -7,7 +7,7 @@ import { act, render, screen } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
-import { kpiValueSchema, kpiValuesSchema, type KpiValue } from '../core/insights/kpi';
+import { kpiBreakdownSchema, kpiValueSchema, kpiValuesSchema, listHidesPeople, type KpiValue } from '../core/insights/kpi';
 import { KpiTile } from '../ui/insights/kpiTile';
 
 beforeAll(() => warmUpReactNative(), 30_000);
@@ -41,11 +41,38 @@ describe('KPI tile', () => {
     expect(screen.getByTestId('kpi-visit_adherence_pct-reason')).toHaveTextContent(i18n.t(key));
     expect(screen.queryByTestId('kpi-visit_adherence_pct-base')).toBeNull();
   });
-  it('v2.5 SCOPE: "—" and "Not shown", nothing else about the person; wins over missing parts', () => {
-    render(<KpiTile kpi={kpi({ code: 'distance_km', unit: 'DISTANCE', value: null, reason: 'SCOPE', numerator: undefined, denominator: undefined, previous: null, changePct: null, changePoints: null, missingComponents: [{ code: 'x', label: 'X', reason: 'BUILDING' }] })} currency="INR" />);
+  it('C54: a GPS figure without people the caller can\'t see says so beside the value', () => {
+    render(<KpiTile kpi={kpi({ code: 'distance_travelled', unit: 'DISTANCE', value: '30.00', numerator: undefined, denominator: undefined, changePoints: null, previous: null, hiddenPeople: true })} currency="INR" />);
+    expect(screen.getByTestId('kpi-distance_travelled-value')).toHaveTextContent('30.0 km');
+    expect(screen.getByTestId('kpi-distance_travelled-hidden')).toHaveTextContent(i18n.t('insights.hiddenPeopleGps'));
+    expect(screen.getByTestId('kpi-distance_travelled').props.accessibilityLabel).toContain(i18n.t('insights.hiddenPeopleGps'));
+  });
+  it('C55 PARTIAL: actual and target shown, no achievement, no number made from them', () => {
+    render(<KpiTile kpi={kpi({ code: 'target_achievement_pct', value: null, reason: 'PARTIAL', numerator: '30.00', denominator: '100.00', changePoints: null, previous: null, hiddenPeople: true })} currency="INR" />);
+    expect(screen.getByTestId('kpi-target_achievement_pct-value')).toHaveTextContent('—');
+    expect(screen.getByTestId('kpi-target_achievement_pct-reason')).toHaveTextContent(i18n.t('insights.targetPartial'));
+    expect(screen.getByTestId('kpi-target_achievement_pct-base')).toHaveTextContent('30 of 100');
+    expect(screen.queryByTestId('kpi-target_achievement_pct-hidden')).toBeNull();
+    expect(JSON.stringify(screen.toJSON())).not.toMatch(/30(\.0)? ?%/);
+  });
+  it('a list says people are missing only when a column still counts them (§8.2a)', () => {
+    const v = (h?: true) => kpiValueSchema.parse({ code: 'c', label: 'C', unit: 'COUNT', direction: 'UP', value: '1.00', definitionVersion: 1, ...(h ? { hiddenPeople: true } : {}) });
+    expect(listHidesPeople({ hiddenPeople: undefined, totals: [v()] })).toBe(false);
+    expect(listHidesPeople({ hiddenPeople: true, totals: [v(true), v()] })).toBe(true);
+    expect(listHidesPeople({ hiddenPeople: true, totals: [v(true), v(true)] })).toBe(false);
+    const b = kpiBreakdownSchema.parse({
+      subject: { kind: 'NODE', id: 'n' }, period: { from: '2026-12-21', to: '2026-12-27', kind: 'WEEK', running: false, closed: false }, currency: 'INR', generatedAt: 'x', asOf: 'x', omitted: [],
+      columns: [{ code: 'c', label: 'C', unit: 'COUNT', direction: 'UP' }, { code: 'bad', unit: 'WHAT' }],
+      rows: [{ key: { kind: 'USER', id: 'u1', code: null, name: 'Asha' }, values: [{ code: 'c', label: 'C', unit: 'COUNT', direction: 'UP', value: '2.00', definitionVersion: 1 }] }, { key: { kind: 'ELSE' }, values: [] }],
+      totals: [{ code: 'c', label: 'C', unit: 'COUNT', direction: 'UP', value: '2.00', definitionVersion: 1 }], pagination: { page: 1, pageSize: 25, total: 1 }, hiddenPeople: true,
+    });
+    expect([b.columns.length, b.rows.length, b.hiddenPeople, listHidesPeople(b)]).toEqual([1, 1, true, true]);
+  });
+  it('v2.5 SCOPE: "—" and "Only people you can\'t see here had a value", nothing else; wins over missing parts', () => {
+    render(<KpiTile kpi={kpi({ code: 'distance_km', unit: 'DISTANCE', value: null, reason: 'SCOPE', hiddenPeople: true, numerator: undefined, denominator: undefined, previous: null, changePct: null, changePoints: null, missingComponents: [{ code: 'x', label: 'X', reason: 'BUILDING' }] })} currency="INR" />);
     expect(screen.getByTestId('kpi-distance_km-value')).toHaveTextContent('—');
-    expect(screen.getByTestId('kpi-distance_km-reason')).toHaveTextContent('Not shown: this figure would show the location data of one person.');
-    for (const part of ['base', 'change', 'previous', 'late']) expect(screen.queryByTestId(`kpi-distance_km-${part}`)).toBeNull();
+    expect(screen.getByTestId('kpi-distance_km-reason')).toHaveTextContent("Only people you can't see here had a value");
+    for (const part of ['base', 'change', 'previous', 'late', 'hidden']) expect(screen.queryByTestId(`kpi-distance_km-${part}`)).toBeNull();
   });
   it('not known is never 0: a missing, unreadable or unknown-reason value is "—" with no claim', () => {
     const raw = { code: 'sales', label: 'Sales', unit: 'CURRENCY', direction: 'UP', definitionVersion: 1 };
@@ -83,7 +110,7 @@ describe('KPI tile', () => {
   it.each(MATRIX)('%s %s: texts complete, Latin digits', async (lng, scheme) => {
     const spy = jest.spyOn(RN, 'useColorScheme').mockReturnValue(scheme);
     await act(async () => void (await i18n.changeLanguage(lng)));
-    for (const k of [kpi(), kpi({ value: null, reason: 'NO_BASE', changePoints: null }), kpi({ value: null, reason: 'SCOPE', changePoints: null, previous: null }), kpi({ unit: 'DURATION', value: '105.00', numerator: undefined, denominator: undefined, changePoints: undefined, changePct: '-25.00' })]) {
+    for (const k of [kpi(), kpi({ value: null, reason: 'NO_BASE', changePoints: null }), kpi({ value: null, reason: 'SCOPE', changePoints: null, previous: null }), kpi({ value: null, reason: 'PARTIAL', changePoints: null, previous: null }), kpi({ hiddenPeople: true }), kpi({ unit: 'DURATION', value: '105.00', numerator: undefined, denominator: undefined, changePoints: undefined, changePct: '-25.00' })]) {
       const v = render(<KpiTile kpi={k} currency="INR" />);
       expect(rawKeysOnScreen()).toEqual([]);
       expect(JSON.stringify(screen.toJSON())).not.toMatch(/[०-९]/);

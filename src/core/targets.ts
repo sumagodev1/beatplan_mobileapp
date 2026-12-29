@@ -65,6 +65,9 @@ const rowSchema = z
     actual: num,
     gap: num,
     achievementPct: num,
+    /** v2.5 §2.8b (P11-C55): a node target on a GPS measure with people left out — no achievement, no gap */
+    reason: z.string().nullish().catch(null),
+    hiddenPeople: z.literal(true).optional().catch(undefined),
   })
   .transform((r) => ({
     typeCode: r.typeCode,
@@ -74,8 +77,11 @@ const rowSchema = z
     planned: r.planned,
     actual: r.actual,
     // Server figures as sent: null stays null (review L9).
-    gap: r.gap,
-    achievementPct: r.achievementPct,
+    // PARTIAL: never a number, also when one was sent (the phone calculates none from actual and target)
+    gap: r.reason === 'PARTIAL' ? null : r.gap,
+    achievementPct: r.reason === 'PARTIAL' ? null : r.achievementPct,
+    ...(r.reason === 'PARTIAL' ? { partial: true as const } : {}),
+    ...(r.hiddenPeople ? { hiddenPeople: true as const } : {}),
   }));
 export type MyTargetRow = z.output<typeof rowSchema>;
 

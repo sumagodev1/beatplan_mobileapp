@@ -17,11 +17,13 @@ export function useFigureCtx(currency: string): FigureCtx {
 }
 
 /**
- * Why a figure has no value. SCOPE wins over everything else and says nothing more (§2.8b); a reason the phone does
- * not know yet gives no sentence, only "—" (never "Nothing to count yet", which would be a claim).
+ * Why a figure has no value. SCOPE wins over everything else and says nothing more (§2.8b); PARTIAL (a node target
+ * with people left out) never becomes a number, the phone calculates none from actual and target (P11-C55); a reason
+ * the phone does not know yet gives no sentence, only "—" (never "Nothing to count yet", which would be a claim).
  */
 export function reasonText(kpi: Pick<KpiValue, 'reason' | 'missingComponents'>, t: (k: string, o?: Record<string, unknown>) => string): string | null {
-  if (kpi.reason === 'SCOPE') return t('insights.scopeHidden');
+  if (kpi.reason === 'SCOPE') return t('insights.hiddenOnly');
+  if (kpi.reason === 'PARTIAL') return t('insights.targetPartial');
   if (kpi.missingComponents?.length) return t('insights.notAvailable', { names: kpi.missingComponents.map((c) => c.label).join(', ') });
   if (kpi.reason === 'RETENTION') return t('insights.retention');
   if (kpi.reason === 'BUILDING') return t('insights.building');
@@ -36,13 +38,16 @@ export function KpiTile({ kpi, currency, testID }: { kpi: KpiValue; currency: st
   const id = testID ?? `kpi-${kpi.code}`;
   const figure = kpi.value !== null ? tileFigure(kpi.value, kpi.unit, ctx) : '—';
   const reason = kpi.value !== null ? null : reasonText(kpi, t);
-  const base = kpi.value !== null ? baseText(kpi, ctx) : null;
+  // PARTIAL: actual and target are sent and shown ("30 of 100"), the achievement never (P11-C55)
+  const base = kpi.value !== null || kpi.reason === 'PARTIAL' ? baseText(kpi, ctx) : null;
+  // §2.8b: people the caller can't see are not in this value (SCOPE and PARTIAL say it in their own words)
+  const hiddenNote = kpi.hiddenPeople && kpi.reason !== 'SCOPE' && kpi.reason !== 'PARTIAL' ? t('insights.hiddenPeopleGps') : null;
   const change = kpi.value !== null ? changeOf(kpi, ctx) : null;
   const before = !change && kpi.previous ? t('insights.previous', { value: tileFigure(kpi.previous, kpi.unit, ctx) }) : null;
   const late = kpi.value !== null && kpi.changedSinceClosure && kpi.current ? t('insights.changedAfterClosure', { value: tileFigure(kpi.current, kpi.unit, ctx) }) : null;
   const levelColor = kpi.level === 'GOOD' ? theme.success : kpi.level === 'WARN' ? theme.warning : kpi.level === 'LOW' ? theme.danger : theme.text;
   const changeColor = !change || change.good === null ? theme.textMuted : change.good ? theme.success : theme.danger;
-  const spoken = [kpi.label, kpi.value !== null ? fullFigure(kpi.value, kpi.unit, ctx) : reason, base, change?.text, before, late].filter(Boolean).join(', ');
+  const spoken = [kpi.label, kpi.value !== null ? fullFigure(kpi.value, kpi.unit, ctx) : reason, base, hiddenNote, change?.text, before, late].filter(Boolean).join(', ');
   return (
     <View
       testID={id}
@@ -53,6 +58,7 @@ export function KpiTile({ kpi, currency, testID }: { kpi: KpiValue; currency: st
       <Text maxFontSizeMultiplier={2} style={{ color: theme.textMuted, fontSize: font.sm }}>{kpi.label}</Text>
       <Text testID={`${id}-value`} maxFontSizeMultiplier={2} style={{ color: kpi.value !== null ? levelColor : theme.textMuted, fontSize: font.xl, fontWeight: '800' }}>{figure}</Text>
       {reason ? <Text testID={`${id}-reason`} maxFontSizeMultiplier={2} style={{ color: theme.textMuted, fontSize: font.sm }}>{reason}</Text> : null}
+      {hiddenNote ? <Text testID={`${id}-hidden`} maxFontSizeMultiplier={2} style={{ color: theme.textMuted, fontSize: font.sm }}>{hiddenNote}</Text> : null}
       {base ? <Text testID={`${id}-base`} maxFontSizeMultiplier={2} style={{ color: theme.textMuted, fontSize: font.sm }}>{base}</Text> : null}
       {change ? (
         <Text testID={`${id}-change`} maxFontSizeMultiplier={2} style={{ color: changeColor, fontSize: font.sm, fontWeight: '600' }}>{`${change.up ? '▲' : '▼'} ${change.text}`}</Text>

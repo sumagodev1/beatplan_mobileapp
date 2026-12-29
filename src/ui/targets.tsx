@@ -66,7 +66,7 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
   ];
   const pct = row.achievementPct !== null ? fmt(row.achievementPct, 'PERCENT') : '—';
   return (
-    <Card testID={testID} accessibilityLabel={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`].join(', ')}>
+    <Card testID={testID} accessibilityLabel={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`, row.partial ? t('insights.targetPartial') : row.hiddenPeople ? t('insights.hiddenPeopleGps') : null].filter(Boolean).join(', ')}>
       <Row style={{ justifyContent: 'space-between' }}>
         <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '800' }}>{name}</Text>
         <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={pct} testID={testID ? `${testID}-pct` : undefined} />
@@ -80,6 +80,11 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
       >
         <View style={{ width: `${Math.round(fill * 100)}%`, height: 8, backgroundColor: barColor }} />
       </View>
+      {row.partial ? (
+        <Text testID={testID ? `${testID}-partial` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('insights.targetPartial')}</Text>
+      ) : row.hiddenPeople ? (
+        <Text testID={testID ? `${testID}-hidden` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('insights.hiddenPeopleGps')}</Text>
+      ) : null}
       <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>
         {cells.map(([k, v]) => (
           <View key={k} style={{ minWidth: 70, gap: 2 }}>
