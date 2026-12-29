@@ -6,7 +6,6 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { visitFormDraftKey, fileQueue, fileTransport, actions, api, engine, repos, todayStr, useApp } from '../core/app';
-import { completionRefusal } from '../core/sync/refusals';
 import { MOCK_RESET_ATTENDANCE_KEY } from '../core/api/mockApi';
 import { getDb } from '../core/db/database';
 import type { NewFileRef } from '../core/fieldwork/files';
