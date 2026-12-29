@@ -877,6 +877,7 @@
       "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
+    "INSUFFICIENT_BALANCE_yearNotOpened": "Not enough {{leave}} balance: {{year}} has not started and its days are not added yet. Ask your admin to add the days for {{year}}.",
     "EVIDENCE_REQUIRED_photo": "A photo is needed. Take a photo and try again.",
     "EVIDENCE_REQUIRED_signature": "A signature is needed. Ask the {{customer}} to sign and try again.",
     "EVIDENCE_REQUIRED_form": "Fill in the {{visit}} form and try again.",
@@ -1420,6 +1421,8 @@
       "plannedVisits": "Planned {{visits}} in this period",
       "balanceAfter": "Balance after {{approval}}",
       "balanceAvailable": "Balance available",
+      "balanceParts": "Balance by year",
+      "balanceExpected": "Days not added yet",
       "totalAmount": "Total amount",
       "currency": "Currency",
       "claimNo": "{{claim}} number",
@@ -2247,7 +2250,21 @@
       "reason": "Write a reason.",
       "document": "Attach the supporting document.",
       "invalid": "Check this request and try again."
-    }
+    },
+    "parts": {
+      "available": "{{year}}: {{n}} available",
+      "none": "{{year}}: none available yet",
+      "posted": "{{n}} already added",
+      "held": "{{n}} kept for requests not decided yet",
+      "accrual": "{{n}} still to be added month by month",
+      "carryForward": "{{n}} to be carried over from the year before",
+      "line": "{{head}} — {{pieces}}",
+      "expected": "This includes days that are not added yet."
+    },
+    "short": "{{n}} short",
+    "lastKnown": "Last known balance: {{n}} days ({{year}})",
+    "lastPreview": "Last checked while online:",
+    "notOpenedOffline": "{{year}} has not started yet: its days are counted when the request is sent."
   },
   "records": {
     "title": "Records",

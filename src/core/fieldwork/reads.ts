@@ -76,6 +76,16 @@ export function parseMobileLeave(raw: unknown): MobileLeave | null {
   };
 }
 
+/**
+ * PHASE11 13.L1: one leave year of a request — `available = posted + accrual + carryForward`; `accrual` / `carryForward`
+ * are days the server still expects to post (the year has not begun or is just beginning). `posted` may be below zero
+ * (days held by other requests).
+ */
+export const leaveBalancePartSchema = z.object({ year: z.number(), requested: z.number(), posted: z.number(), accrual: z.number(), carryForward: z.number(), available: z.number() });
+export type LeaveBalancePart = z.infer<typeof leaveBalancePartSchema>;
+/** Absent on older servers / when every day is posted. A part that cannot be read drops the list (never half shown). */
+const leaveParts = z.array(leaveBalancePartSchema).optional().catch(undefined);
+
 export const leavePreviewSchema = z.object({
   days: num,
   dayList: z.array(z.object({ date: z.string(), amount: num })).catch([]),
@@ -84,6 +94,9 @@ export const leavePreviewSchema = z.object({
   plannedVisits: num,
   documentRequired: bool(false),
   overlapping: strOrNull,
+  /** 13.L1: `available` / `afterApproval` include days that are not posted yet. */
+  expected: z.boolean().optional().catch(undefined),
+  parts: leaveParts,
 });
 export type LeavePreview = z.infer<typeof leavePreviewSchema>;
 export type LeavePreviewQuery = { typeCode: string; fromDate: string; toDate: string; fromHalf?: 'FIRST' | 'SECOND' | null; toHalf?: 'FIRST' | 'SECOND' | null };

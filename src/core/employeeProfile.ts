@@ -23,6 +23,10 @@ export type MeEmployeeProfile = {
   territory: { nodeId: string; code: string; name: string } | null;
   manager: { id: string; name: string } | null;
   correctionRequest: ProfileCorrection | null;
+  /** Server c976a0d (joint head): not shown on the phone yet (GAPS); optional for older servers. */
+  offices?: { id: string; code: string; name: string }[];
+  shift?: { id: string; code: string; name: string; labels: Record<string, string>; start: string; end: string } | null;
+  status?: 'ACTIVE' | 'INACTIVE' | 'LOCKED' | 'SUSPENDED' | 'EXITED';
 };
 /** PATCH /mobile/profile/confirm body (ProfileConfirmRequest): confirm (name / e-mail), optionally + a correction request. */
 export type ProfileConfirmInput = {

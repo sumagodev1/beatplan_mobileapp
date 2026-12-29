@@ -877,6 +877,7 @@
       "MARKED_BY_CORRECTION": "इस दिन की {{attendance}} सुधार से बिना समय के दर्ज है। चेक-इन के बजाय अपने समय के साथ सुधार का अनुरोध करें।"
     },
     "INSUFFICIENT_BALANCE_available": "पर्याप्त {{leave}} शेष नहीं है: {{available}} दिन उपलब्ध हैं।",
+    "INSUFFICIENT_BALANCE_yearNotOpened": "पर्याप्त {{leave}} शेष नहीं है: {{year}} अभी शुरू नहीं हुआ और उसके दिन अभी जोड़े नहीं गए। अपने एडमिन से {{year}} के दिन जोड़ने को कहिए।",
     "EVIDENCE_REQUIRED_photo": "फ़ोटो चाहिए। फ़ोटो लेकर फिर से कोशिश करें।",
     "EVIDENCE_REQUIRED_signature": "हस्ताक्षर चाहिए। {{customer}} से हस्ताक्षर करवाकर फिर से कोशिश करें।",
     "EVIDENCE_REQUIRED_form": "{{visit}} फ़ॉर्म भरें और फिर से कोशिश करें।",
@@ -1420,6 +1421,8 @@
       "plannedVisits": "इस अवधि की नियोजित {{visits}}",
       "balanceAfter": "{{approval}} के बाद शेष",
       "balanceAvailable": "उपलब्ध शेष",
+      "balanceParts": "साल के अनुसार शेष",
+      "balanceExpected": "दिन जो अभी जोड़े नहीं गए",
       "totalAmount": "कुल राशि",
       "currency": "मुद्रा",
       "claimNo": "{{claim}} संख्या",
@@ -2247,7 +2250,21 @@
       "reason": "कारण लिखें।",
       "document": "सहायक दस्तावेज़ जोड़ें।",
       "invalid": "आवेदन जाँचकर फिर कोशिश करें।"
-    }
+    },
+    "parts": {
+      "available": "{{year}}: {{n}} उपलब्ध",
+      "none": "{{year}}: अभी कोई दिन उपलब्ध नहीं",
+      "posted": "{{n}} जोड़े जा चुके",
+      "held": "{{n}} उन अनुरोधों के लिए रखे गए जिन पर अभी फ़ैसला नहीं हुआ",
+      "accrual": "{{n}} हर महीने जुड़ेंगे",
+      "carryForward": "{{n}} पिछले साल से आगे आएँगे",
+      "line": "{{head}} — {{pieces}}",
+      "expected": "इसमें वे दिन भी शामिल हैं जो अभी जोड़े नहीं गए।"
+    },
+    "short": "{{n}} कम",
+    "lastKnown": "आख़िरी ज्ञात शेष: {{n}} दिन ({{year}})",
+    "lastPreview": "ऑनलाइन रहते आख़िरी बार देखा गया:",
+    "notOpenedOffline": "{{year}} अभी शुरू नहीं हुआ: उसके दिन अनुरोध भेजते समय गिने जाएँगे।"
   },
   "records": {
     "title": "रिकॉर्ड",

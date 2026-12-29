@@ -33,7 +33,8 @@ export type IssueSummaryWire = {
 /** `IssueDetail.actions[]`: workflow transitions from the current state whose permissions I hold. */
 export type IssueActionWire = { action: string; to: string; labels: Labels | null; reasonRequired: boolean };
 /** `IssueDetail.comments[]` (oldest first): COMMENT | TRANSITION | ESCALATION | REMINDER; author null = system. */
-export type IssueCommentWire = { id: string; kind: string; author: PersonRef | null; body: string; metadata: Record<string, unknown>; createdAt: string };
+/** `clientId` (13.B7a-2 addition): the comment's operationId as the server kept it (null: none). */
+export type IssueCommentWire = { id: string; kind: string; author: PersonRef | null; body: string; metadata: Record<string, unknown>; createdAt: string; clientId?: string | null };
 /** `IssueDetail`; `canComment` (§11.9) = the raiser, the owner or `issue.record.respond`. */
 export type IssueDetailWire = IssueSummaryWire & { actions: IssueActionWire[]; comments: IssueCommentWire[]; canComment: boolean };
 /** `IssueCreateRequest` (the phone never sends `toUserId`: default owner = my reporting manager). */

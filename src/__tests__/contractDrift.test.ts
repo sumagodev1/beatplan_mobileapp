@@ -7,7 +7,7 @@
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
 import { livePositionSchema, teamPersonSchema, teamSummarySchema } from '../core/team/reads';
-import { daySummarySchema } from '../core/fieldwork/reads';
+import { daySummarySchema, leaveBalancePartSchema, leavePreviewSchema } from '../core/fieldwork/reads';
 import type {
   BeatplanApi,
   Bootstrap,
@@ -139,6 +139,7 @@ const bootstrap: Required<Bootstrap> = {
   team: { hasTeam: false, directCount: 0, subtreeCount: 0 },
   visitRules: { minDurationMin: 0, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK', purposes: [] },
   forms: [{ key: '', version: 1, purpose: '', updatedAt: '' }],
+  capabilities: [],
 };
 const purposeRule: Required<BootstrapVisitRules['purposes'][number]> = { code: '', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
@@ -626,6 +627,7 @@ const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, re
 const employeeProfileWire: Required<MeEmployeeProfile> = {
   departmentCode: null, designationCode: null, gradeCode: null, employmentTypeCode: null, joiningDate: null,
   team: { id: '', name: '' }, territory: { nodeId: '', code: '', name: '' }, manager: { id: '', name: '' }, correctionRequest: null,
+  offices: [], shift: { id: '', code: '', name: '', labels: {}, start: '', end: '' }, status: 'ACTIVE',
 };
 const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null }, deviceConfirmedAt: '', clientId: '' };
 const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null, deviceConfirmedAt: null };
@@ -809,7 +811,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     visitId: null, exceptionId: null, escalationLevel: 0, slaDueAt: null, overdue: false, resolvedAt: null, commentCount: 0, version: 1, createdAt: '', updatedAt: '',
   };
   const issueAction: Required<IssueActionWire> = { action: '', to: '', labels: null, reasonRequired: false };
-  const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '' };
+  const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '', clientId: null };
   const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment], canComment: true };
   const figures: Required<WeekFiguresWire> = {
     employees: 0, planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
@@ -1231,5 +1233,15 @@ d('backend 3e8f562: visits done split (decision on sim run 2 "8 of 13")', () => 
     expect(sorted(pos.visits)).toEqual(nestedKeys('LivePosition', 'visits'));
     const day = daySummarySchema.parse({ date: 'd', visits: { planned: 1, completed: 2, missed: 0, pending: 0, unplanned: 1, productive: 1, ...split }, openExceptions: 0 });
     expect(sorted(day.visits)).toEqual(nestedKeys('DaySummary', 'visits'));
+  });
+});
+
+d('PHASE11 13.L1 leave in the next leave year ↔ docs/openapi.json', () => {
+  it('LeavePreview and LeaveBalancePart: the phone reads every field; expected / parts optional', () => {
+    expect(Object.keys(leavePreviewSchema.shape).sort()).toEqual(keysOf('LeavePreview'));
+    expect(requiredOf('LeavePreview')).not.toContain('expected');
+    expect(requiredOf('LeavePreview')).not.toContain('parts');
+    expect(Object.keys(leaveBalancePartSchema.shape).sort()).toEqual(keysOf('LeaveBalancePart'));
+    expect(requiredOf('LeaveBalancePart')).toEqual(Object.keys(leaveBalancePartSchema.shape).sort());
   });
 });

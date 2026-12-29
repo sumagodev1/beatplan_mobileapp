@@ -167,6 +167,11 @@ export type Bootstrap = {
   visitRules?: BootstrapVisitRules;
   /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
   forms?: BootstrapForm[];
+  /**
+   * PHASE11 13.B7a-2/3: what this server can do for the phone (e.g. CLIENT_IDS, DEVICE_CONSENT_TIME). Read only for
+   * information today: the phone's optional fields are sent to every server (P11-M56).
+   */
+  capabilities?: string[];
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
