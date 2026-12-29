@@ -31,7 +31,9 @@ import {
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
+import { inFront, noteAppState } from './appFront';
 import { EndedSessions } from './security/endedSessions';
+import { BackgroundSend } from './sync/backgroundSend';
 import { fixTimeOf, withFixTime } from './fixTime';
 import type { AccountStateCode } from './api/errorText';
 import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatabase, getDb, isDatabaseOpenFailure, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
@@ -813,6 +815,31 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
 }
 
+/**
+ * Phase 11 (CPU use with the screen off): work the server does not have yet and that a try could send. Positions: only
+ * when tracking is off — while it runs every delivered position looks after them (listenToBackground).
+ */
+async function waitingToSend(): Promise<boolean> {
+  const s = get();
+  if (s.session !== 'signedIn') return false;
+  if (s.disclosureQueued || s.consentQueued || (await engine.counts()).pending) return true;
+  if (fileCounts(await new SqliteFileRefStore(getDb).listAll()).pending || (await commentQueue.unsent()).length || (await routeNoWaiting())) return true;
+  if (s.tracker.running) return false;
+  const points = await gpsBuffer().counts();
+  return points.waiting > points.held;
+}
+const backgroundSend = new BackgroundSend({
+  ready: () => get().online && get().session === 'signedIn' && get().gate?.kind !== 'FORCE_UPDATE',
+  waiting: waitingToSend,
+  // maintenance may be over: asked first, nothing is sent into it
+  send: async () => {
+    if (gateBlocks(get().gate) && gateBlocks(await actions.checkGate())) return null;
+    return actions.syncNow();
+  },
+});
+/** A push-only run on its way: a complete sync asked for meanwhile comes after it (it would join it and read nothing). */
+let sendingOnly: Promise<unknown> | null = null;
+
 /** Sessions ended here that the server has not confirmed (security/endedSessions): told now and at every chance. */
 const endedSessions = new EndedSessions({
   load: () => secure.get(KEYS.endedSessions),
@@ -1184,6 +1211,7 @@ export const actions = {
     const net = await NetInfo.fetch();
     set({ devOffline, online: isOnline(net.isConnected, net.isInternetReachable, devOffline) });
 
+    noteAppState(null);
     const unNet = NetInfo.addEventListener((s) => {
       const was = get().online;
       const now = isOnline(s.isConnected, s.isInternetReachable, get().devOffline);
@@ -1315,6 +1343,7 @@ export const actions = {
       await secure.remove(KEYS.refreshToken);
     }
     void endedSessions.flush();
+    if (!inFront()) backgroundSend.enter(); // the system started the app behind the screen (a position on iPhone)
     // PHASE10 §5: push opens / receipts (also signed out: a tap then waits for the same person's sign-in).
     void actions.startPush().catch(() => undefined);
   },
@@ -1338,12 +1367,18 @@ export const actions = {
   /** Stops timers and listeners started by start() (tests / fast refresh). */
   dispose() {
     while (disposers.length) disposers.pop()?.();
+    backgroundSend.leave();
+    noteAppState(null);
     endWindowTimer();
     started = false;
   },
 
-  /** The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync. */
+  /**
+   * The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync.
+   * Phase 11: nothing behind the screen (the tracking service keeps JavaScript alive there); onResume catches up.
+   */
   async foregroundTick() {
+    if (!inFront()) return;
     void endedSessions.flush();
     if (!get().online || get().session !== 'signedIn') return;
     await Promise.all([actions.heartbeat(), actions.syncNow(), actions.refreshUnreadCount()]);
@@ -1352,8 +1387,12 @@ export const actions = {
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
   /** The app went to the background / became inactive / came to the front (AppState). */
   onAppState(st: string) {
+    noteAppState(st);
     if (st === 'background' || st === 'inactive') {
-      if (st === 'background') backgroundedAt = Date.now();
+      if (st === 'background') {
+        backgroundedAt = Date.now();
+        backgroundSend.enter();
+      }
       // F5: the app leaves the foreground — with the app lock on, nothing of the content stays visible
       const s = get();
       if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available })) set({ covered: true });
@@ -1363,6 +1402,7 @@ export const actions = {
   },
 
   async onResume() {
+    backgroundSend.leave();
     void endedSessions.flush();
     if (get().session === 'signedOut') void stopUpdates(() => get().session === 'signedOut');
     // Review of e7b22d3 (3): the storage (or the key store) could not be read at the start — try the start again now
@@ -1383,10 +1423,11 @@ export const actions = {
     // Enrolment may have changed in OS settings while we were away.
     void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
     void actions.checkGate();
-    if (get().session === 'signedIn') void actions.syncTracking();
+    if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined).then(refreshGpsCounts);
     if (get().online && get().session === 'signedIn') {
       void actions.heartbeat();
       void actions.flushProfileConfirm();
+      void actions.refreshUnreadCount();
       void actions.syncNow(); // sends a disclosure accepted offline first
     }
   },
@@ -1419,6 +1460,16 @@ export const actions = {
 
   async onReconnect() {
     void endedSessions.flush();
+    if (!inFront()) {
+      // Phase 11: behind the screen a network that comes and goes only sends what waits; the rest comes with onResume.
+      await gpsBuffer().clearPause().catch(() => undefined);
+      if (get().session !== 'signedIn') return;
+      backgroundSend.enter();
+      await actions.flushProfileConfirm();
+      if (await waitingToSend().catch(() => true)) await actions.syncNow();
+      else await actions.uploadGps().catch(() => undefined);
+      return;
+    }
     await actions.checkGate();
     // P10-S8: back online — the points wait no longer than the next sync (the pause after a failed upload ends).
     await gpsBuffer().clearPause().catch(() => undefined);
@@ -1442,7 +1493,23 @@ export const actions = {
     clearTimeout(timer);
     return done === 'done' ? repos.customers.get(id) : null;
   },
-  async syncNow(force = false) {
+  /**
+   * Phase 11: behind the screen a sync nobody asked for (`force`) only sends — no pull, no definitions, and the
+   * screens read nothing again unless something was sent. onResume runs the complete one.
+   */
+  async syncNow(force = false): Promise<SyncReport | null> {
+    if (!force && !inFront()) {
+      const run = actions.runSync(false, true);
+      sendingOnly = run;
+      return run.finally(() => {
+        if (sendingOnly === run) sendingOnly = null;
+        void backgroundSend.check();
+      });
+    }
+    if (sendingOnly) await sendingOnly.catch(() => null);
+    return actions.runSync(force, false);
+  },
+  async runSync(force: boolean, sendOnly: boolean): Promise<SyncReport | null> {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;
     set({ syncing: true });
@@ -1461,12 +1528,12 @@ export const actions = {
       await releaseCorrectionsHeldOnCheckIn().catch(() => 0);
       await loadServerDays().catch(() => undefined);
       await requeueAfterDayCheckIn().catch(() => 0);
-      const report = await engine.syncNow({ force });
+      const report = await engine.syncNow(sendOnly ? { force, pull: false } : { force });
       await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
       const patch: Partial<AppStore> = { lastReport: report };
-      if (!report.error) {
+      if (!report.error && !sendOnly) {
         patch.lastSyncAt = Date.now();
         await kv.setItem(KEYS.lastSyncAt, String(patch.lastSyncAt));
       }
@@ -1492,13 +1559,13 @@ export const actions = {
       if (!report.error) await sendComments().catch(() => undefined);
       // Code review re-check P2: a decision on a correction whose day's points wait on the phone is read with the sync
       // (an approval also comes as the day itself with the attendance pull; a rejection only from this list).
-      if (!report.error) await refreshCorrectionsForHolds().catch(() => undefined);
+      if (!report.error && !sendOnly) await refreshCorrectionsForHolds().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
       if (!report.error) await actions.uploadGps().catch(() => undefined);
       // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
-      if (!report.error) await prefetchDefinitions().catch(() => undefined);
-      if (!report.error) await actions.pruneDeadDrafts().catch(() => 0);
-      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+      if (!report.error && !sendOnly) await prefetchDefinitions().catch(() => undefined);
+      if (!report.error && !sendOnly) await actions.pruneDeadDrafts().catch(() => 0);
+      if (!sendOnly) set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
       set({ syncing: false });
@@ -3777,7 +3844,7 @@ export const actions = {
     if (force) await buffer.clearPause();
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
-    if (!force && !(await buffer.due())) return refreshGpsCounts();
+    if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
     await refreshGpsCounts();
   },
@@ -5792,7 +5859,8 @@ function listenToBackground() {
       // Simulator round 4: a temporary error (no fix yet) ends with the next positions.
       if (samples.length && get().tracker.error) set((x) => ({ tracker: { ...x.tracker, error: null } }));
       await gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
-      await refreshGpsCounts();
+      // Phase 11: the numbers are for the screens; behind the screen onResume reads them
+      if (inFront()) await refreshGpsCounts();
       // Review M6: the window ended while JS timers were paused — re-decide now (stops and says why).
       if (r?.windowEnded) void actions.syncTracking();
       // P10-S8: every delivery checks the 15 minutes as well as the 200 points (a phone in a pocket with one point per

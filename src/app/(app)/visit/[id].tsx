@@ -37,6 +37,7 @@ import { RecordFlags } from '../../../ui/recordFlags';
 import type { NewFileRef } from '../../../core/fieldwork/files';
 import { EvidenceStrip } from '../../../ui/fieldwork';
 import { SignatureSheet } from '../../../ui/signaturePad';
+import { useFrontInterval } from '../../../ui/useFrontInterval';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -151,11 +152,7 @@ function VisitScreen() {
     if (mode) showFormTop();
     else formTop.current = null;
   }, [mode]);
-  useEffect(() => {
-    if (mode !== 'complete') return;
-    const timer = setInterval(() => setClock(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [mode]);
+  useFrontInterval(() => setClock(Date.now()), 15_000, mode === 'complete');
   const openComplete = () => {
     setCompleteOpenedAt(Date.now());
     setMode('complete');

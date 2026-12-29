@@ -11,6 +11,7 @@ import type { OutboxOperation } from '../core/sync/types';
 import { formatDay, formatTime } from '../i18n';
 import { Body, Button, Card, IconChip, Pill, Row } from './components';
 import { spacing } from './theme';
+import { useFrontInterval } from './useFrontInterval';
 
 /** Re-renders every 30 s while a break runs (its minutes); `key` = the running break (a new one reads the clock at once). */
 function useNow(active: boolean, key: string | null): number {
@@ -19,12 +20,9 @@ function useNow(active: boolean, key: string | null): number {
     if (!active) return;
     const tick = () => setNow(Date.now());
     const first = setTimeout(tick, 0);
-    const h = setInterval(tick, 30_000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(h);
-    };
+    return () => clearTimeout(first);
   }, [active, key]);
+  useFrontInterval(() => setNow(Date.now()), 30_000, active);
   return now;
 }
 
