@@ -5,7 +5,7 @@ import { formatMobile } from '../../config/phone';
 import { actions, useApp } from '../../core/app';
 import { ApiError, detailNumber } from '../../core/api/types';
 import { keepsTypedInput } from '../../core/api/errorText';
-import { otpSchema, validate, type FieldErrors } from '../../validation/schemas';
+import { otpSchema, validate, withoutField, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
 import { formatMmSs, useCountdown, useErrorText, useFieldError } from '../../ui/hooks';
@@ -79,6 +79,7 @@ export default function Otp() {
         value={otp}
         onChangeText={(v) => {
           setOtp(v);
+          setErrors((e) => withoutField(e, 'otp'));
           if (v.length === 6 && !expired) void submit(v);
         }}
         error={fieldError('otp')}

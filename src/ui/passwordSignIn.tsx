@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { actions } from '../core/app';
 import { ApiError } from '../core/api/types';
 import { keepsTypedInput } from '../core/api/errorText';
-import { passwordLoginSchema, validate, type FieldErrors } from '../validation/schemas';
+import { passwordLoginSchema, validate, withoutField, type FieldErrors } from '../validation/schemas';
 import { TextField } from './components';
 import { PasswordField } from './authComponents';
 import { useErrorText, useFieldError } from './hooks';
@@ -41,7 +41,16 @@ export function usePasswordSignIn() {
     }
   }
 
-  return { identifier, setIdentifier, password, setPassword, fieldError, serverError, busy, submit };
+  // Release test 230ef76: a field's message goes as soon as that field changes (not only at the next attempt)
+  const changeIdentifier = (v: string) => {
+    setIdentifier(v);
+    setErrors((e) => withoutField(e, 'identifier'));
+  };
+  const changePassword = (v: string) => {
+    setPassword(v);
+    setErrors((e) => withoutField(e, 'password'));
+  };
+  return { identifier, setIdentifier: changeIdentifier, password, setPassword: changePassword, fieldError, serverError, busy, submit };
 }
 
 export type PasswordSignIn = ReturnType<typeof usePasswordSignIn>;

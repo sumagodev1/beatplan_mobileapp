@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
 import { ApiError } from '../../core/api/types';
-import { mobileSchema, validate, type FieldErrors } from '../../validation/schemas';
+import { mobileSchema, validate, withoutField, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
 import { useErrorText, useFieldError } from '../../ui/hooks';
@@ -52,7 +52,10 @@ export default function ForgotPassword() {
         textContentType="telephoneNumber"
         maxLength={14}
         value={mobile}
-        onChangeText={setMobile}
+        onChangeText={(v) => {
+          setMobile(v);
+          setErrors((e) => withoutField(e, 'mobile'));
+        }}
         onSubmitEditing={submit}
         error={fieldError('mobile')}
       />
