@@ -1940,7 +1940,7 @@ export const actions = {
       newSessionEpoch();
       engine.pause();
       // Review H4: the OS location service (and its notification) stops before anything is wiped or locked.
-      await stopTracker('LOGGED_OUT');
+      await stopTrackerInTurn('LOGGED_OUT');
       // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
       await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
       if (wipe) await wipeLocalEvidence(); // M3: evidence bytes go with the data (read the references first)
@@ -2049,7 +2049,7 @@ export const actions = {
     registerKey = null;
     newSessionEpoch();
     engine.pause();
-    await stopTracker('LOGGED_OUT');
+    await stopTrackerInTurn('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
@@ -3733,52 +3733,12 @@ export const actions = {
   /** Starts / stops the background tracker from the policy, consent and today's day (idempotent). */
   async syncTracking() {
     const epoch = windowTimerEpoch;
-    listenToBackground();
-    const s = get();
-    if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
-    // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
-    const a = await actions.workingDay().then((w) => w.day, () => null);
-    const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-    const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
-      startFieldWorkStep: startFieldWorkStep(s.bootstrap),
-      now: new Date(),
-      timeZone: orgTimeZone(s.bootstrap, s.me),
-    });
-    if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
-    if (!decision.run) return stopTracker(decision.reason);
-    const bg = native().background;
-    if (bg.unavailable) return stopTracker(bg.unavailable);
-    const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
-    try {
-      const st = await bg.status();
-      // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
-      // for the OS task (it may run without the app).
-      // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
-      const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
-      // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
-      const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
-      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
-      await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
-      if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
-      trackerKey = JSON.stringify(cfg);
-      set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
-    } catch (e) {
-      // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
-      // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
-      // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
-      const fg = await bg.status().then(
-        async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
-        () => ({ st: { running: false }, perm: null }),
-      );
-      const allowed = !!fg.perm && isUsable(fg.perm.state);
-      const error = (e as Error)?.message ?? 'START_FAILED';
-      if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
-      if (allowed) {
-        trackerKey = fg.st.running ? trackerKey : null;
-        set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
-      } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
-    }
-    await refreshGpsCounts();
+    // Review of e9cbf7b (race R1): decisions run one after the other (inTrackingTurn), so a check-out's stop can never
+    // be followed by an older decision that read the day as open. A native call that hangs holds nobody up for good:
+    // the caller goes on after the bound, and if the day / session / policy now say "off", recording ends here.
+    const done = inTrackingTurn((turn) => decideTracking(epoch, turn));
+    if (await settledWithin(done, trackingTurnWaitMs * 2)) return done;
+    await trackingTurnTimedOut();
   },
   /** Uploads waiting samples when due (or `force`), in idempotent batches; the buffer keeps anything not answered. */
   async uploadGps(force = false) {
@@ -4442,7 +4402,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     newSessionEpoch();
     engine.pause();
     // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
-    await stopTracker('LOGGED_OUT');
+    await stopTrackerInTurn('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);
@@ -4747,7 +4707,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     set({ trackingConfig: null });
     await applyRouteSharing(null);
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
-    await stopTracker('NO_CONFIG');
+    await stopTrackerInTurn('NO_CONFIG');
     return;
   }
   const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
@@ -5614,6 +5574,128 @@ async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void
     // a point less on the map; never blocks the check-out or the break
   }
 }
+/**
+ * The tracking decision itself (was the body of syncTracking): only inside a turn. `turn` stops being current when a
+ * later decision had to go on without waiting for this one (a native call hung): from then on it starts nothing.
+ */
+async function decideTracking(epoch: number, turn: number): Promise<void> {
+  listenToBackground();
+  const s = get();
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
+  // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
+  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
+  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
+    now: new Date(),
+    timeZone: orgTimeZone(s.bootstrap, s.me),
+  });
+  if (!decision.run) return stopTracker(decision.reason);
+  if (!trackingTurnCurrent(turn)) return;
+  if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
+  const bg = native().background;
+  if (bg.unavailable) return stopTracker(bg.unavailable);
+  const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
+  try {
+    const st = await bg.status();
+    if (!trackingTurnCurrent(turn)) return;
+    // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
+    // for the OS task (it may run without the app).
+    // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
+    const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
+    // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
+    const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
+    if (!trackingTurnCurrent(turn)) return;
+    await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
+    await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
+    if (!trackingTurnCurrent(turn)) return;
+    if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
+    // the start itself hung and a later decision went on meanwhile (maybe a stop): decided again from what is true now
+    if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
+    trackerKey = JSON.stringify(cfg);
+    set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+  } catch (e) {
+    // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
+    // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
+    // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
+    const fg = await bg.status().then(
+      async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
+      () => ({ st: { running: false }, perm: null }),
+    );
+    if (!trackingTurnCurrent(turn)) return;
+    const allowed = !!fg.perm && isUsable(fg.perm.state);
+    const error = (e as Error)?.message ?? 'START_FAILED';
+    if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
+    if (allowed) {
+      trackerKey = fg.st.running ? trackerKey : null;
+      set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
+    } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
+  }
+  await refreshGpsCounts();
+}
+// ---------- tracking decisions, one after the other (review of e9cbf7b, race R1) ----------
+const TRACKING_TURN_WAIT_MS = 5_000;
+let trackingTurnWaitMs = TRACKING_TURN_WAIT_MS;
+/** Tests: a shorter bound for a native call that hangs (null = the default). */
+export function setTrackingTurnWaitForTests(ms: number | null) {
+  trackingTurnWaitMs = ms ?? TRACKING_TURN_WAIT_MS;
+}
+let trackingTail: Promise<void> = Promise.resolve();
+let trackingTurnNo = 0;
+/** true when `p` settled (either way) within `ms`. */
+function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms);
+    const done = () => {
+      clearTimeout(t);
+      resolve(true);
+    };
+    p.then(done, done);
+  });
+}
+/**
+ * One tracking decision (start, restart with new options, stop) at a time, in call order. A turn waits for the one
+ * before at most the bound; a later turn then makes the earlier one outdated (it starts nothing any more).
+ * Never called from inside a turn (it would wait for itself): syncTracking's own stops call stopTracker directly.
+ */
+function inTrackingTurn<T>(fn: (turn: number) => Promise<T>): Promise<T> {
+  const before = trackingTail;
+  const run = settledWithin(before, trackingTurnWaitMs).then(() => fn(++trackingTurnNo));
+  trackingTail = run.then(() => undefined, () => undefined);
+  return run;
+}
+const trackingTurnCurrent = (turn: number) => turn === trackingTurnNo;
+/** Recording ends without the native module (it hangs): the window closes, so no point is kept from here on. */
+async function trackingOffWithoutNative(reason: string) {
+  trackingTurnNo += 1; // what still hangs starts nothing any more
+  trackerKey = null;
+  await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
+  set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  void native().background.stop().catch(() => undefined);
+}
+/** A decision hung past the bound: if recording should be off now, it ends without waiting for the native module. */
+async function trackingTurnTimedOut() {
+  const s = get();
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return trackingOffWithoutNative('NO_CONFIG');
+  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
+  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
+    now: new Date(),
+    timeZone: orgTimeZone(s.bootstrap, s.me),
+  });
+  if (!decision.run) await trackingOffWithoutNative(decision.reason);
+}
+/**
+ * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
+ * queue, so no decision under way can start the tracker again afterwards; never holds the caller up for good.
+ */
+async function stopTrackerInTurn(reason: string) {
+  if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
+  const done = inTrackingTurn(() => stopTracker(reason));
+  if (await settledWithin(done, trackingTurnWaitMs * 2)) return;
+  await trackingOffWithoutNative(reason);
+}
 async function stopTracker(reason: string) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
   try {
@@ -5678,7 +5760,7 @@ function listenToBackground() {
       void handleLocationError().then((stopped) => {
         if (stopped) {
           set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: code } }));
-          void stopTracker('PERMISSION');
+          void stopTrackerInTurn('PERMISSION');
         } else set((x) => ({ tracker: { ...x.tracker, error: code } }));
       });
     }),

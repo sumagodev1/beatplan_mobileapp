@@ -282,9 +282,10 @@ describe('field work + tracking', () => {
     await act(async () => {
       const late = actions.syncTracking();
       await waitFor(() => expect(read).toHaveBeenCalled());
-      await end();
+      // review of e9cbf7b: the end waits for the decision under way (one queue), so the day is answered meanwhile
+      const ended = end();
       answer({ ...DAY, syncStatus: 'SYNCED' } as never);
-      await late;
+      await Promise.all([late, ended]);
     });
     expect(edgeTimers()).toBe(0);
     // later runs decide and set it as before
