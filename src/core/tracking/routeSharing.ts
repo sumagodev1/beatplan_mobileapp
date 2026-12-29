@@ -26,7 +26,7 @@ export type RouteSharingAnswer = { textVersion: string; accepted: boolean; /** p
 export const ROUTE_TEXT_VERSION = '2026-12-roads-v1';
 
 type Api = Pick<BeatplanApi, 'routeSharing' | 'answerRouteSharing'>;
-type QueuedNo = RouteSharingAnswer & { idempotencyKey: string; /** the server does not know the question (yet) */ parked?: true };
+type QueuedNo = RouteSharingAnswer & { idempotencyKey: string };
 
 export const queuedNo = (userId: string | null | undefined) => readQueued<QueuedNo>(KEYS.pendingRouteNo, userId);
 export const queueNo = (userId: string, textVersion: string, answeredAt: string, idempotencyKey: string) =>
@@ -36,9 +36,6 @@ export const queueNo = (userId: string, textVersion: string, answeredAt: string,
 export const asksRouteSharing = (s: RouteSharing | null): boolean => !!s?.available && s.accepted === null && s.textVersion === ROUTE_TEXT_VERSION;
 /** The answer can be read and changed. A given yes can always be taken back, also after the organization switched it off. */
 export const showsRouteSharing = (s: RouteSharing | null): boolean => !!s && ((s.available && s.textVersion === ROUTE_TEXT_VERSION) || s.accepted === true);
-
-/** An older server: it cannot take the no now. The no is kept (nobody can say that no yes stands) and tried again. */
-const NO_QUESTION = new Set(['NOT_FOUND', 'MODULE_NOT_ENABLED']);
 
 /**
  * The no could not be confirmed as sent. Done when the server shows no yes; a yes that still stands is taken back with
@@ -65,22 +62,15 @@ export async function flushNo(api: Api, userId: string | null | undefined): Prom
       isAlreadySaved(e) ||
       e instanceof z.ZodError || // taken by the server; only its answer has a shape this app does not know
       ((isResultUnknown(e) || (e instanceof ApiError && e.code === 'VALIDATION_FAILED')) && (await settleNo(api)));
-    if (!done) {
-      const park = e instanceof ApiError && NO_QUESTION.has(e.code) && !q.parked;
-      if (park && (await queuedNo(userId))?.idempotencyKey === q.idempotencyKey) await writeQueued(KEYS.pendingRouteNo, userId!, { ...q, parked: true });
-      return 'LATER';
-    }
+    if (!done) return 'LATER';
   }
   // given again meanwhile (another key): that one still has to go
   if ((await queuedNo(userId))?.idempotencyKey === q.idempotencyKey) await removeQueued(KEYS.pendingRouteNo);
   return 'SENT';
 }
 
-/** Is a no waiting, whoever gave it? A parked one does not count for the sign-out: it stays on the phone anyway. */
-export async function routeNoWaiting(parkedToo: boolean): Promise<boolean> {
-  const q = await sessionVault.getJSONStrict<QueuedNo>(KEYS.pendingRouteNo);
-  return !!q && (parkedToo || !q.parked);
-}
+/** Is a no waiting, whoever gave it? */
+export const routeNoWaiting = async (): Promise<boolean> => (await sessionVault.getJSONStrict<QueuedNo>(KEYS.pendingRouteNo)) !== null;
 
 /** "Later" on the Home card: asked again after some days. */
 export const LATER_MS = 3 * 86_400_000;

@@ -2976,6 +2976,7 @@
     "offline": "You are offline. You can say no now; to agree you need a connection.",
     "none": "Your organization does not use this. There is nothing to decide.",
     "saved": "Your answer is saved on this phone and will be sent when you are online.",
-    "later": "Ask me later"
+    "later": "Ask me later",
+    "notTaken": "Your yes was not saved: a no that you gave later counts. Check the time on this phone and try again."
   }
 }

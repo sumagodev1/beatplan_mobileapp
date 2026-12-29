@@ -164,18 +164,25 @@ describe('a no is neither lost nor in the way', () => {
     expect(await flushNo(api, me())).toBe('SENT');
     expect(await queued()).toBeNull();
   });
-  it.each([['MODULE_NOT_ENABLED', 403], ['NOT_FOUND', 404]] as const)('%s: kept with its key, without a warning at every sign-out', async (code, status) => {
+  it.each([['MODULE_NOT_ENABLED', 403], ['NOT_FOUND', 404]] as const)('%s: kept with its key, and named at the sign-out, which would delete it', async (code, status) => {
     await queueAs(KEYS.pendingRouteNo, QUEUED);
-    expect(await actions.pendingWork()).toMatchObject({ acceptances: 1, routeNo: true });
     answer.mockRejectedValueOnce(new ApiError(code, 'x', false, undefined, status));
     expect(await flushNo(api, me())).toBe('LATER');
     expect(await queued()).toMatchObject({ idempotencyKey: 'no-1', userId: me() });
-    const work = await actions.pendingWork();
-    expect(work.acceptances).toBe(0);
-    expect(work.routeNo).toBeUndefined();
+    expect(await actions.pendingWork()).toMatchObject({ acceptances: 1, routeNo: true });
     expect(await flushNo(api, me())).toBe('SENT'); // the server knows the question now
     expect(answer).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false }), 'no-1');
     expect(await queued()).toBeNull();
+  });
+  it('goes out also while tracking is switched off; nothing is asked then', async () => {
+    const config = useApp.getState().trackingConfig;
+    await queueAs(KEYS.pendingRouteNo, QUEUED);
+    useApp.setState({ trackingConfig: null });
+    await actions.refreshRouteSharing();
+    useApp.setState({ trackingConfig: config });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({ accepted: false }), 'no-1');
+    expect(await queued()).toBeNull();
+    expect(read).not.toHaveBeenCalled();
   });
   it('is named where unsent work can be thrown away', () => {
     expect(pendingWorkList(i18n.t, { acceptances: 1, routeNo: true })).toBe(i18n.t('pendingWork.routeNo'));
@@ -223,6 +230,14 @@ describe('screens', () => {
     expect(await mayAskNow()).toBe(true);
     now.mockRestore();
     await kv.removeItem(KEYS.routeSharingLater);
+  });
+  it('a yes that the server did not take stays on the screen and says so', async () => {
+    answer.mockResolvedValueOnce({ ...ask, accepted: false });
+    router.back.mockClear();
+    render(<RouteSharingScreen />);
+    await act(async () => fireEvent.press(screen.getByTestId('route-sharing-yes')));
+    expect(await screen.findByText(i18n.t('routeSharing.notTaken'))).toBeTruthy();
+    expect(router.back).not.toHaveBeenCalled();
   });
   it('a no given offline says that it is saved and will be sent', async () => {
     useApp.setState({ online: false });

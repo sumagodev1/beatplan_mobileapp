@@ -29,8 +29,10 @@ export default function RouteSharing() {
     setBusy(yes ? 'yes' : 'no');
     setError(null);
     try {
-      if ((await actions.answerRouteSharing(yes)) === 'SENT') return goBack();
-      setWaits(true);
+      const r = await actions.answerRouteSharing(yes);
+      if (r === 'SENT') return goBack();
+      if (r === 'NOT_TAKEN') setError(t('routeSharing.notTaken'));
+      else setWaits(true);
     } catch (e) {
       setError(errorText(e));
     } finally {

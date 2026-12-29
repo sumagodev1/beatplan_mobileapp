@@ -784,11 +784,11 @@ async function sendComments() {
   await commentQueue.flush(live);
 }
 
-async function pendingWorkOnPhone(parkedNoToo = true): Promise<PendingWork> {
+async function pendingWorkOnPhone(): Promise<PendingWork> {
   // Third review of 12f7f38 (must 2): a part that cannot be read is "unknown", never "none".
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
-  const [ops, files, samples, drafts, comments, queued, no, noAtAll] = await Promise.all([
+  const [ops, files, samples, drafts, comments, acceptances, no] = await Promise.all([
     orUnknown(engine.counts().then(unsyncedTotal)),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
@@ -800,10 +800,8 @@ async function pendingWorkOnPhone(parkedNoToo = true): Promise<PendingWork> {
     orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
     orUnknown(commentQueue.unsent().then((c) => c.length)),
     orUnknown(countQueued()),
-    orUnknown(routeNoWaiting(parkedNoToo).then(Number)),
-    orUnknown(routeNoWaiting(true).then(Number)),
+    orUnknown(routeNoWaiting().then(Number)),
   ]);
-  const acceptances = queued - (noAtAll - no);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
   return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
 }
@@ -1952,7 +1950,7 @@ export const actions = {
 
   /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */
   pendingWork(): Promise<PendingWork> {
-    return pendingWorkOnPhone(false); // a sign-out keeps the queued answers
+    return pendingWorkOnPhone();
   },
 
   async logout(wipe = true) {
@@ -2557,6 +2555,7 @@ export const actions = {
     if (get().session !== 'signedIn' || !boot) return null;
     if (!isModuleEnabled(boot.modules, 'gps_tracking') || !canBeTracked(boot)) {
       await applyTrackingConfig(null);
+      void actions.refreshRouteSharing(); // a no that waits still goes
       return null;
     }
     if (!get().online) return get().trackingConfig;
@@ -2568,7 +2567,10 @@ export const actions = {
       void actions.refreshRouteSharing();
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
-      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) await applyTrackingConfig(null).catch(() => undefined);
+      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
+        await applyTrackingConfig(null).catch(() => undefined);
+        void actions.refreshRouteSharing();
+      }
     }
     return get().trackingConfig;
   },
@@ -2649,10 +2651,11 @@ export const actions = {
   },
   // ---------- may recorded points go to Google (MAP_SETTINGS_CONTRACT §2) ----------
   async refreshRouteSharing(): Promise<void> {
-    if (!get().online || get().session !== 'signedIn' || !get().trackingConfig) return;
+    if (!get().online || get().session !== 'signedIn') return;
     const mark = sessionMark();
     try {
-      await flushNo(api, mark.userId);
+      await flushNo(api, mark.userId); // also with tracking switched off: a no is always taken
+      if (!get().trackingConfig) return;
       const fetched = await api.routeSharing();
       if (mark.live()) await applyRouteSharing(fetched);
     } catch (e) {
@@ -2661,7 +2664,7 @@ export const actions = {
     }
   },
   /** A yes needs the server. A no always works: offline it waits and goes with the next points. */
-  async answerRouteSharing(accepted: boolean): Promise<'SENT' | 'QUEUED'> {
+  async answerRouteSharing(accepted: boolean): Promise<'SENT' | 'QUEUED' | 'NOT_TAKEN'> {
     const cur = get().routeSharing;
     const mark = sessionMark();
     if (!mark.userId || !cur) throw new StaleSessionError();
@@ -2670,7 +2673,7 @@ export const actions = {
       if ((await flushNo(api, mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
       const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
       if (mark.live()) await applyRouteSharing(r);
-      return 'SENT';
+      return r.accepted ? 'SENT' : 'NOT_TAKEN';
     }
     const at = new Date().toISOString();
     await queueNo(mark.userId, cur.textVersion, at, uuid());
