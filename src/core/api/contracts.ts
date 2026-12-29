@@ -1,3 +1,4 @@
+import type { RouteSharing, RouteSharingAnswer } from '../tracking/routeSharing';
 import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
@@ -339,6 +340,10 @@ export interface BeatplanApi extends TeamApi, MineApi {
   trackingConfig(): Promise<TrackingConfig>;
   /** POST /mobile/tracking/consent { disclosureVersion, policyHash } → consent state (400 STALE_VERSION when not current). */
   trackingConsent(body: TrackingConsentRequest, idempotencyKey: string): Promise<TrackingConsent>;
+  /** GET /mobile/tracking/route-sharing — may recorded points go to Google (MAP_SETTINGS_CONTRACT §2)? */
+  routeSharing(): Promise<RouteSharing>;
+  /** POST /mobile/tracking/route-sharing → the state after the answer. */
+  answerRouteSharing(body: RouteSharingAnswer, idempotencyKey: string): Promise<RouteSharing>;
   /** PHASE10 §2.2 / §11.4: POST /mobile/tracking/batches — idempotent by batchId (≤ 500 samples, deviceTime, meta). */
   trackingBatch(body: BatchWire): Promise<BatchAnswer>;
   /** GET /me/notifications?status&cursor&limit — own inbox, newest first (keyset paged). */

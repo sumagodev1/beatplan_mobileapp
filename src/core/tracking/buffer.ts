@@ -134,6 +134,8 @@ export type BatchWire = {
   deviceTime: string;
   samples: { recordedAt: string; lat: number; lng: number; accuracyM: number; speedMps?: number; headingDeg?: number; batteryPct?: number; isMock?: boolean }[];
   meta?: { droppedOnDevice?: number; provider?: BackgroundSample['provider'] };
+  /** "Do not send my route to Google", still waiting on this phone (tracking/routeSharing.ts). */
+  routeSharingNo?: { textVersion?: string; answeredAt?: string };
 };
 export type BatchAnswer = { received: number; stored: number; active: boolean; inactiveReason: string | null };
 

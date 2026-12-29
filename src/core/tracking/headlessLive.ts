@@ -13,16 +13,9 @@ import { KEYS, kv, secure } from '../storage';
 import { native } from '../native/registry';
 import { evaluateVersionPolicy, gateBlocks } from '../version/versionPolicy';
 import type { CachedPolicy } from '../version/versionService';
+import { withNo } from './routeSharing';
+import { uuid } from './uuid';
 import { HEADLESS_BLOCKED_KEY, type HeadlessDeps } from './headless';
-
-const uuid = () => {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c?.randomUUID) return c.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
-    const r = (Math.random() * 16) | 0;
-    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-  });
-};
 
 export function liveHeadlessDeps(): HeadlessDeps | null {
   if (env.apiMode !== 'live') return null;
@@ -73,7 +66,7 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
       const c = await kv.getJSON<CachedPolicy>(KEYS.versionPolicy);
       return !!c?.policy && gateBlocks(evaluateVersionPolicy(env.buildNumber, c.policy));
     },
-    send: (b) => api.trackingBatch(b),
+    send: withNo(() => kv.getItem(KEYS.lastUserId), (b) => api.trackingBatch(b)),
     provider: native().background.provider,
   };
 }

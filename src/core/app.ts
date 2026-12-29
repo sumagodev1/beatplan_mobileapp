@@ -54,6 +54,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
+import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing } from './tracking/routeSharing';
 import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued, type QueuedAcceptanceKey } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -228,6 +229,8 @@ type AppStore = {
   storageAtSignIn: boolean;
   /** The server refused the consent pair this phone sent (text or policy changed meanwhile): ask again with a notice. */
   consentStale: boolean;
+  /** May recorded points go to Google (tracking/routeSharing.ts); null = not known or no tracking. */
+  routeSharing: RouteSharing | null;
   /** PHASE9 §2: unread in-app notifications (drawer badge); refreshed on foreground / sync. */
   notificationsUnread: number;
   /** PHASE10 §5: where a push open wants to go (the root layout navigates and clears it). */
@@ -267,6 +270,8 @@ export type PendingWork = {
   ops: number; files: number; samples: number; drafts: number;
   /** Round 5 (3): a queued profile confirmation (with its correction request), tracking consent or location disclosure. */
   acceptances?: number;
+  /** Among them the no to "my route to Google": named, because dropping it leaves a yes standing. */
+  routeNo?: true;
   unknown?: true;
 };
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
@@ -351,6 +356,7 @@ export const useApp = create<AppStore>(() => ({
   storageHint: false,
   storageAtSignIn: false,
   consentStale: false,
+  routeSharing: null,
   notificationsUnread: 0,
   pushNav: null,
   pushToast: null,
@@ -782,7 +788,7 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   // Third review of 12f7f38 (must 2): a part that cannot be read is "unknown", never "none".
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
-  const [ops, files, samples, drafts, comments, acceptances] = await Promise.all([
+  const [ops, files, samples, drafts, comments, acceptances, no] = await Promise.all([
     orUnknown(engine.counts().then(unsyncedTotal)),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
@@ -794,9 +800,10 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
     orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
     orUnknown(commentQueue.unsent().then((c) => c.length)),
     orUnknown(countQueued()),
+    orUnknown(routeNoWaiting().then(Number)),
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
-  return { ops: ops + comments, files, samples, drafts, acceptances, ...(unknown ? { unknown: true as const } : {}) };
+  return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**
@@ -1375,6 +1382,8 @@ export const actions = {
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
     if (get().consentQueued && !engine.isRunning()) await actions.flushTrackingConsent();
+    // "Sync now" in the sign-out question names this answer too. It never stops the sync.
+    if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;
@@ -2592,6 +2601,7 @@ export const actions = {
     if (get().session !== 'signedIn' || !boot) return null;
     if (!isModuleEnabled(boot.modules, 'gps_tracking') || !canBeTracked(boot)) {
       await applyTrackingConfig(null);
+      void actions.refreshRouteSharing(); // a no that waits still goes
       return null;
     }
     if (!get().online) return get().trackingConfig;
@@ -2600,9 +2610,13 @@ export const actions = {
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
+      void actions.refreshRouteSharing();
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
-      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) await applyTrackingConfig(null).catch(() => undefined);
+      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
+        await applyTrackingConfig(null).catch(() => undefined);
+        void actions.refreshRouteSharing();
+      }
     }
     return get().trackingConfig;
   },
@@ -2680,6 +2694,38 @@ export const actions = {
         await actions.refreshTrackingConfig();
       }
     }
+  },
+  // ---------- may recorded points go to Google (MAP_SETTINGS_CONTRACT §2) ----------
+  async refreshRouteSharing(): Promise<void> {
+    if (!get().online || get().session !== 'signedIn') return;
+    const mark = sessionMark();
+    try {
+      await flushNo(api, mark.userId); // also with tracking switched off: a no is always taken
+      if (!get().trackingConfig) return;
+      const fetched = await api.routeSharing();
+      if (mark.live()) await applyRouteSharing(fetched);
+    } catch (e) {
+      // an older server without the question; anything else keeps the last known answer
+      if (e instanceof ApiError && e.code === 'NOT_FOUND' && mark.live()) await applyRouteSharing(null);
+    }
+  },
+  /** A yes needs the server. A no always works: offline it waits and goes with the next points. */
+  async answerRouteSharing(accepted: boolean): Promise<'SENT' | 'QUEUED' | 'NOT_TAKEN'> {
+    const cur = get().routeSharing;
+    const mark = sessionMark();
+    if (!mark.userId || !cur) throw new StaleSessionError();
+    if (accepted) {
+      // answers reach the server in the order they were given
+      if ((await flushNo(api, mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
+      const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
+      if (mark.live()) await applyRouteSharing(r);
+      return r.accepted ? 'SENT' : 'NOT_TAKEN';
+    }
+    const at = new Date().toISOString();
+    await queueNo(mark.userId, cur.textVersion, at, uuid());
+    if (mark.live()) await applyRouteSharing({ ...cur, accepted: false, at });
+    if (!get().online) return 'QUEUED';
+    return (await flushNo(api, mark.userId)) === 'LATER' ? 'QUEUED' : 'SENT';
   },
   async lastAcceptedConsent(): Promise<AcceptedConsent | null> {
     return kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
@@ -3686,7 +3732,7 @@ export const actions = {
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return refreshGpsCounts();
-    await buffer.upload((b) => api.trackingBatch(b), native().background.provider);
+    await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
     await refreshGpsCounts();
   },
   /**
@@ -4222,7 +4268,7 @@ const SESSION_KEYS: WipeKeys = {
   // Round 5 (3): the queued profile confirmation, location disclosure and tracking consent are unsent work — not here
   // (QUEUED_ACCEPTANCE_KEYS, removed only with a wipe).
   sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.profileRecheck, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
+    KEYS.trackingConfig, KEYS.routeSharing, KEYS.routeSharingLater, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
     // Security audit 4 P2: the work window and its start name the person (sign-out and wipe leave nothing of them).
     TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY],
   wipeKv: [],
@@ -4261,6 +4307,7 @@ function resetSessionState(forgetOrg: boolean) {
     disclosureDeferred: false,
     disclosureQueued: false,
     disclosureTextUpdated: false,
+    routeSharing: null,
     trackingConfig: null,
     tracker: IDLE_TRACKER,
     consentQueued: false,
@@ -4633,13 +4680,15 @@ async function restoreFieldworkState() {
     sessionVault.getJSON<TrackingConfig>(KEYS.trackingConfig).catch(() => null),
     readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null),
   ]);
-  set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null });
+  const route = await sessionVault.getJSON<RouteSharing>(KEYS.routeSharing).catch(() => null);
+  set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null, routeSharing: config ? route : null });
 }
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
   if (!config) {
     set({ trackingConfig: null });
+    await applyRouteSharing(null);
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
     await stopTracker('NO_CONFIG');
     return;
@@ -4657,6 +4706,14 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
   await gpsBuffer().setUploadEvery(next.uploadEveryMinutes).catch(() => undefined);
   // PHASE10 §2.2: a policy / consent change starts or stops the background tracker.
   if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined);
+}
+
+/** Store the answer; a no that still waits on this phone wins over what the server says. */
+async function applyRouteSharing(s: RouteSharing | null) {
+  const no = s && (await queuedNo(get().me?.user.id).catch(() => null));
+  const next = s && no ? { ...s, accepted: false, at: no.answeredAt ?? s.at } : s;
+  set({ routeSharing: next });
+  await sessionVault.setJSON(KEYS.routeSharing, next).catch(() => undefined);
 }
 
 async function rememberConsent(body: TrackingConsentRequest) {

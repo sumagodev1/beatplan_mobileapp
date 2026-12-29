@@ -10,7 +10,7 @@
 import { sessionVault } from './db/sessionVault';
 import { KEYS, kv } from './storage';
 
-export const QUEUED_ACCEPTANCE_KEYS = [KEYS.pendingProfileConfirm, KEYS.pendingLocationDisclosure, KEYS.pendingTrackingConsent] as const;
+export const QUEUED_ACCEPTANCE_KEYS = [KEYS.pendingProfileConfirm, KEYS.pendingLocationDisclosure, KEYS.pendingTrackingConsent, KEYS.pendingRouteNo] as const;
 export type QueuedAcceptanceKey = (typeof QUEUED_ACCEPTANCE_KEYS)[number];
 type Owned = { userId?: unknown };
 
