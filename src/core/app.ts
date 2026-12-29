@@ -1382,6 +1382,8 @@ export const actions = {
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
     if (get().consentQueued && !engine.isRunning()) await actions.flushTrackingConsent();
+    // "Sync now" in the sign-out question names this answer too. It never stops the sync.
+    if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
     const epoch = syncRunEpoch;

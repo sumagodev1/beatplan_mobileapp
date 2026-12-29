@@ -174,6 +174,15 @@ describe('a no is neither lost nor in the way', () => {
     expect(answer).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false }), 'no-1');
     expect(await queued()).toBeNull();
   });
+  it('"Sync now" of the sign-out question sends it; a failure does not stop the sync', async () => {
+    await queueAs(KEYS.pendingRouteNo, QUEUED);
+    answer.mockRejectedValueOnce(offlineError());
+    expect(await actions.syncNow(true)).not.toBeNull();
+    expect(await queued()).toMatchObject({ idempotencyKey: 'no-1' });
+    await actions.syncNow(true);
+    expect(answer).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false }), 'no-1');
+    expect(await queued()).toBeNull();
+  });
   it('goes out also while tracking is switched off; nothing is asked then', async () => {
     const config = useApp.getState().trackingConfig;
     await queueAs(KEYS.pendingRouteNo, QUEUED);
