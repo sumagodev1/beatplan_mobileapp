@@ -185,6 +185,8 @@ type AppStore = {
   covered: boolean;
   /** Why the user was stopped (state screens). Shown by /account-state. */
   authNotice: AuthNotice | null;
+  /** Phase 11: signed out while checked in, on this date: the sign-in screens say that the day is open and nothing is recorded. */
+  dayLeftOpen: string | null;
   /**
    * A different person is signing in while the previous user's work is still unsynced on this phone (M9).
    * Sign-in is paused on /(auth)/previous-user-data until they cancel or explicitly discard that work.
@@ -348,6 +350,7 @@ export const useApp = create<AppStore>(() => ({
   locked: false,
   covered: false,
   authNotice: null,
+  dayLeftOpen: null,
   previousUserPending: null,
   disclosureDeferred: false,
   disclosureQueued: false,
@@ -1306,6 +1309,7 @@ export const actions = {
       locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
       authNotice: signedIn || notice?.code === 'SIGN_IN_INCOMPLETE' ? null : notice,
+      dayLeftOpen: signedIn ? null : await kv.getItem(KEYS.dayLeftOpen).catch(() => null),
     });
     if (signedIn) {
       await getDb();
@@ -1682,6 +1686,7 @@ export const actions = {
         typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
         kv.removeItem(KEYS.authNotice),
+        kv.removeItem(KEYS.dayLeftOpen),
         // Signed in: branding now comes from the bootstrap only (M-L4); the discover copy is stale from here on.
         kv.removeItem(KEYS.discoverBranding),
       ]);
@@ -1703,6 +1708,7 @@ export const actions = {
         biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
         locked: false,
         authNotice: null,
+        dayLeftOpen: null,
         previousUserPending: null,
         moduleNotice: null,
         discoverBranding: null,
@@ -2128,10 +2134,15 @@ export const actions = {
 
   /** K7: what signing in again would interrupt — the open day (tracking stops until the next sign-in) and unsent work. */
   async lockFallbackImpact(): Promise<{ online: boolean; dayOpen: boolean; work: PendingWork | null }> {
+    const dayOpen = await actions.dayOpen();
+    const work = await pendingWorkOnPhone().catch(() => null);
+    return { online: get().online, dayOpen, work };
+  },
+  /** Checked in and not checked out (or recording): a sign-out now leaves the day open without positions. */
+  async dayOpen(): Promise<boolean> {
     const window = await loadTrackingWindow().catch(() => null);
     const day = await actions.workingDay().then((w) => w.day).catch(() => null);
-    const work = await pendingWorkOnPhone().catch(() => null);
-    return { online: get().online, dayOpen: !!window?.active || (!!day?.checkInAt && !day.checkOutAt), work };
+    return !!window?.active || (!!day?.checkInAt && !day.checkOutAt);
   },
 
   /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */
@@ -2140,6 +2151,7 @@ export const actions = {
   },
 
   async logout(wipe = true) {
+    const openDay = await openDayAtSignOut();
     await tellServerSessionEnded(await secure.get(KEYS.refreshToken));
     accessToken = null;
     registerKey = null;
@@ -2155,6 +2167,7 @@ export const actions = {
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     set({ previousUserPending: null });
+    await rememberOpenDay(openDay);
   },
 
   /** M9 dialog: the new user chose to discard the previous user's unsynced work and continue signing in. */
@@ -4471,6 +4484,22 @@ async function dropTokens(serverLogout: boolean) {
   await secure.remove(KEYS.refreshToken);
 }
 
+/** Read before a sign-out clears anything; a storage that does not answer never holds the sign-out up. */
+async function openDayAtSignOut(): Promise<string | null> {
+  if (get().session !== 'signedIn') return null;
+  const today = orgToday();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 1000)));
+  const open = await Promise.race([actions.dayOpen().catch(() => false), late]);
+  clearTimeout(timer);
+  return open ? today : null;
+}
+async function rememberOpenDay(date: string | null): Promise<void> {
+  if (!date) return;
+  set({ dayLeftOpen: date });
+  await kv.setItem(KEYS.dayLeftOpen, date).catch(() => undefined);
+}
+
 let ending: Promise<void> | null = null;
 let endingNotice: AuthNotice | null = null;
 
@@ -4497,6 +4526,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     accessToken = null;
     newSessionEpoch();
     engine.pause();
+    const openDay = await openDayAtSignOut();
     // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
     await stopTrackerInTurn('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
@@ -4508,6 +4538,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     if (endingNotice?.code !== 'SESSION_EXPIRED') await tellServerSessionEnded(await secure.get(KEYS.refreshToken).catch(() => null));
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
+    await rememberOpenDay(openDay);
     const final = preferNotice(get().authNotice, endingNotice);
     if (final && final !== get().authNotice) actions.showAuthNotice(final);
   })().finally(() => {

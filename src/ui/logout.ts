@@ -26,21 +26,23 @@ export function useConfirmLogout() {
   return async () => {
     const work = await actions.pendingWork().catch(() => null);
     const total = work ? pendingWorkTotal(work) : 0;
+    // Phase 11: checked in → recording stops with the sign-out while the day stays open
+    const day = (await actions.dayOpen().catch(() => false)) ? t('biometric.signInAgainDayOpen') : null;
     // Third review of 12f7f38 (must 2): could not be checked → said so, never "nothing to lose"
     if (!work || work.unknown) {
-      Alert.alert(t('profile.logout'), [t('profile.logoutUnknown'), total && work ? t('profile.logoutPendingList', { list: pendingWorkList(t, work) }) : null].filter(Boolean).join('\n\n'), [
+      Alert.alert(t('profile.logout'), [day, t('profile.logoutUnknown'), total && work ? t('profile.logoutPendingList', { list: pendingWorkList(t, work) }) : null].filter(Boolean).join('\n\n'), [
         { text: t('sync.syncNow'), onPress: () => actions.syncNow(true) },
         { text: t('common.cancel'), style: 'cancel' },
         { text: t('profile.logoutAnyway'), style: 'destructive', onPress: () => actions.logout(true) },
       ]);
     } else if (total > 0) {
-      Alert.alert(t('profile.logout'), t('profile.logoutPendingList', { list: pendingWorkList(t, work) }), [
+      Alert.alert(t('profile.logout'), [day, t('profile.logoutPendingList', { list: pendingWorkList(t, work) })].filter(Boolean).join('\n\n'), [
         { text: t('sync.syncNow'), onPress: () => actions.syncNow(true) },
         { text: t('common.cancel'), style: 'cancel' },
         { text: t('profile.logoutAnyway'), style: 'destructive', onPress: () => actions.logout(true) },
       ]);
     } else {
-      Alert.alert(t('profile.logout'), t('profile.logoutConfirm'), [
+      Alert.alert(t('profile.logout'), [day, t('profile.logoutConfirm')].filter(Boolean).join('\n\n'), [
         { text: t('common.cancel'), style: 'cancel' },
         { text: t('profile.logout'), style: 'destructive', onPress: () => actions.logout(true) },
       ]);

@@ -85,6 +85,8 @@ export const KEYS = {
   biometricEnabled: 'security.biometric.enabled',
   biometricOffered: 'security.biometric.offered',
   authNotice: 'auth.notice',
+  /** Phase 11: a sign-out while checked in — the date (YYYY-MM-DD) of that day; said on the sign-in screens. Nobody named. */
+  dayLeftOpen: 'auth.dayLeftOpen',
   /** Approval decisions sent without an answer, by request id + version (session vault, review M2). */
   pendingDecisions: 'approvals.pendingDecisions',
   // ---- PHASE9 ----

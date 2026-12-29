@@ -4,7 +4,7 @@
  * system's updates are really stopped at the sign-out. Real migrations and buffer (node:sqlite), mock server.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, repos, useApp } from '../core/app';
+import { actions, api, orgToday, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub, setDefaultSampleSink } from '../core/native/backgroundHub';
@@ -204,4 +204,35 @@ it('a check-out with the last known position: the point has the time it was take
   await actions.syncTracking();
   await settle();
   expect([...(await stored()), ...sent]).toContain(taken);
+});
+
+describe('the open day after a sign-out (said on the sign-in screens)', () => {
+  const restart = async () => {
+    actions.dispose();
+    useApp.setState({ dayLeftOpen: null });
+    await actions.start();
+    await settle();
+  };
+  it.each([['lock screen', () => actions.lockFallbackToLogin()], ['log out', () => actions.logout(true)]] as const)('%s: kept over a restart, gone with the next sign-in', async (_n, leave) => {
+    await leave();
+    expect(useApp.getState().dayLeftOpen).toBe(orgToday());
+    await restart();
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', dayLeftOpen: orgToday() });
+    await signIn();
+    expect(useApp.getState().dayLeftOpen).toBeNull();
+    await restart();
+    expect(useApp.getState().dayLeftOpen).toBeNull();
+  });
+  it('no open day → nothing is said; a storage that does not answer never holds the sign-out up', async () => {
+    const open = jest.spyOn(actions, 'dayOpen').mockResolvedValue(false);
+    await actions.logout(true);
+    expect(useApp.getState().dayLeftOpen).toBeNull();
+    await signIn();
+    open.mockReturnValue(new Promise(() => undefined));
+    const t = real();
+    await actions.logout(true);
+    expect(useApp.getState()).toMatchObject({ session: 'signedOut', dayLeftOpen: null });
+    expect(real() - t).toBeLessThan(5000);
+    open.mockRestore();
+  });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, pendingWorkTotal, useApp } from '../core/app';
@@ -14,6 +14,9 @@ import { screenAfterUnlock } from '../ui/gateRoute';
  * MB-04 biometric lock. Fallback is a fresh OTP/password sign-in; unsynced work is kept.
  * Android report 1 K7: offline the fallback does not sign out (signing in needs the internet; the session, the queue and
  * the tracking stay as they are); online it first says what signing in again interrupts (open day, unsent work).
+ * Phase 11: after too many tries the sensor is refused for a while (Android), or until the phone itself was unlocked
+ * with its PIN, pattern or password (iPhone; Android after repeated lockouts). The screen says that; signing in again
+ * stays the last way. A phone without such a PIN has no fingerprint or face either, so this lock does not apply there.
  */
 export default function Unlock() {
   const session = useApp((s) => s.session);
@@ -37,6 +40,10 @@ function Locked() {
   const [help, setHelp] = useState<'OFFLINE' | 'UNREACHABLE' | null>(null);
   /** Round 5 (1): checking whether our server answers takes up to 5 s — the button shows it is working. */
   const [checking, setChecking] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [waitUntil, setWaitUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const wait = Math.max(0, Math.ceil((waitUntil - now) / 1000));
   const online = useApp((s) => s.online);
   const prompted = useRef(false);
 
@@ -82,10 +89,36 @@ function Locked() {
       return;
     }
     if (result === 'fallback') return fallback();
+    if (result === 'lockout') {
+      setBlocked(true);
+      if (Platform.OS === 'android') {
+        setNow(Date.now());
+        setWaitUntil(Date.now() + LOCK_POLICY.lockoutWaitMs);
+      }
+      return setError(t('biometric.lockout'));
+    }
+    if (result === 'cancelled') return;
     const n = attempts + 1;
     setAttempts(n);
-    setError(result === 'lockout' || n >= LOCK_POLICY.maxPromptAttempts ? t('biometric.lockout') : result === 'cancelled' ? null : t('biometric.failed'));
+    if (n >= LOCK_POLICY.maxPromptAttempts) setBlocked(true);
+    setError(t('biometric.failed'));
   }, [attempts, fallback, t]);
+
+  useEffect(() => {
+    if (!waitUntil) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= waitUntil) setWaitUntil(0);
+    }, 1000);
+    // back from the background: the phone was unlocked with its PIN meanwhile, or the time is over — try at once
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'background') setWaitUntil(0);
+    });
+    return () => {
+      clearInterval(timer);
+      sub?.remove?.();
+    };
+  }, [waitUntil]);
 
   useEffect(() => {
     if (prompted.current) return;
@@ -98,10 +131,11 @@ function Locked() {
       <Title>{t('biometric.lockedTitle')}</Title>
       <Body muted>{t('biometric.lockedBody', { method })}</Body>
       <InlineError message={error} />
+      {blocked ? <Body testID="unlock-lockout-help">{t('biometric.lockoutHelp')}</Body> : null}
       {help === 'OFFLINE' && !online ? <Body testID="unlock-offline">{t('biometric.signInNeedsInternet', { method })}</Body> : null}
       {help === 'UNREACHABLE' ? <Body testID="unlock-unreachable">{t('biometric.signInServerUnreachable', { method })}</Body> : null}
-      <Button testID="unlock-button" title={t('biometric.unlock')} onPress={unlock} loading={busy} />
-      <Button testID="unlock-fallback" title={t('biometric.signInAgain')} variant={attempts >= LOCK_POLICY.maxPromptAttempts ? 'primary' : 'ghost'} loading={checking} disabled={checking} onPress={fallback} />
+      <Button testID="unlock-button" title={wait ? t('biometric.tryAgainIn', { seconds: wait }) : t('biometric.unlock')} onPress={unlock} loading={busy} disabled={wait > 0} />
+      <Button testID="unlock-fallback" title={t('biometric.signInAgain')} variant="ghost" loading={checking} disabled={checking} onPress={fallback} />
     </Screen>
   );
 }

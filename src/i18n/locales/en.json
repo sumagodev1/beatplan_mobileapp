@@ -97,7 +97,8 @@
     "finishing": "Setting up this phone…",
     "demoHintPassword": "Demo password: Demo@1234 (mobile 9876543210)",
     "codeResent": "A new code has been sent.",
-    "welcome": "Welcome to Beatplan"
+    "welcome": "Welcome to Beatplan",
+    "dayLeftOpen": "You were signed out while checked in. The day is still open, but no location is recorded until you have signed in again."
   },
   "tabs": {
     "home": "Home",
@@ -1092,7 +1093,7 @@
     "unlock": "Unlock",
     "signInAgain": "Sign in with OTP or password",
     "failed": "Could not verify. Please try again.",
-    "lockout": "Too many attempts. Please sign in with OTP or password.",
+    "lockout": "Too many attempts. Unlocking is blocked for a short time.",
     "profileToggle": "Unlock with {{method}}",
     "profileHint": "Asked when you open the app and after {{minutes}} minutes in the background.",
     "enableFailed": "Biometric unlock was not turned on.",
@@ -1108,7 +1109,9 @@
     "signInAgainDayOpen": "You are checked in. Until you have signed in again, no location is recorded.",
     "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again.",
     "signInAgainUnknown": "It could not be checked whether everything on this phone was sent.",
-    "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later."
+    "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later.",
+    "lockoutHelp": "Wait a little and try again. If it still does not work, lock this phone, unlock it with its PIN, pattern or password, and open Beatplan again. You stay signed in and your work goes on.",
+    "tryAgainIn": "Try again in {{seconds}} s"
   },
   "previousUser": {
     "title": "Unsynced work from another user",
