@@ -193,4 +193,18 @@ describe('P11-C49 review of 3d78a62: the visit came back', () => {
     expect((await repos.visits.get(id))?.status).toBe('PLANNED');
     expect((await repos.visits.extras(id))._followUpRequested ?? null).toBeNull();
   });
+  it('Y7 a new completion with its own follow-up, accepted before the old work was Seen: the next pull keeps the new request', async () => {
+    const { id } = await cameBack();
+    useApp.setState({ online: false });
+    await actions.checkInVisit(id, LOC);
+    await actions.completeVisit(id, 'ORDER', 'second time', LOC, { followUp: { kind: 'TASK', date: '2027-01-08' } as never }, []);
+    expect((await repos.visits.extras(id))._followUpRequested).toBeTruthy();
+    jest.spyOn(api, 'syncPush').mockImplementation((async (ops: PushRequestItem[]) => ({ results: ops.map((o) => ({ operationId: o.operationId, status: 'ACCEPTED', serverVersion: 11 })) })) as never);
+    const rec = { ...((await repos.visits.get(id)) as object), id, version: 12 };
+    useApp.setState({ online: true });
+    await run2();
+    expect((await opsOf(id)).map((o) => o.status)).toEqual(['FAILED', 'FAILED', 'SYNCED', 'SYNCED']);
+    await repos.applier.applyChanges('visits', [{ entity: 'visit', id, version: 12, deleted: false, record: rec }] as never);
+    expect((await repos.visits.extras(id))._followUpRequested).toBeTruthy();
+  });
 });

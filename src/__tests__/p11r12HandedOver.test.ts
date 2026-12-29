@@ -153,4 +153,11 @@ describe('P11-C49 review of 6a1e12d', () => {
     expect(completionRefusal(op('documentFileIds'), true)?.missing).toEqual(['documents_too_many']);
     expect(completionRefusal(op('payload.customData.x'), true)).toBeNull();
   });
+  it('(5) as the server really refuses it (message only, no issues): decided from the change itself', () => {
+    const op = (payload: Record<string, unknown>) => ({ operationId: 'o', entity: 'visit', entityId: 'v', op: 'ACTION', action: 'complete', status: 'FAILED', payload, lastErrorCode: 'VALIDATION_FAILED', lastErrorMessage: 'payload.photoFileIds: Too big: expected array to have <=10 items', lastErrorDetails: null }) as never;
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
+    expect(completionRefusal(op({ photoFileIds: ids(12) }), true)?.missing).toEqual(['photos_too_many']);
+    expect(completionRefusal(op({ photoFileIds: ids(10), documentFileIds: ids(6) }), true)?.missing).toEqual(['documents_too_many']);
+    expect(completionRefusal(op({ photoFileIds: ids(10), documentFileIds: ids(5) }), true)).toBeNull();
+  });
 });

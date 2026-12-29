@@ -954,7 +954,8 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
           // a follow-up asked in the handed-over work is not this visit's any more (review of 3d78a62, Y6)
-          else if (ch.record) await writeRecord(ch.entity, handedBack ? { ...ch.record, [FOLLOW_UP_REQUESTED_KEY]: null } : ch.record);
+          // (not when the server's copy is completed again: that follow-up is the new completion's, Y7)
+          else if (ch.record) await writeRecord(ch.entity, handedBack && !ch.record.completedAt ? { ...ch.record, [FOLLOW_UP_REQUESTED_KEY]: null } : ch.record);
         }
       });
     },

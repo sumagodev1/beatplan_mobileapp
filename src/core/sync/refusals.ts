@@ -2,6 +2,7 @@
 import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, permanentRefusal, type OutboxOperation } from './types';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED } from './syncEngine';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS } from '../fieldwork/visitRequirements';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
 
@@ -167,13 +168,21 @@ export function evidenceResolvable(missing: readonly string[] | null): boolean {
  * everything entered before, the person adds what is missing and sends it again.
  */
 export function completionRefusal(
-  op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
+  op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'> & { payload?: OutboxOperation['payload'] },
   isCompletion: boolean,
 ): { missing: string[]; minutes: { lasted: number; required: number } | null } | null {
   if (op.entity !== 'visit' || op.op !== 'ACTION' || op.status !== 'FAILED' || !isCompletion) return null;
   const evidence = evidenceMissing(op);
   if (evidence) return evidenceResolvable(evidence) ? null : { missing: evidence, minutes: null };
   if (op.lastErrorCode !== 'VALIDATION_FAILED') return null;
+  // Review of ccb26b6 (2): the server refuses a payload that does not fit with a message only (no issues), so too
+  // many files are read from the change itself: more than one action carries.
+  const count = (k: string) => (Array.isArray((op.payload as Record<string, unknown> | undefined)?.[k]) ? ((op.payload as Record<string, unknown[]>)[k]!.length) : 0);
+  const tooMany = [
+    ...(count('photoFileIds') > VISIT_ACTION_MAX_PHOTOS ? ['photos_too_many'] : []),
+    ...(count('documentFileIds') > VISIT_ACTION_MAX_DOCUMENTS ? ['documents_too_many'] : []),
+  ];
+  if (tooMany.length) return { missing: tooMany, minutes: null };
   const raw = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
   const issues = Array.isArray(raw) ? (raw as { code?: unknown; path?: unknown; params?: Record<string, unknown> }[]) : [];
   // Review 3bcfab4 #6: answers of the purpose's form (`payload.form…`) or an outcome (`payload.outcome[s]`) the server
