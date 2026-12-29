@@ -82,6 +82,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, planHasWork, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
+import { leftDraftKind, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, VISIT_LEFT_ENTITY, type LeftDraft } from './fieldwork/leftDrafts';
 import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
@@ -900,7 +901,9 @@ async function settleHandedOver(): Promise<number> {
   const refetch = new Set<PullDataset>();
   for (const r of new Map(settled.map((o) => [`${o.entity}:${o.entityId}`, o])).values()) {
     if ((await engine.unsyncedOpsFor(r.entityId)).length) continue;
-    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+    // P11-M71: who has the visit now, kept beside a draft typed for it (the Sync centre names them)
+    const to = (r.lastErrorDetails as { toUserName?: unknown } | null | undefined)?.toUserName;
+    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId, typeof to === 'string' && to.trim() ? to.trim() : null);
     const ds = DISCARD_REFETCH[r.entity];
     if (ds) refetch.add(ds);
   }
@@ -3574,6 +3577,48 @@ export const actions = {
   async discardDraft(key: string) {
     await repos.fieldRecords.remove(DRAFT_ENTITY, key).catch(() => undefined);
   },
+  /**
+   * P11-M71: drafts typed for visits that are not on this phone any more (handed to somebody else, or no longer sent),
+   * newest first. A visit that came back is the draft's owner again: it leaves this list (and what was kept about it
+   * goes). Nothing here is sent or deleted by itself.
+   */
+  async leftVisitDrafts(): Promise<LeftDraft[]> {
+    const [left, drafts] = await Promise.all([repos.fieldRecords.list(VISIT_LEFT_ENTITY), repos.fieldRecords.list(DRAFT_ENTITY)]);
+    const out: LeftDraft[] = [];
+    for (const row of left) {
+      const v = parseVisitLeft(row.id, row.record);
+      const mine = drafts.filter((d) => draftOwner(d.id)?.kind === 'visit' && draftOwner(d.id)?.id === v.visitId);
+      if (!mine.length || (await repos.visits.get(v.visitId))) {
+        await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, row.id).catch(() => undefined);
+        continue;
+      }
+      for (const d of mine) {
+        const k = leftDraftKind(d.id);
+        if (!k) continue;
+        const savedAt = (d.record as { savedAt?: unknown }).savedAt;
+        out.push({ ...v, draftKey: d.id, kind: k.kind, formKey: k.formKey, savedAt: typeof savedAt === 'number' ? savedAt : null });
+      }
+    }
+    return out.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+  },
+  /** P11-M71: one such draft, read only; null when it is gone or its visit is back (then it opens on the visit). */
+  async leftVisitDraft(key: string): Promise<(LeftDraft & { values: Record<string, unknown>; files: NewFileRef[] }) | null> {
+    const entry = (await actions.leftVisitDrafts()).find((d) => d.draftKey === key);
+    const draft = entry ? await actions.loadDraft(key) : null;
+    return entry && draft ? { ...entry, values: draft.values, files: draft.files } : null;
+  },
+  /** P11-M71: "Discard" (after the question): the draft and what was kept about its visit go; logged. Offline too. */
+  async discardLeftVisitDraft(key: string): Promise<boolean> {
+    const entry = (await actions.leftVisitDrafts()).find((d) => d.draftKey === key);
+    if (!entry) return false;
+    await actions.discardDraft(key);
+    await syncRepos.opLog
+      .add('DISCARDED_LEFT_DRAFT', { operationId: `left-draft:${key}`, entity: 'visit', entityId: entry.visitId, payload: { draftKey: key, kind: entry.kind } }, { userId: get().bootstrap?.user.id ?? null })
+      .catch(() => undefined);
+    if (!(await actions.leftVisitDrafts()).some((d) => d.visitId === entry.visitId)) await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, entry.visitId).catch(() => undefined);
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
+    return true;
+  },
   /** Field records of an entity with their local sync state (waiting / failed / conflict stay visible). */
   async fieldRecordsWithSync(entity: string): Promise<{ row: FieldRecordRow; sync: LocalSyncInfo | null }[]> {
     const [rows, ops] = await Promise.all([repos.fieldRecords.list(entity), engine.listOperations()]);
@@ -5038,7 +5083,7 @@ function assertOwnPlan(): void {
 
 // ---- PHASE10 N.10 helpers ----
 /** Local entity of form drafts (never synced, never pulled; wiped with the database). */
-const DRAFT_ENTITY = 'form_draft';
+const DRAFT_ENTITY = VISIT_FORM_DRAFT_ENTITY;
 /** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
 export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave' | 'plan', key: string, id: string): string {
   return `${kind}:${key}:${id}`;

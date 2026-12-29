@@ -2,7 +2,8 @@ import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
 import { JOINED_BY_ME_SQL } from '../fieldwork/visitWire';
 import { closedDayOp, EARLY_CHECK_OUT_SQL } from '../fieldwork/breaks';
 import { isFinalRefusal } from '../sync/refusals';
-import type { SQLiteDatabase } from 'expo-sqlite';
+import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
+import { DRAFT_OF_VISIT_SQL, VISIT_FORM_DRAFT_ENTITY, VISIT_LEFT_ENTITY } from '../fieldwork/leftDrafts';
 import type { Attendance, Customer, MasterValue, Visit, WithSync } from './models';
 import { customerFromServer } from '../customers/record';
 import { normalizeCode, normalizePhone, normalizeTaxId, type DuplicateProbe, type DuplicateRow } from '../customers/duplicates';
@@ -952,6 +953,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             if (!gone && !closedDay && !handedBack) continue;
           }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
+          if (ch.deleted && table === 'visits') await noteVisitsLeaving(d, '?', [ch.id]);
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
           // a follow-up asked in the handed-over work is not this visit's any more (review of 3d78a62, Y6)
           // (not when the server's copy is completed again: that follow-up is the new completion's, Y7)
@@ -989,6 +991,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
           await d.runAsync(`DELETE FROM field_records WHERE dataset = ? AND id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset, dataset]);
         } else {
           const table = ({ customers: 'customers', visits: 'visits', attendance: 'attendance' } as Record<string, string>)[dataset];
+          if (table === 'visits') await noteVisitsLeaving(d, `SELECT id FROM visits WHERE id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset]);
           if (table) await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (${seen}) AND id NOT IN (${unsent})`, [dataset]);
         }
         await d.runAsync('DELETE FROM pull_seen WHERE dataset = ?', [dataset]);
@@ -1012,7 +1015,10 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
       }
       const table = { customers: 'customers', visits: 'visits', attendance: 'attendance', masters: 'masters', terminology: 'terminology', beats: 'beats' }[dataset];
       if (table === 'masters' || table === 'terminology' || table === 'beats') await d.runAsync(`DELETE FROM ${table}`);
-      else await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
+      else {
+        if (table === 'visits') await noteVisitsLeaving(d, "SELECT id FROM visits WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')", []);
+        await d.runAsync(`DELETE FROM ${table} WHERE id NOT IN (SELECT entity_id FROM outbox WHERE status != 'SYNCED')`);
+      }
     },
     async applyServerRecord(entity: SyncEntity, record: R) {
       await writeRecord(entity, record);
@@ -1021,14 +1027,35 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * Simulator run M1 — server wins after the user removed a refused op: the local copy of the record goes (unless
      * other unsynced work is on it) so the next full pull of its dataset brings the server's copy back.
      */
-    async forgetRecord(entity: string, id: string) {
+    async forgetRecord(entity: string, id: string, toUserName: string | null = null) {
       const d = await db();
       const keep = "SELECT entity_id FROM outbox WHERE status != 'SYNCED'";
       const table = ({ customer: 'customers', visit: 'visits', attendance: 'attendance' } as Record<string, string>)[entity];
+      if (table === 'visits') await noteVisitsLeaving(d, `SELECT id FROM visits WHERE id = ? AND id NOT IN (${keep})`, [id], toUserName);
       if (table) await d.runAsync(`DELETE FROM ${table} WHERE id = ? AND id NOT IN (${keep})`, [id]);
       else await d.runAsync(`DELETE FROM field_records WHERE entity = ? AND id = ? AND id NOT IN (${keep})`, [entity, id]);
     },
   };
+
+  /**
+   * P11-M71: a visit leaving the phone (tombstone, full load, server wins, hand-over settled) while a form typed for it
+   * is still a draft: what the Sync centre needs to name it afterwards (customer, date, who has it now when known) is
+   * kept beside the draft (field_records entity VISIT_LEFT_ENTITY, a dataset no pull touches). Same transaction.
+   */
+  async function noteVisitsLeaving(d: SQLiteDatabase, idsSql: string, params: SQLiteBindValue[], toUserName: string | null = null) {
+    const at = Date.now();
+    await d.runAsync(
+      `INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at)
+       SELECT '${VISIT_LEFT_ENTITY}', v.id, '${VISIT_LEFT_ENTITY}', NULL,
+         json_object('visitId', v.id, 'customerId', v.customer_id, 'customerName', (SELECT c.name FROM customers c WHERE c.id = v.customer_id),
+           'plannedDate', v.planned_date, 'leftAt', ?,
+           'toUserName', COALESCE(?, (SELECT json_extract(o.record, '$.toUserName') FROM field_records o WHERE o.entity = '${VISIT_LEFT_ENTITY}' AND o.id = v.id))),
+         ?
+       FROM visits v WHERE v.id IN (${idsSql})
+         AND EXISTS (SELECT 1 FROM field_records f WHERE f.entity = '${VISIT_FORM_DRAFT_ENTITY}' AND ${DRAFT_OF_VISIT_SQL})`,
+      [at, toUserName, at, ...params],
+    );
+  }
 
   /** Code review 3 D: a full pull after resetRequired has not reached its last page yet (kept across restarts). */
   async function resetUnderWay(dataset: PullDataset): Promise<boolean> {

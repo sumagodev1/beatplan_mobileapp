@@ -695,6 +695,23 @@
         "TIME_REFUSED": "The time of the work could not be accepted: the phone's clock was off or could not be checked, or the work is dated before the {{visit}} last came to the person who sent it.",
         "NOT_ACCEPTED": "The {{visit}} could not take this work any more."
       }
+    },
+    "leftDraft": {
+      "title": "Form not sent",
+      "form": "You started the form for this {{visit}} but did not send it. It is only on this phone.",
+      "complete": "You started completing this {{visit}} but did not send it. It is only on this phone.",
+      "open": "Open (read only)",
+      "discard": "Discard",
+      "discardTitle": "Discard what you typed?",
+      "discardBody": "It is deleted from this phone. It cannot be brought back. Nobody else has it.",
+      "notHere": "This is not on the phone any more, or its {{visit}} is back on your list (open it there).",
+      "readOnly": "Read only: the {{visit}} is not on your list any more.",
+      "savedAt": "Last typed {{time}}",
+      "noForm": "The form itself is not on this phone, so the answers cannot be shown as the form shows them.",
+      "answers_one": "1 answer typed",
+      "answers_other": "{{count}} answers typed",
+      "files_one": "1 photo or file",
+      "files_other": "{{count}} photos or files"
     }
   },
   "status": {
