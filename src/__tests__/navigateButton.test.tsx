@@ -98,6 +98,8 @@ describe('NavigateButton', () => {
 });
 
 it('today\u2019s visits: beside open visits with a position only, works offline, does not open the visit', async () => {
+  // a roomy phone with normal text (Jest's window reports a font scale of 2): the round button beside the card
+  jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
   const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
   router.push.mockClear();
   jest.spyOn(repos.visits, 'listForDate').mockResolvedValue([visit('a'), visit('b'), visit('d', 'COMPLETED')] as never);
@@ -111,4 +113,41 @@ it('today\u2019s visits: beside open visits with a position only, works offline,
   expect(router.push).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Directions to Shop b')).toBeNull();
   expect(screen.queryByLabelText('Directions to Shop d')).toBeNull();
+});
+
+describe('review of 29774f4', () => {
+  const RN = jest.requireActual('react-native') as typeof import('react-native');
+  const dims = (width: number, fontScale: number) => jest.spyOn(RN, 'useWindowDimensions').mockReturnValue({ width, height: 640, scale: 2, fontScale });
+  it('a name with quotes and brackets is read as it is; only the coordinates leave the app', async () => {
+    const name = 'Shree "Ganesh" (Main) [2] <Kirana> & Sons';
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+    render(<NavigateButton compact testID="nav" to={{ ...AT, name }} />);
+    expect(screen.getByTestId('nav')).toHaveProp('accessibilityLabel', `Directions to ${name}`);
+    fireEvent.press(screen.getByTestId('nav'));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    expect(open.mock.calls[0]![0]).toBe(`comgooglemaps://?daddr=${AT.lat},${AT.lng}`);
+    for (const lng of ['hi', 'mr']) expect(i18n.t('navigate.to', { lng, name })).toContain(name);
+  });
+  it('320 dp or large text: the button goes under the card at full width; roomy: beside it', () => {
+    const { WithNavigate } = jest.requireActual('../ui/navigateButton') as typeof import('../ui/navigateButton');
+    const { Text } = RN;
+    for (const [w, f, stacked] of [[320, 1, true], [390, 2, true], [390, 1.3, false], [360, 1, false]] as const) {
+      const d = dims(w, f);
+      const r = render(<WithNavigate testID="n" to={{ ...AT, name: 'Shop' }}><Text testID="card">Shop</Text></WithNavigate>);
+      expect(!!screen.queryByTestId('n-stacked')).toBe(stacked);
+      expect(screen.getByTestId('n')).toBeTruthy();
+      r.unmount();
+      d.mockRestore();
+    }
+  });
+  it('no saved position: neither the button nor an extra line', () => {
+    const { WithNavigate } = jest.requireActual('../ui/navigateButton') as typeof import('../ui/navigateButton');
+    render(<WithNavigate testID="n" to={{ lat: null, lng: null, name: 'Shop' }}>{null}</WithNavigate>);
+    expect(screen.queryByTestId('n')).toBeNull();
+    expect(screen.queryByTestId('n-stacked')).toBeNull();
+  });
+  it('Marathi says ॲप (never अ‍ॅप)', () => {
+    const mr = JSON.stringify(jest.requireActual('../i18n/locales/mr.json'));
+    expect(mr.includes('अ\u200dॅप')).toBe(false);
+  });
 });

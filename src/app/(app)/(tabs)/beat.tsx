@@ -24,7 +24,7 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { canViewPlans } from '../../../core/authz';
 import { dayPlan, itemsWithoutVisit, sourceBadge, type PlanItem } from '../../../core/plans';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
-import { NavigateButton } from '../../../ui/navigateButton';
+import { WithNavigate } from '../../../ui/navigateButton';
 import { WeekPlan } from '../../../ui/weekPlan';
 
 const TONE = { OPEN: 'info', IN_PROGRESS: 'warning', DONE: 'success', CANCELLED: 'danger' } as const;
@@ -217,8 +217,8 @@ function Beat() {
             const badge = planItem ? sourceBadge(planItem) : null;
             const a11y = [seq, item.customerName ?? '—', status, item.joint ? t('visit.joint.badge') : null, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             return (
-              <Row style={{ gap: spacing.sm }}>
-              <Card style={{ flex: 1 }} testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
+              <WithNavigate testID={`visit-navigate-${index}`} to={['done', 'closed'].includes(ph) || !place ? null : { ...place, name: item.customerName }}>
+              <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View
                     testID={`visit-mark-${index}-${ph}`}
@@ -258,9 +258,7 @@ function Beat() {
                 </Row>
                 {history ? <View style={{ marginLeft: 56 }}><PlanHistoryLine text={history} testID={`visit-history-${index}`} /></View> : null}
               </Card>
-              {/* Beside the card, not in it: a screen reader hears the card as one button. */}
-              {['done', 'closed'].includes(ph) || !place ? null : <NavigateButton compact testID={`visit-navigate-${index}`} to={{ ...place, name: item.customerName }} />}
-              </Row>
+              </WithNavigate>
             );
           }}
         />
@@ -427,11 +425,10 @@ function BeatStop({ n, customer }: { n: number; customer: Customer | null }) {
   );
   if (!customer) return <View testID={`beat-stop-missing-${n}`} style={{ minHeight: 44, justifyContent: 'center' }}>{content}</View>;
   return (
-    <Row style={{ gap: spacing.sm }}>
-    <Card style={{ flex: 1 }} testID={`beat-stop-${customer.id}`} onPress={() => router.push({ pathname: '/(app)/customer/[id]', params: { id: customer.id } })} accessibilityLabel={`${t('beat.sequence', { n })}, ${customer.name}`}>
+    <WithNavigate testID={`beat-stop-navigate-${customer.id}`} to={customer}>
+    <Card testID={`beat-stop-${customer.id}`} onPress={() => router.push({ pathname: '/(app)/customer/[id]', params: { id: customer.id } })} accessibilityLabel={`${t('beat.sequence', { n })}, ${customer.name}`}>
       {content}
     </Card>
-    <NavigateButton compact testID={`beat-stop-navigate-${customer.id}`} to={customer} />
-    </Row>
+    </WithNavigate>
   );
 }

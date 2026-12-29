@@ -191,6 +191,11 @@ function VisitScreen() {
     [mode, choice, notes, followUp, photos, signature, docs],
   );
   const autosave = useDraftAutosave(dKey, completeSnap, draftLoaded && mode === 'complete', { auto: true });
+  // Review of 29774f4: Missed is kept the same way — Navigate opens the map app, and a lock on the way back replaces
+  // the whole app group; the reason and the remark typed before come back with the visit.
+  const mKey = draftKey('visit', 'missed', id);
+  const missedSnap = useMemo(() => (mode === 'missed' ? { values: { choice, notes }, files: [] } : null), [mode, choice, notes]);
+  const missedAutosave = useDraftAutosave(mKey, missedSnap, draftLoaded && mode === 'missed', { auto: true });
   /** Puts a saved Complete draft back on screen (after an app kill, or a refused completion opened again). */
   const applyDraft = useCallback((d: Awaited<ReturnType<typeof actions.loadDraft>>) => {
     if (d) {
@@ -218,13 +223,25 @@ function VisitScreen() {
   useEffect(() => {
     let alive = true;
     void actions.loadDraft(dKey).then(
-      (d) => alive && applyDraft(d),
+      async (d) => {
+        if (!alive) return;
+        if (d) return applyDraft(d);
+        const m = await actions.loadDraft(mKey).catch(() => null);
+        if (!alive) return;
+        if (m) {
+          const v = m.values as { choice?: string | null; notes?: string };
+          setChoice(v.choice ?? null);
+          setNotes(v.notes ?? '');
+          setMode('missed');
+        }
+        setDraftLoaded(true);
+      },
       () => alive && setDraftLoaded(true),
     );
     return () => {
       alive = false;
     };
-  }, [dKey, applyDraft]);
+  }, [dKey, mKey, applyDraft]);
   /** Simulator round 5 H3: the refused completion comes back into Complete with all it carried. */
   const reopenFix = async () => {
     if (!data?.fix) return;
@@ -450,7 +467,10 @@ function VisitScreen() {
       const v = validate(visitMissedSchemaFor(needsRemark), { reason: choice ?? '', notes });
       if (!v.ok) return setErrors(v.errors);
       setErrors({});
-      if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await where('mark_missed')))) goBack();
+      if (await run(async () => actions.markVisitMissed(visit!.id, v.data.reason, v.data.notes, await where('mark_missed')))) {
+        await missedAutosave.clear();
+        goBack();
+      }
     }
   }
 
@@ -508,6 +528,11 @@ function VisitScreen() {
                 void autosave.clear();
                 void vf.session.discard();
                 setFormErrorsShown(false);
+              }
+              if (mode === 'missed') {
+                setChoice(null);
+                setNotes('');
+                void missedAutosave.clear();
               }
               setMode(null);
             };
