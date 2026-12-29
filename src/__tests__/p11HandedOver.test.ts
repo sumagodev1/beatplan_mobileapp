@@ -108,6 +108,9 @@ describe('P11-C49: work on a handed-over visit', () => {
     expect((await actions.filesBehindRefusal()).size).toBe(0);
     // not seen yet: still something for the person
     expect((await engine.counts()).failed).toBe(2);
+    // part B (71d5333): also a value the server cannot store gets this final answer — the phone keeps its own copy
+    const local = await repos.visits.get(id);
+    expect([local?.status, local?.notes]).toEqual(['COMPLETED', 'Owner wants the new price list']);
   });
 
   it('"Seen" with the files confirmed: it goes from the phone, logged', async () => {
