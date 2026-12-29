@@ -5760,7 +5760,7 @@ let lastEndPointAt = 0;
 async function recordStartPoint(): Promise<void> {
   const fix = await native().location.current({ ask: false, fresh: true, timeoutMs: 20_000 }).catch(() => null);
   if (!fix || !get().tracker.running) return;
-  await persistSamples([{ t: fix.capturedAt, lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider }]).catch(() => undefined);
+  await persistSamples([{ t: fix.capturedAt, lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider }], Date.now(), true).catch(() => undefined);
 }
 async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void> {
   try {

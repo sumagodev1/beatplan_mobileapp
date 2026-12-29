@@ -32,8 +32,9 @@ export const TRACKING_WINDOW_KEY = 'tracking.window';
  * Phase 11 — `openedAt`: when recording was switched on this time, on the phone's clock; only points taken after it count
  * (see openTrackingWindow). `aheadMs`: how far the phone's clock is ahead of the server's; satellite positions carry the
  * true time, so on such a phone they look older than `openedAt`. `delivered`: positions came since the opening.
+ * `openedBefore`: the opening on the clock as it was before it was set back (the latest, if that happened more than once).
  */
-export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean };
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean; openedBefore?: number | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -94,7 +95,7 @@ export async function openTrackingWindow(w: { until: number | null; userId: stri
     if (!goesOn) openedHere = performance.now();
     const aheadMs = typeof w.clockOffsetMs === 'number' ? Math.max(0, w.clockOffsetMs) : goesOn ? (before.aheadMs ?? 0) : 0;
     opened = !goesOn;
-    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true };
+    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true, openedBefore: goesOn ? (before.openedBefore ?? null) : null };
   });
   return { opened };
 }
@@ -118,8 +119,9 @@ export const HANDED_OVER_MS = 5000;
  */
 export function afterClockSetBack(w: TrackingWindow, now: number): TrackingWindow {
   if (!w.active || typeof w.openedAt !== 'number' || w.openedAt <= now) return w;
+  // opened by this run: exactly that long ago (never more); else only what was just handed over
   const since = openedHere === null ? HANDED_OVER_MS : performance.now() - openedHere;
-  return { ...w, openedAt: now - Math.min(HANDED_OVER_MS, since), aheadMs: 0 };
+  return { ...w, openedAt: now - since, openedBefore: Math.max(w.openedAt, w.openedBefore ?? 0), aheadMs: 0 };
 }
 /**
  * Phase 11: the system's location updates stop, and that is checked — still registered (or the stop failed): again, at
@@ -159,14 +161,14 @@ export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
   return w && typeof w.active === 'boolean'
-    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true }
+    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true, openedBefore: typeof w.openedBefore === 'number' ? w.openedBefore : null }
     : { active: false, until: null, userId: null };
 }
 
 /** The server's time is known only to within the answer's time on the way. */
 const CLOCK_SLACK_MS = 2000;
 /** Samples inside the window vs recorded after it ended / while tracking is off. */
-export function splitByWindow(samples: readonly BackgroundSample[], saved: TrackingWindow, now = Date.now()): { inside: BackgroundSample[]; outside: number } {
+export function splitByWindow(samples: readonly BackgroundSample[], saved: TrackingWindow, now = Date.now(), asked = false): { inside: BackgroundSample[]; outside: number } {
   const w = afterClockSetBack(saved, now);
   if (!w.active) return { inside: [], outside: samples.length };
   const from = typeof w.from === 'number' ? w.from : null;
@@ -175,9 +177,12 @@ export function splitByWindow(samples: readonly BackgroundSample[], saved: Track
   // The clock is ahead: a position taken now looks `aheadMs` old, exactly like one of that age from before the opening.
   // The system hands such an old one over first, so the first delivery after the opening does not get this allowance.
   const ahead = w.aheadMs ?? 0;
-  const satelliteTime = (t: number) => ahead > 0 && w.delivered === true && openedAt !== null && t >= openedAt - ahead && t <= now - ahead + CLOCK_SLACK_MS;
+  const satelliteTime = (t: number) => ahead > 0 && (asked || w.delivered === true) && openedAt !== null && t >= openedAt - ahead && t <= now - ahead + CLOCK_SLACK_MS;
+  // set back while recording: a time still to come is the old clock's, so the old opening decides about it
+  const oldClock = (t: number) => typeof w.openedBefore === 'number' && t > now + CLOCK_SLACK_MS && t < w.openedBefore;
   const inside = samples.filter((s) => {
     const t = Date.parse(s.t);
+    if (oldClock(t)) return false;
     return Number.isNaN(t) || ((w.until === null || t < w.until) && (from === null || t >= from) && (openedAt === null || t >= openedAt || satelliteTime(t)));
   });
   return { inside, outside: samples.length - inside.length };
@@ -187,12 +192,13 @@ export function splitByWindow(samples: readonly BackgroundSample[], saved: Track
  * Stores samples (headless or not). Returns how many were stored and whether the window has ended (then the OS
  * updates were stopped here and the caller should re-decide / show why).
  */
-export async function persistSamples(samples: readonly BackgroundSample[], now = Date.now()): Promise<{ stored: number; windowEnded: boolean }> {
+export async function persistSamples(samples: readonly BackgroundSample[], now = Date.now(), asked = false): Promise<{ stored: number; windowEnded: boolean }> {
   const saved = await loadTrackingWindow();
   const w = afterClockSetBack(saved, now);
-  const { inside } = splitByWindow(samples, w, now);
-  const first = w.active && !!w.aheadMs && !w.delivered && samples.length > 0;
-  if (first || w !== saved) await changeWindow((x) => (x?.active && x.openedAt === saved.openedAt ? { ...x, openedAt: w.openedAt, aheadMs: w.aheadMs, delivered: x.delivered === true || first } : null));
+  const { inside } = splitByWindow(samples, w, now, asked);
+  // the position the app asked for itself says nothing about what the system still hands over
+  const first = !asked && w.active && !!w.aheadMs && !w.delivered && samples.length > 0;
+  if (first || w !== saved) await changeWindow((x) => (x?.active && x.openedAt === saved.openedAt ? { ...x, openedAt: w.openedAt, openedBefore: w.openedBefore ?? null, aheadMs: w.aheadMs, delivered: x.delivered === true || first } : null));
   const stored = inside.length ? await trackingBuffer().add(inside) : 0;
   const windowEnded = !w.active || (w.until !== null && now >= w.until);
   if (windowEnded) {
