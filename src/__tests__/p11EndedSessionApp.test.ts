@@ -173,3 +173,23 @@ it.each([
   expect(useApp.getState().session).toBe('signedOut');
   expect(told()).toEqual(expected);
 });
+
+it('app killed during the sign-in (tokens, no profile): the session it drops at the start is told', async () => {
+  mockSecure.set(KEYS.accessToken, 'a'); mockSecure.set(KEYS.refreshToken, 'refresh-1');
+  await restart();
+  expect(useApp.getState().session).toBe('signedOut');
+  expect(mockSecure.has(KEYS.refreshToken)).toBe(false);
+  expect(told()).toEqual(['refresh-1']);
+});
+it('sign-in not finished (network), signed in again: the first session is told', async () => {
+  let n = 0;
+  mockRoutes.set('/auth/password/login', () => ok({ accessToken: 'a', refreshToken: `refresh-${++n}` }));
+  mockRoutes.set('/mobile/devices/register', () => 'NO_NETWORK');
+  useApp.setState({ session: 'signedOut', orgCode: 'DEMO', online: true });
+  await actions.passwordLogin('9876543210', 'x').catch(() => undefined);
+  await actions.passwordLogin('9876543210', 'x').catch(() => undefined);
+  await settle();
+  expect(mockCalls.map((c) => c.p)).toContain('/mobile/devices/register');
+  expect(mockSecure.get(KEYS.refreshToken)).toBe('refresh-2');
+  expect(told()).toEqual(['refresh-1']);
+});

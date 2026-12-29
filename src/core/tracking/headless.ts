@@ -15,10 +15,9 @@
  *  - a failure keeps every point (the next try after a pause; the app sends them at the latest on its next sync).
  */
 import { kv } from '../storage';
-import { native } from '../native/registry';
 import type { BackgroundSample } from '../native/types';
 import type { BatchAnswer, BatchWire } from './buffer';
-import { loadTrackingWindow, persistSamples, saveTrackingWindow, trackingBuffer, trackingStore } from './sink';
+import { loadTrackingWindow, persistSamples, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore } from './sink';
 
 export const HEADLESS_LEASE_KEY = 'tracking.upload.lease';
 /** Set from a background answer (DEVICE_REVOKED / FORCE_UPDATE_REQUIRED …); cleared by the app when it runs. */
@@ -88,7 +87,7 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
       await kv.setItem(HEADLESS_BLOCKED_KEY, code).catch(() => undefined);
       if (code !== 'FORCE_UPDATE_REQUIRED' && code !== 'MAINTENANCE_BLOCKED') {
         await saveTrackingWindow({ active: false, until: null, userId: w.userId });
-        await native().background.stop().catch(() => undefined);
+        await stopUpdates();
       }
       return 'BLOCKED';
     }
