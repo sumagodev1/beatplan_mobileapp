@@ -19,6 +19,8 @@ export const ERROR_CODES = [
   // Phase 9 (PHASE9_CONTRACT §10.8): 403 { disclosureVersion, policyHash } — GPS batch without current consent;
   // 409 { available, requested } — leave beyond the balance.
   'CONSENT_REQUIRED', 'INSUFFICIENT_BALANCE',
+  // Phase 11 (PHASE11_CONTRACT 13.B7a): exports are made on the web; the phone only has to name them, never UNKNOWN.
+  'EXPORT_NOT_READY', 'EXPORT_EXPIRED', 'EXPORT_SCOPE_CHANGED',
   // client-side only
   'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
 ] as const;

@@ -1624,7 +1624,8 @@ export const actions = {
       if (!phase4Needed) return r === 'QUEUED' ? 'QUEUED' : 'ACCEPTED';
     }
     const idempotencyKey = uuid();
-    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap) };
+    // 13.B7a-2: the moment of acceptance on the phone's clock, kept with the queued copy (the server judges it).
+    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap), deviceAcceptedAt: new Date().toISOString() };
     const mark = sessionMark();
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
@@ -1700,7 +1701,15 @@ export const actions = {
    * resume (idempotent PATCH), so a field user is never blocked from working. See DECISIONS_LOG.
    */
   async confirmProfile(input: ProfileConfirmInput): Promise<'CONFIRMED' | 'QUEUED'> {
-    const body: ProfileConfirmInput = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), ...(input.correction ? { correction: input.correction } : {}) };
+    // 13.B7a-2: the phone's moment and one clientId per confirmation, both kept in the queued copy, so a repetition days
+    // later (also after "send again") never makes a second correction request on the server.
+    const body: ProfileConfirmInput = {
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.email ? { email: input.email } : {}),
+      ...(input.correction ? { correction: input.correction } : {}),
+      deviceConfirmedAt: new Date().toISOString(),
+      clientId: uuid(),
+    };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
     const idempotencyKey = uuid();
     const mark = sessionMark();
@@ -4431,7 +4440,7 @@ function isDisclosureVersionRefused(e: unknown): boolean {
   const d = e.details as unknown;
   return Array.isArray(d) && d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
 }
-type QueuedDisclosure = { accepted: true; textVersion: string; idempotencyKey: string };
+type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
 
 /** A disclosure accepted on this phone but not sent yet still counts as accepted locally. */
 function withLocalDisclosure(boot: Bootstrap, queued: boolean): Bootstrap {

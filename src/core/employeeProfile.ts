@@ -12,6 +12,8 @@ import { MASTER_LIST } from './masterLists';
 export type ProfileCorrection = {
   fields: string[]; note: string | null; requestedAt: string; status: 'OPEN' | 'RESOLVED';
   resolvedAt: string | null; resolvedBy: string | null; resolution: string | null;
+  /** 13.B7a-2: the clientId of the confirmation that made it (null: none; absent on older servers). */
+  clientId?: string | null;
 };
 /** `/auth/me` → employeeProfile (MeEmployeeProfile). */
 export type MeEmployeeProfile = {
@@ -23,9 +25,17 @@ export type MeEmployeeProfile = {
   correctionRequest: ProfileCorrection | null;
 };
 /** PATCH /mobile/profile/confirm body (ProfileConfirmRequest): confirm (name / e-mail), optionally + a correction request. */
-export type ProfileConfirmInput = { name?: string; email?: string; correction?: { fields: CorrectableField[]; note?: string | null } };
+export type ProfileConfirmInput = {
+  name?: string;
+  email?: string;
+  correction?: { fields: CorrectableField[]; note?: string | null };
+  /** 13.B7a-2: the moment on the phone's clock when the person confirmed (kept in the queue with the rest). */
+  deviceConfirmedAt?: string;
+  /** 13.B7a-2: one id per confirmation, the same on every repetition — the server never makes a second request of it. */
+  clientId?: string;
+};
 /** PATCH /mobile/profile/confirm response (ProfileConfirmResponse). */
-export type ProfileConfirmResult = { profileConfirmedAt: string; correctionRequest: ProfileCorrection | null };
+export type ProfileConfirmResult = { profileConfirmedAt: string; correctionRequest: ProfileCorrection | null; /** 13.B7a-2 (absent on older servers) */ deviceConfirmedAt?: string | null };
 
 const code = z.string().nullish().transform((v) => v ?? null);
 const nullable = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v) => v ?? null);
@@ -38,6 +48,8 @@ export const profileCorrectionSchema = z.object({
   resolvedAt: code,
   resolvedBy: code,
   resolution: code,
+  /** 13.B7a-2: the confirmation's clientId (null when it came without one). */
+  clientId: code.optional().transform((v) => v ?? null),
 });
 
 export const employeeProfileSchema = z.object({

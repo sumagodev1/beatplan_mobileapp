@@ -180,10 +180,10 @@ const navItemRequired: ReqList<NavItem> = {
   key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
 };
 const navigationRequired: ReqList<Navigation> = { tabs: true, drawer: true };
-const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
+const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '', deviceAcceptedAt: '' };
 const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
-const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '' };
-const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true };
+const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '', deviceAcceptedAt: null };
+const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true, deviceAcceptedAt: true };
 const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [], pinned: true };
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
@@ -622,13 +622,13 @@ const shiftWire: Required<BootstrapShift> = {
 const weeklyOffWire: Required<BootstrapWeeklyOff> = { weekday: 7, weeks: [], halfDay: false };
 const holidayWire: Required<BootstrapHoliday> = { id: '', date: '', name: '', labels: L0, typeCode: '', optional: false };
 const calendarWire: Required<BootstrapCalendar> = { id: '', code: '', name: '', labels: L0, shifts: [], weeklyOffs: [], holidays: [] };
-const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, requestedAt: '', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null };
+const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, requestedAt: '', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null, clientId: null };
 const employeeProfileWire: Required<MeEmployeeProfile> = {
   departmentCode: null, designationCode: null, gradeCode: null, employmentTypeCode: null, joiningDate: null,
   team: { id: '', name: '' }, territory: { nodeId: '', code: '', name: '' }, manager: { id: '', name: '' }, correctionRequest: null,
 };
-const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null } };
-const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null };
+const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null }, deviceConfirmedAt: '', clientId: '' };
+const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null, deviceConfirmedAt: null };
 const contactWire: Required<CustomerContactWire> = { id: '', name: '', designation: null, phone: null, email: null, isPrimary: true };
 const customerWire: Required<CustomerRecordWire> = {
   id: '', code: null, name: '', phone: null, category: null, address: null, lat: null, lng: null, customData: {}, version: 1,
@@ -996,15 +996,16 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const cfg: Required<TrackingConfig> = {
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
       workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
-      consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null },
+      consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null, deviceAcceptedAt: null },
     };
     expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
     expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
     expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
     expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
-    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '' };
+    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '' };
     expect(sorted(req)).toEqual(keysOf('TrackingConsentRequest'));
-    expect(requiredOf('TrackingConsentRequest')).toEqual(sorted(req));
+    // 13.B7a-2: the phone's moment is optional on the server (older phones send none).
+    expect(requiredOf('TrackingConsentRequest')).toEqual(['disclosureVersion', 'policyHash']);
     expect(enumOf('TrackingConfig', 'mode')).toEqual([...TRACKING_MODES].sort());
     expect(enumOf('TrackingConfig', 'inactiveReason')).toEqual([...TRACKING_INACTIVE_REASONS].sort());
     // Bootstrap `tracking` is the same object (nullable).

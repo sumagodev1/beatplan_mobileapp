@@ -117,7 +117,7 @@ type AuthState = {
   devices: Record<string, string[]>;
   profiles: Record<string, { name?: string; email?: string; profileConfirmedAt?: string; correction?: ProfileCorrection }>;
   /** PHASE4_CONTRACT §7: users.location_disclosure_accepted_at (+ the text version they saw). */
-  disclosures: Record<string, { acceptedAt: string; textVersion: string }>;
+  disclosures: Record<string, { acceptedAt: string; textVersion: string; deviceAcceptedAt?: string | null }>;
   currentUserId: string | null;
 };
 
@@ -425,9 +425,10 @@ export function createMockAuth(deps: AuthDeps): AuthApi {
       const prev = s.disclosures[u.id]?.textVersion === input.textVersion ? s.disclosures[u.id] : undefined;
       const acceptedAt = prev?.acceptedAt ?? new Date(deps.now()).toISOString();
       const textVersion = input.textVersion;
-      s.disclosures[u.id] = { acceptedAt, textVersion };
+      const deviceAcceptedAt = prev ? (prev.deviceAcceptedAt ?? null) : (input.deviceAcceptedAt ?? null);
+      s.disclosures[u.id] = { acceptedAt, textVersion, deviceAcceptedAt };
       await save(s);
-      return { acceptedAt, textVersion };
+      return { acceptedAt, textVersion, deviceAcceptedAt };
     },
     async confirmProfile(input) {
       deps.online();

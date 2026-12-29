@@ -827,6 +827,9 @@
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough {{leave}} balance for these days.",
+    "EXPORT_NOT_READY": "This export is not ready yet. Try again in a moment.",
+    "EXPORT_EXPIRED": "This export file has expired. Create it again.",
+    "EXPORT_SCOPE_CHANGED": "What you are allowed to see has changed since this export was made. Create it again.",
     "field": {
       "OFFLINE_NOT_ALLOWED": "Your organization does not allow {{attendance}} to be marked offline, so this one cannot be sent. Remove it and mark your {{attendance}} again while online.",
       "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
