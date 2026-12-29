@@ -75,7 +75,7 @@ import { PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../core/sync/types';
 import {
   CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
   type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
-  type PlanItemWire, type PlanVersionEntryWire, type WorkPlanDetailWire,
+  type PlanItemWire, type PlanLoadWarningWire, type PlanVersionEntryWire, type WorkPlanDetailWire,
 } from '../core/plans';
 import { TARGET_PERIOD_KINDS, type MobileTargetsWire, type TargetAchievementWire, type TargetTypeInfoWire } from '../core/targets';
 import {
@@ -782,7 +782,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     visitId: null, visitStatus: null, origin, version: 1,
   };
   const action: Required<PlanActionWire> = { action: '', to: '', labels: {}, reasonRequired: false };
-  const version: Required<PlanVersionEntryWire> = { version: 1, action: '', status: '', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 0 };
+  const version: Required<PlanVersionEntryWire> = { version: 1, action: '', status: '', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 0, warnings: [] };
   const changeRow: Required<PlanChangeRequestRowWire> = {
     id: '', planId: '', planKind: 'DAY', planTitle: '', ownerUserId: null, ownerName: null, status: 'PENDING', reason: '', diff: { add: [], remove: [], update: [] },
     requestedBy: '', requestedByName: null, approvalRequestId: null, decidedBy: null, decidedAt: null, decisionComment: null, planVersion: 1, appliedVersion: null,
@@ -837,6 +837,10 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(fieldsOf(propsOf('PlanItem', 'origin'))).toEqual(sorted(origin));
     expect(keysOf('PlanAction')).toEqual(sorted(action));
     expect(keysOf('PlanVersionEntry')).toEqual(sorted(version));
+    // Phase 11 P11-C50 (server 0cea94c): the warnings of a submission
+    const warning: Required<PlanLoadWarningWire> = { code: 'CAPACITY_EXCEEDED', date: '', planned: null, max: null, customers: [] };
+    expect(keysOf('PlanLoadWarning')).toEqual(sorted(warning));
+    expect(fieldsOf(propsOf('PlanLoadWarning', 'customers')?.items)).toEqual(['id', 'name']);
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
     expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));

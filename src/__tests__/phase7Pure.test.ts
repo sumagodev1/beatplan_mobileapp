@@ -202,7 +202,9 @@ describe('employee profile', () => {
     expect(parseEmployeeProfile({ departmentCode: 'SALES', team: { id: 't', name: 'T' }, territory: { nodeId: 'n', code: 'NSK', name: 'Nashik' }, manager: { id: 'm', name: 'M' } }))
       .toMatchObject({ departmentCode: 'SALES', team: { id: 't', name: 'T' }, territory: { nodeId: 'n', name: 'Nashik' }, manager: { name: 'M' }, gradeCode: null, correctionRequest: null });
     const open = { fields: ['gradeCode'], note: null, requestedAt: '2026-12-16T10:00:00Z', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null };
-    expect(parseEmployeeProfile({ correctionRequest: open })?.correctionRequest).toEqual(open);
+    // Phase 11 13.B7a-2: the server's ProfileCorrection always carries clientId (null for one made before it)
+    expect(parseEmployeeProfile({ correctionRequest: open })?.correctionRequest).toEqual({ ...open, clientId: null });
+    expect(parseEmployeeProfile({ correctionRequest: { ...open, clientId: 'c-1' } })?.correctionRequest).toEqual({ ...open, clientId: 'c-1' });
     expect(parseEmployeeProfile(undefined)).toBeNull();
     expect(parseEmployeeProfile({ team: 5 })).toBeNull();
   });

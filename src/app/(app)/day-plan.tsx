@@ -24,6 +24,7 @@ import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
 import { DateButton } from '../../ui/team';
+import { PlanLoadWarnings } from '../../ui/weekPlan';
 import { spacing } from '../../ui/theme';
 
 /**
@@ -213,6 +214,7 @@ function Stops({ plan }: { plan: Plan }) {
       {plan.ownPlan && plan.leftOut
         ? plan.items.filter((i) => i.state === 'CANCELLED').map((i) => <Body muted key={i.id} testID={`day-plan-left-out-${i.id}`}>{t('fieldScreens.plan.leftOut', { name: i.customerName ?? i.title ?? t('plan.activity') })}</Body>)
         : null}
+      <PlanLoadWarnings warnings={plan.loadWarnings} testID="day-plan-warnings" />
     </Card>
   );
 }

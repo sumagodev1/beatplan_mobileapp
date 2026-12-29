@@ -1660,6 +1660,12 @@
       "week": "Weekly plan {{from}} – {{to}}",
       "day": "Day plan for {{day}}",
       "by": "{{name}}, {{at}}"
+    },
+    "loadWarning": {
+      "title": "Noted when it was sent (not a refusal):",
+      "capacity_one": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} was given by others",
+      "capacity_other": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} were given by others",
+      "duplicate": "On {{date}}: {{names}} planned more than once"
     }
   },
   "targets": {

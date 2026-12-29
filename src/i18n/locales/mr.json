@@ -1660,6 +1660,12 @@
       "week": "साप्ताहिक प्लॅन {{from}} – {{to}}",
       "day": "{{day}} चा दिवसाचा प्लॅन",
       "by": "{{name}}, {{at}}"
+    },
+    "loadWarning": {
+      "title": "पाठवताना नोंदवले (नकार नाही):",
+      "capacity_one": "{{date}} रोजी: {{planned}} {{visits}}, मर्यादा {{max}}; {{n}} इतरांनी दिली आहे",
+      "capacity_other": "{{date}} रोजी: {{planned}} {{visits}}, मर्यादा {{max}}; {{n}} इतरांनी दिल्या आहेत",
+      "duplicate": "{{date}} रोजी: {{names}} एकापेक्षा जास्त वेळा नियोजनात"
     }
   },
   "targets": {

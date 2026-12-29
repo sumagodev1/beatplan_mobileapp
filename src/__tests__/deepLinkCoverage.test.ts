@@ -21,8 +21,23 @@ function routeFileExists(pathname: string): boolean {
 const entries = NOTIFICATION_CATALOGUE.entries;
 
 describe('deep-link coverage (§5)', () => {
-  it('the generated catalogue has the 62 events', () => {
-    expect(entries.length).toBe(62);
+  it('the generated catalogue has the 66 events', () => {
+    expect(entries.length).toBe(66);
+  });
+
+  // Phase 11 (server 6402861 / 0cea94c): four events whose work is done on the web (an export to download, a KPI
+  // definition or a productive-day rule to set up). The server sends no link; a tap opens the phone's inbox, where the
+  // server's own text says what it is about — no phone screen pretends to handle it.
+  it.each([
+    ['export.ready', 'EXPORT_READY'],
+    ['export.failed', 'EXPORT_READY'],
+    ['policy.productive_rule_option', 'PRODUCT_NOTICE'],
+    ['kpi.definition_needed', 'PRODUCT_NOTICE'],
+  ])('%s (%s): no link from the server, a tap opens the inbox', (key, event) => {
+    const e = entries.find((x) => x.key === key)!;
+    expect(e).toMatchObject({ event, link: null });
+    expect(linkOf(null, event, key)).toBeNull();
+    expect(linkOf(null, event, null)).toBeNull();
   });
 
   it.each(entries.map((e) => [e.key, e] as const))('%s opens a screen or is inbox-only', (_k, e) => {

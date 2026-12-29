@@ -1660,6 +1660,12 @@
       "week": "साप्ताहिक प्लान {{from}} – {{to}}",
       "day": "{{day}} का दिन का प्लान",
       "by": "{{name}}, {{at}}"
+    },
+    "loadWarning": {
+      "title": "भेजते समय दर्ज किया गया (अस्वीकार नहीं):",
+      "capacity_one": "{{date}} को: {{planned}} {{visits}}, सीमा {{max}}; {{n}} दूसरों ने दी है",
+      "capacity_other": "{{date}} को: {{planned}} {{visits}}, सीमा {{max}}; {{n}} दूसरों ने दी हैं",
+      "duplicate": "{{date}} को: {{names}} एक से अधिक बार योजना में"
     }
   },
   "targets": {
