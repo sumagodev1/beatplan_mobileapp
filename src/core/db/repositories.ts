@@ -1047,9 +1047,9 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
     await d.runAsync(
       `INSERT OR REPLACE INTO field_records (entity, id, dataset, version, record, updated_at)
        SELECT '${VISIT_LEFT_ENTITY}', v.id, '${VISIT_LEFT_ENTITY}', NULL,
-         json_object('visitId', v.id, 'customerId', v.customer_id, 'customerName', (SELECT c.name FROM customers c WHERE c.id = v.customer_id),
+         json_object('visitId', v.id, 'customerId', v.customer_id, 'customerName', COALESCE((SELECT c.name FROM customers c WHERE c.id = v.customer_id), CASE WHEN json_valid(v.data) THEN COALESCE(json_extract(v.data, '$.customerName'), json_extract(v.data, '$.customer.name')) END),
            'plannedDate', v.planned_date, 'leftAt', ?,
-           'toUserName', COALESCE(?, (SELECT json_extract(o.record, '$.toUserName') FROM field_records o WHERE o.entity = '${VISIT_LEFT_ENTITY}' AND o.id = v.id))),
+           'toUserName', ?),
          ?
        FROM visits v WHERE v.id IN (${idsSql})
          AND EXISTS (SELECT 1 FROM field_records f WHERE f.entity = '${VISIT_FORM_DRAFT_ENTITY}' AND ${DRAFT_OF_VISIT_SQL})`,

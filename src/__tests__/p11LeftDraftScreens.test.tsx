@@ -1,6 +1,8 @@
 /**
  * P11-M71 screens: the hand-over card's lines for drafts of visits that left the phone (which visit, who has it now
  * when known, started but not sent; Open read only, Discard asked first) and the read-only screen. en / hi / mr, dark.
+ * Review of 0b6ee8c: "missed" drafts, no name = no longer on your list, outcome / follow-up / photos before Discard,
+ * answers to fields the form no longer has.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Alert } from 'react-native';
@@ -86,13 +88,22 @@ describe('the hand-over card: drafts of visits that left the phone', () => {
     await act(async () => buttons.find((b) => b.style === 'destructive')!.onPress!());
     expect(discard).toHaveBeenCalledWith(d.draftKey);
   });
-  it('without a name: the sentence without one; a completion draft says so', async () => {
+  it('without a name: "no longer on your list", never "went to someone else"; a completion draft says so', async () => {
     const d = draft({ toUserName: null, kind: 'complete', formKey: null, draftKey: 'visit:complete:v1' });
     jest.spyOn(actions, 'leftVisitDrafts').mockResolvedValue([d]);
     render(<SyncCentre />);
-    const line = await screen.findByTestId(lineId(d));
-    expect(line).toHaveTextContent(i18n.t('sync.handoverList.mineNoName'), { exact: false });
+    expect(await screen.findByTestId(`${lineId(d)}-owner`)).toHaveTextContent(i18n.t('sync.leftDraft.noLonger'));
+    expect(screen.getByTestId(lineId(d))).not.toHaveTextContent(i18n.t('sync.handoverList.mineNoName'), { exact: false });
     expect(screen.getByTestId(`${lineId(d)}-text`)).toHaveTextContent(i18n.t('sync.leftDraft.complete'));
+  });
+  it.each(LANGS)('%s: a "missed" draft has its own sentence', async (lang) => {
+    await setLang(lang);
+    const d = draft({ kind: 'missed', formKey: null, draftKey: 'visit:missed:v1' });
+    jest.spyOn(actions, 'leftVisitDrafts').mockResolvedValue([d]);
+    render(<SyncCentre />);
+    expect(await screen.findByTestId(`${lineId(d)}-text`)).toHaveTextContent(i18n.t('sync.leftDraft.missed'));
+    expect(i18n.t('sync.leftDraft.missed')).not.toBe(i18n.t('sync.leftDraft.complete'));
+    expect(rawKeysOnScreen()).toEqual([]);
   });
   it('nothing left: no card; offline the lines stay (all on the phone)', async () => {
     jest.spyOn(actions, 'leftVisitDrafts').mockResolvedValue([]);
@@ -136,8 +147,39 @@ describe('the read-only screen', () => {
     useLocalSearchParams.mockReturnValue({ key: 'visit:complete:v1' });
     jest.spyOn(actions, 'leftVisitDraft').mockResolvedValue({ ...draft({ kind: 'complete', formKey: null, draftKey: 'visit:complete:v1' }), values: { notes: 'Owner wants the new price list' }, files: [{ id: 'f1' } as never] });
     render(<LeftDraftRoute />);
-    expect(await screen.findByTestId('left-draft-notes')).toHaveTextContent('Owner wants the new price list');
-    expect(screen.getByTestId('left-draft-files')).toHaveTextContent(i18n.t('sync.leftDraft.files', { count: 1 }));
+    expect(await screen.findByTestId('left-draft-notes')).toHaveTextContent(/Owner wants the new price list/);
+    expect(screen.getByTestId('left-draft-files')).toHaveTextContent(i18n.t('sync.leftDraft.files', { count: 1 }), { exact: false });
+  });
+  it.each(LANGS)('%s: before discarding, a completion shows its outcome, notes, follow-up and photos', async (lang) => {
+    await setLang(lang);
+    useLocalSearchParams.mockReturnValue({ key: 'visit:complete:v1' });
+    const photo = { id: 'p1', purpose: 'VISIT_PHOTO', localUri: 'file:///evidence/p1.jpg', mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64) };
+    const followUp = { kind: 'VISIT', date: '2027-01-04', note: 'bring samples', purposeCode: null, taskCategoryCode: null };
+    jest.spyOn(actions, 'leftVisitDraft').mockResolvedValue({ ...draft({ kind: 'complete', formKey: null, draftKey: 'visit:complete:v1' }), values: { choice: 'ORDER', notes: 'Owner wants the new price list', followUp }, files: [photo as never] });
+    render(<LeftDraftRoute />);
+    const outcome = demoMasters.find((m) => m.listKey === 'visit_outcome' && m.code === 'ORDER')!.labels[lang]!;
+    expect(await screen.findByTestId('left-draft-choice')).toHaveTextContent(new RegExp(`${i18n.t('visit.outcome')}.*${outcome}`));
+    expect(screen.getByTestId('left-draft-notes')).toHaveTextContent(/Owner wants the new price list/);
+    expect(screen.getByTestId('left-draft-follow-up')).toHaveTextContent(/bring samples/);
+    expect(screen.getByTestId('left-draft-follow-up')).toHaveTextContent(new RegExp(i18n.t('followUp.title')));
+    expect(screen.getByTestId('left-draft-file-0')).toBeTruthy();
+    expect(screen.getByTestId('left-draft-files')).toHaveTextContent(i18n.t('sync.leftDraft.files', { count: 1 }), { exact: false });
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+  it('a "missed" draft shows its reason and remark', async () => {
+    useLocalSearchParams.mockReturnValue({ key: 'visit:missed:v1' });
+    jest.spyOn(actions, 'leftVisitDraft').mockResolvedValue({ ...draft({ kind: 'missed', formKey: null, draftKey: 'visit:missed:v1' }), values: { choice: 'SHOP_CLOSED', notes: 'shutter down' }, files: [] });
+    render(<LeftDraftRoute />);
+    expect(await screen.findByTestId('left-draft-choice')).toHaveTextContent(new RegExp(`${i18n.t('visit.missedReason')}.*Shop closed`));
+    expect(screen.getByTestId('left-draft-notes')).toHaveTextContent(/shutter down/);
+    expect(screen.getByTestId('left-draft-head')).toHaveTextContent(i18n.t('sync.leftDraft.missed'), { exact: false });
+  });
+  it('answers to fields the form no longer has are mentioned, never dropped silently', async () => {
+    useLocalSearchParams.mockReturnValue({ key: 'visit:form:v1:visit_order' });
+    jest.spyOn(actions, 'leftVisitDraft').mockResolvedValue({ ...draft(), values: { orderValue: 1200, oldField: 'x', otherOld: 3, empty: '' }, files: [] });
+    jest.spyOn(actions, 'visitForm').mockResolvedValue({ status: 'READY', form: MOCK_VISIT_ORDER_FORM as never, newer: false });
+    render(<LeftDraftRoute />);
+    expect(await screen.findByTestId('left-draft-gone-fields')).toHaveTextContent(i18n.t('sync.leftDraft.gone', { count: 2 }));
   });
   it('gone (discarded, or its visit came back): says so, with the way back', async () => {
     useLocalSearchParams.mockReturnValue({ key: 'visit:form:v1:visit_order' });

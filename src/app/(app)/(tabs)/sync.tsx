@@ -10,7 +10,7 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { FILE_UNCONFIRMED_NOTE_AFTER, fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, handedOver, handedOverSeen, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import type { HandoverConflict } from '../../../core/fieldwork/handover';
-import type { LeftDraft } from '../../../core/fieldwork/leftDrafts';
+import { leftDraftKindKey, leftDraftOwnerKey, type LeftDraft } from '../../../core/fieldwork/leftDrafts';
 import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
@@ -988,8 +988,8 @@ function LeftDraftLines({ drafts }: { drafts: LeftDraft[] }) {
         return (
           <View key={d.draftKey} testID={`sync-left-draft-${id}`} style={{ gap: 2 }}>
             <Body style={{ fontWeight: '600' }}>{what}</Body>
-            <Body muted>{d.toUserName ? t('sync.handoverList.mine', { name: d.toUserName }) : t('sync.handoverList.mineNoName')}</Body>
-            <Body testID={`sync-left-draft-${id}-text`}>{t(d.kind === 'form' ? 'sync.leftDraft.form' : 'sync.leftDraft.complete')}</Body>
+            <Body muted testID={`sync-left-draft-${id}-owner`}>{t(leftDraftOwnerKey(d), { name: d.toUserName })}</Body>
+            <Body testID={`sync-left-draft-${id}-text`}>{t(leftDraftKindKey(d.kind))}</Body>
             <Row style={{ gap: spacing.sm }}>
               <Button testID={`sync-left-draft-${id}-open`} variant="secondary" icon="eye" title={t('sync.leftDraft.open')} style={{ flex: 1 }} onPress={() => router.push({ pathname: '/(app)/left-draft', params: { key: d.draftKey } })} />
               <Button testID={`sync-left-draft-${id}-discard`} variant="secondary" icon="close" title={t('sync.leftDraft.discard')} style={{ flex: 1 }} onPress={() => discard(d)} />

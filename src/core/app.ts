@@ -82,7 +82,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, planHasWork, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
-import { leftDraftKind, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, VISIT_LEFT_ENTITY, type LeftDraft } from './fieldwork/leftDrafts';
+import { leftDraftKind, visitOfDraft, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, VISIT_LEFT_ENTITY, type LeftDraft } from './fieldwork/leftDrafts';
 import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
@@ -3585,20 +3585,17 @@ export const actions = {
   async leftVisitDrafts(): Promise<LeftDraft[]> {
     const [left, drafts] = await Promise.all([repos.fieldRecords.list(VISIT_LEFT_ENTITY), repos.fieldRecords.list(DRAFT_ENTITY)]);
     const out: LeftDraft[] = [];
-    for (const row of left) {
-      const v = parseVisitLeft(row.id, row.record);
-      const mine = drafts.filter((d) => draftOwner(d.id)?.kind === 'visit' && draftOwner(d.id)?.id === v.visitId);
-      if (!mine.length || (await repos.visits.get(v.visitId))) {
-        await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, row.id).catch(() => undefined);
-        continue;
-      }
-      for (const d of mine) {
-        const k = leftDraftKind(d.id);
-        if (!k) continue;
-        const savedAt = (d.record as { savedAt?: unknown }).savedAt;
-        out.push({ ...v, draftKey: d.id, kind: k.kind, formKey: k.formKey, savedAt: typeof savedAt === 'number' ? savedAt : null });
-      }
+    const byVisit = new Map(left.map((row) => [row.id, row]));
+    const listed = new Set<string>();
+    for (const d of drafts) {
+      const k = leftDraftKind(d.id);
+      const visitId = visitOfDraft(d.id);
+      if (!k || !visitId || (await repos.visits.get(visitId))) continue;
+      listed.add(visitId);
+      const savedAt = (d.record as { savedAt?: unknown }).savedAt;
+      out.push({ ...parseVisitLeft(visitId, byVisit.get(visitId)?.record), draftKey: d.id, kind: k.kind, formKey: k.formKey, savedAt: typeof savedAt === 'number' ? savedAt : null });
     }
+    for (const row of left) if (!listed.has(row.id)) await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, row.id).catch(() => undefined);
     return out.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
   },
   /** P11-M71: one such draft, read only; null when it is gone or its visit is back (then it opens on the visit). */

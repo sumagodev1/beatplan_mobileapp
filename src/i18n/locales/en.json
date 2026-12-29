@@ -711,7 +711,12 @@
       "answers_one": "1 answer typed",
       "answers_other": "{{count}} answers typed",
       "files_one": "1 photo or file",
-      "files_other": "{{count}} photos or files"
+      "files_other": "{{count}} photos or files",
+      "missed": "You started marking this {{visit}} as missed but did not send it. It is only on this phone.",
+      "noLonger": "Your work — this {{visit}} is no longer on your list",
+      "photos": "Photos and files",
+      "gone_one": "1 answer is for a field the form no longer has; it is not shown above.",
+      "gone_other": "{{count}} answers are for fields the form no longer has; they are not shown above."
     }
   },
   "status": {

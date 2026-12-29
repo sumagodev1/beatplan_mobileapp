@@ -13,7 +13,7 @@ export const VISIT_LEFT_ENTITY = 'visit_left';
 
 /** SQL: the draft row `f` belongs to visit `v` (visit:form:<id>[:<formKey>] / visit:complete:<id>). */
 export const DRAFT_OF_VISIT_SQL = `(f.id = 'visit:form:' || v.id OR substr(f.id, 1, length(v.id) + 12) = 'visit:form:' || v.id || ':'
-  OR f.id = 'visit:complete:' || v.id OR substr(f.id, 1, length(v.id) + 16) = 'visit:complete:' || v.id || ':')`;
+  OR f.id = 'visit:missed:' || v.id OR f.id = 'visit:complete:' || v.id OR substr(f.id, 1, length(v.id) + 16) = 'visit:complete:' || v.id || ':')`;
 
 export type VisitLeft = { visitId: string; customerName: string | null; plannedDate: string | null; leftAt: number | null; toUserName: string | null };
 
@@ -23,9 +23,11 @@ export function parseVisitLeft(id: string, raw: unknown): VisitLeft {
   return { visitId: id, customerName: str(r.customerName), plannedDate: str(r.plannedDate), leftAt: typeof r.leftAt === 'number' ? r.leftAt : null, toUserName: str(r.toUserName) };
 }
 
-export type LeftDraftKind = 'form' | 'complete';
+export type LeftDraftKind = 'form' | 'complete' | 'missed';
+export const visitOfDraft = (key: string): string | null => /^visit:(?:complete|form|missed):([^:]+)/.exec(key)?.[1] ?? null;
 /** The kind of a visit draft key and, for a form, the form's key (null = a draft from before forms were named). */
 export function leftDraftKind(key: string): { kind: LeftDraftKind; formKey: string | null } | null {
+  if (/^visit:missed:/.test(key)) return { kind: 'missed', formKey: null };
   if (draftOwner(key)?.kind !== 'visit') return null;
   const f = /^visit:form:[^:]+(?::(.+))?$/.exec(key);
   if (f) return { kind: 'form', formKey: f[1] ?? null };
@@ -33,3 +35,13 @@ export function leftDraftKind(key: string): { kind: LeftDraftKind; formKey: stri
 }
 
 export type LeftDraft = VisitLeft & { draftKey: string; kind: LeftDraftKind; formKey: string | null; savedAt: number | null };
+
+/** Text keys of a line: who has the visit now (a name only when the server gave one this time), and what was typed. */
+export const leftDraftOwnerKey = (d: Pick<VisitLeft, 'toUserName'>): string => (d.toUserName ? 'sync.handoverList.mine' : 'sync.leftDraft.noLonger');
+export const leftDraftKindKey = (kind: LeftDraftKind): string => `sync.leftDraft.${kind}`;
+
+/** Answers typed for fields the form no longer has (top-level keys of the values that are not a field of the schema). */
+export function answersWithoutField(values: Record<string, unknown>, fieldKeys: readonly string[]): number {
+  const known = new Set(fieldKeys);
+  return Object.entries(values).filter(([k, v]) => !known.has(k) && v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).length;
+}
