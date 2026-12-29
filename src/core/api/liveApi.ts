@@ -12,6 +12,7 @@ import { parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan, parsePlansOnDay } from '../plans';
+import { HANDOVER_PAGE_SIZE, parseHandoverConflicts } from '../fieldwork/handover';
 import { daySummarySchema, expenseDistanceSchema, leavePreviewSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave } from '../fieldwork/reads';
 import { entityRecordSchema, parseEntityRecords, parsePublishedEntities, recordWorkflowSchema } from '../records/reads';
 import { fileMetaSchema, fileUploadTicketSchema, notificationItemSchema, notificationPreferencesSchema, parseNotificationItems, parseTrackingConfig, parseUnreadCount, trackingConsentSchema } from '../fieldwork/contract';
@@ -189,6 +190,8 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       return v;
     },
     expenseDistance: async (date) => expenseDistanceSchema.parse(await http.request<unknown>('/mobile/expenses/distance', { query: { date } })),
+    handoverConflicts: async () =>
+      parseHandoverConflicts(await http.request<unknown>('/mobile/visits/handover-conflicts', { query: { page: 1, pageSize: HANDOVER_PAGE_SIZE } })) ?? [],
     daySummary: async (date) => daySummarySchema.parse(await http.request<unknown>('/mobile/attendance/day-summary', { query: { date } })),
     attendanceHistory: async (month) => parseAttendanceHistory(await http.request<unknown>('/mobile/attendance/history', { query: { month } })),
     myCorrections: async () => parseCorrections(await http.request<unknown>('/mobile/attendance/corrections')),

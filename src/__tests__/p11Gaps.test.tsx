@@ -122,6 +122,10 @@ beforeAll(async () => {
 afterAll(stopApp);
 beforeEach(async () => {
   useApp.setState({ online: false });
+  // A sync the previous test started with a local write (afterLocalWrite, not awaited) finishes first: else it can
+  // push or store that test's correction after the reset below (G5 (8) under load showed the earlier test's request).
+  await engine.whenIdle(15_000);
+  for (let i = 0; i < 150 && useApp.getState().syncing; i++) await new Promise((r) => setTimeout(r, 100));
   const d = await getDb();
   await d.runAsync('DELETE FROM outbox', []);
   await d.runAsync('DELETE FROM attendance', []);

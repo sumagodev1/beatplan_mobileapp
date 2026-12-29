@@ -79,6 +79,8 @@ export function describeError(e: unknown): ErrorText {
     const radiusM = detailNumber(e, 'radiusM');
     if (field === 'OUTSIDE_GEOFENCE' && distanceM !== null && radiusM !== null) return { key: 'errors.field.OUTSIDE_GEOFENCE_m', params: { distance: Math.round(distanceM), radius: Math.round(radiusM) } };
     if (field === 'NO_FIX' && radiusM !== null) return { key: 'errors.field.NO_FIX_m', params: { radius: Math.round(radiusM) } };
+    const toName = detailString(e, 'toUserName');
+    if (field === 'HANDED_OVER' && toName) return { key: 'errors.field.HANDED_OVER_name', params: { name: toName } };
     if (field === 'OPEN_DAY_EXISTS' && detailString(e, 'date')) return { key: 'errors.field.OPEN_DAY_EXISTS_date', params: { date: detailString(e, 'date') } };
     // §11.12 attendance: the recorded check-in falls on another day / the day is already closed → a correction is needed.
     const day = attendanceDayOf(e);
@@ -158,6 +160,8 @@ export const FIELD_REASONS = [
   'MARKED_BY_CORRECTION',
   // PHASE9 §3.3 breaks: phone checks, and the server's break refusals in words (src/core/fieldwork/breaks.ts).
   'BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN',
+  // P11-C49: the visit was handed to someone else; the work was kept for the office
+  'HANDED_OVER',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

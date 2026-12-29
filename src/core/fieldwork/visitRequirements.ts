@@ -29,6 +29,14 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
 const action = (v: unknown): 'BLOCK' | 'FLAG' => (v === 'FLAG' ? 'FLAG' : 'BLOCK');
 
+/**
+ * Most evidence files one visit action may name (server VisitActionPayload: photoFileIds / documentFileIds maxItems;
+ * contractDrift checks them). A rule asking for more photos than this is capped here: the server refuses an action
+ * with more, so the phone never asks for what cannot be sent.
+ */
+export const VISIT_ACTION_MAX_PHOTOS = 10;
+export const VISIT_ACTION_MAX_DOCUMENTS = 5;
+
 export function visitRequirementsOf(policy: VisitPolicySection, purposeMetadata?: Record<string, unknown> | null): VisitRequirements {
   const p = policy ?? {};
   const m = purposeMetadata ?? {};
@@ -37,7 +45,7 @@ export function visitRequirementsOf(policy: VisitPolicySection, purposeMetadata?
   const photoMin = num(m.photoMin) ?? (bool(p.photoRequired) ? 1 : 0);
   return {
     minDurationMin: minDur && minDur > 0 ? minDur : null,
-    photoMin: Math.floor(photoMin),
+    photoMin: Math.min(VISIT_ACTION_MAX_PHOTOS, Math.floor(photoMin)),
     signatureRequired: bool(m.signatureRequired) ?? bool(p.signatureRequired) ?? false,
     shortDurationAction: action(p.shortDurationAction),
     evidenceMissingAction: action(p.evidenceMissingAction),

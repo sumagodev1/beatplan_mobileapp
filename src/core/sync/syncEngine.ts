@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { DEPENDENCY_REFUSED, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, handedOverSeen, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   PullChange,
   CursorStore,
@@ -1249,7 +1249,8 @@ export class SyncEngine {
     const held = all.filter(isHeldOp).length;
     return {
       pending: all.filter((o) => o.status === 'QUEUED' || o.status === 'SYNCING').length,
-      failed: all.filter((o) => o.status === 'FAILED').length,
+      // P11-C49: handed-over work the person has seen waits only for its files — not an issue any more
+      failed: all.filter((o) => o.status === 'FAILED' && !handedOverSeen(o)).length,
       conflicts: all.filter((o) => o.status === 'CONFLICT').length,
       blocked: all.filter((o) => o.status === 'BLOCKED_BY_POLICY').length - held,
       held,

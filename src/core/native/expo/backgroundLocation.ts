@@ -31,10 +31,19 @@ export const MAX_HOLD_MS = 60_000;
  * server's "last seen" relies on the heartbeat. The iPhone texts say so (tracking.line.intervalIos,
  * tracking.iosMovement); time-based sampling on iOS needs the licensed SDK (GAPS "Background-location SDK licence").
  */
+/*
+ * P11-C58: the accuracy follows the policy (config.accuracy, core/tracking/tracker.ts trackingAccuracy). High is
+ * Location.Accuracy.High: Android PRIORITY_HIGH_ACCURACY, iOS kCLLocationAccuracyNearestTenMeters (not Best /
+ * BestForNavigation). Battery on iOS: with High the GPS stays on while updates run; the options that would let iOS
+ * switch it off are left as they are on purpose: `pausesUpdatesAutomatically: true` stops updates when the phone
+ * stands still and they come back only when the app is opened again (the rest of the day would have no route), and
+ * `activityType` only matters for those pauses. `distanceInterval` (50 m) already limits how often the app is woken.
+ */
 export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.OS): Location.LocationTaskOptions {
   const ms = Math.max(5, config.intervalSec) * 1000;
+  const high = config.mode === 'LIVE' || config.accuracy !== 'BALANCED';
   return {
-    accuracy: config.mode === 'LIVE' ? Location.Accuracy.High : Location.Accuracy.Balanced,
+    accuracy: high ? Location.Accuracy.High : Location.Accuracy.Balanced,
     timeInterval: ms,
     distanceInterval: os === 'android' && config.mode !== 'GEOFENCE' ? 0 : config.distanceFilterM,
     deferredUpdatesInterval: Math.min(ms, MAX_HOLD_MS),
@@ -51,7 +60,10 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
     const fg = normalizePermission((await Location.getForegroundPermissionsAsync()) as RawPermission);
     if (fg.state !== 'granted' && fg.state !== 'reduced') throw new DevicePermissionError('location', fg.state);
     lastError = null;
-    if (await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    // P11-C58: a running task gets the new options in place (expo-task-manager registers it again → the consumer's
+    // setOptions): the positions the task holds back (deferredUpdatesInterval) and the Android foreground service stay.
+    // Stopping first would drop the held positions, and a foreground service cannot be started again while the app is
+    // in the background (a policy change read by a background sync would end the tracking).
     await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, expoTaskOptions(config));
   },
   async stop() {

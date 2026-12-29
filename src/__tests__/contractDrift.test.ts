@@ -31,7 +31,7 @@ import type {
   Tokens,
   WorkflowTransition,
 } from '../core/api/contracts';
-import type { BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
 import { RECORD_DATA_SOURCES } from '../core/approvals';
@@ -44,6 +44,7 @@ import {
   SEED_LOCATION_DISCLOSURE_VERSION, SYNC_PULL_PERMISSIONS, SYNC_PUSH_PERMISSIONS, TARGET_VIEW_PERMISSIONS,
 } from '../core/authz';
 import { MAX_TABS } from '../ui/navItems';
+import { HANDOVER_CAUSES, HANDOVER_CONFLICT_KEYS } from '../core/fieldwork/handover';
 import type { PullChange, PullDataset, PullResponse, PushErrorDetails, PushMeta, PushRequestItem, PushResult, PushResultStatus } from '../core/sync/types';
 import { activeRules, resolvePasswordPolicy } from '../validation/password';
 import type { BootstrapCalendar, BootstrapHoliday, BootstrapOrgSettings, BootstrapShift, BootstrapWeeklyOff } from '../core/calendar';
@@ -72,7 +73,7 @@ import { MOCK_FIELD_WORKFLOWS, mockFieldWorkflows } from '../core/api/mockFieldw
 import {
   completionExtrasIssues, VISIT_ACTION_WIRE_KEYS, VISIT_CREATE_WIRE_KEYS, VISIT_RECORD_EXTRA_KEYS, visitActionWire, type VisitFollowUpWire,
 } from '../core/fieldwork/visitWire';
-import { PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../core/sync/types';
+import { HANDED_OVER, PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../core/sync/types';
 import {
   CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
   type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
@@ -209,8 +210,10 @@ const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion:
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
-const pushErrorDetails: Required<PushErrorDetails> = {
+// `seenAt` is the phone's own mark on handed-over work (never on the wire)
+const pushErrorDetails: Required<Omit<PushErrorDetails, 'seenAt'>> = {
   permission: '', reason: '', candidates: [], issues: [], field: '', missing: [], anyOf: [], hiddenMatches: 0, dayId: '', date: '', recordedDate: '', recordedAt: '', distanceM: 0, radiusM: 0, permanent: true,
+  toUserId: '', toUserName: null, handedOverAt: '', conflictId: '',
 };
 const pushResult: Required<PushResult> = { operationId: '', status: 'ACCEPTED', serverVersion: 1, serverRecord: {}, error: { code: '', message: '' } };
 const pullChange: Required<PullChange> = { entity: '', id: '', version: 1, deleted: false, record: {}, cancellation: { status: '', reason: null, kind: '', date: '', weekPlanId: null } };
@@ -845,6 +848,20 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
     expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));
+  });
+
+  it('P11-C49 (server 1ab8f41): handed-over work — the sync reason and the list the phone reads', () => {
+    expect(schemas().SyncErrorReason?.enum ?? []).toContain(HANDED_OVER);
+    const row = keysOf('VisitHandoverConflict');
+    for (const k of HANDOVER_CONFLICT_KEYS) expect([k, row.includes(k)]).toEqual([k, true]);
+    expect(fieldsOf(propsOf('VisitHandoverConflict', 'submittedBy'))).toEqual(['id', 'name']);
+    expect(fieldsOf(propsOf('VisitHandoverConflict', 'heldBy'))).toEqual(['id', 'name']);
+    expect([...(propsOf('VisitHandoverConflict', 'cause')?.enum ?? [])].sort()).toEqual([...HANDOVER_CAUSES].sort());
+    // part B (71d5333): files the work names that an earlier record keeps (not read by the phone, listed so a rename shows)
+    expect(fieldsOf(propsOf('VisitHandoverConflict', 'otherFiles')?.items)).toEqual(['conflictId', 'fileId']);
+    // at most this many files per visit action; the phone never offers more (the whole action would be refused)
+    expect(propsOf('VisitActionPayload', 'photoFileIds')?.maxItems).toBe(VISIT_ACTION_MAX_PHOTOS);
+    expect(propsOf('VisitActionPayload', 'documentFileIds')?.maxItems).toBe(VISIT_ACTION_MAX_DOCUMENTS);
   });
 
   it('PHASE10 §11.9.1 own daily plan: the create and edit bodies match the server', () => {

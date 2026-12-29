@@ -27,7 +27,7 @@ import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, radiusRuleOf, radiusVerdict, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, radiusVerdict, VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
 import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
 import { EMPTY_FOLLOW_UP, followUpKinds, followUpResult, followUpWire, requestedFollowUp, type FollowUpDraft } from '../../../core/fieldwork/followUp';
 import { FollowUpResultLine, FollowUpSection } from '../../../ui/visitFollowUp';
@@ -388,6 +388,12 @@ function VisitScreen() {
         showForm();
         return setErrors(v.errors);
       }
+      // P11-C49 review (5): a draft kept by an older build may hold more files than one action carries; the server would
+      // refuse the whole completion, so it is not sent until the person removed some.
+      if (photos.length > VISIT_ACTION_MAX_PHOTOS || docs.length > VISIT_ACTION_MAX_DOCUMENTS) {
+        showForm();
+        return setErrors({ evidence: { key: 'visit.tooManyFiles', params: { photos: VISIT_ACTION_MAX_PHOTOS, documents: VISIT_ACTION_MAX_DOCUMENTS } } } as FieldErrors);
+      }
       // Evidence the policy BLOCKs on is asked for here, before anything is queued (the server checks again).
       // Simulator H10: measured at the moment of Submit; the message names what blocks (time, photos, signature).
       const blocking = warnings(Date.now()).filter((w) => w.blocking);
@@ -646,7 +652,7 @@ function VisitScreen() {
           <Body>{mode === 'complete' ? t('visit.fix.formNote') : t('visit.fix.body')}</Body>
           {data.fix.missing.map((k) => (
             <Body key={k} testID={`visit-fix-kind-${k}`} muted>
-              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
             </Body>
           ))}
           {data.fix.retimed ? <Body testID="visit-fix-ends-now">{t('visit.fix.endsNow')}</Body> : null}
@@ -703,7 +709,7 @@ function VisitScreen() {
                 onChange={setPhotos}
                 request={{ purpose: 'VISIT_PHOTO', parentType: 'visit', parentId: visit.id }}
                 sources={['camera', 'library']}
-                max={Math.max(10, requirements().photoMin)}
+                max={VISIT_ACTION_MAX_PHOTOS}
               />
               <View style={{ gap: spacing.xs }}>
                 <Body>{requirements().signatureRequired ? `${t('visit.evidence.signature')} · ${t('media.required')}` : t('visit.evidence.signature')}</Body>
@@ -723,7 +729,7 @@ function VisitScreen() {
                 categoryOptions={followUpMasters.options(MASTER_LIST.taskCategory)}
                 errors={followUpErrors}
               />
-              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
+              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={VISIT_ACTION_MAX_DOCUMENTS} />
               {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
               <SignatureSheet
                 visible={signing}
