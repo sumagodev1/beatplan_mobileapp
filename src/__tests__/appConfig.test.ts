@@ -30,8 +30,9 @@ function load(envOver: Record<string, string | undefined>): ExpoConfig {
   }
 }
 
-const PROD_ENV = { EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns', EXPO_PUBLIC_BG_LOCATION: 'expo' };
-const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined, EXPO_PUBLIC_MAP_PROVIDER: undefined, EXPO_PUBLIC_MAP_TILE_URL: undefined, GOOGLE_MAPS_ANDROID_API_KEY: undefined };
+// P11-MAP9: production names its map; Android carries the key (a placeholder here, never a real one)
+const PROD_ENV = { EXPO_PUBLIC_API_MODE: 'live', EXPO_PUBLIC_PUSH: 'fcm-apns', EXPO_PUBLIC_BG_LOCATION: 'expo', EXPO_PUBLIC_MAP_PROVIDER: 'native', GOOGLE_MAPS_ANDROID_API_KEY: 'test-placeholder-not-a-key' };
+const base = { APP_ENV: 'development', EXPO_PUBLIC_API_BASE_URL: undefined, EXPO_PUBLIC_API_MODE: undefined, EXPO_PUBLIC_PUSH: undefined, EXPO_PUBLIC_BG_LOCATION: undefined, EAS_PROJECT_ID: undefined, GOOGLE_SERVICES_JSON: undefined, GOOGLE_SERVICE_INFO_PLIST: undefined, EXPO_PUBLIC_MAP_PROVIDER: undefined, EXPO_PUBLIC_MAP_TILE_URL: undefined, GOOGLE_MAPS_ANDROID_API_KEY: undefined, EAS_BUILD_PLATFORM: undefined };
 const pluginNames = (c: ExpoConfig) => (c.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
 
 describe('app.config (§2.6, §6)', () => {
@@ -143,6 +144,42 @@ describe('app.config (§2.6, §6)', () => {
     expect(() => load({ ...https, EXPO_PUBLIC_BG_LOCATION: undefined })).toThrow(/EXPO_PUBLIC_BG_LOCATION=mock/);
   });
 
+  it('P11-MAP9: a production Android build without the Google Maps key stops, naming the variable only; development, test and staging do not', () => {
+    const https = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.invalid/api/v1' };
+    let message = '';
+    try {
+      load({ ...https, GOOGLE_MAPS_ANDROID_API_KEY: undefined });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/GOOGLE_MAPS_ANDROID_API_KEY/);
+    expect(message).not.toMatch(/test-placeholder/);
+    expect(() => load({ ...https, GOOGLE_MAPS_ANDROID_API_KEY: '' })).toThrow(/GOOGLE_MAPS_ANDROID_API_KEY/);
+    expect(() => load({ ...https, GOOGLE_MAPS_ANDROID_API_KEY: undefined, EAS_BUILD_PLATFORM: 'android' })).toThrow(/GOOGLE_MAPS_ANDROID_API_KEY/);
+    // the key's message never carries a value, also when another check fails first
+    try {
+      load({ ...https, EXPO_PUBLIC_PUSH: 'mock' });
+    } catch (e) {
+      expect((e as Error).message).not.toMatch(/test-placeholder/);
+    }
+    // iOS only (Apple Maps) and a production build without a map on purpose need no key
+    expect(() => load({ ...https, GOOGLE_MAPS_ANDROID_API_KEY: undefined, EAS_BUILD_PLATFORM: 'ios' })).not.toThrow();
+    expect(() => load({ ...https, GOOGLE_MAPS_ANDROID_API_KEY: undefined, EXPO_PUBLIC_MAP_PROVIDER: 'none' })).not.toThrow();
+    // no silent default: production names its map
+    expect(() => load({ ...https, EXPO_PUBLIC_MAP_PROVIDER: undefined })).toThrow(/EXPO_PUBLIC_MAP_PROVIDER/);
+    // development, test and staging stay without a key
+    for (const env of ['development', 'test', 'staging']) expect(() => load({ ...base, APP_ENV: env })).not.toThrow();
+    expect(load({ ...base }).extra!.androidMapsKey).toBe(false);
+    // with the key the map plugin gets it
+    expect(pluginNames(load(https))).toContain('react-native-maps');
+  });
+
+  it('P11-MAP9: the store profile names the native map; no key in eas.json', () => {
+    const raw = JSON.stringify(require('../../eas.json'));
+    expect((require('../../eas.json') as { build: { production: { env: Record<string, string> } } }).build.production.env.EXPO_PUBLIC_MAP_PROVIDER).toBe('native');
+    expect(raw).not.toMatch(/GOOGLE_MAPS_ANDROID_API_KEY|AIza/);
+  });
+
   it('review M9: Android backup / device transfer is off', () => {
     expect(dev.android!.allowBackup).toBe(false);
     expect(load({ ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://a.example.invalid' }).android!.allowBackup).toBe(false);
@@ -249,7 +286,9 @@ describe('maps (D-20)', () => {
   const PROD = { ...base, ...PROD_ENV, APP_ENV: 'production', EXPO_PUBLIC_API_BASE_URL: 'https://api.example.com' };
   it('OpenStreetMap in development only; a store build needs its own tile server', () => {
     expect(load(base).extra).toMatchObject({ mapProvider: 'osm', androidMapsKey: false });
-    expect(load(PROD).extra).toMatchObject({ mapProvider: 'none' });
+    // P11-MAP9: the store build names its map (native in eas.json); no map only on purpose
+    expect(load(PROD).extra).toMatchObject({ mapProvider: 'native', androidMapsKey: true });
+    expect(load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'none', GOOGLE_MAPS_ANDROID_API_KEY: undefined }).extra).toMatchObject({ mapProvider: 'none', androidMapsKey: false });
     expect(() => load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm' })).toThrow(/EXPO_PUBLIC_MAP_TILE_URL/);
     expect(load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm', EXPO_PUBLIC_MAP_TILE_URL: 'https://t.example.com/{z}/{x}/{y}.png' }).extra).toMatchObject({ mapProvider: 'osm' });
   });
