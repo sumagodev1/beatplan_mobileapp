@@ -2768,7 +2768,7 @@ export const actions = {
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
-      void actions.refreshRouteSharing();
+      if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
       if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
@@ -3874,8 +3874,14 @@ export const actions = {
     // tracking was switched off), and otherwise it is read again with an upload every 15 minutes.
     if (r.stoppedBy instanceof ApiError && r.stoppedBy.code === 'CONSENT_REQUIRED') off = 'CONSENT_REQUIRED';
     const cfg = get().trackingConfig;
-    const news = (off === 'CONSENT_REQUIRED' && !needsTrackingConsent(cfg)) || (off === 'MODE_DISABLED' && backgroundNeeded(cfg));
-    if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) void actions.refreshTrackingConfig().catch(() => undefined);
+    const differsFrom = (c: TrackingConfig | null) => (off === 'CONSENT_REQUIRED' && !needsTrackingConsent(c)) || (off === 'MODE_DISABLED' && backgroundNeeded(c));
+    // Asked once per difference: a consent given offline that still waits differs with every upload.
+    const difference = differsFrom(cfg) ? [off, cfg?.mode, cfg?.consent?.policyHash, cfg?.consent?.disclosureVersion].join('|') : null;
+    const news = difference !== null && difference !== trackingDifference;
+    trackingDifference = difference;
+    if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
+      void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
+    }
     await refreshGpsCounts();
   },
   /**
@@ -4853,6 +4859,8 @@ async function restoreFieldworkState() {
 
 /** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
 let trackingConfigReadAt = 0;
+/** The difference between an upload's answer and the stored configuration that was already looked up. */
+let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
 
 /**

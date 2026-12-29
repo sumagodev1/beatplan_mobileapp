@@ -84,6 +84,7 @@ beforeEach(async () => {
   // Android 13: "denied" although the app never asked
   perms().set('notifications', { state: 'denied', canAskAgain: true });
   jest.spyOn(api, 'trackingConfig').mockImplementation(async () => config);
+  jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }) as never);
   const d = await getDb();
   await d.runAsync('DELETE FROM outbox', []);
   await d.runAsync('DELETE FROM attendance', []);
@@ -128,6 +129,7 @@ it('allowed while recording already runs: started again in place, so the notice 
 });
 
 it.each(['Not now', 'refused'] as const)('%s: the check-in and the recording go on; not asked again', async (how) => {
+  useApp.setState({ online: false }); // no sync brings the first check-in back in between
   jest.spyOn(perms(), 'request').mockResolvedValue({ state: 'denied', canAskAgain: true });
   await pressCheckIn();
   await screen.findByTestId('perm-sheet-primary-notifications');

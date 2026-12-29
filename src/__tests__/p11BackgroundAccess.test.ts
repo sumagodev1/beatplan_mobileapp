@@ -103,10 +103,11 @@ it.each([
 
 it('a forced update on the upload: the update screen waits, the points stay on the phone, recording goes on (as before)', async () => {
   mockRoutes.set('/mobile/tracking/batches', err(426, 'FORCE_UPDATE_REQUIRED', { reason: 'BELOW_MINIMUM', storeUrl: '' }));
+  const before = await store.count(); // the first position, taken when recording was switched on
   await deliver();
   await deliver();
   expect(useApp.getState()).toMatchObject({ session: 'signedIn', gate: { kind: 'FORCE_UPDATE' } });
-  expect(await store.count()).toBe(2);
+  expect(await store.count()).toBe(before + 2);
   expect(mockCalls).toEqual(['/mobile/tracking/batches']); // the pause after a refusal
   expect(os.registered).toBe(true);
 });

@@ -87,6 +87,7 @@ const reset = () => { calls.length = 0; statements = 0; renders = 0; };
 beforeEach(async () => {
   answers.clear();
   answers.set('trackingConfig', async () => CONFIG);
+  answers.set('trackingBatch', async () => ({ received: 1, stored: 1, active: true, inactiveReason: null }));
   actions.onAppState('active');
   useApp.setState({ online: true, gate: null, trackingConfig: CONFIG, bootstrap: { ...useApp.getState().bootstrap!, policy: { ...demoBootstrap.policy, attendance: { ...(demoBootstrap.policy?.attendance as object), startFieldWorkStep: false } } } as never });
   await actions.syncTracking();
@@ -125,14 +126,37 @@ it('a position behind the screen is stored; no server call, no screen work while
   if (process.env.SHOW_COUNTS) console.log('POSITION', { statements });
 });
 
-it('an upload that is due goes, alone', async () => {
+it.each([
+  ['the policy was read a moment ago: the upload goes alone', 0, ['trackingBatch']],
+  ['the policy was read 16 minutes ago: it is read with the upload, nothing else', 16, ['trackingBatch', 'trackingConfig']],
+] as const)('an upload that is due behind the screen; %s', async (_n, minutes, expected) => {
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now - minutes * 60_000);
+  await actions.refreshTrackingConfig();
+  clock.mockRestore();
+  await settle();
   actions.onAppState('background');
   await trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: Date.now() - 16 * 60_000 }));
   reset();
   await deliverSamples([point()]);
   await settle();
-  expect(calls).toEqual(['trackingBatch']);
+  expect(calls).toEqual(expected);
   expect(await trackingStore().count()).toBe(0);
+});
+
+it('the server still misses a consent the phone has (given offline, waiting): the policy is read once, not with every upload', async () => {
+  answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'CONSENT_REQUIRED' }));
+  await actions.refreshTrackingConfig();
+  await settle();
+  actions.onAppState('background');
+  reset();
+  for (let i = 0; i < 3; i++) {
+    await trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: Date.now() - 16 * 60_000 }));
+    await deliverSamples([point()]);
+    await settle();
+  }
+  expect(calls.filter((c) => c === 'trackingBatch')).toHaveLength(3);
+  expect(calls.filter((c) => c === 'trackingConfig')).toHaveLength(1);
 });
 
 it('back in front everything is read at once, also when a push-only run is still on its way', async () => {
