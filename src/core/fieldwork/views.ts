@@ -191,3 +191,11 @@ export function activityRows(ops: readonly OutboxOperation[], now: number, days 
     .sort((a, b) => b.createdAt - a.createdAt)
     .map((o) => ({ id: o.operationId, entity: o.entity, op: o.op, action: o.action ?? null, status: o.status, at: o.createdAt, entityId: o.entityId }));
 }
+
+/**
+ * 82ebd02 (13.L1): a leave year said with the month it begins in — 2026 with April → "2026–27"; a calendar year
+ * (January, or not known) stays "2026". Latin digits.
+ */
+export function leaveYearLabel(year: number, startMonth?: number | null): string {
+  return startMonth && startMonth > 1 ? `${year}–${String((year + 1) % 100).padStart(2, '0')}` : String(year);
+}

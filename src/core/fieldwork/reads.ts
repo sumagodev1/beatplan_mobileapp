@@ -33,6 +33,8 @@ export const leaveBalanceRowSchema = z.object({
   typeCode: z.string().min(1),
   typeLabels: labels,
   year: num,
+  /** 82ebd02: the month (1–12) the leave year begins in (optional) */
+  yearStartMonth: z.number().int().min(1).max(12).optional().catch(undefined),
   opening: num,
   accrued: num,
   used: num,

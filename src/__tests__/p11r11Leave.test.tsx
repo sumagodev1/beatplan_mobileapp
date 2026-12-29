@@ -193,4 +193,29 @@ describe('leave over two leave years', () => {
     render(<LeaveNew />);
     expect(await screen.findByTestId('leave-preview-queued-2026', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('leave.queuedTakenOff', { n: '1' }));
   });
+  // 82ebd02: parts come whenever a request has days in two leave years — also without `expected` (all posted)
+  it('two leave years, all posted (no expected): each year said, no warning when both have enough', async () => {
+    jest.spyOn(actions, 'leavePreview').mockResolvedValue({ days: 5, dayList: [], available: 9, afterApproval: 7, plannedVisits: 0, documentRequired: false, overlapping: null,
+      parts: [{ year: 2026, requested: 2, posted: 9, accrual: 0, carryForward: 0, available: 9 }, { year: 2027, requested: 3, posted: 4, accrual: 0, carryForward: 0, available: 4 }] } as never);
+    draft({ typeCode: 'CASUAL', from: '2026-12-30', to: '2027-01-05', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-part-2027', {}, { timeout: 4000 })).toHaveTextContent('2027: 4 available; 3 asked', { exact: false });
+    expect(screen.getByTestId('leave-preview-part-2026')).toBeTruthy();
+    expect(screen.queryByTestId('leave-preview-insufficient')).toBeNull();
+    expect(screen.queryByTestId('leave-preview-expected')).toBeNull();
+  });
+  it('two leave years, all posted, the second short: named', async () => {
+    jest.spyOn(actions, 'leavePreview').mockResolvedValue({ days: 5, dayList: [], available: 9, afterApproval: 7, plannedVisits: 0, documentRequired: false, overlapping: null,
+      parts: [{ year: 2026, requested: 2, posted: 9, accrual: 0, carryForward: 0, available: 9 }, { year: 2027, requested: 3, posted: 1, accrual: 0, carryForward: 0, available: 1 }] } as never);
+    draft({ typeCode: 'CASUAL', from: '2026-12-30', to: '2027-01-05', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-insufficient', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('leave.insufficientYear', { years: '2027' }));
+  });
+  it('offline with a leave year from April: the year is said as 2026–27', async () => {
+    useApp.setState({ online: false });
+    jest.spyOn(actions, 'myLeave').mockResolvedValue(cached({ ...LEAVE, policy: { ...LEAVE.policy, yearStartMonth: 4 }, balances: [{ ...LEAVE.balances[0]!, yearStartMonth: 4 }] }) as never);
+    draft({ typeCode: 'CASUAL', from: '2026-12-31', to: '2026-12-31', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-last-known', {}, { timeout: 4000 })).toHaveTextContent('(2026–27)', { exact: false });
+  });
 });
