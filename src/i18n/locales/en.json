@@ -687,7 +687,7 @@
       "cause": {
         "STARTED": "The {{visit}} had already been started by the new person.",
         "AFTER_HANDOVER": "The work was done after the hand-over.",
-        "TIME_REFUSED": "The phone's clock was too far off to tell when it was done.",
+        "TIME_REFUSED": "The time of the work could not be accepted: the phone's clock was off or could not be checked, or the work is dated before the {{visit}} last came to the person who sent it.",
         "NOT_ACCEPTED": "The {{visit}} could not take this work any more."
       }
     }
