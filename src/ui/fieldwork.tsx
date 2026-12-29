@@ -5,7 +5,7 @@
  * thumbnails, remove before queueing).
  */
 import { resolveUri } from '../core/fieldwork/fileUri';
-import { useCallback, useEffect, useState, type ReactNode, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
@@ -36,18 +36,20 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
   const key = `${depsKey}:${online}`;
   const [state, setState] = useState<{ key: string; depsKey: string; res: CachedResult<T> } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const asked = useRef('');
-  const fetchNow = useCallback(
-    () => {
-      asked.current = key;
-      return load().then((res) => { if (asked.current === key) setState({ key, depsKey, res }); });
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` is re-created each render; the deps say when to refetch
-    [key],
-  );
+  const asked = useRef(0);
+  // always the question on screen now, also from a callback kept from an earlier render
+  const latest = useRef({ key, depsKey, load });
+  useLayoutEffect(() => {
+    latest.current = { key, depsKey, load };
+  });
+  const fetchNow = useCallback(() => {
+    const mine = ++asked.current;
+    const q = latest.current;
+    return q.load().then((res) => { if (asked.current === mine) setState({ key: q.key, depsKey: q.depsKey, res }); });
+  }, []);
   useEffect(() => {
     void fetchNow();
-  }, [fetchNow]);
+  }, [fetchNow, key]);
   const reload = useCallback(async () => {
     setRefreshing(true);
     await fetchNow();
