@@ -1,3 +1,4 @@
+import { routeSharingSchema } from '../tracking/routeSharing';
 import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
 import { createLiveMineApi } from '../mine/api';
@@ -126,6 +127,9 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     },
     trackingConsent: async (body, idempotencyKey) =>
       trackingConsentSchema.parse(await http.request<unknown>('/mobile/tracking/consent', { method: 'POST', body, idempotencyKey })),
+    routeSharing: async () => routeSharingSchema.parse(await http.request<unknown>('/mobile/tracking/route-sharing')),
+    answerRouteSharing: async (body, idempotencyKey) =>
+      routeSharingSchema.parse(await http.request<unknown>('/mobile/tracking/route-sharing', { method: 'POST', body, idempotencyKey })),
     async notifications({ status, cursor, limit }) {
       const res = await http.request<{ data: unknown; pagination: { nextCursor?: string | null; hasMore?: boolean } | null }>('/me/notifications', {
         query: { status, cursor, limit },

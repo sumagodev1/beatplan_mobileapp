@@ -2958,5 +2958,21 @@
     "body": "The app's storage is still on this phone, but the key to open it is gone (this can happen after moving to a new phone or restoring a backup). First restart the phone, unlock it and open the app again. If the key is still missing, what is in the storage cannot be read any more, by anyone: changes not sent yet, photos and files waiting to upload, location points, drafts, and comments and answers not sent. Everything already on the server stays. A reset deletes the unreadable storage and starts again empty; you will have to sign in again.",
     "confirmTitle": "Reset app storage?",
     "confirmBody": "The storage whose key is gone is deleted for good. Nobody can read it any more, so nothing in it can be saved. Everything on the server stays. The app checks once more first: if the key is back, nothing is deleted."
+  },
+  "routeSharing": {
+    "title": "Show my route on roads",
+    "homeHint": "A question for you: may your route be sent to Google?",
+    "intro": "Your organization would like to see your travelled route drawn on roads. Google makes this drawing. Do you agree that your route is sent to Google?",
+    "what": "If you agree, the places recorded during your work from now on are sent to Google, without your name, your phone number or the time.",
+    "who": "Your {{manager}} and administrators then see the route on roads. Google handles the places under its own privacy policy.",
+    "free": "You decide freely. If you say no, nothing changes for {{attendance}}, {{visits}} or location tracking. Your organization is not told that you said no.",
+    "change": "You can change your answer at any time in Settings. If you say no later, the drawn routes are deleted from Beatplan and nothing more is sent to Google.",
+    "yes": "Yes, I agree",
+    "no": "No, do not send",
+    "isYes": "You agreed",
+    "isNo": "You said no",
+    "isOpen": "Not answered yet",
+    "offline": "You are offline. You can say no now; to agree you need a connection.",
+    "none": "Your organization does not use this. There is nothing to decide."
   }
 }

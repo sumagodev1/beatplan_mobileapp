@@ -90,6 +90,10 @@ export const KEYS = {
   trackingConfig: 'tracking.config',
   /** Tracking consent accepted offline, waiting to be sent ({ disclosureVersion, policyHash, idempotencyKey }). */
   pendingTrackingConsent: 'tracking.pendingConsent',
+  /** "Do not send my route to Google" given offline, waiting to be sent (tracking/routeSharing.ts). */
+  pendingRouteNo: 'tracking.pendingRouteNo',
+  /** The last known answer to that question (session vault: it can be taken back offline). */
+  routeSharing: 'tracking.routeSharing',
   /** The last consent pair this phone sent (re-acceptance notice: text vs policy changed). */
   lastTrackingConsent: 'tracking.lastConsent',
   /** Push token registration { id, token, userId } (§2, mock provider in Phase 9). */

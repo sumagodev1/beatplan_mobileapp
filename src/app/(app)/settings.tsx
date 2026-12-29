@@ -13,6 +13,7 @@ import { Body, Card, Choice, Empty, ErrorView, ListRow, Loading, Pill, Row, Scre
 import { AsOfNotice, useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { spacing, useTheme } from '../../ui/theme';
+import { showsRouteSharing } from '../../core/tracking/routeSharing';
 
 /**
  * Settings (PHASE10 N.14): theme, language, notification channels per event (mandatory ones locked) with the
@@ -22,6 +23,7 @@ import { spacing, useTheme } from '../../ui/theme';
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const pref = useApp((s) => s.themePreference);
+  const route = useApp((s) => s.routeSharing);
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/profile'));
   return (
     <Screen testID="settings-screen" scroll={false} padded={false} header={<ScreenHeader title={t('settings.title')} onBack={goBack} backTestID="settings-back" />}>
@@ -47,6 +49,9 @@ export default function Settings() {
         </Card>
         <ListRow testID="settings-permissions" icon="shield" title={t('perm.title')} onPress={() => router.push('/(app)/permissions')} />
         <ListRow testID="settings-disclosure" icon="location" title={t('settings.locationDisclosure')} onPress={() => router.push('/(app)/location-disclosure')} />
+        {showsRouteSharing(route) ? (
+          <ListRow testID="settings-route-sharing" icon="location" title={t('routeSharing.title')} value={t(route!.accepted === null ? 'routeSharing.isOpen' : route!.accepted ? 'routeSharing.isYes' : 'routeSharing.isNo')} onPress={() => router.push('/(app)/route-sharing')} />
+        ) : null}
 
         <DeviceInfo />
       </ScrollView>
