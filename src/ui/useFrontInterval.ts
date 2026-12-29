@@ -26,7 +26,7 @@ export function useFrontInterval(run: () => unknown, ms: number, enabled = true,
       }, ms);
     };
     start();
-    let away = false;
+    let away = !inFront();
     const sub = AppState.addEventListener('change', (st) => {
       if (st === 'background') away = true;
       else if (st === 'active' && away) {

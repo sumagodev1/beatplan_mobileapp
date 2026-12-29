@@ -3882,6 +3882,11 @@ export const actions = {
     if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
       void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
     }
+    // Behind the screen nothing is pulled: a day closed on the server (automatic check-out, web, correction) shows only here.
+    if (off === 'NOT_CHECKED_IN' && !inFront() && get().tracker.running && Date.now() - dayReadAt >= TRACKING_CONFIG_AGAIN_MS) {
+      dayReadAt = Date.now();
+      void actions.runSync(false, false).then(() => actions.syncTracking()).catch(() => undefined);
+    }
     await refreshGpsCounts();
   },
   /**
@@ -4862,6 +4867,8 @@ let trackingConfigReadAt = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
+/** When the server's "not checked in" last led to a complete sync behind the screen. */
+let dayReadAt = 0;
 
 /**
  * Phase 11 (Android 13+): the notice of the running recording stays hidden while notifications are not allowed, and
