@@ -1,6 +1,8 @@
 /** PHASE11 13.L1: leave parts in words (preview and a leave approval's `balanceParts`), never with a minus. */
 import i18n from '../i18n';
-import { leaveFigure, leavePartInWords, readLeaveParts } from '../ui/leaveParts';
+import { leaveFigure, leavePartInWords, leaveYearLabel, readLeaveParts } from '../ui/leaveParts';
+import { describeError } from '../core/api/errorText';
+import { ApiError } from '../core/api/types';
 
 const t = i18n.t.bind(i18n);
 afterAll(() => i18n.changeLanguage('en'));
@@ -31,3 +33,19 @@ describe('leave parts', () => {
     expect(leaveFigure(-2, t, lang)).not.toContain('-');
   });
 });
+
+describe('82ebd02: the month the leave year begins in', () => {
+  it('a leave year from April is said as 2026–27; a calendar year stays 2026', () => {
+    expect(leaveYearLabel(2026, 4)).toBe('2026–27');
+    expect(leaveYearLabel(2099, 4)).toBe('2099–00');
+    expect(leaveYearLabel(2026, 1)).toBe('2026');
+    expect(leaveYearLabel(2026, null)).toBe('2026');
+  });
+  it('the line per year and the refusal for a year not begun use it', async () => {
+    await i18n.changeLanguage('en');
+    expect(leavePartInWords({ year: 2027, requested: 0, posted: 3, accrual: 0, carryForward: 0, available: 3 }, t, 'en', false, 4)).toBe('2027–28: 3 available — 3 already added');
+    const e = new ApiError('INSUFFICIENT_BALANCE', 'x', false, { reason: 'YEAR_NOT_OPENED', year: 2027, yearStartMonth: 4 }, 409);
+    expect(describeError(e)).toEqual({ key: 'errors.INSUFFICIENT_BALANCE_yearNotOpened', params: { year: '2027–28' } });
+  });
+});
+

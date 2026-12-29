@@ -7,6 +7,7 @@
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
 import { livePositionSchema, teamPersonSchema, teamSummarySchema } from '../core/team/reads';
+import { routeSharingSchema } from '../core/tracking/routeSharing';
 import { daySummarySchema, leaveBalancePartSchema, leavePreviewSchema } from '../core/fieldwork/reads';
 import type {
   BeatplanApi,
@@ -1247,5 +1248,15 @@ d('PHASE11 13.L1 leave in the next leave year ↔ docs/openapi.json', () => {
     expect(requiredOf('LeavePreview')).not.toContain('parts');
     expect(Object.keys(leaveBalancePartSchema.shape).sort()).toEqual(keysOf('LeaveBalancePart'));
     expect(requiredOf('LeaveBalancePart')).toEqual(Object.keys(leaveBalancePartSchema.shape).sort());
+  });
+});
+
+// MAP_SETTINGS_CONTRACT §2. The backend part is merged separately: compared as soon as the document has the route.
+(available && schemas().RouteSharingState ? describe : describe.skip)('route sharing ↔ docs/openapi.json', () => {
+  it('RouteSharingState and RouteSharingRequest', () => {
+    expect(Object.keys(routeSharingSchema.shape).sort()).toEqual(keysOf('RouteSharingState'));
+    expect(requiredOf('RouteSharingState')).toEqual(Object.keys(routeSharingSchema.shape).sort());
+    expect(keysOf('RouteSharingRequest')).toEqual(['accepted', 'answeredAt', 'textVersion']);
+    expect(requiredOf('RouteSharingRequest')).toEqual(['accepted', 'textVersion']);
   });
 });

@@ -20,6 +20,8 @@ import { HomeCards } from '../../../ui/homeCards';
 import { visibleHomeCards, visibleHomeSections, visibleQuickActions } from '../../../ui/navItems';
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
+import { asksRouteSharing } from '../../../core/tracking/routeSharing';
+import { RouteSharingCard } from '../../../ui/routeSharingCard';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
 import { dayProgress, ownDayCounts, visitPhase } from '../../../core/visitProgress';
@@ -56,6 +58,7 @@ export default function Home() {
   const meId = boot?.user.id ?? null;
   const fieldStep = startFieldWorkStep(boot);
   const breaksOn = trackBreaks(boot);
+  const asksRoute = useApp((s) => asksRouteSharing(s.routeSharing));
   const trackerProblem = useApp((s) => (s.tracker.reason === 'PERMISSION' || s.tracker.reason === 'SIMULATION_REFUSED' ? s.tracker.reason : null));
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
@@ -233,6 +236,8 @@ export default function Home() {
               <Body style={{ color: theme.danger, fontWeight: '700' }}>{t(`tracking.reason.${trackerProblem}`)}</Body>
             </Card>
           ) : null}
+
+          {asksRoute ? <RouteSharingCard /> : null}
 
           {sections.has('targets-card') ? <HomeTargetsCard /> : null}
           <HomeCards cards={visibleHomeCards(boot)} />

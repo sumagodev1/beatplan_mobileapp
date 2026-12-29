@@ -451,13 +451,13 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
   };
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
     // PHASE11 13.L1: "days not added yet" only when there are some
-    hide: (k) => dup.has(k) || (entityKey === 'leave_request' && k === 'balanceExpected' && data.balanceExpected !== true),
+    hide: (k) => dup.has(k) || (entityKey === 'leave_request' && ((k === 'balanceExpected' && data.balanceExpected !== true) || k === 'yearStartMonth')),
     label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
     value: (k, v) =>
       k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
         ? text.leaveType(v)
         : entityKey === 'leave_request' && k === 'balanceParts'
-          ? (readLeaveParts(v)?.map((p) => leavePartInWords(p, t, i18n.language)).join('\n') ?? null)
+          ? (readLeaveParts(v)?.map((p) => leavePartInWords(p, t, i18n.language, false, typeof data.yearStartMonth === 'number' ? data.yearStartMonth : null)).join('\n') ?? null)
         : entityKey === 'leave_request' && k === 'balanceExpected'
           ? t('leave.parts.expected')
         : entityKey === 'leave_request' && LEAVE_FIGURES.has(k) && typeof v === 'number'

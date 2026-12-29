@@ -17,7 +17,7 @@ import { EvidenceStrip, Fact, useCachedRead } from '../../../ui/fieldwork';
 import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { DatePickerSheet } from '../../../ui/forms/pickers';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
-import { leaveFigure, leavePartInWords } from '../../../ui/leaveParts';
+import { leaveFigure, leavePartInWords, leaveYearLabel } from '../../../ui/leaveParts';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
@@ -99,6 +99,8 @@ function LeaveForm() {
         allowNegative: undefined as boolean | undefined,
       }));
   const type = types.find((x) => x.value === typeCode) ?? null;
+  // 82ebd02: the balances say the month the leave year begins in; else the policy
+  const startMonth = view.data?.balances.find((b) => b.yearStartMonth)?.yearStartMonth ?? view.data?.policy.yearStartMonth ?? 1;
   const minDay = earliestLeaveDay(today, view.data?.policy.backdateDays ?? 0);
   const single = from === to;
   // Halves: one day → whole / first half / second half; several days → start may begin after noon, end before noon.
@@ -204,7 +206,7 @@ function LeaveForm() {
         ) : !online && !shown?.value ? (
           <>
             <Body muted testID="leave-preview-offline">{t('leave.previewOffline', { n: formatDecimal(Math.max(0, offlineDays), i18n.language) })}</Body>
-            <OfflineBalance balances={view.data?.balances ?? []} typeCode={typeCode} years={leaveYearsOf(from, to, view.data?.policy.yearStartMonth ?? 1)} startMonth={view.data?.policy.yearStartMonth ?? 1} />
+            <OfflineBalance balances={view.data?.balances ?? []} typeCode={typeCode} years={leaveYearsOf(from, to, startMonth)} startMonth={startMonth} />
           </>
         ) : !shown ? (
           <Body muted>{t('leave.previewLoading')}</Body>
@@ -220,12 +222,12 @@ function LeaveForm() {
             {shown.value.expected ? <Body muted testID="leave-preview-expected">{t('leave.parts.expected')}</Body> : null}
             {(shown.value.expected || (shown.value.parts?.length ?? 0) > 1 || shortYears.length > 0) && shown.value.parts?.length
               ? shown.value.parts.map((p) => (
-                  <Body muted key={p.year} testID={`leave-preview-part-${p.year}`}>{leavePartInWords(p, t, i18n.language, negativeOk)}</Body>
+                  <Body muted key={p.year} testID={`leave-preview-part-${p.year}`}>{leavePartInWords(p, t, i18n.language, negativeOk, startMonth)}</Body>
                 ))
               : null}
             {insufficient ? (
               <Body testID="leave-preview-insufficient">
-                {shortYears.length && shown.value.afterApproval >= 0 ? t('leave.insufficientYear', { years: shortYears.map((p) => p.year).join(', ') }) : t('leave.insufficient')}
+                {shortYears.length && shown.value.afterApproval >= 0 ? t('leave.insufficientYear', { years: shortYears.map((p) => leaveYearLabel(p.year, startMonth)).join(', ') }) : t('leave.insufficient')}
               </Body>
             ) : null}
             {shown.value.overlapping ? <Body testID="leave-preview-overlap">{t('leave.overlapping')}</Body> : null}
@@ -311,7 +313,7 @@ function OfflineBalance({ balances, typeCode, years, startMonth }: { balances: L
   const latest = mine.reduce<LeaveBalanceRow | null>((a, b) => (!a || b.year > a.year ? b : a), null);
   const latestLine = (b: LeaveBalanceRow) => (
     <Body muted key="latest" testID="leave-preview-last-known">
-      {b.available < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-b.available, i18n.language), year: b.year }) : t('leave.lastKnown', { n: formatDecimal(b.available, i18n.language), year: b.year })}
+      {b.available < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-b.available, i18n.language), year: leaveYearLabel(b.year, startMonth) }) : t('leave.lastKnown', { n: formatDecimal(b.available, i18n.language), year: leaveYearLabel(b.year, startMonth) })}
     </Body>
   );
   const lines: ReactElement[] = [];
@@ -322,14 +324,14 @@ function OfflineBalance({ balances, typeCode, years, startMonth }: { balances: L
       const left = row.available - onPhone;
       lines.push(
         <Body muted key={`k-${year}`} testID="leave-preview-last-known">
-          {left < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-left, i18n.language), year }) : t('leave.lastKnown', { n: formatDecimal(left, i18n.language), year })}
+          {left < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-left, i18n.language), year: leaveYearLabel(year, startMonth) }) : t('leave.lastKnown', { n: formatDecimal(left, i18n.language), year: leaveYearLabel(year, startMonth) })}
         </Body>,
       );
       if (onPhone > 0) lines.push(<Body muted key={`q-${year}`} testID={`leave-preview-queued-${year}`}>{t('leave.queuedTakenOff', { n: formatDecimal(onPhone, i18n.language) })}</Body>);
     } else if (latest && year > latest.year) {
       // the newest balance the phone knows is said once, then that this year has not begun
       if (!years.includes(latest.year) && !lines.some((l) => l.key === 'latest')) lines.push(latestLine(latest));
-      lines.push(<Body muted key={`n-${year}`} testID="leave-preview-not-opened">{t('leave.notOpenedOffline', { year })}</Body>);
+      lines.push(<Body muted key={`n-${year}`} testID="leave-preview-not-opened">{t('leave.notOpenedOffline', { year: leaveYearLabel(year, startMonth) })}</Body>);
     }
   }
   if (!lines.length && latest) lines.push(latestLine(latest));

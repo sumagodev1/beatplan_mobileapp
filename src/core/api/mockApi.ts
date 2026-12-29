@@ -982,6 +982,17 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return field.trackingConsent(body);
     },
+    // sample data: the organization does not draw routes on roads
+    async routeSharing() {
+      online();
+      await wait();
+      return { available: false, textVersion: '2026-12-roads-v1', accepted: null, at: null };
+    },
+    async answerRouteSharing(body) {
+      online();
+      await wait();
+      return { available: false, textVersion: body.textVersion, accepted: body.accepted, at: new Date().toISOString() };
+    },
     async notifications(params) {
       online();
       await wait();
