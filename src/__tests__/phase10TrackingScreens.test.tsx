@@ -368,6 +368,29 @@ describe('field work + tracking', () => {
       await i18n.changeLanguage('en');
     });
   });
+  it('P11-C58: a changed accuracy limit reaches the running tracker (new options), points already kept stay; the same policy starts nothing', async () => {
+    useApp.setState({ bootstrap: boot(false) });
+    const start = jest.spyOn(mocks.background, 'start');
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.mock.calls[0]![0]).toMatchObject({ mode: 'PERIODIC', accuracy: 'BALANCED' }); // limit 100 m
+    await store.append([{ t: new Date().toISOString(), lat: 19.9, lng: 73.7, acc: 12, speed: null, heading: null, isMock: false, battery: null, provider: 'mock' as const }]);
+    const kept = await store.count();
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    useApp.setState({ trackingConfig: { ...CONFIG, accuracyThresholdM: 50 } });
+    await act(async () => {
+      await actions.syncTracking();
+    });
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(start.mock.calls[1]![0]).toMatchObject({ mode: 'PERIODIC', accuracy: 'HIGH' });
+    expect(await store.count()).toBe(kept);
+    expect(useApp.getState().tracker).toMatchObject({ running: true, reason: null });
+  });
   it('location not allowed → foreground only, status says why with a way to the permission centre', async () => {
     useApp.setState({ bootstrap: boot(false) });
     mocks.permissions.answer.location = { state: 'denied', canAskAgain: false };

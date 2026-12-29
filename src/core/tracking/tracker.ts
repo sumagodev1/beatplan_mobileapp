@@ -41,12 +41,30 @@ export function trackingDecision(config: TrackingConfig | null, day: TrackDay, o
   return { run: true, mode };
 }
 
+/**
+ * P11-C58: the accuracy BALANCED aims at on Android (PRIORITY_BALANCED_POWER_ACCURACY, "block level") and on iOS
+ * (kCLLocationAccuracyHundredMeters). A platform fact, not a business rule: the limit itself is the policy's
+ * `gps.accuracyThresholdM` that comes with the tracking configuration. The phone saw 4 points in 80 minutes, each at
+ * exactly 100 m, against the server's default limit of 50 m: none was used and no route was drawn.
+ */
+export const BALANCED_AIM_M = 100;
+/**
+ * P11-C58: what the background task asks the OS for. LIVE: HIGH. Otherwise HIGH when the policy's limit is under what
+ * BALANCED aims at (points of BALANCED would be thrown away), BALANCED when the limit is 100 m or more. A limit the
+ * configuration does not carry (an older or malformed answer) is not guessed: HIGH, so no point is lost to it.
+ */
+export function trackingAccuracy(mode: BackgroundConfig['mode'], accuracyThresholdM: number | null | undefined): BackgroundConfig['accuracy'] {
+  if (mode === 'LIVE') return 'HIGH';
+  if (typeof accuracyThresholdM !== 'number' || !Number.isFinite(accuracyThresholdM)) return 'HIGH';
+  return accuracyThresholdM < BALANCED_AIM_M ? 'HIGH' : 'BALANCED';
+}
+
 /** OS settings of the background task for a policy (PERIODIC: periodicMinutes, LIVE: liveSeconds; defaults 15 min / 60 s). */
 export function backgroundConfigFor(config: TrackingConfig, mode: BackgroundConfig['mode'], texts: { title: string; body: string }): BackgroundConfig {
   // Android report 1 K6: one rule for what is recorded and for what the location notice says (recordingIntervalSec)
   const intervalSec = recordingIntervalSec({ ...config, mode }) ?? DEFAULT_PERIODIC_MINUTES * 60;
   // P10-S7: the distance filter is what iOS records by (it ignores the interval); Android uses the interval alone.
-  return { mode, intervalSec, distanceFilterM: IOS_DISTANCE_FILTER_M, notificationTitle: texts.title, notificationBody: texts.body };
+  return { mode, intervalSec, distanceFilterM: IOS_DISTANCE_FILTER_M, accuracy: trackingAccuracy(mode, config.accuracyThresholdM), notificationTitle: texts.title, notificationBody: texts.body };
 }
 
 /** The next time (ms) the decision may change by the clock alone (window start / end), for a re-check timer. */

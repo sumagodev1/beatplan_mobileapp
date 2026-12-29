@@ -72,6 +72,11 @@ export type BackgroundConfig = {
   /** Seconds between samples (PERIODIC: periodicMinutes·60, LIVE: liveSeconds). */
   intervalSec: number;
   distanceFilterM: number;
+  /**
+   * P11-C58: what the OS is asked for. HIGH (about 10 m, GPS) when the policy's accuracy limit is below what BALANCED
+   * aims at (about 100 m, mostly network / Wi-Fi), else BALANCED; LIVE is always HIGH (core/tracking/tracker.ts).
+   */
+  accuracy: 'HIGH' | 'BALANCED';
   notificationTitle: string;
   notificationBody: string;
 };

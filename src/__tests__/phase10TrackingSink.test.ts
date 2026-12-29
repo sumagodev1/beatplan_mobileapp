@@ -18,7 +18,7 @@ const sample = (iso: string): BackgroundSample => ({ t: iso, lat: 19.9, lng: 73.
 const T0 = Date.parse('2026-12-23T08:00:00Z');
 let store: MemorySampleStore;
 let mocks: MockAdapters;
-const BG = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 0, notificationTitle: 't', notificationBody: 'b' };
+const BG = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 0, accuracy: 'BALANCED' as const, notificationTitle: 't', notificationBody: 'b' };
 
 beforeEach(async () => {
   resetBackgroundHub();

@@ -248,7 +248,7 @@ describe.each(scenarios)('adapter contract — $name', (sc) => {
   it('background: refuses to start without location', async () => {
     const n = sc.make();
     sc.setLocation('denied');
-    await expect(n.background.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' })).rejects.toBeInstanceOf(DevicePermissionError);
+    await expect(n.background.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: 't', notificationBody: 'b' })).rejects.toBeInstanceOf(DevicePermissionError);
   });
 });
 
@@ -308,14 +308,14 @@ describe('real adapters — specifics', () => {
     expect(await real.createExpoPush({ expoProjectId: null, useExpoToken: false }).getToken()).toBeNull();
   });
   it('background (expo) starts the task with the §2.2 options and stops it', async () => {
-    await realBg.expoBackgroundLocation.start({ mode: 'LIVE', intervalSec: 30, distanceFilterM: 50, notificationTitle: 'T', notificationBody: 'B' });
+    await realBg.expoBackgroundLocation.start({ mode: 'LIVE', intervalSec: 30, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: 'T', notificationBody: 'B' });
     const [name, opts] = ExpoLocation.startLocationUpdatesAsync!.mock.calls.at(-1)!;
     expect(name).toBe('beatplan-background-location');
     expect(opts).toEqual(expect.objectContaining({ accuracy: 4, timeInterval: 30_000, distanceInterval: 50, pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true }));
     expect(opts.foregroundService).toEqual(expect.objectContaining({ notificationTitle: 'T', killServiceOnDestroy: false }));
-    expect(realBg.expoTaskOptions({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' }).accuracy).toBe(3);
+    expect(realBg.expoTaskOptions({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: '', notificationBody: '' }).accuracy).toBe(3);
     // Review LOW 12: Android is time-driven (a person standing still still sends positions); iOS keeps the filter.
-    const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' };
+    const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED' as const, notificationTitle: '', notificationBody: '' };
     expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, distanceInterval: 0 });
     // Simulator round 3 T1: the OS holds positions at most a minute (they are lost when updates stop); the policy
     // interval stays the density of points
@@ -329,7 +329,7 @@ describe('real adapters — specifics', () => {
     expect(ExpoLocation.stopLocationUpdatesAsync).toHaveBeenCalled();
   });
   it('licensed SDK mockStub refuses with NOT_CONFIGURED', async () => {
-    await expect(licensedSdkLocation.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' })).rejects.toBeInstanceOf(NotConfiguredError);
+    await expect(licensedSdkLocation.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: '', notificationBody: '' })).rejects.toBeInstanceOf(NotConfiguredError);
     expect(await licensedSdkLocation.status()).toEqual({ running: false, provider: 'licensed', lastError: 'NOT_CONFIGURED' });
   });
 });
@@ -356,7 +356,7 @@ describe('mocks — scripting', () => {
     const got: number[] = [];
     m.background.onSamples((s) => void got.push(s.length));
     expect(await m.background.emitSamples(3)).toEqual([]);
-    await m.background.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: '', notificationBody: '' });
+    await m.background.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: '', notificationBody: '' });
     expect((await m.background.status()).running).toBe(true);
     await m.background.emitSamples(3);
     const errs: string[] = [];
