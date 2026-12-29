@@ -2151,13 +2151,13 @@ export const actions = {
   },
 
   async logout(wipe = true) {
-    const openDay = await openDayAtSignOut();
     await tellServerSessionEnded(await secure.get(KEYS.refreshToken));
     accessToken = null;
     registerKey = null;
     newSessionEpoch();
     engine.pause();
     await stopTrackerInTurn('LOGGED_OUT');
+    const openDay = await openDayAtSignOut();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
@@ -4526,9 +4526,9 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     accessToken = null;
     newSessionEpoch();
     engine.pause();
-    const openDay = await openDayAtSignOut();
     // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
     await stopTrackerInTurn('LOGGED_OUT');
+    const openDay = await openDayAtSignOut();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);
