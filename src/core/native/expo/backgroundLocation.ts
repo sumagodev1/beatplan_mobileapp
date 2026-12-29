@@ -46,7 +46,9 @@ export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.
     accuracy: high ? Location.Accuracy.High : Location.Accuracy.Balanced,
     timeInterval: ms,
     distanceInterval: os === 'android' && config.mode !== 'GEOFENCE' ? 0 : config.distanceFilterM,
-    deferredUpdatesInterval: Math.min(ms, MAX_HOLD_MS),
+    // Android compares a position with the last one it delivered, and the first one after a start with itself: behind the
+    // screen that first one waited a whole interval. At a minute or more apart holding back saves nothing.
+    deferredUpdatesInterval: os === 'android' && ms >= MAX_HOLD_MS ? 0 : Math.min(ms, MAX_HOLD_MS),
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     activityType: Location.ActivityType.Other,

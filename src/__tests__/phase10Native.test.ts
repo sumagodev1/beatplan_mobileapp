@@ -318,8 +318,9 @@ describe('real adapters — specifics', () => {
     const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED' as const, notificationTitle: '', notificationBody: '' };
     expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, distanceInterval: 0 });
     // Simulator round 3 T1: the OS holds positions at most a minute (they are lost when updates stop); the policy
-    // interval stays the density of points
-    for (const os of ['ios', 'android']) expect(realBg.expoTaskOptions(periodic, os)).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: realBg.MAX_HOLD_MS });
+    // interval stays the density of points; Android holds nothing at a minute or more apart (p11AfterBuild)
+    expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: realBg.MAX_HOLD_MS });
+    expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: 0 });
     expect(realBg.MAX_HOLD_MS).toBe(60_000);
     expect(realBg.expoTaskOptions({ ...periodic, mode: 'LIVE', intervalSec: 20 }, 'ios').deferredUpdatesInterval).toBe(20_000);
     expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ distanceInterval: 50 });
