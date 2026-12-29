@@ -201,8 +201,10 @@ const TeamCard = memo(function TeamCard() {
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const teamVersion = useApp((s) => s.teamVersion);
+  const authz = useApp((s) => s.bootstrap?.authzVersion ?? 0);
   const asOf = useAsOf();
-  const view = useCachedRead(() => actions.teamSummary(), [teamVersion]);
+  // a change of role or scope while Home is open asks again, as team.changed does
+  const view = useCachedRead(() => actions.teamSummary(), [teamVersion, authz]);
   useRefreshOnFocus(view.reload);
   const d = view.data;
   const row = (key: string, n: number | undefined, tone: Tone): Figure[] => (n ? [{ key, label: t(`fieldScreens.home.team.${key}`), value: formatCount(n, i18n.language), tone }] : []);

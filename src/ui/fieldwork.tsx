@@ -5,7 +5,7 @@
  * thumbnails, remove before queueing).
  */
 import { resolveUri } from '../core/fieldwork/fileUri';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, useRef } from 'react';
 import { Alert, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
@@ -36,8 +36,12 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
   const key = `${depsKey}:${online}`;
   const [state, setState] = useState<{ key: string; depsKey: string; res: CachedResult<T> } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const asked = useRef('');
   const fetchNow = useCallback(
-    () => load().then((res) => setState({ key, depsKey, res })),
+    () => {
+      asked.current = key;
+      return load().then((res) => { if (asked.current === key) setState({ key, depsKey, res }); });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` is re-created each render; the deps say when to refetch
     [key],
   );

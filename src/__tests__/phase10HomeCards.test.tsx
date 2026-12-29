@@ -146,6 +146,14 @@ describe('figures', () => {
     expect(within(await screen.findByTestId('home-approvals-waiting')).getByText('1')).toBeTruthy();
     expect(screen.getByTestId('home-leave').props.accessibilityLabel).toBe('Leave balance, Casual leave 4.5');
   });
+  it('review of 0b6ee8c #4: a change of role or scope while Home is open asks the team figures again', async () => {
+    render(<HomeScreen />);
+    await screen.findByTestId('home-team-checkedIn');
+    const n = jest.mocked(actions.teamSummary).mock.calls.length;
+    const b = useApp.getState().bootstrap!;
+    await act(async () => useApp.setState({ bootstrap: { ...b, authzVersion: (b.authzVersion ?? 0) + 1 } }));
+    expect(jest.mocked(actions.teamSummary).mock.calls.length).toBeGreaterThan(n);
+  });
   it('backend 3e8f562: team visits done = planned done of planned, unplanned apart', async () => {
     jest.mocked(actions.teamSummary).mockResolvedValue(cached({ ...TEAM, visits: { ...TEAM.visits!, done: 6, plannedDone: 4, unplannedDone: 2 } }));
     render(<HomeScreen />);

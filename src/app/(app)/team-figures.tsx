@@ -45,11 +45,13 @@ function TeamFiguresScreen() {
   const online = useApp((s) => s.online);
   const [period, setPeriod] = useState<TeamFigurePeriod>('THIS_WEEK');
   const [teamId, setTeamId] = useState<string | null>(null);
+  // review of 0b6ee8c #4: a change of role, permission or scope while the screen is open asks again (figures and picker)
+  const authz = useApp((s) => s.bootstrap?.authzVersion ?? 0);
   const q = { period, teamId };
-  const read = useCachedRead<TeamFigures>(() => actions.teamFigures(q), [period, teamId]);
+  const read = useCachedRead<TeamFigures>(() => actions.teamFigures(q), [period, teamId, authz]);
   const teams = useCachedRead<FilterOptions>(
     () => actions.teamFilterOptions().then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error })),
-    [],
+    [authz],
   );
   const data = read.data;
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
@@ -121,8 +123,15 @@ function PeopleList({ first, query, currency }: { first: KpiBreakdown; query: { 
   const [error, setError] = useState<unknown>(null);
   const key = `${query.period}:${query.teamId ?? ''}:${first.generatedAt}`;
   const extra = more.key === key ? more : { key, rows: [], page: 1 };
-  const rows = [...first.rows, ...extra.rows];
-  const hasMore = rows.length < first.pagination.total;
+  // review of 0b6ee8c: a person who moved between pages while paging is listed once (first page wins)
+  const seen = new Set<string>();
+  const rows = [...first.rows, ...extra.rows].filter((r) => {
+    const id = r.key.kind === 'DAY' ? `day:${r.key.date}` : `${r.key.kind}:${r.key.id}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const hasMore = extra.page * first.pagination.pageSize < first.pagination.total;
   const codes = first.columns.map((c) => c.code);
   const cell = (v: KpiValue | undefined) => (v && v.value !== null ? tileFigure(v.value, v.unit, ctx) : '—');
   const why = (v: KpiValue | undefined) => (v && v.value === null ? reasonText(v, (k, o) => t(k, o)) : null);
@@ -146,7 +155,7 @@ function PeopleList({ first, query, currency }: { first: KpiBreakdown; query: { 
         if (r.key.kind === 'DAY') return null;
         const person = r.key;
         const open = person.kind === 'USER' && !person.inactive;
-        const line = first.columns.map((c, i) => `${c.label}: ${cell(r.values[i])}`).join(' · ');
+        const line = first.columns.map((c) => `${c.label}: ${cell(r.values.find((v) => v.code === c.code))}`).join(' · ');
         return (
           <Card
             key={person.id}
