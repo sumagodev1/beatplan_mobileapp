@@ -13,6 +13,7 @@ import type { NewFileRef } from '../../core/fieldwork/files';
 import { masterKeysOf } from './FormRenderer';
 import { localize } from './formText';
 import type { FormFilesValue } from './mediaFields';
+import { useFrontInterval } from '../useFrontInterval';
 
 export const AUTOSAVE_MS = 2000;
 
@@ -113,18 +114,19 @@ export function useFormSession(opts: { draftKey: string; initial: FormValues | n
 
   useEffect(() => {
     if (!ready) return;
-    const timer = setInterval(() => void flush(), AUTOSAVE_MS);
     // Android report 1 (seen once): a choice made less than AUTOSAVE_MS before the app was swiped away was not in the
     // draft. Leaving the app (recents, home, screen off) saves at once.
     const away = AppState.addEventListener('change', (st) => {
       if (st !== 'active') void flush();
     });
     return () => {
-      clearInterval(timer);
       away.remove();
       void flush();
     };
   }, [ready, flush]);
+
+  // behind the screen only while the save at leaving has not worked
+  useFrontInterval(flush, AUTOSAVE_MS, ready, () => dirty.current);
 
   const set = useCallback((key: string, v: unknown) => {
     dirty.current = true;
