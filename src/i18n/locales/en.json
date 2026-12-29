@@ -2548,6 +2548,12 @@
       "OTHER": "Changed"
     }
   },
+  "navigate": {
+    "action": "Navigate",
+    "to": "Directions to {{name}}",
+    "failedTitle": "No map app found",
+    "failedBody": "Install Google Maps or another map app, then try again."
+  },
   "map": {
     "title": "My day on the map",
     "listMode": "Your organization has not set up the map yet. Your location points are listed below.",

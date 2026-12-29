@@ -76,6 +76,8 @@ compares the list of notifications runs only when this variable is set.
 For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be an address the phone can reach (e.g.
 `http://<mac-ip>:3000`), because photo / file upload links come from the server.
 
+Navigate (`src/core/map/navigate.ts`): opens the phone's own map app at the customer's saved position. It needs no map key.
+
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
