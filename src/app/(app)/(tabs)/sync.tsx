@@ -621,11 +621,23 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
   // Phase 11: an attendance change is never offered for removal before the day states are read (a check-out whose
   // check-in keeps it would briefly show the ordinary Remove)
   const removable = !keepsCheckOut && !(op.entity === 'attendance' && !statesLoaded) && (settledCheckIn || (canDiscard(op) && !leftScopeIssue(op) && !evidenceResolvable(evidenceMissing(op)) && !closedDayOp(op) && !completion && !behindCorrection && !waitsCorrection && !applied));
-  const confirmDiscardUnsendable = () =>
-    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
+  // Coordinator 2026-12-29: refused work exists only on this phone — what Remove deletes for good is said plainly first
+  // (read with the card, so the question opens at once).
+  const lossRead = useLocalQuery(async () => (removable ? actions.unsendableLoss(op.operationId).catch(() => null) : null), [op.operationId, removable, op.updatedAt]);
+  const confirmDiscardUnsendable = () => {
+    const loss = lossRead.data ?? { files: 0, notes: false };
+    const lossText = loss.files && loss.notes
+      ? t('sync.discardLossBoth', { count: loss.files })
+      : loss.files
+        ? t('sync.discardLossFiles', { count: loss.files })
+        : loss.notes
+          ? t('sync.discardLossNotes')
+          : null;
+    Alert.alert(t('sync.discardConfirmTitle'), [t('sync.discardUnsendableBody'), lossText, dependents ? t('sync.discardWithDependents', { count: dependents }) : null, changeText()].filter(Boolean).join('\n\n'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sync.discardConfirm'), style: 'destructive', onPress: () => void actions.discardUnsendableOp(op.operationId).catch(() => Alert.alert(t('sync.discardConfirmTitle'), t('sync.discardNeedsConnection'))) },
     ]);
+  };
   // PHASE7 §11.7.4: refused until evidence is added (details.missing: gps / comment): said readably, added here.
   const missing = evidenceMissing(op);
   const p = op.payload as Record<string, unknown>;
@@ -1001,6 +1013,11 @@ function FilesCard() {
     [counts.pending, counts.failed, counts.missing],
   );
   const missing = { data: (files.data ?? []).filter((f) => f.status === 'LOCAL_MISSING') };
+  // P11-C49: waiting files held by a change the server refused for good — said why, with the way to that change.
+  const refusedOps = useApp((s) => s.counts.failed);
+  const behind = useLocalQuery(() => (counts.pending ? actions.filesBehindRefusal() : Promise.resolve(new Map<string, { entity: string; entityId: string }>())), [counts.pending, refusedOps]);
+  const behindCount = behind.data?.size ?? 0;
+  const behindVisits = [...new Set([...(behind.data?.values() ?? [])].filter((b) => b.entity === 'visit').map((b) => b.entityId))];
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
   async function retryOne(id: string) {
@@ -1049,6 +1066,7 @@ function FilesCard() {
           {counts.failed ? <Body testID="sync-files-failed">{t('files.failed', { count: counts.failed })}</Body> : null}
           {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
           {counts.missing ? <Body muted testID="sync-files-missing-help">{t('files.missingHelp')}</Body> : null}
+          {behindCount ? <Body testID="sync-files-behind-refused">{t('files.behindRefused', { count: behindCount })}</Body> : null}
           {counts.held ? <Body muted testID="sync-files-held">{t('files.heldModule', { count: counts.held })}</Body> : null}
           {result ? (
             <Body testID="sync-files-retry-result">
@@ -1067,6 +1085,7 @@ function FilesCard() {
           {f.status !== 'FAILED' && (f.unconfirmedTries ?? 0) >= FILE_UNCONFIRMED_NOTE_AFTER ? (
             <Body muted testID={`sync-file-${f.id}-unconfirmed`}>{t('files.unconfirmed', { count: f.unconfirmedTries ?? 0 })}</Body>
           ) : null}
+          {behind.data?.has(f.id) ? <Body muted testID={`sync-file-${f.id}-refused`}>{t('files.waitsRefused')}</Body> : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { reason: t(fileReasonKey(f.lastError, (k) => i18n.exists(k))) })}</Body> : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-code`} style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: f.lastError })}</Body> : null}
           {f.status === 'FAILED' ? <Button testID={`sync-file-${f.id}-retry`} variant="ghost" icon="refresh" title={t('common.retry')} disabled={!online} loading={rowBusy === f.id} onPress={() => void retryOne(f.id)} /> : null}
@@ -1074,6 +1093,9 @@ function FilesCard() {
         </View>
       ))}
       {(files.data?.length ?? 0) > MAX_FILE_ROWS ? <Body muted testID="sync-files-more">{t('files.more', { count: (files.data?.length ?? 0) - MAX_FILE_ROWS })}</Body> : null}
+      {behindVisits.filter((id) => !visitIds.includes(id)).map((id) => (
+        <Button key={`refused-${id}`} testID={`sync-files-refused-visit-${id}`} variant="secondary" icon="visit" title={t('files.openRefusedVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
+      ))}
       {visitIds.map((id) => (
         <Button key={id} testID={`sync-files-open-visit-${id}`} variant="secondary" icon="visit" title={t('files.retakeVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
       ))}

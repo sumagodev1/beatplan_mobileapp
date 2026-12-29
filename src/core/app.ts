@@ -2908,6 +2908,40 @@ export const actions = {
   async evidenceFiles() {
     return new SqliteFileRefStore(getDb).listAll();
   },
+  /**
+   * P11-C49 (coordinator, 2026-12-29): files still waiting to upload whose record has a change the server refused for
+   * good — they are not sent while that change is on the phone (correct it and send again, or remove it). File id →
+   * the record (entity + id) the person opens to deal with it.
+   */
+  async filesBehindRefusal(): Promise<Map<string, { entity: string; entityId: string }>> {
+    const refused = new Map<string, string>();
+    for (const o of await engine.listOperations()) if (refusedForGood(o) && !refused.has(o.entityId)) refused.set(o.entityId, o.entity);
+    const out = new Map<string, { entity: string; entityId: string }>();
+    if (!refused.size) return out;
+    for (const f of await new SqliteFileRefStore(getDb).listAll()) {
+      const owner = ownerOf(f);
+      const entity = owner ? refused.get(owner) : undefined;
+      if (f.status === 'PENDING_UPLOAD' && owner && entity) out.set(f.id, { entity, entityId: owner });
+    }
+    return out;
+  },
+  /**
+   * What "Remove" of a refused change deletes for good (with the changes that wait on it): its photos / files not on
+   * the server, and whether it carried typed notes. Said in the question before (coordinator, 2026-12-29).
+   */
+  async unsendableLoss(operationId: string): Promise<{ files: number; notes: boolean }> {
+    const all = await engine.listOperations();
+    const op = all.find((o) => o.operationId === operationId);
+    if (!op) return { files: 0, notes: false };
+    const removed = [op, ...(await engine.dependentsOf(operationId))];
+    const ids = new Set(removed.map((r) => r.operationId));
+    const orphaned = new Set<string>();
+    for (const r of removed) if (all.every((o) => o.entityId !== r.entityId || o.status === 'SYNCED' || ids.has(o.operationId))) orphaned.add(r.entityId);
+    const files = filesOfRemovedOps(await new SqliteFileRefStore(getDb).listAll(), removed.map((r) => r.payload), orphaned);
+    const typed = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+    const notes = removed.some((r) => ['notes', 'comment', 'remarks'].some((k) => typed((r.payload as Record<string, unknown>)[k])));
+    return { files: files.length, notes };
+  },
 
   // ---------- PHASE10 N.9: capture → process → store → hash (core/media/capture.ts) ----------
   /** null = cancelled. Throws DevicePermissionError / CaptureRefused (the screen explains both). */

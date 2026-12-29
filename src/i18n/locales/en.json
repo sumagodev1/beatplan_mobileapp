@@ -665,7 +665,12 @@
       "removeComment": "If the server does not have this comment, its text is gone for good.",
       "removeProfile": "If the server does not have this correction request, it is gone for good and you will have to send it again.",
       "waitsBehind": "Waits until you decide about an earlier comment that could not be confirmed."
-    }
+    },
+    "discardLossBoth_one": "Its notes and 1 photo or file are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
+    "discardLossBoth_other": "Its notes and {{count}} photos or files are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
+    "discardLossFiles_one": "1 photo or file of it is deleted from this phone for good. The office has not received it. Tell your {{manager}} before you remove it.",
+    "discardLossFiles_other": "{{count}} photos or files of it are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
+    "discardLossNotes": "Its notes are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -1975,7 +1980,11 @@
       "NOT_FOUND": "The record this file belongs to was not found on the server."
     },
     "unconfirmed_one": "The server has not confirmed this file after {{count}} try. The app keeps trying; the file stays on this phone until it is confirmed.",
-    "unconfirmed_other": "The server has not confirmed this file after {{count}} tries. The app keeps trying; the file stays on this phone until it is confirmed."
+    "unconfirmed_other": "The server has not confirmed this file after {{count}} tries. The app keeps trying; the file stays on this phone until it is confirmed.",
+    "behindRefused_one": "1 of them waits for a change the server refused. It is not sent until that change is corrected and sent again, or removed.",
+    "behindRefused_other": "{{count}} of them wait for changes the server refused. They are not sent until those changes are corrected and sent again, or removed.",
+    "waitsRefused": "Waits for a change the server refused (listed under Changes). Correct it and send it again, or remove it.",
+    "openRefusedVisit": "Open the {{visit}} of the refused change"
   },
   "flags": {
     "OUTSIDE_GEOFENCE": "Outside the work area",
