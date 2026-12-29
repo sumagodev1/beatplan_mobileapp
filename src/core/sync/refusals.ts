@@ -1,6 +1,6 @@
 /** Refused sync ops the user cannot fix by retrying (Sync centre › Issues): what they need instead. */
 import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
-import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, permanentRefusal, type OutboxOperation } from './types';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, permanentRefusal, type OutboxOperation } from './types';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED } from './syncEngine';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
@@ -91,6 +91,8 @@ const OWN_FLOW: ReadonlySet<string> = new Set([DUPLICATE_SUSPECTED, DEPENDENCY_M
  */
 export function canDiscard(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   if (op.status !== 'FAILED' || !op.lastErrorCode) return false;
+  // P11-C49: handed-over work is on the server (kept for the office) — "Seen", never Remove
+  if (handedOver(op)) return false;
   // Simulator round 4 H1: the only copy of a check-in is never offered for removal (unless the server has its own).
   if (checkInDuplicate(op) && !checkInOnServer(op)) return false;
   return !OWN_FLOW.has(op.lastErrorCode);

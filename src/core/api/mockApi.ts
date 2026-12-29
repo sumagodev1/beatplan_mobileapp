@@ -1097,6 +1097,12 @@ export function createMockApi(deps: {
       await wait();
       return parseEntityRecords(await field.entityRecords(key, q ?? {}));
     },
+    // P11-C49: the demo organization hands nothing over — an empty list (tests set rows through the spy)
+    async handoverConflicts() {
+      online();
+      await wait();
+      return [];
+    },
     async entityRecord(key, id) {
       online();
       await wait();

@@ -671,7 +671,26 @@
     "discardLossFiles_one": "1 photo or file of it is deleted from this phone for good. The office has not received it. Tell your {{manager}} before you remove it.",
     "discardLossFiles_other": "{{count}} photos or files of it are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
     "discardLossNotes": "Its notes are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
-    "discardLossUnknown": "What this change carries (notes, photos) could not be checked. Whatever it carries is deleted from this phone for good, and the office has not received it. Tell your {{manager}} before you remove it."
+    "discardLossUnknown": "What this change carries (notes, photos) could not be checked. Whatever it carries is deleted from this phone for good, and the office has not received it. Tell your {{manager}} before you remove it.",
+    "handedOver": "This {{visit}} was handed to {{name}} on {{date}}. Your work was sent to the office and is kept.",
+    "handedOverNoDate": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept.",
+    "handedOverNoName": "This {{visit}} was handed to someone else on {{date}}. Your work was sent to the office and is kept.",
+    "handedOverPlain": "This {{visit}} was handed to someone else. Your work was sent to the office and is kept.",
+    "handedOverOk": "Seen",
+    "handedOverSeen": "Seen. It leaves this list once its photos and files are sent.",
+    "handoverList": {
+      "title": "Work on handed-over {{visits}}",
+      "help": "Kept for the office, which decides about it. Nothing to do here.",
+      "mine": "Your work — the {{visit}} went to {{name}}",
+      "theirs": "Work by {{name}} on your {{visit}}",
+      "someone": "someone else",
+      "cause": {
+        "STARTED": "The {{visit}} had already been started by the new person.",
+        "AFTER_HANDOVER": "The work was done after the hand-over.",
+        "TIME_REFUSED": "The phone's clock was too far off to tell when it was done.",
+        "NOT_ACCEPTED": "The {{visit}} could not take this work any more."
+      }
+    }
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -880,7 +899,9 @@
       "BEFORE_LAST_EVENT_BREAK_START": "Your check-out ({{checkOutAt}}) is earlier than the break you started at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
       "BEFORE_LAST_EVENT_BREAK_END": "Your check-out ({{checkOutAt}}) is earlier than the end of your break at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
       "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
-      "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in."
+      "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in.",
+      "HANDED_OVER": "This {{visit}} was handed to someone else. Your work was sent to the office and is kept.",
+      "HANDED_OVER_name": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "INSUFFICIENT_BALANCE_yearNotOpened": "Not enough {{leave}} balance: {{year}} has not started and its days are not added yet. Ask your admin to add the days for {{year}}.",

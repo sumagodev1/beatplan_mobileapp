@@ -282,6 +282,13 @@ export type PushErrorDetails = {
   radiusM?: number;
   /** Backend 9a47ef3: REJECTED FORBIDDEN that a resend can never turn into an acceptance (see permanentForbidden). */
   permanent?: boolean;
+  /** P11-C49 CONFLICT HANDED_OVER: to whom the visit went, when, and the server's conflict record. */
+  toUserId?: string;
+  toUserName?: string | null;
+  handedOverAt?: string;
+  conflictId?: string;
+  /** Phone-only: when the person marked handed-over work as seen (never sent). */
+  seenAt?: string;
 };
 
 /**
@@ -314,6 +321,20 @@ export function permanentForbidden(code: string | null | undefined, details: unk
 export function permanentRefusal(code: string | null | undefined, details: unknown): boolean {
   if (details && typeof details === 'object' && (details as Record<string, unknown>).permanent === true) return true;
   return permanentForbidden(code, details);
+}
+/**
+ * P11-C49: work on a visit that was handed to someone else meanwhile. The server keeps it (sent to the office as a
+ * conflict record) and answers CONFLICT { reason: HANDED_OVER, permanent, toUserName, handedOverAt, conflictId }; the
+ * engine keeps it as FAILED (no server copy to choose). Nothing to fix: the person sees it, then it goes.
+ */
+export const HANDED_OVER = 'HANDED_OVER';
+export function handedOver(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  const d = op.lastErrorDetails as Record<string, unknown> | null | undefined;
+  return op.status === 'FAILED' && op.lastErrorCode === 'CONFLICT' && d?.reason === HANDED_OVER;
+}
+/** …and the person has seen it (Sync › "Seen"): no longer something to deal with; it goes once its files are sent. */
+export function handedOverSeen(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails'>): boolean {
+  return handedOver(op) && typeof (op.lastErrorDetails as Record<string, unknown> | null)?.seenAt === 'string';
 }
 /** A queued op whose dependency the server refused: never sent on its own; shown and removable with it. */
 export const DEPENDENCY_REFUSED = 'DEPENDENCY_REFUSED';

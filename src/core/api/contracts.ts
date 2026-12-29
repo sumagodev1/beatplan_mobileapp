@@ -1,4 +1,5 @@
 import type { RouteSharing, RouteSharingAnswer } from '../tracking/routeSharing';
+import type { HandoverConflict } from '../fieldwork/handover';
 import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
@@ -375,6 +376,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
   // ---- PHASE10 N.11 (Phase 9 server routes; shapes in core/fieldwork/reads.ts) ----
   /** GET /files/purposes → FilePurposeView[] (mime + size the server enforces; checked before queueing). */
   filePurposes(): Promise<PurposeRule[]>;
+  /** P11-C49: GET /mobile/visits/handover-conflicts (first page) → rows the phone reads. */
+  handoverConflicts(): Promise<HandoverConflict[]>;
   /** GET /mobile/leave → MobileLeave (balances, requests, types, policy). */
   myLeave(): Promise<MobileLeave>;
   /** GET /mobile/leave/preview → LeavePreview (online only; same evaluation as apply, without the 409s). */

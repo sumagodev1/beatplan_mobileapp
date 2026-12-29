@@ -59,7 +59,8 @@ const handedOver = (op: PushRequestItem): PushResult => ({
 });
 
 describe('P11-C49: the check-in of a handed-over visit is refused for good — what happens to the rest', () => {
-  it('notes and completion still go out; the photos of the visit do not (they wait for a visit with nothing unsent)', async () => {
+  // P11-C49 (server 1ab8f41): the CONFLICT answer HANDED_OVER means "you may upload now" — the visit stays the parent.
+  it('notes and completion still go out, each once; the photo of the visit goes up too (the server takes it)', async () => {
     await actions.attendanceCheckIn(LOC);
     const planned = (await repos.visits.listForDate(todayStr())).find((v) => v.status === 'PLANNED')!;
     expect(planned).toBeTruthy();
@@ -88,7 +89,8 @@ describe('P11-C49: the check-in of a handed-over visit is refused for good — w
     expect(sent.filter((s) => s.startsWith('visit')).length).toBe(2);
 
     const report = await fileQueue.run({ force: true });
-    expect(report.waiting).toBeGreaterThan(0); // the photo never leaves the phone today
+    expect(report.waiting).toBe(0);
+    expect((await actions.evidenceFiles()).filter((f) => f.ownerEntityId === planned.id).map((f) => f.status)).toEqual(['UPLOADED']);
   });
 
   // Coordinator's wider question: the same for other permanent refusals of the completion (the check-in accepted).
@@ -117,6 +119,8 @@ describe('P11-C49: the check-in of a handed-over visit is refused for good — w
     await actions.syncNow(true);
     const complete = (await engine.listOperations()).find((o) => o.entityId === planned.id && o.action === 'complete')!;
     expect(complete.status).toBe('FAILED');
+    // a final answer: the phone keeps its copy of the visit (security review of part B)
+    expect((await repos.visits.get(planned.id))?.status).toBe('COMPLETED');
     expect(sent.filter((x) => x === 'visit complete').length).toBe(1);
     const report = await fileQueue.run({ force: true });
     expect(report.waiting).toBeGreaterThan(0);

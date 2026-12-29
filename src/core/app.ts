@@ -70,7 +70,7 @@ import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerification
 import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from './orgTime';
 import { correctionAllowed, correctionState, trackingHolds, type CorrectionState } from './tracking/holds';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
-import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, handedOverSeen, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitActionWire, type VisitCompletionExtras, type VisitFollowUpWire, type VisitFormWire } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
@@ -106,6 +106,7 @@ import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
   type CorrectionRow, type LeavePreview, type LeavePreviewQuery,
 } from './fieldwork/reads';
+import { parseHandoverConflicts, type HandoverConflict } from './fieldwork/handover';
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
 import { LOCAL_CORRECTIONS, type FieldRecordRow } from './fieldwork/records';
 import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
@@ -842,7 +843,7 @@ async function finishUnfinishedWipe(): Promise<void> {
   await noteWipe(failed + sweep.left);
 }
 
-const fileTransport: FileTransport = {
+export const fileTransport: FileTransport = {
   presign: (body, key) => api.presignUpload(body, key),
   complete: (id, sha256) => api.completeFile(id, sha256),
   get: (id) => api.getFile(id),
@@ -865,19 +866,44 @@ const fileTransport: FileTransport = {
     await verifyPutResponse(res);
   },
 };
+/**
+ * P11-C49: the unsent changes of a record that its files wait for. Work answered HANDED_OVER is on the server (kept
+ * for the office, the visit stays the parent): its files may go now, so it does not count.
+ */
+async function opsHoldingFiles(ownerId: string): Promise<OutboxOperation[]> {
+  return (await engine.unsyncedOpsFor(ownerId)).filter((o) => !handedOver(o));
+}
+/**
+ * P11-C49: handed-over work the person has seen goes from the phone once none of its record's files still waits to
+ * be sent (the server has confirmed them, or they stopped for their own reason, shown under Files). Logged.
+ */
+async function settleHandedOver(): Promise<number> {
+  const seen = (await engine.listOperations()).filter(handedOverSeen);
+  if (!seen.length) return 0;
+  const files = await new SqliteFileRefStore(syncDb).listAll();
+  let n = 0;
+  for (const op of seen) {
+    if (files.some((f) => ownerOf(f) === op.entityId && (f.status === 'PENDING_UPLOAD' || f.status === 'UPLOADING'))) continue;
+    const gone = await engine.discard(op.operationId, handedOverSeen, (o) =>
+      syncRepos.opLog.add('HANDED_OVER_SEEN', o, { userId: get().bootstrap?.user.id ?? null, details: o.lastErrorDetails ?? null }),
+    );
+    if (gone) n++;
+  }
+  return n;
+}
 export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
-    return (await engine.unsyncedOpsFor(ownerId)).length === 0;
+    return (await opsHoldingFiles(ownerId)).length === 0;
   },
   // Review M8: once the server has the bytes the local copy goes — never while a draft or an unsynced op refers to it.
   async onUploaded(f) {
     const uri = resolveUri(f.localUri);
     const owner = ownerOf(f);
-    const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+    const ownerUnsynced = owner ? (await opsHoldingFiles(owner)).length > 0 : false;
     if (!localCopyReleasable(f, ownerUnsynced, (await draftFileUris()).has(uri))) return;
     wipeEvidenceFiles(nativeFs, [uri], { folders: false });
   },
@@ -904,7 +930,7 @@ export async function sweepOrphanEvidence(report?: { left: number }): Promise<nu
     keep.push(...drafts);
     for (const f of await new SqliteFileRefStore(syncDb).listAll()) {
       const owner = ownerOf(f);
-      const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+      const ownerUnsynced = owner ? (await opsHoldingFiles(owner)).length > 0 : false;
       const uri = resolveUri(f.localUri);
       if (!localCopyReleasable(f, ownerUnsynced, drafts.has(uri))) keep.push(uri);
     }
@@ -1419,6 +1445,8 @@ export const actions = {
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await releaseRefusedFormFiles().catch(() => 0);
       if (!report.error) await fileQueue.run().catch(() => undefined);
+      // P11-C49: handed-over work that was seen goes once its files are sent
+      await settleHandedOver().catch(() => 0);
       // PHASE10 §11.9.3: comments after the changes of their tasks.
       if (!report.error) await sendComments().catch(() => undefined);
       // Code review re-check P2: a decision on a correction whose day's points wait on the phone is read with the sync
@@ -3007,7 +3035,7 @@ export const actions = {
     // Review of 86b1d3c (7): also a change in conflict or one the person can fix (it waits for them too), told apart.
     const held = new Map<string, Omit<FileHeldBy, 'name'>>();
     for (const o of await engine.listOperations()) {
-      if (o.status !== 'FAILED' && o.status !== 'CONFLICT') continue;
+      if ((o.status !== 'FAILED' && o.status !== 'CONFLICT') || handedOver(o)) continue;
       const kind: FileHeldBy['kind'] = o.status === 'CONFLICT' ? 'CONFLICT' : refusedForGood(o) ? 'REFUSED' : 'FIXABLE';
       const prev = held.get(o.entityId);
       if (!prev || (prev.kind !== 'REFUSED' && kind === 'REFUSED')) held.set(o.entityId, { entity: o.entity, entityId: o.entityId, kind });
@@ -3357,6 +3385,20 @@ export const actions = {
     await kv.setItem(KEYS.profileRecheck, '1');
     await recheckProfileAfterRemoval();
   },
+  /**
+   * P11-C49: the person has read that their work on a handed-over visit went to the office. It stays listed (marked
+   * seen) until its files are sent, then goes from the phone (logged).
+   */
+  async markHandedOverSeen(operationId: string): Promise<void> {
+    const op = await outboxStore.get(operationId);
+    if (!op || !handedOver(op) || handedOverSeen(op)) return;
+    await outboxStore.update(operationId, { lastErrorDetails: { ...(op.lastErrorDetails ?? {}), seenAt: new Date().toISOString() }, updatedAt: Date.now() });
+    await settleHandedOver().catch(() => 0);
+    await afterLocalWrite();
+  },
+  /** P11-C49: work refused after a hand-over that I sent or that concerns my visit (first page, kept for offline). */
+  handoverConflicts: () =>
+    cachedRead('handoverConflicts', isModuleEnabled(get().bootstrap?.modules, 'visits') && can(get().bootstrap, 'visits.view'), () => api.handoverConflicts(), parseHandoverConflicts) as Promise<{ cached: CachedRead<HandoverConflict[]> | null; error?: unknown }>,
   async retryTaskComment(id: string) {
     await commentQueue.retry(id);
     await afterLocalWrite();
