@@ -1,7 +1,8 @@
 /** Refused sync ops the user cannot fix by retrying (Sync centre › Issues): what they need instead. */
 import { attendanceDayOf, CORRECTION_REASONS } from '../api/errorText';
-import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, permanentRefusal, type OutboxOperation } from './types';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, permanentRefusal, type OutboxOperation } from './types';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED } from './syncEngine';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS } from '../fieldwork/visitRequirements';
 
 export type CorrectionReason = (typeof CORRECTION_REASONS)[number];
 
@@ -91,6 +92,8 @@ const OWN_FLOW: ReadonlySet<string> = new Set([DUPLICATE_SUSPECTED, DEPENDENCY_M
  */
 export function canDiscard(op: Pick<OutboxOperation, 'status' | 'lastErrorCode' | 'lastErrorDetails' | 'payload'> & Partial<Pick<OutboxOperation, 'entity' | 'op'>>): boolean {
   if (op.status !== 'FAILED' || !op.lastErrorCode) return false;
+  // P11-C49: handed-over work is on the server (kept for the office) — "Seen", never Remove
+  if (handedOver(op)) return false;
   // Simulator round 4 H1: the only copy of a check-in is never offered for removal (unless the server has its own).
   if (checkInDuplicate(op) && !checkInOnServer(op)) return false;
   return !OWN_FLOW.has(op.lastErrorCode);
@@ -165,22 +168,33 @@ export function evidenceResolvable(missing: readonly string[] | null): boolean {
  * everything entered before, the person adds what is missing and sends it again.
  */
 export function completionRefusal(
-  op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'>,
+  op: Pick<OutboxOperation, 'entity' | 'op' | 'status' | 'lastErrorCode' | 'lastErrorDetails'> & { payload?: OutboxOperation['payload'] },
   isCompletion: boolean,
 ): { missing: string[]; minutes: { lasted: number; required: number } | null } | null {
   if (op.entity !== 'visit' || op.op !== 'ACTION' || op.status !== 'FAILED' || !isCompletion) return null;
   const evidence = evidenceMissing(op);
   if (evidence) return evidenceResolvable(evidence) ? null : { missing: evidence, minutes: null };
   if (op.lastErrorCode !== 'VALIDATION_FAILED') return null;
+  // Review of ccb26b6 (2): the server refuses a payload that does not fit with a message only (no issues), so too
+  // many files are read from the change itself: more than one action carries.
+  const count = (k: string) => (Array.isArray((op.payload as Record<string, unknown> | undefined)?.[k]) ? ((op.payload as Record<string, unknown[]>)[k]!.length) : 0);
+  const tooMany = [
+    ...(count('photoFileIds') > VISIT_ACTION_MAX_PHOTOS ? ['photos_too_many'] : []),
+    ...(count('documentFileIds') > VISIT_ACTION_MAX_DOCUMENTS ? ['documents_too_many'] : []),
+  ];
+  if (tooMany.length) return { missing: tooMany, minutes: null };
   const raw = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
   const issues = Array.isArray(raw) ? (raw as { code?: unknown; path?: unknown; params?: Record<string, unknown> }[]) : [];
   // Review 3bcfab4 #6: answers of the purpose's form (`payload.form…`) or an outcome (`payload.outcome[s]`) the server
-  // did not take are fixed on the visit too; any other issue keeps the general card.
+  // did not take are fixed on the visit too, as are too many photos or documents; any other issue keeps the general card.
   const kindOf = (i: (typeof issues)[number]): string | null => {
     if (i?.code === 'MIN_DURATION') return 'minimum_time';
     const path = typeof i?.path === 'string' ? i.path : '';
     if (/^(payload\.)?form(\.|$)/.test(path)) return 'form_values';
     if (/^(payload\.)?outcomes?(\.|\[|$)/.test(path)) return 'outcome_value';
+    // P11-C49 review (5): more files than one action carries (10 photos, 5 documents): removed on the visit
+    if (/^(payload\.)?photoFileIds(\.|\[|$)/.test(path)) return 'photos_too_many';
+    if (/^(payload\.)?documentFileIds(\.|\[|$)/.test(path)) return 'documents_too_many';
     return null;
   };
   const kinds = issues.map(kindOf);

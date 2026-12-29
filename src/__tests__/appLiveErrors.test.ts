@@ -224,7 +224,7 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     ['device revoked with wipe', err(403, 'DEVICE_REVOKED', { wipe: true }), 'DEVICE_REVOKED'],
   ])('review H4: %s stops background tracking (OS service off, no samples recorded)', async (_n, refresh, code) => {
     const bg = native().background;
-    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: 't', notificationBody: 'b' });
     expect((await bg.status()).running).toBe(true);
     mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
     mockRoutes.set('/auth/refresh', refresh);
@@ -242,7 +242,7 @@ describe('expired access token + failing refresh (live HTTP client)', () => {
     await settle();
     const bg = native().background;
     // The OS relaunches the task after the "restart" (e.g. iOS significant-change relaunch) …
-    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 't', notificationBody: 'b' });
+    await bg.start({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: 't', notificationBody: 'b' });
     actions.dispose();
     await actions.start();
     await settle();

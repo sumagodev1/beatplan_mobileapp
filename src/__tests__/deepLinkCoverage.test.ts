@@ -21,8 +21,21 @@ function routeFileExists(pathname: string): boolean {
 const entries = NOTIFICATION_CATALOGUE.entries;
 
 describe('deep-link coverage (§5)', () => {
-  it('the generated catalogue has the 66 events', () => {
-    expect(entries.length).toBe(66);
+  it('the generated catalogue has the 68 events', () => {
+    expect(entries.length).toBe(68);
+  });
+
+  // P11-C49 (server 1ab8f41): a handed-over visit given back, or work that came after a hand-over. The holder's link
+  // opens the visit; the person who sent the work gets the day's plan instead (the server sets it per recipient).
+  it.each(['visit.handover_returned', 'visit.handover_conflict'])('%s: the visit, or the plan of that day', (key) => {
+    const e = entries.find((x) => x.key === key)!;
+    expect(e).toMatchObject({ event: 'REASSIGNMENT', link: { route: 'visit', params: { id: 'visitId' } } });
+    const visit = linkOf({ route: 'visit', params: { id: 'v-1' } }, e.event, key)!;
+    expect(routeFileExists(visit.pathname)).toBe(true);
+    expect(Object.values(visit.params ?? {})).toContain('v-1');
+    const plan = linkOf({ route: 'plans', params: { date: '2026-12-29' } }, e.event, key);
+    expect(plan).not.toBeNull();
+    expect(routeFileExists(plan!.pathname)).toBe(true);
   });
 
   // Phase 11 (server 6402861 / 0cea94c): four events whose work is done on the web (an export to download, a KPI

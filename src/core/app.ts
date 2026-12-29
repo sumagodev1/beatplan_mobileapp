@@ -70,7 +70,7 @@ import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerification
 import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from './orgTime';
 import { correctionAllowed, correctionState, trackingHolds, type CorrectionState } from './tracking/holds';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
-import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, PHASE9_PULL_DATASETS } from './sync/types';
+import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, handedOverSeen, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
 import { completionExtrasIssues, visitActionWire, visitCreateWire, type VisitActionWire, type VisitCompletionExtras, type VisitFollowUpWire, type VisitFormWire } from './fieldwork/visitWire';
 import { duplicateRules, findDuplicates, type DuplicateCandidate, type DuplicateProbe } from './customers/duplicates';
@@ -106,6 +106,7 @@ import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
   type CorrectionRow, type LeavePreview, type LeavePreviewQuery,
 } from './fieldwork/reads';
+import { parseHandoverConflicts, type HandoverConflict } from './fieldwork/handover';
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
 import { LOCAL_CORRECTIONS, type FieldRecordRow } from './fieldwork/records';
 import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
@@ -789,7 +790,11 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
   const [ops, files, samples, drafts, comments, acceptances, no] = await Promise.all([
-    orUnknown(engine.counts().then(unsyncedTotal)),
+    // Review of 6a1e12d (4): handed-over work is on the server (kept for the office); a sign-out deletes nothing of it.
+    // Its files are counted with the files.
+    orUnknown(
+      Promise.all([engine.counts(), engine.listOperations()]).then(([c, all]) => unsyncedTotal(c) - all.filter((o) => handedOver(o) && !handedOverSeen(o)).length),
+    ),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
         const c = fileCounts(all);
@@ -842,7 +847,7 @@ async function finishUnfinishedWipe(): Promise<void> {
   await noteWipe(failed + sweep.left);
 }
 
-const fileTransport: FileTransport = {
+export const fileTransport: FileTransport = {
   presign: (body, key) => api.presignUpload(body, key),
   complete: (id, sha256) => api.completeFile(id, sha256),
   get: (id) => api.getFile(id),
@@ -865,19 +870,55 @@ const fileTransport: FileTransport = {
     await verifyPutResponse(res);
   },
 };
+/**
+ * P11-C49: the unsent changes of a record that its files wait for. Work answered HANDED_OVER is on the server (kept
+ * for the office, the visit stays the parent): its files may go now, so it does not count.
+ */
+async function opsHoldingFiles(ownerId: string): Promise<OutboxOperation[]> {
+  return (await engine.unsyncedOpsFor(ownerId)).filter((o) => !handedOver(o));
+}
+/**
+ * P11-C49: handed-over work the person has seen goes from the phone once none of its record's files still waits to
+ * be sent (the server has confirmed them, or they stopped for their own reason, shown under Files). Logged.
+ * Review of 6a1e12d (must 1): the pull skipped the record's changes while this work waited, so once nothing of it is
+ * left on the phone the local copy is forgotten and the server's copy fetched again (as removeUnsendable does): a visit
+ * that left the person goes, one that came back shows as the server has it (planned again), never "completed" for good.
+ */
+async function settleHandedOver(): Promise<number> {
+  const seen = (await engine.listOperations()).filter(handedOverSeen);
+  if (!seen.length) return 0;
+  const files = await new SqliteFileRefStore(syncDb).listAll();
+  const settled: OutboxOperation[] = [];
+  for (const op of seen) {
+    if (files.some((f) => ownerOf(f) === op.entityId && (f.status === 'PENDING_UPLOAD' || f.status === 'UPLOADING'))) continue;
+    const gone = await engine.discard(op.operationId, handedOverSeen, (o) =>
+      syncRepos.opLog.add('HANDED_OVER_SEEN', o, { userId: get().bootstrap?.user.id ?? null, details: o.lastErrorDetails ?? null }),
+    );
+    if (gone) settled.push(gone);
+  }
+  const refetch = new Set<PullDataset>();
+  for (const r of new Map(settled.map((o) => [`${o.entity}:${o.entityId}`, o])).values()) {
+    if ((await engine.unsyncedOpsFor(r.entityId)).length) continue;
+    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+    const ds = DISCARD_REFETCH[r.entity];
+    if (ds) refetch.add(ds);
+  }
+  for (const ds of refetch) await engine.refetchDataset(ds);
+  return settled.length;
+}
 export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
-    return (await engine.unsyncedOpsFor(ownerId)).length === 0;
+    return (await opsHoldingFiles(ownerId)).length === 0;
   },
   // Review M8: once the server has the bytes the local copy goes — never while a draft or an unsynced op refers to it.
   async onUploaded(f) {
     const uri = resolveUri(f.localUri);
     const owner = ownerOf(f);
-    const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+    const ownerUnsynced = owner ? (await opsHoldingFiles(owner)).length > 0 : false;
     if (!localCopyReleasable(f, ownerUnsynced, (await draftFileUris()).has(uri))) return;
     wipeEvidenceFiles(nativeFs, [uri], { folders: false });
   },
@@ -904,7 +945,7 @@ export async function sweepOrphanEvidence(report?: { left: number }): Promise<nu
     keep.push(...drafts);
     for (const f of await new SqliteFileRefStore(syncDb).listAll()) {
       const owner = ownerOf(f);
-      const ownerUnsynced = owner ? (await engine.unsyncedOpsFor(owner)).length > 0 : false;
+      const ownerUnsynced = owner ? (await opsHoldingFiles(owner)).length > 0 : false;
       const uri = resolveUri(f.localUri);
       if (!localCopyReleasable(f, ownerUnsynced, drafts.has(uri))) keep.push(uri);
     }
@@ -1419,6 +1460,8 @@ export const actions = {
       // PHASE9 §1 / §10.3: files after data — evidence of records the server now has goes up.
       if (!report.error) await releaseRefusedFormFiles().catch(() => 0);
       if (!report.error) await fileQueue.run().catch(() => undefined);
+      // P11-C49: handed-over work that was seen goes once its files are sent
+      await settleHandedOver().catch(() => 0);
       // PHASE10 §11.9.3: comments after the changes of their tasks.
       if (!report.error) await sendComments().catch(() => undefined);
       // Code review re-check P2: a decision on a correction whose day's points wait on the phone is read with the sync
@@ -1477,6 +1520,8 @@ export const actions = {
    * registration is idempotent), so a network failure here shows "retry" instead of a re-login.
    */
   async finishSignIn(opts: { discardPreviousUserData?: boolean } = {}) {
+    // Review of 502eebe (2): a sign-out whose wipe failed (resetSessionState never reached) leaves no tracking off for good
+    sessionEnding = false;
     unlockDatabase(); // a new sign-in may use the database again (locked after a device wipe)
     try {
       // C8: body.deviceId must equal the X-Device-Id header, so both come from the same stored id.
@@ -1897,7 +1942,7 @@ export const actions = {
       newSessionEpoch();
       engine.pause();
       // Review H4: the OS location service (and its notification) stops before anything is wiped or locked.
-      await stopTracker('LOGGED_OUT');
+      await stopTrackerInTurn('LOGGED_OUT');
       // Let a sync run in flight finish or fail (its writes are refused by the epoch check) before the file goes.
       await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
       if (wipe) await wipeLocalEvidence(); // M3: evidence bytes go with the data (read the references first)
@@ -2006,7 +2051,7 @@ export const actions = {
     registerKey = null;
     newSessionEpoch();
     engine.pause();
-    await stopTracker('LOGGED_OUT');
+    await stopTrackerInTurn('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
@@ -3007,7 +3052,7 @@ export const actions = {
     // Review of 86b1d3c (7): also a change in conflict or one the person can fix (it waits for them too), told apart.
     const held = new Map<string, Omit<FileHeldBy, 'name'>>();
     for (const o of await engine.listOperations()) {
-      if (o.status !== 'FAILED' && o.status !== 'CONFLICT') continue;
+      if ((o.status !== 'FAILED' && o.status !== 'CONFLICT') || handedOver(o)) continue;
       const kind: FileHeldBy['kind'] = o.status === 'CONFLICT' ? 'CONFLICT' : refusedForGood(o) ? 'REFUSED' : 'FIXABLE';
       const prev = held.get(o.entityId);
       if (!prev || (prev.kind !== 'REFUSED' && kind === 'REFUSED')) held.set(o.entityId, { entity: o.entity, entityId: o.entityId, kind });
@@ -3357,6 +3402,20 @@ export const actions = {
     await kv.setItem(KEYS.profileRecheck, '1');
     await recheckProfileAfterRemoval();
   },
+  /**
+   * P11-C49: the person has read that their work on a handed-over visit went to the office. It stays listed (marked
+   * seen) until its files are sent, then goes from the phone (logged).
+   */
+  async markHandedOverSeen(operationId: string): Promise<void> {
+    const op = await outboxStore.get(operationId);
+    if (!op || !handedOver(op) || handedOverSeen(op)) return;
+    await outboxStore.update(operationId, { lastErrorDetails: { ...(op.lastErrorDetails ?? {}), seenAt: new Date().toISOString() }, updatedAt: Date.now() });
+    await settleHandedOver().catch(() => 0);
+    await afterLocalWrite();
+  },
+  /** P11-C49: work refused after a hand-over that I sent or that concerns my visit (first page, kept for offline). */
+  handoverConflicts: () =>
+    cachedRead('handoverConflicts', isModuleEnabled(get().bootstrap?.modules, 'visits') && can(get().bootstrap, 'visits.view'), () => api.handoverConflicts(), parseHandoverConflicts) as Promise<{ cached: CachedRead<HandoverConflict[]> | null; error?: unknown }>,
   async retryTaskComment(id: string) {
     await commentQueue.retry(id);
     await afterLocalWrite();
@@ -3676,52 +3735,12 @@ export const actions = {
   /** Starts / stops the background tracker from the policy, consent and today's day (idempotent). */
   async syncTracking() {
     const epoch = windowTimerEpoch;
-    listenToBackground();
-    const s = get();
-    if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
-    // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
-    const a = await actions.workingDay().then((w) => w.day, () => null);
-    const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-    const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
-      startFieldWorkStep: startFieldWorkStep(s.bootstrap),
-      now: new Date(),
-      timeZone: orgTimeZone(s.bootstrap, s.me),
-    });
-    if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
-    if (!decision.run) return stopTracker(decision.reason);
-    const bg = native().background;
-    if (bg.unavailable) return stopTracker(bg.unavailable);
-    const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
-    try {
-      const st = await bg.status();
-      // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
-      // for the OS task (it may run without the app).
-      // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
-      const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
-      // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
-      const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
-      await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
-      await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
-      if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
-      trackerKey = JSON.stringify(cfg);
-      set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
-    } catch (e) {
-      // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
-      // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
-      // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
-      const fg = await bg.status().then(
-        async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
-        () => ({ st: { running: false }, perm: null }),
-      );
-      const allowed = !!fg.perm && isUsable(fg.perm.state);
-      const error = (e as Error)?.message ?? 'START_FAILED';
-      if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
-      if (allowed) {
-        trackerKey = fg.st.running ? trackerKey : null;
-        set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
-      } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
-    }
-    await refreshGpsCounts();
+    // Review of e9cbf7b (race R1): decisions run one after the other (inTrackingTurn), so a check-out's stop can never
+    // be followed by an older decision that read the day as open. A native call that hangs holds nobody up for good:
+    // the caller goes on after the bound, and if the day / session / policy now say "off", recording ends here.
+    const done = inTrackingTurn((turn) => decideTracking(epoch, turn));
+    if (await settledWithin(done, trackingTurnWaitMs * 2)) return done;
+    await trackingTurnTimedOut();
   },
   /** Uploads waiting samples when due (or `force`), in idempotent batches; the buffer keeps anything not answered. */
   async uploadGps(force = false) {
@@ -4281,6 +4300,7 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 };
 
 function resetSessionState(forgetOrg: boolean) {
+  sessionEnding = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -4385,7 +4405,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     newSessionEpoch();
     engine.pause();
     // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
-    await stopTracker('LOGGED_OUT');
+    await stopTrackerInTurn('LOGGED_OUT');
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);
@@ -4690,7 +4710,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     set({ trackingConfig: null });
     await applyRouteSharing(null);
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
-    await stopTracker('NO_CONFIG');
+    await stopTrackerInTurn('NO_CONFIG');
     return;
   }
   const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
@@ -5557,7 +5577,145 @@ async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void
     // a point less on the map; never blocks the check-out or the break
   }
 }
-async function stopTracker(reason: string) {
+/**
+ * The tracking decision itself (was the body of syncTracking): only inside a turn. `turn` stops being current when a
+ * later decision had to go on without waiting for this one (a native call hung): from then on it starts nothing.
+ */
+async function decideTracking(epoch: number, turn: number): Promise<void> {
+  listenToBackground();
+  const s = get();
+  if (sessionEnding) return stopTracker('LOGGED_OUT', turn);
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG', turn);
+  // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
+  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
+  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
+    now: new Date(),
+    timeZone: orgTimeZone(s.bootstrap, s.me),
+  });
+  if (!trackingTurnCurrent(turn)) return;
+  if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
+  if (!decision.run) return stopTracker(decision.reason, turn);
+  const bg = native().background;
+  if (bg.unavailable) return stopTracker(bg.unavailable, turn);
+  const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
+  try {
+    const st = await bg.status();
+    if (!trackingTurnCurrent(turn)) return;
+    // Review M6 / M14: the window this run may record in, and the "paused" texts in the person's language, are kept
+    // for the OS task (it may run without the app).
+    // Simulator round 5 L5: points recorded before the day's work began (the OS's cached fix) are not kept.
+    const begun = startFieldWorkStep(s.bootstrap) && typeof started === 'string' ? started : (a?.checkInAt ?? null);
+    // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
+    const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
+    if (!trackingTurnCurrent(turn)) return;
+    await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
+    await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
+    if (!trackingTurnCurrent(turn)) return;
+    if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
+    // the start itself hung and a later decision went on meanwhile (maybe a stop): decided again from what is true now
+    if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
+    trackerKey = JSON.stringify(cfg);
+    set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+  } catch (e) {
+    // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
+    // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
+    // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
+    const fg = await bg.status().then(
+      async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
+      () => ({ st: { running: false }, perm: null }),
+    );
+    if (!trackingTurnCurrent(turn)) return;
+    const allowed = !!fg.perm && isUsable(fg.perm.state);
+    const error = (e as Error)?.message ?? 'START_FAILED';
+    if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
+    if (allowed) {
+      trackerKey = fg.st.running ? trackerKey : null;
+      set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
+    } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
+  }
+  await refreshGpsCounts();
+}
+// ---------- tracking decisions, one after the other (review of e9cbf7b, race R1) ----------
+const TRACKING_TURN_WAIT_MS = 5_000;
+let trackingTurnWaitMs = TRACKING_TURN_WAIT_MS;
+/** Tests: a shorter bound for a native call that hangs (null = the default). */
+export function setTrackingTurnWaitForTests(ms: number | null) {
+  trackingTurnWaitMs = ms ?? TRACKING_TURN_WAIT_MS;
+}
+let trackingTail: Promise<void> = Promise.resolve();
+let trackingTurnNo = 0;
+/**
+ * Review of 502eebe (2): set by a stop for sign-out (sign-out, device revoked, session end) — while the sync and the
+ * wipe still run the session is still "signed in", and no decision may start the tracker. Cleared when the session
+ * state is reset and at the next sign-in.
+ */
+let sessionEnding = false;
+/** true when `p` settled (either way) within `ms`. */
+function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms);
+    const done = () => {
+      clearTimeout(t);
+      resolve(true);
+    };
+    p.then(done, done);
+  });
+}
+/**
+ * One tracking decision (start, restart with new options, stop) at a time, in call order. A turn waits for the one
+ * before at most the bound; a later turn then makes the earlier one outdated (it starts nothing any more).
+ * Never called from inside a turn (it would wait for itself): syncTracking's own stops call stopTracker directly.
+ */
+function inTrackingTurn<T>(fn: (turn: number) => Promise<T>): Promise<T> {
+  const before = trackingTail;
+  const run = settledWithin(before, trackingTurnWaitMs).then(() => fn(++trackingTurnNo));
+  trackingTail = run.then(() => undefined, () => undefined);
+  return run;
+}
+const trackingTurnCurrent = (turn: number) => turn === trackingTurnNo;
+/** Recording ends without the native module (it hangs): the window closes, so no point is kept from here on. */
+async function trackingOffWithoutNative(reason: string) {
+  trackingTurnNo += 1; // what still hangs starts nothing any more
+  trackerKey = null;
+  await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
+  set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
+  // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
+  const mine = trackingTurnNo;
+  void native().background.stop().then(
+    () => {
+      if (trackingTurnNo !== mine) void actions.syncTracking().catch(() => undefined);
+    },
+    () => undefined,
+  );
+}
+/** A decision hung past the bound: if recording should be off now, it ends without waiting for the native module. */
+async function trackingTurnTimedOut() {
+  const s = get();
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return trackingOffWithoutNative('NO_CONFIG');
+  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
+  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
+    now: new Date(),
+    timeZone: orgTimeZone(s.bootstrap, s.me),
+  });
+  if (!decision.run) await trackingOffWithoutNative(decision.reason);
+}
+/**
+ * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
+ * queue, so no decision under way can start the tracker again afterwards; never holds the caller up for good.
+ */
+async function stopTrackerInTurn(reason: string) {
+  if (reason === 'LOGGED_OUT') sessionEnding = true;
+  if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
+  const done = inTrackingTurn((turn) => stopTracker(reason, turn));
+  if (await settledWithin(done, trackingTurnWaitMs * 2)) return;
+  await trackingOffWithoutNative(reason);
+}
+async function stopTracker(reason: string, turn: number) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
   try {
     const bg = native().background;
@@ -5569,6 +5727,7 @@ async function stopTracker(reason: string) {
   } catch {
     // nothing running / module missing
   }
+  if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
@@ -5621,7 +5780,7 @@ function listenToBackground() {
       void handleLocationError().then((stopped) => {
         if (stopped) {
           set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error: code } }));
-          void stopTracker('PERMISSION');
+          void stopTrackerInTurn('PERMISSION');
         } else set((x) => ({ tracker: { ...x.tracker, error: code } }));
       });
     }),

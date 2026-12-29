@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../../core/app';
 import { canUseLeave } from '../../../core/authz';
 import { leaveRequestSchema, parseWith, type LeaveRequestRecord } from '../../../core/fieldwork/contract';
-import { canCancelLeave, type LocalSyncInfo } from '../../../core/fieldwork/views';
+import { canCancelLeave, leaveYearLabel, type LocalSyncInfo } from '../../../core/fieldwork/views';
 import { codeWords, hasLabel, label } from '../../../core/workflow/workflow';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { useMasters } from '../../../ui/customers';
@@ -111,7 +111,12 @@ function Leave() {
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         refreshControl={<RefreshControl refreshing={view.loading && !!view.data} onRefresh={() => void view.reload()} tintColor={theme.primary} colors={[theme.primary]} />}
       >
-        <SectionLabel text={t('leave.balances', { year: view.data?.year ?? today.slice(0, 4) })} />
+        <SectionLabel
+          text={t('leave.balances', {
+            // review of 6a1e12d (8): "2026–27" when the leave year starts after January, as on the request screen
+            year: view.data ? leaveYearLabel(view.data.year, view.data.balances.find((b) => b.yearStartMonth)?.yearStartMonth ?? view.data.policy.yearStartMonth ?? 1) : today.slice(0, 4),
+          })}
+        />
         {balances}
         <AsOfNotice testID="leave-as-of" fetchedAt={view.fetchedAt} error={view.error} />
         <SectionLabel text={t('leave.requests')} />

@@ -6,7 +6,8 @@
  * Config mapping the binding must implement (from `BackgroundConfig`):
  * - intervalSec → SDK `locationUpdateInterval` (ms) / `heartbeatInterval` (s, PERIODIC)
  * - distanceFilterM → `distanceFilter`
- * - mode LIVE → `desiredAccuracy: HIGH`, PERIODIC → `MEDIUM`; GEOFENCE → geofence-only mode
+ * - accuracy HIGH → `desiredAccuracy: HIGH`, BALANCED → `MEDIUM` (P11-C58: follows the policy's limit, LIVE always HIGH);
+ *   GEOFENCE → geofence-only mode; a changed config is applied with `setConfig` on the running service (held points stay)
  * - stop detection → `stopTimeout` 5 min, `stopOnStationary: false`
  * - `preventSuspend: true` (iOS), `foregroundService: true` + notification title / body (Android)
  * - motion activity → `disableMotionActivityUpdates: false` (asks Motion & Fitness on iOS)

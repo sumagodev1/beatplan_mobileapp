@@ -8,7 +8,9 @@ import { correctionAllowed } from '../../../core/tracking/holds';
 import { isCode } from '../../../core/codes';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { FILE_UNCONFIRMED_NOTE_AFTER, fileReasonKey } from '../../../core/fieldwork/files';
-import { DEPENDENCY_REFUSED, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
+import { DEPENDENCY_REFUSED, handedOver, handedOverSeen, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
+import type { HandoverConflict } from '../../../core/fieldwork/handover';
+import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
 import { checkInMarkedByCorrection, correctionPrefill } from '../../../core/sync/refusals';
@@ -35,6 +37,7 @@ import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/cu
 import { breakRefusalReason, closedDayOp, earlyCheckOut } from '../../../core/fieldwork/breaks';
 import { ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { latinDigits } from '../../../core/digits';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS } from '../../../core/fieldwork/visitRequirements';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -160,6 +163,7 @@ export default function SyncCentre() {
         })}
       </View>
       <FilesCard />
+      <HandoverConflictsCard />
       <WaitingComments comments={comments.data ?? []} />
       <UnconfirmedProfileCorrection />
       {droppedDrafts > 0 ? (
@@ -719,7 +723,9 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
           {waitsForCheckIn.date ? t('sync.waitsForCheckIn', { date: formatDate(waitsForCheckIn.date, i18n.language) }) : t('sync.waitsForCheckInNoDate')}
         </Body>
       ) : null}
-      {waitingForSubscription ? (
+      {handedOver(op) ? (
+        <HandedOverNotice op={op} />
+      ) : waitingForSubscription ? (
         <Body testID="op-waiting-subscription" muted>{t('sync.waitingSubscription')}</Body>
       ) : waitingForModule ? (
         <Body testID="op-waiting-module" muted>{t('sync.waitingModule', { module: moduleName(moduleKey) })}</Body>
@@ -889,6 +895,75 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
 }
 
 /**
+ * P11-C49: work on a visit handed to someone else meanwhile — the server kept it for the office. Said in one sentence;
+ * "Seen" marks it read; it then goes from the phone once its files are sent (never Remove, never Retry).
+ */
+function HandedOverNotice({ op }: { op: OutboxOperation }) {
+  const { t, i18n } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const d = (op.lastErrorDetails ?? {}) as { toUserName?: unknown; handedOverAt?: unknown };
+  const name = typeof d.toUserName === 'string' && d.toUserName.trim() ? d.toUserName.trim() : null;
+  const at = typeof d.handedOverAt === 'string' && Number.isFinite(Date.parse(d.handedOverAt)) ? formatDay(new Date(d.handedOverAt), i18n.language) : null;
+  const sentence = name && at ? t('sync.handedOver', { name, date: at }) : name ? t('sync.handedOverNoDate', { name }) : at ? t('sync.handedOverNoName', { date: at }) : t('sync.handedOverPlain');
+  const seen = handedOverSeen(op);
+  return (
+    <>
+      <Body testID="op-handed-over">{sentence}</Body>
+      {seen ? (
+        <Body testID="op-handed-over-seen" muted>{t('sync.handedOverSeen')}</Body>
+      ) : (
+        <Button
+          testID="op-handed-over-ok"
+          icon="check"
+          variant="secondary"
+          title={t('sync.handedOverOk')}
+          loading={busy}
+          onPress={() => {
+            setBusy(true);
+            void actions.markHandedOverSeen(op.operationId).finally(() => setBusy(false));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * P11-C49: work refused after a hand-over that I sent or that concerns my visit (the server's list, first page, kept
+ * for offline). A simple list; nothing to do here — the office decides. Shown only when there is something.
+ */
+function HandoverConflictsCard() {
+  const { t, i18n } = useTranslation();
+  const me = useApp((s) => s.bootstrap?.user.id ?? null);
+  const visits = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'visits'));
+  // Review of 6a1e12d (7): read again after each sync, not on every local change (dataVersion moves several times per sync)
+  const lastSyncAt = useApp((s) => s.lastSyncAt);
+  const read = useCachedRead(() => (visits ? actions.handoverConflicts() : Promise.resolve({ cached: null })), [visits, lastSyncAt]);
+  const rows: HandoverConflict[] = read.data ?? [];
+  if (!visits || !rows.length) return null;
+  return (
+    <Card testID="sync-handover-conflicts">
+      <Body style={{ fontWeight: '700' }}>{t('sync.handoverList.title')}</Body>
+      <Body muted>{t('sync.handoverList.help')}</Body>
+      <AsOfNotice testID="sync-handover-conflicts-as-of" fetchedAt={read.fetchedAt} error={read.error} />
+      {rows.map((r) => {
+        const mine = r.submittedBy.id === me;
+        const customer = r.customerName ?? t('common.notAvailable');
+        // review of 6a1e12d (9): without a name a sentence of its own (a filler name does not fit every language)
+        const who = mine ? r.heldBy.name : r.submittedBy.name;
+        return (
+          <View key={r.id} testID={`sync-handover-conflict-${r.id}`} style={{ gap: 2 }}>
+            <Body style={{ fontWeight: '600' }}>{`${customer} · ${formatDate(r.plannedDate, i18n.language)}`}</Body>
+            <Body muted>{who ? t(mine ? 'sync.handoverList.mine' : 'sync.handoverList.theirs', { name: who }) : t(mine ? 'sync.handoverList.mineNoName' : 'sync.handoverList.theirsNoName')}</Body>
+            {r.cause ? <Body muted testID={`sync-handover-conflict-${r.id}-cause`}>{t(`sync.handoverList.cause.${r.cause}`)}</Body> : null}
+          </View>
+        );
+      })}
+    </Card>
+  );
+}
+
+/**
  * PHASE7 §11.7.4 — an op refused with EVIDENCE_REQUIRED: what is missing in words ("GPS location needed", "Comment
  * needed"), and the means to add it here (type the comment, capture the position); it is then sent again.
  */
@@ -922,7 +997,7 @@ function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }
     <>
       <Body testID="op-evidence">{t('sync.evidence.help')}</Body>
       {missing.map((k) => (
-        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
+        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
       ))}
       {missing.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: missing.length ? `${EVIDENCE_REQUIRED} · ${missing.join(', ')}` : EVIDENCE_REQUIRED })}</Body>
@@ -957,7 +1032,7 @@ function CompletionFix({ op, refusal }: { op: OutboxOperation; refusal: NonNulla
       <Body testID="op-completion-fix">{t('sync.completionFix.help')}</Body>
       {kinds.map((k) => (
         <Body key={k} testID={`op-evidence-kind-${k}`} muted>
-          {`• ${k === 'minimum_time' && refusal.minutes ? t('errors.field.MIN_DURATION_n', { minutes: refusal.minutes.lasted, required: refusal.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+          {`• ${k === 'minimum_time' && refusal.minutes ? t('errors.field.MIN_DURATION_n', { minutes: refusal.minutes.lasted, required: refusal.minutes.required }) : t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
         </Body>
       ))}
       {kinds.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}

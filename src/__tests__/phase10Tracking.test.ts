@@ -248,7 +248,7 @@ describe('tracker decision', () => {
   });
 
   it('background config: periodic minutes / live seconds; next window edge', () => {
-    expect(backgroundConfigFor(CONFIG, 'PERIODIC', { title: 'T', body: 'B' })).toEqual({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, notificationTitle: 'T', notificationBody: 'B' });
+    expect(backgroundConfigFor(CONFIG, 'PERIODIC', { title: 'T', body: 'B' })).toEqual({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: 'T', notificationBody: 'B' });
     expect(backgroundConfigFor(CONFIG, 'LIVE', { title: 'T', body: 'B' }).intervalSec).toBe(30);
     // 10:30 IST → next edge 19:00 IST = 8 h 30 min later.
     expect(nextWindowEdge(CONFIG, new Date('2026-12-22T05:00:00Z'), 'Asia/Kolkata')).toBe(Date.parse('2026-12-22T13:30:00Z'));
