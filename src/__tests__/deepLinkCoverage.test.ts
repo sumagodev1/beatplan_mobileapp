@@ -3,7 +3,7 @@
  * screen, or is explicitly inbox-only. The target screens exist as route files.
  */
 import { NOTIFICATION_CATALOGUE } from '../core/api/notificationCatalogue.generated';
-import { INBOX_ONLY, linkOf } from '../core/fieldwork/notifications';
+import { INBOX_ONLY, linkOf, WEB_ONLY_ROUTES } from '../core/fieldwork/notifications';
 
 // No @types/node in this app: minimal typings for what is used here.
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -21,8 +21,8 @@ function routeFileExists(pathname: string): boolean {
 const entries = NOTIFICATION_CATALOGUE.entries;
 
 describe('deep-link coverage (§5)', () => {
-  it('the generated catalogue has the 68 events', () => {
-    expect(entries.length).toBe(68);
+  it('the generated catalogue has the 69 events', () => {
+    expect(entries.length).toBe(69);
   });
 
   // P11-C49 (server 1ab8f41): a handed-over visit given back, or work that came after a hand-over. The holder's link
@@ -67,8 +67,12 @@ describe('deep-link coverage (§5)', () => {
     if ('id' in e.link.params && link!.params) expect(Object.values(link!.params)).toContain('x-id');
   });
 
-  it('every route key the server knows maps to an existing screen', () => {
-    for (const r of NOTIFICATION_CATALOGUE.routes) {
+  it('every route key the server knows maps to an existing screen, or its page is on the web only', () => {
+    for (const r of WEB_ONLY_ROUTES) {
+      expect(NOTIFICATION_CATALOGUE.routes).toContain(r);
+      expect(linkOf({ route: r, params: { id: 'x' } })).toBeNull();
+    }
+    for (const r of NOTIFICATION_CATALOGUE.routes.filter((x) => !WEB_ONLY_ROUTES.includes(x))) {
       const link = linkOf({ route: r, params: {} });
       expect([r, link && routeFileExists(link.pathname)]).toEqual([r, true]);
     }
