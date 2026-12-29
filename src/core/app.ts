@@ -1625,7 +1625,9 @@ export const actions = {
     }
     const idempotencyKey = uuid();
     // 13.B7a-2: the moment of acceptance on the phone's clock, kept with the queued copy (the server judges it).
-    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap), deviceAcceptedAt: new Date().toISOString() };
+    // Review of 86b1d3c (A1): only to a server that takes it (an older one refuses the field: strict body); decided now,
+    // so the queued copy never changes.
+    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap), ...(serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? { deviceAcceptedAt: new Date().toISOString() } : {}) };
     const mark = sessionMark();
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
@@ -1707,7 +1709,7 @@ export const actions = {
       ...(input.name ? { name: input.name } : {}),
       ...(input.email ? { email: input.email } : {}),
       ...(input.correction ? { correction: input.correction } : {}),
-      deviceConfirmedAt: new Date().toISOString(),
+      ...(serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? { deviceConfirmedAt: new Date().toISOString() } : {}),
       clientId: uuid(),
     };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
@@ -2570,7 +2572,7 @@ export const actions = {
   async acceptTrackingConsent(): Promise<'ACCEPTED' | 'QUEUED' | 'STALE' | 'NONE'> {
     const config = get().trackingConfig;
     if (!config) return 'NONE';
-    const body = consentBody(config, disclosureTextVersion(get().bootstrap));
+    const body = consentBody(config, disclosureTextVersion(get().bootstrap), serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? new Date() : null);
     const idempotencyKey = uuid();
     const mark = sessionMark();
     if (!mark.userId) throw new StaleSessionError();
@@ -2913,15 +2915,28 @@ export const actions = {
    * good — they are not sent while that change is on the phone (correct it and send again, or remove it). File id →
    * the record (entity + id) the person opens to deal with it.
    */
-  async filesBehindRefusal(): Promise<Map<string, { entity: string; entityId: string }>> {
-    const refused = new Map<string, string>();
-    for (const o of await engine.listOperations()) if (refusedForGood(o) && !refused.has(o.entityId)) refused.set(o.entityId, o.entity);
-    const out = new Map<string, { entity: string; entityId: string }>();
-    if (!refused.size) return out;
+  async filesBehindRefusal(): Promise<Map<string, FileHeldBy>> {
+    // Review of 86b1d3c (7): also a change in conflict or one the person can fix (it waits for them too), told apart.
+    const held = new Map<string, Omit<FileHeldBy, 'name'>>();
+    for (const o of await engine.listOperations()) {
+      if (o.status !== 'FAILED' && o.status !== 'CONFLICT') continue;
+      const kind: FileHeldBy['kind'] = o.status === 'CONFLICT' ? 'CONFLICT' : refusedForGood(o) ? 'REFUSED' : 'FIXABLE';
+      const prev = held.get(o.entityId);
+      if (!prev || (prev.kind !== 'REFUSED' && kind === 'REFUSED')) held.set(o.entityId, { entity: o.entity, entityId: o.entityId, kind });
+    }
+    const out = new Map<string, FileHeldBy>();
+    if (!held.size) return out;
+    const names = new Map<string, string | null>();
     for (const f of await new SqliteFileRefStore(getDb).listAll()) {
       const owner = ownerOf(f);
-      const entity = owner ? refused.get(owner) : undefined;
-      if (f.status === 'PENDING_UPLOAD' && owner && entity) out.set(f.id, { entity, entityId: owner });
+      const h = owner ? held.get(owner) : undefined;
+      if (f.status !== 'PENDING_UPLOAD' || !owner || !h) continue;
+      if (!names.has(owner)) {
+        const v = h.entity === 'visit' ? await repos.visits.get(owner).catch(() => null) : null;
+        const c = v?.customerId ? await repos.customers.get(v.customerId).catch(() => null) : null;
+        names.set(owner, (c as { name?: string } | null)?.name ?? null);
+      }
+      out.set(f.id, { ...h, name: names.get(owner) ?? null });
     }
     return out;
   },
@@ -2938,8 +2953,12 @@ export const actions = {
     const orphaned = new Set<string>();
     for (const r of removed) if (all.every((o) => o.entityId !== r.entityId || o.status === 'SYNCED' || ids.has(o.operationId))) orphaned.add(r.entityId);
     const files = filesOfRemovedOps(await new SqliteFileRefStore(getDb).listAll(), removed.map((r) => r.payload), orphaned);
-    const typed = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
-    const notes = removed.some((r) => ['notes', 'comment', 'remarks'].some((k) => typed((r.payload as Record<string, unknown>)[k])));
+    // Review of 86b1d3c (1): typed text anywhere in the change (a follow-up's note, an issue's description, a reason).
+    const TEXT_KEYS = new Set(['notes', 'note', 'comment', 'remarks', 'remark', 'description', 'reason', 'progressNote']);
+    const typedIn = (v: unknown, depth = 0): boolean =>
+      depth < 6 && !!v && typeof v === 'object' &&
+      Object.entries(v as Record<string, unknown>).some(([k, x]) => (TEXT_KEYS.has(k) && typeof x === 'string' && x.trim().length > 0) || typedIn(x, depth + 1));
+    const notes = removed.some((r) => typedIn(r.payload));
     return { files: files.length, notes };
   },
 
@@ -3235,7 +3254,8 @@ export const actions = {
     const userId = get().me?.user.id;
     const q = await readQueued<QueuedProfileConfirm>(KEYS.pendingProfileConfirm, userId);
     if (!q || !userId) return;
-    await writeQueued(KEYS.pendingProfileConfirm, userId, { ...q, unknownSince: null, idempotencyKey: uuid() });
+    // Review of 86b1d3c (8): an entry queued by an older build has no clientId — it gets one now (kept from here on).
+    await writeQueued(KEYS.pendingProfileConfirm, userId, { ...q, clientId: q.clientId ?? uuid(), unknownSince: null, idempotencyKey: uuid() });
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
     await actions.flushProfileConfirm();
   },
@@ -4473,6 +4493,12 @@ function isDisclosureVersionRefused(e: unknown): boolean {
   // details are always [{ path, … }] (PHASE6_CONTRACT §11.8.5).
   const d = e.details as unknown;
   return Array.isArray(d) && d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
+}
+/** A file waiting for a change of its record that waits for the person (Sync → Files). */
+export type FileHeldBy = { entity: string; entityId: string; kind: 'REFUSED' | 'CONFLICT' | 'FIXABLE'; name: string | null };
+/** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
+function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
+  return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
 

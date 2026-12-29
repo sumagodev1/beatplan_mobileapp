@@ -123,7 +123,7 @@ describe('P11-C49: the check-in of a handed-over visit is refused for good — w
     const mine = (await actions.evidenceFiles()).filter((f) => f.status !== 'UPLOADED');
     expect(mine.map((f) => f.status)).toEqual(['PENDING_UPLOAD']);
     // the Sync screen is told why (and where to): the file waits for this refused change
-    expect([...(await actions.filesBehindRefusal()).entries()]).toEqual([[mine[0]!.id, { entity: 'visit', entityId: planned.id }]]);
+    expect([...(await actions.filesBehindRefusal()).entries()]).toEqual([[mine[0]!.id, expect.objectContaining({ entity: 'visit', entityId: planned.id, kind: 'REFUSED' })]]);
     // what Remove would delete for good: the notes and the photo
     expect(await actions.unsendableLoss(complete.operationId)).toEqual({ files: 1, notes: true });
   });

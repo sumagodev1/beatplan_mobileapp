@@ -15,6 +15,7 @@ import type { Bootstrap } from '../core/api/contracts';
 import type { MasterValue } from '../core/db/models';
 import type { LocalFileRef } from '../core/fieldwork/files';
 import type { OutboxOperation } from '../core/sync/types';
+import { latestLoadWarnings } from '../core/plans';
 import SyncCentre from '../app/(app)/(tabs)/sync';
 
 let mockScheme: 'light' | 'dark' = 'light';
@@ -99,10 +100,11 @@ describe('a photo held by a refused change: said why, with the way to it', () =>
     jest.spyOn(engine, 'listOperations').mockResolvedValue([refused]);
     useApp.setState({ fileCounts: { pending: 1, failed: 0, missing: 0, held: 0 }, counts: { ...useApp.getState().counts, failed: 1 } });
     jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([photo]);
-    jest.spyOn(actions, 'filesBehindRefusal').mockResolvedValue(new Map([['f1', { entity: 'visit', entityId: 'v1' }]]));
+    jest.spyOn(actions, 'filesBehindRefusal').mockResolvedValue(new Map([['f1', { entity: 'visit', entityId: 'v1', kind: 'REFUSED' as const, name: 'Shree Traders' }]]));
     render(<SyncCentre />);
     expect(await screen.findByTestId('sync-files-behind-refused')).toHaveTextContent(i18n.t('files.behindRefused', { count: 1 }));
     expect(await screen.findByTestId('sync-file-f1-refused')).toHaveTextContent(i18n.t('files.waitsRefused'));
+    expect(screen.getByTestId('sync-files-refused-visit-v1')).toHaveTextContent(i18n.t('files.openHeldVisitOf', { name: 'Shree Traders' }));
     fireEvent.press(await screen.findByTestId('sync-files-refused-visit-v1'));
     expect(router.push).toHaveBeenCalledWith({ pathname: '/(app)/visit/[id]', params: { id: 'v1' } });
     expect(rawKeysOnScreen()).toEqual([]);
@@ -117,4 +119,43 @@ describe('a photo held by a refused change: said why, with the way to it', () =>
     expect(screen.queryByTestId('sync-files-behind-refused')).toBeNull();
     expect(screen.queryByTestId('sync-file-f1-refused')).toBeNull();
   });
+});
+
+// Review of 86b1d3c (reviewer's Q5–Q7)
+const withPayload = (payload: object, over: object = {}) => ({ ...refused, payload, ...over }) as unknown as OutboxOperation;
+it.each([
+  ['follow-up note', withPayload({ status: 'COMPLETED', followUp: { kind: 'VISIT', date: '2027-01-04', note: 'Bring the new price list' } })],
+  ['description', withPayload({ title: 'Leak', description: 'Water in the store room' }, { entity: 'issue', op: 'CREATE', action: null })],
+  ['reason', withPayload({ reason: 'Hospital' }, { entity: 'leave_request', op: 'CREATE', action: null })],
+])('Q5 %s counts as typed text', async (_n, op) => {
+  jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+  jest.spyOn(engine, 'dependentsOf').mockResolvedValue([]);
+  expect((await actions.unsendableLoss(op.operationId)).notes).toBe(true);
+});
+it('Q6 the loss cannot be read: the question says so (or is not asked)', async () => {
+  jest.spyOn(engine, 'listOperations').mockResolvedValue([refused]);
+  jest.spyOn(actions, 'unsendableLoss').mockRejectedValue(new Error('locked'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  render(<SyncCentre />);
+  await act(async () => fireEvent.press(await screen.findByTestId('sync-tab-failed')));
+  await act(async () => fireEvent.press(await screen.findByTestId('discard-op')));
+  const body = alert.mock.calls.length ? String(alert.mock.calls.at(-1)![1]) : 'not asked';
+  expect(body).toContain(i18n.t('sync.discardLossUnknown'));
+});
+it('Q7 the plan was edited after it was sent back: the old numbers go', () => {
+  const e = (version: number, action: string, warnings: unknown[] = []) => ({ version, action, warnings });
+  const cap = { code: 'CAPACITY_EXCEEDED', date: '2027-01-04', planned: 14, max: 12, customers: [] };
+  expect(latestLoadWarnings([e(5, 'ITEMS_REMOVED'), e(4, 'REJECT'), e(3, 'SUBMIT', [cap])])).toEqual([]);
+});
+
+it('a photo behind a change in conflict: its own words, not "refused"', async () => {
+  jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+  useApp.setState({ fileCounts: { pending: 1, failed: 0, missing: 0, held: 0 } });
+  jest.spyOn(actions, 'evidenceFiles').mockResolvedValue([photo]);
+  jest.spyOn(actions, 'filesBehindRefusal').mockResolvedValue(new Map([['f1', { entity: 'visit', entityId: 'v1', kind: 'CONFLICT' as const, name: null }]]));
+  render(<SyncCentre />);
+  expect(await screen.findByTestId('sync-files-behind-waiting')).toHaveTextContent(i18n.t('files.behindWaiting', { count: 1 }));
+  expect(screen.getByTestId('sync-file-f1-waits-change')).toBeTruthy();
+  expect(screen.queryByTestId('sync-file-f1-refused')).toBeNull();
+  expect(screen.queryByTestId('sync-files-behind-refused')).toBeNull();
 });

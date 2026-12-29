@@ -670,7 +670,8 @@
     "discardLossBoth_other": "Its notes and {{count}} photos or files are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
     "discardLossFiles_one": "1 photo or file of it is deleted from this phone for good. The office has not received it. Tell your {{manager}} before you remove it.",
     "discardLossFiles_other": "{{count}} photos or files of it are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
-    "discardLossNotes": "Its notes are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it."
+    "discardLossNotes": "Its notes are deleted from this phone for good. The office has not received them. Tell your {{manager}} before you remove it.",
+    "discardLossUnknown": "What this change carries (notes, photos) could not be checked. Whatever it carries is deleted from this phone for good, and the office has not received it. Tell your {{manager}} before you remove it."
   },
   "status": {
     "NOT_SYNCED": "Not synced",
@@ -1990,7 +1991,11 @@
     "behindRefused_one": "1 of them waits for a change the server refused. It is not sent until that change is corrected and sent again, or removed.",
     "behindRefused_other": "{{count}} of them wait for changes the server refused. They are not sent until those changes are corrected and sent again, or removed.",
     "waitsRefused": "Waits for a change the server refused (listed under Changes). Correct it and send it again, or remove it.",
-    "openRefusedVisit": "Open the {{visit}} of the refused change"
+    "openRefusedVisit": "Open the {{visit}} of the refused change",
+    "behindWaiting_one": "1 of them waits for a change that needs you (a conflict or something to add). It is sent once that change is dealt with.",
+    "behindWaiting_other": "{{count}} of them wait for changes that need you (a conflict or something to add). They are sent once those changes are dealt with.",
+    "waitsChange": "Waits for a change that needs you (listed under Changes).",
+    "openHeldVisitOf": "Open the {{visit}} to {{name}}"
   },
   "flags": {
     "OUTSIDE_GEOFENCE": "Outside the work area",
@@ -2270,16 +2275,21 @@
       "available": "{{year}}: {{n}} available",
       "none": "{{year}}: none available yet",
       "posted": "{{n}} already added",
-      "held": "{{n}} kept for requests not decided yet",
+      "held": "{{n}} already taken or requested",
       "accrual": "{{n}} still to be added month by month",
       "carryForward": "{{n}} to be carried over from the year before",
       "line": "{{head}} — {{pieces}}",
-      "expected": "This includes days that are not added yet."
+      "expected": "This includes days that are not added yet.",
+      "asked": "{{avail}}; {{n}} asked",
+      "shortBy": "{{n}} short"
     },
     "short": "{{n}} short",
     "lastKnown": "Last known balance: {{n}} days ({{year}})",
     "lastPreview": "Last checked while online:",
-    "notOpenedOffline": "{{year}} has not started yet: its days are counted when the request is sent."
+    "notOpenedOffline": "{{year}} has not started yet: its days are counted when the request is sent.",
+    "insufficientYear": "Not enough balance in {{years}}: each leave year is counted on its own.",
+    "lastKnownShort": "Last known balance: {{n}} days short ({{year}})",
+    "queuedTakenOff": "{{n}} days of requests still on this phone are taken off."
   },
   "records": {
     "title": "Records",

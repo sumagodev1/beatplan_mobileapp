@@ -6,7 +6,7 @@
 import { actions, api, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
 import { KEYS } from '../core/storage';
-import { queuedEntry, unqueue } from '../testing/queued';
+import { queueAs, queuedEntry, unqueue } from '../testing/queued';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
 import type { TrackingConfig } from '../core/fieldwork/contract';
@@ -110,5 +110,33 @@ describe('13.B7a-2: moments and client ids made once, sent the same every time',
     await actions.flushTrackingConsent();
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
     expect(send.mock.calls[0]![0]).toEqual({ disclosureVersion: 'v1', policyHash: 'h1', deviceAcceptedAt: queued.deviceAcceptedAt });
+  });
+  it('an older server (no DEVICE_CONSENT_TIME): none of the three moments is sent, decided when the person answers', async () => {
+    const boot = useApp.getState().bootstrap!;
+    const config = { consent: { required: true, disclosureVersion: 'v1', policyHash: 'h1', accepted: false, acceptedAt: null } } as unknown as TrackingConfig;
+    useApp.setState({ online: false, trackingConfig: config, bootstrap: { ...boot, capabilities: undefined, mustAcceptLocationDisclosure: true } });
+    try {
+      await actions.acceptLocationDisclosure();
+      await actions.confirmProfile({ correction: { fields: ['team'], note: 'x' } });
+      expect(await queuedEntry(KEYS.pendingLocationDisclosure)).not.toHaveProperty('deviceAcceptedAt');
+      expect(await queuedEntry(KEYS.pendingTrackingConsent)).not.toHaveProperty('deviceAcceptedAt');
+      expect(await queuedEntry(KEYS.pendingProfileConfirm)).not.toHaveProperty('deviceConfirmedAt');
+      // the server learns the capability later: the queued bodies stay as they were
+      useApp.setState({ online: true, bootstrap: { ...boot, mustAcceptLocationDisclosure: true } });
+      const send = jest.spyOn(api, 'acceptLocationDisclosure').mockRejectedValue(unknown());
+      await actions.flushLocationDisclosure();
+      expect(send.mock.calls[0]![0]).not.toHaveProperty('deviceAcceptedAt');
+    } finally {
+      useApp.setState({ bootstrap: boot });
+    }
+  });
+  it('"send again" of a confirmation queued by an older build (no clientId) gives it one, kept from then on', async () => {
+    useApp.setState({ online: false });
+    await queueAs(KEYS.pendingProfileConfirm, { correction: { fields: ['team'], note: 'old' }, idempotencyKey: 'k-old', unknownSince: 1 });
+    await actions.resendProfileCorrection();
+    const first = ((await queuedEntry(KEYS.pendingProfileConfirm)) as Record<string, unknown>).clientId;
+    expect(first).toMatch(UUID);
+    await actions.resendProfileCorrection();
+    expect(((await queuedEntry(KEYS.pendingProfileConfirm)) as Record<string, unknown>).clientId).toBe(first);
   });
 });

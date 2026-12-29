@@ -2,7 +2,7 @@ import { TrackingStatusCard } from '../../../ui/tracking';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { actions, engine, repos, useApp, useOrgToday, type EarlierCheckOut } from '../../../core/app';
+import { actions, engine, repos, useApp, useOrgToday, type EarlierCheckOut, type FileHeldBy } from '../../../core/app';
 import { canRequestCorrection } from '../../../core/authz';
 import { correctionAllowed } from '../../../core/tracking/holds';
 import { isCode } from '../../../core/codes';
@@ -625,8 +625,11 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
   // (read with the card, so the question opens at once).
   const lossRead = useLocalQuery(async () => (removable ? actions.unsendableLoss(op.operationId).catch(() => null) : null), [op.operationId, removable, op.updatedAt]);
   const confirmDiscardUnsendable = () => {
-    const loss = lossRead.data ?? { files: 0, notes: false };
-    const lossText = loss.files && loss.notes
+    // Review of 86b1d3c (2): what goes could not be read → said so, never nothing
+    const loss = lossRead.data ?? null;
+    const lossText = !loss
+      ? t('sync.discardLossUnknown')
+      : loss.files && loss.notes
       ? t('sync.discardLossBoth', { count: loss.files })
       : loss.files
         ? t('sync.discardLossFiles', { count: loss.files })
@@ -1015,9 +1018,13 @@ function FilesCard() {
   const missing = { data: (files.data ?? []).filter((f) => f.status === 'LOCAL_MISSING') };
   // P11-C49: waiting files held by a change the server refused for good — said why, with the way to that change.
   const refusedOps = useApp((s) => s.counts.failed);
-  const behind = useLocalQuery(() => (counts.pending ? actions.filesBehindRefusal() : Promise.resolve(new Map<string, { entity: string; entityId: string }>())), [counts.pending, refusedOps]);
-  const behindCount = behind.data?.size ?? 0;
-  const behindVisits = [...new Set([...(behind.data?.values() ?? [])].filter((b) => b.entity === 'visit').map((b) => b.entityId))];
+  const conflictOps = useApp((s) => s.counts.conflicts);
+  const behind = useLocalQuery(() => (counts.pending ? actions.filesBehindRefusal() : Promise.resolve(new Map<string, FileHeldBy>())), [counts.pending, refusedOps, conflictOps]);
+  const heldList = [...(behind.data?.values() ?? [])];
+  const behindCount = heldList.filter((b) => b.kind === 'REFUSED').length;
+  const waitingCount = heldList.length - behindCount;
+  // one button per visit (all files, not only the rows shown), each named by its customer for a screen reader
+  const behindVisits = [...new Map(heldList.filter((b) => b.entity === 'visit').map((b) => [b.entityId, b])).values()];
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
   async function retryOne(id: string) {
@@ -1067,6 +1074,7 @@ function FilesCard() {
           {counts.missing ? <Body testID="sync-files-missing">{t('files.missing', { count: counts.missing })}</Body> : null}
           {counts.missing ? <Body muted testID="sync-files-missing-help">{t('files.missingHelp')}</Body> : null}
           {behindCount ? <Body testID="sync-files-behind-refused">{t('files.behindRefused', { count: behindCount })}</Body> : null}
+          {waitingCount ? <Body testID="sync-files-behind-waiting">{t('files.behindWaiting', { count: waitingCount })}</Body> : null}
           {counts.held ? <Body muted testID="sync-files-held">{t('files.heldModule', { count: counts.held })}</Body> : null}
           {result ? (
             <Body testID="sync-files-retry-result">
@@ -1085,7 +1093,8 @@ function FilesCard() {
           {f.status !== 'FAILED' && (f.unconfirmedTries ?? 0) >= FILE_UNCONFIRMED_NOTE_AFTER ? (
             <Body muted testID={`sync-file-${f.id}-unconfirmed`}>{t('files.unconfirmed', { count: f.unconfirmedTries ?? 0 })}</Body>
           ) : null}
-          {behind.data?.has(f.id) ? <Body muted testID={`sync-file-${f.id}-refused`}>{t('files.waitsRefused')}</Body> : null}
+          {behind.data?.get(f.id)?.kind === 'REFUSED' ? <Body muted testID={`sync-file-${f.id}-refused`}>{t('files.waitsRefused')}</Body> : null}
+          {behind.data?.has(f.id) && behind.data.get(f.id)!.kind !== 'REFUSED' ? <Body muted testID={`sync-file-${f.id}-waits-change`}>{t('files.waitsChange')}</Body> : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-error`}>{t('files.lastError', { reason: t(fileReasonKey(f.lastError, (k) => i18n.exists(k))) })}</Body> : null}
           {f.status === 'FAILED' && f.lastError ? <Body muted testID={`sync-file-${f.id}-code`} style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: f.lastError })}</Body> : null}
           {f.status === 'FAILED' ? <Button testID={`sync-file-${f.id}-retry`} variant="ghost" icon="refresh" title={t('common.retry')} disabled={!online} loading={rowBusy === f.id} onPress={() => void retryOne(f.id)} /> : null}
@@ -1093,8 +1102,15 @@ function FilesCard() {
         </View>
       ))}
       {(files.data?.length ?? 0) > MAX_FILE_ROWS ? <Body muted testID="sync-files-more">{t('files.more', { count: (files.data?.length ?? 0) - MAX_FILE_ROWS })}</Body> : null}
-      {behindVisits.filter((id) => !visitIds.includes(id)).map((id) => (
-        <Button key={`refused-${id}`} testID={`sync-files-refused-visit-${id}`} variant="secondary" icon="visit" title={t('files.openRefusedVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />
+      {behindVisits.filter((b) => !visitIds.includes(b.entityId)).map((b) => (
+        <Button
+          key={`refused-${b.entityId}`}
+          testID={`sync-files-refused-visit-${b.entityId}`}
+          variant="secondary"
+          icon="visit"
+          title={b.name ? t('files.openHeldVisitOf', { name: b.name }) : t('files.openRefusedVisit')}
+          onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id: b.entityId } })}
+        />
       ))}
       {visitIds.map((id) => (
         <Button key={id} testID={`sync-files-open-visit-${id}`} variant="secondary" icon="visit" title={t('files.retakeVisit')} onPress={() => router.push({ pathname: '/(app)/visit/[id]', params: { id } })} />

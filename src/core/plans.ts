@@ -277,12 +277,18 @@ export type PlanLoadWarning = z.output<typeof loadWarningSchema>;
  * The warnings of the plan's latest submission (history newest first, like the server sends it): the newest entry with
  * warnings, unless a later entry of the same action (a submission again, without them) replaced it. Unreadable rows go.
  */
-export function latestLoadWarnings(versions: readonly unknown[] | null | undefined): PlanLoadWarning[] {
+/** History actions that change the plan's items (system codes, PlanVersionEntry.action): the old numbers no longer hold. */
+const PLAN_EDIT_ACTIONS = new Set(['CREATED', 'EDITED', 'ITEMS_ADDED', 'ITEMS_UPDATED', 'ITEMS_REMOVED', 'SEQUENCED', 'GENERATED', 'CHANGE_APPLIED']);
+export function latestLoadWarnings(versions: readonly unknown[] | null | undefined, statusCategory?: string | null): PlanLoadWarning[] {
+  // Review of 86b1d3c (3): a plan sent back (open again) or cancelled no longer stands as it was sent.
+  if (statusCategory === 'OPEN' || statusCategory === 'CANCELLED') return [];
   const list = versions ?? [];
   const i = list.findIndex((v) => Array.isArray((v as { warnings?: unknown } | null)?.warnings) && ((v as { warnings: unknown[] }).warnings.length > 0));
   if (i < 0) return [];
   const action = (list[i] as { action?: unknown }).action;
-  if (list.slice(0, i).some((v) => (v as { action?: unknown } | null)?.action === action)) return [];
+  // a later submission without them, a later edit, or a step whose status is open again replaces them
+  const newer = list.slice(0, i) as ({ action?: unknown; status?: unknown } | null)[];
+  if (newer.some((v) => v?.action === action || PLAN_EDIT_ACTIONS.has(String(v?.action ?? '')) || /^(reject|return|send_back|cancel)/i.test(String(v?.action ?? '')))) return [];
   return (list[i] as { warnings: unknown[] }).warnings.map((w) => loadWarningSchema.safeParse(w)).filter((r) => r.success).map((r) => r.data);
 }
 
@@ -350,7 +356,7 @@ const planSchema = z
     /** §11.9.7: it went into force without the customers that were no longer available (their items are CANCELLED). */
     leftOut: p.versions?.some((v) => reasonOf(v) === 'ITEMS_LEFT_OUT') ?? false,
     /** P11-C50: what the latest submission noted about the plan's load (shown to the person; never a refusal). */
-    loadWarnings: latestLoadWarnings(p.versions),
+    loadWarnings: latestLoadWarnings(p.versions, p.statusCategory),
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,
