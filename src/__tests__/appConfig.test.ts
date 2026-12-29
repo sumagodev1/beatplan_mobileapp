@@ -170,8 +170,9 @@ describe('app.config (§2.6, §6)', () => {
     // development, test and staging stay without a key
     for (const env of ['development', 'test', 'staging']) expect(() => load({ ...base, APP_ENV: env })).not.toThrow();
     expect(load({ ...base }).extra!.androidMapsKey).toBe(false);
-    // with the key the map plugin gets it
-    expect(pluginNames(load(https))).toContain('react-native-maps');
+    // with the key the Android manifest step gets it (android.config, never a plugin option)
+    expect(load(https).android?.config?.googleMaps?.apiKey).toBe('test-placeholder-not-a-key');
+    expect(pluginNames(load(https))).not.toContain('react-native-maps');
   });
 
   it('P11-MAP9: the store profile names the native map; no key in eas.json', () => {
@@ -292,13 +293,30 @@ describe('maps (D-20)', () => {
     expect(() => load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm' })).toThrow(/EXPO_PUBLIC_MAP_TILE_URL/);
     expect(load({ ...PROD, EXPO_PUBLIC_MAP_PROVIDER: 'osm', EXPO_PUBLIC_MAP_TILE_URL: 'https://t.example.com/{z}/{x}/{y}.png' }).extra).toMatchObject({ mapProvider: 'osm' });
   });
-  it('the Android key goes to the config plugin only, never to the app bundle', () => {
-    expect(pluginNames(load(base))).not.toContain('react-native-maps');
+  it('the Android key goes to the manifest only, never to the app bundle', () => {
+    expect(load(base).android?.config).toBeUndefined();
     const c = load({ ...base, GOOGLE_MAPS_ANDROID_API_KEY: 'placeholder-key' });
-    expect(pluginNames(c)).toContain('react-native-maps');
+    // review of 0b6ee8c #5: a plugin option lands in the public config (the app.config inside the app)
+    expect(pluginNames(c)).not.toContain('react-native-maps');
+    expect(JSON.stringify(c.plugins)).not.toContain('placeholder-key');
+    expect(c.android?.config?.googleMaps?.apiKey).toBe('placeholder-key');
     expect(c.extra).toMatchObject({ androidMapsKey: true });
     expect(JSON.stringify(c.extra)).not.toContain('placeholder-key');
   });
+  it('review of 0b6ee8c #5: the public config holds no key; the prebuilt manifest does', () => {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries({ ...process.env, ...base, GOOGLE_MAPS_ANDROID_API_KEY: 'placeholder-key-xyz' })) if (v !== undefined) env[k] = v;
+    const cli = (type: 'public' | 'introspect') =>
+      execFileSync(process.execPath, [resolve('expo/bin/cli'), 'config', '--type', type, '--json'], {
+        cwd: `${__dirname}/../..`, env: { ...env, EXPO_NO_TELEMETRY: '1', CI: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+      });
+    const pub = cli('public');
+    expect(pub).toContain('"androidMapsKey":true');
+    expect(pub).not.toContain('placeholder-key-xyz');
+    const json = JSON.parse(cli('introspect').replace(/^[^{]*/, '')) as { _internal: { modResults: { android: { manifest: { manifest: { application: { 'meta-data'?: { $: Record<string, string> }[] }[] } } } } } };
+    const meta = json._internal.modResults.android.manifest.manifest.application[0]!['meta-data'] ?? [];
+    expect(meta.find((m) => m.$['android:name'] === 'com.google.android.geo.API_KEY')?.$['android:value']).toBe('placeholder-key-xyz');
+  }, 120_000);
 });
 
 describe('CI (review of 7eb7d14, 6)', () => {

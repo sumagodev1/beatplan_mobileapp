@@ -144,6 +144,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       ...(APP_ENV === 'development' ? [] : ['android.permission.SYSTEM_ALERT_WINDOW']),
     ],
     ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
+    // P11-MAP9 / review of 0b6ee8c #5: the key goes into the Android manifest only (Expo's own googleMaps step).
+    // `android.config` is removed from the public config, so the key is not in the app.config inside the app nor in
+    // a published manifest; a plugin option would be (react-native-maps' plugin is not used for that reason).
+    ...(GOOGLE_MAPS_ANDROID_API_KEY ? { config: { googleMaps: { apiKey: GOOGLE_MAPS_ANDROID_API_KEY } } } : {}),
     predictiveBackGestureEnabled: false,
   },
   web: { favicon: './assets/favicon.png' },
@@ -192,7 +196,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withNoHttpCache',
     // Round 11 release crash: R8 strict full mode dropped the constructors Room / WorkManager create by reflection.
     './plugins/withR8KeepRules',
-    ...(GOOGLE_MAPS_ANDROID_API_KEY ? [['react-native-maps', { androidGoogleMapsApiKey: GOOGLE_MAPS_ANDROID_API_KEY }] as [string, object]] : []),
   ],
   // D-16: no OTA updates in Phase 10 — force update stays build-number based.
   updates: { enabled: false },
