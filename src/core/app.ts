@@ -100,8 +100,9 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, openTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
+import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
@@ -1230,6 +1231,7 @@ export const actions = {
     // tenant settings — reaches the phone within about a minute. A pull only says resetRequired when the user's data
     // scope binding changed, which an OWN-scope person moved to another node never sees (PHASE5 mobile test).
     const timer = setInterval(() => void actions.foregroundTick(), 60_000);
+    disposers.push(watchNotificationPermission());
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Phase 11: the year range the server last named (forms/yearRange); the default until it names one
@@ -1341,7 +1343,8 @@ export const actions = {
       void stopUpdates();
     }
     if (!signedIn && at && !storageUnavailable) {
-      // Tokens without a finished sign-in (app killed mid sign-in): start clean.
+      // Tokens without a finished sign-in (app killed mid sign-in): start clean — the server has a session for them.
+      await tellServerSessionEnded(await secure.get(KEYS.refreshToken).catch(() => null));
       accessToken = null;
       await secure.remove(KEYS.accessToken);
       await secure.remove(KEYS.refreshToken);
@@ -1406,6 +1409,7 @@ export const actions = {
   },
 
   async onResume() {
+    if (noticeDue) setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
     backgroundSend.leave();
     void endedSessions.flush();
     if (get().session === 'signedOut') void stopUpdates(() => get().session === 'signedOut');
@@ -2002,6 +2006,7 @@ export const actions = {
     }
     // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
     set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });
+    void noteClockAhead(get().clockOffsetMs).catch(() => undefined);
     const stored = await kv.getItem(KEYS.configVersion);
     const outcome = processHeartbeat(res, stored === null ? null : Number(stored));
     if (outcome.kind === 'REVOKED') {
@@ -2759,6 +2764,7 @@ export const actions = {
     if (!get().online) return get().trackingConfig;
     const epoch = sessionEpoch;
     try {
+      trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
@@ -3858,7 +3864,18 @@ export const actions = {
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
-    await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
+    let off: string | null = null;
+    const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
+      const answer = await api.trackingBatch(b);
+      off = answer.active ? null : answer.inactiveReason;
+      return answer;
+    }), native().background.provider);
+    // Phase 11: behind the screen no heartbeat brings a new policy — the upload's answer does (a new consent is needed,
+    // tracking was switched off), and otherwise it is read again with an upload every 15 minutes.
+    if (r.stoppedBy instanceof ApiError && r.stoppedBy.code === 'CONSENT_REQUIRED') off = 'CONSENT_REQUIRED';
+    const cfg = get().trackingConfig;
+    const news = (off === 'CONSENT_REQUIRED' && !needsTrackingConsent(cfg)) || (off === 'MODE_DISABLED' && backgroundNeeded(cfg));
+    if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) void actions.refreshTrackingConfig().catch(() => undefined);
     await refreshGpsCounts();
   },
   /**
@@ -4467,6 +4484,9 @@ async function ensureDeviceId(): Promise<string> {
 async function completeSignIn(tokens: Tokens) {
   newSessionEpoch(); // new tokens = new logical sign-in
   registerKey = uuid();
+  // a sign-in before this one that never finished (register / profile failed) left its session open on the server
+  const unfinished = await secure.get(KEYS.refreshToken).catch(() => null);
+  if (unfinished && unfinished !== tokens.refreshToken) await tellServerSessionEnded(unfinished);
   await storeTokens(tokens.accessToken, tokens.refreshToken);
   await actions.finishSignIn();
 }
@@ -4830,6 +4850,39 @@ async function restoreFieldworkState() {
   const route = await sessionVault.getJSON<RouteSharing>(KEYS.routeSharing).catch(() => null);
   set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null, routeSharing: config ? route : null });
 }
+
+/** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
+let trackingConfigReadAt = 0;
+const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
+
+/**
+ * Phase 11 (Android 13+): the notice of the running recording stays hidden while notifications are not allowed, and
+ * allowing them does not bring it back. The recording is started again in place, which posts the notice; Android takes
+ * that only while the app is in front, so it also waits for the return from the permission question or the settings.
+ */
+let noticeDue = false;
+function showTrackingNotice() {
+  if (!noticeDue || !inFront()) return;
+  noticeDue = false;
+  if (!get().tracker.running) return;
+  trackerKey = null;
+  void actions.syncTracking().catch(() => undefined);
+}
+function watchNotificationPermission(): () => void {
+  let before: boolean | null = null;
+  return usePermissions.subscribe((s) => {
+    const row = s.rows.notifications;
+    if (!row) return;
+    const now = isUsable(row.status.state);
+    if (before === false && now) {
+      noticeDue = true;
+      setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
+    }
+    before = now;
+  });
+}
+/** The app is in front again a moment after the answer to the permission question. */
+const NOTICE_AFTER_MS = 700;
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
@@ -5692,6 +5745,15 @@ async function refreshGpsCounts() {
  * one (≤ 2 min old) is used, never a new fix that would keep the person waiting.
  */
 let lastEndPointAt = 0;
+/**
+ * Phase 11: recording was switched on — the system first hands over a position from before (not kept), and in periodic
+ * mode the next one comes an interval later (20 minutes): one new position is asked for now.
+ */
+async function recordStartPoint(): Promise<void> {
+  const fix = await native().location.current({ ask: false, fresh: true, timeoutMs: 20_000 }).catch(() => null);
+  if (!fix || !get().tracker.running) return;
+  await persistSamples([{ t: fix.capturedAt, lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider }]).catch(() => undefined);
+}
 async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void> {
   try {
     if (!get().tracker.running) return;
@@ -5738,7 +5800,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
     const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
     if (!trackingTurnCurrent(turn)) return;
-    await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
+    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
     if (!trackingTurnCurrent(turn)) return;
     if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
@@ -5746,18 +5808,19 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    if (opened) void recordStartPoint();
   } catch (e) {
     // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
     // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
     // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
     const fg = await bg.status().then(
       async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
-      () => ({ st: { running: false }, perm: null }),
+      () => ({ st: { running: false, unknown: true as const }, perm: null }),
     );
     if (!trackingTurnCurrent(turn)) return;
     const allowed = !!fg.perm && isUsable(fg.perm.state);
     const error = (e as Error)?.message ?? 'START_FAILED';
-    if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
+    if (!allowed || !(fg.st.running || fg.st.unknown)) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
     if (allowed) {
       trackerKey = fg.st.running ? trackerKey : null;
       set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
@@ -5845,7 +5908,7 @@ async function stopTracker(reason: string, turn: number) {
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
   if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
-  const running = await native().background.status().then((s) => s.running, () => true);
+  const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
   if (running && reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
   if (running || reason === 'LOGGED_OUT') await stopUpdates(() => trackingTurnCurrent(turn));

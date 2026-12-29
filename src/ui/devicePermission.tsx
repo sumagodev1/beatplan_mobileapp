@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { native } from '../core/native/registry';
 import { gateStep, isUsable } from '../core/native/permissionState';
-import { backgroundOfferedTo, claimBackgroundOffer, openPermissionSettings, requestPermission, shouldOfferBackground, usePermissions, refreshPermissions } from '../core/native/permissionStore';
+import { backgroundNeeded, backgroundOfferedTo, claimBackgroundOffer, claimTrackingNoticeAsk, openPermissionSettings, requestPermission, shouldOfferBackground, usePermissions, refreshPermissions } from '../core/native/permissionStore';
 import type { DeviceCapability } from '../core/native/types';
 import { actions, useApp } from '../core/app';
 import { trackingOf } from '../core/fieldwork/contract';
@@ -34,8 +34,10 @@ export function useWhyText() {
   const { t } = useTranslation();
   const tracking = useApp((s) => s.trackingConfig ?? trackingOf(s.bootstrap));
   return (cap: DeviceCapability): string => {
-    if (cap !== 'backgroundLocation') return t(`perm.why.${cap}`);
     const mode = String(tracking?.mode ?? '').toUpperCase();
+    // Android shows the notice of the running recording only with this permission
+    if (cap === 'notifications' && Platform.OS === 'android' && backgroundNeeded(tracking)) return `${t('perm.why.trackingNotice')} ${t('perm.why.notifications')}`;
+    if (cap !== 'backgroundLocation') return t(`perm.why.${cap}`);
     // Android report 1 K6: the interval the tracker really records at in the active mode (Live: seconds)
     const sec = tracking ? recordingIntervalSec({ ...tracking, mode }) : null;
     const every = sec === null ? '' : sec % 60 === 0 ? t('tracking.line.everyMinutes', { count: sec / 60 }) : t('tracking.line.everySeconds', { count: sec });
@@ -143,6 +145,16 @@ export function useBackgroundOffer() {
     return ok;
   }, [gate]);
   return { offer, sheet: gate.sheet };
+}
+
+/** Phase 11 (Android 13+): before a check-in starts the recording. Whatever the answer, the check-in goes on. */
+export function useTrackingNoticeAsk() {
+  const gate = useDevicePermission('notifications');
+  const ask = useCallback(async () => {
+    const s = useApp.getState();
+    if (await claimTrackingNoticeAsk(s.trackingConfig ?? trackingOf(s.bootstrap))) await gate.ensure();
+  }, [gate]);
+  return { ask, sheet: gate.sheet };
 }
 
 /** A screen's device-permission-denied state (P). */

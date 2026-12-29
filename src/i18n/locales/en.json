@@ -1841,7 +1841,8 @@
     "lastKept_one": "Last upload: the server kept {{kept}} of {{n}} point",
     "lastKept_other": "Last upload: the server kept {{kept}} of {{n}} points",
     "heldForCorrection_one": "{{n}} of them is kept on this phone until your {{attendance}} correction for that day is decided",
-    "heldForCorrection_other": "{{n}} of them are kept on this phone until your {{attendance}} correction for that day is decided"
+    "heldForCorrection_other": "{{n}} of them are kept on this phone until your {{attendance}} correction for that day is decided",
+    "consentAgain": "Your location is not being recorded. Read and accept the location notice to go on."
   },
   "team": {
     "title": "My {{team}}",
@@ -2069,7 +2070,8 @@
       "camera": "Used for {{attendance}} selfies, {{visit}} photos, receipts and scanning codes.",
       "photos": "Lets you attach photos you choose as evidence or receipts.",
       "notifications": "{{approval}} requests, {{tasks}} and reminders reach you even when the app is closed.",
-      "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day."
+      "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day.",
+      "trackingNotice": "While your location is recorded, the phone shows a notice about it. It can only show it if notifications are allowed."
     },
     "state": {
       "granted": "Allowed",

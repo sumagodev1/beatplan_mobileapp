@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday, startFieldWorkStep, trackBreaks } from '../../../core/app';
+import { needsTrackingConsent } from '../../../core/fieldwork/tracking';
 import { formatDateTime, formatDay, formatTime } from '../../../i18n';
 import {
   ArrowCircle, Avatar, Body, Button, Card, ErrorView, IconChip, Loading, Pill, QuickAction, Row, Screen, SectionTitle, StatTile,
@@ -60,6 +61,7 @@ export default function Home() {
   const breaksOn = trackBreaks(boot);
   const asksRoute = useApp((s) => asksRouteSharing(s.routeSharing));
   const trackerProblem = useApp((s) => (s.tracker.reason === 'PERMISSION' || s.tracker.reason === 'SIMULATION_REFUSED' ? s.tracker.reason : null));
+  const consentMissing = useApp((s) => needsTrackingConsent(s.trackingConfig));
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
     // Review 2 #8: the working day — an open day carried past midnight (P10-MF17 / MF20) — not only today's row.
@@ -229,6 +231,11 @@ export default function Home() {
                 </View>
                 <Icon name="chevronRight" size={16} color={theme.textMuted} />
               </Row>
+            </Card>
+          ) : null}
+          {consentMissing ? (
+            <Card testID="home-tracking-consent" onPress={() => router.push('/(app)/location-disclosure?from=action')} accessibilityLabel={t(att?.checkInAt && !att.checkOutAt ? 'tracking.consentAgain' : 'tracking.reason.CONSENT_REQUIRED')}>
+              <Body style={{ color: theme.danger, fontWeight: '700' }}>{t(att?.checkInAt && !att.checkOutAt ? 'tracking.consentAgain' : 'tracking.reason.CONSENT_REQUIRED')}</Body>
             </Card>
           ) : null}
           {trackerProblem ? (

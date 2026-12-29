@@ -93,7 +93,8 @@ export type BackgroundSample = {
   provider: 'expo' | 'licensed' | 'mock';
 };
 
-export type BackgroundStatus = { running: boolean; provider: BackgroundSample['provider']; lastError?: string | null };
+/** `unknown`: the system did not answer (then `running` is false and says nothing). */
+export type BackgroundStatus = { running: boolean; unknown?: true; provider: BackgroundSample['provider']; lastError?: string | null };
 
 export interface BackgroundLocationAdapter {
   readonly provider: BackgroundSample['provider'];

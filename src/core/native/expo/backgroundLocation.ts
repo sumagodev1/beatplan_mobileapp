@@ -71,8 +71,8 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
     if (await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => true)) await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
   },
   async status(): Promise<BackgroundStatus> {
-    const running = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false);
-    return { running, provider: 'expo', lastError };
+    const running = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => null);
+    return { running: running === true, ...(running === null ? { unknown: true as const } : {}), provider: 'expo', lastError };
   },
   onSamples: onBackgroundSamples,
   onError(cb) {

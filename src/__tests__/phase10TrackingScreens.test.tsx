@@ -137,7 +137,7 @@ describe('field work + tracking', () => {
     });
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
     expect(batch.mock.calls[0]![0]).toMatchObject({ meta: { provider: 'mock' } });
-    expect(batch.mock.calls[0]![0].samples).toHaveLength(3);
+    expect(batch.mock.calls[0]![0].samples).toHaveLength(4); // one new position when recording is switched on (Phase 11), then these three
     expect(useApp.getState().tracker.waiting).toBe(0);
   });
 
@@ -455,11 +455,12 @@ describe('field work + tracking', () => {
     // The day was closed meanwhile and the window ended (e.g. the phone slept through 19:00).
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ ...DAY, checkOutAt: new Date().toISOString(), syncStatus: 'SYNCED' } as never);
     await saveTrackingWindow({ active: true, until: Date.now() - 60_000 });
+    const before = await store.count(); // the position of the start
     await act(async () => {
       await mocks.background.emitSamples(2);
     });
     await waitFor(() => expect(useApp.getState().tracker).toMatchObject({ running: false, reason: 'CHECKED_OUT' }));
-    expect(await store.count()).toBe(0);
+    expect(await store.count()).toBeLessThanOrEqual(before);
     expect((await mocks.background.status()).running).toBe(false);
   });
 

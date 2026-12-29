@@ -10,9 +10,9 @@ import type { TrackingConfig } from '../core/fieldwork/contract';
 import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub, setDefaultSampleSink } from '../core/native/backgroundHub';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
-import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundSample } from '../core/native/types';
+import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundSample, GeoFix } from '../core/native/types';
 import { deliverHeadless } from '../core/tracking/headless';
-import { TRACKING_WINDOW_KEY, trackingStore } from '../core/tracking/sink';
+import { loadTrackingWindow, noteClockAhead, saveTrackingWindow, TRACKING_WINDOW_KEY, trackingStore } from '../core/tracking/sink';
 import { stopApp } from '../testing/stopApp';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -147,7 +147,9 @@ it('the same with the app closed meanwhile (points come to the background task)'
   await signIn();
   await deliverSamples([point(two)]);
   await actions.uploadGps(true);
-  expect([...(await stored()), ...sent]).toEqual([]);
+  const all = [...(await stored()), ...sent];
+  expect(all).not.toContain(one);
+  expect(all).not.toContain(two);
 });
 
 it('a sign-out cut off before recording was switched off: the next sign-in does not take over its open window', async () => {
@@ -235,4 +237,106 @@ describe('the open day after a sign-out (said on the sign-in screens)', () => {
     expect(real() - t).toBeLessThan(5000);
     open.mockRestore();
   });
+});
+
+/** Switched off, five minutes, on again: a new opening, like after a break. */
+async function reopen() {
+  useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+  await actions.syncTracking();
+  pass(5 * MIN);
+  useApp.setState({ trackingConfig: CONFIG });
+  await actions.syncTracking();
+  await settle();
+}
+const kept = async () => [...(await stored()), ...sent];
+/** The app is gone; the system runs only the task. */
+const closeApp = () => {
+  actions.dispose();
+  resetBackgroundHub();
+  setDefaultSampleSink(async (s) => void (await deliverHeadless(s)));
+};
+
+describe('the phone\'s clock (review of f8c2b8c)', () => {
+  it.each([['app open', false], ['app closed', true]] as const)('10 minutes ahead, positions with satellite time, %s: at most the first delivery is lost; nothing from before the opening', async (_n, closed) => {
+    jest.spyOn(mocks.location, 'current').mockResolvedValue(null); // no new position at the start: the worst case
+    useApp.setState({ clockOffsetMs: 10 * MIN });
+    const before = at(-10 * MIN); // satellite time, taken before the break
+    await reopen();
+    if (closed) closeApp();
+    const cached = at(-10 * MIN - 1000); // the last known one, taken just before the opening — in either clock
+    await deliverSamples([point(cached)]);
+    pass(MIN);
+    const second = at(-10 * MIN);
+    const phoneTime = at(-7 * MIN); // the phone's clock: taken 6 minutes before the opening
+    await deliverSamples([point(before), point(phoneTime), point(second)]);
+    pass(MIN);
+    const third = at(-10 * MIN);
+    await deliverSamples([point(third)]);
+    const all = await kept();
+    expect(all).toEqual(expect.arrayContaining([second, third]));
+    for (const t of [before, cached, phoneTime]) expect(all).not.toContain(t);
+  });
+
+  it('the server\'s time is heard only after the opening: the window learns it; a closed window stays closed', async () => {
+    jest.spyOn(mocks.location, 'current').mockResolvedValue(null);
+    await reopen();
+    await noteClockAhead(10 * MIN);
+    await deliverSamples([point(at(-10 * MIN - 1000))]);
+    pass(MIN);
+    const p = at(-10 * MIN);
+    await deliverSamples([point(p)]);
+    expect(await kept()).toContain(p);
+    const closing = saveTrackingWindow({ active: false, until: null });
+    await Promise.all([closing, noteClockAhead(0), noteClockAhead(5 * MIN)]);
+    expect((await loadTrackingWindow()).active).toBe(false);
+  });
+
+  it.each([['app open', false], ['app closed', true]] as const)('set back 10 minutes while recording, %s: points go on with this delivery; one from before the opening is not kept', async (_n, closed) => {
+    await reopen();
+    shift -= 10 * MIN;
+    if (closed) closeApp();
+    const old = at(-3000); // real time: three seconds old, but the window was opened a moment ago
+    const now = at();
+    await deliverSamples([point(old), point(now)]);
+    pass(MIN);
+    const next = at();
+    await deliverSamples([point(next)]);
+    const all = await kept();
+    expect(all).toEqual(expect.arrayContaining([now, next]));
+    expect(all).not.toContain(old);
+  });
+});
+
+describe('recording switched on', () => {
+  it('asks once for a new position, so periodic mode has a first point at once', async () => {
+    const current = jest.spyOn(mocks.location, 'current');
+    await reopen();
+    const asked = () => current.mock.calls.filter(([o]) => (o as { fresh?: boolean }).fresh).length;
+    expect(asked()).toBe(1);
+    expect((await kept()).length).toBeGreaterThan(0);
+    await actions.syncTracking(); // decided again: still open
+    await settle();
+    expect(asked()).toBe(1);
+  });
+  it('signed out before that position arrives: not kept', async () => {
+    let answer!: (f: GeoFix) => void;
+    useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+    await actions.syncTracking();
+    jest.spyOn(mocks.location, 'current').mockReturnValue(new Promise((r) => { answer = r; }));
+    useApp.setState({ trackingConfig: CONFIG });
+    await actions.syncTracking();
+    await actions.lockFallbackToLogin();
+    pass(1000);
+    const late = at();
+    answer({ lat: 1, lng: 1, accuracyM: 5, capturedAt: late });
+    await settle();
+    expect(await kept()).not.toContain(late);
+  });
+});
+
+it('a stop (check-out, break) while the system does not say whether it is running: stopped all the same', async () => {
+  jest.spyOn(os, 'status').mockResolvedValueOnce({ running: false, unknown: true, provider: 'expo' } as never);
+  useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+  await actions.syncTracking();
+  expect(os.registered).toBe(false);
 });
