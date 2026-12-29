@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
@@ -21,6 +21,7 @@ export default function RouteSharing() {
   const errorText = useErrorText();
   const [busy, setBusy] = useState<'yes' | 'no' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [waits, setWaits] = useState(false);
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)'));
   const canAgree = !!state?.available && state.textVersion === ROUTE_TEXT_VERSION;
 
@@ -28,8 +29,8 @@ export default function RouteSharing() {
     setBusy(yes ? 'yes' : 'no');
     setError(null);
     try {
-      await actions.answerRouteSharing(yes);
-      goBack();
+      if ((await actions.answerRouteSharing(yes)) === 'SENT') return goBack();
+      setWaits(true);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -56,7 +57,8 @@ export default function RouteSharing() {
             </Card>
             <Button testID="route-sharing-yes" variant="secondary" title={t('routeSharing.yes')} onPress={() => void answer(true)} loading={busy === 'yes'} disabled={!canAgree || !online || busy !== null || state!.accepted === true} />
             <Button testID="route-sharing-no" variant="secondary" title={t('routeSharing.no')} onPress={() => void answer(false)} loading={busy === 'no'} disabled={busy !== null || state!.accepted === false} />
-            {!online ? <Body muted testID="route-sharing-offline">{t('routeSharing.offline')}</Body> : null}
+            {waits && state!.accepted === false ? <View accessibilityLiveRegion="polite"><Body testID="route-sharing-saved">{t('routeSharing.saved')}</Body></View> : null}
+            {!online && !waits ? <Body muted testID="route-sharing-offline">{t('routeSharing.offline')}</Body> : null}
           </>
         )}
         <InlineError message={error} />

@@ -2864,7 +2864,8 @@
     "drafts_one": "{{count}} saved draft",
     "drafts_other": "{{count}} saved drafts",
     "acceptances_one": "{{count}} confirmation or consent",
-    "acceptances_other": "{{count}} confirmations or consents"
+    "acceptances_other": "{{count}} confirmations or consents",
+    "routeNo": "your answer “do not send my route to Google”"
   },
   "notFound": {
     "title": "Page not found",
@@ -2965,14 +2966,16 @@
     "intro": "Your organization would like to see your travelled route drawn on roads. Google makes this drawing. Do you agree that your route is sent to Google?",
     "what": "If you agree, the places recorded during your work from now on are sent to Google, without your name, your phone number or the time.",
     "who": "Your {{manager}} and administrators then see the route on roads. Google handles the places under its own privacy policy.",
-    "free": "You decide freely. If you say no, nothing changes for {{attendance}}, {{visits}} or location tracking. Your organization is not told that you said no.",
-    "change": "You can change your answer at any time in Settings. If you say no later, the drawn routes are deleted from Beatplan and nothing more is sent to Google.",
+    "free": "You decide freely. If you say no, nothing changes for {{attendance}}, {{visits}} or location tracking. Your organization is not told your answer. It can only see that a route is not drawn on roads, which can have other reasons too.",
+    "change": "You can change your answer at any time in Settings. If you say no later, the drawn routes are deleted from Beatplan and nothing more is sent to Google. Places that were already sent to Google cannot be called back.",
     "yes": "Yes, I agree",
     "no": "No, do not send",
     "isYes": "You agreed",
     "isNo": "You said no",
     "isOpen": "Not answered yet",
     "offline": "You are offline. You can say no now; to agree you need a connection.",
-    "none": "Your organization does not use this. There is nothing to decide."
+    "none": "Your organization does not use this. There is nothing to decide.",
+    "saved": "Your answer is saved on this phone and will be sent when you are online.",
+    "later": "Ask me later"
   }
 }

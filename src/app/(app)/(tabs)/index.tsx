@@ -21,6 +21,7 @@ import { visibleHomeCards, visibleHomeSections, visibleQuickActions } from '../.
 import { attentionTotal, issueTotal, unsyncedTotal } from '../../../core/sync/types';
 import { showsSubscriptionInactive } from '../../../core/modules';
 import { asksRouteSharing } from '../../../core/tracking/routeSharing';
+import { RouteSharingCard } from '../../../ui/routeSharingCard';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
 import { dayProgress, ownDayCounts, visitPhase } from '../../../core/visitProgress';
@@ -236,17 +237,7 @@ export default function Home() {
             </Card>
           ) : null}
 
-          {asksRoute ? (
-            <Card testID="home-route-sharing" onPress={() => router.push('/(app)/route-sharing')} accessibilityLabel={t('routeSharing.title')}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <View style={{ flex: 1 }}>
-                  <Body style={{ fontWeight: '700' }}>{t('routeSharing.title')}</Body>
-                  <Body muted style={{ fontSize: font.sm }}>{t('routeSharing.homeHint')}</Body>
-                </View>
-                <Icon name="chevronRight" size={16} color={theme.textMuted} />
-              </Row>
-            </Card>
-          ) : null}
+          {asksRoute ? <RouteSharingCard /> : null}
 
           {sections.has('targets-card') ? <HomeTargetsCard /> : null}
           <HomeCards cards={visibleHomeCards(boot)} />

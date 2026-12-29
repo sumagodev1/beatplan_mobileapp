@@ -94,6 +94,8 @@ export const KEYS = {
   pendingRouteNo: 'tracking.pendingRouteNo',
   /** The last known answer to that question (session vault: it can be taken back offline). */
   routeSharing: 'tracking.routeSharing',
+  /** When "Later" was chosen on the Home card of that question. */
+  routeSharingLater: 'tracking.routeSharingLater',
   /** The last consent pair this phone sent (re-acceptance notice: text vs policy changed). */
   lastTrackingConsent: 'tracking.lastConsent',
   /** Push token registration { id, token, userId } (§2, mock provider in Phase 9). */

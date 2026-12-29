@@ -10,7 +10,9 @@ export function pendingWorkList(t: TFunction, w: Partial<PendingWork>): string {
   if (w.files) parts.push(t('pendingWork.files', { count: w.files }));
   if (w.samples) parts.push(t('pendingWork.samples', { count: w.samples }));
   if (w.drafts) parts.push(t('pendingWork.drafts', { count: w.drafts }));
-  if (w.acceptances) parts.push(t('pendingWork.acceptances', { count: w.acceptances }));
+  const others = (w.acceptances ?? 0) - (w.routeNo ? 1 : 0);
+  if (others > 0) parts.push(t('pendingWork.acceptances', { count: others }));
+  if (w.routeNo) parts.push(t('pendingWork.routeNo'));
   return parts.join(', ');
 }
 

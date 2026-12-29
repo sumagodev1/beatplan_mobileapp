@@ -1,6 +1,6 @@
 /**
  * The separate yes / no "may my route go to Google" (MAP_SETTINGS_CONTRACT §2): who is asked, a yes only with the
- * server, a no also offline and always before the next point (app and background upload), one person's answer never
+ * server, a no also offline and with the next points, which never wait for it, one person's answer never
  * sent for another, and the screens in en / hi / mr × light / dark.
  */
 import * as RN from 'react-native';
@@ -12,9 +12,10 @@ import { stopApp } from '../testing/stopApp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets } from '../testing/screenMatrix';
 import { queueAs, queuedEntry, unqueue } from '../testing/queued';
 import i18n from '../i18n';
-import { KEYS } from '../core/storage';
+import { KEYS, kv } from '../core/storage';
+import { pendingWorkList } from '../ui/logout';
 import { sessionVault } from '../core/db/sessionVault';
-import { afterNo, asksRouteSharing, flushNo, ROUTE_TEXT_VERSION, showsRouteSharing, type RouteSharing } from '../core/tracking/routeSharing';
+import { asksRouteSharing, flushNo, LATER_MS, mayAskNow, routeSharingSchema, ROUTE_TEXT_VERSION, showsRouteSharing, withNo, type RouteSharing } from '../core/tracking/routeSharing';
 import RouteSharingScreen from '../app/(app)/route-sharing';
 import Settings from '../app/(app)/settings';
 import Home from '../app/(app)/(tabs)/index';
@@ -96,13 +97,13 @@ describe('who is asked', () => {
 });
 
 describe('answers', () => {
-  it('a yes goes to the server and carries no phone time; a failure changes nothing', async () => {
+  it('a yes goes to the server and carries its time; a failure changes nothing', async () => {
     answer.mockRejectedValueOnce(offlineError());
     await expect(actions.answerRouteSharing(true)).rejects.toBeInstanceOf(ApiError);
     expect(useApp.getState().routeSharing?.accepted).toBeNull();
     expect(await queued()).toBeNull();
     await actions.answerRouteSharing(true);
-    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: true }, expect.any(String));
+    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: true, answeredAt: expect.any(String) }, expect.any(String));
     expect(useApp.getState().routeSharing?.accepted).toBe(true);
     expect(await sessionVault.getJSON(KEYS.routeSharing)).toMatchObject({ accepted: true });
   });
@@ -155,23 +156,82 @@ describe('answers', () => {
   });
 });
 
-describe('points', () => {
-  it('a waiting no goes before the points; when it cannot go, no point goes', async () => {
-    const order: string[] = [];
-    const send = jest.fn(async () => void order.push('points'));
+// from the phone review of 2026-12-29
+describe('a no is neither lost nor in the way', () => {
+  it('the server took it, but its answer has a shape this app does not know: done', async () => {
     await queueAs(KEYS.pendingRouteNo, QUEUED);
-    answer.mockRejectedValueOnce(offlineError());
-    const go = afterNo(api, () => me(), send);
-    await expect(go({})).rejects.toMatchObject({ code: 'NETWORK_ERROR', retryable: true });
-    expect(send).not.toHaveBeenCalled();
-    answer.mockImplementationOnce(async () => (order.push('no'), { ...ask, accepted: false }));
-    await go({});
-    await go({});
-    expect(order).toEqual(['no', 'points', 'points']);
+    answer.mockImplementationOnce(async () => routeSharingSchema.parse({ available: true }));
+    expect(await flushNo(api, me())).toBe('SENT');
+    expect(await queued()).toBeNull();
+  });
+  it.each([['MODULE_NOT_ENABLED', 403], ['NOT_FOUND', 404]] as const)('%s: kept with its key, without a warning at every sign-out', async (code, status) => {
+    await queueAs(KEYS.pendingRouteNo, QUEUED);
+    expect(await actions.pendingWork()).toMatchObject({ acceptances: 1, routeNo: true });
+    answer.mockRejectedValueOnce(new ApiError(code, 'x', false, undefined, status));
+    expect(await flushNo(api, me())).toBe('LATER');
+    expect(await queued()).toMatchObject({ idempotencyKey: 'no-1', userId: me() });
+    const work = await actions.pendingWork();
+    expect(work.acceptances).toBe(0);
+    expect(work.routeNo).toBeUndefined();
+    expect(await flushNo(api, me())).toBe('SENT'); // the server knows the question now
+    expect(answer).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false }), 'no-1');
+    expect(await queued()).toBeNull();
+  });
+  it('is named where unsent work can be thrown away', () => {
+    expect(pendingWorkList(i18n.t, { acceptances: 1, routeNo: true })).toBe(i18n.t('pendingWork.routeNo'));
+    expect(pendingWorkList(i18n.t, { acceptances: 2, routeNo: true })).toBe(`${i18n.t('pendingWork.acceptances', { count: 1 })}, ${i18n.t('pendingWork.routeNo')}`);
+  });
+});
+
+describe('points', () => {
+  const batch = { batchId: 'b-1', deviceTime: '2026-12-29T08:00:00.000Z', samples: [] };
+  it('carry a waiting no and never wait for it, however the answer itself fails', async () => {
+    const send = jest.fn(async () => 'ok');
+    const go = withNo(() => me(), send);
+    await go(batch);
+    expect(send).toHaveBeenLastCalledWith(batch);
+    await queueAs(KEYS.pendingRouteNo, QUEUED);
+    for (const e of [offlineError(), new ApiError('FORBIDDEN', 'x', false, undefined, 403), new ApiError('CONFLICT', 'x', false, undefined, 409)]) {
+      answer.mockRejectedValueOnce(e);
+      expect(await flushNo(api, me())).toBe('LATER');
+      expect(await go(batch)).toBe('ok');
+      expect(send).toHaveBeenLastCalledWith({ ...batch, routeSharingNo: { textVersion: QUEUED.textVersion, answeredAt: QUEUED.answeredAt } });
+    }
+    expect(answer).toHaveBeenCalledTimes(3); // the upload itself never asks
+  });
+  it('go without it when the stored answer or the person cannot be read, or it is another person\'s', async () => {
+    const send = jest.fn(async () => 'ok');
+    await queueAs(KEYS.pendingRouteNo, QUEUED, 'someone-else');
+    await withNo(() => me(), send)(batch);
+    const broken = jest.spyOn(sessionVault, 'getJSONStrict').mockRejectedValue(new Error('locked'));
+    expect(await withNo(() => me(), send)(batch)).toBe('ok');
+    broken.mockRestore();
+    expect(await withNo(() => Promise.reject(new Error('x')), send)(batch)).toBe('ok');
+    expect(send.mock.calls).toEqual([[batch], [batch], [batch]]);
   });
 });
 
 describe('screens', () => {
+  it('the card is read out with its question; "Later" hides it for three days', async () => {
+    const first = render(<Home />);
+    expect((await screen.findByTestId('home-route-sharing')).props.accessibilityLabel).toContain(i18n.t('routeSharing.homeHint'));
+    await act(async () => fireEvent.press(screen.getByTestId('home-route-later')));
+    expect(screen.queryByTestId('home-route-sharing')).toBeNull();
+    first.unmount();
+    expect(await mayAskNow()).toBe(false);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + LATER_MS + 1);
+    expect(await mayAskNow()).toBe(true);
+    now.mockRestore();
+    await kv.removeItem(KEYS.routeSharingLater);
+  });
+  it('a no given offline says that it is saved and will be sent', async () => {
+    useApp.setState({ online: false });
+    router.back.mockClear();
+    render(<RouteSharingScreen />);
+    await act(async () => fireEvent.press(screen.getByTestId('route-sharing-no')));
+    expect(await screen.findByTestId('route-sharing-saved')).toBeTruthy();
+    expect(router.back).not.toHaveBeenCalled();
+  });
   it('home asks, settings shows the state, a no closes the question', async () => {
     const home = render(<Home />);
     fireEvent.press(await screen.findByTestId('home-route-sharing'));

@@ -54,7 +54,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { afterNo, flushNo, queuedNo, queueNo, type RouteSharing } from './tracking/routeSharing';
+import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing } from './tracking/routeSharing';
 import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued, type QueuedAcceptanceKey } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -270,6 +270,8 @@ export type PendingWork = {
   ops: number; files: number; samples: number; drafts: number;
   /** Round 5 (3): a queued profile confirmation (with its correction request), tracking consent or location disclosure. */
   acceptances?: number;
+  /** Among them the no to "my route to Google": named, because dropping it leaves a yes standing. */
+  routeNo?: true;
   unknown?: true;
 };
 /** The sign-in of another person stopped: whether the previous person's work is all on the server could not be read. */
@@ -782,11 +784,11 @@ async function sendComments() {
   await commentQueue.flush(live);
 }
 
-async function pendingWorkOnPhone(): Promise<PendingWork> {
+async function pendingWorkOnPhone(parkedNoToo = true): Promise<PendingWork> {
   // Third review of 12f7f38 (must 2): a part that cannot be read is "unknown", never "none".
   let unknown = false;
   const orUnknown = (p: Promise<number>) => p.catch(() => ((unknown = true), 0));
-  const [ops, files, samples, drafts, comments, acceptances] = await Promise.all([
+  const [ops, files, samples, drafts, comments, queued, no, noAtAll] = await Promise.all([
     orUnknown(engine.counts().then(unsyncedTotal)),
     orUnknown(
       new SqliteFileRefStore(getDb).listAll().then((all) => {
@@ -798,9 +800,12 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
     orUnknown(repos.fieldRecords.list(DRAFT_ENTITY).then((r) => r.length)),
     orUnknown(commentQueue.unsent().then((c) => c.length)),
     orUnknown(countQueued()),
+    orUnknown(routeNoWaiting(parkedNoToo).then(Number)),
+    orUnknown(routeNoWaiting(true).then(Number)),
   ]);
+  const acceptances = queued - (noAtAll - no);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
-  return { ops: ops + comments, files, samples, drafts, acceptances, ...(unknown ? { unknown: true as const } : {}) };
+  return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**
@@ -1947,7 +1952,7 @@ export const actions = {
 
   /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */
   pendingWork(): Promise<PendingWork> {
-    return pendingWorkOnPhone();
+    return pendingWorkOnPhone(false); // a sign-out keeps the queued answers
   },
 
   async logout(wipe = true) {
@@ -2655,7 +2660,7 @@ export const actions = {
       if (e instanceof ApiError && e.code === 'NOT_FOUND' && mark.live()) await applyRouteSharing(null);
     }
   },
-  /** A yes needs the server. A no always works: offline it waits and goes out before the next point. */
+  /** A yes needs the server. A no always works: offline it waits and goes with the next points. */
   async answerRouteSharing(accepted: boolean): Promise<'SENT' | 'QUEUED'> {
     const cur = get().routeSharing;
     const mark = sessionMark();
@@ -2663,7 +2668,7 @@ export const actions = {
     if (accepted) {
       // answers reach the server in the order they were given
       if ((await flushNo(api, mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
-      const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true }, uuid());
+      const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
       if (mark.live()) await applyRouteSharing(r);
       return 'SENT';
     }
@@ -3625,7 +3630,7 @@ export const actions = {
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return refreshGpsCounts();
-    await buffer.upload(afterNo(api, () => get().me?.user.id ?? null, (b: Parameters<typeof api.trackingBatch>[0]) => api.trackingBatch(b)), native().background.provider);
+    await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
     await refreshGpsCounts();
   },
   /**
@@ -4161,7 +4166,7 @@ const SESSION_KEYS: WipeKeys = {
   // Round 5 (3): the queued profile confirmation, location disclosure and tracking consent are unsent work — not here
   // (QUEUED_ACCEPTANCE_KEYS, removed only with a wipe).
   sessionKv: [KEYS.bootstrap, KEYS.me, KEYS.lastSyncAt, KEYS.needsProfileConfirm, KEYS.profileRecheck, KEYS.biometricEnabled, KEYS.biometricOffered, KEYS.configVersion, KEYS.tenantConfigVersion, KEYS.authzVersion, KEYS.bootstrapFetchedAt, KEYS.pendingDecisions,
-    KEYS.trackingConfig, KEYS.routeSharing, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
+    KEYS.trackingConfig, KEYS.routeSharing, KEYS.routeSharingLater, KEYS.lastTrackingConsent, KEYS.pushTokenRegistration, KEYS.notificationsCache, KEYS.languageOnServer, KEYS.notificationsReadLater,
     // Security audit 4 P2: the work window and its start name the person (sign-out and wipe leave nothing of them).
     TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY],
   wipeKv: [],

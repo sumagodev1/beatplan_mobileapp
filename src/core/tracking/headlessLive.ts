@@ -13,7 +13,7 @@ import { KEYS, kv, secure } from '../storage';
 import { native } from '../native/registry';
 import { evaluateVersionPolicy, gateBlocks } from '../version/versionPolicy';
 import type { CachedPolicy } from '../version/versionService';
-import { afterNo } from './routeSharing';
+import { withNo } from './routeSharing';
 import { uuid } from './uuid';
 import { HEADLESS_BLOCKED_KEY, type HeadlessDeps } from './headless';
 
@@ -66,7 +66,7 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
       const c = await kv.getJSON<CachedPolicy>(KEYS.versionPolicy);
       return !!c?.policy && gateBlocks(evaluateVersionPolicy(env.buildNumber, c.policy));
     },
-    send: afterNo(api, () => kv.getItem(KEYS.lastUserId), (b: Parameters<typeof api.trackingBatch>[0]) => api.trackingBatch(b)),
+    send: withNo(() => kv.getItem(KEYS.lastUserId), (b) => api.trackingBatch(b)),
     provider: native().background.provider,
   };
 }
