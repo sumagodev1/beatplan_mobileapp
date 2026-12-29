@@ -7,6 +7,8 @@ import { formatDay, formatTime } from '../../../i18n';
 import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
+import { hasPosition } from '../../../core/map/provider';
+import { NavigateButton } from '../../../ui/navigateButton';
 import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
@@ -583,6 +585,8 @@ function VisitScreen() {
         <FollowUpResultLine result={data?.askedResult ?? null} />
         {(acts.includes('complete') || acts.includes('check_in')) && needsText ? <Body testID="visit-needs" muted>{needsText}</Body> : null}
         {visit.syncStatus !== 'SYNCED' ? <LinkText testID="visit-sync-details" label={t('visit.syncDetails')} onPress={() => router.navigate('/(app)/(tabs)/sync')} /> : null}
+        {customer && !hasPosition(customer) ? <Body testID="visit-no-location" muted>{t('customers.noLocation')}</Body> : null}
+        <NavigateButton testID="visit-navigate" to={customer} />
       </Card>
       {!own && !data?.joint ? <InfoNotice testID="visit-team" title={t('visit.teamVisit')} body={t('visit.teamVisitBody')} /> : null}
       {!own && data?.joint ? (

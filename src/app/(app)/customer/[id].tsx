@@ -9,6 +9,7 @@ import { label, stateOf, unplannedEntryState } from '../../../core/workflow/work
 import { formatDateTime, formatDay } from '../../../i18n';
 import { Body, Button, Card, Choice, CtaBar, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
+import { NavigateButton } from '../../../ui/navigateButton';
 import { InlineError } from '../../../ui/authComponents';
 import { ModuleGate, useModuleEnabled } from '../../../ui/moduleGate';
 import { PermissionGate, useCan, useFieldAction } from '../../../ui/permissionGate';
@@ -180,6 +181,7 @@ function CustomerDetail() {
         ) : (
           <ListRow icon="location" title={t('customers.location')} value={t('customers.noLocation')} />
         )}
+        <NavigateButton testID="customer-navigate" to={c} />
       </Card>
 
       <CustomerPhotos customerId={c.id} name={c.name} />
