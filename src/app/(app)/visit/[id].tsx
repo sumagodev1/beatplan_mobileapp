@@ -27,7 +27,7 @@ import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
 import { flagsOf } from '../../../core/fieldwork/flags';
-import { completionWarnings, radiusRuleOf, radiusVerdict, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
+import { completionWarnings, radiusRuleOf, radiusVerdict, VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, visitRequirementsFor, withTransitionForm, type NoFixReason, type RadiusRule } from '../../../core/fieldwork/visitRequirements';
 import { useVisitForm, VisitFormSection } from '../../../ui/visitForm';
 import { EMPTY_FOLLOW_UP, followUpKinds, followUpResult, followUpWire, requestedFollowUp, type FollowUpDraft } from '../../../core/fieldwork/followUp';
 import { FollowUpResultLine, FollowUpSection } from '../../../ui/visitFollowUp';
@@ -703,7 +703,7 @@ function VisitScreen() {
                 onChange={setPhotos}
                 request={{ purpose: 'VISIT_PHOTO', parentType: 'visit', parentId: visit.id }}
                 sources={['camera', 'library']}
-                max={Math.max(10, requirements().photoMin)}
+                max={VISIT_ACTION_MAX_PHOTOS}
               />
               <View style={{ gap: spacing.xs }}>
                 <Body>{requirements().signatureRequired ? `${t('visit.evidence.signature')} · ${t('media.required')}` : t('visit.evidence.signature')}</Body>
@@ -723,7 +723,7 @@ function VisitScreen() {
                 categoryOptions={followUpMasters.options(MASTER_LIST.taskCategory)}
                 errors={followUpErrors}
               />
-              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={5} />
+              <EvidenceStrip testID="visit-docs" label={t('visit.evidence.documents')} files={docs} onChange={setDocs} request={{ purpose: 'VISIT_DOCUMENT', parentType: 'visit', parentId: visit.id }} sources={['document']} max={VISIT_ACTION_MAX_DOCUMENTS} />
               {fieldError('evidence') ? <Body testID="visit-evidence-error" style={{ color: theme.danger }}>{fieldError('evidence')}</Body> : null}
               <SignatureSheet
                 visible={signing}

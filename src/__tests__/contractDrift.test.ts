@@ -31,7 +31,7 @@ import type {
   Tokens,
   WorkflowTransition,
 } from '../core/api/contracts';
-import type { BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { ERROR_CODES } from '../core/api/types';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
 import { RECORD_DATA_SOURCES } from '../core/approvals';
@@ -857,6 +857,11 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(fieldsOf(propsOf('VisitHandoverConflict', 'submittedBy'))).toEqual(['id', 'name']);
     expect(fieldsOf(propsOf('VisitHandoverConflict', 'heldBy'))).toEqual(['id', 'name']);
     expect([...(propsOf('VisitHandoverConflict', 'cause')?.enum ?? [])].sort()).toEqual([...HANDOVER_CAUSES].sort());
+    // part B (71d5333): files the work names that an earlier record keeps (not read by the phone, listed so a rename shows)
+    expect(fieldsOf(propsOf('VisitHandoverConflict', 'otherFiles')?.items)).toEqual(['conflictId', 'fileId']);
+    // at most this many files per visit action; the phone never offers more (the whole action would be refused)
+    expect(propsOf('VisitActionPayload', 'photoFileIds')?.maxItems).toBe(VISIT_ACTION_MAX_PHOTOS);
+    expect(propsOf('VisitActionPayload', 'documentFileIds')?.maxItems).toBe(VISIT_ACTION_MAX_DOCUMENTS);
   });
 
   it('PHASE10 §11.9.1 own daily plan: the create and edit bodies match the server', () => {
