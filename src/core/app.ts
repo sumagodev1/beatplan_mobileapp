@@ -1520,6 +1520,8 @@ export const actions = {
    * registration is idempotent), so a network failure here shows "retry" instead of a re-login.
    */
   async finishSignIn(opts: { discardPreviousUserData?: boolean } = {}) {
+    // Review of 502eebe (2): a sign-out whose wipe failed (resetSessionState never reached) leaves no tracking off for good
+    sessionEnding = false;
     unlockDatabase(); // a new sign-in may use the database again (locked after a device wipe)
     try {
       // C8: body.deviceId must equal the X-Device-Id header, so both come from the same stored id.
@@ -4298,6 +4300,7 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 };
 
 function resetSessionState(forgetOrg: boolean) {
+  sessionEnding = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -5581,7 +5584,8 @@ async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void
 async function decideTracking(epoch: number, turn: number): Promise<void> {
   listenToBackground();
   const s = get();
-  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG');
+  if (sessionEnding) return stopTracker('LOGGED_OUT', turn);
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG', turn);
   // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
   const a = await actions.workingDay().then((w) => w.day, () => null);
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
@@ -5590,11 +5594,11 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     now: new Date(),
     timeZone: orgTimeZone(s.bootstrap, s.me),
   });
-  if (!decision.run) return stopTracker(decision.reason);
   if (!trackingTurnCurrent(turn)) return;
   if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
+  if (!decision.run) return stopTracker(decision.reason, turn);
   const bg = native().background;
-  if (bg.unavailable) return stopTracker(bg.unavailable);
+  if (bg.unavailable) return stopTracker(bg.unavailable, turn);
   const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
   try {
     const st = await bg.status();
@@ -5642,6 +5646,12 @@ export function setTrackingTurnWaitForTests(ms: number | null) {
 }
 let trackingTail: Promise<void> = Promise.resolve();
 let trackingTurnNo = 0;
+/**
+ * Review of 502eebe (2): set by a stop for sign-out (sign-out, device revoked, session end) — while the sync and the
+ * wipe still run the session is still "signed in", and no decision may start the tracker. Cleared when the session
+ * state is reset and at the next sign-in.
+ */
+let sessionEnding = false;
 /** true when `p` settled (either way) within `ms`. */
 function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -5671,7 +5681,15 @@ async function trackingOffWithoutNative(reason: string) {
   trackerKey = null;
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
-  void native().background.stop().catch(() => undefined);
+  // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
+  // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
+  const mine = trackingTurnNo;
+  void native().background.stop().then(
+    () => {
+      if (trackingTurnNo !== mine) void actions.syncTracking().catch(() => undefined);
+    },
+    () => undefined,
+  );
 }
 /** A decision hung past the bound: if recording should be off now, it ends without waiting for the native module. */
 async function trackingTurnTimedOut() {
@@ -5691,12 +5709,13 @@ async function trackingTurnTimedOut() {
  * queue, so no decision under way can start the tracker again afterwards; never holds the caller up for good.
  */
 async function stopTrackerInTurn(reason: string) {
+  if (reason === 'LOGGED_OUT') sessionEnding = true;
   if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
-  const done = inTrackingTurn(() => stopTracker(reason));
+  const done = inTrackingTurn((turn) => stopTracker(reason, turn));
   if (await settledWithin(done, trackingTurnWaitMs * 2)) return;
   await trackingOffWithoutNative(reason);
 }
-async function stopTracker(reason: string) {
+async function stopTracker(reason: string, turn: number) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
   try {
     const bg = native().background;
@@ -5708,6 +5727,7 @@ async function stopTracker(reason: string) {
   } catch {
     // nothing running / module missing
   }
+  if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.

@@ -1,12 +1,12 @@
 /**
  * Review of e9cbf7b (race R1, privacy): tracking decisions run one after the other — a check-out, sign-out, device
  * revocation, session end, a policy that went away or a lost permission is never followed by an older decision that
- * starts the tracker again; a native call that hangs holds none of them up for good. R1–R3 from the reviewer.
+ * starts the tracker again; a native call that hangs holds none of them up for good. R1–R3 and T1–T4 from the reviewer.
  */
 import { act, waitFor } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
-import { actions, api, repos, setGpsStoreForTests, setTrackingTurnWaitForTests, useApp } from '../core/app';
+import { actions, api, engine, repos, setGpsStoreForTests, setTrackingTurnWaitForTests, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
 import type { Bootstrap } from '../core/api/contracts';
 import type { TrackingConfig } from '../core/fieldwork/contract';
@@ -75,6 +75,7 @@ afterAll(() => {
 });
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const state = async (real: () => Promise<{ running: boolean }>) => ({ running: (await real()).running, active: (await sink.loadTrackingWindow()).active });
 describe('tracking decisions one after the other (review of e9cbf7b)', () => {
   const closed = () => {
     jest.spyOn(repos.attendance, 'forDate').mockResolvedValue({ ...DAY, checkOutAt: new Date().toISOString(), syncStatus: 'SYNCED' } as never);
@@ -275,6 +276,128 @@ describe('tracking decisions one after the other (review of e9cbf7b)', () => {
       await act(async () => { release(); await first; await tick(200); });
       await waitFor(async () => expect((await mocks.background.status()).running).toBe(false));
       expect((await sink.loadTrackingWindow()).active).toBe(false);
+    });
+  });
+
+  describe('review of 502eebe', () => {
+    afterEach(() => { setTrackingTurnWaitForTests(null); actions.dispose(); });
+    it('T1 checked in before the tracking hours: the re-check at their start is planned', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-22T03:00:00Z'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'] });
+      useApp.setState({ bootstrap: boot(false), trackingConfig: { ...CONFIG, workWindowOnly: true, trackingStart: '09:00', trackingEnd: '18:00' } });
+      const timers = jest.spyOn(globalThis, 'setTimeout');
+      await act(async () => { await actions.syncTracking(); });
+      expect(useApp.getState().tracker).toMatchObject({ running: false, reason: 'OUTSIDE_HOURS' });
+      expect(timers.mock.calls.map((c) => c[1] ?? 0).filter((ms) => ms > 1_700_000 && ms < 1_900_000)).toHaveLength(1);
+    });
+    it('T2 sign-out waits for a sync; the app is opened again meanwhile: tracking stays off', async () => {
+      useApp.setState({ bootstrap: boot(false) });
+      await act(async () => { await actions.syncTracking(); });
+      let idle: () => void = () => undefined;
+          const wi = jest.spyOn(engine, 'whenIdle').mockImplementation(() => new Promise((r) => { idle = () => r(true); }));
+      await act(async () => {
+        const out = actions.logout(false);
+        while (!wi.mock.calls.length) await tick(5);
+        expect(await state(() => mocks.background.status())).toEqual({ running: false, active: false });
+        await actions.syncTracking(); // AppState active
+        idle();
+        await out;
+      });
+      expect(useApp.getState().session).not.toBe('signedIn');
+      expect(await state(() => mocks.background.status())).toEqual({ running: false, active: false });
+    });
+    it('T3 a stop that hangs past the bound finishes after a later start: the open day is still recorded', async () => {
+      setTrackingTurnWaitForTests(50);
+      useApp.setState({ bootstrap: boot(false) });
+      await act(async () => { await actions.syncTracking(); });
+      const real = mocks.background.stop.bind(mocks.background);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => { release = r; });
+      jest.spyOn(mocks.background, 'stop').mockImplementationOnce(async () => { await gate; return real(); });
+      let off!: Promise<void>;
+      await act(async () => {
+        useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+        off = actions.syncTracking();
+        await tick(10);
+        useApp.setState({ trackingConfig: CONFIG }); // switched on again
+        await actions.syncTracking();
+        release();
+        await off;
+        await tick(200);
+      });
+      expect(useApp.getState().tracker).toMatchObject({ running: true });
+      expect(await state(() => mocks.background.status())).toEqual({ running: true, active: true });
+    });
+    it('T4 sign-out while a restart hangs in the OS, which ends while the sign-out still waits for a sync', async () => {
+      setTrackingTurnWaitForTests(50);
+      useApp.setState({ bootstrap: boot(false) });
+      await act(async () => { await actions.syncTracking(); });
+      useApp.setState({ trackingConfig: { ...CONFIG, accuracyThresholdM: 50 } });
+      const real = mocks.background.start.bind(mocks.background);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => { release = r; });
+      jest.spyOn(mocks.background, 'start').mockImplementationOnce(async (c) => { await gate; return real(c); });
+      let idle: () => void = () => undefined;
+          const wi = jest.spyOn(engine, 'whenIdle').mockImplementation(() => new Promise((r) => { idle = () => r(true); }));
+      await act(async () => {
+        const a = actions.syncTracking();
+        await tick(10);
+        const out = actions.logout(false);
+        while (!wi.mock.calls.length) await tick(5);
+        release();
+        await a;
+        await tick(100);
+        idle();
+        await out;
+        await tick(200);
+      });
+      expect(useApp.getState().session).not.toBe('signedIn');
+      expect(await state(() => mocks.background.status())).toEqual({ running: false, active: false });
+    });
+    it('T5 a sign-out whose wipe fails: tracking stays off meanwhile, and the next sign-in may start it again', async () => {
+      useApp.setState({ bootstrap: boot(false) });
+      await act(async () => { await actions.syncTracking(); });
+      const db = jest.requireMock('../core/db/database') as { wipeDatabase: jest.Mock };
+      db.wipeDatabase.mockRejectedValueOnce(new Error('disk full'));
+      await act(async () => { await expect(actions.logout(true)).rejects.toThrow('disk full'); });
+      expect(await state(() => mocks.background.status())).toEqual({ running: false, active: false });
+      useApp.setState({ session: 'signedIn', bootstrap: boot(false), trackingConfig: CONFIG });
+      await act(async () => { await actions.syncTracking(); }); // still the ended session: off
+      expect(await state(() => mocks.background.status())).toEqual({ running: false, active: false });
+      await act(async () => { await actions.finishSignIn().catch(() => undefined); });
+      useApp.setState({ session: 'signedIn', bootstrap: boot(false), trackingConfig: CONFIG });
+      await act(async () => { await actions.syncTracking(); });
+      expect(await state(() => mocks.background.status())).toEqual({ running: true, active: true });
+    });
+    it('T6 the stop fired without waiting (a native call hung) returns after a later start: the later state is decided again', async () => {
+      setTrackingTurnWaitForTests(50);
+      useApp.setState({ bootstrap: boot(false) });
+      await act(async () => { await actions.syncTracking(); });
+      const realStatus = mocks.background.status.bind(mocks.background);
+      const realStop = mocks.background.stop.bind(mocks.background);
+      let releaseStatus: () => void = () => undefined;
+      const statusGate = new Promise<void>((r) => { releaseStatus = r; });
+      let releaseStop: () => void = () => undefined;
+      const stopGate = new Promise<void>((r) => { releaseStop = r; });
+      const status = jest.spyOn(mocks.background, 'status').mockImplementationOnce(async () => { await statusGate; return realStatus(); });
+      jest.spyOn(mocks.background, 'stop').mockImplementationOnce(async () => { await stopGate; return realStop(); });
+      let first!: Promise<void>;
+      await act(async () => {
+        useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+        first = actions.syncTracking(); // its status read hangs: past the bound, recording goes off without the module
+        await tick(200);
+      });
+      expect(useApp.getState().tracker).toMatchObject({ running: false });
+      await act(async () => {
+        status.mockImplementation(realStatus);
+        useApp.setState({ trackingConfig: CONFIG }); // switched on again
+        await actions.syncTracking();
+        releaseStop(); // the fired stop ends the newer start…
+        releaseStatus();
+        await first;
+        await tick(300);
+      });
+      // …and is decided again: the open day is recorded
+      expect(await state(() => mocks.background.status())).toEqual({ running: true, active: true });
     });
   });
 });
