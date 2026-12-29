@@ -101,6 +101,7 @@ import { isUsable } from './native/permissionState';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
+import { parseTeamFigures, peopleRequest, TEAM_FIGURE_CODES_FALLBACK, TEAM_FIGURES_PERMISSIONS, teamOptionsQuery, valuesRequest, type TeamFiguresQuery } from './insights/teamFigures';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -3245,6 +3246,33 @@ export const actions = {
   teamLive: () => cachedRead('teamLive', teamAllowed(TEAM_LIVE_KEYS), () => api.teamLive(), (r) => parseOr(teamLiveSchema, r)),
   /** §11.9.2 Home card: counts of the whole team (no names, no positions). */
   teamSummary: () => cachedRead('teamSummary', teamAllowed(TEAM_LIVE_KEYS), () => api.teamSummary(), (r) => parseOr(teamSummarySchema, r)),
+  /**
+   * PHASE11 P2 Team figures: tiles and the first page of people, one copy per period and team. The copy carries the
+   * authz version in its key, so a copy from before a role or scope change is never shown (§10 "never after a scope
+   * change"). A list that is not open (403 / 404) leaves the tiles standing.
+   */
+  teamFigures: (q: TeamFiguresQuery) =>
+    cachedRead(
+      `teamFigures:${get().bootstrap?.authzVersion ?? 0}:${q.period}:${q.teamId ?? ''}`,
+      teamAllowed(TEAM_FIGURES_PERMISSIONS),
+      async () => {
+        const codes = TEAM_FIGURE_CODES_FALLBACK;
+        const values = await api.kpiValues(valuesRequest(q, codes));
+        const shown = values.items.map((i) => i.code);
+        const people = shown.length
+          ? await api.kpiBreakdown(peopleRequest(q, shown)).catch((e: unknown) => {
+              if (isNoAccess(e)) return null;
+              throw e;
+            })
+          : null;
+        return { values, people };
+      },
+      parseTeamFigures,
+    ),
+  /** The next page of people (online only, not kept). */
+  teamPeoplePage: (q: TeamFiguresQuery, codes: readonly string[], page: number) => online(() => api.kpiBreakdown(peopleRequest(q, codes, page))),
+  /** Teams the caller may filter by (§8.2b); online only. */
+  teamFilterOptions: (search?: string | null) => online(() => api.filterOptions(teamOptionsQuery(TEAM_FIGURE_CODES_FALLBACK, search))),
   memberDay: (userId: string, date: string) =>
     cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
   liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),

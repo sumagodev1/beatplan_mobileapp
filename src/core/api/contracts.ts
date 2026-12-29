@@ -17,6 +17,8 @@ import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalCou
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
 import type { MyTargets, TargetPeriodKind } from '../targets';
+import type { FilterOptions, FilterOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
+import type { KpiBreakdown, KpiValues } from '../insights/kpi';
 import type { IssueBox, IssueCommentInput, IssueDetail, IssuePage, IssueTransitionInput, NewIssueInput } from '../issues';
 import type { MyWeekSummary } from '../weekSummary';
 import type { Plan, PlanChangeRequestCreate, PlanChangeRequestResult, PlansOnDay } from '../plans';
@@ -306,6 +308,13 @@ export interface BeatplanApi extends TeamApi, MineApi {
   // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
   /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
+  // ---- PHASE11 §8.2a / §8.2b (online only; the screens keep the last good copy) ----
+  /** POST /mobile/kpis/values KpiValuesRequest → KpiValues (read leniently). */
+  kpiValues(body: KpiValuesRequest): Promise<KpiValues>;
+  /** POST /mobile/kpis/breakdown KpiBreakdownRequest → KpiBreakdown (read leniently). */
+  kpiBreakdown(body: KpiBreakdownRequest): Promise<KpiBreakdown>;
+  /** GET /mobile/filter-options?for=KPI&key=…&kind=TEAM → FilterOptions. */
+  filterOptions(q: FilterOptionsQuery): Promise<FilterOptions>;
   /** POST /mobile/plans/:id/change-requests PlanChangeRequestCreate (Idempotency-Key = operationId) → PlanChangeRequestRow. */
   planChangeRequest(planId: string, body: PlanChangeRequestCreate, operationId: string): Promise<PlanChangeRequestResult>;
   /**
