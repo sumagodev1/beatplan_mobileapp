@@ -1643,6 +1643,25 @@ export const actions = {
           set({ disclosureTextUpdated: true });
           return 'TEXT_UPDATED';
         }
+        if (deviceMomentRefused(e, body)) {
+          // Review of dc7fe09 (MUST): the server was rolled back and no longer takes the moment — once more without it,
+          // under a new key; the bootstrap is read again (its capabilities). Refused again → as any refusal.
+          const plain = withoutDeviceMoment(body);
+          const key2 = uuid();
+          void refreshBootstrap().catch(() => undefined);
+          try {
+            await api.acceptLocationDisclosure(plain, key2);
+            if (!mark.live()) throw new StaleSessionError();
+            await applyDisclosureAccepted(false);
+            return 'ACCEPTED';
+          } catch (e2) {
+            if (!(e2 instanceof ApiError) || !e2.retryable) throw e2;
+            if (!mark.live()) throw new StaleSessionError();
+            await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
+            await applyDisclosureAccepted(true);
+            return 'QUEUED';
+          }
+        }
         if (!(e instanceof ApiError) || !e.retryable) throw e;
       }
     }
@@ -1686,7 +1705,30 @@ export const actions = {
         return;
       }
       if (!mark.live()) return;
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      // Review of dc7fe09 (MUST): a rolled-back server refuses the moment the phone remembered it takes — the one
+      // allowed change of a queued body: once more without it under a new key; the queued answer stays until one of
+      // the two is accepted, and the bootstrap is read again.
+      let refused: unknown = e;
+      if (deviceMomentRefused(e, body) && mark.userId) {
+        const plain = withoutDeviceMoment(body);
+        const key2 = uuid();
+        await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
+        void refreshBootstrap().catch(() => undefined);
+        try {
+          await api.acceptLocationDisclosure(plain, key2);
+          await done();
+          return;
+        } catch (e2) {
+          if (isAlreadySaved(e2)) {
+            await done();
+            return;
+          }
+          if (isResultUnknown(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
+          refused = e2;
+        }
+      }
+      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED') {
+        const e = refused;
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await removeQueued(KEYS.pendingLocationDisclosure);
         const boot = get().bootstrap;
@@ -2955,9 +2997,10 @@ export const actions = {
     const files = filesOfRemovedOps(await new SqliteFileRefStore(getDb).listAll(), removed.map((r) => r.payload), orphaned);
     // Review of 86b1d3c (1): typed text anywhere in the change (a follow-up's note, an issue's description, a reason).
     const TEXT_KEYS = new Set(['notes', 'note', 'comment', 'remarks', 'remark', 'description', 'reason', 'progressNote']);
+    // Review of dc7fe09 (4): form answers stay as a draft when the change goes (keepFormAnswers) — not looked at.
     const typedIn = (v: unknown, depth = 0): boolean =>
       depth < 6 && !!v && typeof v === 'object' &&
-      Object.entries(v as Record<string, unknown>).some(([k, x]) => (TEXT_KEYS.has(k) && typeof x === 'string' && x.trim().length > 0) || typedIn(x, depth + 1));
+      Object.entries(v as Record<string, unknown>).some(([k, x]) => k !== 'form' && ((TEXT_KEYS.has(k) && typeof x === 'string' && x.trim().length > 0) || typedIn(x, depth + 1)));
     const notes = removed.some((r) => typedIn(r.payload));
     return { files: files.length, notes };
   },
@@ -4497,6 +4540,18 @@ function isDisclosureVersionRefused(e: unknown): boolean {
 /** A file waiting for a change of its record that waits for the person (Sync → Files). */
 export type FileHeldBy = { entity: string; entityId: string; kind: 'REFUSED' | 'CONFLICT' | 'FIXABLE'; name: string | null };
 /** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
+/**
+ * Review of dc7fe09 (MUST): an older server (after a rollback) refuses `deviceAcceptedAt` with VALIDATION_FAILED — not
+ * a refusal of the text version (that one asks again).
+ */
+function deviceMomentRefused(e: unknown, body: object): boolean {
+  return e instanceof ApiError && e.code === 'VALIDATION_FAILED' && 'deviceAcceptedAt' in body && !isDisclosureVersionRefused(e);
+}
+function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): Omit<T, 'deviceAcceptedAt'> {
+  const { deviceAcceptedAt: _gone, ...plain } = body;
+  void _gone;
+  return plain;
+}
 function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
   return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }

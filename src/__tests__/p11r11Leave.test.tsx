@@ -164,4 +164,33 @@ describe('leave over two leave years', () => {
     expect(await screen.findByTestId('leave-preview-queued-2026', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('leave.queuedTakenOff', { n: '3' }));
     expect(screen.getByTestId('leave-preview-last-known')).toHaveTextContent(i18n.t('leave.lastKnownShort', { n: '2', year: 2026 }));
   });
+  // Review of dc7fe09 (reviewer's R3–R5)
+  it('R3 a type that may go below zero: the year is not called short', async () => {
+    jest.spyOn(actions, 'myLeave').mockResolvedValue(cached({ ...LEAVE, types: [{ ...LEAVE.types[0]!, allowNegative: true }] }) as never);
+    jest.spyOn(actions, 'leavePreview').mockResolvedValue({ days: 3, dayList: [], available: 1, afterApproval: -2, plannedVisits: 0, documentRequired: false, overlapping: null, expected: true,
+      parts: [{ year: 2027, requested: 3, posted: 0, accrual: 1, carryForward: 0, available: 1 }] } as never);
+    draft({ typeCode: 'CASUAL', from: '2027-01-03', to: '2027-01-05', reason: 'Trip' });
+    render(<LeaveNew />);
+    const el = await screen.findByTestId('leave-preview-part-2027', {}, { timeout: 4000 });
+    expect(screen.queryByTestId('leave-preview-insufficient')).toBeNull();
+    expect(el).not.toHaveTextContent('short', { exact: false });
+  });
+  const queuedLeave = (over: object, o: object = {}) => jest.spyOn(actions, 'fieldRecordsWithSync').mockImplementation(async (entity: string) =>
+      entity === 'leave_request' ? [{ row: row('leave_request', { id: 'q1', typeCode: 'CASUAL', fromDate: '2026-12-28', toDate: '2026-12-30', status: '', version: 0, ...over }), sync: sync({ localOnly: true, ...o }) }] : []);
+  it('R4 a request the server refused is not taken off', async () => {
+    useApp.setState({ online: false });
+    queuedLeave({}, { status: 'FAILED', lastErrorCode: 'INSUFFICIENT_BALANCE' });
+    draft({ typeCode: 'CASUAL', from: '2026-12-31', to: '2026-12-31', reason: 'Trip' });
+    render(<LeaveNew />);
+    await screen.findByTestId('leave-preview-last-known', {}, { timeout: 4000 });
+    await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
+    expect(screen.queryByTestId('leave-preview-queued-2026')).toBeNull();
+  });
+  it('R5 a waiting request over two years takes off only its days in 2026', async () => {
+    useApp.setState({ online: false });
+    queuedLeave({ fromDate: '2026-12-31', toDate: '2027-01-04' });
+    draft({ typeCode: 'CASUAL', from: '2026-12-29', to: '2026-12-29', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-queued-2026', {}, { timeout: 4000 })).toHaveTextContent(i18n.t('leave.queuedTakenOff', { n: '1' }));
+  });
 });

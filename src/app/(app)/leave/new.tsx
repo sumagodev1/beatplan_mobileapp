@@ -220,7 +220,7 @@ function LeaveForm() {
             {shown.value.expected ? <Body muted testID="leave-preview-expected">{t('leave.parts.expected')}</Body> : null}
             {(shown.value.expected || (shown.value.parts?.length ?? 0) > 1 || shortYears.length > 0) && shown.value.parts?.length
               ? shown.value.parts.map((p) => (
-                  <Body muted key={p.year} testID={`leave-preview-part-${p.year}`}>{leavePartInWords(p, t, i18n.language)}</Body>
+                  <Body muted key={p.year} testID={`leave-preview-part-${p.year}`}>{leavePartInWords(p, t, i18n.language, negativeOk)}</Body>
                 ))
               : null}
             {insufficient ? (
@@ -268,6 +268,18 @@ function leaveYearOf(day: string, startMonth: number): number {
   const y = Number(day.slice(0, 4));
   return Number(day.slice(5, 7)) >= startMonth ? y : y - 1;
 }
+/** Calendar days of a request per leave year (a half day at the start / end counts 0.5). */
+function daysPerLeaveYear(from: string, to: string, fromHalf: boolean, toHalf: boolean, startMonth: number): { year: number; days: number }[] {
+  const out = new Map<number, number>();
+  const n = Math.min(calendarDays(from, to), 366);
+  const d0 = new Date(`${from}T00:00:00Z`);
+  for (let i = 0; i < n; i++) {
+    const day = new Date(d0.getTime() + i * 86_400_000).toISOString().slice(0, 10);
+    const part = (i === 0 && fromHalf) || (i === n - 1 && toHalf) ? 0.5 : 1;
+    out.set(leaveYearOf(day, startMonth), (out.get(leaveYearOf(day, startMonth)) ?? 0) + part);
+  }
+  return [...out].map(([year, days]) => ({ year, days }));
+}
 /** Review of 86b1d3c (4): every leave year a request touches (one request may cross into the next year). */
 function leaveYearsOf(from: string, to: string, startMonth: number): number[] {
   const a = leaveYearOf(from, startMonth);
@@ -286,11 +298,12 @@ function OfflineBalance({ balances, typeCode, years, startMonth }: { balances: L
     if (!typeCode) return [] as { year: number; days: number }[];
     const rows = await actions.fieldRecordsWithSync('leave_request').catch(() => []);
     return rows
-      .filter((r) => r.sync?.localOnly && r.row.record.typeCode === typeCode && typeof r.row.record.fromDate === 'string' && typeof r.row.record.toDate === 'string')
-      .map((r) => {
+      // Review of dc7fe09 (2): a request the server refused takes nothing off
+      .filter((r) => r.sync?.localOnly && r.sync.status !== 'FAILED' && r.row.record.typeCode === typeCode && typeof r.row.record.fromDate === 'string' && typeof r.row.record.toDate === 'string')
+      // Review of dc7fe09 (3): a request over two leave years takes off each year its own days
+      .flatMap((r) => {
         const rec = r.row.record as { fromDate: string; toDate: string; fromHalf?: unknown; toHalf?: unknown };
-        const days = calendarDays(rec.fromDate, rec.toDate) - (rec.fromHalf ? 0.5 : 0) - (rec.fromDate !== rec.toDate && rec.toHalf ? 0.5 : 0);
-        return { year: leaveYearOf(rec.fromDate, startMonth), days: Math.max(0, days) };
+        return daysPerLeaveYear(rec.fromDate, rec.toDate, !!rec.fromHalf, rec.fromDate !== rec.toDate && !!rec.toHalf, startMonth);
       });
   }, [typeCode, startMonth]);
   if (!typeCode) return null;

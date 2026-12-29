@@ -21,7 +21,8 @@ export function readLeaveParts(v: unknown): LeaveBalancePart[] | null {
 }
 
 /** "2027: 3 days available — 1 still to be added month by month, 2 to be carried over from the year before". */
-export function leavePartInWords(p: LeaveBalancePart, t: TFunction, lang: string): string {
+/** `negativeOk`: the type may go below zero — a year is then never called short. */
+export function leavePartInWords(p: LeaveBalancePart, t: TFunction, lang: string, negativeOk = false): string {
   const n = (x: number) => formatDecimal(Math.abs(x), lang);
   const pieces: string[] = [];
   if (p.posted > 0) pieces.push(t('leave.parts.posted', { n: n(p.posted) }));
@@ -29,7 +30,7 @@ export function leavePartInWords(p: LeaveBalancePart, t: TFunction, lang: string
   if (p.accrual > 0) pieces.push(t('leave.parts.accrual', { n: n(p.accrual) }));
   if (p.carryForward > 0) pieces.push(t('leave.parts.carryForward', { n: n(p.carryForward) }));
   // Review of 86b1d3c (A2): the days asked in this year, and how many are missing when the year is short.
-  if (p.requested > 0 && p.available < p.requested) pieces.unshift(t('leave.parts.shortBy', { n: n(p.requested - Math.max(p.available, 0)) }));
+  if (!negativeOk && p.requested > 0 && p.available < p.requested) pieces.unshift(t('leave.parts.shortBy', { n: n(p.requested - Math.max(p.available, 0)) }));
   const avail = p.available > 0 ? t('leave.parts.available', { year: p.year, n: n(p.available) }) : t('leave.parts.none', { year: p.year });
   const head = p.requested > 0 ? t('leave.parts.asked', { avail, n: n(p.requested) }) : avail;
   return pieces.length ? t('leave.parts.line', { head, pieces: pieces.join(', ') }) : head;

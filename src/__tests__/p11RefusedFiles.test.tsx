@@ -159,3 +159,11 @@ it('a photo behind a change in conflict: its own words, not "refused"', async ()
   expect(screen.queryByTestId('sync-file-f1-refused')).toBeNull();
   expect(screen.queryByTestId('sync-files-behind-refused')).toBeNull();
 });
+
+// Review of dc7fe09 (reviewer's R6)
+it('R6 form answers stay as a draft: they are not called deleted', async () => {
+  const op = withPayload({ status: 'COMPLETED', form: { formKey: 'f', values: { remark: 'Competitor offers less' } } });
+  jest.spyOn(engine, 'listOperations').mockResolvedValue([op]);
+  jest.spyOn(engine, 'dependentsOf').mockResolvedValue([]);
+  expect((await actions.unsendableLoss(op.operationId)).notes).toBe(false);
+});
