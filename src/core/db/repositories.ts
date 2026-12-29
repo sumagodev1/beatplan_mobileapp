@@ -939,6 +939,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
               [JSON.stringify({ reason: 'ALREADY_CHECKED_IN', date: ch.record.date, dayId: ch.id }), ch.record.date, ch.record.userId],
             );
           }
+          let handedBack = false;
           if (await hasPendingOps(ch.id)) {
             // Keep the local edit; the push decides (may CONFLICT). Except a customer that is not on the phone any
             // more: it left the caller's scope with unsent edits (§11.8.7, issues kept under Sync) and is now back
@@ -947,12 +948,13 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
             const closedDay = dataset === 'attendance' && !ch.deleted && typeof ch.record?.checkOutAt === 'string' && !!ch.record.checkOutAt && (await onlyDeadOps(ch.id));
             // Review of 6a1e12d (3): only work the server kept for the office after a hand-over is left: the visit's
             // copy on the server (it came back, planned again) replaces the local one; the records stay under Sync.
-            const handedBack = dataset === 'visits' && !ch.deleted && !!ch.record && (await onlyDeadOps(ch.id, handedOver));
+            handedBack = dataset === 'visits' && !ch.deleted && !!ch.record && (await onlyDeadOps(ch.id, handedOver));
             if (!gone && !closedDay && !handedBack) continue;
           }
           const table = dataset === 'customers' ? 'customers' : dataset === 'visits' ? 'visits' : 'attendance';
           if (ch.deleted) await d.runAsync(`DELETE FROM ${table} WHERE id = ?`, [ch.id]);
-          else if (ch.record) await writeRecord(ch.entity, ch.record);
+          // a follow-up asked in the handed-over work is not this visit's any more (review of 3d78a62, Y6)
+          else if (ch.record) await writeRecord(ch.entity, handedBack ? { ...ch.record, [FOLLOW_UP_REQUESTED_KEY]: null } : ch.record);
         }
       });
     },
