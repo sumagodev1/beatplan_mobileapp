@@ -20,6 +20,7 @@ import RouteSharingScreen from '../app/(app)/route-sharing';
 import Settings from '../app/(app)/settings';
 import Home from '../app/(app)/(tabs)/index';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- a jest.mock factory runs before imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
