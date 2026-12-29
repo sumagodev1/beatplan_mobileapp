@@ -23,6 +23,7 @@ import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, Scree
 import { FormRenderer, masterKeysOf } from '../../../ui/forms/FormRenderer';
 import { recordSummary } from '../../../ui/forms/recordSummary';
 import { errorText as formErrorText } from '../../../ui/forms/formText';
+import { leaveFigure, leavePartInWords, readLeaveParts } from '../../../ui/leaveParts';
 import { useErrorText } from '../../../ui/hooks';
 import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
@@ -422,6 +423,7 @@ const STACK_FONT_SCALE = 1.4;
 /** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
 /** Snapshot keys that only repeat another row (the approval period copies; a leave's `amount` = its days). */
 const DUPLICATE_ROWS: Record<string, readonly string[]> = { '*': ['periodStart', 'periodEnd', 'periodLabel', 'userName'], leave_request: ['amount'] };
+const LEAVE_FIGURES = new Set(['balanceAfter', 'balanceAvailable']);
 
 const EXPENSE_TYPE_LIST = [MASTER_LIST.expenseType];
 function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, unknown>; rawSchema: unknown; entityKey: string }) {
@@ -448,11 +450,18 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
     return parts.every((x): x is string => x !== null) ? parts.join(', ') : null;
   };
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
-    hide: (k) => dup.has(k),
+    // PHASE11 13.L1: "days not added yet" only when there are some
+    hide: (k) => dup.has(k) || (entityKey === 'leave_request' && k === 'balanceExpected' && data.balanceExpected !== true),
     label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
     value: (k, v) =>
       k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
         ? text.leaveType(v)
+        : entityKey === 'leave_request' && k === 'balanceParts'
+          ? (readLeaveParts(v)?.map((p) => leavePartInWords(p, t, i18n.language)).join('\n') ?? null)
+        : entityKey === 'leave_request' && k === 'balanceExpected'
+          ? t('leave.parts.expected')
+        : entityKey === 'leave_request' && LEAVE_FIGURES.has(k) && typeof v === 'number'
+          ? leaveFigure(v, t, i18n.language)
         : entityKey === 'expense_claim' && Array.isArray(v)
           ? byTypeList(v)
         : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'

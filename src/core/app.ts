@@ -1624,7 +1624,10 @@ export const actions = {
       if (!phase4Needed) return r === 'QUEUED' ? 'QUEUED' : 'ACCEPTED';
     }
     const idempotencyKey = uuid();
-    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap) };
+    // 13.B7a-2: the moment of acceptance on the phone's clock, kept with the queued copy (the server judges it).
+    // Review of 86b1d3c (A1): only to a server that takes it (an older one refuses the field: strict body); decided now,
+    // so the queued copy never changes.
+    const body = { accepted: true as const, textVersion: disclosureTextVersion(get().bootstrap), ...(serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? { deviceAcceptedAt: new Date().toISOString() } : {}) };
     const mark = sessionMark();
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
@@ -1639,6 +1642,25 @@ export const actions = {
           await refreshBootstrap();
           set({ disclosureTextUpdated: true });
           return 'TEXT_UPDATED';
+        }
+        if (deviceMomentRefused(e, body)) {
+          // Review of dc7fe09 (MUST): the server was rolled back and no longer takes the moment — once more without it,
+          // under a new key; the bootstrap is read again (its capabilities). Refused again → as any refusal.
+          const plain = withoutDeviceMoment(body);
+          const key2 = uuid();
+          void refreshBootstrap().catch(() => undefined);
+          try {
+            await api.acceptLocationDisclosure(plain, key2);
+            if (!mark.live()) throw new StaleSessionError();
+            await applyDisclosureAccepted(false);
+            return 'ACCEPTED';
+          } catch (e2) {
+            if (!(e2 instanceof ApiError) || !e2.retryable) throw e2;
+            if (!mark.live()) throw new StaleSessionError();
+            await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
+            await applyDisclosureAccepted(true);
+            return 'QUEUED';
+          }
         }
         if (!(e instanceof ApiError) || !e.retryable) throw e;
       }
@@ -1683,7 +1705,30 @@ export const actions = {
         return;
       }
       if (!mark.live()) return;
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      // Review of dc7fe09 (MUST): a rolled-back server refuses the moment the phone remembered it takes — the one
+      // allowed change of a queued body: once more without it under a new key; the queued answer stays until one of
+      // the two is accepted, and the bootstrap is read again.
+      let refused: unknown = e;
+      if (deviceMomentRefused(e, body) && mark.userId) {
+        const plain = withoutDeviceMoment(body);
+        const key2 = uuid();
+        await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
+        void refreshBootstrap().catch(() => undefined);
+        try {
+          await api.acceptLocationDisclosure(plain, key2);
+          await done();
+          return;
+        } catch (e2) {
+          if (isAlreadySaved(e2)) {
+            await done();
+            return;
+          }
+          if (isResultUnknown(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
+          refused = e2;
+        }
+      }
+      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED') {
+        const e = refused;
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await removeQueued(KEYS.pendingLocationDisclosure);
         const boot = get().bootstrap;
@@ -1700,7 +1745,15 @@ export const actions = {
    * resume (idempotent PATCH), so a field user is never blocked from working. See DECISIONS_LOG.
    */
   async confirmProfile(input: ProfileConfirmInput): Promise<'CONFIRMED' | 'QUEUED'> {
-    const body: ProfileConfirmInput = { ...(input.name ? { name: input.name } : {}), ...(input.email ? { email: input.email } : {}), ...(input.correction ? { correction: input.correction } : {}) };
+    // 13.B7a-2: the phone's moment and one clientId per confirmation, both kept in the queued copy, so a repetition days
+    // later (also after "send again") never makes a second correction request on the server.
+    const body: ProfileConfirmInput = {
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.email ? { email: input.email } : {}),
+      ...(input.correction ? { correction: input.correction } : {}),
+      ...(serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? { deviceConfirmedAt: new Date().toISOString() } : {}),
+      clientId: uuid(),
+    };
     // One logical confirmation = one idempotency key, also when it is retried later from the offline queue.
     const idempotencyKey = uuid();
     const mark = sessionMark();
@@ -2561,7 +2614,7 @@ export const actions = {
   async acceptTrackingConsent(): Promise<'ACCEPTED' | 'QUEUED' | 'STALE' | 'NONE'> {
     const config = get().trackingConfig;
     if (!config) return 'NONE';
-    const body = consentBody(config, disclosureTextVersion(get().bootstrap));
+    const body = consentBody(config, disclosureTextVersion(get().bootstrap), serverCan(get().bootstrap, 'DEVICE_CONSENT_TIME') ? new Date() : null);
     const idempotencyKey = uuid();
     const mark = sessionMark();
     if (!mark.userId) throw new StaleSessionError();
@@ -2899,6 +2952,58 @@ export const actions = {
   async evidenceFiles() {
     return new SqliteFileRefStore(getDb).listAll();
   },
+  /**
+   * P11-C49 (coordinator, 2026-12-29): files still waiting to upload whose record has a change the server refused for
+   * good — they are not sent while that change is on the phone (correct it and send again, or remove it). File id →
+   * the record (entity + id) the person opens to deal with it.
+   */
+  async filesBehindRefusal(): Promise<Map<string, FileHeldBy>> {
+    // Review of 86b1d3c (7): also a change in conflict or one the person can fix (it waits for them too), told apart.
+    const held = new Map<string, Omit<FileHeldBy, 'name'>>();
+    for (const o of await engine.listOperations()) {
+      if (o.status !== 'FAILED' && o.status !== 'CONFLICT') continue;
+      const kind: FileHeldBy['kind'] = o.status === 'CONFLICT' ? 'CONFLICT' : refusedForGood(o) ? 'REFUSED' : 'FIXABLE';
+      const prev = held.get(o.entityId);
+      if (!prev || (prev.kind !== 'REFUSED' && kind === 'REFUSED')) held.set(o.entityId, { entity: o.entity, entityId: o.entityId, kind });
+    }
+    const out = new Map<string, FileHeldBy>();
+    if (!held.size) return out;
+    const names = new Map<string, string | null>();
+    for (const f of await new SqliteFileRefStore(getDb).listAll()) {
+      const owner = ownerOf(f);
+      const h = owner ? held.get(owner) : undefined;
+      if (f.status !== 'PENDING_UPLOAD' || !owner || !h) continue;
+      if (!names.has(owner)) {
+        const v = h.entity === 'visit' ? await repos.visits.get(owner).catch(() => null) : null;
+        const c = v?.customerId ? await repos.customers.get(v.customerId).catch(() => null) : null;
+        names.set(owner, (c as { name?: string } | null)?.name ?? null);
+      }
+      out.set(f.id, { ...h, name: names.get(owner) ?? null });
+    }
+    return out;
+  },
+  /**
+   * What "Remove" of a refused change deletes for good (with the changes that wait on it): its photos / files not on
+   * the server, and whether it carried typed notes. Said in the question before (coordinator, 2026-12-29).
+   */
+  async unsendableLoss(operationId: string): Promise<{ files: number; notes: boolean }> {
+    const all = await engine.listOperations();
+    const op = all.find((o) => o.operationId === operationId);
+    if (!op) return { files: 0, notes: false };
+    const removed = [op, ...(await engine.dependentsOf(operationId))];
+    const ids = new Set(removed.map((r) => r.operationId));
+    const orphaned = new Set<string>();
+    for (const r of removed) if (all.every((o) => o.entityId !== r.entityId || o.status === 'SYNCED' || ids.has(o.operationId))) orphaned.add(r.entityId);
+    const files = filesOfRemovedOps(await new SqliteFileRefStore(getDb).listAll(), removed.map((r) => r.payload), orphaned);
+    // Review of 86b1d3c (1): typed text anywhere in the change (a follow-up's note, an issue's description, a reason).
+    const TEXT_KEYS = new Set(['notes', 'note', 'comment', 'remarks', 'remark', 'description', 'reason', 'progressNote']);
+    // Review of dc7fe09 (4): form answers stay as a draft when the change goes (keepFormAnswers) — not looked at.
+    const typedIn = (v: unknown, depth = 0): boolean =>
+      depth < 6 && !!v && typeof v === 'object' &&
+      Object.entries(v as Record<string, unknown>).some(([k, x]) => k !== 'form' && ((TEXT_KEYS.has(k) && typeof x === 'string' && x.trim().length > 0) || typedIn(x, depth + 1)));
+    const notes = removed.some((r) => typedIn(r.payload));
+    return { files: files.length, notes };
+  },
 
   // ---------- PHASE10 N.9: capture → process → store → hash (core/media/capture.ts) ----------
   /** null = cancelled. Throws DevicePermissionError / CaptureRefused (the screen explains both). */
@@ -3192,7 +3297,8 @@ export const actions = {
     const userId = get().me?.user.id;
     const q = await readQueued<QueuedProfileConfirm>(KEYS.pendingProfileConfirm, userId);
     if (!q || !userId) return;
-    await writeQueued(KEYS.pendingProfileConfirm, userId, { ...q, unknownSince: null, idempotencyKey: uuid() });
+    // Review of 86b1d3c (8): an entry queued by an older build has no clientId — it gets one now (kept from here on).
+    await writeQueued(KEYS.pendingProfileConfirm, userId, { ...q, clientId: q.clientId ?? uuid(), unknownSince: null, idempotencyKey: uuid() });
     set((s) => ({ dataVersion: s.dataVersion + 1 }));
     await actions.flushProfileConfirm();
   },
@@ -4431,7 +4537,25 @@ function isDisclosureVersionRefused(e: unknown): boolean {
   const d = e.details as unknown;
   return Array.isArray(d) && d.some((i) => (i as { path?: unknown })?.path === 'textVersion');
 }
-type QueuedDisclosure = { accepted: true; textVersion: string; idempotencyKey: string };
+/** A file waiting for a change of its record that waits for the person (Sync → Files). */
+export type FileHeldBy = { entity: string; entityId: string; kind: 'REFUSED' | 'CONFLICT' | 'FIXABLE'; name: string | null };
+/** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
+/**
+ * Review of dc7fe09 (MUST): an older server (after a rollback) refuses `deviceAcceptedAt` with VALIDATION_FAILED — not
+ * a refusal of the text version (that one asks again).
+ */
+function deviceMomentRefused(e: unknown, body: object): boolean {
+  return e instanceof ApiError && e.code === 'VALIDATION_FAILED' && 'deviceAcceptedAt' in body && !isDisclosureVersionRefused(e);
+}
+function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): Omit<T, 'deviceAcceptedAt'> {
+  const { deviceAcceptedAt: _gone, ...plain } = body;
+  void _gone;
+  return plain;
+}
+function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
+  return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
+}
+type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
 
 /** A disclosure accepted on this phone but not sent yet still counts as accepted locally. */
 function withLocalDisclosure(boot: Bootstrap, queued: boolean): Bootstrap {

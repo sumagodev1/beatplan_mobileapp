@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,7 @@ import { actions, draftKey, useApp, useOrgToday } from '../../../core/app';
 import { canUseLeave } from '../../../core/authz';
 import type { NewFileRef } from '../../../core/fieldwork/files';
 import { FieldOpError } from '../../../core/fieldwork/ops';
-import type { LeavePreview } from '../../../core/fieldwork/reads';
+import type { LeaveBalanceRow, LeavePreview } from '../../../core/fieldwork/reads';
 import { calendarDays, earliestLeaveDay } from '../../../core/fieldwork/views';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { label } from '../../../core/workflow/workflow';
@@ -16,7 +16,8 @@ import { useMasters } from '../../../ui/customers';
 import { EvidenceStrip, Fact, useCachedRead } from '../../../ui/fieldwork';
 import { useDraftAutosave } from '../../../ui/forms/draftAutosave';
 import { DatePickerSheet } from '../../../ui/forms/pickers';
-import { useErrorText } from '../../../ui/hooks';
+import { useErrorText, useLocalQuery } from '../../../ui/hooks';
+import { leaveFigure, leavePartInWords } from '../../../ui/leaveParts';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
@@ -91,10 +92,11 @@ function LeaveForm() {
   }, [dKey]);
 
   const types = view.data?.types.length
-    ? view.data.types.map((x) => ({ value: x.code, label: label(x.labels, i18n.language, x.code), halfDayAllowed: x.halfDayAllowed, documentAfterDays: x.documentAfterDays }))
+    ? view.data.types.map((x) => ({ value: x.code, label: label(x.labels, i18n.language, x.code), halfDayAllowed: x.halfDayAllowed, documentAfterDays: x.documentAfterDays, allowNegative: x.allowNegative as boolean | undefined }))
     : masters.values(MASTER_LIST.leaveType).map((v) => ({
         value: v.code, label: label(v.labels, i18n.language, v.code),
         halfDayAllowed: v.metadata?.halfDayAllowed !== false, documentAfterDays: typeof v.metadata?.documentAfterDays === 'number' ? (v.metadata.documentAfterDays as number) : null,
+        allowNegative: undefined as boolean | undefined,
       }));
   const type = types.find((x) => x.value === typeCode) ?? null;
   const minDay = earliestLeaveDay(today, view.data?.policy.backdateDays ?? 0);
@@ -123,6 +125,11 @@ function LeaveForm() {
   }, [queryKey, online]);
   const shown = preview?.key === queryKey ? preview : null;
   const offlineDays = calendarDays(from, to) - (halves.fromHalf ? 0.5 : 0) - (!single && halves.toHalf ? 0.5 : 0);
+  // Review of 86b1d3c (A2): the server checks each leave year on its own — enough in total is not enough when one year
+  // is short. A type (else the policy) that allows a negative balance is never short.
+  const negativeOk = type?.allowNegative ?? view.data?.policy.allowNegative ?? false;
+  const shortYears = shown?.value?.parts?.filter((p) => p.available < p.requested) ?? [];
+  const insufficient = !!shown?.value && !negativeOk && (shown.value.afterApproval < 0 || shortYears.length > 0);
   const docWanted = !!shown?.value?.documentRequired || (type?.documentAfterDays != null && offlineDays > type.documentAfterDays);
 
   const submit = async () => {
@@ -194,18 +201,33 @@ function LeaveForm() {
       <Card testID="leave-preview">
         {!query ? (
           <Body muted>{t('leave.previewPick')}</Body>
-        ) : !online ? (
-          <Body muted testID="leave-preview-offline">{t('leave.previewOffline', { n: formatDecimal(Math.max(0, offlineDays), i18n.language) })}</Body>
+        ) : !online && !shown?.value ? (
+          <>
+            <Body muted testID="leave-preview-offline">{t('leave.previewOffline', { n: formatDecimal(Math.max(0, offlineDays), i18n.language) })}</Body>
+            <OfflineBalance balances={view.data?.balances ?? []} typeCode={typeCode} years={leaveYearsOf(from, to, view.data?.policy.yearStartMonth ?? 1)} startMonth={view.data?.policy.yearStartMonth ?? 1} />
+          </>
         ) : !shown ? (
           <Body muted>{t('leave.previewLoading')}</Body>
         ) : shown.error ? (
           <Body testID="leave-preview-error">{errorText(shown.error)}</Body>
         ) : shown.value ? (
           <>
+            {/* PHASE11 13.L1: offline, the last answer for exactly these days stays, marked as such. */}
+            {!online ? <Body muted testID="leave-preview-last">{t('leave.lastPreview')}</Body> : null}
             <Fact testID="leave-preview-days" label={t('leave.previewDays')} value={formatDecimal(shown.value.days, i18n.language)} />
-            <Fact label={t('leave.previewAvailable')} value={formatDecimal(shown.value.available, i18n.language)} />
-            <Fact testID="leave-preview-after" label={t('leave.previewAfter')} value={formatDecimal(shown.value.afterApproval, i18n.language)} />
-            {shown.value.afterApproval < 0 && !view.data?.policy.allowNegative ? <Body testID="leave-preview-insufficient">{t('leave.insufficient')}</Body> : null}
+            <Fact testID="leave-preview-available" label={t('leave.previewAvailable')} value={leaveFigure(shown.value.available, t, i18n.language)} />
+            <Fact testID="leave-preview-after" label={t('leave.previewAfter')} value={leaveFigure(shown.value.afterApproval, t, i18n.language)} />
+            {shown.value.expected ? <Body muted testID="leave-preview-expected">{t('leave.parts.expected')}</Body> : null}
+            {(shown.value.expected || (shown.value.parts?.length ?? 0) > 1 || shortYears.length > 0) && shown.value.parts?.length
+              ? shown.value.parts.map((p) => (
+                  <Body muted key={p.year} testID={`leave-preview-part-${p.year}`}>{leavePartInWords(p, t, i18n.language, negativeOk)}</Body>
+                ))
+              : null}
+            {insufficient ? (
+              <Body testID="leave-preview-insufficient">
+                {shortYears.length && shown.value.afterApproval >= 0 ? t('leave.insufficientYear', { years: shortYears.map((p) => p.year).join(', ') }) : t('leave.insufficient')}
+              </Body>
+            ) : null}
             {shown.value.overlapping ? <Body testID="leave-preview-overlap">{t('leave.overlapping')}</Body> : null}
             {shown.value.plannedVisits ? <Body muted testID="leave-preview-visits">{t('leave.plannedVisits', { count: shown.value.plannedVisits })}</Body> : null}
           </>
@@ -239,4 +261,77 @@ function LeaveForm() {
       />
     </Screen>
   );
+}
+
+/** The leave year a day belongs to (the organization's leave year may start in another month than January). */
+function leaveYearOf(day: string, startMonth: number): number {
+  const y = Number(day.slice(0, 4));
+  return Number(day.slice(5, 7)) >= startMonth ? y : y - 1;
+}
+/** Calendar days of a request per leave year (a half day at the start / end counts 0.5). */
+function daysPerLeaveYear(from: string, to: string, fromHalf: boolean, toHalf: boolean, startMonth: number): { year: number; days: number }[] {
+  const out = new Map<number, number>();
+  const n = Math.min(calendarDays(from, to), 366);
+  const d0 = new Date(`${from}T00:00:00Z`);
+  for (let i = 0; i < n; i++) {
+    const day = new Date(d0.getTime() + i * 86_400_000).toISOString().slice(0, 10);
+    const part = (i === 0 && fromHalf) || (i === n - 1 && toHalf) ? 0.5 : 1;
+    out.set(leaveYearOf(day, startMonth), (out.get(leaveYearOf(day, startMonth)) ?? 0) + part);
+  }
+  return [...out].map(([year, days]) => ({ year, days }));
+}
+/** Review of 86b1d3c (4): every leave year a request touches (one request may cross into the next year). */
+function leaveYearsOf(from: string, to: string, startMonth: number): number[] {
+  const a = leaveYearOf(from, startMonth);
+  const b = Math.max(a, leaveYearOf(to, startMonth));
+  return Array.from({ length: Math.min(b - a, 5) + 1 }, (_, i) => a + i);
+}
+
+/**
+ * PHASE11 13.L1 offline: the last known balance of this type per leave year the request touches (the copy of
+ * GET /mobile/leave), less the requests of this type still on this phone (counted in calendar days; the server counts
+ * them again). A year the phone has no balance for (not begun) is counted by the server when the request is sent.
+ */
+function OfflineBalance({ balances, typeCode, years, startMonth }: { balances: LeaveBalanceRow[]; typeCode: string | null; years: number[]; startMonth: number }) {
+  const { t, i18n } = useTranslation();
+  const queued = useLocalQuery(async () => {
+    if (!typeCode) return [] as { year: number; days: number }[];
+    const rows = await actions.fieldRecordsWithSync('leave_request').catch(() => []);
+    return rows
+      // Review of dc7fe09 (2): a request the server refused takes nothing off
+      .filter((r) => r.sync?.localOnly && r.sync.status !== 'FAILED' && r.row.record.typeCode === typeCode && typeof r.row.record.fromDate === 'string' && typeof r.row.record.toDate === 'string')
+      // Review of dc7fe09 (3): a request over two leave years takes off each year its own days
+      .flatMap((r) => {
+        const rec = r.row.record as { fromDate: string; toDate: string; fromHalf?: unknown; toHalf?: unknown };
+        return daysPerLeaveYear(rec.fromDate, rec.toDate, !!rec.fromHalf, rec.fromDate !== rec.toDate && !!rec.toHalf, startMonth);
+      });
+  }, [typeCode, startMonth]);
+  if (!typeCode) return null;
+  const mine = balances.filter((b) => b.typeCode === typeCode);
+  const latest = mine.reduce<LeaveBalanceRow | null>((a, b) => (!a || b.year > a.year ? b : a), null);
+  const latestLine = (b: LeaveBalanceRow) => (
+    <Body muted key="latest" testID="leave-preview-last-known">
+      {b.available < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-b.available, i18n.language), year: b.year }) : t('leave.lastKnown', { n: formatDecimal(b.available, i18n.language), year: b.year })}
+    </Body>
+  );
+  const lines: ReactElement[] = [];
+  for (const year of years) {
+    const row = mine.find((b) => b.year === year) ?? null;
+    if (row) {
+      const onPhone = (queued.data ?? []).filter((q) => q.year === year).reduce((n, q) => n + q.days, 0);
+      const left = row.available - onPhone;
+      lines.push(
+        <Body muted key={`k-${year}`} testID="leave-preview-last-known">
+          {left < 0 ? t('leave.lastKnownShort', { n: formatDecimal(-left, i18n.language), year }) : t('leave.lastKnown', { n: formatDecimal(left, i18n.language), year })}
+        </Body>,
+      );
+      if (onPhone > 0) lines.push(<Body muted key={`q-${year}`} testID={`leave-preview-queued-${year}`}>{t('leave.queuedTakenOff', { n: formatDecimal(onPhone, i18n.language) })}</Body>);
+    } else if (latest && year > latest.year) {
+      // the newest balance the phone knows is said once, then that this year has not begun
+      if (!years.includes(latest.year) && !lines.some((l) => l.key === 'latest')) lines.push(latestLine(latest));
+      lines.push(<Body muted key={`n-${year}`} testID="leave-preview-not-opened">{t('leave.notOpenedOffline', { year })}</Body>);
+    }
+  }
+  if (!lines.length && latest) lines.push(latestLine(latest));
+  return <>{lines}</>;
 }

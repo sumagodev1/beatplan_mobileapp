@@ -12,7 +12,7 @@ import { actions, repos, useApp, useOrgToday, uuid } from '../core/app';
 import { canRequestPlanChange, canSubmitOwnPlan } from '../core/authz';
 import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekOf, weekParam } from '../core/calendar';
 import { MASTER_LIST } from '../core/masterLists';
-import { canSendForApproval, isLiveItem, planHasWork, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem } from '../core/plans';
+import { canSendForApproval, isLiveItem, planHasWork, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem, type PlanLoadWarning } from '../core/plans';
 import { label } from '../core/workflow/workflow';
 import { formatClock, formatCount, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../i18n';
 import { cancelText } from '../core/ownPlan';
@@ -346,10 +346,34 @@ export function UpcomingPlans({ week }: { week: readonly string[] }) {
               </View>
             ) : null}
             {draftSide && !sendable ? <Text testID={`upcoming-plan-empty-${p.id}`} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('plan.upcoming.empty')}</Text> : null}
+            <PlanLoadWarnings warnings={p.loadWarnings} testID={`upcoming-plan-warnings-${p.id}`} />
             {p.changeRequests.length ? <ChangeRequestLine change={latestChangeRequest([p])!} testID={`upcoming-plan-change-${p.id}`} /> : null}
             {mine ? <Text testID={`upcoming-plan-result-${p.id}`} style={{ color: mine.ok ? theme.success : theme.danger, fontSize: font.sm }}>{mine.text}</Text> : null}
           </Card>
         );
+      })}
+    </View>
+  );
+}
+
+/**
+ * P11-C50: what the plan's latest submission noted (others put work into it, or a customer twice a day). Information for
+ * the person; the approver sees the same. Nothing when there is none.
+ */
+export function PlanLoadWarnings({ warnings, testID }: { warnings: readonly PlanLoadWarning[]; testID: string }) {
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  if (!warnings.length) return null;
+  const n = (v: number | null) => (v === null ? '—' : formatCount(v, i18n.language));
+  return (
+    <View testID={testID} style={{ gap: 2 }}>
+      <Text style={{ color: theme.textMuted, fontSize: font.sm, fontWeight: '700' }}>{t('plan.loadWarning.title')}</Text>
+      {warnings.map((w, i) => {
+        const date = formatDay(w.date, i18n.language);
+        const text = w.code === 'CAPACITY_EXCEEDED'
+          ? t('plan.loadWarning.capacity', { date, planned: n(w.planned), max: n(w.max), count: w.customers.length, n: n(w.customers.length) })
+          : t('plan.loadWarning.duplicate', { date, names: w.customers.map((c) => c.name ?? t('beat.customerNotOnPhone')).join(', ') });
+        return <Text key={`${w.code}-${w.date}-${i}`} testID={`${testID}-${i}`} style={{ color: theme.text, fontSize: font.sm }}>{text}</Text>;
       })}
     </View>
   );

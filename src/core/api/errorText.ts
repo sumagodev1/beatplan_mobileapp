@@ -110,8 +110,12 @@ export function describeError(e: unknown): ErrorText {
     if (validationIssues(e).some((i) => i.path.startsWith('customData.'))) return { key: 'errors.customDataInvalid' };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
+    // PHASE11 13.L1: a leave year that has not begun and gets nothing posted by itself — the admin adds its days.
+    const year = detailNumber(e, 'year');
+    if (detailString(e, 'reason') === 'YEAR_NOT_OPENED' && year !== null) return { key: 'errors.INSUFFICIENT_BALANCE_yearNotOpened', params: { year: String(year) } };
     const available = detailNumber(e, 'available');
-    if (available !== null) return { key: 'errors.INSUFFICIENT_BALANCE_available', params: { available } };
+    // never a minus: a balance below zero is said without its number
+    if (available !== null && available >= 0) return { key: 'errors.INSUFFICIENT_BALANCE_available', params: { available } };
   }
   if (e.code === 'FORBIDDEN') {
     // PHASE4_CONTRACT §7: field action before the location disclosure / a permission the role does not have.

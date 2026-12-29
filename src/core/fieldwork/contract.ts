@@ -50,6 +50,8 @@ export const trackingConsentSchema = z.object({
   policyHash: z.string().min(1),
   accepted: z.boolean(),
   acceptedAt: isoOrNull,
+  /** 13.B7a-2: the phone's moment of the acceptance as the server kept it (absent on older servers). */
+  deviceAcceptedAt: isoOrNull.optional().catch(null),
 });
 export type TrackingConsent = z.infer<typeof trackingConsentSchema>;
 
@@ -82,7 +84,7 @@ export function parseTrackingConfig(raw: unknown): TrackingConfig | null {
 }
 
 /** POST /mobile/tracking/consent body (400 STALE_VERSION when either value is not the current one). */
-export type TrackingConsentRequest = { disclosureVersion: string; policyHash: string };
+export type TrackingConsentRequest = { disclosureVersion: string; policyHash: string; /** 13.B7a-2 */ deviceAcceptedAt?: string };
 
 // ---------------------------------------------------------------------------------------------------------------
 // §2 Notifications (own inbox) + push tokens

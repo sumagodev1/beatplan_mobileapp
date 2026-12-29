@@ -178,6 +178,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-asset',
     // GAPS "native HTTP cache off": no URL / OkHttp response cache for API answers.
     './plugins/withNoHttpCache',
+    // Round 11 release crash: R8 strict full mode dropped the constructors Room / WorkManager create by reflection.
+    './plugins/withR8KeepRules',
     ...(GOOGLE_MAPS_ANDROID_API_KEY ? [['react-native-maps', { androidGoogleMapsApiKey: GOOGLE_MAPS_ANDROID_API_KEY }] as [string, object]] : []),
   ],
   // D-16: no OTA updates in Phase 10 — force update stays build-number based.

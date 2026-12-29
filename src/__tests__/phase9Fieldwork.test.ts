@@ -45,10 +45,11 @@ describe('§5.1 tracking consent helpers', () => {
   });
   it('sends exactly the pair the server showed; the notice says which half changed', () => {
     const c = config();
-    expect(consentBody(c, 'shown')).toEqual({ disclosureVersion: 'v1', policyHash: 'h1' });
+    const at = new Date('2026-12-29T06:30:00.000Z');
+    expect(consentBody(c, 'shown', at)).toEqual({ disclosureVersion: 'v1', policyHash: 'h1', deviceAcceptedAt: '2026-12-29T06:30:00.000Z' });
     // §11.5: null = any version → the version the phone showed is sent; only the policy hash decides.
     const anyVersion = config({ consent: { required: true, disclosureVersion: null, policyHash: 'h1', accepted: false, acceptedAt: null } });
-    expect(consentBody(anyVersion, 'shown')).toEqual({ disclosureVersion: 'shown', policyHash: 'h1' });
+    expect(consentBody(anyVersion, 'shown', at)).toMatchObject({ disclosureVersion: 'shown', policyHash: 'h1' });
     expect(queuedConsentStillCurrent({ disclosureVersion: 'old', policyHash: 'h1' }, anyVersion)).toBe(true);
     expect(consentReason(anyVersion, { disclosureVersion: 'old', policyHash: 'h1', acceptedAt: 1 })).toBe('FIRST');
     expect(consentReason(c, null)).toBe('FIRST');

@@ -86,6 +86,7 @@ const ICONS = {
   trash: { ios: 'trash', android: 'delete' },
   settings: { ios: 'gearshape.fill', android: 'settings' },
   map: { ios: 'map', android: 'map' },
+  navigate: { ios: 'arrow.triangle.turn.up.right.diamond.fill', android: 'directions' },
   records: { ios: 'tray.full.fill', android: 'inventory_2' },
   form: { ios: 'list.bullet.rectangle', android: 'feed' },
 } as const satisfies Record<string, { ios: string; android: string }>;

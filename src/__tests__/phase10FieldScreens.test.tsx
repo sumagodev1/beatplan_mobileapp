@@ -645,3 +645,63 @@ describe('PHASE10 N.9: check-in selfie by policy', () => {
     expect(screen.getByTestId('leave-reason').props.value).toBe('Family function');
   });
 });
+
+describe('PHASE11 13.L1: leave in the next leave year', () => {
+  const PREVIEW = {
+    days: 3, dayList: [], available: 3, afterApproval: -0.5, plannedVisits: 0, documentRequired: false, overlapping: null, expected: true,
+    parts: [{ year: 2027, requested: 3.5, posted: -1, accrual: 1.5, carryForward: 2.5, available: 3 }],
+  };
+  const draft = (values: Record<string, unknown>) => jest.spyOn(actions, 'loadDraft').mockResolvedValue({ values, files: [], savedAt: 1, base: null });
+  beforeEach(() => act(async () => void (await i18n.changeLanguage('en'))));
+  afterAll(() => act(async () => void (await i18n.changeLanguage('en'))));
+
+  it.each(['en', 'hi', 'mr'])('%s: expected days in words with their parts, no minus anywhere', async (lang) => {
+    await act(async () => void (await i18n.changeLanguage(lang)));
+    jest.spyOn(actions, 'leavePreview').mockResolvedValue(PREVIEW as never);
+    draft({ typeCode: 'CASUAL', from: '2027-01-04', to: '2027-01-06', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-expected', {}, { timeout: 4000 })).toBeTruthy();
+    const part = screen.getByTestId('leave-preview-part-2027');
+    const words = String(part.props.children);
+    expect(words).toContain('2027');
+    for (const n of ['1.5', '2.5', '3']) expect(words).toContain(n);
+    // only what is read: the texts of the preview card
+    const flat = (c: unknown): string => (typeof c === 'string' || typeof c === 'number' ? String(c) : Array.isArray(c) ? c.map(flat).join('') : '');
+    const texts = screen.getByTestId('leave-preview').findAll((n) => (n.type as unknown) === 'Text').map((n) => flat(n.props.children));
+    expect(texts.join(' ')).not.toMatch(/-\s?\d/);
+    expect(screen.getByTestId('leave-preview-after')).toHaveTextContent(i18n.t('leave.short', { n: '0.5' }), { exact: false });
+    expect(rawKeysOnScreen()).toEqual([]);
+  });
+
+  it('offline: the last known balance; a year that has not begun is counted when it is sent', async () => {
+    useApp.setState({ online: false });
+    draft({ typeCode: 'CASUAL', from: '2027-01-04', to: '2027-01-04', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-last-known', {}, { timeout: 4000 })).toHaveTextContent('Last known balance: 6 days (2026)');
+    expect(screen.getByTestId('leave-preview-not-opened')).toHaveTextContent('2027 has not started yet', { exact: false });
+  });
+
+  it('offline after an online answer for the same days: that answer stays, marked', async () => {
+    jest.spyOn(actions, 'leavePreview').mockResolvedValue(PREVIEW as never);
+    draft({ typeCode: 'CASUAL', from: '2027-01-04', to: '2027-01-06', reason: 'Trip' });
+    render(<LeaveNew />);
+    expect(await screen.findByTestId('leave-preview-part-2027', {}, { timeout: 4000 })).toBeTruthy();
+    act(() => useApp.setState({ online: false }));
+    expect(await screen.findByTestId('leave-preview-last')).toBeTruthy();
+    expect(screen.getByTestId('leave-preview-part-2027')).toBeTruthy();
+  });
+
+  it.each([
+    ['en', 'Ask your admin to add the days for 2027.'],
+    ['hi', 'अपने एडमिन से 2027 के दिन जोड़ने को कहिए।'],
+    ['mr', '2027 चे दिवस जमा करण्यास तुमच्या ॲडमिनला सांगा.'],
+  ])('%s: YEAR_NOT_OPENED asks for the admin; a balance below zero is never said with a minus', async (lang, sentence) => {
+    await act(async () => void (await i18n.changeLanguage(lang)));
+    const { describeError } = jest.requireActual('../core/api/errorText') as typeof import('../core/api/errorText');
+    const notOpened = new ApiError('INSUFFICIENT_BALANCE', 'x', false, { available: 0, requested: 2, year: 2027, typeCode: 'CASUAL', reason: 'YEAR_NOT_OPENED' }, 409);
+    const d = describeError(notOpened);
+    expect(i18n.t(d.key, d.params)).toContain(sentence);
+    const below = describeError(new ApiError('INSUFFICIENT_BALANCE', 'x', false, { available: -1.5, requested: 2, year: 2026 }, 409));
+    expect(i18n.t(below.key, below.params)).not.toMatch(/-\s?\d/);
+  });
+});

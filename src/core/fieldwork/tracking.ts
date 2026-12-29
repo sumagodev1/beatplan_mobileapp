@@ -24,8 +24,9 @@ export function needsTrackingConsent(config: TrackingConfig | null | undefined):
  * The pair to send when the user agrees to what the screen shows. §11.5: `disclosureVersion` null = any version is
  * fine — the request still needs one, so the text version the phone showed is sent (`shownVersion`).
  */
-export function consentBody(config: TrackingConfig, shownVersion: string): TrackingConsentRequest {
-  return { disclosureVersion: config.consent.disclosureVersion ?? shownVersion, policyHash: config.consent.policyHash };
+export function consentBody(config: TrackingConfig, shownVersion: string, at: Date | null = new Date()): TrackingConsentRequest {
+  // 13.B7a-2: `at` null = the server does not take the phone's moment (no DEVICE_CONSENT_TIME capability): not sent.
+  return { disclosureVersion: config.consent.disclosureVersion ?? shownVersion, policyHash: config.consent.policyHash, ...(at ? { deviceAcceptedAt: at.toISOString() } : {}) };
 }
 
 /**

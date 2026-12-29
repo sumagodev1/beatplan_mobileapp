@@ -66,7 +66,11 @@ export type PlanActionWire = { action: string; to: string; labels: Labels; reaso
 /** `PlanVersionEntry`. */
 export type PlanVersionEntryWire = {
   version: number; action: string; status: string; reason: string | null; actorUserId: string | null; actorName: string | null; at: string; itemCount: number;
+  /** Phase 11 P11-C50 (server 0cea94c): what this submission warned about. */
+  warnings?: PlanLoadWarningWire[];
 };
+/** `PlanLoadWarning`. */
+export type PlanLoadWarningWire = { code: 'CAPACITY_EXCEEDED' | 'DUPLICATE_VISIT'; date: string; planned: number | null; max: number | null; customers: { id: string; name: string | null }[] };
 /** `PlanItemInput` (change request `add[]`). */
 export type PlanItemInputWire = {
   itemType?: PlanItemType; customerId?: string | null; beatId?: string | null; date?: string | null; endDate?: string | null; sequence?: number | null;
@@ -255,6 +259,39 @@ const planChangeSchema = z.object({
 });
 export type PlanChangeSummary = z.output<typeof planChangeSchema>;
 
+/**
+ * Phase 11 P11-C50 (`PlanLoadWarning`): what a submission noted — more visits on a day than the limit because others put
+ * work into the plan (hand-over, reassignment), or a customer planned twice that day. Never a refusal.
+ */
+const loadWarningSchema = z.object({
+  code: z.enum(['CAPACITY_EXCEEDED', 'DUPLICATE_VISIT']),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  planned: z.number().int().nullish().catch(null).transform((v) => v ?? null),
+  max: z.number().int().nullish().catch(null).transform((v) => v ?? null),
+  customers: z
+    .array(z.object({ id: z.string(), name: z.string().nullish().catch(null).transform((v) => v ?? null) }))
+    .catch([]),
+});
+export type PlanLoadWarning = z.output<typeof loadWarningSchema>;
+/**
+ * The warnings of the plan's latest submission (history newest first, like the server sends it): the newest entry with
+ * warnings, unless a later entry of the same action (a submission again, without them) replaced it. Unreadable rows go.
+ */
+/** History actions that change the plan's items (system codes, PlanVersionEntry.action): the old numbers no longer hold. */
+const PLAN_EDIT_ACTIONS = new Set(['CREATED', 'EDITED', 'ITEMS_ADDED', 'ITEMS_UPDATED', 'ITEMS_REMOVED', 'SEQUENCED', 'GENERATED', 'CHANGE_APPLIED']);
+export function latestLoadWarnings(versions: readonly unknown[] | null | undefined, statusCategory?: string | null): PlanLoadWarning[] {
+  // Review of 86b1d3c (3): a plan sent back (open again) or cancelled no longer stands as it was sent.
+  if (statusCategory === 'OPEN' || statusCategory === 'CANCELLED') return [];
+  const list = versions ?? [];
+  const i = list.findIndex((v) => Array.isArray((v as { warnings?: unknown } | null)?.warnings) && ((v as { warnings: unknown[] }).warnings.length > 0));
+  if (i < 0) return [];
+  const action = (list[i] as { action?: unknown }).action;
+  // a later submission without them, a later edit, or a step whose status is open again replaces them
+  const newer = list.slice(0, i) as ({ action?: unknown; status?: unknown } | null)[];
+  if (newer.some((v) => v?.action === action || PLAN_EDIT_ACTIONS.has(String(v?.action ?? '')) || /^(reject|return|send_back|cancel)/i.test(String(v?.action ?? '')))) return [];
+  return (list[i] as { warnings: unknown[] }).warnings.map((w) => loadWarningSchema.safeParse(w)).filter((r) => r.success).map((r) => r.data);
+}
+
 const reasonOf = (v: unknown): string | null => { const r = (v as { reason?: unknown } | null | undefined)?.reason; return typeof r === 'string' ? r : null; };
 const planSchema = z
   .object({
@@ -318,6 +355,8 @@ const planSchema = z
     cancelReason: p.statusCategory === 'CANCELLED' ? reasonOf(p.versions?.[0]) : null,
     /** §11.9.7: it went into force without the customers that were no longer available (their items are CANCELLED). */
     leftOut: p.versions?.some((v) => reasonOf(v) === 'ITEMS_LEFT_OUT') ?? false,
+    /** P11-C50: what the latest submission noted about the plan's load (shown to the person; never a refusal). */
+    loadWarnings: latestLoadWarnings(p.versions, p.statusCategory),
     version: p.version,
     /** My change requests of this plan (pending / decided, with the manager's note) — the phone shows the latest. */
     changeRequests: p.changeRequests,

@@ -167,6 +167,11 @@ export type Bootstrap = {
   visitRules?: BootstrapVisitRules;
   /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
   forms?: BootstrapForm[];
+  /**
+   * PHASE11 13.B7a-2/3: what this server can do for the phone (e.g. CLIENT_IDS, DEVICE_CONSENT_TIME). Read only for
+   * information today: the phone's optional fields are sent to every server (P11-M56).
+   */
+  capabilities?: string[];
 };
 
 export type Tokens = { accessToken: string; refreshToken: string; expiresIn: number };
@@ -238,8 +243,10 @@ export type HeartbeatInput = {
 export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; configurationVersion: number; tenantConfigVersion: number; authzVersion: number; serverTime: string };
 
 /** POST /mobile/me/location-disclosure (PHASE4_CONTRACT §7). textVersion = the disclosure text the user saw. */
-export type LocationDisclosureInput = { accepted: true; textVersion: string };
-export type LocationDisclosureResult = { acceptedAt: string; textVersion: string };
+/** 13.B7a-2: `deviceAcceptedAt` = the moment on the phone's clock when the person accepted (sent also when queued). */
+export type LocationDisclosureInput = { accepted: true; textVersion: string; deviceAcceptedAt?: string };
+/** `deviceAcceptedAt`: what the server kept of the phone's moment (null: none sent, or not believable). */
+export type LocationDisclosureResult = { acceptedAt: string; textVersion: string; deviceAcceptedAt: string | null };
 
 /**
  * GET /forms/:key/published (PHASE6_CONTRACT §3): the published version of a form. `schema` is a form-engine schema

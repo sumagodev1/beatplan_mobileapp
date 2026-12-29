@@ -3,13 +3,19 @@
  * side menu and the permission sheet showed customer data in the app switcher / before the lock. Each draws the same
  * cover inside itself.
  */
-import { readdirSync, readFileSync, statSync } from 'fs';
-import { join } from 'path';
 import { Text } from 'react-native';
 import { render, screen, within } from '@testing-library/react-native';
 import { act } from 'react';
 import { useApp } from '../core/app';
 import { Sheet } from '../ui/forms/pickers';
+
+// Same pattern as the other tests that read the source (no @types/node in this project).
+type NodeFs = { readdirSync(p: string): string[]; readFileSync(p: string, enc: 'utf8'): string; statSync(p: string): { isDirectory(): boolean } };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { readdirSync, readFileSync, statSync } = require('fs') as NodeFs;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { join } = require('path') as { join(...p: string[]): string };
+declare const __dirname: string;
 
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('react-native-safe-area-context', () => {
@@ -23,7 +29,7 @@ const signedIn = { gate: { kind: 'OK' } as never, session: 'signedIn' as const, 
 describe('an open sheet with the app lock on', () => {
   it('away (covered): the cover is drawn inside the sheet, over its content', () => {
     useApp.setState({ ...signedIn, covered: false });
-    render(<Sheet visible title="Customer" onClose={() => undefined} testID="sheet"><Text>Shree Ganesh Kirana</Text></Sheet>);
+    render(<Sheet visible title="Customer" onClose={() => undefined} testID="sheet" footer={null}><Text>Shree Ganesh Kirana</Text></Sheet>);
     expect(screen.queryByTestId('content-cover')).toBeNull();
     act(() => useApp.setState({ covered: true }));
     expect(screen.getByTestId('content-cover')).toBeTruthy();

@@ -76,6 +76,8 @@ compares the list of notifications runs only when this variable is set.
 For a real phone against a local backend, the backend's `API_PUBLIC_URL` must be an address the phone can reach (e.g.
 `http://<mac-ip>:3000`), because photo / file upload links come from the server.
 
+Navigate (`src/core/map/navigate.ts`): opens the phone's own map app at the customer's saved position. It needs no map key.
+
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
@@ -161,6 +163,20 @@ Owner inputs (EAS secrets / env, never in git): `EAS_PROJECT_ID` (Expo push toke
 background-location declaration and App Store review: [`docs/STORE_DISCLOSURES.md`](docs/STORE_DISCLOSURES.md).
 The build scripts are not run in CI (they need an Expo account); CI runs typecheck, lint, Jest (including the
 `app.config` / `eas.json` snapshot tests in `src/__tests__/appConfig.test.ts`) and `expo-doctor`.
+
+### When a release build counts as "checked"
+A release build (minified by R8) can crash where a debug build runs: in Phase 11 the release APK closed at every start,
+before any JavaScript, because R8 removed a constructor WorkManager creates by reflection. So a release build is
+**checked** only when, on a real device or an emulator, it is:
+1. installed (`adb install -r …apk`), and
+2. started, and **still running after 60 seconds** (`adb shell pidof <package>` gives a process id),
+3. signed in (organization code, mobile number, password),
+4. **one attendance check-in** done,
+5. and `adb logcat -d -b crash` plus `adb logcat -d | grep -E "FATAL|AndroidRuntime"` show **no FATAL** for the app.
+
+A green Gradle build or a passing Jest run alone is not "checked". The R8 settings this needs come from
+`plugins/withR8KeepRules.js` (`android.r8.strictFullModeForKeepRules=false` and keep rules with constructors for Room
+databases and WorkManager input mergers), so `expo prebuild` / EAS always produce them.
 
 ## Build numbers and force update
 `version.json` holds `version` (shown to users) and `buildNumber` (used for Android `versionCode` and iOS `buildNumber`). Before every store build:

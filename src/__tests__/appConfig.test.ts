@@ -104,7 +104,7 @@ describe('app.config (§2.6, §6)', () => {
   });
 
   it('plugins: camera without audio, location background, notifications, task manager, no-cache', () => {
-    expect(pluginNames(dev)).toEqual(expect.arrayContaining(['expo-camera', 'expo-image-picker', 'expo-location', 'expo-notifications', 'expo-task-manager', './plugins/withNoHttpCache', '@react-native-community/datetimepicker']));
+    expect(pluginNames(dev)).toEqual(expect.arrayContaining(['expo-camera', 'expo-image-picker', 'expo-location', 'expo-notifications', 'expo-task-manager', './plugins/withNoHttpCache', './plugins/withR8KeepRules', '@react-native-community/datetimepicker']));
     const cam = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-camera') as [string, Record<string, unknown>])[1];
     expect(cam).toEqual(expect.objectContaining({ recordAudioAndroid: false, microphonePermission: false }));
     const loc = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-location') as [string, Record<string, unknown>])[1];
@@ -213,6 +213,35 @@ describe('withNoHttpCache plugin', () => {
   it('fails loudly when the template changed', () => {
     expect(() => plugin.patchSwift('nothing')).toThrow();
     expect(() => plugin.patchKotlin('nothing')).toThrow();
+  });
+});
+
+describe('withR8KeepRules plugin (release crash: WorkDatabase / InputMerger constructors)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const plugin = require('../../plugins/withR8KeepRules') as {
+    patchGradleProperties: (p: { type: string; key?: string; value?: string }[]) => { type: string; key?: string; value?: string }[];
+    patchProguard: (s: string) => string;
+    STRICT_KEY: string;
+  };
+  const template = '# Add project specific ProGuard rules here.\n-keep class com.swmansion.reanimated.** { *; }\n\n# Add any project specific keep options here:\n';
+
+  it('gradle.properties: strict full mode for keep rules off, exactly once, run twice = same', () => {
+    const props = [{ type: 'property', key: 'android.useAndroidX', value: 'true' }, { type: 'property', key: plugin.STRICT_KEY, value: 'true' }];
+    const once = plugin.patchGradleProperties(props);
+    expect(once.filter((p) => p.key === plugin.STRICT_KEY)).toEqual([{ type: 'property', key: plugin.STRICT_KEY, value: 'false' }]);
+    expect(once).toContainEqual({ type: 'property', key: 'android.useAndroidX', value: 'true' });
+    expect(plugin.patchGradleProperties(once)).toEqual(once);
+  });
+  it('proguard-rules.pro: the constructors are kept explicitly; the template stays; run twice = same file', () => {
+    const once = plugin.patchProguard(template);
+    expect(once.startsWith(template.trimEnd())).toBe(true);
+    expect(once).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }');
+    expect(once).toContain('-keep class * extends androidx.work.InputMerger { <init>(); }');
+    expect(plugin.patchProguard(once)).toBe(once);
+    expect(plugin.patchProguard('')).toContain('androidx.room.RoomDatabase { <init>(); }');
+  });
+  it('every keep rule of ours names its members (a member-less rule is the weakness itself)', () => {
+    for (const line of plugin.patchProguard('').split('\n').filter((l) => l.startsWith('-keep'))) expect(line).toMatch(/\{ .*<init>\(\); \}$/);
   });
 });
 

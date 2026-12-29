@@ -7,7 +7,7 @@
  * When the backend checkout is not next to this repo (CI of this repo alone) the suite is skipped with a message.
  */
 import { livePositionSchema, teamPersonSchema, teamSummarySchema } from '../core/team/reads';
-import { daySummarySchema } from '../core/fieldwork/reads';
+import { daySummarySchema, leaveBalancePartSchema, leavePreviewSchema } from '../core/fieldwork/reads';
 import type {
   BeatplanApi,
   Bootstrap,
@@ -75,7 +75,7 @@ import { PHASE9_PULL_DATASETS, PHASE9_SYNC_ENTITIES } from '../core/sync/types';
 import {
   CHANGE_REQUEST_STATUSES, changeRequestBody, PLAN_ITEM_SOURCES, PLAN_ITEM_STATES, PLAN_ITEM_TYPES, PLAN_KINDS,
   type PlanActionWire, type PlanChangeRequestCreate, type PlanChangeRequestRowWire, type PlanItemInputWire, type PlanItemMoveWire, type PlanItemOriginWire,
-  type PlanItemWire, type PlanVersionEntryWire, type WorkPlanDetailWire,
+  type PlanItemWire, type PlanLoadWarningWire, type PlanVersionEntryWire, type WorkPlanDetailWire,
 } from '../core/plans';
 import { TARGET_PERIOD_KINDS, type MobileTargetsWire, type TargetAchievementWire, type TargetTypeInfoWire } from '../core/targets';
 import {
@@ -139,6 +139,7 @@ const bootstrap: Required<Bootstrap> = {
   team: { hasTeam: false, directCount: 0, subtreeCount: 0 },
   visitRules: { minDurationMin: 0, shortDurationAction: 'BLOCK', photoRequired: false, signatureRequired: false, evidenceMissingAction: 'BLOCK', purposes: [] },
   forms: [{ key: '', version: 1, purpose: '', updatedAt: '' }],
+  capabilities: [],
 };
 const purposeRule: Required<BootstrapVisitRules['purposes'][number]> = { code: '', photoMin: null, signatureRequired: null, formRequired: false, formKey: null, outcomeRequired: false, minDurationMin: null };
 /** PHASE5_CONTRACT §7: the `hierarchy` summary on the bootstrap and /auth/me (every field). */
@@ -180,10 +181,10 @@ const navItemRequired: ReqList<NavItem> = {
   key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
 };
 const navigationRequired: ReqList<Navigation> = { tabs: true, drawer: true };
-const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '' };
+const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '', deviceAcceptedAt: '' };
 const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
-const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '' };
-const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true };
+const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '', deviceAcceptedAt: null };
+const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true, deviceAcceptedAt: true };
 const navItem: Required<NavItem> = { key: '', labels: {}, icon: null, route: null, order: 0, permissionKeys: [], moduleKey: null, children: [], pinned: true };
 const otp: Required<OtpChallenge> = { resendAfterSeconds: 0, expiresInSeconds: 0 };
 const tokens: Required<Tokens> = { accessToken: '', refreshToken: '', expiresIn: 0 };
@@ -622,13 +623,14 @@ const shiftWire: Required<BootstrapShift> = {
 const weeklyOffWire: Required<BootstrapWeeklyOff> = { weekday: 7, weeks: [], halfDay: false };
 const holidayWire: Required<BootstrapHoliday> = { id: '', date: '', name: '', labels: L0, typeCode: '', optional: false };
 const calendarWire: Required<BootstrapCalendar> = { id: '', code: '', name: '', labels: L0, shifts: [], weeklyOffs: [], holidays: [] };
-const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, requestedAt: '', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null };
+const correctionWire: Required<ProfileCorrection> = { fields: [], note: null, requestedAt: '', status: 'OPEN', resolvedAt: null, resolvedBy: null, resolution: null, clientId: null };
 const employeeProfileWire: Required<MeEmployeeProfile> = {
   departmentCode: null, designationCode: null, gradeCode: null, employmentTypeCode: null, joiningDate: null,
   team: { id: '', name: '' }, territory: { nodeId: '', code: '', name: '' }, manager: { id: '', name: '' }, correctionRequest: null,
+  offices: [], shift: { id: '', code: '', name: '', labels: {}, start: '', end: '' }, status: 'ACTIVE',
 };
-const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null } };
-const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null };
+const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null }, deviceConfirmedAt: '', clientId: '' };
+const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null, deviceConfirmedAt: null };
 const contactWire: Required<CustomerContactWire> = { id: '', name: '', designation: null, phone: null, email: null, isPrimary: true };
 const customerWire: Required<CustomerRecordWire> = {
   id: '', code: null, name: '', phone: null, category: null, address: null, lat: null, lng: null, customData: {}, version: 1,
@@ -780,7 +782,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     visitId: null, visitStatus: null, origin, version: 1,
   };
   const action: Required<PlanActionWire> = { action: '', to: '', labels: {}, reasonRequired: false };
-  const version: Required<PlanVersionEntryWire> = { version: 1, action: '', status: '', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 0 };
+  const version: Required<PlanVersionEntryWire> = { version: 1, action: '', status: '', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 0, warnings: [] };
   const changeRow: Required<PlanChangeRequestRowWire> = {
     id: '', planId: '', planKind: 'DAY', planTitle: '', ownerUserId: null, ownerName: null, status: 'PENDING', reason: '', diff: { add: [], remove: [], update: [] },
     requestedBy: '', requestedByName: null, approvalRequestId: null, decidedBy: null, decidedAt: null, decisionComment: null, planVersion: 1, appliedVersion: null,
@@ -809,7 +811,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     visitId: null, exceptionId: null, escalationLevel: 0, slaDueAt: null, overdue: false, resolvedAt: null, commentCount: 0, version: 1, createdAt: '', updatedAt: '',
   };
   const issueAction: Required<IssueActionWire> = { action: '', to: '', labels: null, reasonRequired: false };
-  const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '' };
+  const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '', clientId: null };
   const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment], canComment: true };
   const figures: Required<WeekFiguresWire> = {
     employees: 0, planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
@@ -835,6 +837,10 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(fieldsOf(propsOf('PlanItem', 'origin'))).toEqual(sorted(origin));
     expect(keysOf('PlanAction')).toEqual(sorted(action));
     expect(keysOf('PlanVersionEntry')).toEqual(sorted(version));
+    // Phase 11 P11-C50 (server 0cea94c): the warnings of a submission
+    const warning: Required<PlanLoadWarningWire> = { code: 'CAPACITY_EXCEEDED', date: '', planned: null, max: null, customers: [] };
+    expect(keysOf('PlanLoadWarning')).toEqual(sorted(warning));
+    expect(fieldsOf(propsOf('PlanLoadWarning', 'customers')?.items)).toEqual(['id', 'name']);
     expect(keysOf('PlanChangeRequestRow')).toEqual(sorted(changeRow));
     expect(fieldsOf(propsOf('PlanChangeRequestRow', 'diff'))).toEqual(sorted(changeRow.diff));
     expect(keysOf('PlanPolicyView')).toEqual(sorted(plan.policy));
@@ -996,15 +1002,16 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const cfg: Required<TrackingConfig> = {
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
       workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
-      consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null },
+      consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null, deviceAcceptedAt: null },
     };
     expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
     expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
     expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
     expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
-    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '' };
+    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '' };
     expect(sorted(req)).toEqual(keysOf('TrackingConsentRequest'));
-    expect(requiredOf('TrackingConsentRequest')).toEqual(sorted(req));
+    // 13.B7a-2: the phone's moment is optional on the server (older phones send none).
+    expect(requiredOf('TrackingConsentRequest')).toEqual(['disclosureVersion', 'policyHash']);
     expect(enumOf('TrackingConfig', 'mode')).toEqual([...TRACKING_MODES].sort());
     expect(enumOf('TrackingConfig', 'inactiveReason')).toEqual([...TRACKING_INACTIVE_REASONS].sort());
     // Bootstrap `tracking` is the same object (nullable).
@@ -1230,5 +1237,15 @@ d('backend 3e8f562: visits done split (decision on sim run 2 "8 of 13")', () => 
     expect(sorted(pos.visits)).toEqual(nestedKeys('LivePosition', 'visits'));
     const day = daySummarySchema.parse({ date: 'd', visits: { planned: 1, completed: 2, missed: 0, pending: 0, unplanned: 1, productive: 1, ...split }, openExceptions: 0 });
     expect(sorted(day.visits)).toEqual(nestedKeys('DaySummary', 'visits'));
+  });
+});
+
+d('PHASE11 13.L1 leave in the next leave year ↔ docs/openapi.json', () => {
+  it('LeavePreview and LeaveBalancePart: the phone reads every field; expected / parts optional', () => {
+    expect(Object.keys(leavePreviewSchema.shape).sort()).toEqual(keysOf('LeavePreview'));
+    expect(requiredOf('LeavePreview')).not.toContain('expected');
+    expect(requiredOf('LeavePreview')).not.toContain('parts');
+    expect(Object.keys(leaveBalancePartSchema.shape).sort()).toEqual(keysOf('LeaveBalancePart'));
+    expect(requiredOf('LeaveBalancePart')).toEqual(Object.keys(leaveBalancePartSchema.shape).sort());
   });
 });
