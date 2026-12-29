@@ -31,6 +31,14 @@ export function setMapSupport(next: MapSupport | null) {
   support = next;
 }
 
+/**
+ * P11-M72: what counts as "the map is there". Google on Android reports ready as soon as its map object exists — also
+ * with a refused key (a grey map, no message) — so there it is the first "tiles drawn" (onMapLoaded). Elsewhere ready.
+ */
+export function readySignal(s: MapSupport, os: string): 'ready' | 'loaded' {
+  return s.ok && s.provider === 'native' && os === 'android' ? 'loaded' : 'ready';
+}
+
 export type MapMode = 'list' | 'map';
 type Blocked = 'OFF' | 'KEY' | 'BUILD' | 'OFFLINE' | 'NO_POINTS' | 'FAILED';
 
@@ -40,7 +48,10 @@ export function useMapMode(positions: number, initial: MapMode) {
   const s = currentMapSupport();
   const [wanted, setWanted] = useState<MapMode>(initial);
   const [failed, setFailed] = useState(false);
-  const blocked: Blocked | null = !s.ok ? s.reason : !online ? 'OFFLINE' : !positions ? 'NO_POINTS' : failed ? 'FAILED' : null;
+  // P11-M72: Google on Android draws the tiles it has already stored without a connection: offline is no reason to
+  // take its map away (the map says when it cannot load; the list has everything).
+  const offlineBlocks = readySignal(s, Platform.OS) === 'ready';
+  const blocked: Blocked | null = !s.ok ? s.reason : !online && offlineBlocks ? 'OFFLINE' : !positions ? 'NO_POINTS' : failed ? 'FAILED' : null;
   return {
     supported: s.ok,
     blocked,
@@ -110,7 +121,13 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
   const theme = useTheme();
   const s = currentMapSupport();
   const tileUrl = s.ok ? s.tileUrl : null;
+  const signal = readySignal(s, Platform.OS);
+  const online = useApp((st) => st.online);
+  // Once there, the map stays there: moving or zooming later is never a new failure.
   const [ready, setReady] = useState(false);
+  // Android + Google: not drawn after the wait. The map stays mounted (late tiles bring it back by themselves, stored
+  // tiles stay usable) under a line that says so, with the way to the list.
+  const [slow, setSlow] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const drawn = points.filter(hasPosition);
   const line = track ? thinTrack(track.filter(hasPosition)) : undefined;
@@ -125,9 +142,13 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
   });
   useEffect(() => {
     if (ready) return;
-    const id = setTimeout(() => fail.current(), READY_TIMEOUT_MS);
+    const id = setTimeout(() => (signal === 'loaded' ? setSlow(true) : fail.current()), READY_TIMEOUT_MS);
     return () => clearTimeout(id);
-  }, [ready]);
+  }, [ready, signal]);
+  const there = () => {
+    setReady(true);
+    setSlow(false);
+  };
   useEffect(() => {
     if (!tileUrl) return;
     let alive = true;
@@ -149,10 +170,16 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
         <View style={{ flex: 1 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <MapBoundary onError={onFail}>
             <Suspense fallback={<Loading />}>
-              <NativeMap region={region} points={drawn} track={line} tileUrl={tileUrl} onReady={() => setReady(true)} onSelect={setSelected} />
+              <NativeMap region={region} points={drawn} track={line} tileUrl={tileUrl} onReady={signal === 'ready' ? there : () => undefined} onLoaded={signal === 'loaded' ? there : undefined} onSelect={setSelected} />
             </Suspense>
           </MapBoundary>
         </View>
+        {slow && !ready ? (
+          <View testID={`${testID}-slow`} accessibilityLiveRegion="polite" style={{ position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md, gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: theme.surface }}>
+            <Body>{t(online ? 'fieldScreens.map.slow' : 'fieldScreens.map.slowOffline')}</Body>
+            <Button testID={`${testID}-show-list`} variant="secondary" title={t('fieldScreens.map.showList')} onPress={() => fail.current()} />
+          </View>
+        ) : null}
         {tileUrl ? (
           <Pressable
             testID={`${testID}-attribution`}

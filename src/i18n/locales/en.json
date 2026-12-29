@@ -2409,7 +2409,10 @@
       },
       "start": "First location point",
       "latest": "Latest location point",
-      "openPerson": "Open this day"
+      "openPerson": "Open this day",
+      "slow": "The map has not loaded yet. It appears here as soon as it does. The list has everything.",
+      "slowOffline": "You are offline: the map shows only what this phone already has. The list has everything.",
+      "showList": "Show the list"
     },
     "customer": {
       "photosOffline": "Photos from the server need a connection.",
