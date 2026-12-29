@@ -300,6 +300,7 @@
       "badge": "Joint"
     },
     "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later.",
+    "tooManyFiles": "Too many files for one {{visit}}: at most {{photos}} photos and {{documents}} documents. Remove some, then send.",
     "noFix": {
       "blockTitle": "Location needed to check in",
       "flagTitle": "Check in without location?",
@@ -532,7 +533,9 @@
         "outcome": "Outcome needed",
         "minimum_time": "The {{visit}} was shorter than the minimum time",
         "form_values": "Some form answers were not accepted — check them",
-        "outcome_value": "The outcome was not accepted — choose it again"
+        "outcome_value": "The outcome was not accepted — choose it again",
+        "photos_too_many": "Too many photos for one {{visit}}: remove some (at most {{max}})",
+        "documents_too_many": "Too many documents for one {{visit}}: remove some (at most {{max}})"
       },
       "commentLabel": "Comment",
       "commentRequired": "Enter a comment.",
@@ -683,6 +686,8 @@
       "help": "Kept for the office, which decides about it. Nothing to do here.",
       "mine": "Your work — the {{visit}} went to {{name}}",
       "theirs": "Work by {{name}} on your {{visit}}",
+      "mineNoName": "Your work — the {{visit}} went to someone else",
+      "theirsNoName": "Work by someone else on your {{visit}}",
       "someone": "someone else",
       "cause": {
         "STARTED": "The {{visit}} had already been started by the new person.",

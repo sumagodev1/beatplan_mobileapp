@@ -177,12 +177,15 @@ export function completionRefusal(
   const raw = (op.lastErrorDetails as { issues?: unknown } | null)?.issues;
   const issues = Array.isArray(raw) ? (raw as { code?: unknown; path?: unknown; params?: Record<string, unknown> }[]) : [];
   // Review 3bcfab4 #6: answers of the purpose's form (`payload.form…`) or an outcome (`payload.outcome[s]`) the server
-  // did not take are fixed on the visit too; any other issue keeps the general card.
+  // did not take are fixed on the visit too, as are too many photos or documents; any other issue keeps the general card.
   const kindOf = (i: (typeof issues)[number]): string | null => {
     if (i?.code === 'MIN_DURATION') return 'minimum_time';
     const path = typeof i?.path === 'string' ? i.path : '';
     if (/^(payload\.)?form(\.|$)/.test(path)) return 'form_values';
     if (/^(payload\.)?outcomes?(\.|\[|$)/.test(path)) return 'outcome_value';
+    // P11-C49 review (5): more files than one action carries (10 photos, 5 documents): removed on the visit
+    if (/^(payload\.)?photoFileIds(\.|\[|$)/.test(path)) return 'photos_too_many';
+    if (/^(payload\.)?documentFileIds(\.|\[|$)/.test(path)) return 'documents_too_many';
     return null;
   };
   const kinds = issues.map(kindOf);

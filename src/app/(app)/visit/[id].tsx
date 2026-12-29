@@ -388,6 +388,12 @@ function VisitScreen() {
         showForm();
         return setErrors(v.errors);
       }
+      // P11-C49 review (5): a draft kept by an older build may hold more files than one action carries; the server would
+      // refuse the whole completion, so it is not sent until the person removed some.
+      if (photos.length > VISIT_ACTION_MAX_PHOTOS || docs.length > VISIT_ACTION_MAX_DOCUMENTS) {
+        showForm();
+        return setErrors({ evidence: { key: 'visit.tooManyFiles', params: { photos: VISIT_ACTION_MAX_PHOTOS, documents: VISIT_ACTION_MAX_DOCUMENTS } } } as FieldErrors);
+      }
       // Evidence the policy BLOCKs on is asked for here, before anything is queued (the server checks again).
       // Simulator H10: measured at the moment of Submit; the message names what blocks (time, photos, signature).
       const blocking = warnings(Date.now()).filter((w) => w.blocking);
@@ -646,7 +652,7 @@ function VisitScreen() {
           <Body>{mode === 'complete' ? t('visit.fix.formNote') : t('visit.fix.body')}</Body>
           {data.fix.missing.map((k) => (
             <Body key={k} testID={`visit-fix-kind-${k}`} muted>
-              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+              {`• ${k === 'minimum_time' && data.fix?.minutes ? t('errors.field.MIN_DURATION_n', { minutes: data.fix.minutes.lasted, required: data.fix.minutes.required }) : t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
             </Body>
           ))}
           {data.fix.retimed ? <Body testID="visit-fix-ends-now">{t('visit.fix.endsNow')}</Body> : null}

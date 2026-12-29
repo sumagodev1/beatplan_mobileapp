@@ -37,6 +37,7 @@ import { DuplicateSheet, useMasters, type DuplicateChoice } from '../../../ui/cu
 import { breakRefusalReason, closedDayOp, earlyCheckOut } from '../../../core/fieldwork/breaks';
 import { ClosedDayNotice } from '../../../ui/attendanceBreaks';
 import { latinDigits } from '../../../core/digits';
+import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS } from '../../../core/fieldwork/visitRequirements';
 
 /** Support code under a refused item: small, with a 1.5 line height so Devanagari is not clipped. */
 const ERROR_CODE_STYLE = { fontSize: font.xs, lineHeight: font.xs * 1.5 };
@@ -935,8 +936,9 @@ function HandoverConflictsCard() {
   const { t, i18n } = useTranslation();
   const me = useApp((s) => s.bootstrap?.user.id ?? null);
   const visits = useApp((s) => isModuleEnabled(s.bootstrap?.modules, 'visits'));
-  const version = useApp((s) => s.dataVersion);
-  const read = useCachedRead(() => (visits ? actions.handoverConflicts() : Promise.resolve({ cached: null })), [visits, version]);
+  // Review of 6a1e12d (7): read again after each sync, not on every local change (dataVersion moves several times per sync)
+  const lastSyncAt = useApp((s) => s.lastSyncAt);
+  const read = useCachedRead(() => (visits ? actions.handoverConflicts() : Promise.resolve({ cached: null })), [visits, lastSyncAt]);
   const rows: HandoverConflict[] = read.data ?? [];
   if (!visits || !rows.length) return null;
   return (
@@ -947,11 +949,12 @@ function HandoverConflictsCard() {
       {rows.map((r) => {
         const mine = r.submittedBy.id === me;
         const customer = r.customerName ?? t('common.notAvailable');
-        const who = mine ? (r.heldBy.name ?? t('sync.handoverList.someone')) : (r.submittedBy.name ?? t('sync.handoverList.someone'));
+        // review of 6a1e12d (9): without a name a sentence of its own (a filler name does not fit every language)
+        const who = mine ? r.heldBy.name : r.submittedBy.name;
         return (
           <View key={r.id} testID={`sync-handover-conflict-${r.id}`} style={{ gap: 2 }}>
             <Body style={{ fontWeight: '600' }}>{`${customer} · ${formatDate(r.plannedDate, i18n.language)}`}</Body>
-            <Body muted>{t(mine ? 'sync.handoverList.mine' : 'sync.handoverList.theirs', { name: who })}</Body>
+            <Body muted>{who ? t(mine ? 'sync.handoverList.mine' : 'sync.handoverList.theirs', { name: who }) : t(mine ? 'sync.handoverList.mineNoName' : 'sync.handoverList.theirsNoName')}</Body>
             {r.cause ? <Body muted testID={`sync-handover-conflict-${r.id}-cause`}>{t(`sync.handoverList.cause.${r.cause}`)}</Body> : null}
           </View>
         );
@@ -994,7 +997,7 @@ function EvidenceFix({ op, missing }: { op: OutboxOperation; missing: string[] }
     <>
       <Body testID="op-evidence">{t('sync.evidence.help')}</Body>
       {missing.map((k) => (
-        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
+        <Body key={k} testID={`op-evidence-kind-${k}`} muted>{`• ${t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}</Body>
       ))}
       {missing.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
       <Body testID="op-error-code" muted style={ERROR_CODE_STYLE}>{t('sync.errorCode', { code: missing.length ? `${EVIDENCE_REQUIRED} · ${missing.join(', ')}` : EVIDENCE_REQUIRED })}</Body>
@@ -1029,7 +1032,7 @@ function CompletionFix({ op, refusal }: { op: OutboxOperation; refusal: NonNulla
       <Body testID="op-completion-fix">{t('sync.completionFix.help')}</Body>
       {kinds.map((k) => (
         <Body key={k} testID={`op-evidence-kind-${k}`} muted>
-          {`• ${k === 'minimum_time' && refusal.minutes ? t('errors.field.MIN_DURATION_n', { minutes: refusal.minutes.lasted, required: refusal.minutes.required }) : t(`sync.evidence.kind.${k}`, { defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
+          {`• ${k === 'minimum_time' && refusal.minutes ? t('errors.field.MIN_DURATION_n', { minutes: refusal.minutes.lasted, required: refusal.minutes.required }) : t(`sync.evidence.kind.${k}`, { max: k === 'documents_too_many' ? VISIT_ACTION_MAX_DOCUMENTS : VISIT_ACTION_MAX_PHOTOS, defaultValue: t('sync.evidence.kind.other', { code: k }) })}`}
         </Body>
       ))}
       {kinds.length === 0 ? <Body muted>{t('errors.EVIDENCE_REQUIRED')}</Body> : null}
