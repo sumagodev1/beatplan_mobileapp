@@ -213,6 +213,8 @@ export const approvalDetailSchema = approvalSummarySchema.extend({
        * Missing (older server) = LIVE; an unknown newer value is treated as HIDDEN (no claim about the data).
        */
       dataSource: z.enum(RECORD_DATA_SOURCES).default('LIVE').catch('HIDDEN'),
+      /** PHASE11 §4.2d (P11-B179): places of a person this approver may not follow were left out; they come as null */
+      positionsHidden: z.boolean().optional().catch(undefined),
       data: z.record(z.string(), z.unknown()).catch({}),
       stateKey: nullableStr,
       version: int,

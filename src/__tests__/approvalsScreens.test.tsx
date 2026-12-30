@@ -12,7 +12,7 @@ import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
-import { parseApprovalDetail, summaryOf, type ApprovalDetail, type LegacyDecisionNote } from '../core/approvals';
+import { approvalDetailSchema, parseApprovalDetail, summaryOf, type ApprovalDetail, type LegacyDecisionNote } from '../core/approvals';
 import type { Bootstrap } from '../core/api/contracts';
 import { ApiError } from '../core/api/types';
 import { sessionVault } from '../core/db/sessionVault';
@@ -282,11 +282,13 @@ describe('approval detail', () => {
     const data = { spot: null, must: null, stops: [{ at: null }] };
     const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 1, schema } } as unknown as typeof detail;
     const list = { ...d, form: null } as unknown as typeof detail;
-    for (const x of [d, list]) {
+    // the server's sign that places were left out: one sentence for the whole record, however it is drawn
+    const told = [d, list].map((x) => ({ ...x, record: { ...x.record!, positionsHidden: true } }));
+    for (const x of [d, list, ...told]) {
       jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: x, box: 'mine', fetchedAt: 1 });
       jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: x });
       const view = render(<ApprovalDetailScreen />);
-      if (x === d) {
+      if (x.form) {
         expect((await screen.findByTestId('record-spot')).props.accessibilityLabel).toBe(`Spot: ${tr('forms.noValue')}`);
         expect(screen.getByTestId('record-must').props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
         expect(within(screen.getByTestId('record-stops')).getByText(tr('forms.noValue'))).toBeTruthy();
@@ -294,8 +296,12 @@ describe('approval detail', () => {
         expect((await screen.findByTestId('approval-record-must')).props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
       }
       expect(screen.getByTestId('approval-record')).not.toHaveTextContent(/null|NaN|undefined/);
+      expect(screen.queryAllByText(tr('forms.geo.hidden'))).toHaveLength(x.record?.positionsHidden ? 1 : 0);
       view.unmount();
     }
+    // the flag survives reading the server's answer
+    expect(approvalDetailSchema.parse(told[0]).record?.positionsHidden).toBe(true);
+    expect(approvalDetailSchema.parse(d).record?.positionsHidden).toBeUndefined();
     // every other way the same answers are drawn: read-only, and as an own form with its errors shown
     for (const mode of [{ readOnly: true }, { reviewMode: true }, { showErrors: true }]) {
       const view = render(<FormRenderer schema={schema as never} values={data as never} onChange={() => undefined} testIDPrefix="zz" {...mode} />);

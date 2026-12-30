@@ -336,6 +336,7 @@ function ApprovalDetailScreen() {
             {d.record.dataSource === 'SNAPSHOT' ? (
               <Body muted testID="approval-record-snapshot">{t('approvals.recordSnapshot')}</Body>
             ) : null}
+            {d.record.positionsHidden ? <Body muted testID="approval-record-places-hidden">{t('forms.geo.hidden')}</Body> : null}
             {form ? (
             <FormRenderer
               schema={form.schema}

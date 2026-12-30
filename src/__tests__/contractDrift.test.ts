@@ -537,7 +537,7 @@ const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', st
 const historyEntry: Required<ApprovalHistoryItem> = { id: '', action: '', stepIndex: null, actor: PERSON, onBehalfOf: null, comment: null, details: {}, createdAt: '' };
 type DetailRecord = NonNullable<ApprovalDetail['record']>;
 type DetailForm = NonNullable<ApprovalDetail['form']>;
-const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', dataSource: 'LIVE', data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
+const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', dataSource: 'LIVE', positionsHidden: true, data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
 const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
 const requestDetail: Required<ApprovalDetail> = {
   ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },

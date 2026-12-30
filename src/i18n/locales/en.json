@@ -1337,7 +1337,7 @@
       "rough": "Location is accurate to {{acc}} m (needed: {{max}} m).",
       "useAnyway": "Use anyway",
       "value": "{{lat}}, {{lng}} (±{{acc}} m)",
-      "hidden": "You can't see this exact place."
+      "hidden": "You can't see the exact places here."
     },
     "repeat": {
       "add": "Add row",
