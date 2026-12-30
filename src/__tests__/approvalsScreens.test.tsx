@@ -842,3 +842,54 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     expect(screen.queryByText(tr('approvals.moreOnWeb'))).toBeNull();
   });
 });
+
+/** Review of cfa6b00 (aa09): rows that are places themselves, with empty coordinates. */
+describe('rows with their own lat / lng', () => {
+  const n = (en: string) => ({ en, hi: en, mr: en });
+  const num = (key: string, more: object = {}) => ({ key, type: 'decimal', labels: n(key), ...more });
+  const schema = {
+    schemaVersion: 1,
+    fields: [
+      num('lat'), num('lng'),
+      { key: 'stops', type: 'repeat', labels: n('Stops'), minRows: 1, fields: [{ key: 'name', type: 'text', labels: n('Name') }, num('lat', { required: true }), num('lng', { required: true, min: 1 })] },
+      { key: 'pure', type: 'repeat', labels: n('Pure'), fields: [num('lat'), num('lng')] },
+    ],
+  };
+  const data = { lat: null, lng: null, stops: [{ name: 'Gate', lat: null, lng: null }, { name: 'Yard', lat: null, lng: null }], pure: [{ lat: null, lng: null }] };
+  const plainData = { ...data, spotOf: { name: 'Shed', lat: null, lng: null }, tags: ['a'] };
+  const draw = async (record: object, form: unknown, entityKey = 'asset') => {
+    const d = { ...detail, entityKey, record: { ...detail.record!, entityKey, positionsHidden: true, ...record }, form } as unknown as typeof detail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey }, detail: d, box: 'mine', fetchedAt: 1 } as never);
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d } as never);
+    const v = render(<ApprovalDetailScreen />);
+    await screen.findByTestId('approval-record');
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    const card = screen.getByTestId('approval-record');
+    expect(card).not.toHaveTextContent(/null|NaN|undefined|\[object/);
+    return { v, card };
+  };
+  it.each(LANGS)('a row that itself is a place, drawn as a form (%s)', async (lng) => {
+    await setLang(lng);
+    const { card } = await draw({ data }, { key: 'asset', version: 1, schema });
+    expect(card).toHaveTextContent(/Gate/);
+    expect(card).toHaveTextContent(/Yard/);
+    expect(screen.getByTestId('record-pure-row-0')).toBeTruthy();
+  });
+  it.each([['asset'], ['task'], ['expense_claim'], ['customer'], ['leave_request']])('the same without a form, as a list (%s)', async (key) => {
+    const { card } = await draw({ data: plainData }, null, key);
+    // W1: a name beside an empty place is no closed place
+    expect(card).toHaveTextContent(/Spot of/i);
+    expect(screen.getByTestId('approval-record-spotOf').props.accessibilityLabel).not.toContain(tr('forms.geo.hidden'));
+  });
+  it('read-only, review, and own form with its errors', () => {
+    for (const mode of [{ readOnly: true }, { reviewMode: true }, { showErrors: true }]) {
+      const v = render(<FormRenderer schema={schema as never} values={data as never} onChange={() => undefined} testIDPrefix="rows" {...mode} />);
+      expect(screen.getByTestId('rows')).not.toHaveTextContent(/null|NaN|undefined|\[object/);
+      expect(screen.getByTestId('rows-stops-row-1')).toBeTruthy();
+      v.unmount();
+    }
+  });
+  it('conflict lines', () => {
+    expect(JSON.stringify(recordConflictLines({ entityKey: 'asset', data: { stops: [{ lat: 1, lng: 2 }], lat: 4 } }, { data }, schema as never, 'en'))).not.toMatch(/NaN|undefined|object/);
+  });
+});

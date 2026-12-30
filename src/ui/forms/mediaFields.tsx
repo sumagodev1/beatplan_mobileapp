@@ -24,7 +24,7 @@ import { Icon } from '../icons';
 import { QrScanSheet } from '../qrScan';
 import { SignatureSheet } from '../signaturePad';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
-import { isClosedPlace } from './closedPlace';
+import { isEmptyPlace } from './closedPlace';
 import { ErrorLine, FieldLabel, FormRenderer, ReadOnlyValue, type FieldProps } from './FormRenderer';
 import { DatePickerSheet, formatDateValue, formatTimeValue, Sheet, TimePickerSheet } from './pickers';
 
@@ -174,7 +174,7 @@ export function GeoValue(p: FieldProps) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [rough, setRough] = useState<GeoValueShape | null>(null);
-  const closed = isClosedPlace(p.value);
+  const closed = isEmptyPlace(p.value);
   const v = !closed && p.value && typeof p.value === 'object' ? (p.value as GeoValueShape) : null;
   const maxAcc = typeof p.field.ui?.maxAccuracyM === 'number' ? (p.field.ui.maxAccuracyM as number) : null;
   const shown = v ? t('forms.geo.value', { lat: v.lat.toFixed(5), lng: v.lng.toFixed(5), acc: v.accuracy != null ? formatDecimal(Math.round(v.accuracy), i18n.language) : '—' }) : '';
