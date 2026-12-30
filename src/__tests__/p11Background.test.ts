@@ -9,6 +9,7 @@ import { getDb } from '../core/db/database';
 import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { TrackingConfig } from '../core/fieldwork/contract';
+import { needsTrackingConsent } from '../core/fieldwork/tracking';
 import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { createMockAdapters } from '../core/native/mocks';
 import { native, setNativeAdapters } from '../core/native/registry';
@@ -288,6 +289,78 @@ describe('the tracking policy changes while the app is behind the screen (Androi
       expect(calls).toContain('trackingConfig');
       expect(os.registered).toBe(true);
       expect(local()).toEqual([]);
+    });
+  });
+  describe('a refusal that was already on its way when the consent was given (review of 791043d)', () => {
+    const GOOD = { ...CONFIG, consent: { ...CONFIG.consent, policyHash: 'h2' } } as TrackingConfig;
+    const unread = async () => { throw new ApiError('NETWORK_ERROR', 'no', true); };
+    const me = () => useApp.getState().me!.user.id;
+    const seen = () => ({ recording: os.registered, asksAgain: needsTrackingConsent(useApp.getState().trackingConfig), told: local().length });
+    const due = () => trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: Date.now() - 16 * 60_000, retryAt: null } as never));
+    /** The first upload's refusal comes when it is let go; from then on the server takes the points. */
+    const refusedLater = () => {
+      let go: () => void = () => undefined;
+      const wait = new Promise<void>((r) => { go = r; });
+      let n = 0;
+      answers.set('trackingBatch', async () => {
+        if (n++ === 0) { await wait; return refused(); }
+        return { received: 1, stored: 1, active: true, inactiveReason: null };
+      });
+      return () => go();
+    };
+    beforeEach(() => { answers.set('trackingConsent', async () => GOOD.consent); });
+    afterEach(async () => {
+      await sessionVault.setJSON(KEYS.pendingTrackingConsent, null);
+      await AsyncStorage.removeItem(KEYS.lastTrackingConsent);
+    });
+
+    it.each([['can', true], ['cannot', false]])('given on the screen; the policy %s be read: recording goes on', async (_n, readable) => {
+      answers.set('trackingBatch', refused);
+      await deliverSamples([point()]); // a point waits
+      useApp.setState({ trackingConfig: NEW_POLICY });
+      await actions.syncTracking();
+      await settle();
+      await due();
+      expect(await trackingStore().count()).toBeGreaterThan(0);
+      const go = refusedLater();
+      answers.set('trackingConfig', readable ? async () => GOOD : unread);
+      const up = actions.uploadGps(true);
+      await settle(50);
+      expect(await actions.acceptTrackingConsent()).toBe('ACCEPTED');
+      go();
+      await up;
+      await settle(400);
+      expect(seen()).toEqual({ recording: true, asksAgain: false, told: 0 });
+    });
+    it.each([['can', true], ['cannot', false]])('given offline and sent behind the screen; the policy %s be read: recording goes on', async (_n, readable) => {
+      useApp.setState({ trackingConfig: GOOD, consentQueued: true });
+      await sessionVault.setJSON(KEYS.pendingTrackingConsent, { disclosureVersion: 'v1', policyHash: 'h2', idempotencyKey: 'k', userId: me() });
+      await actions.syncTracking();
+      actions.onAppState('background');
+      const go = refusedLater();
+      answers.set('trackingConfig', readable ? async () => GOOD : unread);
+      await due();
+      await deliverSamples([point()]);
+      await settle(50);
+      const sent = actions.flushTrackingConsent();
+      await settle(50);
+      go();
+      await sent;
+      await settle(400);
+      expect(calls).toContain('trackingConsent');
+      expect(seen()).toEqual({ recording: true, asksAgain: false, told: 0 });
+    });
+    it.each([
+      ['from before the upload', 'h2', -60_000],
+      ['for an older policy', 'h', 60_000],
+    ])('a consent %s does not answer it: recording stops', async (_n, policyHash, ms) => {
+      actions.onAppState('background');
+      await AsyncStorage.setItem(KEYS.lastTrackingConsent, JSON.stringify({ disclosureVersion: 'v1', policyHash, acceptedAt: Date.now() + ms }));
+      answers.set('trackingBatch', refused);
+      answers.set('trackingConfig', unread);
+      await deliverDue();
+      expect(os.registered).toBe(false);
+      expect(local()).toHaveLength(1);
     });
   });
   it("the system's own stop hangs: the window is closed and the person is told, once, also when the stop ends late", async () => {

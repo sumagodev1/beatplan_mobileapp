@@ -3009,8 +3009,8 @@ export const actions = {
     void _owner;
     const done = async () => {
       if (!mark.live()) return; // round 6 (5): the session changed meanwhile — nothing is written
+      await rememberConsent(body); // first: at no moment is it in neither place (noteTrackingOff)
       await removeQueued(KEYS.pendingTrackingConsent);
-      await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
       void actions.uploadGps(true).catch(() => undefined);
@@ -4159,6 +4159,7 @@ export const actions = {
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
+    const askedAt = Date.now(); // a consent given from here on is newer than this upload's refusal
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
       const answer = await named(person, (whose) => api.trackingBatch({ ...b, ...whose }));
@@ -4181,7 +4182,7 @@ export const actions = {
         const unread = reads === trackingConfigReads;
         // it could not be read: asked again with the next upload; until then the server's refusal counts
         if (unread || !differsFrom(c)) trackingDifference = null;
-        if (unread && news && epoch === sessionEpoch) await noteTrackingOff(off as SwitchedOff, refusal, cfg);
+        if (unread && news && epoch === sessionEpoch) await noteTrackingOff(off as SwitchedOff, refusal, cfg, askedAt);
       }).catch(() => undefined);
     }
     if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
@@ -5222,13 +5223,22 @@ const NOTICE_AFTER_MS = 700;
  * Recording ends at once, as when the app is closed (headless.ts endRecording), and the stored policy says so. What was
  * recorded stays on the phone. Only the server's own refusal leads here: a lost connection says nothing about consent.
  * `known` = the policy the refusal was compared with: another one that came meanwhile is newer and stays.
+ * `askedAt` = when the refused upload began: a consent the server took since then answers this refusal, which was already
+ * on its way (review of 791043d).
  */
-async function noteTrackingOff(off: SwitchedOff, refusal: unknown, known: TrackingConfig | null): Promise<void> {
+async function noteTrackingOff(off: SwitchedOff, refusal: unknown, known: TrackingConfig | null, askedAt: number): Promise<void> {
   const epoch = sessionEpoch;
   if (off === 'CONSENT_REQUIRED') {
     // storage that cannot be read: as with the closed app, recording is decided when it can
+    const asked = (refusal as { details?: unknown } | null)?.details;
+    // the waiting one first: it is remembered as accepted before it leaves the queue (flushTrackingConsent)
     const answers = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id)
-      .then((q) => waitingConsentAnswers(q, (refusal as { details?: unknown } | null)?.details), () => true);
+      .then(async (q) => {
+        if (waitingConsentAnswers(q, asked)) return true;
+        const last = await kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
+        return !!last && last.acceptedAt >= askedAt && waitingConsentAnswers(last, asked);
+      })
+      .catch(() => true);
     if (answers) return;
   }
   if (!known || get().trackingConfig !== known || get().session !== 'signedIn' || epoch !== sessionEpoch) return;
