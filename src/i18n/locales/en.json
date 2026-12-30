@@ -3146,14 +3146,16 @@
     "omittedModule": "Not shown, not switched on for your organization: {{layers}}",
     "more_one": "{{count}} more on this day",
     "more_other": "{{count}} more on this day",
-    "offlineOther": "This month of {{name}} is not on this phone yet. Open it once with internet.",
+    "offlineOther": "The calendar of {{name}} opens only with internet. Your own calendar (“Me”) also works without internet.",
     "offlineEmpty": "This month is not on this phone yet. Open it once with internet.",
     "dayA11y": "{{date}}: {{parts}}",
     "nothing": "nothing",
     "open": "Open",
     "today": "Today",
     "noAccess": "You don’t have access to this calendar.",
-    "searchPeople": "Search by name or code"
+    "searchPeople": "Search by name or code",
+    "searchNone": "Nobody found for “{{q}}”.",
+    "searchFailed": "The search did not work."
   },
   "layerMap": {
     "title": "Map",

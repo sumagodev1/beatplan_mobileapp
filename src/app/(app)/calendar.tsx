@@ -112,7 +112,18 @@ function CalendarScreen() {
         {searchable && online ? (
           <SearchBar testID="calendar-person-search" label={t('workCalendar.whose')} placeholder={t('workCalendar.searchPeople')} value={typed} onChangeText={setTyped} />
         ) : null}
-        {offered && online ? (
+        {/* P3 review: a search that found nobody or failed says so; a failed one can be tried again */}
+        {searchable && online && search !== '' && !people.loading && people.error ? (
+          <Row style={{ alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
+            <Body muted testID="calendar-person-search-failed">{t('workCalendar.searchFailed')}</Body>
+            <Button testID="calendar-person-search-retry" variant="ghost" icon="refresh" title={t('common.retry')} onPress={() => void people.reload()} />
+          </Row>
+        ) : null}
+        {searchable && online && search !== '' && !people.loading && !people.error && !peopleItems.some((o) => o.id !== myId) ? (
+          <Body muted testID="calendar-person-search-none">{t('workCalendar.searchNone', { q: search })}</Body>
+        ) : null}
+        {/* offline only "Me" (and the person chosen before) can be chosen: another person's calendar needs internet */}
+        {offered && (online || person) ? (
           <Choice
             label={t('workCalendar.whose')}
             testIDPrefix="calendar-person"
@@ -126,8 +137,8 @@ function CalendarScreen() {
             options={[
               { value: '', label: t('workCalendar.me') },
               // the chosen person stays offered while a search shows others
-              ...(person && !peopleItems.some((o) => o.id === person.id) ? [{ value: person.id, label: person.name }] : []),
-              ...peopleItems.filter((o) => o.id !== myId).map((o) => ({ value: o.id, label: o.name })),
+              ...(person && (!online || !peopleItems.some((o) => o.id === person.id)) ? [{ value: person.id, label: person.name }] : []),
+              ...(online ? peopleItems.filter((o) => o.id !== myId).map((o) => ({ value: o.id, label: o.name })) : []),
             ]}
           />
         ) : null}

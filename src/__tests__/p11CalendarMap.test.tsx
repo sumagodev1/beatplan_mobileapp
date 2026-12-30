@@ -340,6 +340,44 @@ describe('P3 review', () => {
     await waitFor(() => expect(people).toHaveBeenLastCalledWith('CALENDAR', null), { timeout: 3000 });
     expect(await screen.findByTestId('calendar-person-u-77')).toBeTruthy();
   });
+  it('a people search without a hit says so; a failed one says so and can be tried again', async () => {
+    const people = jest.mocked(actions.placePeople);
+    let fail = false;
+    people.mockImplementation(async (_s, q) => {
+      if (!q) return { available: true, items: [{ id: 'u-1', code: 'EMP-0001', name: 'Rahul Patil' }], page: 1, hasMore: true };
+      if (fail) throw new ApiError('NETWORK_ERROR', 'x', true);
+      return { available: true, items: [], page: 1, hasMore: false };
+    });
+    render(<CalendarRoute />);
+    fireEvent.changeText(await screen.findByTestId('calendar-person-search'), 'Zed');
+    expect(await screen.findByTestId('calendar-person-search-none', {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText(i18n.t('workCalendar.searchNone', { q: 'Zed' }))).toBeTruthy();
+    fail = true;
+    fireEvent.changeText(screen.getByTestId('calendar-person-search'), 'Zedd');
+    expect(await screen.findByTestId('calendar-person-search-failed', {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByTestId('calendar-person-search-none')).toBeNull();
+    fail = false;
+    fireEvent.press(screen.getByTestId('calendar-person-search-retry'));
+    expect(await screen.findByTestId('calendar-person-search-none')).toBeTruthy();
+    expect(screen.queryByTestId('calendar-person-search-failed')).toBeNull();
+    // "Me" is still there to go back to
+    expect(screen.getByTestId('calendar-person-')).toBeTruthy();
+  });
+  it('offline with another person chosen: says that needs internet; "Me" stays selectable', async () => {
+    jest.mocked(actions.calendar).mockImplementation(async (_m, u) => (u ? { cached: null, error: new ApiError('NETWORK_ERROR', 'x', true) } : cached(CAL)) as never);
+    render(<CalendarRoute />);
+    fireEvent.press(await screen.findByTestId('calendar-person-u-1'));
+    await waitFor(() => expect(actions.calendar).toHaveBeenLastCalledWith(expect.any(String), 'u-1'));
+    act(() => useApp.setState({ online: false }));
+    expect(await screen.findByText(i18n.t('workCalendar.offlineOther', { name: 'Rahul Patil' }))).toBeTruthy();
+    expect(screen.queryByText(/once with internet/)).toBeNull();
+    // offline: only "Me" and the person chosen before
+    expect(screen.getByTestId('calendar-person-u-1')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('calendar-person-'));
+    await waitFor(() => expect(actions.calendar).toHaveBeenLastCalledWith(expect.any(String), null));
+    expect(await screen.findByTestId('calendar-month-grid')).toBeTruthy();
+    expect(screen.queryByTestId('calendar-person-search')).toBeNull();
+  });
   it('one page of people: no search', async () => {
     render(<CalendarRoute />);
     await screen.findByTestId('calendar-person-u-1');
