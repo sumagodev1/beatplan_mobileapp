@@ -13,6 +13,8 @@ export async function getBiometricCapability(): Promise<BiometricCapability> {
     const [hardware, enrolled] = await Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]);
     if (!hardware || !enrolled) return { available: false, kind: 'generic' };
     const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
+    // Android lists what the phone could do, not what was set up: with more than one the name stays general.
+    if (Platform.OS === 'android' && new Set(types).size > 1) return { available: true, kind: 'generic' };
     const kind: BiometricKind = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
       ? 'face'
       : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)

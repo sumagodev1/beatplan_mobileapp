@@ -10,6 +10,7 @@ export type LockPolicy = {
   defaultOnWhenEnrolled: boolean;
   maxPromptAttempts: number;
   allowDeviceCredentialFallback: boolean;
+  lockoutWaitMs: number;
 };
 
 export const LOCK_POLICY: Readonly<LockPolicy> = {
@@ -21,10 +22,12 @@ export const LOCK_POLICY: Readonly<LockPolicy> = {
   offerAfterFirstLogin: true,
   /** Pre-select "on" in the offer when biometrics are enrolled. */
   defaultOnWhenEnrolled: true,
-  /** Failed/cancelled prompts before we push the user to re-login. */
+  /** Failed prompts before the screen says what else helps (cancelled ones do not count). */
   maxPromptAttempts: 3,
   /** System passcode is NOT a fallback; the fallback is re-login (contract §5). */
   allowDeviceCredentialFallback: false,
+  /** Android refuses the sensor for 30 s after 5 failed tries (BiometricPrompt ERROR_LOCKOUT); iOS names no time. */
+  lockoutWaitMs: 30_000,
 };
 
 export type LockInputs = {

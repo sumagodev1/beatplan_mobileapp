@@ -116,6 +116,7 @@ describe('new plan', () => {
     render(<DayPlanRoute />);
     fireEvent.press(await screen.findByTestId('day-plan-send'));
     expect(await screen.findByTestId('day-plan-lines-error')).toBeTruthy();
+    expect(await screen.findByTestId('day-plan-screen-first-error')).toHaveTextContent(i18n.t('forms.firstError', { field: i18n.t('plan.change.stops') }));
     expect(create).not.toHaveBeenCalled();
     await addShop();
     fireEvent.press(await screen.findByTestId('day-plan-details-0'));

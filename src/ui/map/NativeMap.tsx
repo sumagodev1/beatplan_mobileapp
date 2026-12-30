@@ -14,10 +14,12 @@ export type NativeMapProps = {
   track?: readonly LatLng[];
   tileUrl: string | null;
   onReady: () => void;
+  /** Google (Android) calls it only once the visible tiles are drawn — not with a refused key (P11-M72). */
+  onLoaded?: () => void;
   onSelect: (id: string | null) => void;
 };
 
-export default function NativeMap({ region, points, track, tileUrl, onReady, onSelect }: NativeMapProps) {
+export default function NativeMap({ region, points, track, tileUrl, onReady, onLoaded, onSelect }: NativeMapProps) {
   const theme = useTheme();
   const color = { primary: theme.primary, success: theme.success, warning: theme.warning, danger: theme.danger, neutral: theme.textMuted };
   const at = (p: LatLng) => ({ latitude: p.lat, longitude: p.lng });
@@ -38,6 +40,7 @@ export default function NativeMap({ region, points, track, tileUrl, onReady, onS
       pitchEnabled={false}
       toolbarEnabled={false}
       onMapReady={onReady}
+      onMapLoaded={onLoaded ? () => onLoaded() : undefined}
       onPress={(e) => {
         // Android also reports a marker tap here.
         if ((e.nativeEvent as { action?: string }).action !== 'marker-press') onSelect(null);

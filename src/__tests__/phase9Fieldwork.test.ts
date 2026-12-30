@@ -10,6 +10,7 @@ import { describeError } from '../core/api/errorText';
 import { createMockFieldwork, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { clockOffsetMs, clockSkewMinutes, clockToleranceMin, DEFAULT_CLOCK_SKEW_TOLERANCE_MIN } from '../core/fieldwork/clock';
 import { evidenceFlagOf, parseNotificationItems, parseTrackingConfig, teamOf, trackingOf, type NotificationItem, type TrackingConfig } from '../core/fieldwork/contract';
+import { raiseSessionNumber } from '../core/api/refreshTurn';
 import { FileReadError, FileUploadQueue, fileCounts, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
 import { linkOf, markReadLocally, mergeNotifications, mockPushToken, pushTokenNeedsRegistration, unreadOf } from '../core/fieldwork/notifications';
 import { cancelOp, correctionOp, expenseActionOp, expenseDraftOp, FieldOpError, leaveRequestOp, taskActionOp } from '../core/fieldwork/ops';
@@ -279,6 +280,38 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect(calls).toEqual(['presign:f1', 'put:f1', 'complete:f1']);
     expect((await store.get('f1'))?.status).toBe('UPLOADED');
   });
+  it('signed out while the first of two goes up: neither goes on under the next person; the first person back, each goes up once', async () => {
+    let signedOut = false;
+    const { store, q, calls } = setup({ async put() { if (!signedOut) raiseSessionNumber(); signedOut = true; } });
+    await q.add(file('f1'));
+    await q.add(file('f2'));
+    await q.run();
+    expect(calls.filter((c) => c.startsWith('presign'))).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith('complete'))).toEqual([]);
+    expect((await store.listAll()).map((f) => [f.status, f.attempts])).toEqual([['PENDING_UPLOAD', 1], ['PENDING_UPLOAD', 0]]);
+    await q.run();
+    await q.run();
+    expect(calls.filter((c) => c.startsWith('complete')).sort()).toEqual(['complete:f1', 'complete:f2']);
+    expect((await store.listAll()).every((f) => f.status === 'UPLOADED')).toBe(true);
+  });
+  // Review of 85cd624 (must 3): the bytes can take minutes, and another person's `complete` or `get` answers NOT_FOUND
+  it.each<[string, Partial<FileTransport>]>([
+    ['the bytes arrive', { async put() { raiseSessionNumber(); } }],
+    ['the bytes fail', { async put() { raiseSessionNumber(); throw new ApiError('NETWORK_ERROR', 'x', true); } }],
+    ['the file cannot be read any more', { async put() { raiseSessionNumber(); throw new FileReadError(); } }],
+    ['the upload is refused', { async presign() { raiseSessionNumber(); throw new ApiError('NOT_FOUND', 'x', false); } }],
+    ['the last step fails with "not known whether it was saved"', { async complete() { raiseSessionNumber(); throw new ApiError('CONFLICT', 'x', false, { reason: 'RESULT_UNKNOWN' }, 409); } }],
+    ['the last step says "already finished"', { async complete() { raiseSessionNumber(); throw new ApiError('CONFLICT', 'x', false, { reason: 'NOT_PENDING' }, 409); } }],
+  ])('another person signs in, then %s: nothing more is asked in their name, the photo waits as it was', async (_n, transport) => {
+    const { store, q, calls } = setup(transport);
+    await q.add(file('f1'));
+    await q.add(file('f2'));
+    const r = await q.run();
+    expect(r).toMatchObject({ failed: 0, missing: 0 });
+    expect(calls.filter((c) => /^(complete|get)|f2$/.test(c))).toEqual([]);
+    expect(await store.get('f1')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 1, lastError: null, nextAttemptAt: 0 });
+    expect(await store.get('f2')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 0 });
+  });
   it('file gone from the phone → LOCAL_MISSING (kept, shown as evidence missing)', async () => {
     const { store, q } = setup({ async put() { throw new FileReadError(); } });
     await q.add(file('f1'));
@@ -382,7 +415,7 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     const store = new MemoryFileRefStore();
     await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });
     expect(await store.resetInFlight()).toBe(1);
-    expect((await store.get('f9'))?.status).toBe('PENDING_UPLOAD');
+    expect(await store.get('f9')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 1 });
   });
 });
 

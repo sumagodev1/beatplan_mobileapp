@@ -31,6 +31,10 @@ import {
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
+import { inFront, noteAppState } from './appFront';
+import { EndedSessions } from './security/endedSessions';
+import { BackgroundSend } from './sync/backgroundSend';
+import { fixTimeOf, withFixTime } from './fixTime';
 import type { AccountStateCode } from './api/errorText';
 import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatabase, getDb, isDatabaseOpenFailure, onDatabaseKeyGoneStarts, onDatabaseOpenFailures, tryOpenAgain, wipeDatabase } from './db/database';
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
@@ -48,7 +52,7 @@ import type { Attendance, Customer, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { DUPLICATE_SUSPECTED, refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
-import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
+import { isAcceptedStatus, EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
@@ -95,9 +99,12 @@ import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload }
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
+import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
+import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
+import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
@@ -113,7 +120,8 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
+import { createUnsentCache, NOTHING_UNSENT, queueChanged, unsentOf, type UnsentWork } from './unsent';
+import { evidenceStateOf, FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
   leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
@@ -181,6 +189,8 @@ type AppStore = {
   covered: boolean;
   /** Why the user was stopped (state screens). Shown by /account-state. */
   authNotice: AuthNotice | null;
+  /** Phase 11: signed out while checked in, on this date: the sign-in screens say that the day is open and nothing is recorded. */
+  dayLeftOpen: string | null;
   /**
    * A different person is signing in while the previous user's work is still unsynced on this phone (M9).
    * Sign-in is paused on /(auth)/previous-user-data until they cancel or explicitly discard that work.
@@ -344,6 +354,7 @@ export const useApp = create<AppStore>(() => ({
   locked: false,
   covered: false,
   authNotice: null,
+  dayLeftOpen: null,
   previousUserPending: null,
   disclosureDeferred: false,
   disclosureQueued: false,
@@ -519,13 +530,21 @@ async function syncDb() {
   return db;
 }
 function newSessionEpoch() {
-  sessionEpoch += 1;
+  sessionEpoch = raiseSessionNumber();
 }
 
 /** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
 const SYNC_STOP_TIMEOUT_MS = 5_000;
 /** Third review of 12f7f38 (5): how long the locked screen waits for our server before it signs anything out. */
 const LOCK_REACH_TIMEOUT_MS = 5_000;
+/** Sign-out: how long the last try for waiting points may hold up the question. */
+const LAST_POINTS_TIMEOUT_MS = 3_000;
+/** All waits of one sign-out together: the last try for points before the question, the last report, stopping. */
+const SIGN_OUT_WAIT_MS = 5_000;
+/** Of that, always kept for stopping the recording and a sync under way. */
+const SIGN_OUT_STOP_MIN_MS = 1_500;
+/** What the last try before the question used up. */
+let waitedBeforeQuestion = 0;
 
 /** One short call to our server (the public app configuration); its answer, or null when none came in time. */
 async function serverPolicy(timeoutMs: number): Promise<Awaited<ReturnType<typeof api.appConfig>> | null> {
@@ -591,15 +610,24 @@ function learnYearRange(details: unknown): void {
   setYearRange(r, learnedAt + LEARNED_YEAR_RANGE_MS);
   void kv.setJSON(KEYS.yearRange, { minYear: r.minYear, maxYear: r.maxYear, learnedAt } satisfies LearnedYearRange).catch(() => undefined);
 }
-function onApiError(e: unknown, method?: string) {
+/**
+ * A late answer says that the device was revoked: the server keeps devices per person, so it says nothing about someone who
+ * has signed in (or is about to) since. The first person's data went, or goes, with that sign-in. With nobody signed in, or
+ * while the session still ends, it counts: what the phone holds is theirs.
+ */
+const someoneElseIsHere = () => !ending && (accessToken !== null || get().session === 'signedIn');
+function onApiError(e: unknown, method?: string, late = false) {
   if (!(e instanceof ApiError)) return;
   if (e.code === 'VALIDATION_FAILED') learnYearRange(e.details);
   if (e.code === 'CHANNEL_NOT_ALLOWED' && method && !SESSION_LEVEL_CALLS.has(method)) return;
+  if (e.code === 'DEVICE_REVOKED' && late && someoneElseIsHere()) return;
   if (e.code === 'DEVICE_REVOKED') {
     const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
     void actions.handleDeviceRevoked(wipe);
   } else if (e.code === 'FORCE_UPDATE_REQUIRED' || e.code === 'MAINTENANCE_BLOCKED') {
     blockFromServer(e.code, (e.details ?? undefined) as Record<string, unknown> | undefined);
+  } else if (late && !ending) {
+    // About a person who is signed out by now: the next one's session stays. (While it ends, the notice may still gain.)
   } else if (isMobileAccessForbidden(e.code, e.details) && get().session === 'signedIn') {
     // Review M5: the role lost the mobile access permission (it may keep the MOBILE channel): every /mobile/* route
     // answers 403, so nothing would ever sync. End the session like CHANNEL_NOT_ALLOWED; unsynced work stays encrypted.
@@ -634,17 +662,36 @@ function isTransientRefreshFailure(e: ApiError) {
   return (e.status ?? 0) >= 500;
 }
 
-async function refreshTokens(): Promise<RefreshOutcome> {
-  const rt = await secure.get(KEYS.refreshToken);
-  if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
+/** One refresh at a time, for the session the call began in (it may have to wait: core/api/refreshTurn.ts). */
+function refreshTokens(): Promise<RefreshOutcome> {
   const epoch = sessionEpoch;
+  return inRefreshTurn(() => refreshStoredToken(epoch));
+}
+async function refreshStoredToken(epoch: number): Promise<RefreshOutcome> {
+  // Signed out (or someone else signed in) meanwhile: never resurrect old tokens, never use or end the new session.
+  const over = (): RefreshOutcome => ({ transient: sessionChanged() });
+  if (epoch !== sessionEpoch) return over();
+  const rt = await secure.get(KEYS.refreshToken);
+  if (epoch !== sessionEpoch) return over();
+  if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
   try {
     const tokens = await api.refresh(rt);
-    // Signed out (or someone else signed in) while the refresh was in flight: never resurrect old tokens.
-    if (epoch !== sessionEpoch) return { rejected: true, code: 'UNAUTHENTICATED' };
-    await storeTokens(tokens.accessToken, tokens.refreshToken);
-    return { token: tokens.accessToken };
+    return await inStoreTurn(async () => {
+      const now = await secure.get(KEYS.refreshToken);
+      if (epoch !== sessionEpoch) return over();
+      if (now === rt) {
+        await writeTokens(tokens.accessToken, tokens.refreshToken);
+        return { token: tokens.accessToken };
+      }
+      // This answer took longer than its turn and the sending behind the screen refreshed meanwhile: its pair is the
+      // newer one, the server ends the session when the older one is used.
+      const newer = now ? await secure.get(KEYS.accessToken) : null;
+      if (epoch !== sessionEpoch || !newer) return over();
+      accessToken = newer;
+      return { token: newer };
+    });
   } catch (e) {
+    if (epoch !== sessionEpoch) return over();
     if (!(e instanceof ApiError)) return { transient: new ApiError('NETWORK_ERROR', String(e), true) };
     if (isTransientRefreshFailure(e)) {
       // 409 (C5/C6) and friends arrive as retryable=false sometimes: sync must back off, not give up.
@@ -721,8 +768,13 @@ export const engine = new SyncEngine({
   transport: {
     async push(ops, meta) {
       try {
+        // P11-C51: what stays on the phone besides this push (numbers only; to a server that takes them)
+        const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
-        return (await api.syncPush(ops, meta)).results;
+        if (unsent) pushLeftSome = true;
+        const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
+        if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
+        return results;
       } catch (e) {
         throw asTransportError(e);
       }
@@ -769,8 +821,9 @@ const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
 /** PHASE10 §11.9.3: task comments waiting on the phone (their route takes them one by one, not through sync push). */
 const commentQueue = new CommentQueue({
   list: () => repos.fieldRecords.list(COMMENT_QUEUE),
-  put: (row) => repos.fieldRecords.put(row),
-  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id),
+  // P11-C51: a comment written or removed changes the numbers of unsent work
+  put: (row) => repos.fieldRecords.put(row).finally(queueChanged),
+  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id).finally(queueChanged),
   // review of e7b22d3 (4): the comment's id is its client id (P11-K38), sent once the server takes it
   send: (taskId, body, key) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined),
   // round 6 (6): the thread as the server has it now (not the cached copy); one that does not read as one: asked
@@ -809,6 +862,102 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
   return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
+}
+
+/**
+ * Phase 11 (CPU use with the screen off): work the server does not have yet and that a try could send. Positions: only
+ * when tracking is off — while it runs every delivered position looks after them (listenToBackground).
+ */
+async function waitingToSend(): Promise<boolean> {
+  const s = get();
+  if (s.session !== 'signedIn') return false;
+  if (s.disclosureQueued || s.consentQueued || (await engine.counts()).pending) return true;
+  if (fileCounts(await new SqliteFileRefStore(getDb).listAll()).pending || (await commentQueue.unsent()).length || (await routeNoWaiting())) return true;
+  if (s.tracker.running) return false;
+  const points = await gpsBuffer().counts();
+  return points.waiting > points.held;
+}
+const backgroundSend = new BackgroundSend({
+  ready: () => get().online && get().session === 'signedIn' && get().gate?.kind !== 'FORCE_UPDATE',
+  waiting: waitingToSend,
+  // maintenance may be over: asked first, nothing is sent into it
+  send: async () => {
+    if (gateBlocks(get().gate) && gateBlocks(await actions.checkGate())) return null;
+    return actions.syncNow();
+  },
+});
+/** A push-only run on its way: a complete sync asked for meanwhile comes after it (it would join it and read nothing). */
+let sendingOnly: Promise<unknown> | null = null;
+
+/** Sessions ended here that the server has not confirmed (security/endedSessions): told now and at every chance. */
+const endedSessions = new EndedSessions({
+  load: () => secure.get(KEYS.endedSessions),
+  save: (v) => (v === null ? secure.remove(KEYS.endedSessions) : secure.set(KEYS.endedSessions, v)),
+  tell: (refreshToken) => rawApi.logout(refreshToken),
+  online: () => get().online,
+});
+/** Before the tokens go: the server must hear that this session is over. Never waits for the server, never throws. */
+async function tellServerSessionEnded(refreshToken: string | null): Promise<void> {
+  if (!refreshToken) return;
+  try {
+    await endedSessions.add(refreshToken);
+    void endedSessions.flush();
+  } catch {
+    // the key store refused it: at least the one try there always was
+    if (get().online) void rawApi.logout(refreshToken).catch(() => undefined);
+  }
+}
+
+/**
+ * P11-C51: the numbers of what is still on this phone for the office (no contents), or null when a part cannot be read
+ * (then nothing is sent: the server keeps the last numbers). `exclude`: the operations of the push that carries them.
+ */
+async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<UnsentWork | null> {
+  try {
+    const [ops, files, comments, acceptances] = await Promise.all([
+      engine.listOperations(),
+      new SqliteFileRefStore(getDb).listAll(),
+      commentQueue.unsent(),
+      countQueued(),
+    ]);
+    const waitingFiles = files.filter((f) => evidenceStateOf(f) !== 'uploaded');
+    const oldestComment = comments.reduce<number | null>((m, c) => {
+      const t = Date.parse(c.createdAt);
+      return Number.isFinite(t) && (m === null || t < m) ? t : m;
+    }, null);
+    // handed over to the office: on the server already (as in the sign-out question)
+    const outbox = ops.filter((o) => !(handedOver(o) && !handedOverSeen(o)));
+    return unsentOf(outbox, waitingFiles, [{ count: comments.length, oldest: oldestComment }, { count: acceptances, oldest: null }], exclude);
+  } catch {
+    return null;
+  }
+}
+/**
+ * A push reports what stays besides its own changes. One the server did not take (refused, no result, no answer at all)
+ * is still here, so the office has too small a number until the next heartbeat: runSync sends one after such a push.
+ */
+let pushLeftSome = false;
+/** Every heartbeat carries the numbers; while nothing was written the last count is used again. */
+const unsentCache = createUnsentCache(() => unsentOnPhone());
+/** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
+export const UNSENT_SIGN_OUT_WAIT_MS = 3_000;
+/**
+ * P11-C51: before a sign-out, one heartbeat with the numbers that stay on the phone — the session still valid; after
+ * it the phone cannot report any more. A wipe leaves nothing (0). Offline or failed: the server keeps the last report.
+ */
+async function reportUnsentBeforeSignOut(wipe: boolean, waitMs: number): Promise<void> {
+  if (get().session !== 'signedIn' || !serverTakesUnsent() || waitMs <= 0) return;
+  // counting is inside the limit too: a storage that does not answer never holds the sign-out up
+  let late = false;
+  const report = async () => {
+    const unsent = wipe ? NOTHING_UNSENT : await unsentOnPhone();
+    if (unsent && !late) await api.heartbeat({ appVersion: env.appVersion, appBuild: env.buildNumber, osVersion: String(Platform.Version), unsent });
+  };
+  await settledWithin(report(), waitMs);
+  late = true;
+}
+function serverTakesUnsent(): boolean {
+  return serverCan(get().bootstrap, 'UNSENT_COUNTS');
 }
 
 /**
@@ -974,7 +1123,8 @@ function asTransportError(e: unknown) {
   return new TransportError('NETWORK_ERROR', String(e));
 }
 
-async function storeTokens(access: string, refresh: string) {
+const storeTokens = (access: string, refresh: string) => inStoreTurn(() => writeTokens(access, refresh));
+async function writeTokens(access: string, refresh: string) {
   accessToken = access;
   await secure.set(KEYS.accessToken, access);
   await secure.set(KEYS.refreshToken, refresh);
@@ -1163,6 +1313,7 @@ export const actions = {
     const net = await NetInfo.fetch();
     set({ devOffline, online: isOnline(net.isConnected, net.isInternetReachable, devOffline) });
 
+    noteAppState(null);
     const unNet = NetInfo.addEventListener((s) => {
       const was = get().online;
       const now = isOnline(s.isConnected, s.isInternetReachable, get().devOffline);
@@ -1178,6 +1329,7 @@ export const actions = {
     // tenant settings — reaches the phone within about a minute. A pull only says resetRequired when the user's data
     // scope binding changed, which an OWN-scope person moved to another node never sees (PHASE5 mobile test).
     const timer = setInterval(() => void actions.foregroundTick(), 60_000);
+    disposers.push(watchNotificationPermission());
     disposers.push(() => clearInterval(timer), () => appStateSub?.remove?.(), () => (typeof unNet === 'function' ? unNet() : undefined));
 
     // Phase 11: the year range the server last named (forms/yearRange); the default until it names one
@@ -1257,6 +1409,7 @@ export const actions = {
       locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
       authNotice: signedIn || notice?.code === 'SIGN_IN_INCOMPLETE' ? null : notice,
+      dayLeftOpen: signedIn ? null : await kv.getItem(KEYS.dayLeftOpen).catch(() => null),
     });
     if (signedIn) {
       await getDb();
@@ -1285,14 +1438,17 @@ export const actions = {
       // Simulator H2: signed out (logout / revoke / session end, maybe before the OS task was stopped): the OS location
       // updates are stopped again at every start, so nothing keeps recording on a phone nobody is signed in to.
       await saveTrackingWindow({ active: false, until: null });
-      void native().background.stop().catch(() => undefined);
+      void stopUpdates();
     }
     if (!signedIn && at && !storageUnavailable) {
-      // Tokens without a finished sign-in (app killed mid sign-in): start clean.
+      // Tokens without a finished sign-in (app killed mid sign-in): start clean — the server has a session for them.
+      await tellServerSessionEnded(await secure.get(KEYS.refreshToken).catch(() => null));
       accessToken = null;
       await secure.remove(KEYS.accessToken);
       await secure.remove(KEYS.refreshToken);
     }
+    void endedSessions.flush();
+    if (!inFront()) backgroundSend.enter(); // the system started the app behind the screen (a position on iPhone)
     // PHASE10 §5: push opens / receipts (also signed out: a tap then waits for the same person's sign-in).
     void actions.startPush().catch(() => undefined);
   },
@@ -1316,12 +1472,19 @@ export const actions = {
   /** Stops timers and listeners started by start() (tests / fast refresh). */
   dispose() {
     while (disposers.length) disposers.pop()?.();
+    backgroundSend.leave();
+    noteAppState(null);
     endWindowTimer();
     started = false;
   },
 
-  /** The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync. */
+  /**
+   * The one-minute foreground timer: heartbeat (throttled to 30 s; picks up authz / tenant changes) and a sync.
+   * Phase 11: nothing behind the screen (the tracking service keeps JavaScript alive there); onResume catches up.
+   */
   async foregroundTick() {
+    if (!inFront()) return;
+    void endedSessions.flush();
     if (!get().online || get().session !== 'signedIn') return;
     await Promise.all([actions.heartbeat(), actions.syncNow(), actions.refreshUnreadCount()]);
   },
@@ -1329,8 +1492,12 @@ export const actions = {
   /** App returned to foreground: biometric lock, version gate, heartbeat, pending work. */
   /** The app went to the background / became inactive / came to the front (AppState). */
   onAppState(st: string) {
+    noteAppState(st);
     if (st === 'background' || st === 'inactive') {
-      if (st === 'background') backgroundedAt = Date.now();
+      if (st === 'background') {
+        backgroundedAt = Date.now();
+        backgroundSend.enter();
+      }
       // F5: the app leaves the foreground — with the app lock on, nothing of the content stays visible
       const s = get();
       if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available })) set({ covered: true });
@@ -1340,6 +1507,10 @@ export const actions = {
   },
 
   async onResume() {
+    if (noticeDue) setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
+    backgroundSend.leave();
+    void endedSessions.flush();
+    if (get().session === 'signedOut') void stopUpdates(() => get().session === 'signedOut');
     // Review of e7b22d3 (3): the storage (or the key store) could not be read at the start — try the start again now
     // the app is in front (the phone was unlocked meanwhile). The message shows no content: uncovered.
     if (get().storageUnavailable) {
@@ -1358,10 +1529,11 @@ export const actions = {
     // Enrolment may have changed in OS settings while we were away.
     void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
     void actions.checkGate();
-    if (get().session === 'signedIn') void actions.syncTracking();
+    if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined).then(refreshGpsCounts);
     if (get().online && get().session === 'signedIn') {
       void actions.heartbeat();
       void actions.flushProfileConfirm();
+      void actions.refreshUnreadCount();
       void actions.syncNow(); // sends a disclosure accepted offline first
     }
   },
@@ -1393,6 +1565,17 @@ export const actions = {
   },
 
   async onReconnect() {
+    void endedSessions.flush();
+    if (!inFront()) {
+      // Phase 11: behind the screen a network that comes and goes only sends what waits; the rest comes with onResume.
+      await gpsBuffer().clearPause().catch(() => undefined);
+      if (get().session !== 'signedIn') return;
+      backgroundSend.enter();
+      await actions.flushProfileConfirm();
+      if (await waitingToSend().catch(() => true)) await actions.syncNow();
+      else await actions.uploadGps().catch(() => undefined);
+      return;
+    }
     await actions.checkGate();
     // P10-S8: back online — the points wait no longer than the next sync (the pause after a failed upload ends).
     await gpsBuffer().clearPause().catch(() => undefined);
@@ -1416,7 +1599,23 @@ export const actions = {
     clearTimeout(timer);
     return done === 'done' ? repos.customers.get(id) : null;
   },
-  async syncNow(force = false) {
+  /**
+   * Phase 11: behind the screen a sync nobody asked for (`force`) only sends — no pull, no definitions, and the
+   * screens read nothing again unless something was sent. onResume runs the complete one.
+   */
+  async syncNow(force = false): Promise<SyncReport | null> {
+    if (!force && !inFront()) {
+      const run = actions.runSync(false, true);
+      sendingOnly = run;
+      return run.finally(() => {
+        if (sendingOnly === run) sendingOnly = null;
+        void backgroundSend.check();
+      });
+    }
+    if (sendingOnly) await sendingOnly.catch(() => null);
+    return actions.runSync(force, false);
+  },
+  async runSync(force: boolean, sendOnly: boolean): Promise<SyncReport | null> {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;
     set({ syncing: true });
@@ -1435,12 +1634,12 @@ export const actions = {
       await releaseCorrectionsHeldOnCheckIn().catch(() => 0);
       await loadServerDays().catch(() => undefined);
       await requeueAfterDayCheckIn().catch(() => 0);
-      const report = await engine.syncNow({ force });
+      const report = await engine.syncNow(sendOnly ? { force, pull: false } : { force });
       await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
       const patch: Partial<AppStore> = { lastReport: report };
-      if (!report.error) {
+      if (!report.error && !sendOnly) {
         patch.lastSyncAt = Date.now();
         await kv.setItem(KEYS.lastSyncAt, String(patch.lastSyncAt));
       }
@@ -1449,6 +1648,13 @@ export const actions = {
       // accepted (or sent) shows as soon as the push / pull is done.
       if (report.pushed || report.pulled) patch.dataVersion = get().dataVersion + 1;
       set(patch);
+      // P11-C51: not after a run that failed (the server is not there now); the next push or heartbeat has the number
+      if (pushLeftSome && !report.error) {
+        pushLeftSome = false;
+        // whatever goes wrong with this report, the rest of the sync (files, comments, positions) goes on
+        await actions.heartbeat(true).catch(() => undefined);
+        if (epoch !== sessionEpoch) return report; // it was told that the session or the device is over
+      }
       if (report.pulled) await loadTerminology();
       if (report.failed) for (const o of await engine.listOperations()) if (o.status === 'FAILED' && o.lastErrorCode === 'VALIDATION_FAILED') learnYearRange(o.lastErrorDetails);
       // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
@@ -1466,13 +1672,13 @@ export const actions = {
       if (!report.error) await sendComments().catch(() => undefined);
       // Code review re-check P2: a decision on a correction whose day's points wait on the phone is read with the sync
       // (an approval also comes as the day itself with the attendance pull; a rejection only from this list).
-      if (!report.error) await refreshCorrectionsForHolds().catch(() => undefined);
+      if (!report.error && !sendOnly) await refreshCorrectionsForHolds().catch(() => undefined);
       // PHASE10 §2.2: GPS batches every 15 min / at 200 samples / on reconnect and foreground (this run covers all).
       if (!report.error) await actions.uploadGps().catch(() => undefined);
       // Simulator H9: record and form definitions come with the normal sync, so nothing needs opening online first.
-      if (!report.error) await prefetchDefinitions().catch(() => undefined);
-      if (!report.error) await actions.pruneDeadDrafts().catch(() => 0);
-      set((s) => ({ dataVersion: s.dataVersion + 1 }));
+      if (!report.error && !sendOnly) await prefetchDefinitions().catch(() => undefined);
+      if (!report.error && !sendOnly) await actions.pruneDeadDrafts().catch(() => 0);
+      if (!sendOnly) set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return report;
     } finally {
       set({ syncing: false });
@@ -1522,6 +1728,8 @@ export const actions = {
   async finishSignIn(opts: { discardPreviousUserData?: boolean } = {}) {
     // Review of 502eebe (2): a sign-out whose wipe failed (resetSessionState never reached) leaves no tracking off for good
     sessionEnding = false;
+    // Phase 11: whatever an ended session left behind, recording is off until this one decides (never its old window)
+    if (get().session !== 'signedIn') await saveTrackingWindow({ active: false, until: null });
     unlockDatabase(); // a new sign-in may use the database again (locked after a device wipe)
     try {
       // C8: body.deviceId must equal the X-Device-Id header, so both come from the same stored id.
@@ -1587,6 +1795,7 @@ export const actions = {
         typeof boot.authzVersion === 'number' ? kv.setItem(KEYS.authzVersion, String(boot.authzVersion)) : kv.removeItem(KEYS.authzVersion),
         kv.setItem(KEYS.needsProfileConfirm, needsProfileConfirm ? '1' : '0'),
         kv.removeItem(KEYS.authNotice),
+        kv.removeItem(KEYS.dayLeftOpen),
         // Signed in: branding now comes from the bootstrap only (M-L4); the discover copy is stale from here on.
         kv.removeItem(KEYS.discoverBranding),
       ]);
@@ -1608,6 +1817,7 @@ export const actions = {
         biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
         locked: false,
         authNotice: null,
+        dayLeftOpen: null,
         previousUserPending: null,
         moduleNotice: null,
         discoverBranding: null,
@@ -1888,19 +2098,31 @@ export const actions = {
     const now = Date.now();
     if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
     lastHeartbeatAt = now;
+    const mine = sessionNumber();
     let res;
+    // P11-C51: the numbers of unsent work with every heartbeat, zeros included (counted again only after a write)
+    const unsent = serverTakesUnsent() ? await unsentCache.get() : null;
+    const permissions = await devicePermissionReport();
+    if (mine !== sessionNumber()) return; // these numbers are the first person's
     try {
       res = await api.heartbeat({
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
         osVersion: String(Platform.Version),
-        ...(await devicePermissionReport()),
+        ...permissions,
+        ...(unsent ? { unsent } : {}),
       });
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
     }
+    if (mine !== sessionNumber()) {
+      const late = processHeartbeat(res, null);
+      if (late.kind === 'REVOKED' && !someoneElseIsHere()) await actions.handleDeviceRevoked(late.wipe);
+      return; // the versions in it are of the first person's session
+    }
     // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
     set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });
+    void noteClockAhead(get().clockOffsetMs).catch(() => undefined);
     const stored = await kv.getItem(KEYS.configVersion);
     const outcome = processHeartbeat(res, stored === null ? null : Number(stored));
     if (outcome.kind === 'REVOKED') {
@@ -2033,10 +2255,15 @@ export const actions = {
 
   /** K7: what signing in again would interrupt — the open day (tracking stops until the next sign-in) and unsent work. */
   async lockFallbackImpact(): Promise<{ online: boolean; dayOpen: boolean; work: PendingWork | null }> {
+    const dayOpen = await actions.dayOpen();
+    const work = await pendingWorkOnPhone().catch(() => null);
+    return { online: get().online, dayOpen, work };
+  },
+  /** Checked in and not checked out (or recording): a sign-out now leaves the day open without positions. */
+  async dayOpen(): Promise<boolean> {
     const window = await loadTrackingWindow().catch(() => null);
     const day = await actions.workingDay().then((w) => w.day).catch(() => null);
-    const work = await pendingWorkOnPhone().catch(() => null);
-    return { online: get().online, dayOpen: !!window?.active || (!!day?.checkInAt && !day.checkOutAt), work };
+    return !!window?.active || (!!day?.checkInAt && !day.checkOutAt);
   },
 
   /** Review M1: what a logout would delete that is not on the server (changes, files, positions, drafts). */
@@ -2044,15 +2271,32 @@ export const actions = {
     return pendingWorkOnPhone();
   },
 
+  /** Before the sign-out question: waiting points get one more try, so it names only what is really left. Never throws. */
+  async lastTryForPoints(): Promise<void> {
+    waitedBeforeQuestion = 0; // of an earlier question that was cancelled
+    if (!get().online || get().session !== 'signedIn') return;
+    const send = async () => {
+      if ((await gpsStore().count()) > 0) await actions.uploadGps(true);
+    };
+    const from = Date.now();
+    await settledWithin(send(), LAST_POINTS_TIMEOUT_MS);
+    waitedBeforeQuestion = Date.now() - from;
+  },
+
   async logout(wipe = true) {
-    const rt = await secure.get(KEYS.refreshToken);
-    if (rt && get().online) void rawApi.logout(rt).catch(() => undefined);
+    const end = Date.now() + SIGN_OUT_WAIT_MS - Math.min(waitedBeforeQuestion, SIGN_OUT_WAIT_MS);
+    waitedBeforeQuestion = 0;
+    const left = () => Math.max(0, end - Date.now());
+    const refreshToken = await secure.get(KEYS.refreshToken);
+    // P11-C51: the last report while the session is still valid — what stays on the phone (nothing when it is wiped)
+    if (refreshToken && get().online) await reportUnsentBeforeSignOut(wipe, Math.min(UNSENT_SIGN_OUT_WAIT_MS, left() - SIGN_OUT_STOP_MIN_MS));
+    await tellServerSessionEnded(refreshToken);
     accessToken = null;
     registerKey = null;
     newSessionEpoch();
     engine.pause();
-    await stopTrackerInTurn('LOGGED_OUT');
-    await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+    // side by side, so they share what is left of the time
+    const [openDay] = await Promise.all([openDayAtSignOut(), stopTrackerInTurn('LOGGED_OUT', left()), engine.whenIdle(left())]);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
       await wipeDatabase();
@@ -2061,6 +2305,7 @@ export const actions = {
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
     set({ previousUserPending: null });
+    await rememberOpenDay(openDay);
   },
 
   /** M9 dialog: the new user chose to discard the previous user's unsynced work and continue signing in. */
@@ -2652,10 +2897,11 @@ export const actions = {
     if (!get().online) return get().trackingConfig;
     const epoch = sessionEpoch;
     try {
+      trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
-      void actions.refreshRouteSharing();
+      if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
       if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
@@ -2685,6 +2931,7 @@ export const actions = {
         await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
         await applyDisclosureAccepted(false);
         set({ consentStale: false });
+        void actions.uploadGps(true).catch(() => undefined); // points refused for the missing consent: now, not after the pause
         if ((await releaseForbiddenOps()) > 0) void actions.syncNow();
         return 'ACCEPTED';
       } catch (e) {
@@ -2717,6 +2964,7 @@ export const actions = {
       await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
+      void actions.uploadGps(true).catch(() => undefined);
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
@@ -3745,13 +3993,38 @@ export const actions = {
   /** Uploads waiting samples when due (or `force`), in idempotent batches; the buffer keeps anything not answered. */
   async uploadGps(force = false) {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
+    const epoch = sessionEpoch;
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
-    if (force) await buffer.clearPause();
+    // An upload under way is waited for first: its refusal must not set the pause again.
+    if (force) {
+      await buffer.whenIdle();
+      await buffer.clearPause();
+    }
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
-    if (!force && !(await buffer.due())) return refreshGpsCounts();
-    await buffer.upload(withNo(() => get().me?.user.id ?? null, (b) => api.trackingBatch(b)), native().background.provider);
+    if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
+    let off: string | null = null;
+    // Several batches one after the other: none of this person's goes out once someone else is signed in.
+    const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
+      if (epoch !== sessionEpoch) throw sessionChanged();
+      const answer = await api.trackingBatch(b);
+      off = answer.active ? null : answer.inactiveReason;
+      return answer;
+    }), native().background.provider);
+    // Phase 11: behind the screen no heartbeat brings a new policy — the upload's answer does (a new consent is needed,
+    // tracking was switched off), and otherwise it is read again with an upload every 15 minutes.
+    if (r.stoppedBy instanceof ApiError && r.stoppedBy.code === 'CONSENT_REQUIRED') off = 'CONSENT_REQUIRED';
+    const cfg = get().trackingConfig;
+    const differsFrom = (c: TrackingConfig | null) => (off === 'CONSENT_REQUIRED' && !needsTrackingConsent(c)) || (off === 'MODE_DISABLED' && backgroundNeeded(c));
+    // Asked once per difference: a consent given offline that still waits differs with every upload.
+    const difference = differsFrom(cfg) ? [off, cfg?.mode, cfg?.consent?.policyHash, cfg?.consent?.disclosureVersion].join('|') : null;
+    const news = difference !== null && difference !== trackingDifference;
+    trackingDifference = difference;
+    if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
+      void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
+    }
+    if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
     await refreshGpsCounts();
   },
   /**
@@ -4301,6 +4574,8 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
+  unsentCache.reset();
+  pushLeftSome = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -4360,6 +4635,9 @@ async function ensureDeviceId(): Promise<string> {
 async function completeSignIn(tokens: Tokens) {
   newSessionEpoch(); // new tokens = new logical sign-in
   registerKey = uuid();
+  // a sign-in before this one that never finished (register / profile failed) left its session open on the server
+  const unfinished = await secure.get(KEYS.refreshToken).catch(() => null);
+  if (unfinished && unfinished !== tokens.refreshToken) await tellServerSessionEnded(unfinished);
   await storeTokens(tokens.accessToken, tokens.refreshToken);
   await actions.finishSignIn();
 }
@@ -4371,11 +4649,26 @@ async function dropTokens(serverLogout: boolean) {
     if (reg) void rawApi.deletePushToken(reg.id).catch(() => undefined);
     await kv.removeItem(KEYS.pushTokenRegistration).catch(() => undefined);
   }
-  const rt = await secure.get(KEYS.refreshToken);
-  if (serverLogout && rt) void rawApi.logout(rt).catch(() => undefined);
+  if (serverLogout) await tellServerSessionEnded(await secure.get(KEYS.refreshToken));
   accessToken = null;
   await secure.remove(KEYS.accessToken);
   await secure.remove(KEYS.refreshToken);
+}
+
+/** Read before a sign-out clears anything; a storage that does not answer never holds the sign-out up. */
+async function openDayAtSignOut(): Promise<string | null> {
+  if (get().session !== 'signedIn') return null;
+  const today = orgToday();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 1000)));
+  const open = await Promise.race([actions.dayOpen().catch(() => false), late]);
+  clearTimeout(timer);
+  return open ? today : null;
+}
+async function rememberOpenDay(date: string | null): Promise<void> {
+  if (!date) return;
+  set({ dayLeftOpen: date });
+  await kv.setItem(KEYS.dayLeftOpen, date).catch(() => undefined);
 }
 
 let ending: Promise<void> | null = null;
@@ -4406,12 +4699,17 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     engine.pause();
     // Review H4: nobody is signed in any more — no position may be recorded until the next sign-in.
     await stopTrackerInTurn('LOGGED_OUT');
+    const openDay = await openDayAtSignOut();
     await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
     // The state screen tells the user their unsynced work stays on the phone (encrypted) for the next sign-in.
     const unsynced = unsyncedTotal(get().counts);
     if (unsynced > 0 && endingNotice) endingNotice = { ...endingNotice, details: { ...(endingNotice.details ?? {}), unsynced } };
+    // Phase 11: the lock screen's "sign in again" (no notice) and a lost channel / mobile access leave the session open on
+    // the server (it only refuses the calls): it is told. SESSION_EXPIRED is its own word that the session is over.
+    if (endingNotice?.code !== 'SESSION_EXPIRED') await tellServerSessionEnded(await secure.get(KEYS.refreshToken).catch(() => null));
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
     resetSessionState(false);
+    await rememberOpenDay(openDay);
     const final = preferNotice(get().authNotice, endingNotice);
     if (final && final !== get().authNotice) actions.showAuthNotice(final);
   })().finally(() => {
@@ -4619,7 +4917,7 @@ function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): 
   void _gone;
   return plain;
 }
-function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
+function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS'): boolean {
   return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
@@ -4703,6 +5001,59 @@ async function restoreFieldworkState() {
   const route = await sessionVault.getJSON<RouteSharing>(KEYS.routeSharing).catch(() => null);
   set({ consentQueued: !!queued, trackingConfig: config ? withLocalConsent(config, queued) : null, routeSharing: config ? route : null });
 }
+
+/** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
+let trackingConfigReadAt = 0;
+/** The difference between an upload's answer and the stored configuration that was already looked up. */
+let trackingDifference: string | null = null;
+const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
+/** When the server's "not checked in" last led to reading the day behind the screen (0: not since recording began). */
+let dayReadAt = 0;
+/** The day could not be read: tried again with an upload after this time. */
+const DAY_READ_RETRY_MS = 2 * 60_000;
+/**
+ * Review of 44b442b (S1): behind the screen nothing is pulled, so a day the server closed (automatic check-out, web,
+ * correction) shows only in the upload's answer. One complete sync brings the day, then tracking is decided again. A
+ * check-in the server does not know yet gives the same answer: that sync sends it, the day stays open on the phone, and
+ * recording goes on (its points wait on the phone, core/tracking/holds.ts).
+ */
+async function readDayBehindScreen(): Promise<void> {
+  // a run under way may only send (it would be joined, and nothing read): the next upload asks again
+  if (inFront() || !get().tracker.running || engine.isRunning() || Date.now() - dayReadAt < TRACKING_CONFIG_AGAIN_MS) return;
+  dayReadAt = Date.now();
+  const report = await actions.runSync(false, false).catch(() => null);
+  if (!report || report.error || report.skipped) dayReadAt = Date.now() - TRACKING_CONFIG_AGAIN_MS + DAY_READ_RETRY_MS;
+  await actions.syncTracking().catch(() => undefined);
+}
+
+/**
+ * Phase 11 (Android 13+): the notice of the running recording stays hidden while notifications are not allowed, and
+ * allowing them does not bring it back. The recording is started again in place, which posts the notice; Android takes
+ * that only while the app is in front, so it also waits for the return from the permission question or the settings.
+ */
+let noticeDue = false;
+function showTrackingNotice() {
+  if (!noticeDue || !inFront()) return;
+  noticeDue = false;
+  if (!get().tracker.running) return;
+  trackerKey = null;
+  void actions.syncTracking().catch(() => undefined);
+}
+function watchNotificationPermission(): () => void {
+  let before: boolean | null = null;
+  return usePermissions.subscribe((s) => {
+    const row = s.rows.notifications;
+    if (!row) return;
+    const now = isUsable(row.status.state);
+    if (before === false && now) {
+      noticeDue = true;
+      setTimeout(showTrackingNotice, NOTICE_AFTER_MS);
+    }
+    before = now;
+  });
+}
+/** The app is in front again a moment after the answer to the permission question. */
+const NOTICE_AFTER_MS = 700;
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
@@ -5565,12 +5916,22 @@ async function refreshGpsCounts() {
  * one (≤ 2 min old) is used, never a new fix that would keep the person waiting.
  */
 let lastEndPointAt = 0;
+/**
+ * Phase 11: recording was switched on — the system first hands over a position from before (not kept), and in periodic
+ * mode the next one comes an interval later (20 minutes): one new position is asked for now.
+ */
+async function recordStartPoint(): Promise<void> {
+  const fix = await native().location.current({ ask: false, fresh: true, timeoutMs: 20_000 }).catch(() => null);
+  if (!fix || !get().tracker.running) return;
+  await persistSamples([{ t: fix.capturedAt, lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider }], Date.now(), true).catch(() => undefined);
+}
 async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void> {
   try {
     if (!get().tracker.running) return;
-    const fix: Coords | null = loc ?? (await native().location.current({ ask: false, fresh: false, maxAgeMs: 120_000, timeoutMs: 3000 }).then((f) => (f ? { lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, isMock: f.isMock } : null), () => null));
+    const fix: Coords | null = loc ?? (await native().location.current({ ask: false, fresh: false, maxAgeMs: 120_000, timeoutMs: 3000 }).then((f) => (f ? withFixTime({ lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, isMock: f.isMock }, f.capturedAt) : null), () => null));
     if (!fix) return;
-    const sample: BackgroundSample = { t: new Date().toISOString(), lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider };
+    // Phase 11: the time the position was taken — one from before recording was switched on is not kept (persistSamples)
+    const sample: BackgroundSample = { t: fixTimeOf(fix) ?? new Date().toISOString(), lat: fix.lat, lng: fix.lng, acc: fix.accuracyM ?? null, speed: null, heading: null, isMock: !!fix.isMock, battery: null, provider: native().background.provider };
     const r = await persistSamples([sample]);
     if (r.stored) lastEndPointAt = Date.now();
   } catch {
@@ -5610,26 +5971,34 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
     const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
     if (!trackingTurnCurrent(turn)) return;
-    await saveTrackingWindow({ active: true, until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from });
+    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
+    await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
+      waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
+    });
+    await saveOffText(i18n.t('tracking.title'), { CONSENT_REQUIRED: i18n.t('tracking.consentAgain'), MODE_DISABLED: i18n.t('tracking.reason.MODE_DISABLED') });
     if (!trackingTurnCurrent(turn)) return;
     if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
     // the start itself hung and a later decision went on meanwhile (maybe a stop): decided again from what is true now
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    if (opened) {
+      dayReadAt = 0;
+      void recordStartPoint();
+    }
   } catch (e) {
     // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
     // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
     // service) is not "Location is off" — the permission decides, and a tracker still running stays on.
     const fg = await bg.status().then(
       async (st) => ({ st, perm: await native().permissions.status('location').catch(() => null) }),
-      () => ({ st: { running: false }, perm: null }),
+      () => ({ st: { running: false, unknown: true as const }, perm: null }),
     );
     if (!trackingTurnCurrent(turn)) return;
     const allowed = !!fg.perm && isUsable(fg.perm.state);
     const error = (e as Error)?.message ?? 'START_FAILED';
-    if (!allowed || !fg.st.running) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
+    if (!allowed || !(fg.st.running || fg.st.unknown)) await saveTrackingWindow({ active: false, until: null, userId: get().bootstrap?.user.id ?? null });
     if (allowed) {
       trackerKey = fg.st.running ? trackerKey : null;
       set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
@@ -5684,12 +6053,9 @@ async function trackingOffWithoutNative(reason: string) {
   // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
   // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
   const mine = trackingTurnNo;
-  void native().background.stop().then(
-    () => {
-      if (trackingTurnNo !== mine) void actions.syncTracking().catch(() => undefined);
-    },
-    () => undefined,
-  );
+  void stopUpdates(() => trackingTurnNo === mine).then(() => {
+    if (trackingTurnNo !== mine) void actions.syncTracking().catch(() => undefined);
+  });
 }
 /** A decision hung past the bound: if recording should be off now, it ends without waiting for the native module. */
 async function trackingTurnTimedOut() {
@@ -5708,25 +6074,22 @@ async function trackingTurnTimedOut() {
  * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
  * queue, so no decision under way can start the tracker again afterwards; never holds the caller up for good.
  */
-async function stopTrackerInTurn(reason: string) {
+async function stopTrackerInTurn(reason: string, waitMs = trackingTurnWaitMs * 2) {
   if (reason === 'LOGGED_OUT') sessionEnding = true;
   if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
   const done = inTrackingTurn((turn) => stopTracker(reason, turn));
-  if (await settledWithin(done, trackingTurnWaitMs * 2)) return;
+  if (await settledWithin(done, Math.min(waitMs, trackingTurnWaitMs * 2))) return;
   await trackingOffWithoutNative(reason);
 }
 async function stopTracker(reason: string, turn: number) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
-  try {
-    const bg = native().background;
-    if ((await bg.status()).running) {
-      // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
-      if (reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
-      await bg.stop();
-    }
-  } catch {
-    // nothing running / module missing
-  }
+  // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
+  // stopped whatever the system says about them.
+  if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
+  const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
+  // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
+  if (running && reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
+  if (running || reason === 'LOGGED_OUT') await stopUpdates(() => trackingTurnCurrent(turn));
   if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
@@ -5763,12 +6126,14 @@ function listenToBackground() {
   bgSource = bg;
   bgUnsub = [
     bg.onSamples(async (samples) => {
-      const r = await persistSamples(samples).catch(() => null);
-      if (!r) await gpsBuffer().add(samples).catch(() => undefined);
+      const r = await persistDelivery(samples).catch(() => null);
+      if (!r) await loadTrackingWindow().then((w) => gpsBuffer().add(splitByWindow(samples, w).inside)).catch(() => undefined);
       // Simulator round 4: a temporary error (no fix yet) ends with the next positions.
       if (samples.length && get().tracker.error) set((x) => ({ tracker: { ...x.tracker, error: null } }));
+      if (r?.idle) return; // P11-M106: not due — nothing written, nothing to send
       await gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
-      await refreshGpsCounts();
+      // Phase 11: the numbers are for the screens; behind the screen onResume reads them
+      if (inFront()) await refreshGpsCounts();
       // Review M6: the window ended while JS timers were paused — re-decide now (stops and says why).
       if (r?.windowEnded) void actions.syncTracking();
       // P10-S8: every delivery checks the 15 minutes as well as the 200 points (a phone in a pocket with one point per

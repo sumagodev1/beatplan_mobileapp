@@ -46,3 +46,6 @@ yarn-error.*
 !.env.example
 coverage/
 test-results/
+
+# build output of local native modules
+/modules/*/android/build/

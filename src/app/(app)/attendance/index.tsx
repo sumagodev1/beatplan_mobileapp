@@ -18,7 +18,7 @@ import { attendanceOfflineAllowed, canRequestCorrection, policyValue } from '../
 import { clockSkewMinutes, clockToleranceMin } from '../../../core/fieldwork/clock';
 import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
-import { useBackgroundOffer } from '../../../ui/devicePermission';
+import { useBackgroundOffer, useTrackingNoticeAsk } from '../../../ui/devicePermission';
 import { RecordFlags } from '../../../ui/recordFlags';
 import { codeWords, hasLabel, label as labelOf, stateOf } from '../../../core/workflow/workflow';
 import { MASTER_LIST } from '../../../core/masterLists';
@@ -86,6 +86,7 @@ function AttendanceScreen() {
   const selfieBlocks = selfieRequired && attPolicy?.selfieMissingAction === 'BLOCK';
   const { capture, sheet: captureSheet } = useCapture();
   const backgroundOffer = useBackgroundOffer();
+  const trackingNotice = useTrackingNoticeAsk();
 
   useEffect(() => {
     const check = () => locationPermission().then(setPerm, () => setPerm('undetermined'));
@@ -165,6 +166,7 @@ function AttendanceScreen() {
     setLocationMsg(null);
     setRetryKind(kind);
     try {
+      if (kind === 'in') await trackingNotice.ask().catch(() => undefined);
       const loc = await getLocation(true);
       const nextPerm = await locationPermission().catch(() => perm);
       setPerm(nextPerm);
@@ -249,6 +251,7 @@ function AttendanceScreen() {
       {selfieRequired && !att?.checkInAt ? <Body muted testID="attendance-selfie-note">{selfieBlocks ? t('attendance.selfieRequiredNote') : t('attendance.selfieOptionalNote')}</Body> : null}
       {captureSheet}
       {backgroundOffer.sheet}
+      {trackingNotice.sheet}
       {perm === 'undetermined' ? (
         <Card>
           <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>

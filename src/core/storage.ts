@@ -51,6 +51,8 @@ export const KEYS = {
   language: 'pref.language',
   orgCode: 'auth.orgCode',
   deviceId: 'device.id',
+  /** Secure storage: sessions ended here the server has not confirmed (security/endedSessions). In no wipe list on purpose. */
+  endedSessions: 'auth.endedSessions',
   versionPolicy: 'version.policy.cache',
   dismissedRecommendedBuild: 'version.recommended.dismissed',
   lastSyncAt: 'sync.lastAt',
@@ -83,6 +85,8 @@ export const KEYS = {
   biometricEnabled: 'security.biometric.enabled',
   biometricOffered: 'security.biometric.offered',
   authNotice: 'auth.notice',
+  /** Phase 11: a sign-out while checked in — the date (YYYY-MM-DD) of that day; said on the sign-in screens. Nobody named. */
+  dayLeftOpen: 'auth.dayLeftOpen',
   /** Approval decisions sent without an answer, by request id + version (session vault, review M2). */
   pendingDecisions: 'approvals.pendingDecisions',
   // ---- PHASE9 ----
@@ -111,6 +115,8 @@ export const KEYS = {
   notificationsReadLater: 'notify.readLater',
   /** §2.4: the person answered the Home rationale card for notifications ("Not now" or asked) — not shown again. */
   pushRationaleDone: 'notify.rationaleDone',
+  /** Phase 11: before a check-in the notice of the recording was explained once (Android 13+); device-level. */
+  trackingNoticeAsked: 'notify.trackingNoticeAsked',
   /** Settings: theme (system | light | dark) — device-level. */
   themePreference: 'device.theme',
   /** Capabilities that were usable on the last check (§2.7 "revoked" = was usable, now not). Device-level, not personal. */

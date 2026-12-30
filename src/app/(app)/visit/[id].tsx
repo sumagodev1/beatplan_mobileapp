@@ -9,6 +9,7 @@ import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors }
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { hasPosition } from '../../../core/map/provider';
 import { NavigateButton } from '../../../ui/navigateButton';
+import { useFirstError } from '../../../ui/firstError';
 import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
@@ -37,6 +38,7 @@ import { RecordFlags } from '../../../ui/recordFlags';
 import type { NewFileRef } from '../../../core/fieldwork/files';
 import { EvidenceStrip } from '../../../ui/fieldwork';
 import { SignatureSheet } from '../../../ui/signaturePad';
+import { useFrontInterval } from '../../../ui/useFrontInterval';
 
 /**
  * Visit execution. Available actions come from the tenant's visit workflow, not from code. Check-in, complete and
@@ -142,7 +144,9 @@ function VisitScreen() {
   const [clock, setClock] = useState(0);
   // Simulator M11: the opened form (and any error after Submit) is scrolled into view.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const showForm = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80);
+  // After a refused Submit: the first field with an error; without one, the messages at the end of the form.
+  const first = useFirstError();
+  const showForm = () => first.show(() => scroller.current?.scrollToEnd({ animated: true }));
   // Sim run 2 L2: opening Complete / Missed shows the START of the form (its first question), not its end; an error
   // after Submit still scrolls to the message at the end.
   const formTop = useRef<number | null>(null);
@@ -151,11 +155,7 @@ function VisitScreen() {
     if (mode) showFormTop();
     else formTop.current = null;
   }, [mode]);
-  useEffect(() => {
-    if (mode !== 'complete') return;
-    const timer = setInterval(() => setClock(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [mode]);
+  useFrontInterval(() => setClock(Date.now()), 15_000, mode === 'complete');
   const openComplete = () => {
     setCompleteOpenedAt(Date.now());
     setMode('complete');
@@ -577,6 +577,7 @@ function VisitScreen() {
     <Screen
       testID="visit-screen"
       scrollRef={scroller}
+      firstError={first}
       footer={footer}
       header={
         <ScreenHeader

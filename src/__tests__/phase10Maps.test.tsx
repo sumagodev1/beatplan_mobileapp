@@ -3,7 +3,7 @@
  * key), and the list stays the full version: offline, without positions, when the map fails, and one tap away.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, smallTouchTargets } from '../testing/screenMatrix';
@@ -12,7 +12,7 @@ import { demoBootstrap } from '../core/api/mockData';
 import type { Bootstrap } from '../core/api/contracts';
 import { hasPosition, mapSupport, OSM_TILE_URL, plainPath, regionOf, thinTrack, tilesReachable } from '../core/map/provider';
 import { livePositionsSchema } from '../core/team/reads';
-import { PlaceMap, setMapSupport } from '../ui/map/PlaceMap';
+import { PlaceMap, readySignal, setMapSupport } from '../ui/map/PlaceMap';
 import OwnDay from '../app/(app)/map';
 import TeamMap from '../app/(app)/team/map';
 import BeatScreen from '../app/(app)/(tabs)/beat';
@@ -229,5 +229,129 @@ describe('team and beat', () => {
     await waitFor(() => expect(screen.getByTestId('marker', { includeHiddenElements: true })).toBeTruthy());
     expect(rawKeysOnScreen()).toEqual([]);
     expect(smallTouchTargets()).toEqual([]);
+  });
+});
+
+describe('P11-M72: Google on Android — "there" only once tiles are drawn', () => {
+  const NATIVE = { ok: true as const, provider: 'native' as const, tileUrl: null };
+  const asAndroid = () => jest.replaceProperty(Platform, 'OS', 'android');
+  const pts = [{ id: 'a', lat: 19, lng: 73, title: 'A' }];
+  const gmap = () => screen.getByTestId('place-map-view', { includeHiddenElements: true });
+  const tick = (ms: number) => act(async () => void jest.advanceTimersByTime(ms));
+  // The map module loads lazily: load it once with real timers, then every render has it at once.
+  beforeEach(async () => {
+    const warm = render(<PlaceMap testID="warm" points={pts} onFail={() => undefined} />);
+    await screen.findByTestId('place-map-view', { includeHiddenElements: true });
+    warm.unmount();
+  });
+
+  it('which signal counts', () => {
+    expect(readySignal(NATIVE, 'android')).toBe('loaded');
+    expect(readySignal(NATIVE, 'ios')).toBe('ready');
+    expect(readySignal({ ok: true, provider: 'osm', tileUrl: OSM_TILE_URL }, 'android')).toBe('ready');
+    expect(readySignal({ ok: false, reason: 'KEY' }, 'android')).toBe('ready');
+  });
+  it.each(['en', 'hi', 'mr'])('%s: a refused key (ready, never drawn): after 12 s a line says so (the list has everything) over the map, nothing else breaks; "Show the list" falls back', async (lang) => {
+    await act(async () => void (await i18n.changeLanguage(lang)));
+    asAndroid();
+    setMapSupport(NATIVE);
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      act(() => gmap().props.onMapReady());
+      await tick(12_100);
+      expect(fail).not.toHaveBeenCalled();
+      expect(screen.getByTestId('m-slow')).toHaveTextContent(i18n.t('fieldScreens.map.slow'), { exact: false });
+      expect(i18n.t('fieldScreens.map.slow')).not.toBe(i18n.t('fieldScreens.map.slow', { lng: lang === 'en' ? 'hi' : 'en' }));
+      expect(gmap()).toBeTruthy();
+      expect(rawKeysOnScreen()).toEqual([]);
+      fireEvent.press(screen.getByTestId('m-show-list'));
+      expect(fail).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      await act(async () => void (await i18n.changeLanguage('en')));
+    }
+  });
+  it('(1) slow connection: tiles after the 12 s bring the map back by themselves (no Retry); (3) moving or zooming later is never a failure', async () => {
+    asAndroid();
+    setMapSupport(NATIVE);
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      await tick(20_000);
+      expect(screen.getByTestId('m-slow')).toBeTruthy();
+      act(() => gmap().props.onMapLoaded());
+      expect(screen.queryByTestId('m-slow')).toBeNull();
+      // later moves: the map may report loaded again, or take its time — never a failure
+      act(() => gmap().props.onRegionChangeComplete?.());
+      act(() => gmap().props.onMapLoaded());
+      await tick(60_000);
+      expect(screen.queryByTestId('m-slow')).toBeNull();
+      expect(fail).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('drawn in time: no line, no failure', async () => {
+    asAndroid();
+    setMapSupport(NATIVE);
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      await tick(3_000);
+      act(() => gmap().props.onMapLoaded());
+      await tick(30_000);
+      expect(screen.queryByTestId('m-slow')).toBeNull();
+      expect(fail).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('(2) offline: Google draws what it has stored — the map is not taken away; drawn → usable; not drawn → the offline line', async () => {
+    asAndroid();
+    setMapSupport(NATIVE);
+    useApp.setState({ online: false });
+    const own = render(<OwnDay />);
+    await screen.findByTestId('own-day-map');
+    expect(screen.queryByTestId('map-view-OFFLINE')).toBeNull();
+    own.unmount();
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      const first = render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      act(() => gmap().props.onMapLoaded());
+      await tick(20_000);
+      expect(screen.queryByTestId('m-slow')).toBeNull();
+      first.unmount();
+      render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      await tick(12_100);
+      expect(screen.getByTestId('m-slow')).toHaveTextContent(i18n.t('fieldScreens.map.slowOffline'), { exact: false });
+      expect(fail).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('elsewhere unchanged: iOS (Apple) and OpenStreetMap still count ready and fall back after 12 s; offline OpenStreetMap shows the list', async () => {
+    setMapSupport(NATIVE);
+    jest.useFakeTimers();
+    try {
+      const fail = jest.fn();
+      render(<PlaceMap testID="m" points={pts} onFail={fail} />);
+      await act(async () => undefined);
+      expect(gmap().props.onMapLoaded).toBeUndefined();
+      await tick(12_100);
+      expect(fail).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('m-slow')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

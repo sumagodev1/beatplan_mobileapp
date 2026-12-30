@@ -3,7 +3,7 @@
  * idempotency key of one online decision, 60-second refresh while the screen is open (D-10), status pills,
  * a date button and the person picker (people in my scope, from team live).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +21,9 @@ import { ListCutNotice, useCachedRead } from './fieldwork';
 import { goHome, ModuleGate } from './moduleGate';
 import { APP_SCREENS, isNavScreenAllowed } from './navItems';
 import { AllowedGate } from './permissionGate';
+import { useErrorAnchor } from './firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from './theme';
+import { useFrontInterval } from './useFrontInterval';
 
 /** Gate of a manager screen = its navigation entry (module, any-of permissions, bootstrap team.hasTeam). */
 export function TeamGate({ navKey, children }: { navKey: string; children: ReactNode }) {
@@ -65,11 +67,7 @@ export function useOpKey(): [string, () => void, (payload: unknown) => string] {
 /** D-10: refresh every `ms` while the screen is open and the phone is online (no WebSocket on the phone). */
 export function usePolling(reload: () => unknown, ms = 60_000) {
   const online = useApp((s) => s.online);
-  useEffect(() => {
-    if (!online) return;
-    const id = setInterval(() => void reload(), ms);
-    return () => clearInterval(id);
-  }, [online, ms, reload]);
+  useFrontInterval(reload, ms, online);
 }
 
 const ATT_TONE = { NOT_CHECKED_IN: 'neutral', CHECKED_IN: 'success', ON_BREAK: 'warning', CHECKED_OUT: 'info' } as const;
@@ -122,8 +120,9 @@ export function DateButton({ label, value, onChange, today, min, max, testID, er
   const theme = useTheme();
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
+  const anchor = useErrorAnchor(label, !!error);
   return (
-    <View style={{ gap: spacing.xs }}>
+    <View ref={anchor} collapsable={false} style={{ gap: spacing.xs }}>
       <Text style={{ color: theme.text, fontWeight: '600', fontSize: font.sm }}>{label}</Text>
       <Pressable
         testID={testID}

@@ -9,14 +9,14 @@
  * Explained before the OS asks (J.3): the OS prompt never appears without the rationale first.
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Modal, Platform, Pressable, Text, View } from 'react-native';
 import { CoverInModal } from './contentCover';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { native } from '../core/native/registry';
 import { gateStep, isUsable } from '../core/native/permissionState';
-import { backgroundOfferedTo, claimBackgroundOffer, openPermissionSettings, requestPermission, shouldOfferBackground, usePermissions, refreshPermissions } from '../core/native/permissionStore';
+import { backgroundNeeded, backgroundOfferedTo, claimBackgroundOffer, claimTrackingNoticeAsk, openPermissionSettings, requestPermission, shouldOfferBackground, usePermissions, refreshPermissions } from '../core/native/permissionStore';
 import type { DeviceCapability } from '../core/native/types';
 import { actions, useApp } from '../core/app';
 import { trackingOf } from '../core/fieldwork/contract';
@@ -34,8 +34,10 @@ export function useWhyText() {
   const { t } = useTranslation();
   const tracking = useApp((s) => s.trackingConfig ?? trackingOf(s.bootstrap));
   return (cap: DeviceCapability): string => {
-    if (cap !== 'backgroundLocation') return t(`perm.why.${cap}`);
     const mode = String(tracking?.mode ?? '').toUpperCase();
+    // Android shows the notice of the running recording only with this permission
+    if (cap === 'notifications' && Platform.OS === 'android' && backgroundNeeded(tracking)) return `${t('perm.why.trackingNotice')} ${t('perm.why.notifications')}`;
+    if (cap !== 'backgroundLocation') return t(`perm.why.${cap}`);
     // Android report 1 K6: the interval the tracker really records at in the active mode (Live: seconds)
     const sec = tracking ? recordingIntervalSec({ ...tracking, mode }) : null;
     const every = sec === null ? '' : sec % 60 === 0 ? t('tracking.line.everyMinutes', { count: sec / 60 }) : t('tracking.line.everySeconds', { count: sec });
@@ -47,6 +49,21 @@ export function useWhyText() {
 
 type Sheet = { cap: DeviceCapability; kind: 'rationale' | 'settings' } | null;
 
+/** A message shown while the sheet still slides out ends up under it (Android) or not at all (iOS). */
+const SHEET_CLOSING_MS = 400;
+let sheetClosedAt: number | null = null;
+export async function afterSheetClosed(): Promise<void> {
+  const left = sheetClosedAt === null ? 0 : SHEET_CLOSING_MS - (performance.now() - sheetClosedAt);
+  if (left > 0) await new Promise((r) => setTimeout(r, left));
+}
+
+let messageOpen: Promise<void> = Promise.resolve();
+/** A message of the capture ("no camera" …). It does not hold up what was asked for; sheets that come by themselves wait for it. */
+export async function tellAfterSheet(title: string, body: string, ok: string): Promise<void> {
+  await afterSheetClosed();
+  messageOpen = new Promise((closed) => Alert.alert(title, body, [{ text: ok, onPress: () => closed() }], { cancelable: false }));
+}
+
 export function useDevicePermission(cap: DeviceCapability) {
   const { t } = useTranslation();
   const why = useWhyText();
@@ -56,6 +73,7 @@ export function useDevicePermission(cap: DeviceCapability) {
 
   const finish = useCallback((ok: boolean) => {
     setSheet(null);
+    sheetClosedAt = performance.now();
     resolver.current?.(ok);
     resolver.current = null;
   }, []);
@@ -137,12 +155,23 @@ export function useBackgroundOffer() {
       backgroundOfferedTo(userId),
     ]);
     if (!shouldOfferBackground({ tracking, location, background, offeredBefore })) return false;
+    await messageOpen; // emulator round on 230ef76: the sheet opened over "This device has no camera"
     if (!(await claimBackgroundOffer(userId))) return false;
     const ok = await gate.ensure();
     if (ok) await actions.syncTracking().catch(() => undefined);
     return ok;
   }, [gate]);
   return { offer, sheet: gate.sheet };
+}
+
+/** Phase 11 (Android 13+): before a check-in starts the recording. Whatever the answer, the check-in goes on. */
+export function useTrackingNoticeAsk() {
+  const gate = useDevicePermission('notifications');
+  const ask = useCallback(async () => {
+    const s = useApp.getState();
+    if (await claimTrackingNoticeAsk(s.trackingConfig ?? trackingOf(s.bootstrap))) await gate.ensure();
+  }, [gate]);
+  return { ask, sheet: gate.sheet };
 }
 
 /** A screen's device-permission-denied state (P). */

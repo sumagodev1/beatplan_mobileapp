@@ -13,6 +13,7 @@
  * parent record reached the server (dependency order "files after data", §10.3); one upload run at a time.
  */
 import { backoffDelayMs } from '../sync/backoff';
+import { sessionChanged, sessionNumber } from '../api/refreshTurn';
 import { isAlreadySaved, isResultUnknown } from '../api/types';
 import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './contract';
 
@@ -59,7 +60,7 @@ export interface FileRefStore {
   get(id: string): Promise<LocalFileRef | null>;
   update(id: string, patch: Partial<LocalFileRef>): Promise<void>;
   listAll(): Promise<LocalFileRef[]>;
-  /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD (presign resumes, server idempotent). */
+  /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD, one attempt more (a new presign key, a fresh link). */
   resetInFlight(): Promise<number>;
   /** Simulator re-test (1): the reference of a file whose change was removed from the phone (never uploaded). */
   remove?(id: string): Promise<void>;
@@ -220,6 +221,7 @@ export class FileUploadQueue {
   private async runOnce(force: boolean): Promise<FileUploadReport> {
     const report: FileUploadReport = { uploaded: 0, failed: 0, retrying: 0, missing: 0, waiting: 0 };
     const t = this.now();
+    const mine = sessionNumber();
     const all = (await this.deps.store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD').sort((a, b) => a.createdAt - b.createdAt);
     for (const f of all) {
       if (!force && f.nextAttemptAt > t) continue;
@@ -229,10 +231,15 @@ export class FileUploadQueue {
         continue;
       }
       await this.deps.store.update(f.id, { status: 'UPLOADING', updatedAt: this.now() });
+      // Signed out meanwhile: this person's files never go up under the next one; they wait as they were.
+      if (mine !== sessionNumber()) {
+        await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', updatedAt: this.now() });
+        return report;
+      }
       try {
         const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
         // Review H5: the same id is already READY with this hash (the app died after complete): nothing to send.
-        const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f);
+        const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f, mine);
         if (done.status === 'READY' || done.status === 'PENDING_UPLOAD') {
           // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
@@ -248,6 +255,14 @@ export class FileUploadQueue {
           report.failed++;
         }
       } catch (e) {
+        // Signed out meanwhile (the bytes can take minutes): whatever went wrong says nothing about the file. It waits
+        // and goes again in its own person's next session; what the server has by then is recognized there. Counted as
+        // an attempt, because the presign key was used: under the same key the server gives its stored answer again for
+        // a day, with a link that is over after minutes. `attempts` has no limit, so interruptions never end a file.
+        if (mine !== sessionNumber()) {
+          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', attempts: f.attempts + 1, updatedAt: this.now() });
+          return report;
+        }
         if (e instanceof FileReadError) {
           await this.deps.store.update(f.id, { status: 'LOCAL_MISSING', attempts: f.attempts + 1, lastError: 'LOCAL_MISSING', updatedAt: this.now() });
           report.missing++;
@@ -311,11 +326,18 @@ export class FileUploadQueue {
   }
 
   /** PUT + complete; a complete refused CONFLICT NOT_PENDING means an earlier run finished it: the server's status counts. */
-  private async putAndComplete(ticket: FileUploadTicket, f: LocalFileRef): Promise<{ status: string }> {
+  private async putAndComplete(ticket: FileUploadTicket, f: LocalFileRef, mine: number): Promise<{ status: string }> {
+    // asked for again before each call: the server knows whose it is only by the token of whoever is signed in
+    const stillMine = () => {
+      if (mine !== sessionNumber()) throw sessionChanged();
+    };
+    stillMine();
     await this.deps.transport.put(ticket, f);
+    stillMine();
     try {
       return await this.deps.transport.complete(f.id, f.sha256);
     } catch (e) {
+      stillMine();
       const err = e as { code?: string; details?: { reason?: unknown } };
       if (err.code === 'CONFLICT' && err.details?.reason === 'NOT_PENDING') {
         const meta = await this.deps.transport.get(f.id);
@@ -348,7 +370,7 @@ export class MemoryFileRefStore implements FileRefStore {
   }
   async resetInFlight() {
     let n = 0;
-    for (const r of this.rows.values()) if (r.status === 'UPLOADING') { r.status = 'PENDING_UPLOAD'; n++; }
+    for (const r of this.rows.values()) if (r.status === 'UPLOADING') { r.status = 'PENDING_UPLOAD'; r.attempts += 1; n++; }
     return n;
   }
 }

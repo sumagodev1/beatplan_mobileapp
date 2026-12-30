@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { MESSAGE as MAPS_KEY_MISSING } from './plugins/withAndroidMapsKeyCheck';
 import versionInfo from './version.json';
 
 /**
@@ -32,8 +33,20 @@ const MAP_PROVIDER = process.env.EXPO_PUBLIC_MAP_PROVIDER ?? (APP_ENV === 'devel
 if (isProd && MAP_PROVIDER === 'osm' && !process.env.EXPO_PUBLIC_MAP_TILE_URL) {
   throw new Error('APP_ENV=production with EXPO_PUBLIC_MAP_PROVIDER=osm needs its own EXPO_PUBLIC_MAP_TILE_URL');
 }
-// Owner's Google Maps key for Android (EAS secret). Absent → nothing added to the manifest and the phone shows lists.
+// Owner's Google Maps key for Android (EAS variable). Absent → nothing added to the manifest and the phone shows lists.
 const GOOGLE_MAPS_ANDROID_API_KEY = process.env.GOOGLE_MAPS_ANDROID_API_KEY || null;
+// P11-MAP9 (owner): every production Android build carries the owner's Google Maps key. A production build names its map
+// on purpose (no silent default), and `none` is the only way to build Android without a map. iOS (Apple Maps) needs no
+// key. `eas build` reads this file on the owner's computer first, for iOS too and without a platform: reading alone
+// never stops. Without the key it stops where Android is really built: in the Android step of prebuild
+// (plugins/withAndroidMapsKeyCheck), on EAS's Android machines, and when Gradle reads the config (Expo's
+// getAppConfig.js gets the platform as its argument), so the key cannot be lost between prebuild and Gradle either.
+if (isProd && !process.env.EXPO_PUBLIC_MAP_PROVIDER) {
+  throw new Error('APP_ENV=production needs EXPO_PUBLIC_MAP_PROVIDER set on purpose (native, osm or none)');
+}
+const NEEDS_ANDROID_MAPS_KEY = isProd && MAP_PROVIDER !== 'none';
+const BUILD_PLATFORM = process.env.EAS_BUILD_PLATFORM ?? (/[\\/]getAppConfig\.js$/.test(process.argv[1] ?? '') ? process.argv[4] : undefined);
+if (NEEDS_ANDROID_MAPS_KEY && BUILD_PLATFORM === 'android' && !GOOGLE_MAPS_ANDROID_API_KEY) throw new Error(MAPS_KEY_MISSING);
 // Optional EAS project (Expo push tokens) and Firebase / APNs files (owner, EAS file secrets). Absent → nothing added.
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID || null;
 const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || null;
@@ -132,6 +145,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       ...(APP_ENV === 'development' ? [] : ['android.permission.SYSTEM_ALERT_WINDOW']),
     ],
     ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
+    // P11-MAP9 / review of 0b6ee8c #5: the key goes into the Android manifest only (Expo's own googleMaps step).
+    // `android.config` is removed from the public config, so the key is not in the app.config inside the app nor in
+    // a published manifest; a plugin option would be (react-native-maps' plugin is not used for that reason).
+    ...(GOOGLE_MAPS_ANDROID_API_KEY ? { config: { googleMaps: { apiKey: GOOGLE_MAPS_ANDROID_API_KEY } } } : {}),
     predictiveBackGestureEnabled: false,
   },
   web: { favicon: './assets/favicon.png' },
@@ -180,7 +197,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withNoHttpCache',
     // Round 11 release crash: R8 strict full mode dropped the constructors Room / WorkManager create by reflection.
     './plugins/withR8KeepRules',
-    ...(GOOGLE_MAPS_ANDROID_API_KEY ? [['react-native-maps', { androidGoogleMapsApiKey: GOOGLE_MAPS_ANDROID_API_KEY }] as [string, object]] : []),
+    // P11-MAP9: the Android prebuild of a production build with a map stops without the owner's key.
+    ...(NEEDS_ANDROID_MAPS_KEY ? ['./plugins/withAndroidMapsKeyCheck'] : []),
   ],
   // D-16: no OTA updates in Phase 10 — force update stays build-number based.
   updates: { enabled: false },

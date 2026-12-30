@@ -97,7 +97,8 @@
     "finishing": "Setting up this phone…",
     "demoHintPassword": "Demo password: Demo@1234 (mobile 9876543210)",
     "codeResent": "A new code has been sent.",
-    "welcome": "Welcome to Beatplan"
+    "welcome": "Welcome to Beatplan",
+    "dayLeftOpen": "You were signed out while checked in. The day is still open, but no location is recorded until you have signed in again."
   },
   "tabs": {
     "home": "Home",
@@ -770,6 +771,7 @@
     "devPushOpen": "Simulate opening a notification",
     "devBgSamples": "Emit 5 background samples",
     "logoutPendingList": "Not on the server yet: {{list}}. They will be deleted from this phone if you log out now. Sync first?",
+    "logoutSending": "Sending what is still on this phone…",
     "logoutUnknown": "It could not be checked whether everything on this phone was sent. If you log out now, anything not sent is deleted from this phone. Sync first?"
   },
   "errors": {
@@ -834,6 +836,8 @@
     "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
     "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator.",
     "EXCEEDS_PARENT": "This is more than the share above allows.",
+    "EXCEEDS_PARENT_month": "This is more than the share above allows for {{month}}.",
+    "EXCEEDS_PARENT_period": "This is more than the share above allows from {{from}} to {{to}}.",
     "planning": {
       "PLAN_EDITABLE": "This plan is still a draft. Ask your {{manager}} to change it directly.",
       "PLAN_CLOSED": "This plan can no longer change.",
@@ -1092,7 +1096,7 @@
     "unlock": "Unlock",
     "signInAgain": "Sign in with OTP or password",
     "failed": "Could not verify. Please try again.",
-    "lockout": "Too many attempts. Please sign in with OTP or password.",
+    "lockout": "Too many attempts. Unlocking is blocked for a short time.",
     "profileToggle": "Unlock with {{method}}",
     "profileHint": "Asked when you open the app and after {{minutes}} minutes in the background.",
     "enableFailed": "Biometric unlock was not turned on.",
@@ -1108,7 +1112,9 @@
     "signInAgainDayOpen": "You are checked in. Until you have signed in again, no location is recorded.",
     "signInAgainWork": "Not on the server yet: {{list}}. It stays on this phone and is sent after you have signed in again.",
     "signInAgainUnknown": "It could not be checked whether everything on this phone was sent.",
-    "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later."
+    "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later.",
+    "lockoutHelp": "Wait a little and try again. If it still does not work, lock this phone, unlock it with its PIN, pattern or password, and open Beatplan again. You stay signed in and your work goes on.",
+    "tryAgainIn": "Try again in {{seconds}} s"
   },
   "previousUser": {
     "title": "Unsynced work from another user",
@@ -1180,6 +1186,7 @@
     "asOf": "As of last sync, {{time}}"
   },
   "forms": {
+    "firstError": "Please check: {{field}}",
     "required": "required",
     "noValue": "Not filled",
     "autoNumberAssigned": "Assigned automatically",
@@ -1692,6 +1699,7 @@
       "title": "Noted when it was sent (not a refusal):",
       "capacity_one": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} was given by others",
       "capacity_other": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} were given by others",
+      "month": "In {{month}}: {{planned}} {{visits}} in the whole {{team}}, approved {{max}}",
       "duplicate": "On {{date}}: {{names}} planned more than once"
     }
   },
@@ -1774,6 +1782,7 @@
     "unreadCount_other": "{{count}} unread"
   },
   "tracking": {
+    "reopen": "Open the app so your day goes on being recorded.",
     "summaryTitle": "Location tracking set by your organization",
     "reasonText": "The text about the use of your location changed. Please read it again and agree to continue.",
     "reasonPolicy": "Your organization changed the location tracking settings. Please review them and agree to continue.",
@@ -1838,7 +1847,8 @@
     "lastKept_one": "Last upload: the server kept {{kept}} of {{n}} point",
     "lastKept_other": "Last upload: the server kept {{kept}} of {{n}} points",
     "heldForCorrection_one": "{{n}} of them is kept on this phone until your {{attendance}} correction for that day is decided",
-    "heldForCorrection_other": "{{n}} of them are kept on this phone until your {{attendance}} correction for that day is decided"
+    "heldForCorrection_other": "{{n}} of them are kept on this phone until your {{attendance}} correction for that day is decided",
+    "consentAgain": "Your location is not being recorded. Read and accept the location notice to go on."
   },
   "team": {
     "title": "My {{team}}",
@@ -2066,7 +2076,8 @@
       "camera": "Used for {{attendance}} selfies, {{visit}} photos, receipts and scanning codes.",
       "photos": "Lets you attach photos you choose as evidence or receipts.",
       "notifications": "{{approval}} requests, {{tasks}} and reminders reach you even when the app is closed.",
-      "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day."
+      "batteryOptimization": "Some phones stop apps in the background to save battery. Allow Beatplan to run so tracking does not stop during your work day.",
+      "trackingNotice": "While your location is recorded, the phone shows a notice about it. It can only show it if notifications are allowed."
     },
     "state": {
       "granted": "Allowed",
@@ -2403,7 +2414,10 @@
       },
       "start": "First location point",
       "latest": "Latest location point",
-      "openPerson": "Open this day"
+      "openPerson": "Open this day",
+      "slow": "The map has not loaded yet. It appears here as soon as it does. The list has everything.",
+      "slowOffline": "You are offline: the map shows only what this phone already has. The list has everything.",
+      "showList": "Show the list"
     },
     "customer": {
       "photosOffline": "Photos from the server need a connection.",

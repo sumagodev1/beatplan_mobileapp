@@ -40,6 +40,7 @@ const deps = (): HeadlessDeps => ({
   isOnline: async () => online,
   signedInUser: async () => user,
   updateRequired: async () => updateRequired,
+  attendanceWaiting: async () => false, consentWaiting: async () => false, noteSwitchedOff: async () => undefined,
   provider: 'expo',
   send: async (b: BatchWire): Promise<BatchAnswer> => {
     server.calls.push(b.batchId);

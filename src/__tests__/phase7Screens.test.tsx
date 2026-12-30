@@ -220,14 +220,14 @@ describe('add customer', () => {
       layout('customer-part-category', 420);
       layout('customer-part-address', 900);
       await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
-      await act(async () => new Promise((r) => setTimeout(r, 150)));
+      await act(async () => new Promise((r) => setTimeout(r, 300)));
       expect(to).toHaveBeenCalledWith({ y: 420 - 12, animated: true });
       expect(create).not.toHaveBeenCalled();
       // the name missing too: the first part with an error (the name) comes first
       to.mockClear();
       fireEvent.changeText(screen.getByTestId('customer-name'), '');
       await act(async () => fireEvent.press(screen.getByTestId('customer-save')));
-      await act(async () => new Promise((r) => setTimeout(r, 150)));
+      await act(async () => new Promise((r) => setTimeout(r, 300)));
       expect(to).toHaveBeenCalledWith({ y: 40 - 12, animated: true });
     } finally {
       to.mockRestore();

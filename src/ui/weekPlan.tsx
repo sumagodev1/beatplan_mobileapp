@@ -14,7 +14,7 @@ import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekO
 import { MASTER_LIST } from '../core/masterLists';
 import { canSendForApproval, isLiveItem, planHasWork, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem, type PlanLoadWarning } from '../core/plans';
 import { label } from '../core/workflow/workflow';
-import { formatClock, formatCount, formatDateTime, formatDay, isSupported, LOCALE_TAG } from '../i18n';
+import { formatClock, formatCount, formatDateTime, formatDay, formatMonth, isSupported, LOCALE_TAG } from '../i18n';
 import { cancelText } from '../core/ownPlan';
 import type { MyWeekSummary } from '../core/weekSummary';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, SectionLabel } from './components';
@@ -372,6 +372,8 @@ export function PlanLoadWarnings({ warnings, testID }: { warnings: readonly Plan
         const date = formatDay(w.date, i18n.language);
         const text = w.code === 'CAPACITY_EXCEEDED'
           ? t('plan.loadWarning.capacity', { date, planned: n(w.planned), max: n(w.max), count: w.customers.length, n: n(w.customers.length) })
+          : w.code === 'EXCEEDS_PARENT'
+            ? t('plan.loadWarning.month', { month: formatMonth(w.date.slice(0, 7), i18n.language), planned: n(w.planned), max: n(w.max) })
           : t('plan.loadWarning.duplicate', { date, names: w.customers.map((c) => c.name ?? t('beat.customerNotOnPhone')).join(', ') });
         return <Text key={`${w.code}-${w.date}-${i}`} testID={`${testID}-${i}`} style={{ color: theme.text, fontSize: font.sm }}>{text}</Text>;
       })}
