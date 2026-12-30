@@ -33,6 +33,7 @@ import type {
 } from '../core/api/contracts';
 import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { ERROR_CODES } from '../core/api/types';
+import { PHOTO_CLOSED } from '../core/mine/reads';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
 import { RECORD_DATA_SOURCES } from '../core/approvals';
 import { masterRecord } from '../core/db/repositories';
@@ -727,7 +728,13 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
     };
     // PHASE9 §11.6: the newer fields are kept as sent in the visit's `data` column (VisitRecordExtras).
-    expect(orNotYet('VisitRecord', 'workflowVersion', 'statusCategory', 'checkInDistanceOver', 'checkInDistanceRounded', 'positionsHidden')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+    expect(orNotYet('VisitRecord', 'workflowVersion')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+  });
+
+  it('PHASE11 §4.2d: a photo without a link says why, in the word the phone knows; an attendance day says that places were left out', () => {
+    const p = (k: string) => at('CustomerPhotoList', `items.[].${k}`) as { nullable?: boolean; enum?: string[] } | undefined;
+    expect([p('downloadUrl')?.nullable, p('expiresAt')?.nullable, p('reason')?.enum]).toEqual([true, true, [PHOTO_CLOSED]]);
+    expect(keysOf('AttendanceRecord')).toContain('positionsHidden');
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {

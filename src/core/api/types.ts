@@ -21,8 +21,9 @@ export const ERROR_CODES = [
   'CONSENT_REQUIRED', 'INSUFFICIENT_BALANCE',
   // Phase 11 (PHASE11_CONTRACT 13.B7a): exports are made on the web; the phone only has to name them, never UNKNOWN.
   'EXPORT_NOT_READY', 'EXPORT_EXPIRED', 'EXPORT_SCOPE_CHANGED',
-  // Phase 11 (contract §9): 503 of a report that ran too long; reports are on the web only.
-  'REPORT_TIMEOUT',
+  // Phase 11 (contract §9): 503 of a report that ran too long, or of a report file whose days are still being prepared;
+  // reports are on the web only.
+  'REPORT_TIMEOUT', 'REPORT_BUILDING',
   // Phase 11 (P11-C82): 409 — the request names another person than the signed-in one (`forUserId`); nothing was stored.
   'PERSON_MISMATCH',
   // client-side only
