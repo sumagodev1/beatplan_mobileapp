@@ -3152,7 +3152,8 @@
     "nothing": "nothing",
     "open": "Open",
     "today": "Today",
-    "noAccess": "You don’t have access to this calendar."
+    "noAccess": "You don’t have access to this calendar.",
+    "searchPeople": "Search by name or code"
   },
   "layerMap": {
     "title": "Map",
@@ -3187,6 +3188,8 @@
     "truncated": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown. Zoom in on the map on the web to see everything.",
     "stopsHidden": "Each {{beat}} is listed without its stops because you don’t have access to {{customers}}.",
     "noAccess": "You don’t have access to this map.",
-    "listSame": "The list below has the same places as the map, also those without a location."
+    "listSame": "The list below has the same places as the map, also those without a location.",
+    "totalUnknown": "— in this layer",
+    "withoutUnknown": "— without a saved location"
   }
 }

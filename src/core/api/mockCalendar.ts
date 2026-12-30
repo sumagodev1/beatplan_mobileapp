@@ -115,7 +115,8 @@ export function createMockCalendar(deps: { user: () => Promise<Caller>; modules:
             case 'leave':
               return { layer, count: n(c.leave), items: c.leave ? [item('LEAVE', `${person.id}:${date}:l`, 'Casual leave', date, 'APPROVED')] : [] };
             case 'attendance':
-              return { layer, count: n(c.attended), items: c.attended ? [item('ATTENDANCE', `${person.id}:${date}:a`, 'Present', date, 'PRESENT', `${date}T03:45:00.000Z`)] : [] };
+              // like the server: an attendance row has no title of its own, only the state's label
+              return { layer, count: n(c.attended), items: c.attended ? [{ ...item('ATTENDANCE', `${person.id}:${date}:a`, '', date, 'PRESENT', `${date}T03:45:00.000Z`), stateLabel: 'Present' }] : [] };
           }
         };
         const offList = [

@@ -72,7 +72,7 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
     );
   } else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
   else {
-    const empty = data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0);
+    const empty = data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0 && !l.withoutPosition.items.length);
     body = (
       <>
         <AsOfNotice testID="layer-map-as-of" fetchedAt={read.fetchedAt} error={read.error} />
@@ -155,8 +155,8 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
   );
   return (
     <Card testID={`layer-map-list-${l.layer}`}>
-      <SectionLabel text={`${name} · ${t('layerMap.total', { count: l.total })}`} />
-      {l.truncated ? (
+      <SectionLabel text={`${name} · ${l.total === null ? t('layerMap.totalUnknown') : t('layerMap.total', { count: l.total })}`} />
+      {l.truncated && l.total !== null ? (
         <InfoNotice
           testID={`layer-map-truncated-${l.layer}`}
           title={t('layerMap.truncated', { layer: name, total: formatCount(l.total, i18n.language), shown: formatCount(shown, i18n.language) })}
@@ -169,13 +169,15 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
           {l.clusters.map((c, i) => row(`${l.layer}-cluster-${i}`, t('layerMap.cluster', { count: c.count }), null))}
         </>
       ) : null}
-      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, [p.state ?? null, l.layer === 'visits_completed' ? where(p.at) : null].filter(Boolean).join(' · ') || null))}
+      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, l.layer === 'visits_completed' ? where(p.at) : null))}
       {(l.shapes ?? []).map((s) => row(`${l.layer}-${s.id}`, s.title, s.kind === 'CIRCLE' && s.radiusM ? t('layerMap.circle', { m: formatCount(s.radiusM, i18n.language) }) : t('layerMap.area')))}
       {(l.paths ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, t('layerMap.stops', { count: p.stops.length })))}
-      {l.withoutPosition.count ? (
+      {l.withoutPosition.count || (l.withoutPosition.count === null && l.withoutPosition.items.length) ? (
         <>
-          <Body muted testID={`layer-map-without-${l.layer}`}>{t('layerMap.without', { count: l.withoutPosition.count })}</Body>
-          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, w.state ?? null))}
+          <Body muted testID={`layer-map-without-${l.layer}`}>
+            {l.withoutPosition.count === null ? t('layerMap.withoutUnknown') : t('layerMap.without', { count: l.withoutPosition.count })}
+          </Body>
+          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, null))}
         </>
       ) : null}
     </Card>

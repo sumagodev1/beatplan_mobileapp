@@ -52,7 +52,8 @@ const pathSchema = z.object({
 });
 export const mapLayerSchema = z.object({
   layer,
-  total: z.number().int().catch(0),
+  /** null: the server's number could not be read ("—" on screen, never 0) */
+  total: z.number().int().nullable().catch(null),
   points: lenientList(pointSchema).optional(),
   clusters: lenientList(z.object({ lat: num, lng: num, count: z.number().int() })).optional(),
   shapes: lenientList(shapeSchema).optional(),
@@ -62,8 +63,8 @@ export const mapLayerSchema = z.object({
   /** Beats without stops because the caller may not see customers (not because their customers have no position). */
   stopsHidden: z.literal(true).optional().catch(undefined),
   withoutPosition: z
-    .object({ count: z.number().int().catch(0), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), link })) })
-    .catch({ count: 0, items: [] }),
+    .object({ count: z.number().int().nullable().catch(null), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), link })) })
+    .catch({ count: null, items: [] }),
 });
 export type MapLayerAnswer = z.infer<typeof mapLayerSchema>;
 export type MapShape = NonNullable<MapLayerAnswer['shapes']>[number];
@@ -108,7 +109,7 @@ export function pinsOf(answer: LayerMapAnswer, label: (l: MapLayer, n?: number) 
 }
 /** Objects without a position, all layers together (they are only in the list). */
 export function withoutPositionCount(answer: LayerMapAnswer): number {
-  return answer.layers.reduce((n, l) => n + l.withoutPosition.count, 0);
+  return answer.layers.reduce((n, l) => n + (l.withoutPosition.count ?? 0), 0);
 }
 /** A polygon's outer ring as points (GeoJSON Polygon or MultiPolygon, lng/lat); null when it does not read. */
 export function ringsOf(geometry: unknown): { lat: number; lng: number }[][] {

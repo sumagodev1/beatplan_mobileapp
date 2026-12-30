@@ -3324,12 +3324,19 @@ export const actions = {
   /** Teams the caller may filter by (§8.2b); online only. */
   teamFilterOptions: (search?: string | null) => online(() => api.filterOptions(teamOptionsQuery(TEAM_FIGURE_CODES_FALLBACK, search))),
   /**
-   * PHASE11 P3 calendar (§7.1, §10): the last answer per month and person is kept on the phone and shown offline with
+   * PHASE11 P3 calendar (§7.1, §10): the last answer per own month is kept on the phone and shown offline with
    * the time it was read. The authz version is in its key, so a copy from before a role or scope change is never shown;
    * a no-access answer (403 / 404) removes it (cachedRead).
    */
   calendar: (month: string, userId: string | null) =>
-    cachedRead(`calendar:${get().bootstrap?.authzVersion ?? 0}:${userId ?? 'me'}:${month}`, true, () => api.calendar(calendarQuery(month, userId)), parseCalendar),
+    // P3 review P3 (§10): only the own months are kept for offline; another person's calendar is online only, so
+    // six colleagues never push the own month out of the kept copies.
+    userId && userId !== get().me?.user.id
+      ? online(() => api.calendar(calendarQuery(month, userId))).then(
+          (raw) => { const data = parseCalendar(raw); return data ? { cached: { data, fetchedAt: Date.now() } } : { cached: null, error: new ApiError('INTERNAL_ERROR', 'Unreadable answer', true) }; },
+          (error: unknown) => ({ cached: null, error }),
+        )
+      : cachedRead(`calendar:${get().bootstrap?.authzVersion ?? 0}:me:${month}`, true, () => api.calendar(calendarQuery(month, null)), parseCalendar),
   /** People the caller may open the calendar or map of (§8.2b); online only. */
   placePeople: (surface: 'CALENDAR' | 'MAP', search?: string | null) => online(() => api.filterOptions(personOptionsQuery(surface, search))),
   /** PHASE11 P3 map layers (§7.2): the last answer per day, person and layers is kept like the calendar's. */

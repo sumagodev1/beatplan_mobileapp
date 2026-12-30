@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import {
 import type { FilterOptions } from '../../core/insights/teamFigures';
 import { formatDateTime, formatDay, formatDecimal, formatMonth, formatTime } from '../../i18n';
 import { weekdayName } from '../../ui/calendarCard';
-import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Row, Screen, ScreenHeader, SectionLabel } from '../../ui/components';
+import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Row, Screen, ScreenHeader, SearchBar, SectionLabel } from '../../ui/components';
 import { useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { goHome, InfoNotice } from '../../ui/moduleGate';
@@ -21,9 +21,13 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
  * PHASE11 §7.1 / §10 / P3: the calendar. A month with a mark per layer that has something on a day (each layer its own
  * shape, so colour is never the only sign), the organization's days off, and the chosen day as a list: per layer the
  * count the server sent (a KPI of that day) and, for one person, the items behind it — tap opens the existing screen.
- * Own calendar: no key; a manager may choose a person of the team (§8.2b). Offline: the month from its last copy with
- * the time it was read (mine and another person's, one copy each). A count the server does not know is "—", never 0.
+ * Own calendar: no key; a manager may choose a person of the team (§8.2b; searched on the server when there are more
+ * than one page). Offline: the own month from its last copy with the time it was read; another person's calendar is
+ * online only (§10). A count the server does not know is "—", never 0.
  */
+/** How long typing rests before the people are searched on the server. */
+const PEOPLE_SEARCH_WAIT_MS = 350;
+
 export default function CalendarRoute() {
   return <CalendarScreen />;
 }
@@ -49,13 +53,25 @@ function CalendarScreen() {
   const [month, setMonth] = useState<string | null>(null);
   const [day, setDay] = useState<string | null>(null);
   const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
-  const read = useCachedRead<CalendarAnswer>(() => actions.calendar(month ?? monthOf(orgToday).month, person?.id ?? null), [month, person?.id, authz]);
-  const people = useCachedRead<FilterOptions>(
-    () => actions.placePeople('CALENDAR').then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error })),
-    [authz],
-  );
-  const data = read.data;
   const shownMonth = month ?? monthOf(orgToday).month;
+  const read = useCachedRead<CalendarAnswer>(() => actions.calendar(shownMonth, person?.id ?? null), [shownMonth, person?.id, authz]);
+  // P3 review: the server gives a page of 50; more people are found by searching (name or code) on the server
+  const [typed, setTyped] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const h = setTimeout(() => setSearch(typed.trim()), PEOPLE_SEARCH_WAIT_MS);
+    return () => clearTimeout(h);
+  }, [typed]);
+  const people = useCachedRead<FilterOptions>(
+    () => actions.placePeople('CALENDAR', search || null).then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error })),
+    [authz, search],
+  );
+  // once somebody was offered, the choice (and its search) stays while a search loads or finds nobody
+  const [offered, setOffered] = useState(false);
+  if (!offered && people.data?.available && people.data.items.length) setOffered(true);
+  const searchable = offered && (search !== '' || typed !== '' || !!people.data?.hasMore);
+  const peopleItems = people.data?.items ?? [];
+  const data = read.data;
   const today = data?.today ?? null;
   const selected = day && data && day >= data.from && day <= data.to ? day : today && data && today >= data.from && today <= data.to ? today : data?.from ?? null;
   const stale = !!data && (!online || !!read.error);
@@ -93,17 +109,26 @@ function CalendarScreen() {
         refreshControl={<RefreshControl refreshing={read.loading && !!data} onRefresh={() => void read.reload()} tintColor={theme.primary} colors={[theme.primary]} />}
       >
         {/* §10: managers may choose a person (online; offered only when the scope has somebody) */}
-        {people.data?.available && people.data.items.length && online ? (
+        {searchable && online ? (
+          <SearchBar testID="calendar-person-search" label={t('workCalendar.whose')} placeholder={t('workCalendar.searchPeople')} value={typed} onChangeText={setTyped} />
+        ) : null}
+        {offered && online ? (
           <Choice
             label={t('workCalendar.whose')}
             testIDPrefix="calendar-person"
             value={person?.id ?? ''}
             onChange={(v) => {
-              const p = people.data!.items.find((x) => x.id === v);
+              const p = peopleItems.find((x) => x.id === v);
+              if (v && !p) return; // still the person chosen before the search
               setPerson(p ? { id: p.id, name: p.name } : null);
               setDay(null);
             }}
-            options={[{ value: '', label: t('workCalendar.me') }, ...people.data.items.filter((o) => o.id !== myId).map((o) => ({ value: o.id, label: o.name }))]}
+            options={[
+              { value: '', label: t('workCalendar.me') },
+              // the chosen person stays offered while a search shows others
+              ...(person && !peopleItems.some((o) => o.id === person.id) ? [{ value: person.id, label: person.name }] : []),
+              ...peopleItems.filter((o) => o.id !== myId).map((o) => ({ value: o.id, label: o.name })),
+            ]}
           />
         ) : null}
         <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -119,6 +144,9 @@ function CalendarScreen() {
   );
 }
 
+const offWords = (o: CalendarAnswer['days'][number]['off'][number], t: (k: string) => string) =>
+  [o.kind === 'WEEKLY_OFF' ? t('workCalendar.weeklyOff') : o.name || t('workCalendar.holiday'), o.half ? t('workCalendar.half') : null, o.optional ? t('workCalendar.optional') : null].filter(Boolean).join(' · ');
+
 /** The counts of a day as words, for the screen reader (every layer the answer has, also "—"). */
 function useDayWords() {
   const { t, i18n } = useTranslation();
@@ -131,7 +159,7 @@ function useDayWords() {
     const off = answer.days.find((d) => d.date === date)?.off ?? [];
     return t('workCalendar.dayA11y', {
       date: formatDay(date, i18n.language),
-      parts: [...off.map((o) => o.name ?? t('workCalendar.weeklyOff')), ...parts].join(', ') || t('workCalendar.nothing'),
+      parts: [...off.map((o) => offWords(o, t)), ...parts].join(', ') || t('workCalendar.nothing'),
     });
   };
 }
@@ -217,6 +245,7 @@ function Omitted({ answer }: { answer: CalendarAnswer }) {
 /** The chosen day: days off, then per layer the server's count (or "—" and why), the parts, and the items. */
 function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; person: { id: string; name: string } | null }) {
   const { t, i18n } = useTranslation();
+  const myId = useApp((s) => s.me?.user.id ?? null);
   const theme = useTheme();
   const off = answer.days.find((d) => d.date === date)?.off ?? [];
   const cells = CALENDAR_LAYERS.flatMap((l) => {
@@ -230,7 +259,7 @@ function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; p
       <SectionLabel text={formatDay(date, i18n.language)} testID="calendar-day-title" />
       {off.map((o, i) => (
         <Body key={i} testID={`calendar-off-${i}`}>
-          {[o.kind === 'WEEKLY_OFF' ? t('workCalendar.weeklyOff') : o.name ?? t('workCalendar.holiday'), o.half ? t('workCalendar.half') : null, o.optional ? t('workCalendar.optional') : null].filter(Boolean).join(' · ')}
+          {offWords(o, t)}
         </Body>
       ))}
       {nothing ? <Body muted testID="calendar-day-empty">{t('insights.emptyDay')}</Body> : null}
@@ -254,7 +283,7 @@ function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; p
               onPress={() => router.push(targetOf(it, person) as never)}
               style={{ minHeight: TOUCH_MIN, justifyContent: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingVertical: spacing.xs }}
             >
-              <Text style={{ color: theme.text, fontSize: font.md }}>{it.title}</Text>
+              <Text style={{ color: theme.text, fontSize: font.md }}>{it.title || t(`workCalendar.layer.${c.layer}`)}</Text>
               <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[it.time ? formatTime(it.time, i18n.language) : null, it.stateLabel ?? null].filter(Boolean).join(' · ')}</Text>
             </Pressable>
           ))}
@@ -266,7 +295,8 @@ function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; p
         variant="secondary"
         icon="map"
         title={t('insights.layers')}
-        onPress={() => router.push({ pathname: '/(app)/layer-map', params: { date, ...(person ? { userId: person.id, name: person.name } : {}) } })}
+        // P3 review P5: the own calendar asks for the own places (without a person the map is the caller's whole scope)
+        onPress={() => router.push({ pathname: '/(app)/layer-map', params: { date, ...(person ? { userId: person.id, name: person.name } : myId ? { userId: myId } : {}) } })}
       />
     </View>
   );

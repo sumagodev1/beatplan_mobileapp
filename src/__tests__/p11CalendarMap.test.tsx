@@ -6,11 +6,12 @@
  * never 0, basis and `mixed` in words, `at: 'CUSTOMER'` without any hint why, layers left out by name, more than the
  * server sent, the list with the same places as the map — en / hi / mr × light / dark without raw keys or banned words.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, api, useApp } from '../core/app';
+import { sessionVault } from '../core/db/sessionVault';
 import { demoBootstrap } from '../core/api/mockData';
 import { createMockCalendar } from '../core/api/mockCalendar';
 import { ApiError } from '../core/api/types';
@@ -218,6 +219,13 @@ describe('calendar screen', () => {
     fireEvent.press(screen.getByTestId('calendar-show-map'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(app)/layer-map', params: { date: expect.any(String) } });
   });
+  it('P5: from the own calendar the map is asked for the own places (never the whole scope as "mine")', async () => {
+    useApp.setState({ me: { ...(useApp.getState().me ?? {}), user: { ...(useApp.getState().me?.user ?? {}), id: 'u-me' } } } as never);
+    render(<CalendarRoute />);
+    fireEvent.press(await screen.findByTestId('calendar-show-map'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(app)/layer-map', params: { date: expect.any(String), userId: 'u-me' } });
+    useApp.setState({ me: null } as never);
+  });
   it('offline with the last copy: shown with the time it was read', async () => {
     useApp.setState({ online: false });
     jest.spyOn(actions, 'calendar').mockResolvedValue({ ...cached(CAL), error: new ApiError('NETWORK_ERROR', 'x', true) } as never);
@@ -240,6 +248,102 @@ describe('calendar screen', () => {
     jest.spyOn(actions, 'calendar').mockResolvedValue({ cached: null, error: new ApiError('INTERNAL_ERROR', 'x', true) } as never);
     render(<CalendarRoute />);
     expect(await screen.findByText(i18n.t('common.retry'))).toBeTruthy();
+  });
+});
+
+describe('P3 review', () => {
+  const item = (o: object) => ({ id: 'i1', title: 'Shop', time: null, state: 'PLANNED', link: { kind: 'PLAN_ITEM', id: 'i1', date: CAL.today }, ...o });
+  const withDay = (day: object): CalendarAnswer => parseCalendar({ ...CAL, days: CAL.days.map((d) => (d.date === CAL.today ? { ...d, ...day } : d)) })!;
+  const strings = () => screen.UNSAFE_root.findAll((n) => typeof n.type === 'string' && typeof n.props.children === 'string').map((n) => n.props.children as string);
+
+  it('P2: an attendance entry without a title is named by its layer, the state label below; the mock sends it like the server', async () => {
+    const att = (await mock().calendar(calendarQuery('2027-01', null))).days.flatMap((d) => d.cells).find((c) => c.layer === 'attendance' && c.items?.length)!;
+    expect(att.items![0]).toMatchObject({ title: '', stateLabel: 'Present' });
+    jest.spyOn(actions, 'calendar').mockResolvedValue(cached(withDay({ cells: [{ layer: 'attendance', count: '1', items: [item({ title: '', state: 'PRESENT', stateLabel: 'Present', link: { kind: 'ATTENDANCE', id: 'i1', date: CAL.today } })] }] })) as never);
+    render(<CalendarRoute />);
+    const row = await screen.findByTestId('calendar-item-i1');
+    const lines = row.findAll((n) => typeof n.type === 'string' && typeof n.props.children === 'string').map((n) => n.props.children as string);
+    expect(lines).toEqual([i18n.t('workCalendar.layer.attendance'), 'Present']);
+  });
+  it('holidays are read out: named, without a name, half and optional (grid and day alike)', async () => {
+    const read = async (off: object) => {
+      jest.spyOn(actions, 'calendar').mockResolvedValue(cached(withDay({ off: [off] })) as never);
+      const r = render(<CalendarRoute />);
+      await screen.findByTestId('calendar-month-grid');
+      const a11y = screen.getByTestId('calendar-day-' + CAL.today).props.accessibilityLabel as string;
+      const shown = screen.getByTestId('calendar-off-0').props.children as string;
+      r.unmount();
+      return { a11y, shown };
+    };
+    const unnamed = await read({ kind: 'HOLIDAY', name: null });
+    expect(unnamed.shown).toBe(i18n.t('workCalendar.holiday'));
+    expect(unnamed.a11y).toContain(i18n.t('workCalendar.holiday'));
+    const holi = await read({ kind: 'HOLIDAY', name: 'Holi', half: true, optional: true });
+    expect(holi.shown).toBe(['Holi', i18n.t('workCalendar.half'), i18n.t('workCalendar.optional')].join(' · '));
+    expect(holi.a11y).toContain(holi.shown);
+  });
+  it('P3: another person’s calendar is online only and never kept; the own month (also asked with the own id) is kept', async () => {
+    jest.mocked(actions.calendar).mockRestore();
+    useApp.setState({ me: { user: { id: 'u-me' } } } as never);
+    const cal = jest.spyOn(api, 'calendar').mockResolvedValue(CAL);
+    const kept = jest.spyOn(sessionVault, 'setJSON').mockResolvedValue(undefined as never);
+    expect((await actions.calendar('2027-01', 'u-1')).cached?.data).toEqual(CAL);
+    expect(kept).not.toHaveBeenCalled();
+    expect((await actions.calendar('2027-01', 'u-me')).cached?.data).toEqual(CAL);
+    expect(kept).toHaveBeenCalledWith(expect.stringContaining('calendar:7:me:2027-01'), expect.anything());
+    expect(cal.mock.calls.map((c) => c[0])).toEqual([{ from: '2027-01-01', to: '2027-01-31', userId: 'u-1' }, { from: '2027-01-01', to: '2027-01-31', mine: '1' }]);
+    useApp.setState({ online: false });
+    expect(await actions.calendar('2027-01', 'u-1')).toMatchObject({ cached: null, error: { code: 'NETWORK_ERROR' } });
+    expect(cal).toHaveBeenCalledTimes(2);
+    useApp.setState({ me: null } as never);
+  });
+  it('P4: the question follows the month shown (past midnight at a month’s end)', async () => {
+    render(<CalendarRoute />);
+    await screen.findByTestId('calendar-month-grid');
+    const shown = jest.mocked(actions.calendar).mock.calls.at(-1)![0];
+    fireEvent.press(screen.getByTestId('calendar-next'));
+    await waitFor(() => expect(actions.calendar).toHaveBeenLastCalledWith(shiftMonth(shown, 1), null));
+  });
+  it('a plan item opens the week of its day, not a new plan', () => {
+    expect(targetOf(item({}) as never, null)).toEqual({ pathname: '/(app)/plans', params: { week: CAL.today } });
+  });
+  it('P1: the map list shows no raw state codes', async () => {
+    const m = parseLayerMap({ date: DAY, omitted: [], layers: [{ layer: 'visits_planned', total: 1, points: [{ id: 'p', lat: 20, lng: 73, title: 'Shop p', state: 'PLANNED', link: { kind: 'VISIT', id: 'p' } }], withoutPosition: { count: 1, items: [{ id: 'w', title: 'Shop w', state: 'PENDING', link: { kind: 'VISIT', id: 'w' } }] } }] })!;
+    jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(m) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-list-visits_planned');
+    expect(strings().join(' | ')).not.toMatch(/PLANNED|PENDING/);
+  });
+  it('an unreadable total or count without a position is "—", never 0', async () => {
+    const m = parseLayerMap({ date: DAY, omitted: [], layers: [{ layer: 'customers', total: 'x', points: [], withoutPosition: { count: 'x', items: [{ id: 'w', title: 'Shop w', link: { kind: 'CUSTOMER', id: 'w' } }] } }] })!;
+    expect(m.layers[0]).toMatchObject({ total: null, withoutPosition: { count: null } });
+    jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(m) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-list-customers');
+    expect(strings().join(' | ')).toContain(i18n.t('layerMap.totalUnknown'));
+    expect(screen.getByTestId('layer-map-without-customers').props.children).toBe(i18n.t('layerMap.withoutUnknown'));
+    expect(screen.queryByTestId('layer-map-empty')).toBeNull();
+  });
+  it('more people than one page: searched on the server; the chosen person stays offered', async () => {
+    const people = jest.mocked(actions.placePeople);
+    people.mockImplementation(async (_s, q) =>
+      q ? { available: true, items: [{ id: 'u-77', code: 'EMP-0077', name: 'Sunil More' }], page: 1, hasMore: false } : { available: true, items: [{ id: 'u-1', code: 'EMP-0001', name: 'Rahul Patil' }], page: 1, hasMore: true },
+    );
+    render(<CalendarRoute />);
+    fireEvent.changeText(await screen.findByTestId('calendar-person-search'), 'Sun');
+    await waitFor(() => expect(people).toHaveBeenLastCalledWith('CALENDAR', 'Sun'), { timeout: 3000 });
+    fireEvent.press(await screen.findByTestId('calendar-person-u-77'));
+    await waitFor(() => expect(actions.calendar).toHaveBeenLastCalledWith(expect.any(String), 'u-77'));
+    fireEvent.changeText(screen.getByTestId('calendar-person-search'), '');
+    await waitFor(() => expect(people).toHaveBeenLastCalledWith('CALENDAR', null), { timeout: 3000 });
+    expect(await screen.findByTestId('calendar-person-u-77')).toBeTruthy();
+  });
+  it('one page of people: no search', async () => {
+    render(<CalendarRoute />);
+    await screen.findByTestId('calendar-person-u-1');
+    expect(screen.queryByTestId('calendar-person-search')).toBeNull();
   });
 });
 

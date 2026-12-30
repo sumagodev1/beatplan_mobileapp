@@ -144,7 +144,7 @@ export type CalendarTarget =
   | { pathname: '/(app)/tasks/[id]'; params: { id: string } }
   | { pathname: '/(app)/team/task/[id]'; params: { id: string } }
   | { pathname: '/(app)/attendance/day'; params: { date: string } }
-  | { pathname: '/(app)/day-plan'; params: Record<string, never> }
+  | { pathname: '/(app)/plans'; params: { week: string } }
   | { pathname: '/(app)/leave'; params: Record<string, never> }
   | { pathname: '/(app)/team/member/[userId]'; params: { userId: string; name: string; date: string } };
 export function targetOf(item: CalendarItem, person: { id: string; name: string } | null): CalendarTarget {
@@ -163,7 +163,8 @@ export function targetOf(item: CalendarItem, person: { id: string; name: string 
     case 'LEAVE':
       return { pathname: '/(app)/leave', params: {} };
     case 'PLAN_ITEM':
-      return { pathname: '/(app)/day-plan', params: {} };
+      // the week of that day (day-plan without an id would start a new plan)
+      return { pathname: '/(app)/plans', params: { week: date } };
   }
 }
 
