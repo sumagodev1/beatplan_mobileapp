@@ -1699,7 +1699,7 @@
       "title": "पाठवताना नोंदवले (नकार नाही):",
       "capacity_one": "{{date}} रोजी: {{planned}} {{visits}}, मर्यादा {{max}}; {{n}} इतरांनी दिली आहे",
       "capacity_other": "{{date}} रोजी: {{planned}} {{visits}}, मर्यादा {{max}}; {{n}} इतरांनी दिल्या आहेत",
-      "month": "{{month}} मध्ये: {{team}} मध्ये एकूण {{planned}} {{visits}}, मंजूर {{max}}",
+      "month": "{{month}} मध्ये: {{team_obl}}मध्ये एकूण {{planned}} {{visits}}, मंजूर {{max}}",
       "duplicate": "{{date}} रोजी: {{names}} एकापेक्षा जास्त वेळा नियोजनात"
     }
   },
