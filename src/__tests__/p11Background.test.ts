@@ -12,6 +12,8 @@ import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackground
 import { createMockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
+import { FileUploadQueue } from '../core/fieldwork/files';
+import { SqliteFileRefStore } from '../core/db/sqliteStores';
 import { trackingStore } from '../core/tracking/sink';
 import { stopApp } from '../testing/stopApp';
 
@@ -219,4 +221,79 @@ it('unsent work behind the screen: tried again after 1, 2, 4 minutes … without
   } finally {
     timer.mockRestore();
   }
+});
+
+// Review of 44b442b (S1): behind the screen nothing is read, so a day the server closed shows only in the upload's answer.
+it.each([['control: the day stays open', false], ['the server closed the day (automatic check-out, web)', true]])('behind the screen; %s', async (_n, closed) => {
+  const open = { id: 'd1', date: '2026-12-22', checkInAt: new Date(Date.now() - 3_600_000).toISOString(), checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' };
+  // the pull is what brings the closed day to the phone
+  jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ ...open, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null }) as never);
+  answers.set('trackingBatch', async () => (closed ? { received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' } : { received: 1, stored: 1, active: true, inactiveReason: null }));
+  actions.onAppState('background');
+  await settle();
+  reset();
+  expect(os.registered).toBe(true);
+  const real = Date.now;
+  let on = 0;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => real() + on);
+  for (let i = 0; i < 4; i++) {
+    on += 16 * 60_000;
+    await actions.foregroundTick(); // Android runs the minute timer with each position
+    await deliverSamples([{ ...point(), t: new Date(real() + on).toISOString() }]);
+    await settle();
+  }
+  clock.mockRestore();
+  expect(os.registered).toBe(!closed);
+});
+
+it('the server closed the day while a send-only run is still going, or the read failed: asked again soon, not after 15 minutes', async () => {
+  const real = Date.now;
+  let on = 0;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => real() + on);
+  const deliver = async () => {
+    await trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: real() + on - 16 * 60_000 }));
+    await deliverSamples([{ ...point(), t: new Date(real() + on).toISOString() }]);
+    await settle();
+  };
+  on += 20 * 60_000; // well after whatever an earlier test read
+  answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' }));
+  const sync = jest.spyOn(actions, 'runSync').mockResolvedValue(null);
+  actions.onAppState('background');
+  await settle();
+  const running = jest.spyOn(engine, 'isRunning').mockReturnValue(true);
+  sync.mockClear();
+  await deliver();
+  const reads = () => sync.mock.calls.filter(([, sendOnly]) => !sendOnly).length;
+  expect(reads()).toBe(0); // it would only join the run that reads nothing
+  running.mockRestore();
+  await deliver();
+  expect(reads()).toBe(1); // no answer (null)
+  on += 60_000;
+  await deliver();
+  expect(reads()).toBe(1);
+  on += 90_000;
+  await deliver();
+  expect(reads()).toBe(2);
+  sync.mockResolvedValue({ pushed: 0, accepted: 0, conflicts: 0, failed: 0, retrying: 0, pulled: 0, blocked: 0 });
+  on += 3 * 60_000;
+  await deliver();
+  expect(reads()).toBe(3); // read
+  on += 10 * 60_000;
+  await deliver();
+  expect(reads()).toBe(3);
+  sync.mockRestore();
+  clock.mockRestore();
+});
+
+it.each([['control: nothing waits', false], ['a photo waits', true]])('network back behind the screen; %s', async (_n, waits) => {
+  jest.spyOn(SqliteFileRefStore.prototype, 'listAll').mockResolvedValue((waits ? [{ id: 'f', status: 'PENDING_UPLOAD', lastError: null }] : []) as never);
+  const run = jest.spyOn(FileUploadQueue.prototype, 'run').mockResolvedValue({ uploaded: 0, failed: 0, retrying: 1, missing: 0, waiting: 0 });
+  mockNet.cb!({ isConnected: false, isInternetReachable: false });
+  actions.onAppState('background');
+  await settle();
+  run.mockClear(); reset();
+  mockNet.cb!({ isConnected: true, isInternetReachable: true });
+  await settle(400);
+  expect(run.mock.calls.length > 0).toBe(waits);
+  expect(calls).not.toContain('syncPull');
 });

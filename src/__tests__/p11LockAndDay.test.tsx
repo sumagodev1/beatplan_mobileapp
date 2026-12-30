@@ -12,6 +12,7 @@ import OrgCode from '../app/(auth)/org-code';
 import { actions, orgToday, useApp } from '../core/app';
 import i18n from '../i18n';
 import { useConfirmLogout } from '../ui/logout';
+import { addDays } from '../core/calendar';
 import { warmUpReactNative } from '../testing/warmUp';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), back: jest.fn(), replace: jest.fn() }, Redirect: jest.fn(() => null), useRouter: () => ({}), useLocalSearchParams: jest.fn(() => ({})), useFocusEffect: jest.fn() }));
@@ -97,14 +98,16 @@ describe('d) signing out while checked in', () => {
     expect(String(alert.mock.calls[0]![1]).includes(i18n.t('biometric.signInAgainDayOpen'))).toBe(open);
   });
 
-  it('the sign-in screens say it, on that day only', async () => {
+  it('the sign-in screens say it, also after midnight, not two days later', async () => {
     useApp.setState({ session: 'signedOut', orgCode: 'DEMO', online: true, dayLeftOpen: orgToday() });
     const login = render(<Login />);
     expect(screen.getByTestId('day-left-open')).toHaveTextContent(i18n.t('auth.dayLeftOpen'));
     login.unmount();
     const org = render(<OrgCode />);
     expect(screen.getByTestId('day-left-open')).toBeTruthy();
-    act(() => useApp.setState({ dayLeftOpen: '2020-01-01' }));
+    act(() => useApp.setState({ dayLeftOpen: addDays(orgToday(), -1) }));
+    expect(screen.getByTestId('day-left-open')).toBeTruthy();
+    act(() => useApp.setState({ dayLeftOpen: addDays(orgToday(), -2) }));
     expect(screen.queryByTestId('day-left-open')).toBeNull();
     org.unmount();
   });

@@ -51,3 +51,16 @@ it('an answer not saved yet keeps it going behind the screen until it is saved',
   expect(run).toHaveBeenCalledTimes(2);
   expect(jest.getTimerCount()).toBe(0);
 });
+
+// Review of 44b442b (S2)
+it.each([['control: enabled in front', 'active'], ['enabled behind the screen', 'background']])('%s', async (_n, at) => {
+  noteAppState(at);
+  const run = jest.fn();
+  await renderHook(() => useFrontInterval(run, 2000));
+  if (at === 'active') go('background');
+  act(() => jest.advanceTimersByTime(10_000));
+  run.mockClear();
+  go('active');
+  act(() => jest.advanceTimersByTime(10_000));
+  expect(run.mock.calls.length).toBeGreaterThanOrEqual(5);
+});

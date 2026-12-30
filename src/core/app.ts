@@ -3882,6 +3882,7 @@ export const actions = {
     if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
       void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
     }
+    if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
     await refreshGpsCounts();
   },
   /**
@@ -4862,6 +4863,24 @@ let trackingConfigReadAt = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
+/** When the server's "not checked in" last led to reading the day behind the screen (0: not since recording began). */
+let dayReadAt = 0;
+/** The day could not be read: tried again with an upload after this time. */
+const DAY_READ_RETRY_MS = 2 * 60_000;
+/**
+ * Review of 44b442b (S1): behind the screen nothing is pulled, so a day the server closed (automatic check-out, web,
+ * correction) shows only in the upload's answer. One complete sync brings the day, then tracking is decided again. A
+ * check-in the server does not know yet gives the same answer: that sync sends it, the day stays open on the phone, and
+ * recording goes on (its points wait on the phone, core/tracking/holds.ts).
+ */
+async function readDayBehindScreen(): Promise<void> {
+  // a run under way may only send (it would be joined, and nothing read): the next upload asks again
+  if (inFront() || !get().tracker.running || engine.isRunning() || Date.now() - dayReadAt < TRACKING_CONFIG_AGAIN_MS) return;
+  dayReadAt = Date.now();
+  const report = await actions.runSync(false, false).catch(() => null);
+  if (!report || report.error || report.skipped) dayReadAt = Date.now() - TRACKING_CONFIG_AGAIN_MS + DAY_READ_RETRY_MS;
+  await actions.syncTracking().catch(() => undefined);
+}
 
 /**
  * Phase 11 (Android 13+): the notice of the running recording stays hidden while notifications are not allowed, and
@@ -5816,7 +5835,10 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
-    if (opened) void recordStartPoint();
+    if (opened) {
+      dayReadAt = 0;
+      void recordStartPoint();
+    }
   } catch (e) {
     // e.g. background permission not granted: foreground-only; the Permission centre / Home explain it.
     // Simulator low: a start that failed for another reason (a restart after a language switch racing the running
