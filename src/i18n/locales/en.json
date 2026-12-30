@@ -1699,7 +1699,7 @@
       "title": "Noted when it was sent (not a refusal):",
       "capacity_one": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} was given by others",
       "capacity_other": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} were given by others",
-      "month": "In {{month}}: {{planned}} {{visits}} for the whole team, approved {{max}}",
+      "month": "In {{month}}: {{planned}} {{visits}} in the whole {{team}}, approved {{max}}",
       "duplicate": "On {{date}}: {{names}} planned more than once"
     }
   },

@@ -1699,7 +1699,7 @@
       "title": "भेजते समय दर्ज किया गया (अस्वीकार नहीं):",
       "capacity_one": "{{date}} को: {{planned}} {{visits}}, सीमा {{max}}; {{n}} दूसरों ने दी है",
       "capacity_other": "{{date}} को: {{planned}} {{visits}}, सीमा {{max}}; {{n}} दूसरों ने दी हैं",
-      "month": "{{month}} में: पूरी टीम के लिए {{planned}} {{visits}}, स्वीकृत {{max}}",
+      "month": "{{month}} में: {{team}} में कुल {{planned}} {{visits}}, स्वीकृत {{max}}",
       "duplicate": "{{date}} को: {{names}} एक से अधिक बार योजना में"
     }
   },
