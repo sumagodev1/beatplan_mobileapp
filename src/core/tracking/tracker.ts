@@ -31,9 +31,13 @@ function isTrackingDate(config: TrackingConfig, date: string, timeZone: string):
   if (config.inactiveReason === 'NOT_TRACKING_DAY' && config.serverTime && zonedParts(config.serverTime, timeZone)?.date === date) return false;
   return !(config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === date);
 }
-/** When the server closes this attendance day by itself, as far as this phone knows (else NaN). */
+/**
+ * When the server closes this attendance day by itself, as far as this phone knows (else NaN). A time before the
+ * check-in belongs to an older day that was still open when the settings were read.
+ */
 function closesAt(config: TrackingConfig, day: NonNullable<TrackDay>): number {
-  return config.decidedBy && config.decidedBy.date === day.date ? Date.parse(config.decidedBy.until ?? '') : NaN;
+  const until = config.decidedBy && config.decidedBy.date === day.date ? Date.parse(config.decidedBy.until ?? '') : NaN;
+  return until > Date.parse(day.checkInAt ?? '') ? until : NaN;
 }
 /**
  * The server's rule (`trackVerdict`, P11-B182): a shift counts as one day. In the second half of hours over midnight the
@@ -45,6 +49,8 @@ function shiftCounts(config: TrackingConfig, day: NonNullable<TrackDay>, now: { 
   const counts = (date: string) => isTrackingDate(config, date, timeZone);
   // a server that judges by the calendar date takes nothing of a day off, also not of last night's open day
   if (config.decidedBy === undefined || !day.date) return counts(now.date);
+  // the server looked at this very date: no shift that began before it is open there (closed on the web, a correction)
+  if (config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === now.date) return false;
   const { trackingStart: start, trackingEnd: end } = config;
   const second = limited && start! > end! && now.time < end!;
   const before = day.date < now.date;
@@ -65,8 +71,8 @@ export function trackingDecision(config: TrackingConfig | null, day: TrackDay, o
   const parts = zonedParts(opts.now.toISOString(), opts.timeZone);
   if (parts) {
     const limited = config.workWindowOnly !== false && !!config.trackingStart && !!config.trackingEnd;
-    // a day of yesterday or before (check-out forgotten): the server has closed it and takes nothing any more
-    if (day.date && day.date < parts.date && opts.now.getTime() > closesAt(config, day)) return { run: false, reason: 'NOT_CHECKED_IN' };
+    // check-out forgotten: the server has closed the day by itself and takes nothing any more
+    if (day.date && opts.now.getTime() > closesAt(config, day)) return { run: false, reason: 'NOT_CHECKED_IN' };
     if (!shiftCounts(config, day, { ms: opts.now.getTime(), ...parts }, limited, opts.timeZone)) return { run: false, reason: 'NOT_TRACKING_DAY' };
     if (limited && config.trackingStart && config.trackingEnd) {
       const inside = config.trackingStart <= config.trackingEnd ? parts.time >= config.trackingStart && parts.time < config.trackingEnd : parts.time >= config.trackingStart || parts.time < config.trackingEnd;

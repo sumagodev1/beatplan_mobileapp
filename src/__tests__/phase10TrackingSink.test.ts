@@ -185,7 +185,9 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
     ['… and later', cfg({ ...NONE, ...closes }), SAT, '2026-12-27T06:11', 'NOT_CHECKED_IN'],
     ['… also when the phone does not know that it is a day off', cfg({ ...NONE, ...closes, trackingDays: 'WORK_DAYS' }), SAT, '2026-12-27T12:00', 'NOT_CHECKED_IN'],
     ['… and with night hours, the next evening', cfg({ ...NIGHT, ...closes, trackingDays: 'WORK_DAYS' }), SAT, '2026-12-27T22:30', 'NOT_CHECKED_IN'],
-    ['… on the day itself it goes on', cfg({ ...NONE, decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-26T22:00') } }), { ...SAT, checkInAt: iso('2026-12-26T09:00') }, '2026-12-26T22:30', true],
+    ['… on the day itself too', cfg({ ...NONE, decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-26T22:00') } }), { ...SAT, checkInAt: iso('2026-12-26T09:00') }, '2026-12-26T22:30', 'NOT_CHECKED_IN'],
+    ['… a closing before the check-in is of an older day', cfg({ ...NONE, decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-25T22:00') } }), SAT, '2026-12-26T22:30', true],
+    ['the shift was closed on the web at 01:00, the settings read at 01:15 name the day off', cfg({ ...NIGHT, trackingDays: 'WORK_DAYS', active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: iso('2026-12-27T01:15'), decidedBy: { date: '2026-12-27', trackingDay: false, until: null } }), SAT, '2026-12-27T01:30', 'NOT_TRACKING_DAY'],
     ['… it has not said it', cfg(NONE), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
     ['… it said it of another day', cfg({ ...NONE, decidedBy: { ...closes.decidedBy, date: '2026-12-25' } }), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
   ] as const)('%s', (_n, c, day, t, expected) => expect(run(c, day as never, t)).toBe(expected));
@@ -194,6 +196,9 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
     expect(until(cfg(NIGHT))).toEqual({ until: ist('2026-12-27T06:00'), over: true });
     expect(until(cfg({ ...NONE, ...closes }))).toEqual({ until: ist('2026-12-27T06:10'), over: true });
     expect(until(cfg(NONE))).toEqual({ until: ist('2026-12-27T00:00'), over: true });
+    // a day shift without hours, check-out forgotten: at its own closing, also without a network
+    const own = cfg({ ...NONE, trackingDays: 'ALL_DAYS', decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-26T23:30') } });
+    expect(until(own)).toEqual({ until: ist('2026-12-26T23:30'), over: true });
   });
   it('the evening of a weekly off: nothing begins at midnight', () => {
     for (const hours of [NIGHT, NONE]) expect(recordingBegins(cfg({ ...hours, ...sunday }), SUN, opts('2026-12-27T21:56'))).toBeNull();

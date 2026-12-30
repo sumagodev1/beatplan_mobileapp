@@ -360,6 +360,36 @@ describe('night shift with the app closed', () => {
     await at('2026-12-23T00:20');
     expect([(await loadTrackingWindow()).active, stopped.mock.calls.length > 0, seen()]).toEqual([false, true, []]);
   });
+  describe('hours 22:00-06:00 into a weekly off, app closed (P11-M126)', () => {
+    const begin = async () => {
+      await start({});
+      const night = cfg({ trackingDays: 'WORK_DAYS', trackingStart: '22:00', trackingEnd: '06:00', decidedBy: { date: '2026-12-22', trackingDay: true, until: null } });
+      const end = recordingUntil(night, { ...day, date: '2026-12-22' }, { startFieldWorkStep: false, now: new Date(now), timeZone: 'Asia/Kolkata' });
+      await openTrackingWindow({ until: end.until, overAtEnd: end.over, userId: 'u-1', from: null });
+    };
+    const due = async (time: string) => {
+      await store.setState({ ...(await store.getState()), lastSentAt: Date.parse(`${time}:00+05:30`) - 16 * 60_000, retryAt: null });
+      await at(time);
+      return (await loadTrackingWindow()).active;
+    };
+    it('the server takes it: on to 06:00, then it stops and nobody is told', async () => {
+      await begin();
+      for (const t of ['2026-12-22T23:50', '2026-12-23T00:20', '2026-12-23T05:50']) expect(await due(t)).toBe(true);
+      expect([await due('2026-12-23T06:01'), seen()]).toEqual([false, []]);
+    });
+    it('the server goes back to the old rule after midnight: it stops', async () => {
+      await begin();
+      expect(await due('2026-12-23T00:20')).toBe(true);
+      answer = { received: 1, stored: 0, active: false, inactiveReason: 'NOT_TRACKING_DAY' };
+      expect(await due('2026-12-23T01:20')).toBe(false);
+    });
+    it.each([[true, 'still waits on the phone: it goes on'], [false, 'does not wait: it stops']])('the server knows no shift and names the day off, the check-in (%s) %s', async (still, _n) => {
+      await begin();
+      waiting = async () => still;
+      answer = { received: 1, stored: 0, active: false, inactiveReason: 'NOT_TRACKING_DAY', dayOff: true };
+      expect(await due('2026-12-23T00:20')).toBe(still);
+    });
+  });
   it.each([['nobody is signed in', async () => void (user = null)], ['the server closed the day', async () => void (answer = CLOSED)]])('…but not when %s', async (_n, arrange) => {
     await start({});
     await at('2026-12-23T23:50');

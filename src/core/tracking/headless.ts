@@ -128,9 +128,11 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
  */
 async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
   if (!answer || answer.active) return false;
-  // asked before the day itself (activeNow): on a weekly off or holiday the phone never hears that the day was closed
-  // the evening of a weekly off into a working day: the whole shift is of the day off, the server names another reason
-  if (answer.inactiveReason === 'NOT_TRACKING_DAY' || answer.dayOff) return true;
+  // Judged by a day off (P11-B182): the evening of a weekly off into a working day, or after midnight a weekly off with
+  // no shift of the day before. A check-in that still waits may be that shift: the server does not know it yet.
+  if (answer.dayOff) return !(await d.attendanceWaiting().catch(() => true));
+  // an older server asks this before the day itself: on a weekly off the phone never hears that the day was closed
+  if (answer.inactiveReason === 'NOT_TRACKING_DAY') return true;
   if (answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
   return !(await d.attendanceWaiting().catch(() => true));
 }
