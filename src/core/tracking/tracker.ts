@@ -126,8 +126,11 @@ export function recordingUntil(config: TrackingConfig | null, day: TrackDay, opt
   return { until: null, over: false };
 }
 
-/** So long after the check-in the beginning of the hours still belongs to that day; later the check-out was forgotten. */
-const BEGINS_WITHIN_MS = 16 * 60 * 60_000;
+/**
+ * So long after the check-in the beginning of the hours still belongs to that day. Later the check-out may have been
+ * forgotten, and the phone would ask on a day off or in the night.
+ */
+const BEGINS_WITHIN_MS = 6 * 60 * 60_000;
 /**
  * Checked in before the hours: when recording begins, and until when it then goes on. Null: it runs already, or the hours
  * do not begin on this working day. Android may have ended the app until then, so its alarm needs to know (P11-M124).

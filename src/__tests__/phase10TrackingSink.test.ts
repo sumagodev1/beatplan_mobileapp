@@ -179,6 +179,9 @@ describe('checked in before the hours: when recording begins (P11-M124)', () => 
   it.each([
     ['it runs already', at('2026-12-22T08:45', '2026-12-22T09:30')],
     ['check-out forgotten: not the next morning', at('2026-12-22T08:45', '2026-12-22T18:05')],
+    ['Saturday 17:30, check-out forgotten: not on Sunday morning', at('2026-12-26T17:30', '2026-12-26T19:01', { trackingDays: 'WORK_DAYS', trackingEnd: '19:00' })],
+    ['work on a day off from 10:00, no hours: not at midnight', at('2026-12-27T10:00', '2026-12-27T10:01', { trackingDays: 'MON_FRI', workWindowOnly: false })],
+    ['the same by the word of the server', at('2026-12-27T10:00', '2026-12-27T10:20', { trackingDays: 'WORK_DAYS', workWindowOnly: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: new Date(ist('2026-12-27T10:15')).toISOString() } as never)],
     ['checked out', at('2026-12-22T08:45', '2026-12-22T08:50', {}, { checkOutAt: '2026-12-22T03:18:00Z' })],
     ['not checked in', at('2026-12-22T08:45', '2026-12-22T08:50', {}, { checkInAt: null })],
     ['field work not started', at('2026-12-22T08:45', '2026-12-22T08:50', {}, {}, true)],
