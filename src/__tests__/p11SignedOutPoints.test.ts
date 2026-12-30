@@ -6,6 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, orgToday, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
+import { ApiError } from '../core/api/types';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub, setDefaultSampleSink } from '../core/native/backgroundHub';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
@@ -339,4 +340,83 @@ it('a stop (check-out, break) while the system does not say whether it is runnin
   useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
   await actions.syncTracking();
   expect(os.registered).toBe(false);
+});
+
+/** Emulator round on 55e70a9: consent accepted 70 s before the sign-out, 6 points deleted that waited for the pause. */
+describe('points refused for a missing consent', () => {
+  const needed = { ...CONFIG, consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } } as TrackingConfig;
+  const noConsent = () => new ApiError('CONSENT_REQUIRED', 'consent', false, undefined, 403);
+  const take = async (b: { samples: { recordedAt: string }[] }) => {
+    sent.push(...b.samples.map((s) => s.recordedAt));
+    return { received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null } as never;
+  };
+  let waiting: string;
+  beforeEach(async () => {
+    jest.spyOn(api, 'trackingBatch').mockRejectedValue(noConsent());
+    jest.spyOn(api, 'trackingConfig').mockResolvedValue(needed as never);
+    pass(MIN);
+    waiting = at();
+    await deliverSamples([point(waiting)]);
+    await actions.uploadGps(true);
+    await settle();
+    jest.spyOn(api, 'trackingBatch').mockImplementation(take as never);
+    await actions.uploadGps(); // the pause: nothing goes by itself
+    expect(sent).not.toContain(waiting);
+    useApp.setState({ trackingConfig: needed });
+    jest.spyOn(api, 'trackingConsent').mockResolvedValue(CONFIG.consent as never);
+  });
+
+  it('accepted → they go at once', async () => {
+    expect(await actions.acceptTrackingConsent()).toBe('ACCEPTED');
+    await settle();
+    expect(sent).toContain(waiting);
+  });
+
+  it('accepted while an upload is still being refused → its pause does not hold them', async () => {
+    let answer!: () => void;
+    jest.spyOn(api, 'trackingBatch').mockReturnValueOnce(new Promise((_r, no) => { answer = () => no(noConsent()); }));
+    void actions.uploadGps(true);
+    await settle();
+    await actions.acceptTrackingConsent();
+    await settle();
+    expect(sent).not.toContain(waiting);
+    answer();
+    await settle();
+    expect(sent).toContain(waiting);
+  });
+
+  it('accepted offline → they go once the consent is on the server', async () => {
+    useApp.setState({ online: false });
+    expect(await actions.acceptTrackingConsent()).toBe('QUEUED');
+    await settle();
+    expect(sent).not.toContain(waiting);
+    useApp.setState({ online: true });
+    jest.spyOn(api, 'trackingConfig').mockResolvedValue(CONFIG as never);
+    await actions.flushTrackingConsent();
+    await settle();
+    expect(sent).toContain(waiting);
+  });
+
+  it('before the sign-out question: sent although the pause runs, so nothing is left to lose', async () => {
+    expect((await actions.pendingWork()).samples).toBeGreaterThan(0);
+    await actions.lastTryForPoints();
+    expect(sent).toContain(waiting);
+    expect((await actions.pendingWork()).samples).toBe(0);
+  });
+
+  it('a server that does not answer holds the question up about 4 s; without network not at all', async () => {
+    const send = jest.spyOn(api, 'trackingBatch').mockReturnValue(new Promise(() => undefined));
+    send.mockClear();
+    let t = real();
+    await actions.lastTryForPoints();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(real() - t).toBeGreaterThan(3500);
+    expect(real() - t).toBeLessThan(5500);
+    expect((await actions.pendingWork()).samples).toBeGreaterThan(0); // still named in the question
+    useApp.setState({ online: false });
+    t = real();
+    await actions.lastTryForPoints();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(real() - t).toBeLessThan(500);
+  });
 });

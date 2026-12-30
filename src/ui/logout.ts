@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -23,7 +24,9 @@ export function pendingWorkList(t: TFunction, w: Partial<PendingWork>): string {
  */
 export function useConfirmLogout() {
   const { t } = useTranslation();
-  return async () => {
+  const asking = useRef(false);
+  const ask = async () => {
+    await actions.lastTryForPoints();
     const work = await actions.pendingWork().catch(() => null);
     const total = work ? pendingWorkTotal(work) : 0;
     // Phase 11: checked in → recording stops with the sign-out while the day stays open
@@ -46,6 +49,16 @@ export function useConfirmLogout() {
         { text: t('common.cancel'), style: 'cancel' },
         { text: t('profile.logout'), style: 'destructive', onPress: () => actions.logout(true) },
       ]);
+    }
+  };
+  // The last try may take a few seconds: a second tap meanwhile must not ask twice.
+  return async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      await ask();
+    } finally {
+      asking.current = false;
     }
   };
 }

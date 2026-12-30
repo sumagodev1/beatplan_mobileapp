@@ -282,6 +282,19 @@ describe('logout warning (review M1)', () => {
     expect(alert.mock.calls[0]![1]).toMatch(text);
     expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
   });
+  it('Phase 11 (emulator round on 55e70a9): waiting points are tried once more first; a second tap meanwhile asks nothing', async () => {
+    let done!: () => void;
+    const order: string[] = [];
+    const last = jest.spyOn(actions, 'lastTryForPoints').mockImplementation(() => new Promise((r) => { done = () => { order.push('sent'); r(); }; }));
+    const work = jest.spyOn(actions, 'pendingWork').mockImplementation(async () => { order.push('counted'); return { ops: 0, files: 0, samples: 0, drafts: 0 }; });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useConfirmLogout());
+    await act(async () => { const a = result.current(); const b = result.current(); done(); await Promise.all([a, b]); });
+    expect(order).toEqual(['sent', 'counted']);
+    expect(alert).toHaveBeenCalledTimes(1);
+    last.mockRestore();
+    work.mockRestore();
+  });
   it('nothing pending → the plain confirmation', async () => {
     jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);

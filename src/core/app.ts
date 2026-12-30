@@ -534,6 +534,8 @@ function newSessionEpoch() {
 const SYNC_STOP_TIMEOUT_MS = 5_000;
 /** Third review of 12f7f38 (5): how long the locked screen waits for our server before it signs anything out. */
 const LOCK_REACH_TIMEOUT_MS = 5_000;
+/** Sign-out: how long the last try for waiting points may hold up the question. */
+const LAST_POINTS_TIMEOUT_MS = 4_000;
 
 /** One short call to our server (the public app configuration); its answer, or null when none came in time. */
 async function serverPolicy(timeoutMs: number): Promise<Awaited<ReturnType<typeof api.appConfig>> | null> {
@@ -2155,6 +2157,15 @@ export const actions = {
     return pendingWorkOnPhone();
   },
 
+  /** Before the sign-out question: waiting points get one more try, so it names only what is really left. Never throws. */
+  async lastTryForPoints(): Promise<void> {
+    if (!get().online || get().session !== 'signedIn') return;
+    const send = async () => {
+      if ((await gpsStore().count()) > 0) await actions.uploadGps(true);
+    };
+    await settledWithin(send(), LAST_POINTS_TIMEOUT_MS);
+  },
+
   async logout(wipe = true) {
     await tellServerSessionEnded(await secure.get(KEYS.refreshToken));
     accessToken = null;
@@ -2798,6 +2809,7 @@ export const actions = {
         await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
         await applyDisclosureAccepted(false);
         set({ consentStale: false });
+        void actions.uploadGps(true).catch(() => undefined); // points refused for the missing consent: now, not after the pause
         if ((await releaseForbiddenOps()) > 0) void actions.syncNow();
         return 'ACCEPTED';
       } catch (e) {
@@ -2830,6 +2842,7 @@ export const actions = {
       await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
+      void actions.uploadGps(true).catch(() => undefined);
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
@@ -3860,7 +3873,11 @@ export const actions = {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
-    if (force) await buffer.clearPause();
+    // An upload under way is waited for first: its refusal must not set the pause again.
+    if (force) {
+      await buffer.whenIdle();
+      await buffer.clearPause();
+    }
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
