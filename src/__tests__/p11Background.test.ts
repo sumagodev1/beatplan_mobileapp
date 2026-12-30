@@ -2,6 +2,7 @@
  * Phase 11 (owner's phone, 2026-12-29: MIUI ended the app for 8.55 % CPU with the screen off): what the app does behind
  * the screen. Real migrations and engine (node:sqlite), mock server; every server call and every statement is counted.
  */
+import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, repos, setTrackingTurnWaitForTests, useApp } from '../core/app';
 import i18n from '../i18n';
@@ -21,6 +22,15 @@ import { sessionVault } from '../core/db/sessionVault';
 import { KEYS } from '../core/storage';
 import { stopApp } from '../testing/stopApp';
 
+// Today, but always from noon (IST): the recording window ends at the organization's midnight, and some cases go on for more
+// than half an hour (they failed shortly before midnight). The case over midnight sets its own time.
+// Set while the first import loads, so that the app, the engine and the mock server are made with this clock: they keep
+// the one they find then, and a later jump would put them apart.
+jest.mock('../testing/fixedClock', () => {
+  const clock = jest.requireActual<typeof import('../testing/fixedClock')>('../testing/fixedClock');
+  clock.shiftClockTo(`${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}T12:00:00+05:30`);
+  return clock;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();

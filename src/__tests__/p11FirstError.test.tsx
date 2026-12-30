@@ -1,5 +1,5 @@
 /** Phase 11 (emulator round on 230ef76): after a refused submit the first field with an error is shown and named. */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useState } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import '../core/app';
@@ -46,9 +46,12 @@ function places(ys: number[]) {
   const asked = [...ys];
   return jest.spyOn(View.prototype as unknown as { measureInWindow: (cb: (x: number, y: number) => void) => void }, 'measureInWindow').mockImplementation((cb) => cb(0, asked.length ? asked.shift()! : 100));
 }
+/** Presses and waits until the search is over: it says the field, or does what the screen did before. A fixed time was too short on a busy machine. */
 const press = async () => {
+  const answers = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.length + otherwise.mock.calls.length;
+  const before = answers();
   await act(async () => { fireEvent.press(screen.getByTestId('submit')); });
-  await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+  await waitFor(() => expect(answers()).toBeGreaterThan(before), { timeout: 5000 });
 };
 
 beforeEach(() => {

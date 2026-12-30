@@ -3,6 +3,7 @@
  * time nobody was signed in. A tracking point counts only when it was taken after recording was switched on, and the
  * system's updates are really stopped at the sign-out. Real migrations and buffer (node:sqlite), mock server.
  */
+import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, orgToday, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -21,6 +22,15 @@ import { KEYS } from '../core/storage';
 import { loadTrackingWindow, noteClockAhead, saveTrackingWindow, TRACKING_WINDOW_KEY, trackingStore } from '../core/tracking/sink';
 import { stopApp } from '../testing/stopApp';
 
+// Today, but always from noon (IST): the recording window ends at the organization's midnight, and these cases go on for
+// up to an hour (they failed from 23:12 on). The way over midnight has its own case in p11Background.
+// Set while the first import loads, so that the app, the engine and the mock server are made with this clock: they keep
+// the one they find then, and a later jump would put them apart.
+jest.mock('../testing/fixedClock', () => {
+  const clock = jest.requireActual<typeof import('../testing/fixedClock')>('../testing/fixedClock');
+  clock.shiftClockTo(`${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}T12:00:00+05:30`);
+  return clock;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();

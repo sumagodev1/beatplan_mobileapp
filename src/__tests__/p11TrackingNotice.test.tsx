@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Platform } from 'react-native';
 import Home from '../app/(app)/(tabs)/index';
 import AttendanceScreen from '../app/(app)/attendance/index';
-import { actions, api, useApp } from '../core/app';
+import { actions, api, engine, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
 import { getDb } from '../core/db/database';
 import type { TrackingConfig } from '../core/fieldwork/contract';
@@ -85,6 +85,10 @@ beforeEach(async () => {
   perms().set('notifications', { state: 'denied', canAskAgain: true });
   jest.spyOn(api, 'trackingConfig').mockImplementation(async () => config);
   jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => ({ received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }) as never);
+  // a sync the previous case started (afterLocalWrite, not awaited) ends first: else it brings that case's check-in back
+  useApp.setState({ online: false });
+  await engine.whenIdle(15_000);
+  for (let i = 0; i < 150 && useApp.getState().syncing; i++) await new Promise((r) => setTimeout(r, 100));
   const d = await getDb();
   await d.runAsync('DELETE FROM outbox', []);
   await d.runAsync('DELETE FROM attendance', []);
