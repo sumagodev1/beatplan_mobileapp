@@ -451,27 +451,58 @@ it('unsent work behind the screen: tried again after 1, 2, 4 minutes … without
   }
 });
 
-// Review of 44b442b (S1): behind the screen nothing is read, so a day the server closed shows only in the upload's answer.
-it.each([['control: the day stays open', false], ['the server closed the day (automatic check-out, web)', true]])('behind the screen; %s', async (_n, closed) => {
-  const open = { id: 'd1', date: '2026-12-22', checkInAt: new Date(Date.now() - 3_600_000).toISOString(), checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' };
-  // the pull is what brings the closed day to the phone
-  jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ ...open, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null }) as never);
-  answers.set('trackingBatch', async () => (closed ? { received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' } : { received: 1, stored: 1, active: true, inactiveReason: null }));
-  actions.onAppState('background');
-  await settle();
-  reset();
-  expect(os.registered).toBe(true);
-  const real = Date.now;
+/** `Date.now()` and `new Date()` on one clock that goes on from `start` (only Date is faked, the timers are real). */
+function clockFrom(start: number) {
+  const began = performance.now();
   let on = 0;
-  const clock = jest.spyOn(Date, 'now').mockImplementation(() => real() + on);
-  for (let i = 0; i < 4; i++) {
-    on += 16 * 60_000;
-    await actions.foregroundTick(); // Android runs the minute timer with each position
-    await deliverSamples([{ ...point(), t: new Date(real() + on).toISOString() }]);
+  const show = () => jest.setSystemTime(start + on + Math.round(performance.now() - began));
+  jest.useFakeTimers({
+    now: start,
+    doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+  });
+  return { forward: (ms: number) => { on += ms; show(); }, end: () => void jest.useRealTimers() };
+}
+/** Today at that time on the organization's clock (IST). */
+const orgAt = (hhmm: string) => Date.parse(`${new Date().toISOString().slice(0, 10)}T${hhmm}:00+05:30`);
+
+// Review of 44b442b (S1): behind the screen nothing is read, so a day the server closed shows only in the upload's answer.
+// The hour is fixed: the recording window ends at the organization's midnight (tracker.ts trackingUntil) and is decided
+// again there. The last case crosses it: a day still open goes on being recorded (a night shift, P10-S1).
+it.each([
+  ['control: the day stays open', false, '12:00'],
+  ['the server closed the day (automatic check-out, web)', true, '12:00'],
+  ['the day stays open past midnight', false, '23:20'],
+])('behind the screen; %s', async (_n, closed, from) => {
+  const clock = clockFrom(orgAt(from));
+  try {
+    const checkInAt = new Date(Date.now() - 3_600_000).toISOString();
+    const open = { id: 'd1', date: '2026-12-22', checkInAt, checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED', syncError: null };
+    // the pull is what brings the closed day to the phone
+    jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ ...open, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null }) as never);
+    answers.set('trackingBatch', async () => (closed ? { received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' } : { received: 1, stored: 1, active: true, inactiveReason: null }));
+    await actions.syncTracking();
+    actions.onAppState('background');
     await settle();
+    reset();
+    expect(os.registered).toBe(true);
+    for (let i = 0; i < 4; i++) {
+      clock.forward(16 * 60_000);
+      await actions.foregroundTick(); // Android runs the minute timer with each position
+      await deliverSamples([point()]);
+      await settle();
+    }
+    expect(os.registered).toBe(!closed);
+    if (!closed) {
+      // …and the next position is kept
+      const before = await trackingStore().count();
+      clock.forward(60_000);
+      await deliverSamples([point()]);
+      await settle();
+      expect(await trackingStore().count()).toBe(before + 1);
+    }
+  } finally {
+    clock.end();
   }
-  clock.mockRestore();
-  expect(os.registered).toBe(!closed);
 });
 
 it('the server closed the day while a send-only run is still going, or the read failed: asked again soon, not after 15 minutes', async () => {
