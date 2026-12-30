@@ -727,7 +727,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
     };
     // PHASE9 §11.6: the newer fields are kept as sent in the visit's `data` column (VisitRecordExtras).
-    expect(orNotYet('VisitRecord', 'workflowVersion', 'statusCategory')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+    expect(orNotYet('VisitRecord', 'workflowVersion', 'statusCategory', 'checkInDistanceOver', 'checkInDistanceRounded', 'positionsHidden')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {

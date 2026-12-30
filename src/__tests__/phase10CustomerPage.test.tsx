@@ -13,6 +13,7 @@ import { nativeFs } from '../core/fieldwork/localFiles';
 import { ApiError } from '../core/api/types';
 import type { Bootstrap } from '../core/api/contracts';
 import { CustomerActivity, CustomerPhotos } from '../ui/customerExtras';
+import { customerPhotosSchema } from '../core/mine/reads';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -66,6 +67,19 @@ beforeEach(() => {
 describe('customer photos', () => {
   const ui = () => render(<CustomerPhotos customerId="c-1" name="Shree Kirana" />);
 
+  it('§4.2d: a photo the server cannot clean of its position is closed, the others open as usual', async () => {
+    const list = customerPhotosSchema.parse({ items: [photo('p1'), { ...photo('p2'), downloadUrl: null, expiresAt: null, reason: 'POSITION_NOT_REMOVABLE' }, { ...photo('p3'), downloadUrl: null, expiresAt: null }, photo('p4')] }).items;
+    expect(list.map((p) => p.fileId)).toEqual(['p1', 'p2', 'p4']); // without a link and without that reason: skipped, as before
+    jest.spyOn(actions, 'customerPhotos').mockResolvedValue(list);
+    ui();
+    const closed = await screen.findByTestId('customer-photo-closed-1');
+    expect(closed.props.accessibilityLabel).toContain(tr('errors.field.POSITION_NOT_REMOVABLE'));
+    expect(closed.props.accessibilityLabel).toContain('Photo 2 of Shree Kirana');
+    expect(screen.getByTestId('customer-photos-closed')).toHaveTextContent(tr('errors.field.POSITION_NOT_REMOVABLE'));
+    fireEvent.press(screen.getByTestId('customer-photo-2'));
+    expect(await screen.findByTestId('customer-photo-large')).toHaveProp('source', { uri: 'https://files.test/p4' });
+    expect(unlabelledButtons()).toEqual([]);
+  });
   it('shows the server photos and opens one larger', async () => {
     jest.spyOn(actions, 'customerPhotos').mockResolvedValue([photo('p1'), photo('p2')]);
     ui();

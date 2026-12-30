@@ -107,11 +107,16 @@ export type VisitRecordExtras = {
   /** P11-M103: the version of the visit workflow this visit runs in, and the category of its state there. */
   workflowVersion?: number;
   statusCategory?: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
+  /** PHASE11 §4.2d: sent only when true, to whoever may not see this person's positions (checkInPlace.ts). */
+  checkInDistanceOver?: true;
+  checkInDistanceRounded?: true;
+  positionsHidden?: true;
 };
 const RECORD_EXTRA_KEYS: Record<keyof VisitRecordExtras, true> = {
   purposeCode: true, source: true, planItemId: true, radiusResult: true, checkInDistanceM: true, checkInAccuracyM: true, durationMin: true,
   productive: true, outcomes: true, formSubmissionId: true, photoFileIds: true, signatureFileId: true, documentFileIds: true, participants: true,
   flags: true, customData: true, role: true, noFixReason: true, customerName: true, workflowVersion: true, statusCategory: true,
+  checkInDistanceOver: true, checkInDistanceRounded: true, positionsHidden: true,
 };
 export const VISIT_RECORD_EXTRA_KEYS = Object.keys(RECORD_EXTRA_KEYS) as (keyof VisitRecordExtras)[];
 /**

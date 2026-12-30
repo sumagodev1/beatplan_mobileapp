@@ -174,6 +174,8 @@ export const FIELD_REASONS = [
   'BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN',
   // P11-C49: the visit was handed to someone else; the work was kept for the office
   'HANDED_OVER',
+  // PHASE11 §4.2d: a photo whose position the server could not take out, for somebody who may not see positions
+  'POSITION_NOT_REMOVABLE',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

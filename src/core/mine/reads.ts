@@ -9,11 +9,14 @@ const rows = <T>(item: z.ZodType<T>) =>
   z.array(z.unknown()).catch([]).transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data] : []; }));
 
 // ---- Customer photos (`GET /mobile/customers/:id/photos`) --------------------------------------------------------
+/** PHASE11 §4.2d: the position inside this photo could not be removed; closed to whoever may not see positions. */
+export const PHOTO_CLOSED = 'POSITION_NOT_REMOVABLE';
 /** `downloadUrl` lives a few minutes: kept in memory for the open screen only, never written to the phone. */
 export const customerPhotoSchema = z.object({
   fileId: z.string().min(1), purpose: z.string().catch(''), contentType: z.string().catch(''), createdAt: nStr,
-  downloadUrl: z.string().min(1), expiresAt: nStr,
-});
+  /** null with `reason` PHOTO_CLOSED: shown as a closed photo. Any other entry without a link is skipped, as before. */
+  downloadUrl: z.string().min(1).nullable(), expiresAt: nStr, reason: z.string().optional().catch(undefined),
+}).refine((p) => p.downloadUrl !== null || p.reason === PHOTO_CLOSED);
 export type CustomerPhoto = z.infer<typeof customerPhotoSchema>;
 export const customerPhotosSchema = z.object({ items: rows(customerPhotoSchema) });
 

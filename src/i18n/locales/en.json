@@ -302,6 +302,12 @@
     },
     "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later.",
     "tooManyFiles": "Too many files for one {{visit}}: at most {{photos}} photos and {{documents}} documents. Remove some, then send.",
+    "place": {
+      "exact": "Check-in {{distance}} from the {{customer}}",
+      "about": "Check-in about {{distance}} from the {{customer}}",
+      "over": "Check-in more than {{distance}} from the {{customer}}",
+      "hidden": "You can't see the exact place of the check-in."
+    },
     "noFix": {
       "blockTitle": "Location needed to check in",
       "flagTitle": "Check in without location?",
@@ -934,7 +940,8 @@
       "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
       "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in.",
       "HANDED_OVER": "This {{visit}} was handed to someone else. Your work was sent to the office and is kept.",
-      "HANDED_OVER_name": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept."
+      "HANDED_OVER_name": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept.",
+      "POSITION_NOT_REMOVABLE": "Only people who may see locations can open this photo."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "INSUFFICIENT_BALANCE_yearNotOpened": "Not enough {{leave}} balance: {{year}} has not started and its days are not added yet. Ask your admin to add the days for {{year}}.",
@@ -2499,6 +2506,7 @@
       "photosOffline": "Photos from the server need a connection.",
       "photosNone": "No photos yet.",
       "photoLabel": "Photo {{n}} of {{name}}, {{when}}. Opens it larger.",
+      "photoClosed": "Photo {{n}} of {{name}}, {{when}}.",
       "photoWaiting": "Photo waiting to upload",
       "photoFailed": "Photo could not be uploaded",
       "activity": "Activity",
