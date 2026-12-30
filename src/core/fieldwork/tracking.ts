@@ -48,6 +48,24 @@ export function queuedConsentStillCurrent(queued: TrackingConsentRequest | null 
   return versionOk && queued.policyHash === config.consent.policyHash;
 }
 
+/**
+ * P11-C85: does a consent given offline, still waiting to be sent, answer the server's refusal? `asked` = the refusal's
+ * details (the pair the server wants). A refusal without a pair (older server) leaves the waiting one its chance.
+ */
+export function waitingConsentAnswers(queued: TrackingConsentRequest | null | undefined, asked: unknown): boolean {
+  const pair = asked as { disclosureVersion?: string | null; policyHash?: string } | null | undefined;
+  if (!queued || !pair?.policyHash) return !!queued;
+  return queuedConsentStillCurrent(queued, { consent: { disclosureVersion: pair.disclosureVersion ?? null, policyHash: pair.policyHash } });
+}
+/**
+ * The stored policy after the server refused, while the new policy is not known: recording is off. The pair stays the one
+ * whose settings the phone can show; the new one comes with the next contact.
+ */
+export function switchedOffConfig(c: TrackingConfig, off: 'CONSENT_REQUIRED' | 'MODE_DISABLED'): TrackingConfig {
+  const consent = off === 'CONSENT_REQUIRED' ? { ...c.consent, required: true, accepted: false, acceptedAt: null } : c.consent;
+  return { ...c, mode: off === 'MODE_DISABLED' ? 'DISABLED' : c.mode, active: false, inactiveReason: off, consent };
+}
+
 /** Config with the consent marked accepted locally (offline acceptance waiting to be sent). */
 export function withLocalConsent(config: TrackingConfig, queued: TrackingConsentRequest | null | undefined): TrackingConfig {
   return queuedConsentStillCurrent(queued, config) ? { ...config, consent: { ...config.consent, accepted: true } } : config;

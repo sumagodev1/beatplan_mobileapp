@@ -75,6 +75,8 @@ let mocks: MockAdapters;
 let sent: string[] = [];
 const settle = () => new Promise((r) => setTimeout(r, 80));
 const stored = async () => (await trackingStore().since('2000-01-01T00:00:00.000Z', 100)).map((s) => s.t);
+const checkOut = () =>
+  jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ id: 'd1', date: '2026-12-22', checkInAt: day, checkInLat: 19.9, checkInLng: 73.7, checkOutAt: at(), checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' }) as never);
 const checkInAt = () => new Date(real() - 3 * 60 * MIN).toISOString();
 let day: string;
 
@@ -208,10 +210,25 @@ it('a check-out with the last known position: the point has the time it was take
   pass(2 * MIN);
   const taken = at(-90_000);
   jest.spyOn(mocks.location, 'current').mockResolvedValue({ lat: 19.9, lng: 73.7, accuracyM: 10, capturedAt: taken });
-  useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+  checkOut();
   await actions.syncTracking();
   await settle();
+  expect(os.registered).toBe(false);
   expect([...(await stored()), ...sent]).toContain(taken);
+});
+
+it.each([
+  ['tracking was switched off', { mode: 'DISABLED' }],
+  ['a new consent is needed', { active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } }],
+] as const)('%s: recording ends without a last position', async (_n, change) => {
+  pass(2 * MIN);
+  const taken = at(-90_000);
+  jest.spyOn(mocks.location, 'current').mockResolvedValue({ lat: 19.9, lng: 73.7, accuracyM: 10, capturedAt: taken });
+  useApp.setState({ trackingConfig: { ...CONFIG, ...change } as TrackingConfig });
+  await actions.syncTracking();
+  await settle();
+  expect(os.registered).toBe(false);
+  expect([...(await stored()), ...sent]).not.toContain(taken);
 });
 
 describe('the open day after a sign-out (said on the sign-in screens)', () => {

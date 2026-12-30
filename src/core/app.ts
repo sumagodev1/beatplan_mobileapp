@@ -105,7 +105,7 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
@@ -124,7 +124,7 @@ import { parseHandoverConflicts, type HandoverConflict } from './fieldwork/hando
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
 import { LOCAL_CORRECTIONS, type FieldRecordRow } from './fieldwork/records';
 import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
-import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
+import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, switchedOffConfig, waitingConsentAnswers, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
 import { createUnsentCache, NOTHING_UNSENT, queueChanged, unsentOf, type UnsentWork } from './unsent';
@@ -2940,8 +2940,8 @@ export const actions = {
       trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
-      trackingConfigReads += 1;
       await applyTrackingConfig(fetched);
+      trackingConfigReads += 1;
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
@@ -4168,8 +4168,13 @@ export const actions = {
     trackingDifference = difference;
     if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
       const reads = trackingConfigReads;
-      // it could not be read: asked again with the next upload
-      void actions.refreshTrackingConfig().then((c) => { if (reads === trackingConfigReads || !differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
+      const refusal = r.stoppedBy;
+      void actions.refreshTrackingConfig().then(async (c) => {
+        const unread = reads === trackingConfigReads;
+        // it could not be read: asked again with the next upload; until then the server's refusal counts
+        if (unread || !differsFrom(c)) trackingDifference = null;
+        if (unread && news && epoch === sessionEpoch) await noteTrackingOff(off as SwitchedOff, refusal, cfg);
+      }).catch(() => undefined);
     }
     if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
     await refreshGpsCounts();
@@ -5204,6 +5209,27 @@ function watchNotificationPermission(): () => void {
 /** The app is in front again a moment after the answer to the permission question. */
 const NOTICE_AFTER_MS = 700;
 
+/**
+ * The server refused positions (no valid consent, tracking switched off) and the policy that says so could not be read.
+ * Recording ends at once, as when the app is closed (headless.ts endRecording), and the stored policy says so. What was
+ * recorded stays on the phone. Only the server's own refusal leads here: a lost connection says nothing about consent.
+ * `known` = the policy the refusal was compared with: another one that came meanwhile is newer and stays.
+ */
+async function noteTrackingOff(off: SwitchedOff, refusal: unknown, known: TrackingConfig | null): Promise<void> {
+  const epoch = sessionEpoch;
+  if (off === 'CONSENT_REQUIRED') {
+    // storage that cannot be read: as with the closed app, recording is decided when it can
+    const answers = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id)
+      .then((q) => waitingConsentAnswers(q, (refusal as { details?: unknown } | null)?.details), () => true);
+    if (answers) return;
+  }
+  if (!known || get().trackingConfig !== known || get().session !== 'signedIn' || epoch !== sessionEpoch) return;
+  const next = switchedOffConfig(known, off);
+  set({ trackingConfig: next });
+  await sessionVault.setJSON(KEYS.trackingConfig, next).catch(() => undefined);
+  await actions.syncTracking().catch(() => undefined);
+}
+
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
   if (!config) {
@@ -6231,12 +6257,25 @@ function inTrackingTurn<T>(fn: (turn: number) => Promise<T>): Promise<T> {
   return run;
 }
 const trackingTurnCurrent = (turn: number) => turn === trackingTurnNo;
+/**
+ * Android test 1fd44bb: consent or policy ended a recording while the app is behind the screen. Nobody sees Home, so the
+ * person is told, as when the app is closed (headless.ts). Closes the window; the reason only for the one who closed it
+ * while it was still open, so it is told once, however many stops run (also one whose native module hangs).
+ */
+async function closedOpenWindow(reason: string): Promise<SwitchedOff | null> {
+  if ((reason !== 'CONSENT_REQUIRED' && reason !== 'MODE_DISABLED') || inFront()) return null;
+  const w = await loadTrackingWindow().catch(() => null);
+  if (!w?.active || (w.until !== null && Date.now() >= w.until)) return null;
+  return (await closeTrackingWindow(w).catch(() => false)) ? reason : null;
+}
 /** Recording ends without the native module (it hangs): the window closes, so no point is kept from here on. */
 async function trackingOffWithoutNative(reason: string) {
   trackingTurnNo += 1; // what still hangs starts nothing any more
   trackerKey = null;
+  const ended = await closedOpenWindow(reason);
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  if (ended) void noticeSwitchedOff(ended).catch(() => undefined);
   // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
   // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
   const mine = trackingTurnNo;
@@ -6273,22 +6312,20 @@ async function stopTracker(reason: string, turn: number) {
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
   if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
-  const before = await loadTrackingWindow().catch(() => null);
   const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
-  if (running && reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
+  // Not without a valid consent or a policy that allows it: then nothing new is recorded, not even a last position.
+  const mayRecord = reason !== 'LOGGED_OUT' && reason !== 'CONSENT_REQUIRED' && reason !== 'MODE_DISABLED';
+  if (running && mayRecord && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
   if (running || reason === 'LOGGED_OUT') await stopUpdates(() => trackingTurnCurrent(turn));
   if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
+  const ended = await closedOpenWindow(reason);
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
-  // Android test 1fd44bb: the policy changed while the app is behind the screen. Nobody sees Home, so the person is told,
-  // as when the app is closed (headless.ts); only by the stop that closed a window still open, so once.
-  if ((reason === 'CONSENT_REQUIRED' || reason === 'MODE_DISABLED') && !inFront() && before?.active && (before.until === null || Date.now() < before.until)) {
-    await noticeSwitchedOff(reason).catch(() => undefined);
-  }
+  if (ended) await noticeSwitchedOff(ended).catch(() => undefined);
   // Simulator round 3 T2: tracking ended — what waits goes now, in batches until none is left (later if offline).
   if (reason !== 'LOGGED_OUT') {
     await gpsBuffer().requestFlush().catch(() => undefined);
