@@ -13,6 +13,7 @@
  * parent record reached the server (dependency order "files after data", §10.3); one upload run at a time.
  */
 import { backoffDelayMs } from '../sync/backoff';
+import { sessionNumber } from '../api/refreshTurn';
 import { isAlreadySaved, isResultUnknown } from '../api/types';
 import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './contract';
 
@@ -220,6 +221,7 @@ export class FileUploadQueue {
   private async runOnce(force: boolean): Promise<FileUploadReport> {
     const report: FileUploadReport = { uploaded: 0, failed: 0, retrying: 0, missing: 0, waiting: 0 };
     const t = this.now();
+    const mine = sessionNumber();
     const all = (await this.deps.store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD').sort((a, b) => a.createdAt - b.createdAt);
     for (const f of all) {
       if (!force && f.nextAttemptAt > t) continue;
@@ -229,6 +231,11 @@ export class FileUploadQueue {
         continue;
       }
       await this.deps.store.update(f.id, { status: 'UPLOADING', updatedAt: this.now() });
+      // Signed out meanwhile: this person's files never go up under the next one; they wait as they were.
+      if (mine !== sessionNumber()) {
+        await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', updatedAt: this.now() });
+        return report;
+      }
       try {
         const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
         // Review H5: the same id is already READY with this hash (the app died after complete): nothing to send.

@@ -99,7 +99,7 @@ import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload }
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
-import { inRefreshTurn } from './api/refreshTurn';
+import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
@@ -529,7 +529,7 @@ async function syncDb() {
   return db;
 }
 function newSessionEpoch() {
-  sessionEpoch += 1;
+  sessionEpoch = raiseSessionNumber();
 }
 
 /** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
@@ -609,7 +609,7 @@ function learnYearRange(details: unknown): void {
   setYearRange(r, learnedAt + LEARNED_YEAR_RANGE_MS);
   void kv.setJSON(KEYS.yearRange, { minYear: r.minYear, maxYear: r.maxYear, learnedAt } satisfies LearnedYearRange).catch(() => undefined);
 }
-function onApiError(e: unknown, method?: string) {
+function onApiError(e: unknown, method?: string, late = false) {
   if (!(e instanceof ApiError)) return;
   if (e.code === 'VALIDATION_FAILED') learnYearRange(e.details);
   if (e.code === 'CHANNEL_NOT_ALLOWED' && method && !SESSION_LEVEL_CALLS.has(method)) return;
@@ -618,6 +618,8 @@ function onApiError(e: unknown, method?: string) {
     void actions.handleDeviceRevoked(wipe);
   } else if (e.code === 'FORCE_UPDATE_REQUIRED' || e.code === 'MAINTENANCE_BLOCKED') {
     blockFromServer(e.code, (e.details ?? undefined) as Record<string, unknown> | undefined);
+  } else if (late && !ending) {
+    // About a person who is signed out by now: the next one's session stays. (While it ends, the notice may still gain.)
   } else if (isMobileAccessForbidden(e.code, e.details) && get().session === 'signedIn') {
     // Review M5: the role lost the mobile access permission (it may keep the MOBILE channel): every /mobile/* route
     // answers 403, so nothing would ever sync. End the session like CHANNEL_NOT_ALLOWED; unsynced work stays encrypted.
@@ -659,16 +661,27 @@ function refreshTokens(): Promise<RefreshOutcome> {
 }
 async function refreshStoredToken(epoch: number): Promise<RefreshOutcome> {
   // Signed out (or someone else signed in) meanwhile: never resurrect old tokens, never use or end the new session.
-  const over = (): RefreshOutcome => ({ transient: new ApiError('CONFLICT', 'The session changed', true) });
+  const over = (): RefreshOutcome => ({ transient: sessionChanged() });
   if (epoch !== sessionEpoch) return over();
   const rt = await secure.get(KEYS.refreshToken);
   if (epoch !== sessionEpoch) return over();
   if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
   try {
     const tokens = await api.refresh(rt);
-    if (epoch !== sessionEpoch) return over();
-    await storeTokens(tokens.accessToken, tokens.refreshToken);
-    return { token: tokens.accessToken };
+    return await inStoreTurn(async () => {
+      const now = await secure.get(KEYS.refreshToken);
+      if (epoch !== sessionEpoch) return over();
+      if (now === rt) {
+        await writeTokens(tokens.accessToken, tokens.refreshToken);
+        return { token: tokens.accessToken };
+      }
+      // This answer took longer than its turn and the sending behind the screen refreshed meanwhile: its pair is the
+      // newer one, the server ends the session when the older one is used.
+      const newer = now ? await secure.get(KEYS.accessToken) : null;
+      if (epoch !== sessionEpoch || !newer) return over();
+      accessToken = newer;
+      return { token: newer };
+    });
   } catch (e) {
     if (epoch !== sessionEpoch) return over();
     if (!(e instanceof ApiError)) return { transient: new ApiError('NETWORK_ERROR', String(e), true) };
@@ -1102,7 +1115,8 @@ function asTransportError(e: unknown) {
   return new TransportError('NETWORK_ERROR', String(e));
 }
 
-async function storeTokens(access: string, refresh: string) {
+const storeTokens = (access: string, refresh: string) => inStoreTurn(() => writeTokens(access, refresh));
+async function writeTokens(access: string, refresh: string) {
   accessToken = access;
   await secure.set(KEYS.accessToken, access);
   await secure.set(KEYS.refreshToken, refresh);
@@ -3963,6 +3977,7 @@ export const actions = {
   /** Uploads waiting samples when due (or `force`), in idempotent batches; the buffer keeps anything not answered. */
   async uploadGps(force = false) {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
+    const epoch = sessionEpoch;
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
@@ -3974,7 +3989,9 @@ export const actions = {
     await reconcileTrackingHold().catch(() => undefined);
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
+    // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
+      if (epoch !== sessionEpoch) throw sessionChanged();
       const answer = await api.trackingBatch(b);
       off = answer.active ? null : answer.inactiveReason;
       return answer;

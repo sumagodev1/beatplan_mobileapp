@@ -1,4 +1,5 @@
 import { createHttpClient, type HttpContext } from '../core/api/http';
+import { raiseSessionNumber } from '../core/api/refreshTurn';
 import { ApiError } from '../core/api/types';
 
 function res(status: number, body: unknown) {
@@ -86,5 +87,31 @@ describe('http client', () => {
     await expect(createHttpClient(c).request('/x')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
     expect(refresh).not.toHaveBeenCalled();
     expect(c.onBlocked).toHaveBeenCalledWith('UNAUTHENTICATED', { reason: 'SESSION_REVOKED' });
+  });
+
+  it.each([
+    ['hangs for ever', () => new Promise(() => undefined)],
+    ['is cut off by the abort', (signal: AbortSignal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted'))))],
+  ])('the headers come and the body %s → TIMEOUT that can be tried again, not an empty answer', async (_n, body) => {
+    const f = jest.fn(async (_u: string, init: RequestInit) => ({ status: 200, json: () => body(init.signal as AbortSignal) }) as unknown as Response);
+    await expect(createHttpClient(ctx(f as unknown as jest.Mock, { timeoutMs: 30 })).request('/x')).rejects.toMatchObject({ code: 'TIMEOUT', retryable: true });
+  });
+  it('a body that is not JSON: the status decides, as before', async () => {
+    const f = jest.fn(async () => ({ status: 502, json: async () => { throw new SyntaxError('<html>'); } }) as unknown as Response);
+    await expect(createHttpClient(ctx(f)).request('/x')).rejects.toMatchObject({ code: 'NETWORK_ERROR', retryable: true, status: 502 });
+  });
+
+  it('someone else signed in while the refresh ran: the call is not repeated with their token', async () => {
+    const f = jest.fn(async () => e401());
+    const c = ctx(f, { refresh: async () => { raiseSessionNumber(); return { token: 'next person' }; } });
+    await expect(createHttpClient(c).request('/x', { method: 'POST', body: { of: 'the first person' } })).rejects.toMatchObject({ code: 'CONFLICT', retryable: true });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  it.each([undefined, { reason: 'SESSION_REVOKED' }])('a 401 that comes after the session changed neither refreshes nor ends the new one (%p)', async (details) => {
+    const refresh = jest.fn();
+    const c = ctx(jest.fn(async () => { raiseSessionNumber(); return e401('UNAUTHENTICATED', details); }), { refresh });
+    await expect(createHttpClient(c).request('/x')).rejects.toMatchObject({ code: 'CONFLICT', retryable: true });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(c.onBlocked).not.toHaveBeenCalled();
   });
 });

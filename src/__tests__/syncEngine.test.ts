@@ -97,6 +97,21 @@ describe('SyncEngine', () => {
     expect((await engine.syncNow()).accepted).toBe(1);
   });
 
+  it('the person signed out during a push (core/api/http.ts "The session changed"): the change waits and goes once when they are back', async () => {
+    const { engine, server, store } = setup();
+    const push = server.transport.push;
+    server.transport.push = async () => { throw new TransportError('CONFLICT', 'The session changed', true); };
+    await engine.enqueue({ entity: 'customer', entityId: 'c1', op: 'CREATE', payload: {}, baseVersion: null });
+    await engine.syncNow();
+    expect((await store.listAll())[0]).toMatchObject({ status: 'QUEUED', lastErrorCode: 'CONFLICT' });
+    server.transport.push = push;
+    await engine.recoverAfterRestart(); // every sign-in does this
+    await engine.syncNow({ force: true });
+    await engine.syncNow({ force: true });
+    expect(server.applied).toHaveLength(1);
+    expect((await store.listAll())[0]!.status).toBe('SYNCED');
+  });
+
   it('force sync (user tapped Sync now) ignores backoff', async () => {
     const { engine, server } = setup({ now: () => 5 });
     server.setMode('down');

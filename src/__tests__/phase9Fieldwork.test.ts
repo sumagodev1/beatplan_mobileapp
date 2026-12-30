@@ -10,6 +10,7 @@ import { describeError } from '../core/api/errorText';
 import { createMockFieldwork, MOCK_TRACKING_REVISION_KEY } from '../core/api/mockFieldwork';
 import { clockOffsetMs, clockSkewMinutes, clockToleranceMin, DEFAULT_CLOCK_SKEW_TOLERANCE_MIN } from '../core/fieldwork/clock';
 import { evidenceFlagOf, parseNotificationItems, parseTrackingConfig, teamOf, trackingOf, type NotificationItem, type TrackingConfig } from '../core/fieldwork/contract';
+import { raiseSessionNumber } from '../core/api/refreshTurn';
 import { FileReadError, FileUploadQueue, fileCounts, MemoryFileRefStore, type FileTransport } from '../core/fieldwork/files';
 import { linkOf, markReadLocally, mergeNotifications, mockPushToken, pushTokenNeedsRegistration, unreadOf } from '../core/fieldwork/notifications';
 import { cancelOp, correctionOp, expenseActionOp, expenseDraftOp, FieldOpError, leaveRequestOp, taskActionOp } from '../core/fieldwork/ops';
@@ -278,6 +279,19 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     expect((await q.run()).uploaded).toBe(1);
     expect(calls).toEqual(['presign:f1', 'put:f1', 'complete:f1']);
     expect((await store.get('f1'))?.status).toBe('UPLOADED');
+  });
+  it('signed out while the first of two goes up: the second never goes under the next person; the first person back, it goes up once', async () => {
+    let signedOut = false;
+    const { store, q, calls } = setup({ async put() { if (!signedOut) raiseSessionNumber(); signedOut = true; } });
+    await q.add(file('f1'));
+    await q.add(file('f2'));
+    await q.run();
+    expect(calls.filter((c) => c.startsWith('presign'))).toHaveLength(1);
+    expect((await store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD')).toHaveLength(1);
+    await q.run();
+    await q.run();
+    expect(calls.filter((c) => c.startsWith('presign')).sort()).toEqual(['presign:f1', 'presign:f2']);
+    expect((await store.listAll()).every((f) => f.status === 'UPLOADED')).toBe(true);
   });
   it('file gone from the phone → LOCAL_MISSING (kept, shown as evidence missing)', async () => {
     const { store, q } = setup({ async put() { throw new FileReadError(); } });
