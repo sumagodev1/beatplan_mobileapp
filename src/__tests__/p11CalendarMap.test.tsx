@@ -20,7 +20,7 @@ import type { Bootstrap } from '../core/api/contracts';
 import {
   basisKey, calendarQuery, monthGrid, monthOf, parseCalendar, shiftMonth, targetOf, weekdayOrder, type CalendarAnswer,
 } from '../core/insights/calendar';
-import { DEFAULT_MAP_LAYERS, layerMapQuery, parseLayerMap, pinsOf, type LayerMapAnswer } from '../core/insights/layerMap';
+import { canSeeLayerMap, DEFAULT_MAP_LAYERS, layerMapQuery, parseLayerMap, pinsOf, type LayerMapAnswer } from '../core/insights/layerMap';
 import { linesOf, outlinesOf } from '../ui/map/LayerMap';
 import { isNavScreenAllowed } from '../ui/navItems';
 import CalendarRoute from '../app/(app)/calendar';
@@ -233,6 +233,9 @@ describe('calendar screen', () => {
     expect(screen.queryByTestId('calendar-show-map')).toBeNull();
     act(() => useApp.setState({ bootstrap: boot(['portal.mobile.access', 'beat.record.view']) }));
     expect(screen.getByTestId('calendar-show-map')).toBeTruthy();
+    // review of aa73a9e: the key alone is not enough, the module of the layer is needed too
+    act(() => useApp.setState({ bootstrap: { ...boot(['portal.mobile.access', 'plan.record.view']), modules: ['visits', 'customers'] } as never }));
+    expect(screen.queryByTestId('calendar-show-map')).toBeNull();
   });
   it('P5: from the own calendar the map is asked for the own places (never the whole scope as "mine")', async () => {
     useApp.setState({ me: { ...(useApp.getState().me ?? {}), user: { ...(useApp.getState().me?.user ?? {}), id: 'u-me' } } } as never);
@@ -433,6 +436,22 @@ describe('P3 review', () => {
 
 describe('map layers screen', () => {
   beforeEach(() => useLocalSearchParams.mockReturnValue({ date: DAY, userId: 'u-1', name: 'Rahul Patil' }));
+  it('review of aa73a9e: a layer needs its key and its module, as on the server; territories and geofences have none', () => {
+    const can = (key: string, modules: string[]) => canSeeLayerMap({ ...boot([key]), modules } as never);
+    for (const [key, module] of [['customer.record.view', 'customers'], ['plan.record.view', 'beat_planning'], ['visit.record.view', 'visits'], ['beat.record.view', 'beat_planning']] as const) {
+      expect([key, can(key, [module]), can(key, MODULES.filter((m) => m !== module))]).toEqual([key, true, false]);
+    }
+    for (const key of ['territory.node.view', 'geofence.record.view']) expect([key, can(key, [])]).toEqual([key, true]);
+    expect(can('task.record.view', MODULES)).toBe(false);
+  });
+  it('opened without any layer to see: says so, and asks the server for nothing', async () => {
+    useApp.setState({ bootstrap: { ...boot(['portal.mobile.access', 'plan.record.view']), modules: ['visits'] } as never });
+    (actions.layerMap as jest.Mock).mockClear();
+    render(<LayerMapRoute />);
+    expect(screen.getByTestId('permission-denied')).toBeTruthy();
+    expect(screen.queryByTestId('layer-map-screen')).toBeNull();
+    expect(actions.layerMap).not.toHaveBeenCalled();
+  });
   it('each layer as a list, asked for that person and day', async () => {
     render(<LayerMapRoute />);
     expect(await screen.findByTestId('layer-map-list-customers')).toBeTruthy();
