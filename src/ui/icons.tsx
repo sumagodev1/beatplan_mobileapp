@@ -67,6 +67,7 @@ const ICONS = {
   approvals: { ios: 'checkmark.seal.fill', android: 'approval' },
   history: { ios: 'clock.arrow.circlepath', android: 'history' },
   target: { ios: 'target', android: 'track_changes' },
+  chart: { ios: 'chart.bar.fill', android: 'bar_chart' },
   issue: { ios: 'exclamationmark.bubble.fill', android: 'report' },
   chat: { ios: 'bubble.left.and.bubble.right.fill', android: 'forum' },
   edit: { ios: 'pencil', android: 'edit' },

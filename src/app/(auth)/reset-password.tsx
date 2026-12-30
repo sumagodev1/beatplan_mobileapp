@@ -5,7 +5,7 @@ import { formatMobile } from '../../config/phone';
 import { actions, useApp } from '../../core/app';
 import { policyFailures } from '../../core/api/errorText';
 import { ApiError, detailNumber } from '../../core/api/types';
-import { makeResetPasswordSchema, validate, type FieldErrors } from '../../validation/schemas';
+import { makeResetPasswordSchema, validate, withoutField, type FieldErrors } from '../../validation/schemas';
 import { resolvePasswordPolicy } from '../../validation/password';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError, PasswordField, PasswordRules } from '../../ui/authComponents';
@@ -92,7 +92,10 @@ export default function ResetPassword() {
         autoComplete="sms-otp"
         maxLength={6}
         value={otp}
-        onChangeText={setOtp}
+        onChangeText={(v) => {
+          setOtp(v);
+          setErrors((e) => withoutField(e, 'otp'));
+        }}
         error={fieldError('otp')}
       />
       {hadExpiry ? (
@@ -109,7 +112,11 @@ export default function ResetPassword() {
         textContentType="newPassword"
         autoComplete="new-password"
         value={newPassword}
-        onChangeText={setNewPassword}
+        onChangeText={(v) => {
+          setNewPassword(v);
+          // the confirmation is checked against it: its message goes too
+          setErrors((e) => withoutField(e, 'newPassword', 'confirmPassword'));
+        }}
         error={fieldError('newPassword')}
       />
       <PasswordRules password={newPassword} policy={policy} highlight={serverRules} />
@@ -119,7 +126,10 @@ export default function ResetPassword() {
         textContentType="newPassword"
         autoComplete="new-password"
         value={confirmPassword}
-        onChangeText={setConfirmPassword}
+        onChangeText={(v) => {
+          setConfirmPassword(v);
+          setErrors((e) => withoutField(e, 'confirmPassword'));
+        }}
         onSubmitEditing={submit}
         error={fieldError('confirmPassword')}
       />

@@ -9,7 +9,7 @@ import { Linking, Platform, Pressable, Text, TurboModuleRegistry, View } from 'r
 import { useTranslation } from 'react-i18next';
 import { env } from '../../config/env';
 import { useApp } from '../../core/app';
-import { hasPosition, mapSupport, OSM_COPYRIGHT_URL, regionOf, thinTrack, tilesReachable, type LatLng, type MapPoint, type MapSupport } from '../../core/map/provider';
+import { hasPosition, mapSupport, OSM_COPYRIGHT_URL, outlinePoints, regionOf, thinTrack, tilesReachable, type LatLng, type MapLine, type MapOutline, type MapPoint, type MapSupport } from '../../core/map/provider';
 import { Body, Button, Card, Choice, Loading } from '../components';
 import { InfoNotice } from '../moduleGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
@@ -107,10 +107,13 @@ class MapBoundary extends Component<{ onError: () => void; children: ReactNode }
 }
 
 /** Points without a position are not drawn; the screen says how many (`missing`) and the list has them all. */
-export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }: {
+export function PlaceMap({ points, track, outlines, lines, missing = 0, onOpen, onFail, testID }: {
   points: readonly MapPoint[];
   /** Route line, oldest first. */
   track?: readonly LatLng[];
+  /** P3 map layers: outlines (territories, geofences) and lines (beats), drawn under the pins. */
+  outlines?: readonly MapOutline[];
+  lines?: readonly MapLine[];
   missing?: number;
   /** Opens the tapped place (a button on its card, never the pin alone). */
   onOpen?: { title: string; go: (id: string) => void };
@@ -132,7 +135,7 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
   const drawn = points.filter(hasPosition);
   const line = track ? thinTrack(track.filter(hasPosition)) : undefined;
   // The first region only: a refresh must not move the map under the user's finger.
-  const [region] = useState(() => regionOf([...drawn, ...(line ?? [])]));
+  const [region] = useState(() => regionOf([...drawn, ...(line ?? []), ...outlinePoints(outlines, lines)]));
   const place = drawn.find((p) => p.id === selected) ?? null;
 
   // Screens pass a new function on every render: the wait counts from opening the map, not from the last render.
@@ -170,7 +173,7 @@ export function PlaceMap({ points, track, missing = 0, onOpen, onFail, testID }:
         <View style={{ flex: 1 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <MapBoundary onError={onFail}>
             <Suspense fallback={<Loading />}>
-              <NativeMap region={region} points={drawn} track={line} tileUrl={tileUrl} onReady={signal === 'ready' ? there : () => undefined} onLoaded={signal === 'loaded' ? there : undefined} onSelect={setSelected} />
+              <NativeMap region={region} points={drawn} track={line} outlines={outlines} lines={lines} tileUrl={tileUrl} onReady={signal === 'ready' ? there : () => undefined} onLoaded={signal === 'loaded' ? there : undefined} onSelect={setSelected} />
             </Suspense>
           </MapBoundary>
         </View>

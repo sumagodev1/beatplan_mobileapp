@@ -86,6 +86,7 @@ import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPerio
 import { changeRequestBody, planHasWork, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
+import { leftDraftKind, visitOfDraft, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, VISIT_LEFT_ENTITY, type LeftDraft } from './fieldwork/leftDrafts';
 import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
@@ -108,6 +109,9 @@ import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
+import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
+import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
+import { parseTeamFigures, peopleRequest, TEAM_FIGURE_CODES_FALLBACK, TEAM_FIGURES_PERMISSIONS, teamOptionsQuery, valuesRequest, type TeamFiguresQuery } from './insights/teamFigures';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
   daySummarySchema, expenseDistanceSchema, parseAttendanceHistory, parseCorrections, parseExpensePolicy, parseFilePurposes, parseMobileLeave,
@@ -1048,7 +1052,9 @@ async function settleHandedOver(): Promise<number> {
   const refetch = new Set<PullDataset>();
   for (const r of new Map(settled.map((o) => [`${o.entity}:${o.entityId}`, o])).values()) {
     if ((await engine.unsyncedOpsFor(r.entityId)).length) continue;
-    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId);
+    // P11-M71: who has the visit now, kept beside a draft typed for it (the Sync centre names them)
+    const to = (r.lastErrorDetails as { toUserName?: unknown } | null | undefined)?.toUserName;
+    await syncRepos.applier.forgetRecord?.(r.entity, r.entityId, typeof to === 'string' && to.trim() ? to.trim() : null);
     const ds = DISCARD_REFETCH[r.entity];
     if (ds) refetch.add(ds);
   }
@@ -3538,6 +3544,70 @@ export const actions = {
   teamLive: () => cachedRead('teamLive', teamAllowed(TEAM_LIVE_KEYS), () => api.teamLive(), (r) => parseOr(teamLiveSchema, r)),
   /** §11.9.2 Home card: counts of the whole team (no names, no positions). */
   teamSummary: () => cachedRead('teamSummary', teamAllowed(TEAM_LIVE_KEYS), () => api.teamSummary(), (r) => parseOr(teamSummarySchema, r)),
+  /**
+   * PHASE11 P2 Team figures: tiles and the first page of people, one copy per period and team. The copy carries the
+   * authz version in its key, so a copy from before a role or scope change is never shown (§10 "never after a scope
+   * change"). A list that is not open (403 / 404) leaves the tiles standing.
+   */
+  teamFigures: (q: TeamFiguresQuery) =>
+    cachedRead(
+      `teamFigures:${get().bootstrap?.authzVersion ?? 0}:${q.period}:${q.teamId ?? ''}`,
+      teamAllowed(TEAM_FIGURES_PERMISSIONS),
+      async () => {
+        const codes = TEAM_FIGURE_CODES_FALLBACK;
+        const values = await api.kpiValues(valuesRequest(q, codes));
+        const shown = values.items.map((i) => i.code);
+        const people = shown.length
+          ? await api.kpiBreakdown(peopleRequest(q, shown)).catch((e: unknown) => {
+              if (isNoAccess(e)) return null;
+              throw e;
+            })
+          : null;
+        return { values, people };
+      },
+      parseTeamFigures,
+    ),
+  /** The next page of people (online only, not kept). */
+  teamPeoplePage: (q: TeamFiguresQuery, codes: readonly string[], page: number) => online(() => api.kpiBreakdown(peopleRequest(q, codes, page))),
+  /** Teams the caller may filter by (§8.2b); online only. */
+  teamFilterOptions: (search?: string | null) => online(() => api.filterOptions(teamOptionsQuery(TEAM_FIGURE_CODES_FALLBACK, search))),
+  /**
+   * PHASE11 P3 calendar (§7.1, §10): the last answer per own month is kept on the phone and shown offline with
+   * the time it was read. The authz version is in its key, so a copy from before a role or scope change is never shown;
+   * a no-access answer (403 / 404) removes it (cachedRead).
+   */
+  calendar: (month: string, userId: string | null) =>
+    // P3 review P3 (§10): only the own months are kept for offline; another person's calendar is online only, so
+    // six colleagues never push the own month out of the kept copies.
+    userId && userId !== get().me?.user.id
+      ? online(() => api.calendar(calendarQuery(month, userId))).then(
+          (raw) => { const data = parseCalendar(raw); return data ? { cached: { data, fetchedAt: Date.now() } } : { cached: null, error: new ApiError('INTERNAL_ERROR', 'Unreadable answer', true) }; },
+          (error: unknown) => ({ cached: null, error }),
+        )
+      : cachedRead(`calendar:${get().bootstrap?.authzVersion ?? 0}:me:${month}`, true, () => api.calendar(calendarQuery(month, null)), parseCalendar),
+  /** People the caller may open the calendar or map of (§8.2b); online only. */
+  placePeople: (surface: 'CALENDAR' | 'MAP', search?: string | null) => online(() => api.filterOptions(personOptionsQuery(surface, search))),
+  /**
+   * PHASE11 P3 map layers (§7.2, §10): only the own day is kept on the phone (per day and layers), as the calendar's
+   * months; another person's map and the map of the whole team are online only, and copies of them kept by an earlier
+   * build are removed (P3 review should 2: colleagues' positions do not stay on the phone). Offline, a kept copy of the
+   * same day that holds every asked layer answers with those layers (should 3).
+   */
+  layerMap: async (layers: readonly MapLayer[], date: string, userId: string | null) => {
+    await forgetOthersMaps().catch(() => undefined);
+    if (userId !== get().me?.user.id)
+      return online(() => api.layerMap(layerMapQuery(layers, date, userId))).then(
+        (raw) => {
+          const data = parseLayerMap(raw);
+          return data ? { cached: { data, fetchedAt: Date.now() } } : { cached: null, error: new ApiError('INTERNAL_ERROR', 'Unreadable answer', true) };
+        },
+        (error: unknown) => ({ cached: null, error }),
+      );
+    const prefix = `layerMap:${get().bootstrap?.authzVersion ?? 0}:me:${date}:`;
+    const r = await cachedRead(`${prefix}${layers.join(',')}`, true, () => api.layerMap(layerMapQuery(layers, date, userId)), parseLayerMap);
+    if (r.cached || !(r.error instanceof ApiError) || r.error.code !== 'NETWORK_ERROR') return r;
+    return { cached: await keptMapWith(prefix, layers), error: r.error };
+  },
   memberDay: (userId: string, date: string) =>
     cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
   liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),
@@ -3793,6 +3863,45 @@ export const actions = {
   pruneDeadDrafts: () => pruneDeadDrafts(),
   async discardDraft(key: string) {
     await repos.fieldRecords.remove(DRAFT_ENTITY, key).catch(() => undefined);
+  },
+  /**
+   * P11-M71: drafts typed for visits that are not on this phone any more (handed to somebody else, or no longer sent),
+   * newest first. A visit that came back is the draft's owner again: it leaves this list (and what was kept about it
+   * goes). Nothing here is sent or deleted by itself.
+   */
+  async leftVisitDrafts(): Promise<LeftDraft[]> {
+    const [left, drafts] = await Promise.all([repos.fieldRecords.list(VISIT_LEFT_ENTITY), repos.fieldRecords.list(DRAFT_ENTITY)]);
+    const out: LeftDraft[] = [];
+    const byVisit = new Map(left.map((row) => [row.id, row]));
+    const listed = new Set<string>();
+    for (const d of drafts) {
+      const k = leftDraftKind(d.id);
+      const visitId = visitOfDraft(d.id);
+      if (!k || !visitId || (await repos.visits.get(visitId))) continue;
+      listed.add(visitId);
+      const savedAt = (d.record as { savedAt?: unknown }).savedAt;
+      out.push({ ...parseVisitLeft(visitId, byVisit.get(visitId)?.record), draftKey: d.id, kind: k.kind, formKey: k.formKey, savedAt: typeof savedAt === 'number' ? savedAt : null });
+    }
+    for (const row of left) if (!listed.has(row.id)) await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, row.id).catch(() => undefined);
+    return out.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+  },
+  /** P11-M71: one such draft, read only; null when it is gone or its visit is back (then it opens on the visit). */
+  async leftVisitDraft(key: string): Promise<(LeftDraft & { values: Record<string, unknown>; files: NewFileRef[] }) | null> {
+    const entry = (await actions.leftVisitDrafts()).find((d) => d.draftKey === key);
+    const draft = entry ? await actions.loadDraft(key) : null;
+    return entry && draft ? { ...entry, values: draft.values, files: draft.files } : null;
+  },
+  /** P11-M71: "Discard" (after the question): the draft and what was kept about its visit go; logged. Offline too. */
+  async discardLeftVisitDraft(key: string): Promise<boolean> {
+    const entry = (await actions.leftVisitDrafts()).find((d) => d.draftKey === key);
+    if (!entry) return false;
+    await actions.discardDraft(key);
+    await syncRepos.opLog
+      .add('DISCARDED_LEFT_DRAFT', { operationId: `left-draft:${key}`, entity: 'visit', entityId: entry.visitId, payload: { draftKey: key, kind: entry.kind } }, { userId: get().bootstrap?.user.id ?? null })
+      .catch(() => undefined);
+    if (!(await actions.leftVisitDrafts()).some((d) => d.visitId === entry.visitId)) await repos.fieldRecords.remove(VISIT_LEFT_ENTITY, entry.visitId).catch(() => undefined);
+    set((s) => ({ dataVersion: s.dataVersion + 1 }));
+    return true;
   },
   /** Field records of an entity with their local sync state (waiting / failed / conflict stay visible). */
   async fieldRecordsWithSync(entity: string): Promise<{ row: FieldRecordRow; sync: LocalSyncInfo | null }[]> {
@@ -5279,6 +5388,25 @@ async function storedExpenseCurrency(date: string): Promise<string | null> {
   }
   return null;
 }
+/** Kept maps of other people or of the whole team (kept before P3 review should 2) leave the phone. */
+async function forgetOthersMaps() {
+  const list = (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:layerMap:`).catch(() => null)) ?? [];
+  for (const key of list) if (key.split(':')[2] !== 'me') await forgetRead(key);
+}
+/** A kept own map of the same day and rights that holds every asked layer, cut to them (offline only). */
+async function keptMapWith(prefix: string, layers: readonly MapLayer[]): Promise<CachedRead<LayerMapAnswer> | null> {
+  const list = (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:layerMap:`).catch(() => null)) ?? [];
+  for (const key of list) {
+    if (!key.startsWith(prefix)) continue;
+    const held = key.slice(prefix.length).split(',');
+    if (!layers.every((l) => held.includes(l))) continue;
+    const raw = await sessionVault.getJSON<{ data: unknown; fetchedAt: number }>(FIELD_READ_PREFIX + key).catch(() => null);
+    const data = raw ? parseLayerMap(raw.data) : null;
+    if (!raw || !data) continue;
+    return { data: cutLayers(data, layers), fetchedAt: raw.fetchedAt };
+  }
+  return null;
+}
 async function forgetRead(key: string) {
   await sessionVault.remove(FIELD_READ_PREFIX + key);
   const indexKey = `${FIELD_READ_PREFIX}index:${key.slice(0, key.indexOf(':') + 1)}`;
@@ -5361,7 +5489,7 @@ function assertOwnPlan(): void {
 
 // ---- PHASE10 N.10 helpers ----
 /** Local entity of form drafts (never synced, never pulled; wiped with the database). */
-const DRAFT_ENTITY = 'form_draft';
+const DRAFT_ENTITY = VISIT_FORM_DRAFT_ENTITY;
 /** Draft key of a form context: `record:<entityKey>:<id|new>` / `form:<formKey>:<context|new>`. */
 export function draftKey(kind: 'record' | 'form' | 'expense' | 'visit' | 'leave' | 'plan', key: string, id: string): string {
   return `${kind}:${key}:${id}`;

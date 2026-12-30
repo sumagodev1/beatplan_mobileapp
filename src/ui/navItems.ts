@@ -15,6 +15,7 @@ import { teamOf } from '../core/fieldwork/contract';
 import type { Labels, NavItem } from '../core/api/contracts';
 import { isModuleEnabled, type ModuleKey, type ModuleSet } from '../core/modules';
 import type { IconName } from './icons';
+import { TEAM_FIGURES_PERMISSIONS } from '../core/insights/teamFigures';
 import { MOBILE_MAX_TABS, seedMobileNavigation } from '../core/navigationSeed';
 
 /** A screen the app can open from navigation. `tab` = route name in the tabs navigator (else a stack route). */
@@ -71,6 +72,10 @@ export const APP_SCREENS: Record<string, AppScreen> = {
   map: { key: 'map', href: '/(app)/map', icon: 'map', labelKey: 'map.title', testID: 'tab-map', module: 'gps_tracking', anyOf: phase9GateSet('mobile.tracking') },
   activity: { key: 'activity', href: '/(app)/activity', icon: 'history', labelKey: 'activity.title', testID: 'tab-activity' },
   settings: { key: 'settings', href: '/(app)/settings', icon: 'settings', labelKey: 'settings.title', testID: 'tab-settings' },
+  // PHASE11 P2: either surface key (navigation seed `team-figures`); the server decides each figure's scope.
+  'team-figures': { key: 'team-figures', href: '/(app)/team-figures', icon: 'chart', labelKey: 'insights.teamFigures', testID: 'tab-team-figures', anyOf: TEAM_FIGURES_PERMISSIONS },
+  // PHASE11 P3: own calendar, no key (navigation seed `calendar`); each layer is checked on the server.
+  calendar: { key: 'calendar', href: '/(app)/calendar', icon: 'calendar', labelKey: 'insights.calendar', testID: 'tab-calendar' },
 };
 
 /** At most N bottom tabs (surface MOBILE_TAB maxItems, platform data; BUILD_GUIDE J.3); extra items → drawer. */

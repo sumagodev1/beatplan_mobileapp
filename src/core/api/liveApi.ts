@@ -3,6 +3,10 @@ import type { HttpClient } from './http';
 import type { BeatplanApi } from './contracts';
 import { createLiveMineApi } from '../mine/api';
 import { createLiveTeamApi } from '../team/api';
+import { kpiValuesSchema } from '../insights/kpi';
+import { parseBreakdown, parseFilterOptions } from '../insights/teamFigures';
+import { parseCalendar } from '../insights/calendar';
+import { parseLayerMap } from '../insights/layerMap';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, approvalCountSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
@@ -88,6 +92,31 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const t = parseMyTargets(await http.request<unknown>('/mobile/targets/me', { query: { periodKind } }));
       if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
       return t;
+    },
+    async kpiValues(body) {
+      const v = kpiValuesSchema.safeParse(await http.request<unknown>('/mobile/kpis/values', { method: 'POST', body }));
+      if (!v.success) throw new ApiError('UNKNOWN', 'Invalid KPI values payload', true);
+      return v.data;
+    },
+    async kpiBreakdown(body) {
+      const b = parseBreakdown(await http.request<unknown>('/mobile/kpis/breakdown', { method: 'POST', body }));
+      if (!b) throw new ApiError('UNKNOWN', 'Invalid KPI breakdown payload', true);
+      return b;
+    },
+    async filterOptions(q) {
+      const o = parseFilterOptions(await http.request<unknown>('/mobile/filter-options', { query: q }));
+      if (!o) throw new ApiError('UNKNOWN', 'Invalid filter options payload', true);
+      return o;
+    },
+    async calendar(q) {
+      const c = parseCalendar(await http.request<unknown>('/mobile/calendar', { query: q }));
+      if (!c) throw new ApiError('UNKNOWN', 'Invalid calendar payload', true);
+      return c;
+    },
+    async layerMap(q) {
+      const m = parseLayerMap(await http.request<unknown>('/mobile/map', { query: q }));
+      if (!m) throw new ApiError('UNKNOWN', 'Invalid map payload', true);
+      return m;
     },
     async planChangeRequest(planId, body, operationId) {
       return parseChangeRequestRow(await http.request<unknown>(`/mobile/plans/${encodeURIComponent(planId)}/change-requests`, { method: 'POST', body, idempotencyKey: operationId }));

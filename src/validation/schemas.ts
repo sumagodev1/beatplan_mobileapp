@@ -168,6 +168,14 @@ export const visitMissedSchema = visitMissedSchemaFor((code) => code === OTHER_C
 
 export type FieldErrors = Record<string, { key: string; params?: Record<string, unknown> }>;
 
+/** Release test 230ef76: a field's message goes as soon as that field changes (the same object when it has none). */
+export function withoutField(errors: FieldErrors, ...fields: string[]): FieldErrors {
+  if (!fields.some((f) => f in errors)) return errors;
+  const next = { ...errors };
+  for (const f of fields) delete next[f];
+  return next;
+}
+
 /** Flatten zod issues to { field: { key, params } } for inline errors. */
 export function validate<T extends z.ZodType>(schema: T, input: unknown): { ok: true; data: z.output<T> } | { ok: false; errors: FieldErrors } {
   const res = schema.safeParse(input);

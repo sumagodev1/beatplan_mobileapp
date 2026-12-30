@@ -10,6 +10,7 @@ import { MASTER_LIST } from '../../../core/masterLists';
 import { FILE_UNCONFIRMED_NOTE_AFTER, fileReasonKey } from '../../../core/fieldwork/files';
 import { DEPENDENCY_REFUSED, handedOver, handedOverSeen, isHeldOp, type OutboxOperation } from '../../../core/sync/types';
 import type { HandoverConflict } from '../../../core/fieldwork/handover';
+import { leftDraftKindKey, leftDraftOwnerKey, type LeftDraft } from '../../../core/fieldwork/leftDrafts';
 import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { attendanceRefused } from '../../../core/sync/dayCheckIn';
@@ -940,12 +941,16 @@ function HandoverConflictsCard() {
   const lastSyncAt = useApp((s) => s.lastSyncAt);
   const read = useCachedRead(() => (visits ? actions.handoverConflicts() : Promise.resolve({ cached: null })), [visits, lastSyncAt]);
   const rows: HandoverConflict[] = read.data ?? [];
-  if (!visits || !rows.length) return null;
+  // P11-M71: drafts typed for visits that left this phone (local, offline too)
+  const left = useLocalQuery(() => (visits ? actions.leftVisitDrafts() : Promise.resolve([] as LeftDraft[])), [visits]);
+  const drafts = left.data ?? [];
+  if (!visits || (!rows.length && !drafts.length)) return null;
   return (
     <Card testID="sync-handover-conflicts">
       <Body style={{ fontWeight: '700' }}>{t('sync.handoverList.title')}</Body>
-      <Body muted>{t('sync.handoverList.help')}</Body>
-      <AsOfNotice testID="sync-handover-conflicts-as-of" fetchedAt={read.fetchedAt} error={read.error} />
+      {drafts.length ? <LeftDraftLines drafts={drafts} /> : null}
+      {rows.length ? <Body muted>{t('sync.handoverList.help')}</Body> : null}
+      {rows.length ? <AsOfNotice testID="sync-handover-conflicts-as-of" fetchedAt={read.fetchedAt} error={read.error} /> : null}
       {rows.map((r) => {
         const mine = r.submittedBy.id === me;
         const customer = r.customerName ?? t('common.notAvailable');
@@ -960,6 +965,39 @@ function HandoverConflictsCard() {
         );
       })}
     </Card>
+  );
+}
+
+/**
+ * P11-M71: a draft typed for a visit that went to somebody else (or is no longer on the phone): which visit, who has
+ * it now when known, that it was started and not sent. Open = read only; Discard = asked first (cannot be brought
+ * back). Never sent, never deleted by itself; when the visit comes back the draft opens on it again.
+ */
+function LeftDraftLines({ drafts }: { drafts: LeftDraft[] }) {
+  const { t, i18n } = useTranslation();
+  const discard = (d: LeftDraft) =>
+    Alert.alert(t('sync.leftDraft.discardTitle'), t('sync.leftDraft.discardBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('sync.leftDraft.discard'), style: 'destructive', onPress: () => void actions.discardLeftVisitDraft(d.draftKey).catch(() => undefined) },
+    ]);
+  return (
+    <View testID="sync-left-drafts" style={{ gap: spacing.sm }}>
+      {drafts.map((d) => {
+        const id = d.draftKey.replace(/[^A-Za-z0-9_-]/g, '_');
+        const what = [d.customerName ?? t('common.notAvailable'), d.plannedDate ? formatDate(d.plannedDate, i18n.language) : null].filter(Boolean).join(' · ');
+        return (
+          <View key={d.draftKey} testID={`sync-left-draft-${id}`} style={{ gap: 2 }}>
+            <Body style={{ fontWeight: '600' }}>{what}</Body>
+            <Body muted testID={`sync-left-draft-${id}-owner`}>{t(leftDraftOwnerKey(d), { name: d.toUserName })}</Body>
+            <Body testID={`sync-left-draft-${id}-text`}>{t(leftDraftKindKey(d.kind))}</Body>
+            <Row style={{ gap: spacing.sm }}>
+              <Button testID={`sync-left-draft-${id}-open`} variant="secondary" icon="eye" title={t('sync.leftDraft.open')} style={{ flex: 1 }} onPress={() => router.push({ pathname: '/(app)/left-draft', params: { key: d.draftKey } })} />
+              <Button testID={`sync-left-draft-${id}-discard`} variant="secondary" icon="close" title={t('sync.leftDraft.discard')} style={{ flex: 1 }} onPress={() => discard(d)} />
+            </Row>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 

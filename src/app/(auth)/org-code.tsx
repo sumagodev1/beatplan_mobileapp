@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
-import { orgCodeSchema, validate, type FieldErrors } from '../../validation/schemas';
+import { orgCodeSchema, validate, withoutField, type FieldErrors } from '../../validation/schemas';
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { useErrorText, useFieldError } from '../../ui/hooks';
 import { BrandMark, InlineError } from '../../ui/authComponents';
@@ -50,7 +50,10 @@ export default function OrgCode() {
         autoCapitalize="characters"
         autoCorrect={false}
         value={orgCode}
-        onChangeText={setOrgCode}
+        onChangeText={(v) => {
+          setOrgCode(v);
+          setErrors((e) => withoutField(e, 'orgCode'));
+        }}
         onSubmitEditing={submit}
         returnKeyType="next"
         error={fieldError('orgCode')}

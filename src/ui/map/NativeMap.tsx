@@ -4,14 +4,17 @@
  */
 import { Paths } from 'expo-file-system';
 import { StyleSheet } from 'react-native';
-import MapView, { Marker, Polyline, PROVIDER_DEFAULT, UrlTile } from 'react-native-maps';
-import { plainPath, TILE_CACHE_DIR, TILE_MAX_AGE_S, type LatLng, type MapPoint, type MapRegion } from '../../core/map/provider';
+import MapView, { Circle, Marker, Polygon, Polyline, PROVIDER_DEFAULT, UrlTile } from 'react-native-maps';
+import { plainPath, TILE_CACHE_DIR, TILE_MAX_AGE_S, type LatLng, type MapLine, type MapOutline, type MapPoint, type MapRegion } from '../../core/map/provider';
 import { useTheme } from '../theme';
 
 export type NativeMapProps = {
   region: MapRegion;
   points: readonly MapPoint[];
   track?: readonly LatLng[];
+  /** P3: territory / geofence outlines and beat lines (under the pins). */
+  outlines?: readonly MapOutline[];
+  lines?: readonly MapLine[];
   tileUrl: string | null;
   onReady: () => void;
   /** Google (Android) calls it only once the visible tiles are drawn — not with a refused key (P11-M72). */
@@ -19,7 +22,7 @@ export type NativeMapProps = {
   onSelect: (id: string | null) => void;
 };
 
-export default function NativeMap({ region, points, track, tileUrl, onReady, onLoaded, onSelect }: NativeMapProps) {
+export default function NativeMap({ region, points, track, outlines, lines, tileUrl, onReady, onLoaded, onSelect }: NativeMapProps) {
   const theme = useTheme();
   const color = { primary: theme.primary, success: theme.success, warning: theme.warning, danger: theme.danger, neutral: theme.textMuted };
   const at = (p: LatLng) => ({ latitude: p.lat, longitude: p.lng });
@@ -49,6 +52,14 @@ export default function NativeMap({ region, points, track, tileUrl, onReady, onL
       {tileUrl ? (
         <UrlTile urlTemplate={tileUrl} maximumZ={19} shouldReplaceMapContent tileCachePath={plainPath(`${Paths.cache.uri}${TILE_CACHE_DIR}`)} tileCacheMaxAge={TILE_MAX_AGE_S} />
       ) : null}
+      {(outlines ?? []).map((o) =>
+        o.kind === 'POLYGON' ? (
+          o.rings.map((r, i) => <Polygon key={`${o.id}:${i}`} coordinates={r.map(at)} strokeColor={color[o.tone ?? 'neutral']} strokeWidth={2} fillColor="transparent" />)
+        ) : (
+          <Circle key={o.id} center={at(o.center)} radius={o.radiusM} strokeColor={color[o.tone ?? 'neutral']} strokeWidth={2} fillColor="transparent" />
+        ),
+      )}
+      {(lines ?? []).map((l) => (l.points.length > 1 ? <Polyline key={l.id} coordinates={l.points.map(at)} strokeColor={color[l.tone ?? 'primary']} strokeWidth={3} lineDashPattern={[8, 6]} /> : null))}
       {track && track.length > 1 ? <Polyline coordinates={track.map(at)} strokeColor={theme.primary} strokeWidth={4} /> : null}
       {points.map((p) => (
         <Marker key={p.id} identifier={p.id} coordinate={at(p)} pinColor={color[p.tone ?? 'primary']} onPress={() => onSelect(p.id)} />

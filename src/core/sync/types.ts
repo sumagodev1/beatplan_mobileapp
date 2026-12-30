@@ -203,7 +203,8 @@ export interface LocalApplier {
   /** Conflict resolved in favour of the server: overwrite local record. */
   applyServerRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void>;
   /** Optional: drop the local copy of a record without unsynced work (it comes again with a full pull). */
-  forgetRecord?(entity: string, id: string): Promise<void>;
+  /** `toUserName`: a visit handed to that person (kept beside a draft left for it, P11-M71). */
+  forgetRecord?(entity: string, id: string, toUserName?: string | null): Promise<void>;
 }
 
 export interface CursorStore {
