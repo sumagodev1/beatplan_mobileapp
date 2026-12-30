@@ -229,7 +229,7 @@ export class SqliteFileRefStore implements FileRefStore {
   }
   async resetInFlight() {
     const d = await this.db();
-    const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD' WHERE status = 'UPLOADING'");
+    const r = await d.runAsync("UPDATE files SET status = 'PENDING_UPLOAD', attempts = attempts + 1 WHERE status = 'UPLOADING'");
     return r.changes;
   }
 }

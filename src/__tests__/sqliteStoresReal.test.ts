@@ -147,7 +147,7 @@ describe('files waiting for upload (real SQLite)', () => {
     await store.insert(file('a'));
     expect(await store.get('a')).toEqual(file('a'));
     expect(await store.resetInFlight()).toBe(1);
-    expect((await store.listAll()).map((f) => [f.id, f.status])).toEqual([['a', 'PENDING_UPLOAD'], ['b', 'PENDING_UPLOAD']]);
+    expect((await store.listAll()).map((f) => [f.id, f.status, f.attempts])).toEqual([['a', 'PENDING_UPLOAD', 0], ['b', 'PENDING_UPLOAD', 1]]); // one attempt more: a new presign key
     await store.update('a', { status: 'FAILED', lastError: 'QUOTA_EXCEEDED', attempts: 3 });
     expect(await store.get('a')).toEqual(file('a', { status: 'FAILED', lastError: 'QUOTA_EXCEEDED', attempts: 3 }));
     await store.remove('a');
