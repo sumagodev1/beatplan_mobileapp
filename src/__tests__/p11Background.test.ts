@@ -2,6 +2,7 @@
  * Phase 11 (owner's phone, 2026-12-29: MIUI ended the app for 8.55 % CPU with the screen off): what the app does behind
  * the screen. Real migrations and engine (node:sqlite), mock server; every server call and every statement is counted.
  */
+import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, repos, setTrackingTurnWaitForTests, todayStr, useApp } from '../core/app';
 import i18n from '../i18n';
@@ -21,6 +22,15 @@ import { sessionVault } from '../core/db/sessionVault';
 import { KEYS } from '../core/storage';
 import { stopApp } from '../testing/stopApp';
 
+// Today, but always from noon (IST): the recording window ends at the organization's midnight, and some cases go on for more
+// than half an hour (they failed shortly before midnight). The case over midnight sets its own time.
+// Set while the first import loads, so that the app, the engine and the mock server are made with this clock: they keep
+// the one they find then, and a later jump would put them apart.
+jest.mock('../testing/fixedClock', () => {
+  const clock = jest.requireActual<typeof import('../testing/fixedClock')>('../testing/fixedClock');
+  clock.shiftClockTo(`${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}T12:00:00+05:30`);
+  return clock;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();
@@ -463,7 +473,7 @@ function clockFrom(start: number) {
   return { forward: (ms: number) => { on += ms; show(); }, end: () => void jest.useRealTimers() };
 }
 /** Today at that time on the organization's clock (IST). */
-const orgAt = (hhmm: string) => Date.parse(`${new Date().toISOString().slice(0, 10)}T${hhmm}:00+05:30`);
+const orgAt = (hhmm: string) => Date.parse(`${todayStr()}T${hhmm}:00+05:30`);
 
 // Review of 44b442b (S1): behind the screen nothing is read, so a day the server closed shows only in the upload's answer.
 // The hour is fixed: the recording window ends at the organization's midnight (tracker.ts trackingUntil) and is decided
@@ -475,6 +485,7 @@ it.each([
 ])('behind the screen; %s', async (_n, closed, from) => {
   const clock = clockFrom(orgAt(from));
   const openDay = jest.spyOn(repos.attendance, 'openDay');
+  const forDateBefore = jest.mocked(repos.attendance.forDate).getMockImplementation()!; // the later cases go on with it
   try {
     const checkInAt = new Date(Date.now() - 3_600_000).toISOString();
     const open = { id: 'd1', date: '2026-12-22', checkInAt, checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED', syncError: null };
@@ -507,6 +518,7 @@ it.each([
     }
   } finally {
     openDay.mockRestore();
+    jest.mocked(repos.attendance.forDate).mockImplementation(forDateBefore);
     clock.end();
   }
 });

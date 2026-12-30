@@ -177,6 +177,8 @@ describe('answers given on the phone and comments (consent is evidence: never dr
   it('comments: all wait, none is shown as refused; then they go in order under their ids', async () => {
     const taskId = '00000000-0000-4000-9000-000000000001';
     await actions.addTaskComment(taskId, 'one');
+    // nobody writes two comments within one millisecond (their order is their time)
+    for (const t = Date.now(); Date.now() === t; ) await new Promise((r) => setTimeout(r, 1));
     await actions.addTaskComment(taskId, 'two');
     const before = await actions.queuedComments(taskId);
     expect(before.map((c) => c.state)).toEqual(['WAITING', 'WAITING']);
