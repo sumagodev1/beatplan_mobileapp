@@ -822,7 +822,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '', clientId: null };
   const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment], canComment: true };
   const figures: Required<WeekFiguresWire> = {
-    employees: 0, planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
+    employees: 0, planned: 0, plannedToDate: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
     coveragePct: null, productivePct: null, adherencePct: null, target: null, achievementPct: null, gap: null,
   };
   const weekEmployee: Required<WeekEmployeeWire> = { ...figures, userId: '', userName: '', nodeId: null, nodeName: null };
@@ -840,7 +840,8 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => !['ownPlan', 'origin', 'canDecide'].includes(k)));
     expect(keysOf('PlanItem')).toEqual(sorted(item));
     expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
-    expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));
+    // `systemReason` (P11-C65): not read yet, a move without a reason shows none
+    expect(fieldsOf(at('PlanItemOrigin', 'moves.[]')).filter((k) => k !== 'systemReason')).toEqual(sorted(move));
     expect(fieldsOf(at('WorkPlanDetail', 'items.[]'))).toEqual(sorted(item));
     expect(fieldsOf(propsOf('PlanItem', 'origin'))).toEqual(sorted(origin));
     expect(keysOf('PlanAction')).toEqual(sorted(action));
@@ -907,7 +908,10 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.3 my targets: MobileTargets / TargetAchievement / TargetTypeInfo', () => {
     expect(keysOf('MobileTargets')).toEqual(sorted(targetsWire));
-    expect(keysOf('TargetAchievement')).toEqual(sorted(achievement));
+    // optional fields that say why a figure is missing: `reason` and `hiddenPeople` are read (P11-C55), the others not yet ("—")
+    const why = ['closedValueAvailable', 'hiddenPeople', 'plannedReason', 'reason'];
+    expect(keysOf('TargetAchievement').filter((k) => !why.includes(k))).toEqual(sorted(achievement));
+    for (const k of why) expect(requiredOf('TargetAchievement')).not.toContain(k);
     expect(keysOf('TargetTypeInfo')).toEqual(sorted(typeInfo));
   });
 

@@ -11,7 +11,7 @@ const isoDate = z.preprocess((v) => (typeof v === 'string' ? v.slice(0, 10) : v)
 // ── Wire shapes = docs/openapi.json `WeekSummary` (contractDrift.test.ts) ──
 /** `WeekSummary.totals` (WeekFigures). */
 export type WeekFiguresWire = {
-  employees: number; planned: number; completed: number; missed: number; pending: number; carriedForward: number; rescheduled: number; reassigned: number;
+  employees: number; planned: number; /** planned up to today (adherence is measured against it); not shown */ plannedToDate: number; completed: number; missed: number; pending: number; carriedForward: number; rescheduled: number; reassigned: number;
   unplanned: number; sales: number | null; collection: number | null; coveragePct: number | null; productivePct: number | null; adherencePct: number | null;
   target: number | null; achievementPct: number | null; gap: number | null;
 };
