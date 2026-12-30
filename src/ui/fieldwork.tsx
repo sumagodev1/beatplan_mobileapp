@@ -20,7 +20,7 @@ import { DevicePermissionError } from '../core/native/types';
 import { label as labelOf } from '../core/workflow/workflow';
 import { formatDateTime } from '../i18n';
 import { Body, Button, Pill, Row } from './components';
-import { useDevicePermission } from './devicePermission';
+import { afterSheetClosed, useDevicePermission } from './devicePermission';
 import { useErrorText } from './hooks';
 import { Icon } from './icons';
 import { InfoNotice } from './moduleGate';
@@ -122,7 +122,10 @@ export function useCapture() {
       if (req.source === 'camera' && !(await camera.ensure())) {
         // No sheet can help here (a simulator against a live API, P10-MS22): say it instead of doing nothing.
         const st = await native().permissions.status('camera').catch(() => null);
-        if (st?.state === 'unavailable') Alert.alert(t('media.refusedTitle'), t('media.refused.NO_CAMERA'));
+        if (st?.state === 'unavailable') {
+          await afterSheetClosed();
+          Alert.alert(t('media.refusedTitle'), t('media.refused.NO_CAMERA'));
+        }
         return null;
       }
       if (req.source === 'library' && !(await photos.ensure())) return null;
@@ -131,6 +134,7 @@ export function useCapture() {
         return await actions.captureMedia(req);
       } catch (e) {
         if (e instanceof DevicePermissionError) return null;
+        await afterSheetClosed();
         if (e instanceof CaptureRefused) {
           const mb = typeof e.detail?.maxBytes === 'number' ? Math.round((e.detail.maxBytes as number) / 1048576) : null;
           Alert.alert(t('media.refusedTitle'), t(`media.refused.${e.reason}`, { mb }));

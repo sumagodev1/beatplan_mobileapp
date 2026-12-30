@@ -49,6 +49,14 @@ export function useWhyText() {
 
 type Sheet = { cap: DeviceCapability; kind: 'rationale' | 'settings' } | null;
 
+/** A message shown while the sheet still slides out ends up under it (Android) or not at all (iOS). */
+const SHEET_CLOSING_MS = 400;
+let sheetClosedAt: number | null = null;
+export async function afterSheetClosed(): Promise<void> {
+  const left = sheetClosedAt === null ? 0 : SHEET_CLOSING_MS - (performance.now() - sheetClosedAt);
+  if (left > 0) await new Promise((r) => setTimeout(r, left));
+}
+
 export function useDevicePermission(cap: DeviceCapability) {
   const { t } = useTranslation();
   const why = useWhyText();
@@ -58,6 +66,7 @@ export function useDevicePermission(cap: DeviceCapability) {
 
   const finish = useCallback((ok: boolean) => {
     setSheet(null);
+    sheetClosedAt = performance.now();
     resolver.current?.(ok);
     resolver.current = null;
   }, []);
