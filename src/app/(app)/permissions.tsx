@@ -1,3 +1,4 @@
+import { Spoken } from '../../ui/spoken';
 import { useCallback, useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { Platform, Text, View } from 'react-native';
@@ -84,8 +85,18 @@ function CapabilityCard({ row }: { row: CapabilityRow }) {
     action = { title: step === 'proceed-flagged' && row.cap === 'photos' ? t('perm.action.selectMore') : t('perm.action.settings'), testID: `perm-settings-${row.cap}`, variant: 'secondary', onPress: () => void act(() => openPermissionSettings(row.cap)) };
   }
 
+  // With a button in the card its lines stay apart, so the button can be reached.
+  const spoken = action ? null : [
+    t(`perm.cap.${row.cap}`), label, why(row.cap),
+    row.cap === 'batteryOptimization' && row.status.state !== 'granted' ? t('perm.batterySteps') : null,
+    row.status.simulationRefused ? t('perm.simulationRefused') : null,
+    row.cap === 'location' && row.status.state === 'reduced' ? t('perm.preciseOff') : null,
+    t('perm.action.none'),
+  ].filter(Boolean).join(', ');
+
   return (
-    <Card testID={`perm-row-${row.cap}`} accessibilityLabel={`${t(`perm.cap.${row.cap}`)}, ${label}`}>
+    <Card testID={`perm-row-${row.cap}`}>
+      <Spoken testID={`perm-spoken-${row.cap}`} label={spoken}>
       <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
         <IconChip name={CAPABILITY_ICON[row.cap as DeviceCapability]} tone={tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : 'primary'} />
         <View style={{ flex: 1, gap: spacing.xs }}>
@@ -102,6 +113,7 @@ function CapabilityCard({ row }: { row: CapabilityRow }) {
       ) : (
         <Body muted testID={`perm-none-${row.cap}`}>{t('perm.action.none')}</Body>
       )}
+      </Spoken>
       {gate.sheet}
     </Card>
   );

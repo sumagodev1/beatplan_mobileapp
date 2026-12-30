@@ -1,3 +1,4 @@
+import { Spoken } from '../../../ui/spoken';
 import { useMemo, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
@@ -370,8 +371,15 @@ function MyBeats() {
             }
             const { beat, days } = item;
             const open = isOpen(beat.id);
+            // With "Show the stops" in the card its lines stay apart, so the button can be reached.
+            const spoken = beat.customers.length ? null : [
+              localizedName(beat, i18n.language), beat.code, beat.territoryName, t('beat.customerCount', { count: 0 }), ...(span === 'week' ? days.map(dayName) : []),
+              beat.frequency ? (masters.labelOf(MASTER_LIST.visitFrequency, beat.frequency) ?? beat.frequency) : null,
+              beat.priority ? (masters.labelOf(MASTER_LIST.priority, beat.priority) ?? beat.priority) : null,
+            ].filter(Boolean).join(', ');
             return (
-              <Card testID={`beat-card-${beat.id}`} accessibilityLabel={[localizedName(beat, i18n.language), t('beat.customerCount', { count: beat.customers.length })].join(', ')}>
+              <Card testID={`beat-card-${beat.id}`}>
+                <Spoken testID={`beat-spoken-${beat.id}`} label={spoken}>
                 <Row style={{ gap: spacing.md, alignItems: 'flex-start' }}>
                   <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="route" size={20} color={theme.primaryText} />
@@ -395,6 +403,7 @@ function MyBeats() {
                     onPress={() => setToggled((m) => ({ ...m, [beat.id]: !open }))}
                   />
                 ) : null}
+                </Spoken>
               </Card>
             );
           }}

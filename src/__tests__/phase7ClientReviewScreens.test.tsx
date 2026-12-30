@@ -128,6 +128,22 @@ describe('H3: the organization day on the phone', () => {
     });
   });
 
+  it('a beat is one spoken sentence only without "Show the stops" (no customers yet)', async () => {
+    const beat = (id: string, ids: string[]) =>
+      parseBeat({ id, code: `C-${id}`, name: `Beat ${id}`, active: true, preferredDays: [], customerIds: ids, customers: ids.map((customerId, i) => ({ customerId, sequence: i + 1 })), assignments: [{ effectiveFrom: '2026-12-01', effectiveTo: null }] })!;
+    useApp.setState({ bootstrap: withZone('Asia/Kolkata') });
+    jest.spyOn(repos.beats, 'list').mockResolvedValue([beat('empty', []), beat('full', ['c-1'])]);
+    await atClock('2026-12-16T08:00:00Z', async () => {
+      render(<BeatScreen />);
+      fireEvent.press(await screen.findByTestId('beat-view-beats'));
+      const empty = await screen.findByTestId('beat-spoken-empty');
+      expect(empty).toHaveProp('accessible', true);
+      expect(empty.props.accessibilityLabel).toMatch(/^Beat empty, C-empty, .*0/);
+      expect(screen.getByTestId('beat-toggle-full')).toBeTruthy();
+      expect(screen.queryByTestId('beat-spoken-full')).toBeNull();
+    });
+  });
+
   it('a New York organization at 03:00 UTC is still on the previous day (window ending that day shown)', async () => {
     useApp.setState({ bootstrap: withZone('America/New_York') });
     jest.spyOn(repos.beats, 'list').mockResolvedValue([windowBeat('2026-12-01', '2026-12-16')]);

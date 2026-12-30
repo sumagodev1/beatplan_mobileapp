@@ -3,7 +3,7 @@
  * permission block. Rendered in en / hi / mr × light / dark.
  */
 import { Alert, Text } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen, unlabelledButtons } from '../testing/screenMatrix';
@@ -247,6 +247,18 @@ describe.each(MATRIX)('Permission centre in %s / %s', (lng, scheme) => {
     await act(async () => fireEvent.press(screen.getByTestId('perm-sheet-primary-notifications')));
     expect(dev.permissions.requests).toEqual(['notifications']);
     expect(await screen.findByTestId('perm-none-notifications')).toBeTruthy();
+  });
+
+  it('a card is one spoken sentence only while it has no button', async () => {
+    dev.permissions.set('camera', { state: 'granted', canAskAgain: true });
+    dev.permissions.set('notifications', { state: 'blocked', canAskAgain: false });
+    render(<PermissionCentre />);
+    const camera = await screen.findByTestId('perm-spoken-camera');
+    expect(camera).toHaveProp('accessible', true);
+    for (const part of [tr('perm.cap.camera'), tr('perm.state.granted'), tr('perm.action.none')]) expect(camera.props.accessibilityLabel).toContain(part);
+    expect(within(camera).queryAllByRole('button')).toEqual([]);
+    expect(screen.getByTestId('perm-settings-notifications')).toBeTruthy();
+    expect(screen.queryByTestId('perm-spoken-notifications')).toBeNull();
   });
 
   it('live tracking names the live text; GEOFENCE its own', async () => {

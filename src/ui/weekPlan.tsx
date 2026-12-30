@@ -4,6 +4,7 @@
  * (marked "not published yet"). Every item shows its source badge and history. Holidays / weekly offs from the
  * calendar. "Request a change" opens the change request (online, permission + policy).
  */
+import { Spoken } from './spoken';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
@@ -261,7 +262,8 @@ export function WeekSummaryCard({ date }: { date: string }) {
     ['adherencePct', t('plan.summary.adherence'), pct(s.figures.adherencePct)],
   ];
   return (
-    <Card testID="week-summary" accessibilityLabel={[t('plan.summary.title'), ...cells.map(([, k, v]) => `${k} ${v}`)].join(', ')}>
+    <Card testID="week-summary">
+      <Spoken testID="week-summary-spoken" label={[t('plan.summary.title'), ...cells.map(([, k, v]) => `${k} ${v}`)].join(', ')}>
       <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '800' }}>{t('plan.summary.title')}</Text>
       <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>
         {cells.map(([id, k, v]) => (
@@ -271,6 +273,7 @@ export function WeekSummaryCard({ date }: { date: string }) {
           </View>
         ))}
       </Row>
+      </Spoken>
     </Card>
   );
 }
