@@ -3,6 +3,7 @@
  * knows whose a batch is only by the token it comes with, so a batch never goes out in another person's session.
  */
 import { KEYS, kv, secure } from '../core/storage';
+import { sessionVault } from '../core/db/sessionVault';
 import { inRefreshTurn, raiseSessionNumber } from '../core/api/refreshTurn';
 
 const mockSecure = new Map<string, string>();
@@ -19,15 +20,15 @@ jest.mock('../core/db/database', () => ({ getDb: async () => Promise.reject(new 
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 jest.setTimeout(60_000);
 
-type Sent = { path: string; auth: string | null; rt: string | undefined };
+type Sent = { path: string; auth: string | null; rt: string | undefined; who: string | undefined };
 const sent: Sent[] = [];
 let refreshAnswer: (rt: string) => Promise<unknown>;
 const good = (n: string) => ({ success: true, data: { accessToken: `access-${n}`, refreshToken: `refresh-${n}` } });
 (globalThis as { fetch: unknown }).fetch = async (url: string, init?: { headers?: Record<string, string>; body?: string }) => {
   const path = String(url).replace('http://localhost/api/v1', '').split('?')[0]!;
   const auth = init?.headers?.Authorization ?? null;
-  const rt = (JSON.parse(init?.body ?? '{}') as { refreshToken?: string }).refreshToken;
-  sent.push({ path, auth, rt });
+  const { refreshToken: rt, forUserId: who } = JSON.parse(init?.body ?? '{}') as { refreshToken?: string; forUserId?: string };
+  sent.push({ path, auth, rt, who });
   const reply = (status: number, json: () => Promise<unknown>) => ({ ok: status < 400, status, headers: { get: () => null }, json });
   if (path === '/auth/refresh') return reply(200, () => refreshAnswer(rt!)); // headers at once, the body later
   if (auth === 'Bearer access-old' || auth === null) return reply(401, async () => ({ success: false, error: { code: 'TOKEN_EXPIRED', message: 'x', retryable: false } }));
@@ -65,6 +66,16 @@ async function waitingUpload(whileWaiting: () => Promise<void>) {
 it('control: the same person, the upload goes on after its turn', async () => {
   expect(await waitingUpload(async () => undefined)).toBe('sent');
   expect(sent.map((s) => s.auth ?? s.rt)).toEqual(['Bearer access-old', 'refresh-old', 'Bearer access-A2']);
+});
+
+it.each([[['FOR_USER_ID'], 'u-A'], [['UNSENT_COUNTS'], undefined], [undefined, undefined]])('P11-C82: a server that lists %j gets the person %s with the points of a closed app', async (capabilities, who) => {
+  const stored = jest.spyOn(sessionVault, 'getJSON').mockResolvedValue({ capabilities } as never);
+  await secure.set(KEYS.accessToken, 'access-A2');
+  const d = liveHeadlessDeps()!;
+  await d.signedInUser();
+  await d.send(batch);
+  stored.mockRestore();
+  expect(sent.map((s) => [s.path, s.who])).toEqual([['/mobile/tracking/batches', who]]);
 });
 
 it('another person signed in while the upload waited: the first person\'s points do not go with the new session', async () => {

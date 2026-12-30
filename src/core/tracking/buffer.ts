@@ -136,7 +136,7 @@ export type BatchWire = {
   meta?: { droppedOnDevice?: number; provider?: BackgroundSample['provider'] };
   /** "Do not send my route to Google", still waiting on this phone (tracking/routeSharing.ts). */
   routeSharingNo?: { textVersion?: string; answeredAt?: string };
-  /** P11-C82: the person these points belong to; an older server ignores it. */
+  /** P11-C82: the person these points belong to; only to a server with FOR_USER_ID. */
   forUserId?: string;
 };
 export type BatchAnswer = { received: number; stored: number; active: boolean; inactiveReason: string | null };

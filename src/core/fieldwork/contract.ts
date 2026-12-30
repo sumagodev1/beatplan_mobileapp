@@ -181,7 +181,7 @@ export type ServerFileStatus = (typeof SERVER_FILE_STATUSES)[number];
 export type FilePresignUploadRequest = {
   fileId?: string; purpose: FilePurpose; mime: string; sizeBytes: number; sha256: string; fileName?: string;
   parent?: { type: string; id: string }; capturedAt?: string; lat?: number; lng?: number;
-  /** P11-C82: the person the file belongs to; an older server ignores it. */
+  /** P11-C82: the person the file belongs to; only to a server with FOR_USER_ID. */
   forUserId?: string;
 };
 export const fileUploadTicketSchema = z.object({

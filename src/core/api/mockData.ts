@@ -148,7 +148,7 @@ export const demoHierarchyFor = (userId: string): HierarchySummary => demoHierar
 
 export const demoBootstrap: Bootstrap = {
   // 13.B7a-2: the current server takes client ids and the phone's consent moments (an older one sends none)
-  capabilities: ['CLIENT_IDS', 'DEVICE_CONSENT_TIME', 'UNSENT_COUNTS'],
+  capabilities: ['CLIENT_IDS', 'DEVICE_CONSENT_TIME', 'UNSENT_COUNTS', 'FOR_USER_ID'], // FOR_USER_ID: no real server has it yet (P11-C82)
   user: { id: 'u-1', name: 'Rahul Patil', mobile: DEMO_MOBILE, employeeCode: 'EMP-0001' },
   tenant: {
     id: 't-demo',

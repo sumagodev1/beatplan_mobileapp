@@ -177,8 +177,8 @@ export type Bootstrap = {
   /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
   forms?: BootstrapForm[];
   /**
-   * PHASE11 13.B7a-2/3: what this server can do for the phone (e.g. CLIENT_IDS, DEVICE_CONSENT_TIME). Read only for
-   * information today: the phone's optional fields are sent to every server (P11-M56).
+   * PHASE11 13.B7a-2/3: what this server can do for the phone (core/api/capabilities.ts). Some optional fields
+   * go only to a server that lists them (UNSENT_COUNTS, FOR_USER_ID); the others to every server (P11-M56).
    */
   capabilities?: string[];
 };

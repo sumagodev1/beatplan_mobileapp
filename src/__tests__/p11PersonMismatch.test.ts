@@ -91,6 +91,27 @@ it('positions: the batch stays with its id and goes again; it is never taken for
   expect(await mem.count()).toBe(0);
 });
 
+it('a server that does not list FOR_USER_ID never gets the field: push, photo and positions as before', async () => {
+  const boot = useApp.getState().bootstrap!;
+  useApp.setState({ bootstrap: { ...boot, capabilities: boot.capabilities!.filter((c) => c !== 'FOR_USER_ID') } });
+  const mem = new MemorySampleStore();
+  setGpsStoreForTests(mem);
+  try {
+    await mem.append([{ t: new Date().toISOString(), ...LOC, acc: 10, speed: 0, heading: null, isMock: false, battery: 80, provider: 'mock' } as never]);
+    await actions.createUnplannedVisit((await repos.customers.list())[0]!.id, null);
+    await fileQueue.add({ id: '22222222-2222-4222-8222-222222222223', purpose: 'VISIT_PHOTO' as const, localUri: 'file:///c.jpg', mime: 'image/jpeg', sizeBytes: 10, sha256: 'a'.repeat(64) });
+    const [push, presign, send] = [jest.spyOn(api, 'syncPush'), jest.spyOn(api, 'presignUpload'), jest.spyOn(api, 'trackingBatch')];
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    await fileQueue.run();
+    await actions.uploadGps(true);
+    for (const sent of [push.mock.calls[0]![1], presign.mock.calls[0]![0], send.mock.calls[0]![0]]) expect(sent).not.toHaveProperty('forUserId');
+    expect(await waiting()).toEqual([]);
+  } finally {
+    useApp.setState({ bootstrap: boot });
+  }
+});
+
 it('the mock refuses the work of somebody else before anything is stored, and takes it without a name as before', async () => {
   const op = { operationId: '33333333-3333-4333-8333-333333333333', entity: 'visit', entityId: 'x', op: 'ACTION', action: 'check_in', payload: {}, baseVersion: 1, clientTime: new Date().toISOString() };
   const deviceTime = new Date().toISOString();

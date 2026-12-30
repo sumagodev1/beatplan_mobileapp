@@ -31,6 +31,7 @@ import {
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
+import { forPerson, serverCan } from './api/capabilities';
 import { inFront, noteAppState } from './appFront';
 import { EndedSessions } from './security/endedSessions';
 import { BackgroundSend } from './sync/backgroundSend';
@@ -776,7 +777,8 @@ export const engine = new SyncEngine({
         const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
         if (unsent) pushLeftSome = true;
-        const { results } = await api.syncPush(ops, unsent || syncRunPerson ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...(syncRunPerson ? { forUserId: syncRunPerson } : {}) } : meta);
+        const whose = forPerson(get().bootstrap, syncRunPerson);
+        const { results } = await api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta);
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -1063,7 +1065,7 @@ export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
-  person: personHere,
+  person: () => forPerson(get().bootstrap, personHere()).forUserId ?? null,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
     return (await opsHoldingFiles(ownerId)).length === 0;
@@ -4020,7 +4022,7 @@ export const actions = {
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
-      const answer = await api.trackingBatch({ ...b, ...(person ? { forUserId: person } : {}) });
+      const answer = await api.trackingBatch({ ...b, ...forPerson(get().bootstrap, person) });
       off = answer.active ? null : answer.inactiveReason;
       return answer;
     }), native().background.provider);
@@ -4920,7 +4922,6 @@ function isDisclosureVersionRefused(e: unknown): boolean {
 }
 /** A file waiting for a change of its record that waits for the person (Sync → Files). */
 export type FileHeldBy = { entity: string; entityId: string; kind: 'REFUSED' | 'CONFLICT' | 'FIXABLE'; name: string | null };
-/** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
 /**
  * Review of dc7fe09 (MUST): an older server (after a rollback) refuses `deviceAcceptedAt` with VALIDATION_FAILED — not
  * a refusal of the text version (that one asks again).
@@ -4932,9 +4933,6 @@ function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): 
   const { deviceAcceptedAt: _gone, ...plain } = body;
   void _gone;
   return plain;
-}
-function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS'): boolean {
-  return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
 
