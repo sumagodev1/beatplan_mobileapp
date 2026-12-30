@@ -1197,6 +1197,7 @@ export const actions = {
       await finishUnfinishedWipe().catch(() => undefined);
       // Review of b55c2cf (A): no session → the database is not opened; whether its key is gone is still checked.
       if (typeof checkDatabaseKeyWithoutOpening === 'function') await checkDatabaseKeyWithoutOpening().catch(() => undefined);
+      await finishForgettingReads();
     }
     const [at, org, boot, last, me, methods, pwPolicy, needsConfirm, queuedConfirm, bioOn, notice, cap, discBranding, country, queuedDisclosure] = await Promise.all([
       Promise.resolve(storedToken),
@@ -1548,6 +1549,7 @@ export const actions = {
       // A different person signing in on this phone never sees the previous user's local data — but the
       // previous user's unsynced work is never wiped silently either (M9): ask first.
       await finishUnfinishedWipe().catch(() => undefined);
+      await finishForgettingReads();
       const lastUser = await kv.getItem(KEYS.lastUserId);
       if (lastUser && lastUser !== me.user.id) {
         if (!opts.discardPreviousUserData) {
@@ -1956,6 +1958,7 @@ export const actions = {
         { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored },
         wipe ? REVOKE_WIPE_KEYS : SESSION_KEYS,
       );
+      if (!wipe) await forgetKeptReads(); // a wipe took the whole database
       resetSessionState(wipe);
       actions.showAuthNotice({ code: 'DEVICE_REVOKED', details: { wipe } });
     })().finally(() => {
@@ -2063,6 +2066,7 @@ export const actions = {
       await removeQueuedAcceptances(); // round 5 (3): "Log out anyway" — counted in the question before
     }
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
+    await forgetKeptReads();
     resetSessionState(false);
     set({ previousUserPending: null });
   },
@@ -4481,6 +4485,7 @@ function endSession(notice: AuthNotice | null): Promise<void> {
     const unsynced = unsyncedTotal(get().counts);
     if (unsynced > 0 && endingNotice) endingNotice = { ...endingNotice, details: { ...(endingNotice.details ?? {}), unsynced } };
     await clearLocalData(false, { destroyDatabase, clearDatabase: wipeDatabase, removeSecure: secure.remove, removeKv: removeStored }, SESSION_KEYS);
+    await forgetKeptReads();
     resetSessionState(false);
     const final = preferNotice(get().authNotice, endingNotice);
     if (final && final !== get().authNotice) actions.showAuthNotice(final);
@@ -4975,6 +4980,11 @@ async function cachedRead<T>(key: string, allowed: boolean, fetch: () => Promise
     const fresh = { data, fetchedAt: Date.now() };
     await sessionVault.setJSON(storeKey, fresh).catch(() => undefined);
     await rememberReadKey(key).catch(() => undefined);
+    // the session ended while it was being written: the end of the session may already have removed the others
+    if (epoch !== sessionEpoch) {
+      await forgetRead(key).catch(() => undefined);
+      return { cached: null, error: new StaleSessionError() };
+    }
     return { cached: fresh };
   } catch (e) {
     if (!isNoAccess(e)) return { cached: kept, error: e };
@@ -4997,6 +5007,24 @@ async function storedExpenseCurrency(date: string): Promise<string | null> {
     if (c) return c;
   }
   return null;
+}
+/** How long the end of a session waits for the storage; what is left is removed before the next sign-in. */
+const FORGET_READS_TIMEOUT_MS = 2_000;
+/**
+ * §10, coordinator's decision 2026-12-30: at every end of a session (sign-out, expired, "sign in again", revoked) the
+ * kept copies of answers go. They are only copies: changes, files, drafts, positions and answers of the person that
+ * wait are stored elsewhere and stay. Never throws and never holds the end of the session up: noted first, the note
+ * goes only once the copies are really gone.
+ */
+async function forgetKeptReads(): Promise<void> {
+  resetDefinitionPrefetch(); // the definitions among them are read again with the next sign-in
+  await kv.setItem(KEYS.readsToForget, '1').catch(() => undefined);
+  const sweep = sessionVault.removeStartingWith([FIELD_READ_PREFIX, TARGETS_CACHE_KEY]).then(() => kv.removeItem(KEYS.readsToForget));
+  await settledWithin(sweep, FORGET_READS_TIMEOUT_MS);
+}
+/** …again while nobody is signed in: at the app start without a session and before a sign-in brings its data. */
+async function finishForgettingReads(): Promise<void> {
+  if (await kv.getItem(KEYS.readsToForget).catch(() => null)) await forgetKeptReads();
 }
 async function forgetRead(key: string) {
   await sessionVault.remove(FIELD_READ_PREFIX + key);
