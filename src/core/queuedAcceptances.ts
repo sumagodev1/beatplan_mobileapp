@@ -8,6 +8,7 @@
  * Entries an older build kept in plain AsyncStorage are moved here once at the start, for the person they belong to.
  */
 import { sessionVault } from './db/sessionVault';
+import { queueChanged } from './unsent';
 import { KEYS, kv } from './storage';
 
 export const QUEUED_ACCEPTANCE_KEYS = [KEYS.pendingProfileConfirm, KEYS.pendingLocationDisclosure, KEYS.pendingTrackingConsent, KEYS.pendingRouteNo] as const;
@@ -32,11 +33,13 @@ export async function readQueued<T extends object>(key: QueuedAcceptanceKey, use
 /** Stores the answer of `userId` (replacing what was there). */
 export async function writeQueued(key: QueuedAcceptanceKey, userId: string, value: object): Promise<void> {
   await sessionVault.setJSON(key, { ...value, userId });
+  queueChanged();
 }
 
 /** Removes the entry (and an older build's plain copy). Never throws. */
 export async function removeQueued(key: QueuedAcceptanceKey): Promise<void> {
   await sessionVault.remove(key);
+  queueChanged();
 }
 
 /** All queued answers on the phone, whoever gave them (throws when the storage cannot be read). */

@@ -8,9 +8,10 @@
  * and queued acceptances still to send), and files the server has not confirmed. In a push: without the changes of that
  * same push. NOT counted: half-filled drafts (never queued) and recorded positions (the tracker's own report).
  *
- * When: with the existing heartbeat and push only — no request of its own. A heartbeat carries the numbers when they
- * differ from the last ones the server took (the first time after a sign-in always, 0 included); unchanged numbers are
- * left out (the server keeps the last ones with their time). Before a sign-out, while the session is still valid, one
+ * When: with the existing heartbeat and push only — no request of its own. Every heartbeat carries the numbers, zeros
+ * included (the office sees when they were reported: "0, 3 minutes ago"). Counting stays cheap: the stores bump
+ * `queueChanged()` on every write, and while nothing changed the last count is used again (recounted at the latest
+ * after UNSENT_RECOUNT_MS, in case a write was not signalled). Before a sign-out, while the session is still valid, one
  * heartbeat carries the numbers that stay on the phone (0 when the sign-out deletes them).
  */
 import type { SyncStatus } from './sync/types';
@@ -44,24 +45,31 @@ export function unsentOf(ops: readonly Op[], files: readonly File[], extras: rea
   };
 }
 
-const same = (a: UnsentWork, b: UnsentWork) => a.operations === b.operations && a.files === b.files && a.oldestAt === b.oldestAt;
+/** Writes to the outbox, the file references, the comment queue or the queued acceptances (any count may change). */
+let version = 0;
+export function queueChanged(): void {
+  version++;
+}
+/** A count is used again for at most this long, even if no write was signalled. */
+export const UNSENT_RECOUNT_MS = 10 * 60_000;
 
 /**
- * Which heartbeat carries the numbers: the first after a sign-in, then only a change. `confirm` after the server took
- * them (a heartbeat that failed sends them again next time); `reset` at every sign-in and sign-out.
+ * The last count, used again while nothing was written. `count` reads the stores (null = a part could not be read: not
+ * kept). The version is taken before reading, so a write during the count makes the next call count again.
  */
-export function createUnsentReporter() {
-  let taken: UnsentWork | null = null;
+export function createUnsentCache(count: () => Promise<UnsentWork | null>, now: () => number = Date.now) {
+  let last: { version: number; at: number; value: UnsentWork } | null = null;
   return {
-    /** The numbers to send now, or undefined when the server already has these. */
-    next(now: UnsentWork): UnsentWork | undefined {
-      return taken && same(taken, now) ? undefined : now;
-    },
-    confirm(sent: UnsentWork) {
-      taken = sent;
+    async get(): Promise<UnsentWork | null> {
+      const t = now();
+      if (last && last.version === version && t - last.at < UNSENT_RECOUNT_MS && t >= last.at) return last.value;
+      const v = version;
+      const value = await count();
+      last = value ? { version: v, at: t, value } : null;
+      return value;
     },
     reset() {
-      taken = null;
+      last = null;
     },
   };
 }

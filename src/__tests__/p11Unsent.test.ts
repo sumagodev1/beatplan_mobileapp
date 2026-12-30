@@ -1,11 +1,11 @@
 /**
  * P11-C51: the numbers of unsent work go to the office with the heartbeat and the push (no request of their own), only
- * to a server with UNSENT_COUNTS; numbers only; the first heartbeat after a sign-in always, then only a change; one
- * last report before a sign-out.
+ * to a server with UNSENT_COUNTS; numbers only; with every heartbeat, zeros included, counted again only after a write;
+ * one last report before a sign-out.
  */
 import { actions, api, engine, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
-import { createUnsentReporter, NOTHING_UNSENT, unsentOf } from '../core/unsent';
+import { createUnsentCache, NOTHING_UNSENT, queueChanged, UNSENT_RECOUNT_MS, unsentOf, type UnsentWork } from '../core/unsent';
 import { warmUpReactNative } from '../testing/warmUp';
 import { stopApp } from '../testing/stopApp';
 
@@ -62,20 +62,43 @@ describe('unsentOf (numbers only)', () => {
   });
 });
 
-describe('createUnsentReporter', () => {
-  it('first always (0 included), then only a change; a failed send goes again; a new session starts over', () => {
-    const r = createUnsentReporter();
-    expect(r.next(NOTHING_UNSENT)).toEqual(NOTHING_UNSENT);
-    expect(r.next(NOTHING_UNSENT)).toEqual(NOTHING_UNSENT); // not confirmed: sent again
-    r.confirm(NOTHING_UNSENT);
-    expect(r.next({ ...NOTHING_UNSENT })).toBeUndefined();
-    const one = { operations: 1, files: 0, oldestAt: '2026-12-20T08:00:00.000Z' };
-    expect(r.next(one)).toEqual(one);
-    r.confirm(one);
-    expect(r.next(one)).toBeUndefined();
-    expect(r.next(NOTHING_UNSENT)).toEqual(NOTHING_UNSENT);
-    r.reset();
-    expect(r.next(one)).toEqual(one);
+describe('createUnsentCache (counting stays cheap)', () => {
+  const one: UnsentWork = { operations: 1, files: 0, oldestAt: '2026-12-20T08:00:00.000Z' };
+  it('nothing written: the last count again; a write: counted again', async () => {
+    let t = T0;
+    const count = jest.fn(async () => one);
+    const c = createUnsentCache(count, () => t);
+    expect(await c.get()).toEqual(one);
+    t += 60_000;
+    expect(await c.get()).toEqual(one);
+    expect(count).toHaveBeenCalledTimes(1);
+    queueChanged();
+    expect(await c.get()).toEqual(one);
+    expect(count).toHaveBeenCalledTimes(2);
+  });
+  it('a write during the count: the next call counts again', async () => {
+    const count = jest.fn(async () => (queueChanged(), one));
+    const c = createUnsentCache(count, () => T0);
+    await c.get();
+    await c.get();
+    expect(count).toHaveBeenCalledTimes(2);
+  });
+  it('counted again at the latest after UNSENT_RECOUNT_MS, after a reset, and after a count that could not be read', async () => {
+    let t = T0;
+    const count = jest.fn<Promise<UnsentWork | null>, []>(async () => one);
+    const c = createUnsentCache(count, () => t);
+    await c.get();
+    t += UNSENT_RECOUNT_MS;
+    await c.get();
+    expect(count).toHaveBeenCalledTimes(2);
+    c.reset();
+    await c.get();
+    expect(count).toHaveBeenCalledTimes(3);
+    count.mockResolvedValueOnce(null);
+    c.reset();
+    expect(await c.get()).toBeNull();
+    expect(await c.get()).toEqual(one);
+    expect(count).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -111,19 +134,16 @@ describe('the app', () => {
     expect(hb.mock.calls[0]![0]).not.toHaveProperty('unsent');
   });
 
-  it('nothing waiting: 0 is reported once, then nothing until it changes', async () => {
+  it('nothing waiting: every heartbeat reports 0', async () => {
     withCapability(true);
     const hb = jest.spyOn(api, 'heartbeat');
     await actions.heartbeat(true);
     await actions.heartbeat(true);
     await actions.heartbeat(true);
-    // the zeros went with the first heartbeat after the sign-in already (or with the first of these)
-    const got = sent(hb);
-    expect(got.slice(1)).toEqual([undefined, undefined]);
-    expect([undefined, NOTHING_UNSENT]).toContainEqual(got[0]);
+    expect(sent(hb)).toEqual([NOTHING_UNSENT, NOTHING_UNSENT, NOTHING_UNSENT]);
   });
 
-  it('a heartbeat that failed: the numbers go with the next one', async () => {
+  it('a change is in the next heartbeat; a heartbeat that failed changes nothing: the numbers go with the next one', async () => {
     withCapability(true);
     useApp.setState({ online: false });
     await actions.requestLeave({ typeCode: 'SICK', fromDate: '2027-01-11', toDate: '2027-01-11', reason: 'Doctor' });
@@ -137,7 +157,7 @@ describe('the app', () => {
     expect(Date.parse(second!.oldestAt)).not.toBeNaN();
   });
 
-  it('the push carries what stays on the phone besides its own operations; the server took them, so no heartbeat repeats them', async () => {
+  it('the push carries what stays on the phone besides its own operations; the next heartbeat counts its results', async () => {
     withCapability(true);
     const push = jest.spyOn(api, 'syncPush');
     await actions.syncNow(true);
@@ -147,11 +167,11 @@ describe('the app', () => {
     expect(meta).toEqual(expect.objectContaining({ deviceTime: expect.any(String), unsent: expect.objectContaining({ files: expect.any(Number) }) }));
     const pending = (await engine.listOperations()).filter((o) => o.status !== 'SYNCED' && !ops.some((p) => p.operationId === o.operationId));
     expect(meta!.unsent!.operations).toBe(pending.length);
+    // the push's results were written: the heartbeat counts again
     const hb = jest.spyOn(api, 'heartbeat');
     await actions.heartbeat(true);
     const after = (await engine.listOperations()).filter((o) => o.status !== 'SYNCED').length;
-    // the push's numbers still hold → left out; a refused op of the push → sent
-    expect(sent(hb)[0] === undefined).toBe(after === meta!.unsent!.operations);
+    expect(sent(hb)[0]).toEqual(expect.objectContaining({ operations: after }));
   });
 
   it('a push to a server without UNSENT_COUNTS has no field', async () => {
@@ -184,7 +204,7 @@ describe('the app', () => {
     await signIn();
     if (useApp.getState().previousUserPending) await actions.discardPreviousUserDataAndContinue();
     expect(useApp.getState().session).toBe('signedIn');
-    // the first heartbeat of the new session carries the numbers although they did not change
+    // the heartbeats of the new session carry the numbers
     const first = sent(hb).find((u) => u !== undefined);
     expect(first).toEqual(expect.objectContaining({ operations: expect.any(Number), files: expect.any(Number) }));
     hb.mockClear();

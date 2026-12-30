@@ -113,7 +113,7 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { createUnsentReporter, NOTHING_UNSENT, unsentOf, type UnsentWork } from './unsent';
+import { createUnsentCache, NOTHING_UNSENT, queueChanged, unsentOf, type UnsentWork } from './unsent';
 import { evidenceStateOf, FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
@@ -726,8 +726,6 @@ export const engine = new SyncEngine({
         const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
         const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
-        // the server took these numbers: a heartbeat sends them again only when they differ (a refused op of this push)
-        if (unsent) unsentReporter.confirm(unsent);
         return results;
       } catch (e) {
         throw asTransportError(e);
@@ -775,8 +773,9 @@ const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
 /** PHASE10 §11.9.3: task comments waiting on the phone (their route takes them one by one, not through sync push). */
 const commentQueue = new CommentQueue({
   list: () => repos.fieldRecords.list(COMMENT_QUEUE),
-  put: (row) => repos.fieldRecords.put(row),
-  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id),
+  // P11-C51: a comment written or removed changes the numbers of unsent work
+  put: (row) => repos.fieldRecords.put(row).finally(queueChanged),
+  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id).finally(queueChanged),
   // review of e7b22d3 (4): the comment's id is its client id (P11-K38), sent once the server takes it
   send: (taskId, body, key) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined),
   // round 6 (6): the thread as the server has it now (not the cached copy); one that does not read as one: asked
@@ -841,7 +840,8 @@ async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<
     return null;
   }
 }
-const unsentReporter = createUnsentReporter();
+/** Every heartbeat carries the numbers; while nothing was written the last count is used again. */
+const unsentCache = createUnsentCache(() => unsentOnPhone());
 /** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
 export const UNSENT_SIGN_OUT_WAIT_MS = 3_000;
 /**
@@ -1941,9 +1941,8 @@ export const actions = {
     if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
     lastHeartbeatAt = now;
     let res;
-    // P11-C51: the numbers of unsent work when they changed since the server last took them (the first time always)
-    const counted = serverTakesUnsent() ? await unsentOnPhone() : null;
-    const unsent = counted ? unsentReporter.next(counted) : undefined;
+    // P11-C51: the numbers of unsent work with every heartbeat, zeros included (counted again only after a write)
+    const unsent = serverTakesUnsent() ? await unsentCache.get() : null;
     try {
       res = await api.heartbeat({
         appVersion: env.appVersion,
@@ -1955,7 +1954,6 @@ export const actions = {
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
     }
-    if (unsent) unsentReporter.confirm(unsent);
     // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
     set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });
     const stored = await kv.getItem(KEYS.configVersion);
@@ -4360,7 +4358,7 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
-  unsentReporter.reset();
+  unsentCache.reset();
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the

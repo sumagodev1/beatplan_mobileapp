@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { SYNCED_HISTORY, type CursorStore, type OutboxOperation, type OutboxStore, type PullDataset } from '../sync/types';
+import { queueChanged } from '../unsent';
 import type { FileRefStore, LocalFileRef } from '../fieldwork/files';
 import type { BackgroundSample } from '../native/types';
 import { EMPTY_STATE, type BufferState, type SampleRange, type SampleStore, type StoredSample } from '../tracking/buffer';
@@ -61,6 +62,7 @@ export class SqliteOutboxStore implements OutboxStore {
       `INSERT INTO outbox (${keys.map((k) => COLS[k]).join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
       keys.map((k) => toDb(k, op[k])),
     );
+    queueChanged();
   }
   async get(id: string) {
     const db = await this.db();
@@ -75,10 +77,12 @@ export class SqliteOutboxStore implements OutboxStore {
       `UPDATE outbox SET ${keys.map((k) => `${COLS[k]} = ?`).join(', ')} WHERE operation_id = ?`,
       [...keys.map((k) => toDb(k, patch[k])), id],
     );
+    queueChanged();
   }
   async remove(id: string) {
     const db = await this.db();
     await db.runAsync('DELETE FROM outbox WHERE operation_id = ?', [id]);
+    queueChanged();
   }
   async listUnsyncedFor(entityId: string) {
     const db = await this.db();
@@ -192,6 +196,7 @@ export class SqliteFileRefStore implements FileRefStore {
       `INSERT INTO files (${keys.map((k) => FILE_COLS[k]).join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
       keys.map((k) => (k === 'unconfirmedTries' ? (f.unconfirmedTries ?? 0) : ((f[k] ?? null) as string | number | null))),
     );
+    queueChanged();
   }
   async get(id: string) {
     const d = await this.db();
@@ -206,6 +211,7 @@ export class SqliteFileRefStore implements FileRefStore {
       ...keys.map((k) => (patch[k] ?? null) as string | number | null),
       id,
     ]);
+    queueChanged();
   }
   async listAll() {
     const d = await this.db();
@@ -214,6 +220,7 @@ export class SqliteFileRefStore implements FileRefStore {
   async remove(id: string) {
     const d = await this.db();
     await d.runAsync('DELETE FROM files WHERE id = ?', [id]);
+    queueChanged();
   }
   async resetInFlight() {
     const d = await this.db();
