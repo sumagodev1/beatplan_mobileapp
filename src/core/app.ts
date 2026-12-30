@@ -6031,7 +6031,7 @@ async function stopTrackerInTurn(reason: string, waitMs = trackingTurnWaitMs * 2
   if (reason === 'LOGGED_OUT') sessionEnding = true;
   if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
   const done = inTrackingTurn((turn) => stopTracker(reason, turn));
-  if (await settledWithin(done, waitMs)) return;
+  if (await settledWithin(done, Math.min(waitMs, trackingTurnWaitMs * 2))) return;
   await trackingOffWithoutNative(reason);
 }
 async function stopTracker(reason: string, turn: number) {
