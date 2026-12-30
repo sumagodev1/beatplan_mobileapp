@@ -38,7 +38,8 @@ test('safe: points left for one person are never sent by the background task for
   await trackingBuffer().add([sample]);
   const sent: BatchWire[] = [];
   const deps: HeadlessDeps = {
-    now: () => T, isOnline: async () => true, signedInUser: async () => 'b', updateRequired: async () => false, provider: 'expo',
+    now: () => T, isOnline: async () => true, signedInUser: async () => 'b', updateRequired: async () => false, attendanceWaiting: async () => false,
+ provider: 'expo',
     send: async (b) => { sent.push(b); return { received: 1, stored: 1, active: true, inactiveReason: null }; },
   };
   expect(await uploadInBackground(deps)).toBe('OTHER_PERSON');

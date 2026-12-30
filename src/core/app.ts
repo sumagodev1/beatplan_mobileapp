@@ -100,7 +100,7 @@ import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSess
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
@@ -5829,6 +5829,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return;
     const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
+    await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
     if (!trackingTurnCurrent(turn)) return;
     if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
     // the start itself hung and a later decision went on meanwhile (maybe a stop): decided again from what is true now

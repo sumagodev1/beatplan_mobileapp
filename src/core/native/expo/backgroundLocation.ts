@@ -2,6 +2,7 @@
  * PHASE10 §2.2 — Expo dev implementation of background tracking: `expo-location` location updates + the task defined
  * in `core/tracking/task.ts`. Production uses the licensed SDK behind the same interface (`licensedSdk.ts`, D-1).
  */
+import { requireOptionalNativeModule } from 'expo';
 import * as Location from 'expo-location';
 import { Platform } from 'react-native';
 import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundStatus } from '../types';
@@ -11,6 +12,10 @@ import { onBackgroundError, onBackgroundSamples } from '../backgroundHub';
 import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 
 let lastError: string | null = null;
+
+/** modules/tracking-restart (Android only; null on iOS and in builds from before it). */
+type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean> };
+const restart = requireOptionalNativeModule<TrackingRestart>('TrackingRestart');
 
 /**
  * Simulator round 3 T1: the longest time the OS holds positions before the app gets them. expo-location keeps held
@@ -83,4 +88,12 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
       cb(code);
     });
   },
+  ...(restart
+    ? {
+        setRestartUntil: async (until: number | null) => {
+          await restart.setRecordingUntil(until ?? 0);
+        },
+        serviceRunning: (waitMs: number) => restart.isServiceRunning(waitMs),
+      }
+    : {}),
 };

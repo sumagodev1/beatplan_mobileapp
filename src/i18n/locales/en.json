@@ -1777,6 +1777,7 @@
     "unreadCount_other": "{{count}} unread"
   },
   "tracking": {
+    "reopen": "Open the app so your day goes on being recorded.",
     "summaryTitle": "Location tracking set by your organization",
     "reasonText": "The text about the use of your location changed. Please read it again and agree to continue.",
     "reasonPolicy": "Your organization changed the location tracking settings. Please review them and agree to continue.",

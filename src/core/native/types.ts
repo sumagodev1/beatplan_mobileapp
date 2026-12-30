@@ -107,6 +107,13 @@ export interface BackgroundLocationAdapter {
   onSamples(cb: (samples: BackgroundSample[]) => void | Promise<void>): () => void;
   /** Errors reported by the background task (e.g. permission revoked while working). */
   onError(cb: (code: string) => void): () => void;
+  /**
+   * Phase 11, Android: until when recording may come back by itself after a restart of the phone or an app update
+   * (null: not at all). Absent: the platform has no such thing.
+   */
+  setRestartUntil?(until: number | null): Promise<void>;
+  /** Phase 11, Android: does the system's recording service run (waits up to `waitMs` for it)? */
+  serviceRunning?(waitMs: number): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -72,13 +72,23 @@ export function saveTrackingWindow(w: TrackingWindow): Promise<void> {
  * the window as it is then, and can never open one again that was closed meanwhile (sign-out).
  */
 let windowTurn: Promise<unknown> = Promise.resolve();
+const restartUntil = async (until: number | null) => native().background.setRestartUntil?.(until).catch(() => undefined);
 function changeWindow(change: (saved: TrackingWindow | null) => TrackingWindow | null): Promise<void> {
   const mine = windowTurn.then(async () => {
     const next = change(await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null));
-    if (next) await kv.setJSON(TRACKING_WINDOW_KEY, next);
+    if (!next) return;
+    // Closed: the phone forgets first that recording may come back after a restart, then the window is saved.
+    const until = next.active ? next.until : null;
+    if (until === null) await restartUntil(null);
+    await kv.setJSON(TRACKING_WINDOW_KEY, next);
+    if (until !== null) await restartUntil(until);
   });
   windowTurn = mine.catch(() => undefined);
   return mine.catch(() => undefined);
+}
+/** Closes the window that was open when `w` was read; one opened since then stays. */
+export function closeTrackingWindow(w: TrackingWindow): Promise<void> {
+  return changeWindow((saved) => (saved?.active && saved.openedAt === w.openedAt ? { active: false, until: null, userId: saved.userId ?? null } : null));
 }
 /**
  * Phase 11 (owner's phone: a point from the time nobody was signed in): recording is on from now. Only points taken
@@ -212,6 +222,42 @@ export async function persistSamples(samples: readonly BackgroundSample[], now =
 const PAUSED_TEXT_KEY = 'tracking.pausedText';
 export async function savePausedText(t: { title: string; body: string }) {
   await kv.setJSON(PAUSED_TEXT_KEY, t).catch(() => undefined);
+}
+
+/** The same for "Open the app so your day goes on being recorded" (noticeServiceGone in headless.ts). */
+const REOPEN_TEXT_KEY = 'tracking.reopenText';
+const REOPEN_NOTICED_KEY = 'tracking.reopenNoticed';
+export async function saveReopenText(t: { title: string; body: string }) {
+  await kv.setJSON(REOPEN_TEXT_KEY, t).catch(() => undefined);
+}
+/** Android brings the service back a moment after it ended the app; after that long it does not come. */
+const SERVICE_WAIT_MS = 5000;
+/**
+ * Phase 11, Android: positions still arrive now and then, but the service that records the day does not run (restart of
+ * the phone, app update). The person is asked once to open the app; the next time only after it ran again.
+ */
+export async function noticeServiceGone(): Promise<boolean> {
+  const n = native();
+  if (!n.background.serviceRunning) return false;
+  const noticed = !!(await kv.getItem(REOPEN_NOTICED_KEY).catch(() => null));
+  // cannot be told: no notice
+  if (await n.background.serviceRunning(noticed ? 0 : SERVICE_WAIT_MS).catch(() => true)) {
+    if (noticed) await forgetServiceNotice();
+    return false;
+  }
+  // decided on what is true now: the day may have been closed while waiting
+  const w = await loadTrackingWindow();
+  if (noticed || !w.active || (w.until !== null && Date.now() >= w.until)) return false;
+  const text = (await kv.getJSON<{ title: string; body: string }>(REOPEN_TEXT_KEY).catch(() => null)) ?? {
+    title: 'Beatplan',
+    body: 'Open the app so your day goes on being recorded.',
+  };
+  await kv.setItem(REOPEN_NOTICED_KEY, '1').catch(() => undefined);
+  await n.push.notifyLocal(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_REOPEN', route: 'attendance', params: {} }).catch(() => undefined);
+  return true;
+}
+export async function forgetServiceNotice(): Promise<void> {
+  await kv.removeItem(REOPEN_NOTICED_KEY).catch(() => undefined);
 }
 
 /**

@@ -84,6 +84,11 @@ export class SqliteOutboxStore implements OutboxStore {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE entity_id = ? AND status <> 'SYNCED' ORDER BY seq", [entityId])).map(fromRow);
   }
+  /** Is anything of this entity not on the server yet, whatever its state (waiting, refused, needs the person)? */
+  async anyUnsynced(entity: string): Promise<boolean> {
+    const db = await this.db();
+    return !!(await db.getFirstAsync<{ one: number }>("SELECT 1 AS one FROM outbox WHERE entity = ? AND status <> 'SYNCED' LIMIT 1", [entity]));
+  }
   async listQueued() {
     const db = await this.db();
     return (await db.getAllAsync<Row>("SELECT * FROM outbox WHERE status = 'QUEUED' ORDER BY seq")).map(fromRow);

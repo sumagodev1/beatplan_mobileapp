@@ -17,7 +17,7 @@
 import { kv } from '../storage';
 import type { BackgroundSample } from '../native/types';
 import type { BatchAnswer, BatchWire } from './buffer';
-import { loadTrackingWindow, persistSamples, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore } from './sink';
+import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, persistSamples, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore, type TrackingWindow } from './sink';
 
 export const HEADLESS_LEASE_KEY = 'tracking.upload.lease';
 /** Set from a background answer (DEVICE_REVOKED / FORCE_UPDATE_REQUIRED …); cleared by the app when it runs. */
@@ -36,10 +36,12 @@ export type HeadlessDeps = {
   updateRequired: () => Promise<boolean>;
   send: (b: BatchWire) => Promise<BatchAnswer>;
   provider: BackgroundSample['provider'];
+  /** Does an attendance entry (check-in, start of field work …) wait on the phone that the server does not know yet? */
+  attendanceWaiting: () => Promise<boolean>;
 };
 
 export type HeadlessOutcome =
-  | 'SENT' | 'NOT_DUE' | 'NOTHING_WAITING' | 'OFFLINE' | 'BUSY' | 'SIGNED_OUT' | 'OTHER_PERSON' | 'BLOCKED' | 'UPDATE_REQUIRED' | 'FAILED';
+  | 'SENT' | 'DAY_CLOSED' | 'NOT_DUE' | 'NOTHING_WAITING' | 'OFFLINE' | 'BUSY' | 'SIGNED_OUT' | 'OTHER_PERSON' | 'BLOCKED' | 'UPDATE_REQUIRED' | 'FAILED';
 
 let deps: HeadlessDeps | null = null;
 /** Set by the task module (live app) or a test; null: background deliveries are only stored. */
@@ -59,7 +61,10 @@ export async function deliverHeadless(samples: readonly BackgroundSample[]): Pro
   // Simulator round 3 T2: the tracking hours ended while the app was not running — everything waiting goes now.
   if (r.windowEnded) await trackingBuffer().requestFlush().catch(() => undefined);
   // Stored first; a failed send never throws back to the hub (which would keep the points in memory a second time).
-  return deps ? uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
+  const sent = deps ? await uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
+  // Last: the upload may just have heard that the day is closed, or nobody is signed in any more.
+  if (!r.windowEnded && sent !== 'SIGNED_OUT' && sent !== 'OTHER_PERSON' && sent !== 'DAY_CLOSED') await noticeServiceGone().catch(() => false);
+  return sent;
 }
 
 export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutcome> {
@@ -78,8 +83,9 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
   if (lease > now) return 'BUSY';
   await kv.setItem(HEADLESS_LEASE_KEY, String(now + HEADLESS_BUDGET_MS)).catch(() => undefined);
   try {
-    const r = await buffer.upload(d.send, d.provider, HEADLESS_MAX_BATCHES);
-    if (!r.stoppedBy) return 'SENT';
+    let answer: BatchAnswer | null = null;
+    const r = await buffer.upload(async (b) => (answer = await d.send(b)), d.provider, HEADLESS_MAX_BATCHES);
+    if (!r.stoppedBy) return (await closedOnServer(d, answer)) && (await stopRecording(w)) ? 'DAY_CLOSED' : 'SENT';
     const code = codeOf(r.stoppedBy);
     if (code && BLOCKING.has(code)) {
       // The app decides what follows (wipe on revoke, update screen, sign-in); until it runs nothing more is sent
@@ -97,7 +103,22 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
   }
 }
 
+/**
+ * The server says "not checked in" (automatic check-out, web, correction) and nothing on the phone says otherwise. An
+ * entry that waits, or a phone whose storage cannot be read: recording goes on, the app decides when it runs.
+ */
+async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
+  if (!answer || answer.active || answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
+  return !(await d.attendanceWaiting().catch(() => true));
+}
+async function stopRecording(w: TrackingWindow): Promise<true> {
+  await closeTrackingWindow(w);
+  if (!(await loadTrackingWindow()).active) await stopUpdates();
+  return true;
+}
+
 /** The app runs again: it handles what stopped background sending itself. */
 export async function clearHeadlessBlock(): Promise<void> {
   await kv.removeItem(HEADLESS_BLOCKED_KEY).catch(() => undefined);
+  await forgetServiceNotice();
 }

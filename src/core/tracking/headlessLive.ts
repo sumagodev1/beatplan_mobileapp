@@ -9,6 +9,8 @@ import { env } from '../../config/env';
 import { createHttpClient } from '../api/http';
 import { createLiveApi } from '../api/liveApi';
 import { ApiError } from '../api/types';
+import { getDb } from '../db/database';
+import { SqliteOutboxStore } from '../db/sqliteStores';
 import { KEYS, kv, secure } from '../storage';
 import { native } from '../native/registry';
 import { evaluateVersionPolicy, gateBlocks } from '../version/versionPolicy';
@@ -68,5 +70,6 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
     },
     send: withNo(() => kv.getItem(KEYS.lastUserId), (b) => api.trackingBatch(b)),
     provider: native().background.provider,
+    attendanceWaiting: () => new SqliteOutboxStore(getDb).anyUnsynced('attendance'),
   };
 }
