@@ -130,6 +130,12 @@ export type Bootstrap = {
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
   /** PHASE9 §11.11: `task` / `expense_claim` only while those modules are on. */
   workflows: { visit: WorkflowDef; task?: WorkflowDef; expense_claim?: WorkflowDef };
+  /**
+   * PHASE11 §13.B5-4: the version of `workflows.visit`, and the older versions my visits under way still use (newest
+   * first). Read them only through core/workflow/visitWorkflow.ts. Missing = an older server.
+   */
+  workflowVersions?: { visit?: number };
+  olderWorkflows?: { visit?: { version: number; definition: WorkflowDef }[] };
   // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
   // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
   channels: Channel[];
@@ -175,8 +181,8 @@ export type Bootstrap = {
   /** PHASE10 §11.2: ACTIVE published forms the user may fill (the phone fetches `GET /forms/:key/published` when moved). */
   forms?: BootstrapForm[];
   /**
-   * PHASE11 13.B7a-2/3: what this server can do for the phone (e.g. CLIENT_IDS, DEVICE_CONSENT_TIME). Read only for
-   * information today: the phone's optional fields are sent to every server (P11-M56).
+   * PHASE11 13.B7a-2/3: what this server can do for the phone (core/api/capabilities.ts). Some optional fields
+   * go only to a server that lists them (UNSENT_COUNTS, FOR_USER_ID); the others to every server (P11-M56).
    */
   capabilities?: string[];
 };

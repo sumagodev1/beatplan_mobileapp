@@ -804,6 +804,7 @@
     "INVALID_TRANSITION": "This action is not allowed now.",
     "CONFLICT": "Changed by someone else.",
     "DUPLICATE": "This record already exists.",
+    "PERSON_MISMATCH": "This work belongs to someone else who used this phone. It stays here and is sent when that person signs in again.",
     "FORBIDDEN": "You do not have permission to do this.",
     "UNAUTHENTICATED": "Your session has ended. Please sign in again.",
     "RATE_LIMITED": "Too many attempts. Please wait and try again.",

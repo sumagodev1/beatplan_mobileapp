@@ -189,6 +189,8 @@ export class FileUploadQueue {
       uuid: () => string;
       now?: () => number;
       jitter?: () => number;
+      /** P11-C82: whose files these are, asked when a run begins: the server refuses them under anybody else's token. */
+      person?: () => string | null;
       /** Review M8: the bytes are on the server — the local copy can go (never throws into the queue). */
       onUploaded?: (f: LocalFileRef) => void | Promise<void>;
     },
@@ -222,6 +224,7 @@ export class FileUploadQueue {
     const report: FileUploadReport = { uploaded: 0, failed: 0, retrying: 0, missing: 0, waiting: 0 };
     const t = this.now();
     const mine = sessionNumber();
+    const person = this.deps.person?.() ?? null;
     const all = (await this.deps.store.listAll()).filter((f) => f.status === 'PENDING_UPLOAD').sort((a, b) => a.createdAt - b.createdAt);
     for (const f of all) {
       if (!force && f.nextAttemptAt > t) continue;
@@ -237,7 +240,7 @@ export class FileUploadQueue {
         return report;
       }
       try {
-        const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
+        const ticket = await this.deps.transport.presign({ ...presignBody(f), ...(person ? { forUserId: person } : {}) }, `file-${f.id}-${f.attempts}`);
         // Review H5: the same id is already READY with this hash (the app died after complete): nothing to send.
         const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f, mine);
         if (done.status === 'READY' || done.status === 'PENDING_UPLOAD') {
@@ -270,6 +273,13 @@ export class FileUploadQueue {
         }
         const code = (e as { code?: string }).code ?? 'NETWORK_ERROR';
         const retryable = (e as { retryable?: boolean }).retryable;
+        // P11-C82: somebody else is signed in at the server. Nothing was stored and the key is unused: the files wait as
+        // they were for their own person.
+        if (code === 'PERSON_MISMATCH') {
+          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', updatedAt: this.now() });
+          report.waiting++;
+          break;
+        }
         // backend b2e4d64 / 58f69c9: saved by an earlier attempt, or not known whether it was saved — never FAILED.
         // The server's copy of the file decides: only READY means stored. PENDING_UPLOAD there is "no confirmed file
         // yet" (the row exists from the presign on; the scan runs inside complete, and a rolled-back complete has also

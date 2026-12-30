@@ -61,7 +61,7 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     syncPush: (operations, meta) =>
       http.request('/mobile/sync/push', {
         method: 'POST',
-        body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}), ...(meta?.unsent ? { unsent: meta.unsent } : {}) },
+        body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}), ...(meta?.unsent ? { unsent: meta.unsent } : {}), ...(meta?.forUserId ? { forUserId: meta.forUserId } : {}) },
         idempotencyKey: uuid(),
       }),
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),

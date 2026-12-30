@@ -138,7 +138,8 @@ export type PullResponse = {
  * CLOCK_SKEW flag beyond tolerance). Older servers ignore the field (the envelope is not strict).
  */
 /** `unsent` (P11-C51): what stays on the phone besides this push, numbers only; only to a server with UNSENT_COUNTS. */
-export type PushMeta = { deviceTime: string; unsent?: UnsentWork };
+/** `forUserId` (P11-C82): the person these operations belong to; only to a server with FOR_USER_ID. */
+export type PushMeta = { deviceTime: string; unsent?: UnsentWork; forUserId?: string };
 
 export interface SyncTransport {
   push(operations: PushRequestItem[], meta?: PushMeta): Promise<PushResult[]>;

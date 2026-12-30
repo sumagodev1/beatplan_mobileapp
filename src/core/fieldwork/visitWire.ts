@@ -104,11 +104,14 @@ export type VisitRecordExtras = {
   noFixReason?: string | null;
   /** Backend 4fcf1a7 (§11.10.x): the customer's name, null when the customer no longer exists. */
   customerName?: string | null;
+  /** P11-M103: the version of the visit workflow this visit runs in, and the category of its state there. */
+  workflowVersion?: number;
+  statusCategory?: 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 };
 const RECORD_EXTRA_KEYS: Record<keyof VisitRecordExtras, true> = {
   purposeCode: true, source: true, planItemId: true, radiusResult: true, checkInDistanceM: true, checkInAccuracyM: true, durationMin: true,
   productive: true, outcomes: true, formSubmissionId: true, photoFileIds: true, signatureFileId: true, documentFileIds: true, participants: true,
-  flags: true, customData: true, role: true, noFixReason: true, customerName: true,
+  flags: true, customData: true, role: true, noFixReason: true, customerName: true, workflowVersion: true, statusCategory: true,
 };
 export const VISIT_RECORD_EXTRA_KEYS = Object.keys(RECORD_EXTRA_KEYS) as (keyof VisitRecordExtras)[];
 /**

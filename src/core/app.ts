@@ -31,6 +31,7 @@ import {
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
+import { sendNamed, serverCan } from './api/capabilities';
 import { inFront, noteAppState } from './appFront';
 import { EndedSessions } from './security/endedSessions';
 import { BackgroundSend } from './sync/backgroundSend';
@@ -73,6 +74,7 @@ import { refreshTenantConfig } from './configRefresh';
 import { createPayload, CUSTOMER_STATUS_LIST, emptyCustomer, initialVerificationState, updatePayload, type CustomerInput, type DuplicateOverride } from './customers/record';
 import { orgDayOf, orgTimeZone, zonedInstant, zonedParts } from './orgTime';
 import { correctionAllowed, correctionState, trackingHolds, type CorrectionState } from './tracking/holds';
+import { visitServerFacts, visitWorkflowMissing, visitWorkflowOf } from './workflow/visitWorkflow';
 import { attendanceRefused, checkInWaitedFor, needsDayCheckIn, requeueAfterCheckIn, type ServerDay } from './sync/dayCheckIn';
 import { CUSTOMER_LEFT_SCOPE, DEPENDENCY_REFUSED, handedOver, handedOverSeen, PHASE9_PULL_DATASETS } from './sync/types';
 import { type NoFixReason, attendanceGate } from './fieldwork/visitRequirements';
@@ -516,6 +518,12 @@ let registerKey: string | null = null;
  */
 let sessionEpoch = 0;
 let syncRunEpoch: number | null = null;
+/** P11-C82: whose work the current run sends (the person it began with, not whoever is signed in later). */
+let syncRunPerson: string | null = null;
+const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
+/** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
+const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
+  sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
 export class StaleSessionError extends Error {
   readonly code = 'STALE_SESSION';
   constructor() {
@@ -776,7 +784,8 @@ export const engine = new SyncEngine({
         const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
         if (unsent) pushLeftSome = true;
-        const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
+        const { results } = await named(syncRunPerson, (whose) =>
+          api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta));
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -1001,7 +1010,7 @@ async function finishUnfinishedWipe(): Promise<void> {
 }
 
 export const fileTransport: FileTransport = {
-  presign: (body, key) => api.presignUpload(body, key),
+  presign: ({ forUserId, ...body }, key) => named(forUserId, (whose) => api.presignUpload({ ...body, ...whose }, key)),
   complete: (id, sha256) => api.completeFile(id, sha256),
   get: (id) => api.getFile(id),
   async put(ticket, file) {
@@ -1065,6 +1074,7 @@ export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
+  person: personHere,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
     return (await opsHoldingFiles(ownerId)).length === 0;
@@ -1631,7 +1641,10 @@ export const actions = {
     // "Sync now" in the sign-out question names this answer too. It never stops the sync.
     if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
-    if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
+    if (!engine.isRunning()) {
+      syncRunEpoch = sessionEpoch;
+      syncRunPerson = personHere();
+    }
     const epoch = syncRunEpoch;
     try {
       // Simulator round 5 H3: visits made before the purpose was kept with them take it from their CREATE.
@@ -1662,6 +1675,8 @@ export const actions = {
         if (epoch !== sessionEpoch) return report; // it was told that the session or the device is over
       }
       if (report.pulled) await loadTerminology();
+      // P11-M103: once per contact, whatever the answer brings; until then the newest version's actions are offered
+      if (!report.error && !sendOnly && (await visitVersionMissing().catch(() => false))) await refreshBootstrap().catch(() => false);
       if (report.failed) for (const o of await engine.listOperations()) if (o.status === 'FAILED' && o.lastErrorCode === 'VALIDATION_FAILED') learnYearRange(o.lastErrorDetails);
       // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
       // go as the same operations in the next run (never in the same batch as the start).
@@ -2370,7 +2385,7 @@ export const actions = {
   async refusedCompletion(visitId: string): Promise<{
     operationId: string; missing: string[]; minutes: { lasted: number; required: number } | null; gps: boolean; place: boolean; at: string; retimed: boolean;
   } | null> {
-    const wf = get().bootstrap?.workflows.visit;
+    const wf = await workflowOfVisit(visitId);
     for (const op of (await engine.unsyncedOpsFor(visitId)).filter((o) => o.entity === 'visit')) {
       const r = completionRefusal(op, isCompletionOp(wf, op));
       if (!r) continue;
@@ -2388,7 +2403,7 @@ export const actions = {
    */
   async reopenRefusedCompletion(operationId: string): Promise<boolean> {
     const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
-    if (!op || !completionRefusal(op, isCompletionOp(get().bootstrap?.workflows.visit, op))) return false;
+    if (!op || !completionRefusal(op, isCompletionOp(await workflowOfVisit(op.entityId), op))) return false;
     const p = op.payload as Omit<VisitActionWire, 'form' | 'followUp'> & { form?: Partial<VisitFormWire>; followUp?: VisitFollowUpWire };
     const stored = new Map((await new SqliteFileRefStore(syncDb).listAll()).map((f) => [f.id, f]));
     const ref = (id: unknown, slot: 'photo' | 'signature' | 'doc') => {
@@ -2425,8 +2440,8 @@ export const actions = {
    */
   async withdrawRefusedCompletion(operationId: string): Promise<boolean> {
     assertFieldAction('visit.execute');
-    const wf = get().bootstrap?.workflows.visit;
     const op = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    const wf = op ? await workflowOfVisit(op.entityId) : null;
     if (!op || !completionRefusal(op, isCompletionOp(wf, op))) return false;
     const v = await repos.visits.get(op.entityId);
     if (!v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
@@ -2479,8 +2494,8 @@ export const actions = {
     const issues = completionExtrasIssues(extras);
     if (extras.followUp && !followUpKinds(followUpModules(get().bootstrap)).includes(extras.followUp.kind)) issues.push({ path: 'followUp.kind', code: 'NOT_ALLOWED' });
     if (issues.length) throw new ApiError('VALIDATION_FAILED', 'Invalid completion data', false, issues);
-    const wf = get().bootstrap?.workflows.visit;
     const old = (await engine.listOperations()).find((o) => o.operationId === operationId);
+    const wf = old ? await workflowOfVisit(old.entityId) : null;
     const refusal = old ? completionRefusal(old, isCompletionOp(wf, old)) : null;
     if (!old || !refusal) throw new ApiError('NOT_FOUND', 'This completion is no longer waiting to be sent again', false);
     const v = await repos.visits.get(old.entityId);
@@ -2511,7 +2526,7 @@ export const actions = {
     const EXTRA_KEYS = ['outcomes', 'photoFileIds', 'signatureFileId', 'documentFileIds', 'customData'] as const;
     const shown: Record<string, unknown> = Object.fromEntries(EXTRA_KEYS.map((k) => [k, extras[k] ?? null]));
     shown[FOLLOW_UP_REQUESTED_KEY] = extras.followUp ? { ...extras.followUp, at: now } : undefined;
-    const placeOf = here ? visitGpsPatch(to, here) : place ? { checkOutAt: null, checkOutLat: null, checkOutLng: null } : {};
+    const placeOf = here ? visitGpsPatch(wf, to, here) : place ? { checkOutAt: null, checkOutLat: null, checkOutLng: null } : {};
     const local = { outcome, notes, ...(again || !v.completedAt ? { completedAt: now } : {}), ...placeOf };
     // Files of the refused completion that are not in this one: never uploaded now.
     const keep = new Set([...(extras.photoFileIds ?? []), ...(extras.signatureFileId ? [extras.signatureFileId] : []), ...(extras.documentFileIds ?? []), ...named.map((f) => f.id)]);
@@ -2646,11 +2661,12 @@ export const actions = {
     if (op && op.entity === 'visit') {
       const v = await repos.visits.get(op.entityId);
       if (v) {
+        const wf = await workflowOfVisit(v.id);
         const target = typeof (op.payload as { status?: unknown }).status === 'string' ? String((op.payload as { status: string }).status) : v.status;
         await repos.visits.upsert({
           ...v,
           ...(comment && !v.notes ? { notes: comment } : {}),
-          ...(evidence.location ? visitGpsPatch(target, evidence.location) : {}),
+          ...(evidence.location ? visitGpsPatch(wf, target, evidence.location) : {}),
         });
       }
     }
@@ -4103,6 +4119,7 @@ export const actions = {
   async uploadGps(force = false) {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
     const epoch = sessionEpoch;
+    const person = personHere();
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
@@ -4117,7 +4134,7 @@ export const actions = {
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
-      const answer = await api.trackingBatch(b);
+      const answer = await named(person, (whose) => api.trackingBatch({ ...b, ...whose }));
       off = answer.active ? null : answer.inactiveReason;
       return answer;
     }), native().background.provider);
@@ -4596,8 +4613,11 @@ function newFileRefOf(f: LocalFileRef): NewFileRef {
     ownerEntityId: f.ownerEntityId, fileName: f.fileName, capturedAt: f.capturedAt, lat: f.lat, lng: f.lng,
   };
 }
-function visitGpsPatch(targetState: string, loc: Coords): Partial<Visit> {
-  const wf = get().bootstrap?.workflows.visit;
+/** P11-M103: the workflow this visit runs in (its own version, else the newest). */
+async function workflowOfVisit(visitId: string): Promise<WorkflowDef | null> {
+  return visitWorkflowOf(get().bootstrap, await repos.visits.extras(visitId));
+}
+function visitGpsPatch(wf: WorkflowDef | null, targetState: string, loc: Coords): Partial<Visit> {
   const category = wf ? stateOf(wf, targetState)?.category : undefined;
   return category === 'IN_PROGRESS'
     ? { checkInLat: loc.lat, checkInLng: loc.lng }
@@ -4610,17 +4630,18 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   if (!boot || !v) throw new ApiError('NOT_FOUND', 'Visit not found', false);
   // Review B4: a team member's visit (pulled through a manager's data scope) is never worked on from this phone.
   if (!isOwnVisit(v, boot.user.id)) throw new ApiError('FORBIDDEN', 'This visit belongs to someone else', false, { reason: 'NOT_OWN_VISIT' });
-  const to = nextStateFor(boot.workflows.visit, v.status, action);
+  const wf = visitWorkflowOf(boot, await repos.visits.extras(visitId)) ?? boot.workflows.visit;
+  const to = nextStateFor(wf, v.status, action);
   if (!to) throw new ApiError('INVALID_TRANSITION', `${action} not allowed from ${v.status}`, false);
   // Simulator re-test (1): attendance first, checked here before anything is queued (the server checks again).
-  if (stateOf(boot.workflows.visit, to)?.category === 'IN_PROGRESS') {
+  if (stateOf(wf, to)?.category === 'IN_PROGRESS') {
     const { day } = await actions.workingDay();
     const started = day ? (await repos.attendance.extras(day.id)).fieldWorkStartedAt : null;
     const gate = attendanceGate(boot.policy?.visit, day, { step: startFieldWorkStep(boot), startedAt: typeof started === 'string' ? started : null });
     if (gate) throw new ApiError('FORBIDDEN', 'Check in for the day first', false, { reason: gate });
   }
   // PHASE7 §11.7.4: evidence the transition needs is asked for before anything is queued (the server checks again).
-  const tr = transitionFor(boot.workflows.visit, v.status, action);
+  const tr = transitionFor(wf, v.status, action);
   const missing: string[] = [];
   if (needsGps(tr) && !loc) missing.push('gps');
   if (needsComment(tr) && !(patch.comment ?? patch.notes)) missing.push('comment');
@@ -4631,7 +4652,7 @@ async function transitionVisit(visitId: string, action: string, patch: Record<st
   const payload = visitActionWire({ ...patch, status: to, ...(loc ? { lat: loc.lat, lng: loc.lng, ...positionEvidence(loc) } : {}) });
   // The server stores the comment as the visit notes when no notes were sent: the phone shows the same.
   const local = {
-    ...patch, status: to, ...(loc ? visitGpsPatch(to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
+    ...patch, status: to, ...(loc ? visitGpsPatch(wf, to, loc) : {}), ...(patch.comment && patch.notes === undefined ? { notes: patch.comment } : {}),
   };
   // §11.6 completion extras live in the visit's extended record (`data`), like the server's VisitRecord, so the phone
   // shows them offline; the server's record replaces them on the next pull.
@@ -5013,7 +5034,6 @@ function isDisclosureVersionRefused(e: unknown): boolean {
 }
 /** A file waiting for a change of its record that waits for the person (Sync → Files). */
 export type FileHeldBy = { entity: string; entityId: string; kind: 'REFUSED' | 'CONFLICT' | 'FIXABLE'; name: string | null };
-/** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
 /**
  * Review of dc7fe09 (MUST): an older server (after a rollback) refuses `deviceAcceptedAt` with VALIDATION_FAILED — not
  * a refusal of the text version (that one asks again).
@@ -5025,9 +5045,6 @@ function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): 
   const { deviceAcceptedAt: _gone, ...plain } = body;
   void _gone;
   return plain;
-}
-function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS'): boolean {
-  return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
 
@@ -5593,7 +5610,6 @@ async function recordBreak(kind: 'start' | 'end', loc: Coords | null) {
 }
 /** Review 2 #20: removes drafts of visits / plans that closed (see core/fieldwork/deadDrafts.ts); returns how many. */
 async function pruneDeadDrafts(): Promise<number> {
-  const wf = get().bootstrap?.workflows.visit;
   let plans: Plan[] | null = null;
   let n = 0;
   for (const d of await repos.fieldRecords.list(DRAFT_ENTITY)) {
@@ -5602,7 +5618,7 @@ async function pruneDeadDrafts(): Promise<number> {
     let dead = false;
     if (owner.kind === 'visit') {
       const v = await repos.visits.get(owner.id);
-      const phase = v ? visitPhase(wf, v.status, v.syncStatus) : 'open';
+      const phase = v ? visitPhase(get().bootstrap, { ...visitServerFacts(await repos.visits.extras(v.id)), ...v }) : 'open';
       dead = (phase === 'done' || phase === 'closed') && !(await engine.unsyncedOpsFor(owner.id)).length;
     } else {
       plans ??= await repos.plans.overlapping('0000-01-01', '9999-12-31');
@@ -5660,21 +5676,40 @@ async function reopenEarlyCheckOuts(): Promise<number> {
   return n;
 }
 /** Code review H1 #1: does the server check attendance for this visit op (policy, and a state of work)? */
-function visitNeedsAttendance(op: Pick<OutboxOperation, 'entity' | 'payload'>): boolean {
+function visitNeedsAttendance(op: Pick<OutboxOperation, 'entity' | 'entityId' | 'payload'>): boolean {
   const boot = get().bootstrap;
   if (!boot || boot.policy?.visit?.requireAttendance === false) return false;
-  return needsDayCheckIn(op, (status) => stateOf(boot.workflows.visit, status)?.category === 'IN_PROGRESS');
+  const wf = visitWorkflowOf(boot, waitingVisits.get(op.entityId)) ?? boot.workflows.visit;
+  return needsDayCheckIn(op, (status) => stateOf(wf, status)?.category === 'IN_PROGRESS');
 }
 /**
  * Code review re-check P1: my days the server has a check-in for (accepted, or pulled), read before each sync run and
  * when the Sync card asks — the waits of visit actions use them (a visit its day covers never waits).
  */
 let serverDays: ServerDay[] = [];
+/** P11-M103: the workflow version of each visit with something to send, read together with the days. */
+let waitingVisits: ReadonlyMap<string, { workflowVersion: number | null }> = new Map();
 async function loadServerDays(): Promise<void> {
   const zone = orgTimeZone(get().bootstrap, get().me);
   const all = await engine.listOperations();
   const since = all.reduce((m, o) => (o.status !== 'SYNCED' && o.clientTime < m ? o.clientTime : m), new Date().toISOString());
+  const ids = [...new Set(all.filter((o) => o.entity === 'visit' && o.status !== 'SYNCED').map((o) => o.entityId))];
+  waitingVisits = new Map(await Promise.all(ids.map(async (id) => [id, { workflowVersion: visitServerFacts(await repos.visits.extras(id)).workflowVersion }] as const)));
   serverDays = await repos.attendance.serverCheckIns(get().bootstrap?.user.id ?? null, orgDayOf(zone, new Date(Date.parse(since) - 86_400_000)));
+}
+/**
+ * P11-M103: one of my open or running visits is in a workflow version this phone does not have (closed ones are never
+ * among the server's older versions; `statusCategory` says what they are).
+ */
+async function visitVersionMissing(): Promise<boolean> {
+  const boot = get().bootstrap;
+  if (typeof boot?.workflowVersions?.visit !== 'number') return false;
+  const rows = await (await getDb()).getAllAsync<{ v: number }>(
+    `SELECT DISTINCT json_extract(data, '$.workflowVersion') AS v FROM visits
+     WHERE (user_id IS NULL OR user_id = ?) AND json_valid(data) AND json_extract(data, '$.statusCategory') IN ('OPEN', 'IN_PROGRESS')`,
+    [boot.user.id],
+  );
+  return rows.some((r) => visitWorkflowMissing(boot, { workflowVersion: r.v }));
 }
 function visitWaitsFor(op: OutboxOperation, all: readonly OutboxOperation[]): string | null {
   return visitNeedsAttendance(op) ? checkInWaitedFor(op, all, serverDays) : null;

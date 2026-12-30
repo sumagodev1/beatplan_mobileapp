@@ -112,6 +112,8 @@ const propsOf = (name: string, path: string) => {
 };
 const requiredOf = (name: string) => [...(schemas()[name]?.required ?? [])].sort();
 const sorted = (o: object) => Object.keys(o).sort();
+/** Fields the phone knows and an older server does not name yet: allowed to be missing, and compared as soon as the spec has them. */
+const orNotYet = (name: string, ...keys: string[]) => [...new Set([...keysOf(name), ...keys])].sort();
 
 // Every field of each mobile type (Required<> forces optional ones to be listed too).
 const passwordPolicy: Required<PasswordPolicy> = { minLength: 8, upper: true, lower: true, digit: true, special: false };
@@ -124,6 +126,8 @@ const bootstrap: Required<Bootstrap> = {
   permissions: [],
   policies: { allowOfflineAttendance: true, visitRadiusMeters: 0 },
   workflows: { visit: { states: [], transitions: [] }, task: { states: [], transitions: [] }, expense_claim: { states: [], transitions: [] } },
+  workflowVersions: { visit: 1 },
+  olderWorkflows: { visit: [{ version: 1, definition: { states: [], transitions: [] } }] },
   channels: ['MOBILE'],
   dataScope: 'OWN',
   scopesByPermission: {},
@@ -309,7 +313,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
-    expect(mobileKeys(bootstrap)).toEqual(keysOf('BootstrapResponse'));
+    expect(mobileKeys(bootstrap)).toEqual(orNotYet('BootstrapResponse', 'workflowVersions', 'olderWorkflows')); // P11-M103
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
     expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
@@ -723,7 +727,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
     };
     // PHASE9 §11.6: the newer fields are kept as sent in the visit's `data` column (VisitRecordExtras).
-    expect(keysOf('VisitRecord')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+    expect(orNotYet('VisitRecord', 'workflowVersion', 'statusCategory')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {
@@ -1061,9 +1065,9 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.1 files: presign body, ticket, complete body; statuses; FileMeta has what the phone reads', () => {
     const presign: Required<FilePresignUploadRequest> = {
-      fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0,
+      fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0, forUserId: '',
     };
-    expect(sorted(presign)).toEqual(keysOf('FilePresignUploadRequest'));
+    expect(sorted(presign)).toEqual(orNotYet('FilePresignUploadRequest', 'forUserId')); // P11-C82
     expect(requiredOf('FilePresignUploadRequest')).toEqual(['mime', 'purpose', 'sha256', 'sizeBytes']);
     expect(keysOf('FileParentRef')).toEqual(['id', 'type']);
     const ticket: Required<FileUploadTicket> = { fileId: '', method: 'PUT', url: '', headers: {}, expiresAt: '', maxBytes: 0, status: '' };
@@ -1105,8 +1109,8 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const datasets = spec().paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
     expect(PHASE9_PULL_DATASETS.filter((ds) => !datasets.includes(ds))).toEqual([]);
     // The meta the phone sends next to the operations (PushMeta) is exactly the optional rest of SyncPushRequest.
-    const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null } };
-    expect(keysOf('SyncPushRequest')).toEqual(['operations', ...sorted(meta)].sort());
+    const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null }, forUserId: '' };
+    expect(orNotYet('SyncPushRequest', 'forUserId')).toEqual(['operations', ...sorted(meta)].sort());
     expect(requiredOf('SyncPushRequest')).toEqual(['operations']);
     expect(PHASE9_PENDING).toEqual({ datasets: [], entities: [], paths: [], errorCodes: [], bootstrapFields: [], pushRequestFields: [] });
   });

@@ -20,7 +20,8 @@ import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
 import { useBackgroundOffer, useTrackingNoticeAsk } from '../../../ui/devicePermission';
 import { RecordFlags } from '../../../ui/recordFlags';
-import { codeWords, hasLabel, label as labelOf, stateOf } from '../../../core/workflow/workflow';
+import { codeWords, hasLabel, label as labelOf } from '../../../core/workflow/workflow';
+import { visitCategory } from '../../../core/workflow/visitWorkflow';
 import { MASTER_LIST } from '../../../core/masterLists';
 
 type Perm = 'granted' | 'denied' | 'undetermined';
@@ -122,9 +123,8 @@ function AttendanceScreen() {
    */
   async function confirmCheckOut() {
     const meId = useApp.getState().bootstrap?.user.id;
-    const wf = useApp.getState().bootstrap?.workflows?.visit;
     const visits = await repos.visits.listForDate(att?.date ?? todayStr(), meId ? { mine: meId } : undefined).catch(() => []);
-    const open = wf ? visits.filter((v) => stateOf(wf, v.status)?.category === 'IN_PROGRESS').length : 0;
+    const open = visits.filter((v) => visitCategory(useApp.getState().bootstrap, v) === 'IN_PROGRESS').length;
     // The server ends a running break with the check-out (its minutes count as break time).
     const onBreak = breaksOn && !!(await actions.dayBreaks().catch(() => null))?.onBreakSince;
     // Sim run 2 L5: a day left open from an earlier date is named by its date, never "today".

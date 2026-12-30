@@ -1,3 +1,4 @@
+import { visitServerFacts, type VisitServerFacts } from '../workflow/visitWorkflow';
 import { FOLLOW_UP_REQUESTED_KEY } from '../fieldwork/followUp';
 import { JOINED_BY_ME_SQL } from '../fieldwork/visitWire';
 import { closedDayOp, EARLY_CHECK_OUT_SQL } from '../fieldwork/breaks';
@@ -390,7 +391,7 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
      * or stored before owners were kept), `{ team: userId }` = other people's visits pulled through the data scope (a
      * later team view; never worked on from this phone). Without `owner`: every visit on the phone.
      */
-    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & { customerName: string | null; customerAddress: string | null; joint?: boolean })[]> {
+    async listForDate(date: string, owner?: { mine: string } | { team: string }): Promise<(WithSync<Visit> & VisitServerFacts & { customerName: string | null; customerAddress: string | null; joint?: boolean; source: string | null })[]> {
       const d = await db();
       // Simulator H7 / sim run 2 H1: a visit I really joined (I am an active JOINT participant) is in my list too,
       // marked joint — never every team visit the server marked role JOINT. Read from the stored copy, so rows stored
@@ -404,8 +405,8 @@ export function createRepositories(db: Db, opts: RepositoryOptions = {}) {
          FROM visits v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.planned_date = ?${ownerSql} ORDER BY v.sequence`,
         me ? [me, date, me, me] : [date],
       );
-      // `source` (PLANNED / UNPLANNED, the server's copy): "visits done" counts planned and unplanned apart.
-      return rows.map((r) => ({ ...visitFromRow(r), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1, source: str(r.source) }));
+      // `source` and the server's facts (plan item, flags, category, workflow version): "visits done" counts by them.
+      return rows.map((r) => ({ ...visitFromRow(r), ...visitServerFacts(r.data), customerName: str(r.customer_name), customerAddress: str(r.customer_address), joint: Number(r.joint) === 1, source: str(r.source) }));
     },
     async get(id: string) {
       const d = await db();
