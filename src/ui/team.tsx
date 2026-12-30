@@ -21,6 +21,7 @@ import { ListCutNotice, useCachedRead } from './fieldwork';
 import { goHome, ModuleGate } from './moduleGate';
 import { APP_SCREENS, isNavScreenAllowed } from './navItems';
 import { AllowedGate } from './permissionGate';
+import { useErrorAnchor } from './firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from './theme';
 import { useFrontInterval } from './useFrontInterval';
 
@@ -119,8 +120,9 @@ export function DateButton({ label, value, onChange, today, min, max, testID, er
   const theme = useTheme();
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
+  const anchor = useErrorAnchor(label, !!error);
   return (
-    <View style={{ gap: spacing.xs }}>
+    <View ref={anchor} collapsable={false} style={{ gap: spacing.xs }}>
       <Text style={{ color: theme.text, fontWeight: '600', fontSize: font.sm }}>{label}</Text>
       <Pressable
         testID={testID}
