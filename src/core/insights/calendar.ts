@@ -131,8 +131,8 @@ export function marks(cell: CalendarCell | null): boolean {
 }
 /** Words for how holidays and weekly offs were chosen (§7.1, P11-B9-2): never shown as a fact for everybody. */
 export function basisKey(a: Pick<CalendarAnswer, 'calendarBasis' | 'subject'>): string {
-  if (a.calendarBasis === 'ORG_DEFAULT') return 'calendar.basis.org';
-  return a.subject.kind === 'USER' ? 'calendar.basis.person' : 'calendar.basis.mine';
+  if (a.calendarBasis === 'ORG_DEFAULT') return 'workCalendar.basis.org';
+  return a.subject.kind === 'USER' ? 'workCalendar.basis.person' : 'workCalendar.basis.mine';
 }
 
 /**

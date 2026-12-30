@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../core/app';
+import { isNoAccess } from '../../core/api/types';
 import { WEEKDAYS } from '../../core/calendar';
 import {
   basisKey, CALENDAR_LAYERS, cellOf, marks, monthGrid, monthOf, shiftMonth, targetOf, weekdayOrder, type CalendarAnswer, type CalendarCell, type CalendarLayer,
@@ -20,8 +21,8 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
  * PHASE11 §7.1 / §10 / P3: the calendar. A month with a mark per layer that has something on a day (each layer its own
  * shape, so colour is never the only sign), the organization's days off, and the chosen day as a list: per layer the
  * count the server sent (a KPI of that day) and, for one person, the items behind it — tap opens the existing screen.
- * Own calendar: no key; a manager may choose a person of the team (§8.2b). Offline: my month from its last copy with
- * the time it was read; another person's month needs internet. A count the server does not know is "—", never 0.
+ * Own calendar: no key; a manager may choose a person of the team (§8.2b). Offline: the month from its last copy with
+ * the time it was read (mine and another person's, one copy each). A count the server does not know is "—", never 0.
  */
 export default function CalendarRoute() {
   return <CalendarScreen />;
@@ -57,8 +58,7 @@ function CalendarScreen() {
   const shownMonth = month ?? monthOf(orgToday).month;
   const today = data?.today ?? null;
   const selected = day && data && day >= data.from && day <= data.to ? day : today && data && today >= data.from && today <= data.to ? today : data?.from ?? null;
-  // my month only: another person's is never kept (§10), so it is never shown as an old copy
-  const stale = !person && !!data && (!online || !!read.error);
+  const stale = !!data && (!online || !!read.error);
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const go = (n: number) => {
     setMonth(shiftMonth(shownMonth, n));
@@ -67,7 +67,8 @@ function CalendarScreen() {
 
   let body;
   if (read.loading && !data) body = <Loading variant="list" count={5} />;
-  else if (!data && !online) body = <Empty icon="offline" message={t(person ? 'workCalendar.offlineOther' : 'workCalendar.offlineEmpty')} />;
+  else if (!data && isNoAccess(read.error)) body = <Empty icon="lock" message={t('workCalendar.noAccess')} />;
+  else if (!data && !online) body = <Empty icon="offline" message={person ? t('workCalendar.offlineOther', { name: person.name }) : t('workCalendar.offlineEmpty')} />;
   else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
   else {
     body = (

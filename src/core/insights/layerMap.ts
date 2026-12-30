@@ -1,7 +1,8 @@
 /**
  * PHASE11 §7.2 / §10 / P3: map layers on the phone from `GET /mobile/map` (B9) — customers, visits of a day by state,
  * territories, beats and geofences, each with its own key, module and scope on the server (a layer it leaves out comes
- * back in `omitted`). Online only: other people's places are not kept on the phone (§10 "other layers online").
+ * back in `omitted`). The last answer per day, person and layers is kept for offline (shown with the time it was read;
+ * the authz version is in its key, and a no-access answer removes it).
  *
  * A completed visit is drawn where the server puts it. `at: 'CUSTOMER'` means "drawn at the customer's place": it is the
  * same whether the visit had no check-in position or one the caller may not see (§2.8b, P11-B9-3), so the phone says
@@ -56,6 +57,10 @@ export const mapLayerSchema = z.object({
   clusters: lenientList(z.object({ lat: num, lng: num, count: z.number().int() })).optional(),
   shapes: lenientList(shapeSchema).optional(),
   paths: lenientList(pathSchema).optional(),
+  /** B9 5828ac4: more than 2 000 shapes or beats in the box; only the first 2 000 by name came, `total` is the true one. */
+  truncated: z.literal(true).optional().catch(undefined),
+  /** Beats without stops because the caller may not see customers (not because their customers have no position). */
+  stopsHidden: z.literal(true).optional().catch(undefined),
   withoutPosition: z
     .object({ count: z.number().int().catch(0), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), link })) })
     .catch({ count: 0, items: [] }),

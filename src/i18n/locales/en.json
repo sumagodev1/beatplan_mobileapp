@@ -3121,8 +3121,8 @@
       "planned_visits": "planned",
       "completed_visits": "done",
       "pending_visits": "pending",
-      "tasks": "tasks",
-      "leave": "leave",
+      "tasks": "{{tasks}}",
+      "leave": "{{leave}}",
       "attendance": "present"
     },
     "missed": "{{count}} of these missed",
@@ -3146,12 +3146,13 @@
     "omittedModule": "Not shown, not switched on for your organization: {{layers}}",
     "more_one": "{{count}} more on this day",
     "more_other": "{{count}} more on this day",
-    "offlineOther": "Another person’s calendar needs internet.",
+    "offlineOther": "This month of {{name}} is not on this phone yet. Open it once with internet.",
     "offlineEmpty": "This month is not on this phone yet. Open it once with internet.",
     "dayA11y": "{{date}}: {{parts}}",
     "nothing": "nothing",
     "open": "Open",
-    "today": "Today"
+    "today": "Today",
+    "noAccess": "You don’t have access to this calendar."
   },
   "layerMap": {
     "title": "Map",
@@ -3180,8 +3181,12 @@
     "stops_other": "{{count}} stops",
     "circle": "Circle, {{m}} m",
     "area": "Area",
-    "offline": "The map layers need internet. Your own day is under “My day on the map”.",
+    "offline": "This day’s map is not on this phone yet. Open it once with internet. Your own day is under “My day on the map”.",
     "empty": "Nothing to show for this day.",
-    "chooseLayers": "Choose at least one layer."
+    "chooseLayers": "Choose at least one layer.",
+    "truncated": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown. Zoom in on the map on the web to see everything.",
+    "stopsHidden": "Each {{beat}} is listed without its stops because you don’t have access to {{customers}}.",
+    "noAccess": "You don’t have access to this map.",
+    "listSame": "The list below has the same places as the map, also those without a location."
   }
 }

@@ -20,7 +20,7 @@ describe('server navigation', () => {
     const nav = resolveNavigation(boot());
     expect(nav.source).toBe('server');
     expect(keys(nav.tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
-    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'activity', 'permissions', 'settings']);
+    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'calendar', 'activity', 'permissions', 'settings']);
   });
 
   it('order comes from `order`, not from the array position', () => {
@@ -41,7 +41,7 @@ describe('server navigation', () => {
     // Without any visit / customer key: neither Today nor Outlets.
     const nav = resolveNavigation(boot({ permissions: ['portal.mobile.access', 'att.record.mark'] }));
     expect(keys(nav.tabs)).toEqual(['home', 'sync']);
-    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'activity', 'permissions', 'settings']);
+    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'calendar', 'activity', 'permissions', 'settings']);
     // A web-style viewer (BOTH keys) sees them too.
     expect(keys(resolveNavigation(boot({ permissions: ['visit.record.view', 'customer.record.view'] })).tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
   });
@@ -57,7 +57,7 @@ describe('server navigation', () => {
   });
 
   it('re-checks modules: attendance off → no Attendance row', () => {
-    expect(keys(resolveNavigation(boot({ modules: ['visits', 'customers'] })).drawer)).toEqual(['profile', 'activity', 'permissions', 'settings']);
+    expect(keys(resolveNavigation(boot({ modules: ['visits', 'customers'] })).drawer)).toEqual(['profile', 'calendar', 'activity', 'permissions', 'settings']);
   });
 
   it('items the app has no screen for are skipped; routes are matched when the key is unknown', () => {
@@ -101,12 +101,12 @@ describe('fallback (no server navigation)', () => {
     const nav = resolveNavigation(boot({ navigation: undefined }));
     expect(nav.source).toBe('static');
     expect(keys(nav.tabs)).toEqual(['home', 'beat', 'customers', 'sync']);
-    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'activity', 'permissions', 'settings']);
+    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'calendar', 'activity', 'permissions', 'settings']);
   });
   it('the static layout is filtered by permissions too', () => {
     const nav = resolveNavigation(boot({ navigation: undefined, permissions: ['att.record.mark'] }));
     expect(keys(nav.tabs)).toEqual(['home', 'sync']);
-    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'activity', 'permissions', 'settings']);
+    expect(keys(nav.drawer)).toEqual(['profile', 'attendance', 'leave', 'calendar', 'activity', 'permissions', 'settings']);
   });
   it('unknown permission set (pre-Phase-4 server) hides nothing', () => {
     expect(keys(resolveNavigation({ modules: ALL_MODULES, permissions: ['attendance.self.mark'] }).tabs)).toHaveLength(4);

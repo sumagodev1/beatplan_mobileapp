@@ -1,15 +1,17 @@
 /**
  * PHASE11 §7.2 / §10 / P3: map layers — customers, the day's visits by state, territories, beats and geofences — from
  * `GET /mobile/map`. The map beside a list (PlaceMap): the list is the full version, also for objects without a position,
- * offline-less builds and screen readers. Online only (other people's places are not kept on the phone); offline the
- * screen points to the own day's map, which works from the phone. Each layer is the server's: one it leaves out is named
- * with the reason. A completed visit shown at its customer says only that (never why: P11-B9-3). No Google Roads.
+ * builds without a map and screen readers. Offline the last answer read for this day, person and layers is shown with
+ * the time it was read; without one the screen points to the own day's map, which works from the phone. Each layer is
+ * the server's: one it leaves out is named with the reason; more than the server sends (`truncated`) and beats without
+ * their stops (`stopsHidden`) are said in words. A completed visit shown at its customer says only that (never why: P11-B9-3). No Google Roads.
  */
 import { useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
+import { isNoAccess } from '../../core/api/types';
 import { addDays } from '../../core/calendar';
 import {
   DEFAULT_MAP_LAYERS, MAP_LAYERS, pinsOf, ringsOf, toneOf, withoutPositionCount, type LayerMapAnswer, type MapLayer, type MapLayerAnswer,
@@ -17,7 +19,7 @@ import {
 import { hasPosition, type MapLine, type MapOutline } from '../../core/map/provider';
 import { formatCount, formatDay } from '../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Row, SectionLabel } from '../components';
-import { useCachedRead } from '../fieldwork';
+import { AsOfNotice, useCachedRead } from '../fieldwork';
 import { useErrorText } from '../hooks';
 import { InfoNotice } from '../moduleGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
@@ -45,10 +47,7 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
   const [date, setDate] = useState(firstDate);
   const [layers, setLayers] = useState<readonly MapLayer[]>(DEFAULT_MAP_LAYERS);
   const read = useCachedRead<LayerMapAnswer>(
-    () =>
-      layers.length
-        ? actions.layerMap(layers, date, userId).then((data) => ({ cached: { data, fetchedAt: Date.now() } }), (error: unknown) => ({ cached: null, error }))
-        : Promise.resolve({ cached: null }),
+    () => (layers.length ? actions.layerMap(layers, date, userId) : Promise.resolve({ cached: null })),
     [layers.join(','), date, userId, authz],
   );
   const data = read.data;
@@ -61,7 +60,9 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
 
   let body;
   if (!layers.length) body = <Body muted testID="layer-map-none">{t('layerMap.chooseLayers')}</Body>;
-  else if (!online) {
+  else if (read.loading && !data) body = <Loading variant="list" count={4} />;
+  else if (!data && isNoAccess(read.error)) body = <Empty icon="lock" message={t('layerMap.noAccess')} />;
+  else if (!data && !online) {
     body = (
       <Empty
         icon="offline"
@@ -69,12 +70,12 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
         action={{ title: t('map.title'), onPress: () => router.push('/(app)/map') }}
       />
     );
-  } else if (read.loading && !data) body = <Loading variant="list" count={4} />;
-  else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
+  } else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
   else {
     const empty = data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0);
     body = (
       <>
+        <AsOfNotice testID="layer-map-as-of" fetchedAt={read.fetchedAt} error={read.error} />
         <Omitted answer={data} />
         {empty ? <Body muted testID="layer-map-empty">{t('layerMap.empty')}</Body> : null}
         {map.mode === 'map' ? (
@@ -82,6 +83,7 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
             <PlaceMap testID="layer-map-view" points={pins} outlines={outlines} lines={lines} missing={withoutPositionCount(data)} onFail={map.fail} />
           </View>
         ) : null}
+        {map.mode === 'map' && !empty ? <Body muted testID="layer-map-list-same">{t('layerMap.listSame')}</Body> : null}
         {data.layers.map((l) => <LayerList key={l.layer} layer={l} />)}
       </>
     );
@@ -143,6 +145,7 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const name = t(`layerMap.layer.${l.layer}`);
+  const shown = (l.points?.length ?? 0) + (l.shapes?.length ?? 0) + (l.paths?.length ?? 0);
   const where = (at: string | undefined) => (at === 'CUSTOMER' ? t('layerMap.atCustomer') : at === 'CHECK_IN' ? t('layerMap.atCheckIn') : null);
   const row = (key: string, title: string, detail: string | null) => (
     <View key={key} testID={`layer-map-row-${key}`} style={{ minHeight: TOUCH_MIN, justifyContent: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingVertical: spacing.xs }}>
@@ -153,6 +156,13 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
   return (
     <Card testID={`layer-map-list-${l.layer}`}>
       <SectionLabel text={`${name} · ${t('layerMap.total', { count: l.total })}`} />
+      {l.truncated ? (
+        <InfoNotice
+          testID={`layer-map-truncated-${l.layer}`}
+          title={t('layerMap.truncated', { layer: name, total: formatCount(l.total, i18n.language), shown: formatCount(shown, i18n.language) })}
+        />
+      ) : null}
+      {l.stopsHidden ? <Body muted testID={`layer-map-stops-hidden-${l.layer}`}>{t('layerMap.stopsHidden')}</Body> : null}
       {l.clusters?.length ? (
         <>
           <Body muted testID={`layer-map-clustered-${l.layer}`}>{t('layerMap.clustered')}</Body>

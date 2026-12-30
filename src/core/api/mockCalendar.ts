@@ -1,8 +1,8 @@
 /**
  * PHASE11 §7.1 / §7.2 mock of `GET /mobile/calendar` and `GET /mobile/map` (B9's shapes, docs/openapi.json of
  * phase-11-back-b9). Same rules as the server where the phone can see them: own calendar without keys; another person
- * only in the caller's team (else 404) and each layer with its own key and module (else in `omitted`); no layer at all
- * for another person → 403; at most 42 days; days after today NO_BASE except planned visits and tasks; a completed
+ * only in the caller's team (else 404) and each layer with its own key and module (else in `omitted`); no calendar
+ * layer at all for another person → 403 (the map: 200 with every layer omitted); at most 42 days; days after today NO_BASE except planned visits and tasks; a completed
  * visit at the customer (`at: 'CUSTOMER'`) unless the caller may see the person's location (own, or gps.timeline.view).
  * Numbers are small and fixed per person and day (a hash, never random). The mock is the server: the phone adds nothing.
  */
@@ -10,12 +10,9 @@ import { holdsKey } from '../authz';
 import { addDays } from '../calendar';
 import { ApiError } from './types';
 import { MOCK_TEAM } from './mockTeam';
-import type { CalendarAnswer, CalendarLayer, CalendarQuery } from '../insights/calendar';
-import { CALENDAR_LAYERS, CALENDAR_MAX_DAYS, isoWeekday } from '../insights/calendar';
-import type { LayerMapAnswer, LayerMapQuery, MapLayer, MapLayerAnswer } from '../insights/layerMap';
-import { MAP_LAYERS } from '../insights/layerMap';
+import { CALENDAR_LAYERS, CALENDAR_MAX_DAYS, isoWeekday, type CalendarAnswer, type CalendarLayer, type CalendarQuery, type PlaceOptionsQuery } from '../insights/calendar';
+import { MAP_LAYERS, type LayerMapAnswer, type LayerMapQuery, type MapLayer, type MapLayerAnswer } from '../insights/layerMap';
 import type { FilterOptions } from '../insights/teamFigures';
-import type { PlaceOptionsQuery } from '../insights/calendar';
 
 type Caller = { id: string; name: string; permissions: readonly string[] };
 type Access = { key: string; module: string };
@@ -135,9 +132,14 @@ export function createMockCalendar(deps: { user: () => Promise<Caller>; modules:
     },
 
     async layerMap(q: LayerMapQuery): Promise<LayerMapAnswer> {
-      const { u, person, own } = await subjectOf(q.userId);
+      const caller = await deps.user();
       const modules = await deps.modules();
       const wanted = q.layers.split(',').filter((l): l is MapLayer => (MAP_LAYERS as readonly string[]).includes(l));
+      // S1: module and key first; with none held the answer is the same whether the person exists or not
+      const held = wanted.filter((l) => (!MAP_ACCESS[l].module || modules.includes(MAP_ACCESS[l].module!)) && holdsKey(caller.permissions, MAP_ACCESS[l].key));
+      if (!held.length)
+        return { date: q.date, layers: [], omitted: MAP_LAYERS.filter((l) => wanted.includes(l)).map((l) => ({ layer: l, reason: MAP_ACCESS[l].module && !modules.includes(MAP_ACCESS[l].module!) ? ('MODULE' as const) : ('PERMISSION' as const) })) };
+      const { u, person, own } = await subjectOf(q.userId);
       const omitted: LayerMapAnswer['omitted'] = [];
       const layers: MapLayerAnswer[] = [];
       const gps = own || holdsKey(u.permissions, 'gps.timeline.view');
@@ -157,7 +159,14 @@ export function createMockCalendar(deps: { user: () => Promise<Caller>; modules:
         } else if (l === 'geofences') {
           layers.push({ layer: l, total: 1, shapes: [{ id: 'gf-office', title: 'Office', link: { kind: 'GEOFENCE', id: 'gf-office' }, kind: 'CIRCLE', center: base, radiusM: 150 }], withoutPosition: none });
         } else if (l === 'beats') {
-          layers.push({ layer: l, total: 1, paths: [{ id: 'beat-1', title: 'Nashik Road beat', link: { kind: 'BEAT', id: 'beat-1' }, stops: [0, 1, 2, 3].map((i) => ({ id: `c-${i + 1}`, ...at(i), title: `Customer ${i + 1}` })) }], withoutPosition: none });
+          // B9 5828ac4 (L1): without the customers' key or module the beats come without stops, and the answer says why
+          const stopsOpen = holdsKey(u.permissions, MAP_ACCESS.customers.key) && modules.includes(MAP_ACCESS.customers.module!);
+          const beat = { id: 'beat-1', title: 'Nashik Road beat', link: { kind: 'BEAT', id: 'beat-1' } };
+          layers.push(
+            stopsOpen
+              ? { layer: l, total: 1, paths: [{ ...beat, stops: [0, 1, 2, 3].map((i) => ({ id: `c-${i + 1}`, ...at(i), title: `Customer ${i + 1}` })) }], withoutPosition: none }
+              : { layer: l, total: 0, paths: [], stopsHidden: true, withoutPosition: { count: 1, items: [beat] } },
+          );
         } else {
           const c = (() => {
             const s = seed(`${person.id}:${q.date}`);
@@ -175,7 +184,7 @@ export function createMockCalendar(deps: { user: () => Promise<Caller>; modules:
           layers.push({ layer: l, total: points.length, points, withoutPosition: none });
         }
       }
-      if (!own && !layers.length && omitted.length) throw forbidden();
+      // B9 5828ac4 (S1): the map answers 200 with every layer omitted; it never tells whether the person exists
       return { date: q.date, layers, omitted };
     },
 
