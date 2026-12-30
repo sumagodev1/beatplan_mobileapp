@@ -654,7 +654,11 @@ it.each([
 describe('night shift, app alive behind the screen: Android refuses a new start there (expo-location: ForegroundServiceStartNotAllowed)', () => {
   const push = () => native().push as unknown as { local: unknown[]; shown: Map<string, string> };
   const bg = () => native().background as unknown as { start: () => Promise<void>; stop: () => Promise<void> };
+  const alarm: { set: ({ at: number; until: number | null } | null)[]; shown: boolean } = { set: [], shown: false };
   const night = async (from: string, config: TrackingConfig, run: (clock: ReturnType<typeof clockFrom>) => Promise<void>) => {
+    alarm.set.length = 0;
+    alarm.shown = false;
+    Object.assign(bg(), { setHoursBegin: async (b: never) => void alarm.set.push(b), handledNoticeShown: async () => alarm.shown });
     const clock = clockFrom(orgAt(from));
     const { start, stop } = bg();
     let front = true;
@@ -679,7 +683,7 @@ describe('night shift, app alive behind the screen: Android refuses a new start 
       return { stops: stops.n, shown: [...push().shown.values()], said: push().local.length };
     } finally {
       front = true;
-      Object.assign(bg(), { start, stop });
+      Object.assign(bg(), { start, stop, setHoursBegin: undefined, handledNoticeShown: undefined });
       openDay.mockRestore();
       clock.end();
       await actions.syncTracking();
@@ -710,6 +714,38 @@ describe('night shift, app alive behind the screen: Android refuses a new start 
       expect(os.registered).toBe(false);
     });
     expect([r.shown, r.said]).toEqual([[i18n.t('tracking.reopen')], 1]);
+    expect(alarm.set.at(-1)).toBeNull(); // the phone's own alarm does not say it a second time
+  });
+  const HOURS = { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' } as TrackingConfig;
+  it('checked in before the hours begin: Android\'s own alarm knows when, and until when (the app may be ended until then)', async () => {
+    await night('21:40', HOURS, async () => {
+      expect(alarm.set.at(-1)).toEqual({ at: orgAt('22:00'), until: orgAt('22:00') + 8 * 3600_000, title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
+    });
+  });
+  it('the alarm has told the person before the app woke up: not a second time', async () => {
+    const r = await night('21:40', HOURS, async (clock) => {
+      clock.forward(22 * 60_000);
+      alarm.shown = true;
+      await actions.syncTracking();
+      await settle();
+    });
+    expect(r.said).toBe(0);
+    expect(alarm.set.at(-1)).not.toBeNull(); // its notice stays until recording runs
+  });
+  it('checked out before the hours begin: the alarm is taken back', async () => {
+    await night('21:40', HOURS, async () => {
+      expect(alarm.set.at(-1)).not.toBeNull();
+      jest.mocked(repos.attendance.openDay).mockResolvedValue({ id: 'd1', date: todayStr(), checkInAt: new Date(Date.now() - 600_000).toISOString(), checkOutAt: new Date().toISOString() } as never);
+      await actions.syncTracking();
+      await settle();
+      expect(alarm.set.at(-1)).toBeNull();
+    });
+  });
+  it('recording begins by itself: the alarm is taken back', async () => {
+    await night('22:10', HOURS, async () => {
+      expect(os.registered).toBe(true);
+      expect(alarm.set.at(-1)).toBeNull();
+    });
   });
 });
 

@@ -120,7 +120,7 @@ internal object HandledCheck {
     )
   }
 
-  private fun inFront(): Boolean {
+  fun inFront(): Boolean {
     val state = ActivityManager.RunningAppProcessInfo()
     ActivityManager.getMyMemoryState(state)
     return state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
@@ -245,6 +245,12 @@ internal object HandledCheck {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     Recording.edit(context) { putString(Recording.SHOWN, trouble.name) }
     changeServiceNotice(context)
+    tell(context, trouble)
+  }
+
+  /** The alert itself. */
+  fun tell(context: Context, trouble: Trouble) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val (title, body) = words(context, trouble)
     val manager = notices(context)
     manager.cancel(APP_NOTICE, 0) // the app's own "open the app": one of the two is enough
@@ -265,8 +271,10 @@ internal object HandledCheck {
     Log.w(TAG, "Recording does not work, the person is told: $trouble")
   }
 
+  fun takeBack(context: Context) = notices(context).cancel(NOTICE_ID)
+
   /** Has the person been told here, and is it still so? Also when they swiped the notice away: the app does not say it again. */
-  fun noticeShown(context: Context): Boolean = Recording.shown(context) != null
+  fun noticeShown(context: Context): Boolean = Recording.shown(context) != null || HoursBegin.shown(context)
 
   /** The app's words in the person's language; a build before this one has not left any: the phone's language. */
   private fun words(context: Context, trouble: Trouble): Pair<String, String> {

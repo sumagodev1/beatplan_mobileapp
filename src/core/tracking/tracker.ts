@@ -116,3 +116,21 @@ export function recordingUntil(config: TrackingConfig | null, day: TrackDay, opt
   }
   return { until: null, over: false };
 }
+
+/** So long after the check-in the beginning of the hours still belongs to that day; later the check-out was forgotten. */
+const BEGINS_WITHIN_MS = 16 * 60 * 60_000;
+/**
+ * Checked in before the hours: when recording begins, and until when it then goes on. Null: it runs already, or the hours
+ * do not begin on this working day. Android may have ended the app until then, so its alarm needs to know (P11-M124).
+ */
+export function recordingBegins(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): { at: number; until: number | null } | null {
+  const last = Date.parse(day?.checkInAt ?? '') + BEGINS_WITHIN_MS;
+  if (trackingDecision(config, day, opts).run) return null;
+  let at = trackingUntil(config, opts.now, opts.timeZone);
+  while (at !== null && at <= last) {
+    const after = { ...opts, now: new Date(at + 1000) };
+    if (trackingDecision(config, day, after).run) return { at, until: recordingUntil(config, day, after).until };
+    at = trackingUntil(config, after.now, opts.timeZone);
+  }
+  return null;
+}

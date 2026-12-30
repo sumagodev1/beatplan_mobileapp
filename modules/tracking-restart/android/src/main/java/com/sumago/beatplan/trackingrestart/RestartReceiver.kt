@@ -31,6 +31,7 @@ class RestartReceiver : BroadcastReceiver() {
     // Throwable: a class or method that is gone is an Error, and the start of the phone must never see a crash of ours.
     try {
       val app = context.applicationContext
+      if (unlocked(app)) HoursBegin.restarted(app)
       if (!wasRecording(app)) return
       HandledCheck.begin(app, replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
       if (!mayRecord(app)) return
@@ -43,9 +44,10 @@ class RestartReceiver : BroadcastReceiver() {
 
   private fun wasRecording(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-    val users = context.getSystemService(Context.USER_SERVICE) as? UserManager
-    return users?.isUserUnlocked == true && System.currentTimeMillis() < Recording.until(context)
+    return unlocked(context) && System.currentTimeMillis() < Recording.until(context)
   }
+
+  private fun unlocked(context: Context): Boolean = (context.getSystemService(Context.USER_SERVICE) as? UserManager)?.isUserUnlocked == true
 
   private fun mayRecord(context: Context): Boolean {
     val granted = { p: String -> ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED }
@@ -119,6 +121,9 @@ internal object Recording {
   const val OLD_TITLE = "serviceTitle"
   const val OLD_BODY = "serviceBody"
   const val WAIT = "checkWaitMs"
+  const val BEGINS = "hoursBegin"
+  const val BEGINS_UNTIL = "hoursBeginUntil"
+  const val BEGIN_SHOWN = "hoursBeginShown"
   const val TITLE = "noticeTitle"
   const val BODY = "noticeBody"
   const val OFF_TITLE = "offTitle"
@@ -136,6 +141,9 @@ internal object Recording {
   fun check(context: Context): CheckState = file(context).run {
     CheckState(getLong(ASKED, 0L), getInt(ASKS, 1), getLong(HANDLED, 0L), getBoolean(REPLACED, false), getBoolean(SILENT, false), getBoolean(BY_DISTANCE, false))
   }
+  fun begins(context: Context): Long = file(context).getLong(BEGINS, 0L)
+  fun beginsUntil(context: Context): Long = file(context).getLong(BEGINS_UNTIL, 0L)
+  fun beginShown(context: Context): Boolean = file(context).getBoolean(BEGIN_SHOWN, false)
   fun waitMs(context: Context): Long = file(context).getLong(WAIT, DEFAULT_WAIT_MS)
   fun text(context: Context, key: String): String? = file(context).getString(key, null)
   fun edit(context: Context, change: SharedPreferences.Editor.() -> Unit) {

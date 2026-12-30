@@ -53,6 +53,11 @@ class TrackingRestartModule : Module() {
       HandledCheck.handled(context)
     }
 
+    /** P11-M124: checked in, the hours begin at `at` (0: nothing to wait for) and recording then goes on until `until` (0: open). */
+    AsyncFunction("setHoursBegin") { at: Double, until: Double, title: String, body: String ->
+      HoursBegin.set(context, at.toLong(), until.toLong(), title, body)
+    }
+
     AsyncFunction("isNoticeShown") {
       HandledCheck.noticeShown(context)
     }

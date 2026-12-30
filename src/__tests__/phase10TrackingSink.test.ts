@@ -9,7 +9,7 @@ import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { MemorySampleStore, type SampleStore } from '../core/tracking/buffer';
 import { configureTrackingSink, handleLocationError, loadTrackingWindow, persistSamples, saveTrackingWindow, splitByWindow, trackingBuffer, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
-import { recordingUntil, trackingUntil } from '../core/tracking/tracker';
+import { recordingBegins, recordingUntil, trackingUntil } from '../core/tracking/tracker';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 
 jest.mock('../core/db/database', () => ({ getDb: jest.fn(async () => Promise.reject(new Error('not in this test'))) }));
@@ -135,6 +135,26 @@ describe('until when an open day may be recorded without the app (night shift)',
   ] as const)('%s', (_n, more, now, until, over) => {
     expect(recordingUntil(cfg(more), day, { startFieldWorkStep: false, now: new Date(ist(now) + 25_300), timeZone: 'Asia/Kolkata' })).toEqual({ until: ist(until), over });
   });
+});
+
+describe('checked in before the hours: when recording begins (P11-M124)', () => {
+  const ist = (s: string) => Date.parse(`${s}:00+05:30`);
+  const cfg = (more: Partial<TrackingConfig>) => ({ mode: 'LIVE', trackingDays: 'ALL_DAYS', trackingStart: '09:00', trackingEnd: '18:00', workWindowOnly: true, consent: { required: false, accepted: true }, ...more }) as TrackingConfig;
+  const at = (checkIn: string, now: string, more: Partial<TrackingConfig> = {}, day: object = {}, step = false) =>
+    recordingBegins(cfg(more), { checkInAt: new Date(ist(checkIn)).toISOString(), checkOutAt: null, fieldWorkStartedAt: null, ...day } as never, { startFieldWorkStep: step, now: new Date(ist(now)), timeZone: 'Asia/Kolkata' });
+  it('08:45 for 09:00-18:00, and 21:40 for 22:00-06:00', () => {
+    expect(at('2026-12-22T08:45', '2026-12-22T08:46')).toEqual({ at: ist('2026-12-22T09:00'), until: ist('2026-12-22T18:00') });
+    expect(at('2026-12-22T21:40', '2026-12-22T21:41', { trackingStart: '22:00', trackingEnd: '06:00' })).toEqual({ at: ist('2026-12-22T22:00'), until: ist('2026-12-23T06:00') });
+  });
+  it.each([
+    ['it runs already', at('2026-12-22T08:45', '2026-12-22T09:30')],
+    ['check-out forgotten: not the next morning', at('2026-12-22T08:45', '2026-12-22T18:05')],
+    ['checked out', at('2026-12-22T08:45', '2026-12-22T08:50', {}, { checkOutAt: '2026-12-22T03:18:00Z' })],
+    ['not checked in', at('2026-12-22T08:45', '2026-12-22T08:50', {}, { checkInAt: null })],
+    ['field work not started', at('2026-12-22T08:45', '2026-12-22T08:50', {}, {}, true)],
+    ['no tracking day (Sunday)', at('2026-12-27T08:45', '2026-12-27T08:50', { trackingDays: 'MON_FRI' })],
+    ['consent missing', at('2026-12-22T08:45', '2026-12-22T08:50', { consent: { required: true, accepted: false } as never })],
+  ])('nothing to wait for: %s', (_n, r) => expect(r).toBeNull());
 });
 
 describe('location errors (M13 / M14)', () => {

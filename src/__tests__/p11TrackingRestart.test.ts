@@ -594,3 +594,14 @@ describe('the parts of Expo the receiver depends on', () => {
     expect(readFileSync(`${nm}/expo-task-manager/android/src/main/AndroidManifest.xml`, 'utf8')).not.toContain('android:priority');
   });
 });
+
+it('P11-M124: the alarm for the beginning of the hours needs no permission, and comes back after a restart', () => {
+  const dir = `${root}/modules/tracking-restart/android/src/main`;
+  const src = (f: string) => readFileSync(`${dir}/java/com/sumago/beatplan/trackingrestart/${f}.kt`, 'utf8');
+  const manifest = readFileSync(`${dir}/AndroidManifest.xml`, 'utf8');
+  expect(manifest).toContain('<receiver android:name=".HoursBeginReceiver" android:exported="false" />');
+  expect(manifest).not.toMatch(/EXACT_ALARM/);
+  expect(src('HoursBegin')).toMatch(/setAndAllowWhileIdle\(AlarmManager\.RTC_WAKEUP/);
+  expect(src('RestartReceiver')).toMatch(/HoursBegin\.restarted\(app\)\s+if \(!wasRecording\(app\)\) return/);
+  expect(src('TrackingRestartModule')).toMatch(/AsyncFunction\("setHoursBegin"\)[^}]*HoursBegin\.set\(/);
+});

@@ -401,7 +401,14 @@ export async function noticeServiceGone(): Promise<boolean> {
  */
 export async function noticeStandsStill(): Promise<boolean> {
   if ((await noticeShown()) === 'REOPEN') return false;
-  return sayReopen(async () => !(await loadTrackingWindow()).active);
+  if (await native().background.handledNoticeShown?.().catch(() => false)) return false;
+  const said = await sayReopen(async () => !(await loadTrackingWindow()).active);
+  if (said) await waitForHours(null);
+  return said;
+}
+/** Android's own alarm for the beginning of the hours (P11-M124); null: nothing to wait for, and its notice goes. */
+export async function waitForHours(b: { at: number; until: number | null; title: string; body: string } | null): Promise<void> {
+  await native().background.setHoursBegin?.(b).catch(() => undefined);
 }
 async function sayReopen(still: () => Promise<boolean>): Promise<boolean> {
   const text = (await kv.getJSON<{ title: string; body: string }>(REOPEN_TEXT_KEY).catch(() => null)) ?? {

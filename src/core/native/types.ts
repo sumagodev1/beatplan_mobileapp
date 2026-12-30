@@ -124,6 +124,11 @@ export interface BackgroundLocationAdapter {
   noteHandled?(): Promise<void>;
   /** P11-M121, Android: is the notice of that check shown? Then the app does not write a second one. */
   handledNoticeShown?(): Promise<boolean>;
+  /**
+   * P11-M124, Android: checked in before the hours. Shortly after `at` the phone itself says "open the app" if the app has
+   * not begun to record by then (Android had ended or frozen it), and takes that back at `until`. Null: nothing to wait for.
+   */
+  setHoursBegin?(b: { at: number; until: number | null; title: string; body: string } | null): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

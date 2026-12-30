@@ -65,8 +65,10 @@ let store: MemorySampleStore;
 let extras: Record<string, unknown> = {};
 
 beforeAll(() => warmUpReactNative(), 30_000);
-beforeEach(() => {
+beforeEach(async () => {
   jest.restoreAllMocks();
+  // each test sets its own clock: a window an earlier one left open would look like a clock that was set back
+  await saveTrackingWindow({ active: false, until: null, userId: null });
   useLocalSearchParams.mockReturnValue({});
   mocks = createMockAdapters();
   setNativeAdapters(mocks);

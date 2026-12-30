@@ -105,12 +105,12 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeStandsStill, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeStandsStill, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, waitForHours, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
-import { backgroundConfigFor, nextWindowEdge, recordingUntil, trackingDecision } from './tracking/tracker';
+import { backgroundConfigFor, nextWindowEdge, recordingBegins, recordingUntil, trackingDecision } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
 import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
@@ -6194,6 +6194,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
   if (!decision.run) {
     await stopTracker(decision.reason, turn);
+    const begins = recordingBegins(s.trackingConfig, track, { ...rule, now: new Date() });
+    if (begins && trackingTurnCurrent(turn)) await waitForHours({ ...begins, title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
     void takeBackRecordingNotice(nothingToRecord(read, decision.reason) ? 'DAY_OVER' : 'ALLOWED');
     return;
   }
@@ -6224,6 +6226,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    void waitForHours(null);
     void takeBackRecordingNotice('RUNS');
     if (opened) {
       dayReadAt = 0;
@@ -6352,6 +6355,7 @@ async function stopTrackerInTurn(reason: string, waitMs = trackingTurnWaitMs * 2
   await trackingOffWithoutNative(reason);
 }
 async function stopTracker(reason: string, turn: number) {
+  await waitForHours(null); // checked out, signed out …: set again below the decision if the hours are still to come
   if (reason === 'LOGGED_OUT') endWindowTimer();
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
