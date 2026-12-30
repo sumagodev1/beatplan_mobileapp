@@ -192,6 +192,22 @@ describe('screen', () => {
     render(<TeamFiguresRoute />);
     expect(await screen.findByText(i18n.t('insights.emptyPeriod'))).toBeTruthy();
   });
+  it('§10 openReports: only who can open reports on the web is told where they are, also offline', async () => {
+    const reports = [...MANAGER, 'report.standard.view'];
+    for (const [bootstrap, told] of [
+      [boot(reports), true],
+      [boot(MANAGER), false],
+      [boot(reports, { modules: [] }), false],
+    ] as const) {
+      for (const online of [true, false]) {
+        useApp.setState({ bootstrap, online });
+        const r = render(<TeamFiguresRoute />);
+        await screen.findByTestId('kpi-planned_visits');
+        expect(screen.queryAllByText(i18n.t('insights.openReports'))).toHaveLength(told ? 1 : 0);
+        r.unmount();
+      }
+    }
+  });
   it('without either key: permission denied, nothing asked', async () => {
     useApp.setState({ bootstrap: boot(['portal.mobile.access']) });
     render(<TeamFiguresRoute />);
@@ -219,8 +235,10 @@ describe.each(MATRIX)('%s / %s', (lang, scheme) => {
     await act(async () => void (await i18n.changeLanguage(lang)));
   });
   it('renders, no raw keys', async () => {
+    useApp.setState({ bootstrap: boot([...MANAGER, 'report.standard.view']) });
     render(<TeamFiguresRoute />);
     expect(await screen.findByTestId('team-figures-people')).toBeTruthy();
+    expect(screen.getByTestId('team-figures-reports-on-web')).toBeTruthy();
     expect(rawKeysOnScreen()).toEqual([]);
   });
 });

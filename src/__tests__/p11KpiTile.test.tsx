@@ -31,6 +31,20 @@ describe('KPI tile', () => {
     expect(screen.getByTestId('kpi-visit_adherence_pct-previous')).toHaveTextContent('Before: 60.0 %');
     expect(screen.queryByTestId('kpi-visit_adherence_pct-change')).toBeNull();
   });
+  it('P11-K77: a comparison that only the web shows says so; another missing one, or a figure without a value, says nothing', () => {
+    const none = { changePoints: null, previous: null } as const;
+    const web = i18n.t('insights.previousWebOnly');
+    const read = kpiValueSchema.parse({ ...kpi(none), previousReason: 'WEB_ONLY' });
+    const r = render(<KpiTile kpi={read} currency="INR" />);
+    expect(screen.getByTestId('kpi-visit_adherence_pct-previous-web')).toHaveTextContent(web);
+    expect(screen.getByTestId('kpi-visit_adherence_pct').props.accessibilityLabel).toContain(web);
+    for (const over of [{ ...none, previousReason: 'RETENTION' }, none, { ...none, previousReason: 'WEB_ONLY', value: null, reason: 'BUILDING' }, { previousReason: 'WEB_ONLY' }] as Partial<KpiValue>[]) {
+      r.rerender(<KpiTile kpi={kpi(over)} currency="INR" />);
+      expect(screen.queryByText(web)).toBeNull();
+    }
+    // a reason of a newer server is no reason to lose the figure
+    expect(kpiValueSchema.parse({ ...kpi(none), previousReason: 'NEWER' })).toMatchObject({ value: '63.15', previousReason: undefined });
+  });
   it.each([
     ['NO_BASE', 'insights.noBase'],
     ['BUILDING', 'insights.building'],

@@ -6,7 +6,7 @@ import { actions, useApp } from '../../core/app';
 import { gateAllows } from '../../core/authz';
 import { listHidesPeople, showsAsOf, type KpiBreakdown, type KpiValue } from '../../core/insights/kpi';
 import { tileFigure } from '../../core/insights/tile';
-import { TEAM_FIGURES_PERMISSIONS, type FilterOptions, type TeamFigurePeriod, type TeamFigures } from '../../core/insights/teamFigures';
+import { hasReportsOnWeb, TEAM_FIGURES_PERMISSIONS, type FilterOptions, type TeamFigurePeriod, type TeamFigures } from '../../core/insights/teamFigures';
 import { formatDate, formatDateTime } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader, SectionLabel } from '../../ui/components';
 import { useCachedRead } from '../../ui/fieldwork';
@@ -43,6 +43,7 @@ function TeamFiguresScreen() {
   const theme = useTheme();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
+  const reportsOnWeb = useApp((s) => hasReportsOnWeb(s.bootstrap));
   const [period, setPeriod] = useState<TeamFigurePeriod>('THIS_WEEK');
   const [teamId, setTeamId] = useState<string | null>(null);
   // review of 0b6ee8c #4: a change of role, permission or scope while the screen is open asks again (figures and picker)
@@ -106,6 +107,7 @@ function TeamFiguresScreen() {
           />
         ) : null}
         {body}
+        {reportsOnWeb ? <Body muted testID="team-figures-reports-on-web">{t('insights.openReports')}</Body> : null}
       </ScrollView>
     </Screen>
   );
