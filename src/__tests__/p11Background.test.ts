@@ -11,13 +11,14 @@ import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { needsTrackingConsent } from '../core/fieldwork/tracking';
-import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
+import { deliverError, deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { createMockAdapters } from '../core/native/mocks';
 import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { FileUploadQueue } from '../core/fieldwork/files';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
-import { loadTrackingWindow, trackingStore } from '../core/tracking/sink';
+import { deliverHeadless } from '../core/tracking/headless';
+import { forgetServiceNotice, loadTrackingWindow, noticeServiceGone, trackingStore } from '../core/tracking/sink';
 import { sessionVault } from '../core/db/sessionVault';
 import { KEYS } from '../core/storage';
 import { stopApp } from '../testing/stopApp';
@@ -399,6 +400,103 @@ describe('the tracking policy changes while the app is behind the screen (Androi
   });
 });
 
+describe('the notice that recording stands still goes when it is not true any more (Android test of 791043d)', () => {
+  const push = () => native().push as unknown as { local: unknown[]; shown: Map<string, string> };
+  const seen = () => [...push().shown.values()];
+  const bg = () => native().background as unknown as { serviceRunning?: (ms: number) => Promise<boolean> };
+  const perms = () => native().permissions as unknown as { set(c: string, s: unknown): void };
+  const OFF = { ...CONFIG, mode: 'DISABLED', active: false, inactiveReason: 'MODE_DISABLED' } as TrackingConfig;
+  const MISSING = { ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } } as TrackingConfig;
+  /** Each reason as the phone comes to it behind the screen, and what ends it. */
+  const told = {
+    consent: async () => { actions.onAppState('background'); answers.set('trackingConfig', async () => MISSING); await actions.refreshTrackingConfig(); },
+    policy: async () => { actions.onAppState('background'); answers.set('trackingConfig', async () => OFF); await actions.refreshTrackingConfig(); },
+    permission: async () => { actions.onAppState('background'); perms().set('location', { state: 'denied', canAskAgain: false }); deliverError('NO_PERMISSIONS'); },
+    service: async () => {
+      actions.onAppState('background');
+      bg().serviceRunning = async () => false;
+      await noticeServiceGone();
+    },
+  };
+  const again = async (config: TrackingConfig = CONFIG) => {
+    actions.onAppState('active');
+    perms().set('location', { state: 'granted', canAskAgain: true });
+    bg().serviceRunning = async () => true;
+    answers.set('trackingConfig', async () => config);
+    await actions.refreshTrackingConfig();
+    await actions.syncTracking();
+    await settle();
+  };
+  const shownFor = async (why: keyof typeof told) => {
+    await told[why]();
+    await settle();
+    expect(seen()).toHaveLength(1);
+  };
+  const day = (more: Record<string, unknown>) => {
+    const spy = repos.attendance.forDate as unknown as jest.SpyInstance;
+    const before = spy.getMockImplementation()!;
+    spy.mockImplementation(async (...a: unknown[]) => ({ ...((await before(...a)) as object), ...more }));
+    return () => spy.mockImplementation(before);
+  };
+  beforeEach(async () => { push().local.length = 0; push().shown.clear(); await forgetServiceNotice(); });
+  afterEach(async () => { await again(); delete bg().serviceRunning; });
+
+  it.each(['consent', 'policy', 'permission', 'service'] as const)('%s: gone as soon as recording runs again, the app opened by its icon', async (why) => {
+    await shownFor(why);
+    await again();
+    expect(os.registered).toBe(true);
+    expect(seen()).toEqual([]);
+  });
+  it('opened, but not agreed: it stays, also with a late position', async () => {
+    await shownFor('consent');
+    actions.onAppState('active');
+    await actions.syncTracking();
+    await deliverHeadless([point()]);
+    await settle();
+    expect(seen()).toEqual([i18n.t('tracking.consentAgain')]);
+  });
+  it('recording is asked for, but the service does not come: it stays; the next decision takes it away', async () => {
+    await shownFor('consent');
+    actions.onAppState('active');
+    bg().serviceRunning = async () => false;
+    answers.set('trackingConfig', async () => CONFIG);
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect([os.registered, seen().length]).toEqual([true, 1]);
+    await again();
+    expect(seen()).toEqual([]);
+  });
+  it('another reason takes the place of the first: never two', async () => {
+    await shownFor('consent');
+    await again();
+    await shownFor('policy');
+    expect(seen()).toEqual([i18n.t('tracking.reason.MODE_DISABLED')]);
+  });
+  it.each(['consent', 'policy'] as const)('%s: checked out without agreeing: gone', async (why) => {
+    await shownFor(why);
+    const restore = day({ checkOutAt: new Date().toISOString() });
+    try {
+      await actions.syncTracking();
+      await settle();
+      expect(seen()).toEqual([]);
+    } finally { restore(); }
+  });
+  it('agreed outside the tracking hours: gone, nothing is recorded now', async () => {
+    await shownFor('consent');
+    await again({ ...CONFIG, workWindowOnly: true, trackingStart: '01:00', trackingEnd: '01:05' });
+    expect([os.registered, seen()]).toEqual([false, []]);
+  });
+  it('a day that cannot be read is not over', async () => {
+    await shownFor('consent');
+    const spy = jest.spyOn(actions, 'workingDay').mockRejectedValue(new Error('locked'));
+    try {
+      await actions.syncTracking();
+      await settle();
+      expect(seen()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+});
+
 it('back in front everything is read at once, also when a push-only run is still on its way', async () => {
   actions.onAppState('background');
   await settle();
@@ -573,4 +671,17 @@ it.each([['control: nothing waits', false], ['a photo waits', true]])('network b
   await settle(400);
   expect(run.mock.calls.length > 0).toBe(waits);
   expect(calls).not.toContain('syncPull');
+});
+
+it('signed out: the notice that recording stands still goes too (last: nobody is signed in afterwards)', async () => {
+  const shown = (native().push as unknown as { shown: Map<string, string> }).shown;
+  actions.onAppState('background');
+  answers.set('trackingConfig', async () => ({ ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } }) as TrackingConfig);
+  await actions.refreshTrackingConfig();
+  await settle();
+  expect(shown.size).toBe(1);
+  actions.onAppState('active');
+  await actions.logout();
+  await settle();
+  expect(shown.size).toBe(0);
 });

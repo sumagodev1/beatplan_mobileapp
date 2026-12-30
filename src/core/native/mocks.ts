@@ -221,6 +221,8 @@ export class MockPush implements PushAdapter {
   private pendingInitial: PushOpen | null = null;
   badge = 0;
   readonly local: { title: string; body: string; data?: PushData }[] = [];
+  /** Of the notices with an id: what can still be seen (`local` is everything ever said). */
+  readonly shown = new Map<string, string>();
   channels: { urgent: string; default: string } | null = null;
   constructor(private readonly perms: Pick<PermissionAdapter, 'status'>, private readonly tokenOf: () => Promise<string> = async () => 'mock-push-token') {}
 
@@ -246,8 +248,12 @@ export class MockPush implements PushAdapter {
   async setBadge(count: number) {
     this.badge = Math.max(0, count);
   }
-  async notifyLocal(title: string, body: string, data?: PushData) {
+  async notifyLocal(title: string, body: string, data?: PushData, id?: string) {
     this.local.push({ title, body, ...(data ? { data } : {}) });
+    if (id) this.shown.set(id, body);
+  }
+  async dismissLocal(id: string) {
+    this.shown.delete(id);
   }
   /** Developer tools / tests: simulate a push arriving / being opened / having cold-started the app. */
   simulateReceive(data: PushData) {

@@ -18,7 +18,7 @@ import { getDb } from '../db/database';
 import { SqliteSampleStore } from '../db/sqliteStores';
 import { kv } from '../storage';
 import { native } from '../native/registry';
-import type { BackgroundSample, RecordingNotices } from '../native/types';
+import type { BackgroundSample, PushData, RecordingNotices } from '../native/types';
 import { GpsBuffer, type SampleStore } from './buffer';
 import { keepReading, type ReadingPlan } from './readingPlan';
 
@@ -281,6 +281,48 @@ async function persist(samples: readonly BackgroundSample[], now: number, asked:
   return { stored, windowEnded, notDue };
 }
 
+/**
+ * The phone's own notices about recording (switched off, paused, open the app) share one place: a new one replaces the
+ * old, and it goes once it is not true any more (Android test of 791043d: "is not being recorded" stayed beside "is
+ * recording your work route"). The notice of the recording service itself is another one and is never touched here.
+ */
+const NOTICE_ID = 'beatplan-recording';
+const NOTICE_SHOWN_KEY = 'tracking.noticeShown';
+let noticeNo = 0;
+let noticeTail: Promise<void> = Promise.resolve();
+function noticeTurn(fn: () => Promise<void>): Promise<void> {
+  const mine = noticeTail.then(fn);
+  noticeTail = mine.catch(() => undefined);
+  return mine;
+}
+function sayAboutRecording(title: string, body: string, data: PushData): Promise<void> {
+  noticeNo += 1;
+  return noticeTurn(async () => {
+    await kv.setItem(NOTICE_SHOWN_KEY, '1').catch(() => undefined);
+    await native().push.notifyLocal(title, body, data, NOTICE_ID);
+  });
+}
+/**
+ * Takes that notice away. RUNS: only if recording really does — on Android the service, not just the request for it; else
+ * it stays and the next decision tries again. A notice said meanwhile stays.
+ */
+export async function takeBackRecordingNotice(why: 'RUNS' | 'DAY_OVER' | 'SIGNED_OUT'): Promise<void> {
+  const no = noticeNo;
+  await noticeTail;
+  // the sign-out may already have cleared the mark
+  if (why !== 'SIGNED_OUT' && !(await kv.getItem(NOTICE_SHOWN_KEY).catch(() => null))) return;
+  if (why === 'RUNS') {
+    const bg = native().background;
+    if (bg.serviceRunning && !(await bg.serviceRunning(SERVICE_WAIT_MS).catch(() => false))) return;
+    if (!(await loadTrackingWindow()).active) return; // stopped while waiting for the service
+  }
+  await noticeTurn(async () => {
+    if (no !== noticeNo) return;
+    await native().push.dismissLocal(NOTICE_ID);
+    await kv.removeItem(NOTICE_SHOWN_KEY);
+  }).catch(() => undefined);
+}
+
 /** Texts of the "tracking paused" notification, set by the app in the person's language (headless has no i18n). */
 const PAUSED_TEXT_KEY = 'tracking.pausedText';
 export async function savePausedText(t: { title: string; body: string }) {
@@ -309,7 +351,7 @@ const OFF_ROUTE: Record<SwitchedOff, string> = { CONSENT_REQUIRED: 'location-dis
 export async function noticeSwitchedOff(off: SwitchedOff): Promise<void> {
   const text = await kv.getJSON<{ title: string; body: Partial<Record<SwitchedOff, string>> }>(OFF_TEXT_KEY).catch(() => null);
   const body = text?.body?.[off] ?? 'Your location is not being recorded. Please open the app.';
-  await native().push.notifyLocal(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: OFF_ROUTE[off], params: {} });
+  await sayAboutRecording(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: OFF_ROUTE[off], params: {} });
 }
 /** Android brings the service back a moment after it ended the app; after that long it does not come. */
 const SERVICE_WAIT_MS = 5000;
@@ -324,6 +366,7 @@ export async function noticeServiceGone(): Promise<boolean> {
   // cannot be told: no notice
   if (await n.background.serviceRunning(noticed ? 0 : SERVICE_WAIT_MS).catch(() => true)) {
     if (noticed) await forgetServiceNotice();
+    await takeBackRecordingNotice('RUNS');
     return false;
   }
   // decided on what is true now: the day may have been closed while waiting
@@ -334,7 +377,7 @@ export async function noticeServiceGone(): Promise<boolean> {
     body: 'Open the app so your day goes on being recorded.',
   };
   await kv.setItem(REOPEN_NOTICED_KEY, '1').catch(() => undefined);
-  await n.push.notifyLocal(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_REOPEN', route: 'attendance', params: {} }).catch(() => undefined);
+  await sayAboutRecording(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_REOPEN', route: 'attendance', params: {} }).catch(() => undefined);
   return true;
 }
 export async function forgetServiceNotice(): Promise<void> {
@@ -356,6 +399,6 @@ export async function handleLocationError(): Promise<boolean> {
     title: 'Beatplan',
     body: 'Location is off — tracking paused. Allow location to resume.',
   };
-  await n.push.notifyLocal(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_PAUSED', route: 'permissions', params: {} }).catch(() => undefined);
+  await sayAboutRecording(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_PAUSED', route: 'permissions', params: {} }).catch(() => undefined);
   return true;
 }

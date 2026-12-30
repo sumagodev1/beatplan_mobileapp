@@ -105,7 +105,7 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
@@ -6179,7 +6179,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   if (sessionEnding) return stopTracker('LOGGED_OUT', turn);
   if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG', turn);
   // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
-  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const read = await actions.workingDay().then((w) => w.day, () => undefined);
+  const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
   const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
     startFieldWorkStep: startFieldWorkStep(s.bootstrap),
@@ -6188,7 +6189,11 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   });
   if (!trackingTurnCurrent(turn)) return;
   if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
-  if (!decision.run) return stopTracker(decision.reason, turn);
+  if (!decision.run) {
+    await stopTracker(decision.reason, turn);
+    if (nothingToRecord(read, decision.reason)) void takeBackRecordingNotice('DAY_OVER');
+    return;
+  }
   const bg = native().background;
   if (bg.unavailable) return stopTracker(bg.unavailable, turn);
   const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
@@ -6215,6 +6220,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    void takeBackRecordingNotice('RUNS');
     if (opened) {
       dayReadAt = 0;
       void recordStartPoint();
@@ -6237,6 +6243,15 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
   }
   await refreshGpsCounts();
+}
+/**
+ * Is there nothing (more) to record now: the day is over or not begun, or it is outside the hours? Then a notice that
+ * recording stands still is out of date. A missing consent or a policy that switched it off stays the reason also after
+ * the check-out, so the day itself is asked. A day that could not be read (undefined) says nothing.
+ */
+function nothingToRecord(day: { checkInAt?: string | null; checkOutAt?: string | null } | null | undefined, reason: string): boolean {
+  if (day === undefined) return false;
+  return !day?.checkInAt || !!day.checkOutAt || reason === 'OUTSIDE_HOURS' || reason === 'NOT_TRACKING_DAY' || reason === 'FIELD_WORK_NOT_STARTED';
 }
 // ---------- tracking decisions, one after the other (review of e9cbf7b, race R1) ----------
 const TRACKING_TURN_WAIT_MS = 5_000;
@@ -6295,6 +6310,7 @@ async function trackingOffWithoutNative(reason: string) {
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
   if (ended) void noticeSwitchedOff(ended).catch(() => undefined);
+  if (reason === 'LOGGED_OUT') void takeBackRecordingNotice('SIGNED_OUT');
   // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
   // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
   const mine = trackingTurnNo;
@@ -6306,14 +6322,17 @@ async function trackingOffWithoutNative(reason: string) {
 async function trackingTurnTimedOut() {
   const s = get();
   if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return trackingOffWithoutNative('NO_CONFIG');
-  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const read = await actions.workingDay().then((w) => w.day, () => undefined);
+  const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
   const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
     startFieldWorkStep: startFieldWorkStep(s.bootstrap),
     now: new Date(),
     timeZone: orgTimeZone(s.bootstrap, s.me),
   });
-  if (!decision.run) await trackingOffWithoutNative(decision.reason);
+  if (decision.run) return;
+  await trackingOffWithoutNative(decision.reason);
+  if (nothingToRecord(read, decision.reason)) void takeBackRecordingNotice('DAY_OVER');
 }
 /**
  * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
@@ -6330,7 +6349,10 @@ async function stopTracker(reason: string, turn: number) {
   if (reason === 'LOGGED_OUT') endWindowTimer();
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
-  if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
+  if (reason === 'LOGGED_OUT') {
+    await saveTrackingWindow({ active: false, until: null, userId: null });
+    void takeBackRecordingNotice('SIGNED_OUT');
+  }
   const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
   // Not without a valid consent or a policy that allows it: then nothing new is recorded, not even a last position.

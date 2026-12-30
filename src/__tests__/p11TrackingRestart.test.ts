@@ -11,7 +11,7 @@ import { ApiError } from '../core/api/types';
 import { MemorySampleStore, type BatchAnswer } from '../core/tracking/buffer';
 import { clearHeadlessBlock, configureHeadless, deliverHeadless, type HeadlessDeps } from '../core/tracking/headless';
 import { handledWaitMs } from '../core/tracking/readingPlan';
-import { configureTrackingSink, loadTrackingWindow, openTrackingWindow, saveOffText, saveReopenText, saveTrackingWindow, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
+import { configureTrackingSink, loadTrackingWindow, noticeSwitchedOff, openTrackingWindow, saveOffText, saveReopenText, saveTrackingWindow, takeBackRecordingNotice, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
 
 declare const __dirname: string;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -146,6 +146,73 @@ describe('the notice "Open the app"', () => {
     await arrange();
     await deliver();
     expect(mocks.push.local).toEqual([]);
+  });
+});
+
+describe('the app is still closed: when its notice goes', () => {
+  const seen = () => [...mocks.push.shown.values()];
+  beforeEach(async () => {
+    await saveReopenText({ title: 'T', body: 'open the app' });
+    await open();
+    running = false;
+    await deliver();
+    expect(seen()).toEqual(['open the app']);
+  });
+  it('the service came back by itself: gone; not a moment before', async () => {
+    await deliver();
+    expect(seen()).toHaveLength(1);
+    running = true;
+    await deliver();
+    expect(seen()).toEqual([]);
+  });
+  it('after a restart of the app its own memory is empty: it still knows', async () => {
+    let sink!: typeof import('../core/tracking/sink');
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      sink = require('../core/tracking/sink');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('../core/native/registry').setNativeAdapters(mocks);
+    });
+    running = true;
+    await sink.takeBackRecordingNotice('RUNS');
+    expect(seen()).toEqual([]);
+  });
+  it('the server closed the day: gone', async () => {
+    answer = CLOSED;
+    await deliver();
+    expect(seen()).toEqual([]);
+  });
+  it('the hours are over: gone', async () => {
+    await saveTrackingWindow({ active: true, until: Date.now() - 1, userId: 'u-1' });
+    await deliver();
+    expect(seen()).toEqual([]);
+  });
+  it('a consent is missing: that notice takes its place and stays with a late position', async () => {
+    await saveOffText('T', { CONSENT_REQUIRED: 'agree', MODE_DISABLED: 'off' });
+    refusal = new ApiError('CONSENT_REQUIRED', 'consent', false);
+    await deliver();
+    await deliver();
+    expect(seen()).toEqual(['agree']);
+  });
+  it('a notice said while an older one is being taken away stays', async () => {
+    let go!: (v: boolean) => void;
+    Object.assign(mocks.background, { serviceRunning: () => new Promise<boolean>((r) => { go = r; }) });
+    const old = takeBackRecordingNotice('RUNS');
+    await new Promise((r) => setTimeout(r, 20));
+    await noticeSwitchedOff('MODE_DISABLED');
+    go(true);
+    await old;
+    expect(seen()).toHaveLength(1);
+  });
+  it('one that could not be taken away is tried again', async () => {
+    running = true;
+    const dismiss = jest.spyOn(mocks.push, 'dismissLocal').mockRejectedValueOnce(new Error('busy'));
+    await deliver();
+    expect(seen()).toHaveLength(1);
+    await deliver();
+    expect(seen()).toEqual([]);
+    await deliver();
+    expect(dismiss).toHaveBeenCalledTimes(2); // nothing there any more: the system is not asked
   });
 });
 

@@ -198,7 +198,8 @@ export interface PushAdapter {
   initialOpen(): Promise<PushOpen | null>;
   setBadge(count: number): Promise<void>;
   /** A local notification (e.g. "Location is off — tracking paused"). */
-  notifyLocal(title: string, body: string, data?: PushData): Promise<void>;
+  notifyLocal(title: string, body: string, data?: PushData, /** Replaces the one shown under it; `dismissLocal` takes it away, also after a restart. */ id?: string): Promise<void>;
+  dismissLocal(id: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

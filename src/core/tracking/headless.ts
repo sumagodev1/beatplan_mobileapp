@@ -19,7 +19,7 @@
 import { kv } from '../storage';
 import type { BackgroundSample } from '../native/types';
 import type { BatchAnswer, BatchWire } from './buffer';
-import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, noticeSwitchedOff, persistDelivery, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore, type SwitchedOff, type TrackingWindow } from './sink';
+import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, noticeSwitchedOff, persistDelivery, saveTrackingWindow, stopUpdates, takeBackRecordingNotice, trackingBuffer, trackingStore, type SwitchedOff, type TrackingWindow } from './sink';
 
 export const HEADLESS_LEASE_KEY = 'tracking.upload.lease';
 /** Set from a background answer (DEVICE_REVOKED / FORCE_UPDATE_REQUIRED …); cleared by the app when it runs. */
@@ -67,7 +67,12 @@ export async function deliverHeadless(samples: readonly BackgroundSample[]): Pro
   // P11-M106: a reading between two planned ones — nothing written, nothing to send
   if (r.idle) return null;
   // Simulator round 3 T2: the tracking hours ended while the app was not running — everything waiting goes now.
-  if (r.windowEnded) await trackingBuffer().requestFlush().catch(() => undefined);
+  if (r.windowEnded) {
+    await trackingBuffer().requestFlush().catch(() => undefined);
+    // the hours are over; a window closed for a missing consent has no end, and its notice stays
+    const { until } = await loadTrackingWindow();
+    if (until !== null && now >= until) await takeBackRecordingNotice('DAY_OVER');
+  }
   // Stored first; a failed send never throws back to the hub (which would keep the points in memory a second time).
   const sent = deps ? await uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
   // Last: the upload may just have heard that the day is closed, or nobody is signed in any more.
@@ -141,7 +146,10 @@ async function endRecording(d: HeadlessDeps, w: TrackingWindow, off: SwitchedOff
 }
 async function stopRecording(w: TrackingWindow): Promise<true> {
   await closeTrackingWindow(w);
-  if (!(await loadTrackingWindow()).active) await stopUpdates();
+  if (!(await loadTrackingWindow()).active) {
+    await stopUpdates();
+    await takeBackRecordingNotice('DAY_OVER');
+  }
   return true;
 }
 

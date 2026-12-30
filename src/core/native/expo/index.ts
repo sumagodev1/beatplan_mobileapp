@@ -225,8 +225,11 @@ export function createExpoPush(opts: { expoProjectId: string | null; useExpoToke
     async setBadge(count) {
       await Notifications.setBadgeCountAsync(Math.max(0, count)).catch(() => false);
     },
-    async notifyLocal(title, body, data) {
-      await Notifications.scheduleNotificationAsync({ content: { title, body, ...(data ? { data } : {}) }, trigger: null });
+    async notifyLocal(title, body, data, id) {
+      await Notifications.scheduleNotificationAsync({ ...(id ? { identifier: id } : {}), content: { title, body, ...(data ? { data } : {}) }, trigger: null });
+    },
+    async dismissLocal(id) {
+      await Notifications.dismissNotificationAsync(id);
     },
   };
 }
