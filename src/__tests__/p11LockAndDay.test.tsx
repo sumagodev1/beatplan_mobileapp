@@ -94,7 +94,7 @@ describe('d) signing out while checked in', () => {
     jest.spyOn(actions, 'pendingWork').mockImplementation(async () => { if (!work) throw new Error('x'); return work as never; });
     const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
     const h = await renderHook(() => useConfirmLogout());
-    await act(async () => h.result.current());
+    await act(async () => h.result.current.logout());
     expect(String(alert.mock.calls[0]![1]).includes(i18n.t('biometric.signInAgainDayOpen'))).toBe(open);
   });
 

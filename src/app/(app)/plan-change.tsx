@@ -13,7 +13,7 @@ import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate, goHome } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
 import { PlanSourceBadge } from '../../ui/plans';
-import { useFirstError } from '../../ui/firstError';
+import { ErrorAnchor, useFirstError } from '../../ui/firstError';
 import { font, spacing, useTheme } from '../../ui/theme';
 
 /**
@@ -129,6 +129,7 @@ function PlanChangeForm() {
       setSent({ id: res.id, status: res.status });
     } catch (x) {
       setErr(errorText(x));
+      first.show();
     } finally {
       setBusy(false);
     }
@@ -267,10 +268,14 @@ function PlanChangeForm() {
           maxLength={CHANGE_REASON_MAX}
           error={errors.reason ? t(errors.reason, { max: CHANGE_REASON_MAX }) : null}
         />
-        {errors.changes ? <Text testID="plan-change-changes-error" accessibilityRole="alert" style={{ color: theme.danger, fontSize: font.sm }}>{t(errors.changes)}</Text> : null}
+        <ErrorAnchor plain label={errors.changes ? t(errors.changes) : ''} error={!!errors.changes}>
+          {errors.changes ? <Text testID="plan-change-changes-error" accessibilityRole="alert" style={{ color: theme.danger, fontSize: font.sm }}>{t(errors.changes)}</Text> : null}
+        </ErrorAnchor>
         <Body muted>{t('plan.change.summary', { count: changes.length })}</Body>
       </View>
-      <InlineError testID="plan-change-error" message={err} />
+      <ErrorAnchor plain label={err ?? ''} error={!!err}>
+        <InlineError testID="plan-change-error" message={err} />
+      </ErrorAnchor>
     </Screen>
   );
 }

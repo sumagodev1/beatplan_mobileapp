@@ -98,7 +98,7 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   const syncBadge = useDrawerSyncBadge();
   const unread = useApp((s) => s.notificationsUnread);
   const badgeOf = (k: string) => (k === 'sync' ? syncBadge : k === 'notifications' ? unread : 0);
-  const confirmLogout = useConfirmLogout();
+  const { logout, busy: leaving } = useConfirmLogout();
   const errorText = useErrorText();
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
@@ -172,7 +172,7 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
         </ScrollView>
 
         <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: Math.max(insets.bottom, spacing.md), borderTopWidth: 1, borderTopColor: t.border }}>
-          <DrawerItem k="logout" icon="logout" label={tr('profile.logout')} tone="danger" onPress={() => onClose(confirmLogout)} />
+          <DrawerItem k="logout" icon="logout" label={tr('profile.logout')} tone="danger" value={leaving ? tr('profile.logoutSending') : null} busy={leaving} onPress={() => void logout(onClose)} />
         </View>
       </Animated.View>
     </View>

@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Alert } from 'react-native';
+import { useRef, useState } from 'react';
+import { AccessibilityInfo, Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { actions, pendingWorkTotal, type PendingWork } from '../core/app';
@@ -17,16 +17,20 @@ export function pendingWorkList(t: TFunction, w: Partial<PendingWork>): string {
   return parts.join(', ');
 }
 
+const SAY_AFTER_MS = 500;
 /**
  * Log out with confirmation. With anything not on the server yet — queued changes, photos / files still uploading,
  * GPS positions, saved drafts (review M1) — the user sees what would be lost, is offered "Sync now", and must
  * explicitly choose "Log out anyway". Shared by the drawer and the Profile screen.
+ *
+ * `busy`: the last try to send runs (a few seconds) — the button shows it, with `profile.logoutSending` beside it.
+ * `logout(show)`: `show` gets the question to open (the drawer closes itself first); without it, it opens at once.
  */
 export function useConfirmLogout() {
   const { t } = useTranslation();
   const asking = useRef(false);
+  const [busy, setBusy] = useState(false);
   const ask = async () => {
-    await actions.lastTryForPoints();
     const work = await actions.pendingWork().catch(() => null);
     const total = work ? pendingWorkTotal(work) : 0;
     // Phase 11: checked in → recording stops with the sign-out while the day stays open
@@ -51,14 +55,24 @@ export function useConfirmLogout() {
       ]);
     }
   };
-  // The last try may take a few seconds: a second tap meanwhile must not ask twice.
-  return async () => {
+  // The last try may take a few seconds: a second tap before the question is open must not ask twice.
+  const logout = async (show?: (question: () => void) => void) => {
     if (asking.current) return;
     asking.current = true;
+    setBusy(true);
+    // said only when it really takes a moment
+    const slow = setTimeout(() => AccessibilityInfo.announceForAccessibility(t('profile.logoutSending')), SAY_AFTER_MS);
     try {
-      await ask();
+      await actions.lastTryForPoints();
+    } finally {
+      clearTimeout(slow);
+      setBusy(false);
+    }
+    try {
+      await (show ? new Promise<void>((done) => show(() => void ask().finally(done))) : ask());
     } finally {
       asking.current = false;
     }
   };
+  return { logout, busy };
 }

@@ -24,6 +24,8 @@ import { ErrorAnchor, useFirstError } from '../../../ui/firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 
 type Half = 'FULL' | 'FIRST' | 'SECOND';
+/** Parts of a request whose error is shown at their own place. */
+const SHOWN = ['typeCode', 'fromDate', 'toDate', 'reason', 'document'];
 
 /**
  * Apply for leave (PHASE10 §1.2 #24): type (from `GET /mobile/leave`, else the `leave_type` master), dates (policy
@@ -150,8 +152,10 @@ function LeaveForm() {
       await autosave.clear();
       router.back();
     } catch (err) {
-      if (err instanceof FieldOpError) setErrors({ [err.path]: t('leave.err.invalid') });
+      // a part that has no place of its own on this form is said below it, never nowhere
+      if (err instanceof FieldOpError) setErrors({ [SHOWN.includes(err.path) ? err.path : 'form']: t('leave.err.invalid') });
       else setErrors({ form: errorText(err) });
+      first.show();
     } finally {
       setBusy(false);
     }
@@ -163,7 +167,7 @@ function LeaveForm() {
       accessibilityRole="button"
       accessibilityLabel={`${t(`leave.${which}`)}: ${formatDate(value, i18n.language)}`}
       onPress={() => setPicker(which)}
-      style={{ flex: 1, minHeight: TOUCH_MIN + 6, borderWidth: 1.5, borderColor: errors.toDate && which === 'to' ? theme.danger : theme.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: theme.surface, gap: 2 }}
+      style={{ flex: 1, minHeight: TOUCH_MIN + 6, borderWidth: 1.5, borderColor: errors[which === 'to' ? 'toDate' : 'fromDate'] ? theme.danger : theme.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: theme.surface, gap: 2 }}
     >
       <Text style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{t(`leave.${which}`)}</Text>
       <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{formatDate(value, i18n.language)}</Text>
@@ -181,12 +185,13 @@ function LeaveForm() {
       {restored ? <InfoNotice testID="leave-draft-restored" title={t('forms.draft.restored')} /> : null}
       <Choice label={t('leave.type')} testIDPrefix="leave-type" value={typeCode} onChange={setTypeCode} options={types.map(({ value, label: l }) => ({ value, label: l }))} error={errors.typeCode} />
       {!types.length ? <Body muted testID="leave-no-types">{t('leave.noTypes')}</Body> : null}
-      <ErrorAnchor label={t('leave.to')} error={!!errors.toDate}>
+      <ErrorAnchor label={errors.fromDate ? t('leave.from') : t('leave.to')} error={!!errors.fromDate || !!errors.toDate}>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           {dateButton('from', from)}
           {dateButton('to', to)}
         </View>
       </ErrorAnchor>
+      {errors.fromDate ? <Body testID="leave-err-from">{errors.fromDate}</Body> : null}
       {errors.toDate ? <Body testID="leave-err-to">{errors.toDate}</Body> : null}
       {type?.halfDayAllowed !== false ? (
         single ? (
@@ -248,7 +253,9 @@ function LeaveForm() {
         </ErrorAnchor>
       ) : null}
       {errors.document ? <Body testID="leave-err-document">{errors.document}</Body> : null}
-      {errors.form ? <Body testID="leave-err-form">{errors.form}</Body> : null}
+      <ErrorAnchor plain label={errors.form ?? ''} error={!!errors.form}>
+        {errors.form ? <Body testID="leave-err-form">{errors.form}</Body> : null}
+      </ErrorAnchor>
 
       <DatePickerSheet
         testID="leave-date-picker"

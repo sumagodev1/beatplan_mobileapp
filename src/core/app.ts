@@ -52,7 +52,7 @@ import type { Attendance, Customer, Visit, WithSync } from './db/models';
 import { createRepositories } from './db/repositories';
 import { SqliteCursorStore, SqliteFileRefStore, SqliteOutboxStore } from './db/sqliteStores';
 import { DUPLICATE_SUSPECTED, refersTo, replaceRefs, SyncEngine, TransportError } from './sync/syncEngine';
-import { EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
+import { isAcceptedStatus, EMPTY_COUNTS, unsyncedTotal, type NewOperation, type OutboxOperation, type PullDataset, type SyncCounts, type SyncReport } from './sync/types';
 import { gainedModules, isModuleEnabled, isSubscriptionActive, lostModules } from './modules';
 import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
@@ -118,7 +118,8 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
+import { createUnsentCache, NOTHING_UNSENT, queueChanged, unsentOf, type UnsentWork } from './unsent';
+import { evidenceStateOf, FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
   leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
@@ -535,7 +536,13 @@ const SYNC_STOP_TIMEOUT_MS = 5_000;
 /** Third review of 12f7f38 (5): how long the locked screen waits for our server before it signs anything out. */
 const LOCK_REACH_TIMEOUT_MS = 5_000;
 /** Sign-out: how long the last try for waiting points may hold up the question. */
-const LAST_POINTS_TIMEOUT_MS = 4_000;
+const LAST_POINTS_TIMEOUT_MS = 3_000;
+/** All waits of one sign-out together: the last try for points before the question, the last report, stopping. */
+const SIGN_OUT_WAIT_MS = 5_000;
+/** Of that, always kept for stopping the recording and a sync under way. */
+const SIGN_OUT_STOP_MIN_MS = 1_500;
+/** What the last try before the question used up. */
+let waitedBeforeQuestion = 0;
 
 /** One short call to our server (the public app configuration); its answer, or null when none came in time. */
 async function serverPolicy(timeoutMs: number): Promise<Awaited<ReturnType<typeof api.appConfig>> | null> {
@@ -731,8 +738,13 @@ export const engine = new SyncEngine({
   transport: {
     async push(ops, meta) {
       try {
+        // P11-C51: what stays on the phone besides this push (numbers only; to a server that takes them)
+        const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
-        return (await api.syncPush(ops, meta)).results;
+        if (unsent) pushLeftSome = true;
+        const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
+        if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
+        return results;
       } catch (e) {
         throw asTransportError(e);
       }
@@ -779,8 +791,9 @@ const DISCARD_REFETCH: Partial<Record<string, PullDataset>> = {
 /** PHASE10 §11.9.3: task comments waiting on the phone (their route takes them one by one, not through sync push). */
 const commentQueue = new CommentQueue({
   list: () => repos.fieldRecords.list(COMMENT_QUEUE),
-  put: (row) => repos.fieldRecords.put(row),
-  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id),
+  // P11-C51: a comment written or removed changes the numbers of unsent work
+  put: (row) => repos.fieldRecords.put(row).finally(queueChanged),
+  remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id).finally(queueChanged),
   // review of e7b22d3 (4): the comment's id is its client id (P11-K38), sent once the server takes it
   send: (taskId, body, key) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined),
   // round 6 (6): the thread as the server has it now (not the cached copy); one that does not read as one: asked
@@ -863,6 +876,58 @@ async function tellServerSessionEnded(refreshToken: string | null): Promise<void
     // the key store refused it: at least the one try there always was
     if (get().online) void rawApi.logout(refreshToken).catch(() => undefined);
   }
+}
+
+/**
+ * P11-C51: the numbers of what is still on this phone for the office (no contents), or null when a part cannot be read
+ * (then nothing is sent: the server keeps the last numbers). `exclude`: the operations of the push that carries them.
+ */
+async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<UnsentWork | null> {
+  try {
+    const [ops, files, comments, acceptances] = await Promise.all([
+      engine.listOperations(),
+      new SqliteFileRefStore(getDb).listAll(),
+      commentQueue.unsent(),
+      countQueued(),
+    ]);
+    const waitingFiles = files.filter((f) => evidenceStateOf(f) !== 'uploaded');
+    const oldestComment = comments.reduce<number | null>((m, c) => {
+      const t = Date.parse(c.createdAt);
+      return Number.isFinite(t) && (m === null || t < m) ? t : m;
+    }, null);
+    // handed over to the office: on the server already (as in the sign-out question)
+    const outbox = ops.filter((o) => !(handedOver(o) && !handedOverSeen(o)));
+    return unsentOf(outbox, waitingFiles, [{ count: comments.length, oldest: oldestComment }, { count: acceptances, oldest: null }], exclude);
+  } catch {
+    return null;
+  }
+}
+/**
+ * A push reports what stays besides its own changes. One the server did not take (refused, no result, no answer at all)
+ * is still here, so the office has too small a number until the next heartbeat: runSync sends one after such a push.
+ */
+let pushLeftSome = false;
+/** Every heartbeat carries the numbers; while nothing was written the last count is used again. */
+const unsentCache = createUnsentCache(() => unsentOnPhone());
+/** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
+export const UNSENT_SIGN_OUT_WAIT_MS = 3_000;
+/**
+ * P11-C51: before a sign-out, one heartbeat with the numbers that stay on the phone — the session still valid; after
+ * it the phone cannot report any more. A wipe leaves nothing (0). Offline or failed: the server keeps the last report.
+ */
+async function reportUnsentBeforeSignOut(wipe: boolean, waitMs: number): Promise<void> {
+  if (get().session !== 'signedIn' || !serverTakesUnsent() || waitMs <= 0) return;
+  // counting is inside the limit too: a storage that does not answer never holds the sign-out up
+  let late = false;
+  const report = async () => {
+    const unsent = wipe ? NOTHING_UNSENT : await unsentOnPhone();
+    if (unsent && !late) await api.heartbeat({ appVersion: env.appVersion, appBuild: env.buildNumber, osVersion: String(Platform.Version), unsent });
+  };
+  await settledWithin(report(), waitMs);
+  late = true;
+}
+function serverTakesUnsent(): boolean {
+  return serverCan(get().bootstrap, 'UNSENT_COUNTS');
 }
 
 /**
@@ -1552,6 +1617,12 @@ export const actions = {
       // accepted (or sent) shows as soon as the push / pull is done.
       if (report.pushed || report.pulled) patch.dataVersion = get().dataVersion + 1;
       set(patch);
+      // P11-C51: not after a run that failed (the server is not there now); the next push or heartbeat has the number
+      if (pushLeftSome && !report.error) {
+        pushLeftSome = false;
+        await actions.heartbeat(true);
+        if (epoch !== sessionEpoch) return report; // it was told that the session or the device is over
+      }
       if (report.pulled) await loadTerminology();
       if (report.failed) for (const o of await engine.listOperations()) if (o.status === 'FAILED' && o.lastErrorCode === 'VALIDATION_FAILED') learnYearRange(o.lastErrorDetails);
       // Review M11: a "Start field work" accepted in this run lifts the visit ops held FIELD_WORK_NOT_STARTED; they
@@ -1996,12 +2067,15 @@ export const actions = {
     if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
     lastHeartbeatAt = now;
     let res;
+    // P11-C51: the numbers of unsent work with every heartbeat, zeros included (counted again only after a write)
+    const unsent = serverTakesUnsent() ? await unsentCache.get() : null;
     try {
       res = await api.heartbeat({
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
         osVersion: String(Platform.Version),
         ...(await devicePermissionReport()),
+        ...(unsent ? { unsent } : {}),
       });
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
@@ -2163,18 +2237,25 @@ export const actions = {
     const send = async () => {
       if ((await gpsStore().count()) > 0) await actions.uploadGps(true);
     };
+    const from = Date.now();
     await settledWithin(send(), LAST_POINTS_TIMEOUT_MS);
+    waitedBeforeQuestion = Date.now() - from;
   },
 
   async logout(wipe = true) {
-    await tellServerSessionEnded(await secure.get(KEYS.refreshToken));
+    const end = Date.now() + SIGN_OUT_WAIT_MS - Math.min(waitedBeforeQuestion, SIGN_OUT_WAIT_MS);
+    waitedBeforeQuestion = 0;
+    const left = () => Math.max(0, end - Date.now());
+    const refreshToken = await secure.get(KEYS.refreshToken);
+    // P11-C51: the last report while the session is still valid — what stays on the phone (nothing when it is wiped)
+    if (refreshToken && get().online) await reportUnsentBeforeSignOut(wipe, Math.min(UNSENT_SIGN_OUT_WAIT_MS, left() - SIGN_OUT_STOP_MIN_MS));
+    await tellServerSessionEnded(refreshToken);
     accessToken = null;
     registerKey = null;
     newSessionEpoch();
     engine.pause();
-    await stopTrackerInTurn('LOGGED_OUT');
-    const openDay = await openDayAtSignOut();
-    await engine.whenIdle(SYNC_STOP_TIMEOUT_MS);
+    // side by side, so they share what is left of the time
+    const [openDay] = await Promise.all([openDayAtSignOut(), stopTrackerInTurn('LOGGED_OUT', left()), engine.whenIdle(left())]);
     if (wipe) {
       await wipeLocalEvidence(); // M3: evidence photos / signatures / documents of this user go too
       await wipeDatabase();
@@ -4449,6 +4530,8 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
+  unsentCache.reset();
+  pushLeftSome = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -4790,7 +4873,7 @@ function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): 
   void _gone;
   return plain;
 }
-function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
+function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS'): boolean {
   return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
@@ -5944,11 +6027,11 @@ async function trackingTurnTimedOut() {
  * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
  * queue, so no decision under way can start the tracker again afterwards; never holds the caller up for good.
  */
-async function stopTrackerInTurn(reason: string) {
+async function stopTrackerInTurn(reason: string, waitMs = trackingTurnWaitMs * 2) {
   if (reason === 'LOGGED_OUT') sessionEnding = true;
   if (reason === 'LOGGED_OUT') endWindowTimer(); // also a decision still under way sets no timer again
   const done = inTrackingTurn((turn) => stopTracker(reason, turn));
-  if (await settledWithin(done, trackingTurnWaitMs * 2)) return;
+  if (await settledWithin(done, waitMs)) return;
   await trackingOffWithoutNative(reason);
 }
 async function stopTracker(reason: string, turn: number) {

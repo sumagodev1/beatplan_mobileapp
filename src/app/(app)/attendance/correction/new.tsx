@@ -22,6 +22,8 @@ import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../../ui/theme
 type Kind = (typeof CORRECTION_KINDS)[number];
 /** Evidence files per correction (§11.3 `evidenceFileIds` ≤ 5). */
 const MAX_EVIDENCE = 5;
+/** Parts of a correction whose error is shown at their own place. */
+const SHOWN = ['date', 'kind', 'reasonCode', 'remark', 'requestedCheckInAt', 'requestedCheckOutAt', 'workTypeCode'];
 /**
  * Simulator round 6 L1: the form picks minutes; when the chosen minute is the one of the phone's own recorded time
  * (`exact`, passed from the Sync card), that exact time is sent — its seconds are not cut off (nor the points in them).
@@ -127,7 +129,9 @@ function CorrectionForm() {
       await actions.requestCorrection(input, files);
       router.back();
     } catch (err) {
-      setErrors(err instanceof FieldOpError ? { [err.path]: t('correction.err.invalid') } : { form: errorText(err) });
+      // a part that has no place of its own on this form is said below it, never nowhere
+      setErrors(err instanceof FieldOpError ? { [SHOWN.includes(err.path) ? err.path : 'form']: t('correction.err.invalid') } : { form: errorText(err) });
+      first.show();
     } finally {
       setBusy(false);
     }
@@ -155,7 +159,7 @@ function CorrectionForm() {
       footer={<View style={{ padding: spacing.lg }}><Button testID="correction-submit" title={online ? t('correction.send') : t('correction.queue')} loading={busy} onPress={() => void submit()} /></View>}
     >
       {!online ? <InfoNotice testID="correction-offline" title={t('correction.offlineNote')} /> : null}
-      {pickBox('correction-date', t('correction.date'), formatDate(date, i18n.language), () => setPicker('date'))}
+      {pickBox('correction-date', t('correction.date'), formatDate(date, i18n.language), () => setPicker('date'), errors.date)}
       <Choice label={t('correction.kindLabel')} testIDPrefix="correction-kind" value={kind} onChange={(v) => { setKind(v as Kind); clearErrors('kind', 'requestedCheckInAt', 'requestedCheckOutAt'); }} error={errors.kind}
         options={CORRECTION_KINDS.map((k) => ({ value: k, label: t(`correction.kind.${k}`) }))} />
       {wantsIn || wantsOut ? (
@@ -171,8 +175,9 @@ function CorrectionForm() {
       {!masters.options(MASTER_LIST.attendanceCorrectionReason).length && !masters.loading ? <Body muted testID="correction-no-reasons">{t('correction.noReasons')}</Body> : null}
       <TextField testID="correction-remark" label={needsRemark ? t('correction.remarkRequired') : t('correction.remark')} multiline maxLength={1000} value={remark} onChangeText={(v) => { setRemark(v); clearErrors('remark'); }} error={errors.remark} />
       <EvidenceStrip testID="correction-evidence" label={t('correction.evidence')} files={files} onChange={setFiles} request={{ purpose: 'CORRECTION_EVIDENCE' }} sources={['camera', 'library', 'document']} max={MAX_EVIDENCE} />
-      {errors.form ? <Body testID="correction-err-form">{errors.form}</Body> : null}
-      {errors.date ? <Body testID="correction-err-date">{errors.date}</Body> : null}
+      <ErrorAnchor plain label={errors.form ?? ''} error={!!errors.form}>
+        {errors.form ? <Body testID="correction-err-form">{errors.form}</Body> : null}
+      </ErrorAnchor>
 
       <DatePickerSheet testID="correction-date-picker" visible={picker === 'date'} title={t('correction.date')} value={date} today={today} lang={i18n.language} max={today} clearable={false}
         onClose={() => setPicker(null)} onPick={(v) => { if (v) { setDate(v); clearErrors('date', 'requestedCheckInAt', 'requestedCheckOutAt'); } setPicker(null); }} />

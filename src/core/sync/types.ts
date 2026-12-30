@@ -1,4 +1,5 @@
 /** Offline-first sync contract (BUILD_GUIDE F.7). Mirrors beatplan_back /mobile/sync/push|pull. */
+import type { UnsentWork } from '../unsent';
 /**
  * Approval decisions are NOT sync entities (F.7: approvals require online, PHASE6_CONTRACT §11.6). Outbox rows with
  * entity `approval` left by builds before 2026-12-16 are taken out at start (src/core/approvals.ts legacy notes).
@@ -25,6 +26,9 @@ export type PushResultStatus =
   | 'RETRYABLE_FAILURE'
   | 'BLOCKED_BY_POLICY'
   | 'DUPLICATE_ALREADY_PROCESSED';
+/** The server has the change (now, or already from an earlier try). Everything else leaves it on the phone. */
+const ACCEPTED_STATUSES = ['ACCEPTED', 'DUPLICATE_ALREADY_PROCESSED'] as const satisfies readonly PushResultStatus[];
+export const isAcceptedStatus = (s: PushResultStatus): s is (typeof ACCEPTED_STATUSES)[number] => (ACCEPTED_STATUSES as readonly PushResultStatus[]).includes(s);
 
 /**
  * How a closed op ended without being applied as sent: SERVER_WON / SUPERSEDED (Conflict Manager), USED_EXISTING (a
@@ -133,7 +137,8 @@ export type PullResponse = {
  * computes the skew (deviceTime − server receive time) and corrects each op's `clientTime` with it (bounded,
  * CLOCK_SKEW flag beyond tolerance). Older servers ignore the field (the envelope is not strict).
  */
-export type PushMeta = { deviceTime: string };
+/** `unsent` (P11-C51): what stays on the phone besides this push, numbers only; only to a server with UNSENT_COUNTS. */
+export type PushMeta = { deviceTime: string; unsent?: UnsentWork };
 
 export interface SyncTransport {
   push(operations: PushRequestItem[], meta?: PushMeta): Promise<PushResult[]>;

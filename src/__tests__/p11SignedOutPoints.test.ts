@@ -404,14 +404,14 @@ describe('points refused for a missing consent', () => {
     expect((await actions.pendingWork()).samples).toBe(0);
   });
 
-  it('a server that does not answer holds the question up about 4 s; without network not at all', async () => {
+  it('a server that does not answer holds the question up about 3 s; without network not at all', async () => {
     const send = jest.spyOn(api, 'trackingBatch').mockReturnValue(new Promise(() => undefined));
     send.mockClear();
     let t = real();
     await actions.lastTryForPoints();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(real() - t).toBeGreaterThan(3500);
-    expect(real() - t).toBeLessThan(5500);
+    expect(real() - t).toBeGreaterThan(2500);
+    expect(real() - t).toBeLessThan(4500);
     expect((await actions.pendingWork()).samples).toBeGreaterThan(0); // still named in the question
     useApp.setState({ online: false });
     t = real();

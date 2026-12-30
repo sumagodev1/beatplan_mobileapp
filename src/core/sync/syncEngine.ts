@@ -1,6 +1,6 @@
 import { backoffDelayMs } from './backoff';
 import { DATASET_MODULE, ENTITY_MODULE, isModuleEnabled, type ModuleSet } from '../modules';
-import { DEPENDENCY_REFUSED, handedOverSeen, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
+import { DEPENDENCY_REFUSED, handedOverSeen, isAcceptedStatus, isHeldOp, MODULE_NOT_ENABLED, permanentRefusal, PHASE9_PULL_DATASETS, SUBSCRIPTION_EXPIRED } from './types';
 import type {
   PullChange,
   CursorStore,
@@ -650,7 +650,7 @@ export class SyncEngine {
     const t = this.now();
     // PHASE7 §4: a suspected duplicate is never "server wins" nor a silent failure, whatever status carries it
     // (REJECTED or CONFLICT): it waits under Issues for the user's choice (use existing / create with a reason).
-    if (r.error?.code === DUPLICATE_SUSPECTED && r.status !== 'ACCEPTED' && r.status !== 'DUPLICATE_ALREADY_PROCESSED') {
+    if (r.error?.code === DUPLICATE_SUSPECTED && !isAcceptedStatus(r.status)) {
       await this.deps.store.update(op.operationId, {
         status: 'FAILED',
         attempts: op.attempts + 1,
@@ -663,21 +663,21 @@ export class SyncEngine {
       report.failed++;
       return;
     }
+    if (isAcceptedStatus(r.status)) {
+      await this.deps.applier.onAccepted(op, r);
+      await this.rebaseFollowers(op, r.serverVersion);
+      await this.deps.store.update(op.operationId, {
+        status: 'SYNCED',
+        attempts: op.attempts + 1,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastErrorDetails: null,
+        updatedAt: t,
+      });
+      report.accepted++;
+      return;
+    }
     switch (r.status) {
-      case 'ACCEPTED':
-      case 'DUPLICATE_ALREADY_PROCESSED':
-        await this.deps.applier.onAccepted(op, r);
-        await this.rebaseFollowers(op, r.serverVersion);
-        await this.deps.store.update(op.operationId, {
-          status: 'SYNCED',
-          attempts: op.attempts + 1,
-          lastErrorCode: null,
-          lastErrorMessage: null,
-          lastErrorDetails: null,
-          updatedAt: t,
-        });
-        report.accepted++;
-        return;
       case 'CONFLICT':
         // Review M12: a CONFLICT the server marks permanent with no server copy to choose (RECORD_LOCKED …) cannot be
         // resolved by "keep mine": it is a refusal (no Retry), shown with its reason.

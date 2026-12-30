@@ -278,7 +278,7 @@ describe('logout warning (review M1)', () => {
     jest.spyOn(actions, 'pendingWork').mockResolvedValue(work);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toMatch(text);
     expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
   });
@@ -289,7 +289,7 @@ describe('logout warning (review M1)', () => {
     const work = jest.spyOn(actions, 'pendingWork').mockImplementation(async () => { order.push('counted'); return { ops: 0, files: 0, samples: 0, drafts: 0 }; });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => { const a = result.current(); const b = result.current(); done(); await Promise.all([a, b]); });
+    await act(async () => { const a = result.current.logout(); const b = result.current.logout(); done(); await Promise.all([a, b]); });
     expect(order).toEqual(['sent', 'counted']);
     expect(alert).toHaveBeenCalledTimes(1);
     last.mockRestore();
@@ -299,7 +299,7 @@ describe('logout warning (review M1)', () => {
     jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toBe(i18n.t('profile.logoutConfirm'));
   });
   it.each([
@@ -310,7 +310,7 @@ describe('logout warning (review M1)', () => {
     else jest.spyOn(actions, 'pendingWork').mockRejectedValue(new Error('database is locked'));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toContain(i18n.t('profile.logoutUnknown'));
     expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
   });

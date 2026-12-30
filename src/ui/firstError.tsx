@@ -8,17 +8,18 @@
  *   <Screen firstError={first} footer={…}>
  */
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { AccessibilityInfo, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { measureWindowY } from './keyboard';
 import { font, spacing, useTheme } from './theme';
 
 type HostView = ComponentRef<typeof View>;
-type Anchor = { label: string; view: () => HostView | null };
+/** `plain`: the label is a whole message (from the server), shown and said as it is. */
+type Anchor = { label: string; plain: boolean; view: () => HostView | null };
 type Registry = (id: string, anchor: Anchor | null) => void;
 /** Brings the window position `y` to the top of the screen's scroll view (Screen passes it in). */
 type Scroll = (y: number) => void;
-export type FirstError = { show: (otherwise?: () => void) => void; label: string | null; register: Registry; scrollWith: (scroll: Scroll | null) => void };
+export type FirstError = { show: (otherwise?: () => void) => void; label: string | null; plain: boolean; register: Registry; scrollWith: (scroll: Scroll | null) => void };
 
 /** After the errors are drawn (as the screens' own scrolling). */
 const DRAWN_MS = 80;
@@ -36,7 +37,12 @@ export function useFirstError(): FirstError {
     scroller.current = scroll;
   }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [named, setNamed] = useState<{ id: string; label: string } | null>(null);
+  const [named, setNamed] = useState<{ id: string; label: string; plain: boolean } | null>(null);
+  const { t } = useTranslation();
+  const words = useRef(t);
+  useEffect(() => {
+    words.current = t;
+  });
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const register: Registry = useCallback((id, anchor) => {
     if (anchor) anchors.current.set(id, anchor);
@@ -56,7 +62,7 @@ export function useFirstError(): FirstError {
         otherwise?.();
         return;
       }
-      const found: { id: string; label: string; y: number }[] = [];
+      const found: { id: string; label: string; plain: boolean; y: number }[] = [];
       let over = false;
       const done = () => {
         if (over) return;
@@ -64,8 +70,10 @@ export function useFirstError(): FirstError {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
         const top = [...found].sort((a, b) => a.y - b.y)[0];
-        const pick = top ?? { id: all[0]![0], label: all[0]![1].label };
-        setNamed({ id: pick.id, label: pick.label });
+        const pick = top ?? { id: all[0]![0], label: all[0]![1].label, plain: all[0]![1].plain };
+        setNamed({ id: pick.id, label: pick.label, plain: pick.plain });
+        // said each time, also for the same field again (a live region is Android only and silent without a change)
+        AccessibilityInfo.announceForAccessibility(pick.plain ? pick.label : words.current('forms.firstError', { field: pick.label }));
         if (top && scroller.current) scroller.current(top.y);
         else otherwise?.();
       };
@@ -73,32 +81,32 @@ export function useFirstError(): FirstError {
       for (const [id, a] of all) {
         const view = a.view() as unknown as { measureInWindow?: (cb: (x: number, y: number) => void) => void } | null;
         view?.measureInWindow?.((_x, y) => {
-          if (Number.isFinite(y)) found.push({ id, label: a.label, y });
+          if (Number.isFinite(y)) found.push({ id, label: a.label, plain: a.plain, y });
           if (found.length === all.length) done();
         });
       }
     }, DRAWN_MS);
   }, []);
-  return useMemo(() => ({ show, label: named?.label ?? null, register, scrollWith }), [show, named, register, scrollWith]);
+  return useMemo(() => ({ show, label: named?.label ?? null, plain: named?.plain ?? false, register, scrollWith }), [show, named, register, scrollWith]);
 }
 
 /** For the outermost view of a field: noted while the field shows an error. */
-export function useErrorAnchor(label: string, error: boolean) {
+export function useErrorAnchor(label: string, error: boolean, plain = false) {
   const register = useContext(Context);
   const id = useId();
   const view = useRef<HostView>(null);
   const text = label.replace(/\s*\*$/, '');
   useEffect(() => {
     if (!register || !error) return;
-    register(id, { label: text, view: () => view.current });
+    register(id, { label: text, plain, view: () => view.current });
     return () => register(id, null);
-  }, [register, id, text, error]);
+  }, [register, id, text, error, plain]);
   return view;
 }
 
-/** A field made of several parts: noted as one (its parts are not noted themselves). */
-export function ErrorAnchor({ label, error, children }: { label: string; error: boolean; children: ReactNode }) {
-  const view = useErrorAnchor(label, error);
+/** A field made of several parts: noted as one (its parts are not noted themselves). `plain`: `label` is a whole message. */
+export function ErrorAnchor({ label, error, plain, children }: { label: string; error: boolean; plain?: boolean; children: ReactNode }) {
+  const view = useErrorAnchor(label, error, plain);
   return (
     <View ref={view} collapsable={false}>
       <Context.Provider value={null}>{children}</Context.Provider>
@@ -111,8 +119,8 @@ export function FirstErrorLine({ first, testID }: { first: FirstError; testID?: 
   const theme = useTheme();
   if (!first.label) return null;
   return (
-    <Text testID={testID} accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger, fontSize: font.sm, paddingHorizontal: spacing.xs }}>
-      {t('forms.firstError', { field: first.label })}
+    <Text testID={testID} accessibilityRole="alert" style={{ color: theme.danger, fontSize: font.sm, paddingHorizontal: spacing.xs }}>
+      {first.plain ? first.label : t('forms.firstError', { field: first.label })}
     </Text>
   );
 }

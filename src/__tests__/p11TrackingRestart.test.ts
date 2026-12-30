@@ -194,6 +194,14 @@ describe('the parts of Expo the receiver depends on', () => {
     expect(tasks).toMatch(/public TaskService\(Context context\) \{[\s\S]{0,300}restoreTasks\(\);/);
     for (const name of ['expo.modules.location.AppForegroundedSingleton', 'setForegrounded', 'expo.modules.taskmanager.TaskService', 'expo.modules.location.services.LocationTaskService']) expect(kotlin).toContain(name);
   });
+  it('the app is open already (a late broadcast): "in front" is read first and never taken away', () => {
+    const body = kotlin.slice(kotlin.indexOf('fun restoreTasksAsInFront'), kotlin.indexOf('internal object Recording'));
+    expect(body).toMatch(/val before = type\.getMethod\("isForegrounded"\)\.invoke\(front\) as Boolean/);
+    // every write of the flag is behind "not in front before", and what goes back is what was there
+    expect(body.match(/set\.invoke\([^)]*\)/g)).toEqual(['set.invoke(front, true)', 'set.invoke(front, before)']);
+    expect(body.match(/if \(!before\) set\.invoke/g)).toHaveLength(2);
+    expect(body.indexOf('val before')).toBeLessThan(body.indexOf('tasks.newInstance(context)'));
+  });
   it('it runs before Expo\'s own receiver, and only once the phone is unlocked', () => {
     const own = readFileSync(`${root}/modules/tracking-restart/android/src/main/AndroidManifest.xml`, 'utf8');
     expect(own).toContain('android:priority="999"');

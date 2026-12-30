@@ -30,7 +30,7 @@ export default function Profile() {
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const errorText = useErrorText();
 
-  const logout = useConfirmLogout();
+  const { logout, busy: leaving } = useConfirmLogout();
   const goBack = () => (router.canGoBack() ? router.back() : router.navigate('/(app)/(tabs)'));
 
   return (
@@ -170,7 +170,8 @@ export default function Profile() {
         </Card>
       ) : null}
 
-      <Button testID="logout" icon="logout" title={t('profile.logout')} variant="danger" onPress={logout} />
+      <Button testID="logout" icon="logout" title={t('profile.logout')} variant="danger" loading={leaving} onPress={() => void logout()} />
+      {leaving ? <Body muted testID="logout-sending" style={{ textAlign: 'center' }}>{t('profile.logoutSending')}</Body> : null}
     </Screen>
   );
 }

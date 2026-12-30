@@ -57,12 +57,14 @@ internal object ExpoLocationBridge {
     val front = type.getField("INSTANCE").get(null)
     val set = type.getMethod("setForegrounded", Boolean::class.javaPrimitiveType)
     val tasks = Class.forName("expo.modules.taskmanager.TaskService").getConstructor(Context::class.java)
-    set.invoke(front, true)
+    // The broadcast can come late, with the app already open: Expo knows it is in front then, and that must stay.
+    val before = type.getMethod("isForegrounded").invoke(front) as Boolean
+    if (!before) set.invoke(front, true)
     try {
       // the first TaskService of a process restores the tasks; a later one does nothing
       tasks.newInstance(context)
     } finally {
-      set.invoke(front, false)
+      if (!before) set.invoke(front, before)
     }
   }
 }

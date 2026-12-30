@@ -1,13 +1,13 @@
 /** Phase 11 (emulator round on 230ef76): after a refused submit the first field with an error is shown and named. */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import '../core/app';
 import i18n from '../i18n';
 import type { FormSchema } from '../core/forms/types';
 import { Button, Choice, Screen, TextField } from '../ui/components';
 import { FormRenderer } from '../ui/forms/FormRenderer';
-import { useFirstError } from '../ui/firstError';
+import { ErrorAnchor, useFirstError } from '../ui/firstError';
 import { warmUpReactNative } from '../testing/warmUp';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +53,7 @@ const press = async () => {
 
 beforeEach(() => {
   otherwise.mockClear();
+  jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear(); // React Native's own test double keeps its calls
   to = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: (o: unknown) => void }, 'scrollTo').mockImplementation(() => undefined);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -63,6 +64,33 @@ it('names the field beside the button; the name goes once it is corrected', asyn
   expect(screen.getByTestId('s-first-error')).toHaveTextContent(i18n.t('forms.firstError', { field: 'Reason' }));
   await act(async () => { fireEvent.changeText(screen.getByTestId('reason'), 'x'); });
   expect(screen.queryByTestId('s-first-error')).toBeNull();
+});
+
+it('it is said each time, also for the same field again, and the line itself stays silent', async () => {
+  const say = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  render(<Form />);
+  await press();
+  await press();
+  const text = i18n.t('forms.firstError', { field: 'Reason' });
+  expect(say.mock.calls).toEqual([[text], [text]]);
+  expect(screen.getByTestId('s-first-error').props.accessibilityLiveRegion).toBeUndefined();
+});
+
+it('a whole message (from the server) is shown and said as it is', async () => {
+  const say = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  function Refused() {
+    const first = useFirstError();
+    const [message, setMessage] = useState('');
+    return (
+      <Screen testID="s" firstError={first} footer={<Button testID="submit" title="Submit" onPress={() => { setMessage('The day is closed.'); first.show(); }} />}>
+        <ErrorAnchor plain label={message} error={!!message}><View /></ErrorAnchor>
+      </Screen>
+    );
+  }
+  render(<Refused />);
+  await press();
+  expect(screen.getByTestId('s-first-error')).toHaveTextContent('The day is closed.');
+  expect(say).toHaveBeenCalledWith('The day is closed.');
 });
 
 it('nothing is wrong: no name, the screen does what it did before', async () => {

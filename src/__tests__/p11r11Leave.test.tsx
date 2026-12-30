@@ -3,10 +3,12 @@
  * offline, every year the request touches is said, a balance below zero reads "N days short", and requests still on
  * this phone are taken off. Reviewer's Q1 / Q2 plus the phone's own cases.
  */
-import { act, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, repos, useApp } from '../core/app';
+import { ApiError } from '../core/api/types';
+import { FieldOpError } from '../core/fieldwork/ops';
 import { demoBootstrap, demoMasters } from '../core/api/mockData';
 import type { Bootstrap, WorkflowDef } from '../core/api/contracts';
 import type { MasterValue } from '../core/db/models';
@@ -127,6 +129,22 @@ describe('leave over two leave years', () => {
     render(<LeaveNew />);
     expect(await screen.findByTestId('leave-preview-last-known', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByTestId('leave-preview-not-opened')).toBeTruthy();
+  });
+  it('refused while saving → named beside the button: the field, or the answer as it is', async () => {
+    const send = jest.spyOn(actions, 'requestLeave').mockRejectedValue(new FieldOpError('fromDate', 'INVALID'));
+    draft({ typeCode: 'CASUAL', from: '2027-01-04', to: '2027-01-05', reason: 'Trip' });
+    render(<LeaveNew />);
+    await screen.findByTestId('leave-draft-restored');
+    const press = () => act(async () => void fireEvent.press(screen.getByTestId('leave-submit')));
+    const line = () => screen.getByTestId(/-first-error$/);
+    await press();
+    expect(send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(line()).toHaveTextContent(i18n.t('forms.firstError', { field: i18n.t('leave.from') })));
+    expect(screen.getByTestId('leave-err-from')).toBeTruthy();
+    send.mockRejectedValue(new ApiError('FORBIDDEN', 'x', false));
+    await press();
+    const said = screen.getByTestId('leave-err-form').props.children as string;
+    await waitFor(() => expect(line()).toHaveTextContent(said));
   });
   it('enough in each year: no warning; the requested days per year are said', async () => {
     jest.spyOn(actions, 'leavePreview').mockResolvedValue({ days: 5, dayList: [], available: 8, afterApproval: 3, plannedVisits: 0, documentRequired: false, overlapping: null, expected: true,

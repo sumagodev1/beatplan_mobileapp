@@ -7,6 +7,7 @@ import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import i18n, { formatDay, formatTime } from '../i18n';
 import { ApiError } from '../core/api/types';
+import { FieldOpError } from '../core/fieldwork/ops';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, engine, repos, todayStr, useApp } from '../core/app';
@@ -316,6 +317,25 @@ describe('states and behaviour', () => {
     });
     expect(req).toHaveBeenCalledWith({ date: '2026-12-19', kind: 'WORK_TYPE', reasonCode: 'OTHER', remark: 'Was at the office', workTypeCode: 'OFFICE' }, []);
     expect(router.back).toHaveBeenCalled();
+  });
+  it('correction: refused while saving → the answer is named beside the button, at the field or as it is', async () => {
+    const req = jest.spyOn(actions, 'requestCorrection').mockRejectedValue(new FieldOpError('date', 'INVALID'));
+    (router.back as jest.Mock).mockClear();
+    useLocalSearchParams.mockReturnValue({ date: '2026-12-19' });
+    render(<CorrectionNew />);
+    fireEvent.press(await screen.findByTestId('correction-kind-WORK_TYPE'));
+    fireEvent.press(await screen.findByTestId('correction-work-type-OFFICE'));
+    fireEvent.press(screen.getByTestId('correction-reason-OTHER'));
+    fireEvent.changeText(screen.getByTestId('correction-remark'), 'Was at the office');
+    const line = () => screen.getByTestId(/-first-error$/);
+    await act(async () => void fireEvent.press(screen.getByTestId('correction-submit')));
+    await waitFor(() => expect(line()).toHaveTextContent(i18n.t('forms.firstError', { field: i18n.t('correction.date') })));
+    // a part without a place of its own on this form is not swallowed
+    req.mockRejectedValue(new FieldOpError('evidenceFileIds', 'TOO_MANY'));
+    await act(async () => void fireEvent.press(screen.getByTestId('correction-submit')));
+    await waitFor(() => expect(line()).toHaveTextContent(i18n.t('correction.err.invalid')));
+    expect(screen.getByTestId('correction-err-form')).toHaveTextContent(i18n.t('correction.err.invalid'));
+    expect(router.back).not.toHaveBeenCalled();
   });
   it('correction: no permission → denied state', () => {
     useApp.setState({ bootstrap: boot({ permissions: ['visit.record.view'] }) });

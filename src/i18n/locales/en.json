@@ -771,6 +771,7 @@
     "devPushOpen": "Simulate opening a notification",
     "devBgSamples": "Emit 5 background samples",
     "logoutPendingList": "Not on the server yet: {{list}}. They will be deleted from this phone if you log out now. Sync first?",
+    "logoutSending": "Sending what is still on this phone…",
     "logoutUnknown": "It could not be checked whether everything on this phone was sent. If you log out now, anything not sent is deleted from this phone. Sync first?"
   },
   "errors": {

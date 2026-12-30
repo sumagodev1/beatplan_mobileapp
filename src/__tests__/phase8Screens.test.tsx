@@ -278,6 +278,16 @@ describe('plan change request', () => {
     expect(await screen.findByText('Change applied')).toBeTruthy();
   });
 
+  it('review of 840fb3e A3: a reason but no change → what is missing stands beside the button, nothing is sent', async () => {
+    const send = jest.spyOn(actions, 'requestPlanChange');
+    render(<PlanChangeScreen />);
+    fireEvent.changeText(await screen.findByTestId('plan-change-reason'), 'Shop closed');
+    await act(async () => fireEvent.press(screen.getByTestId('plan-change-submit')));
+    const text = screen.getByTestId('plan-change-changes-error').props.children as string;
+    await waitFor(() => expect(screen.getByTestId('plan-change-screen-first-error')).toHaveTextContent(text));
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('without the permission → permission-denied state', async () => {
     useApp.setState({ bootstrap: boot({ permissions: [] }) });
     render(<PlanChangeScreen />);
