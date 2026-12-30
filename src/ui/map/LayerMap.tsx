@@ -18,10 +18,11 @@ import {
 } from '../../core/insights/layerMap';
 import { hasPosition, type MapLine, type MapOutline } from '../../core/map/provider';
 import { formatCount, formatDay } from '../../i18n';
-import { Body, Button, Card, Empty, ErrorView, Loading, Row, SectionLabel } from '../components';
+import { Body, Button, Card, Empty, ErrorView, Loading, SectionLabel } from '../components';
 import { AsOfNotice, useCachedRead } from '../fieldwork';
 import { useErrorText } from '../hooks';
 import { InfoNotice } from '../moduleGate';
+import { PeriodNav } from '../periodNav';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { MapSwitch, PlaceMap, useMapMode } from './PlaceMap';
 
@@ -108,11 +109,15 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
       contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
       refreshControl={<RefreshControl refreshing={read.loading && !!data} onRefresh={() => void read.reload()} tintColor={theme.primary} colors={[theme.primary]} />}
     >
-      <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Button testID="layer-map-prev" variant="ghost" icon="back" title={t('team.day.prev')} onPress={() => setDate(addDays(date, -1))} />
-        <Text accessibilityRole="header" testID="layer-map-date" style={{ color: theme.text, fontSize: font.md, fontWeight: '800', flexShrink: 1, textAlign: 'center' }}>{formatDay(date, i18n.language)}</Text>
-        <Button testID="layer-map-next" variant="ghost" icon="chevronRight" title={t('team.day.next')} onPress={() => setDate(addDays(date, 1))} />
-      </Row>
+      <PeriodNav
+        testID="layer-map"
+        titleTestID="layer-map-date"
+        title={formatDay(date, i18n.language)}
+        prev={t('team.day.prev')}
+        next={t('team.day.next')}
+        onPrev={() => setDate(addDays(date, -1))}
+        onNext={() => setDate(addDays(date, 1))}
+      />
       <View accessibilityRole="none" accessibilityLabel={t('layerMap.layersTitle')} style={{ gap: spacing.xs }}>
         <Text style={{ color: theme.text, fontSize: font.sm, fontWeight: '700' }}>{t('layerMap.layersTitle')}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
@@ -128,7 +133,7 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
                 onPress={() => toggle(l)}
                 style={{ minHeight: TOUCH_MIN, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: on ? theme.primary : theme.border, backgroundColor: on ? theme.primaryBg : theme.surface }}
               >
-                <Text style={{ color: theme.text, fontWeight: on ? '700' : '500' }}>{`${on ? '✓ ' : ''}${t(`layerMap.layer.${l}`)}`}</Text>
+                <Text maxFontSizeMultiplier={2} style={{ color: theme.text, fontWeight: on ? '700' : '500' }}>{`${on ? '✓ ' : ''}${t(`layerMap.layer.${l}`)}`}</Text>
               </Pressable>
             );
           })}

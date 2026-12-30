@@ -4,10 +4,12 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../core/app';
 import { isNoAccess } from '../../core/api/types';
+import { hasAnyPermission } from '../../core/authz';
 import { WEEKDAYS } from '../../core/calendar';
 import {
   basisKey, CALENDAR_LAYERS, cellOf, marks, monthGrid, monthOf, shiftMonth, targetOf, weekdayOrder, type CalendarAnswer, type CalendarCell, type CalendarLayer,
 } from '../../core/insights/calendar';
+import { MAP_LAYER_KEYS } from '../../core/insights/layerMap';
 import type { FilterOptions } from '../../core/insights/teamFigures';
 import { formatDateTime, formatDay, formatDecimal, formatMonth, formatTime } from '../../i18n';
 import { weekdayName } from '../../ui/calendarCard';
@@ -15,6 +17,7 @@ import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Row, Screen, Scr
 import { useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { goHome, InfoNotice } from '../../ui/moduleGate';
+import { PeriodNav } from '../../ui/periodNav';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
 
 /**
@@ -31,6 +34,9 @@ const PEOPLE_SEARCH_WAIT_MS = 350;
 export default function CalendarRoute() {
   return <CalendarScreen />;
 }
+
+/** Seven columns: at the largest text sizes a number or a weekday would break inside ("1/0"); the chosen day below grows fully. */
+const GRID_MAX_FONT_SCALE = 1.3;
 
 /** One shape per layer (dots with shape, §10). */
 export const LAYER_MARK: Record<CalendarLayer, string> = {
@@ -143,13 +149,15 @@ function CalendarScreen() {
             ]}
           />
         ) : null}
-        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-          <Button testID="calendar-prev" variant="ghost" icon="back" title={t('workCalendar.prevMonth')} onPress={() => go(-1)} />
-          <Text accessibilityRole="header" testID="calendar-month" style={{ color: theme.text, fontSize: font.lg, fontWeight: '800', flexShrink: 1, textAlign: 'center' }}>
-            {formatMonth(shownMonth, i18n.language)}
-          </Text>
-          <Button testID="calendar-next" variant="ghost" icon="chevronRight" title={t('workCalendar.nextMonth')} onPress={() => go(1)} />
-        </Row>
+        <PeriodNav
+          testID="calendar"
+          titleTestID="calendar-month"
+          title={formatMonth(shownMonth, i18n.language)}
+          prev={t('workCalendar.prevMonth')}
+          next={t('workCalendar.nextMonth')}
+          onPrev={() => go(-1)}
+          onNext={() => go(1)}
+        />
         {body}
       </ScrollView>
     </Screen>
@@ -184,13 +192,13 @@ function Month({ answer, selected, onSelect }: { answer: CalendarAnswer; selecte
   const month = answer.from.slice(0, 7);
   const weeks = monthGrid(month, answer.weekStart);
   const tone: Record<CalendarLayer, string> = {
-    planned_visits: theme.primary, completed_visits: theme.success, pending_visits: theme.warning, tasks: theme.text, leave: theme.danger, attendance: theme.success,
+    planned_visits: theme.primaryText, completed_visits: theme.success, pending_visits: theme.warning, tasks: theme.text, leave: theme.danger, attendance: theme.success,
   };
   return (
     <View testID="calendar-month-grid" style={{ gap: 2 }}>
       <View style={{ flexDirection: 'row' }} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
         {weekdayOrder(answer.weekStart).map((w) => (
-          <Text key={w} style={{ flex: 1, textAlign: 'center', color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{weekdayName(WEEKDAYS[w - 1]!, i18n.language)}</Text>
+          <Text key={w} numberOfLines={1} maxFontSizeMultiplier={GRID_MAX_FONT_SCALE} style={{ flex: 1, textAlign: 'center', color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{weekdayName(WEEKDAYS[w - 1]!, i18n.language)}</Text>
         ))}
       </View>
       {weeks.map((week, i) => (
@@ -210,12 +218,12 @@ function Month({ answer, selected, onSelect }: { answer: CalendarAnswer; selecte
                 onPress={() => onSelect(d)}
                 style={{
                   flex: 1, minHeight: TOUCH_MIN + 12, alignItems: 'center', paddingVertical: 2, borderRadius: radius.sm,
-                  borderWidth: on || isToday ? 1.5 : 0, borderColor: on ? theme.primary : theme.border,
+                  borderWidth: on || isToday ? 1.5 : 0, borderColor: on ? theme.primaryText : theme.border,
                   backgroundColor: on ? theme.primaryBg : off.length ? theme.neutralBg : theme.surface,
                 }}
               >
-                <Text style={{ color: off.length ? theme.textMuted : theme.text, fontWeight: isToday ? '800' : '500', fontSize: font.sm }}>{Number(d.slice(8))}</Text>
-                <Text testID={`calendar-marks-${d}`} style={{ fontSize: font.xs, lineHeight: font.xs + 2, textAlign: 'center' }}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={GRID_MAX_FONT_SCALE} style={{ color: off.length ? theme.textMuted : theme.text, fontWeight: isToday ? '800' : '500', fontSize: font.sm }}>{Number(d.slice(8))}</Text>
+                <Text testID={`calendar-marks-${d}`} maxFontSizeMultiplier={GRID_MAX_FONT_SCALE} style={{ fontSize: font.xs, lineHeight: font.xs + 2, textAlign: 'center' }}>
                   {answer.layers.filter((l) => marks(cellOf(answer, d, l))).map((l) => (
                     <Text key={l} style={{ color: tone[l] }}>{LAYER_MARK[l]}</Text>
                   ))}
@@ -258,6 +266,7 @@ function Omitted({ answer }: { answer: CalendarAnswer }) {
 /** The chosen day: days off, then per layer the server's count (or "—" and why), the parts, and the items. */
 function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; person: { id: string; name: string } | null }) {
   const { t, i18n } = useTranslation();
+  const hasLayers = useApp((s) => hasAnyPermission(s.bootstrap, MAP_LAYER_KEYS));
   const myId = useApp((s) => s.me?.user.id ?? null);
   const theme = useTheme();
   const off = answer.days.find((d) => d.date === date)?.off ?? [];
@@ -287,7 +296,9 @@ function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; p
           {c.count === null && c.reason ? <Body muted testID={`calendar-cell-${c.layer}-reason`}>{t(`workCalendar.reason.${c.reason}`)}</Body> : null}
           {c.movedOn && Number(c.movedOn) > 0 ? <Body muted testID={`calendar-cell-${c.layer}-moved`}>{t('insights.movedOn', { count: Number(c.movedOn) })}</Body> : null}
           {c.missed && Number(c.missed) > 0 ? <Body muted testID={`calendar-cell-${c.layer}-missed`}>{t('workCalendar.missed', { count: Number(c.missed) })}</Body> : null}
-          {(c.items ?? []).map((it) => (
+          {(c.items ?? []).map((it) => {
+            const more = [it.time ? formatTime(it.time, i18n.language) : null, it.stateLabel ?? null].filter(Boolean).join(' · ');
+            return (
             <Pressable
               key={it.id}
               testID={`calendar-item-${it.id}`}
@@ -297,20 +308,23 @@ function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; p
               style={{ minHeight: TOUCH_MIN, justifyContent: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingVertical: spacing.xs }}
             >
               <Text style={{ color: theme.text, fontSize: font.md }}>{it.title || t(`workCalendar.layer.${c.layer}`)}</Text>
-              <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{[it.time ? formatTime(it.time, i18n.language) : null, it.stateLabel ?? null].filter(Boolean).join(' · ')}</Text>
+              {more ? <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{more}</Text> : null}
             </Pressable>
-          ))}
+            );
+          })}
           {c.more ? <Body muted testID={`calendar-cell-${c.layer}-more`}>{t('workCalendar.more', { count: c.more })}</Body> : null}
         </Card>
       ))}
-      <Button
-        testID="calendar-show-map"
-        variant="secondary"
-        icon="map"
-        title={t('insights.layers')}
-        // P3 review P5: the own calendar asks for the own places (without a person the map is the caller's whole scope)
-        onPress={() => router.push({ pathname: '/(app)/layer-map', params: { date, ...(person ? { userId: person.id, name: person.name } : myId ? { userId: myId } : {}) } })}
-      />
+      {hasLayers ? (
+        <Button
+          testID="calendar-show-map"
+          variant="secondary"
+          icon="map"
+          title={t('insights.layers')}
+          // P3 review P5: the own calendar asks for the own places (without a person the map is the caller's whole scope)
+          onPress={() => router.push({ pathname: '/(app)/layer-map', params: { date, ...(person ? { userId: person.id, name: person.name } : myId ? { userId: myId } : {}) } })}
+        />
+      ) : null}
     </View>
   );
 }

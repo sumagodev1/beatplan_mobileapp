@@ -15,6 +15,11 @@ export const MAP_LAYERS = ['customers', 'visits_planned', 'visits_completed', 'v
 export type MapLayer = (typeof MAP_LAYERS)[number];
 /** Layers asked for when the screen opens: the day's work and the customers. Shapes are one tap away. */
 export const DEFAULT_MAP_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
+/**
+ * The view key of each layer, any of them (§7.2). Look on the simulator (2026-12-30): somebody without one got "Show on
+ * the map" in their own calendar and then a map with nothing but "you don't have access"; their own route is under Map.
+ */
+export const MAP_LAYER_KEYS = ['customer.record.view', 'plan.record.view', 'visit.record.view', 'territory.node.view', 'beat.record.view', 'geofence.record.view'] as const;
 export const POINT_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
 
 const layer = z.enum(MAP_LAYERS);
