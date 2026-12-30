@@ -10,7 +10,7 @@ import { createHttpClient } from '../api/http';
 import { createLiveApi } from '../api/liveApi';
 import { sendNamed } from '../api/capabilities';
 import type { Bootstrap } from '../api/contracts';
-import { queuedConsentStillCurrent } from '../fieldwork/tracking';
+import { switchedOffConfig, waitingConsentAnswers } from '../fieldwork/tracking';
 import type { TrackingConfig, TrackingConsentRequest } from '../fieldwork/contract';
 import { sessionVault } from '../db/sessionVault';
 import { readQueued } from '../queuedAcceptances';
@@ -99,17 +99,12 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
     attendanceWaiting: () => new SqliteOutboxStore(getDb).anyUnsynced('attendance'),
     consentWaiting: async (asked) => {
       const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, await kv.getItem(KEYS.lastUserId));
-      const pair = asked as { disclosureVersion?: string | null; policyHash?: string } | null | undefined;
-      if (!queued || !pair?.policyHash) return !!queued;
-      // given for an older policy or text: it does not answer this refusal
-      return queuedConsentStillCurrent(queued, { consent: { disclosureVersion: pair.disclosureVersion ?? null, policyHash: pair.policyHash } });
+      return waitingConsentAnswers(queued, asked);
     },
     noteSwitchedOff: async (off) => {
       const c = await sessionVault.getJSON<TrackingConfig>(KEYS.trackingConfig);
       if (!c || mine !== sessionNumber()) return;
-      // the pair stays the one whose settings the phone can show; the new one comes with the next contact
-      const consent = off === 'CONSENT_REQUIRED' ? { ...c.consent, required: true, accepted: false, acceptedAt: null } : c.consent;
-      await sessionVault.setJSON(KEYS.trackingConfig, { ...c, mode: off === 'MODE_DISABLED' ? 'DISABLED' : c.mode, active: false, inactiveReason: off, consent } satisfies TrackingConfig);
+      await sessionVault.setJSON(KEYS.trackingConfig, switchedOffConfig(c, off));
     },
   };
 }

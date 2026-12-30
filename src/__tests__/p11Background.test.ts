@@ -3,7 +3,7 @@
  * the screen. Real migrations and engine (node:sqlite), mock server; every server call and every statement is counted.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, repos, useApp } from '../core/app';
+import { actions, api, engine, repos, setTrackingTurnWaitForTests, useApp } from '../core/app';
 import i18n from '../i18n';
 import { getDb } from '../core/db/database';
 import { demoBootstrap } from '../core/api/mockData';
@@ -15,7 +15,9 @@ import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { FileUploadQueue } from '../core/fieldwork/files';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
-import { trackingStore } from '../core/tracking/sink';
+import { loadTrackingWindow, trackingStore } from '../core/tracking/sink';
+import { sessionVault } from '../core/db/sessionVault';
+import { KEYS } from '../core/storage';
 import { stopApp } from '../testing/stopApp';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -200,16 +202,117 @@ describe('the tracking policy changes while the app is behind the screen (Androi
     expect(os.registered).toBe(false);
     expect(local()).toEqual([]);
   });
-  it('the new policy could not be read: asked again with the next upload, and then recording stops', async () => {
-    actions.onAppState('background');
-    answers.set('trackingBatch', refused);
-    answers.set('trackingConfig', async () => { throw new ApiError('NETWORK_ERROR', 'no', true); });
-    await deliverDue();
-    expect(os.registered).toBe(true);
-    answers.set('trackingConfig', async () => NEW_POLICY);
-    await deliverDue();
-    expect(os.registered).toBe(false);
-    expect(local()).toHaveLength(1);
+  describe('and the new policy cannot be read', () => {
+    const unread = async () => { throw new ApiError('NETWORK_ERROR', 'no', true); };
+    const stored = () => sessionVault.getJSON<TrackingConfig>(KEYS.trackingConfig);
+    const me = () => useApp.getState().me!.user.id;
+    beforeEach(() => { answers.set('trackingConfig', unread); });
+    afterEach(() => sessionVault.setJSON(KEYS.pendingTrackingConsent, null));
+
+    it('a consent is missing: nothing new is recorded from the first refusal on, told once; what was recorded waits and goes with the new consent', async () => {
+      actions.onAppState('background');
+      const sent: { batchId: string; samples: unknown[] }[] = [];
+      const real = api.trackingBatch;
+      const send = jest.spyOn(api, 'trackingBatch').mockImplementation((b) => { sent.push(b as never); return real(b); });
+      answers.set('trackingBatch', refused);
+      const before = await trackingStore().count();
+      for (let i = 0; i < 4; i++) {
+        await deliverDue();
+        expect([os.registered, (await trackingStore().count()) - before]).toEqual([false, 1]); // no last position either
+      }
+      expect(local().map((n) => n.body)).toEqual([i18n.t('tracking.consentAgain')]);
+      // the app may be opened without a network: what is stored says it too, with the pair the phone can show
+      expect(await stored()).toMatchObject({ active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { policyHash: 'h', accepted: false, acceptedAt: null } });
+      const refusedIds = sent.map((b) => b.batchId);
+      expect(refusedIds.length).toBeGreaterThan(0);
+
+      answers.set('trackingConfig', async () => ({ ...NEW_POLICY, active: true, inactiveReason: null, consent: { ...NEW_POLICY.consent, accepted: true, acceptedAt: '2026-12-30T10:00:00Z' } }));
+      answers.set('trackingBatch', async () => ({ received: 1, stored: 1, active: true, inactiveReason: null }));
+      actions.onAppState('active');
+      await actions.refreshTrackingConfig();
+      await actions.uploadGps(true);
+      await settle();
+      expect(os.registered).toBe(true);
+      expect(await trackingStore().count()).toBe(0);
+      // the refused batch itself goes, not a copy; what the restarted recording takes itself is a batch of its own
+      expect(new Set(refusedIds).size).toBe(1);
+      expect(sent.slice(refusedIds.length).map((b) => b.batchId)).toContain(refusedIds[0]);
+      send.mockRestore();
+    });
+    it('tracking was switched off: the same, with that reason', async () => {
+      actions.onAppState('background');
+      answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'MODE_DISABLED' }));
+      await deliverDue();
+      expect(os.registered).toBe(false);
+      expect(local().map((n) => n.body)).toEqual([i18n.t('tracking.reason.MODE_DISABLED')]);
+      expect(await stored()).toMatchObject({ mode: 'DISABLED', active: false, inactiveReason: 'MODE_DISABLED', consent: { accepted: true } });
+    });
+    it('in front it stops too; the screen says it, no notice', async () => {
+      answers.set('trackingBatch', refused);
+      await deliverDue();
+      expect(os.registered).toBe(false);
+      expect(useApp.getState().tracker.reason).toBe('CONSENT_REQUIRED');
+      expect(local()).toEqual([]);
+    });
+    it.each([
+      ['answers what the server asks for: recording goes on', 'h2', true],
+      ['is for an older policy: it stops', 'h', false],
+    ])('a consent given offline waits and %s', async (_n, policyHash, goesOn) => {
+      await sessionVault.setJSON(KEYS.pendingTrackingConsent, { disclosureVersion: 'v1', policyHash, idempotencyKey: 'k', userId: me() });
+      actions.onAppState('background');
+      answers.set('trackingBatch', refused);
+      await deliverDue();
+      expect([os.registered, local().length]).toEqual(goesOn ? [true, 0] : [false, 1]);
+    });
+    it.each([
+      ['no connection', new ApiError('NETWORK_ERROR', 'no', true)],
+      ['a time-out', new ApiError('TIMEOUT', 'no', true)],
+      ['an error of the server', new ApiError('INTERNAL_ERROR', 'no', true, undefined, 500)],
+    ])('%s is no refusal: recording goes on, every position is kept, nobody is told', async (_n, error) => {
+      actions.onAppState('background');
+      answers.set('trackingBatch', async () => { throw error; });
+      const before = await trackingStore().count();
+      for (let i = 1; i <= 4; i++) {
+        await deliverDue();
+        expect([os.registered, (await trackingStore().count()) - before]).toEqual([true, i]);
+      }
+      // …also when only the policy cannot be read, on its own turn after 15 minutes
+      answers.set('trackingBatch', async () => ({ received: 1, stored: 1, active: true, inactiveReason: null }));
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now - 16 * 60_000);
+      await actions.refreshTrackingConfig(); // the last try was 16 minutes ago
+      clock.mockRestore();
+      await settle();
+      calls.length = 0;
+      await deliverDue();
+      expect(calls).toContain('trackingConfig');
+      expect(os.registered).toBe(true);
+      expect(local()).toEqual([]);
+    });
+  });
+  it("the system's own stop hangs: the window is closed and the person is told, once, also when the stop ends late", async () => {
+    setTrackingTurnWaitForTests(100);
+    const bg = native().background as unknown as { stop: () => Promise<void> };
+    const stop = bg.stop;
+    const late: (() => void)[] = [];
+    bg.stop = () => new Promise<void>((r) => void late.push(r));
+    try {
+      actions.onAppState('background');
+      answers.set('trackingBatch', refused);
+      answers.set('trackingConfig', async () => NEW_POLICY);
+      await deliverDue();
+      await settle(800);
+      expect((await loadTrackingWindow()).active).toBe(false);
+      expect(local()).toHaveLength(1);
+      late.forEach((r) => r());
+      await actions.syncTracking();
+      await settle(400);
+      expect(local()).toHaveLength(1);
+    } finally {
+      bg.stop = stop;
+      late.forEach((r) => r());
+      setTrackingTurnWaitForTests(null);
+    }
   });
 });
 
