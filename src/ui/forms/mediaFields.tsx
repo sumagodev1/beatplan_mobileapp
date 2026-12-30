@@ -24,6 +24,7 @@ import { Icon } from '../icons';
 import { QrScanSheet } from '../qrScan';
 import { SignatureSheet } from '../signaturePad';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
+import { isClosedPlace } from './closedPlace';
 import { ErrorLine, FieldLabel, FormRenderer, ReadOnlyValue, type FieldProps } from './FormRenderer';
 import { DatePickerSheet, formatDateValue, formatTimeValue, Sheet, TimePickerSheet } from './pickers';
 
@@ -165,7 +166,7 @@ export function QrValue(p: FieldProps) {
   );
 }
 
-export type GeoValueShape = { lat: number; lng: number; accuracy?: number; capturedAt?: string };
+export type GeoValueShape = { lat: number; lng: number; accuracy?: number | null; capturedAt?: string };
 /** geo: capture a fresh fix; above `ui.maxAccuracyM` the person may retry or use it anyway. */
 export function GeoValue(p: FieldProps) {
   const { t, i18n } = useTranslation();
@@ -173,7 +174,8 @@ export function GeoValue(p: FieldProps) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [rough, setRough] = useState<GeoValueShape | null>(null);
-  const v = p.value && typeof p.value === 'object' ? (p.value as GeoValueShape) : null;
+  const closed = isClosedPlace(p.value);
+  const v = !closed && p.value && typeof p.value === 'object' ? (p.value as GeoValueShape) : null;
   const maxAcc = typeof p.field.ui?.maxAccuracyM === 'number' ? (p.field.ui.maxAccuracyM as number) : null;
   const shown = v ? t('forms.geo.value', { lat: v.lat.toFixed(5), lng: v.lng.toFixed(5), acc: v.accuracy != null ? formatDecimal(Math.round(v.accuracy), i18n.language) : '—' }) : '';
   const capture = async () => {
@@ -187,10 +189,11 @@ export function GeoValue(p: FieldProps) {
     if (maxAcc != null && fix.accuracyM != null && fix.accuracyM > maxAcc) return setRough(next);
     p.onChange(next);
   };
-  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={shown} testID={p.testID} />;
+  if (p.readOnly) return <ReadOnlyValue label={p.label} help={p.help} text={closed ? t('forms.geo.hidden') : shown} testID={p.testID} />;
   return (
     <View style={{ gap: spacing.xs }} testID={p.testID}>
       <FieldLabel text={p.label} help={p.help} required={p.required} />
+      {closed ? <Body muted testID={`${p.testID}-hidden`}>{t('forms.geo.hidden')}</Body> : null}
       {v ? <Text testID={`${p.testID}-value`} style={{ color: theme.text, fontSize: font.md }}>{shown}{v.capturedAt ? ` · ${formatDateTime(v.capturedAt, i18n.language)}` : ''}</Text> : null}
       <Button testID={`${p.testID}-capture`} variant="secondary" icon="pin" title={v ? t('forms.geo.again') : t('forms.geo.capture')} loading={busy} onPress={() => void capture()} />
       {failed ? <Body muted testID={`${p.testID}-failed`}>{t('forms.geo.failed')}</Body> : null}

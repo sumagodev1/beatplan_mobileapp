@@ -304,6 +304,32 @@ describe('approval detail', () => {
     expect(row.props.accessibilityLabel).not.toMatch(/TA_DA|LODGING/);
   });
 
+  it.each(LANGS)('P11-B179 a place the approver may not see is said, in the form and without it; an unfilled one stays "not filled" (%s)', async (lng) => {
+    await setLang(lng);
+    const geo = (key: string, en: string) => ({ key, type: 'geo', labels: { en, hi: en, mr: en } });
+    const schema = { schemaVersion: 1, fields: [geo('spot', 'Spot'), geo('gate', 'Gate'), geo('own', 'Own'), { key: 'stops', type: 'repeat', labels: { en: 'Stops', hi: 'Stops', mr: 'Stops' }, fields: [geo('at', 'At')] }] };
+    const closed = { lat: null, lng: null, accuracy: null, capturedAt: '2026-12-30T05:00:00.000Z' };
+    const data = { spot: closed, own: { lat: 19.99751, lng: 73.78981, accuracy: null }, stops: [{ at: closed }] };
+    const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 1, schema } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    const view = render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('record-spot')).toHaveTextContent(contains(tr('forms.geo.hidden')));
+    const card = screen.getByTestId('approval-record');
+    expect(within(card).getAllByText(contains(tr('forms.geo.hidden')))).toHaveLength(2); // the one in the repeated group too
+    expect(screen.getByTestId('record-gate')).not.toHaveTextContent(contains(tr('forms.geo.hidden')));
+    expect(screen.getByTestId('record-own')).toHaveTextContent(/19\.99751, 73\.78981/);
+    expect(card).not.toHaveTextContent(/null|NaN/);
+    view.unmount();
+
+    const plain = { ...d, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: plain, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: plain });
+    render(<ApprovalDetailScreen />);
+    expect((await screen.findByTestId('approval-record-spot')).props.accessibilityLabel).toBe(`Spot: ${tr('forms.geo.hidden')}`);
+    expect(screen.getByTestId('approval-record-own').props.accessibilityLabel).not.toContain(tr('forms.geo.hidden'));
+  });
+
   it('record dataSource (§11.8.4): SNAPSHOT → "as submitted" note with the values; HIDDEN → a note, no values (en / hi / mr)', async () => {
     const snap = { ...detail, record: { ...detail.record!, dataSource: 'SNAPSHOT' as const } };
     jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: snap, box: 'mine', fetchedAt: 1 });

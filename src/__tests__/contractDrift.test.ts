@@ -735,6 +735,8 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
     const p = (k: string) => at('CustomerPhotoList', `items.[].${k}`) as { nullable?: boolean; enum?: string[] } | undefined;
     expect([p('downloadUrl')?.nullable, p('expiresAt')?.nullable, p('reason')?.enum]).toEqual([true, true, [PHOTO_CLOSED]]);
     expect(keysOf('AttendanceRecord')).toContain('positionsHidden');
+    // P11-B179: also a task, a claim and the answers of a form say it (optional: only when something was left out)
+    for (const s of ['TaskDetail', 'ExpenseClaim', 'FormSubmission']) expect([s, keysOf(s).includes('positionsHidden'), requiredOf(s).includes('positionsHidden')]).toEqual([s, true, false]);
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {

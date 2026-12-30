@@ -1336,7 +1336,8 @@
       "failed": "Could not get your location. Move to an open area and try again.",
       "rough": "Location is accurate to {{acc}} m (needed: {{max}} m).",
       "useAnyway": "Use anyway",
-      "value": "{{lat}}, {{lng}} (±{{acc}} m)"
+      "value": "{{lat}}, {{lng}} (±{{acc}} m)",
+      "hidden": "You can't see this exact place."
     },
     "repeat": {
       "add": "Add row",

@@ -5,6 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import { formatDateTime, webContext } from '../../i18n';
+import { isClosedPlace } from './closedPlace';
 import { formatNumber } from './FormRenderer';
 import { localize } from './formText';
 import { formatDateValue, formatTimeValue, parseDateValue, parseTimeValue } from './pickers';
@@ -81,6 +82,7 @@ export function recordSummary(data: Record<string, unknown>, rawSchema: unknown,
     const own = v === null || v === undefined ? null : opts.value?.(key, v);
     if (own) return { key, label, value: own, empty: false };
     if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return { key, label, value: t('forms.noValue'), empty: true };
+    if (isClosedPlace(v)) return { key, label, value: t('forms.geo.hidden'), empty: false };
     let value: string | null;
     if (Array.isArray(v)) {
       const parts = v.map((x) => formatScalar(x, fi, lang, t));
