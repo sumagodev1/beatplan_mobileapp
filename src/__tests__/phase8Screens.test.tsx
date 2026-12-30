@@ -82,6 +82,7 @@ const visits = dayItems.map((it, i) => ({
   id: it.visitId!, customerId: it.customerId!, plannedDate: TODAY, sequence: i + 1, status: 'PLANNED', outcome: null, notes: null, missedReason: null,
   checkInAt: null, checkInLat: null, checkInLng: null, completedAt: null, version: 1, syncStatus: 'SYNCED' as const,
   customerName: customers.find((c) => c.id === it.customerId)?.name ?? null, customerAddress: null,
+  planItemId: it.id, flags: [], workflowVersion: null, statusCategory: null, serverStatus: 'PLANNED', source: null,
 }));
 const masterRows = (list: string): MasterValue[] => demoMasters.filter((m) => m.listKey === list).map((m) => ({ ...m, active: true }));
 const boot = (over: Partial<Bootstrap> = {}): Bootstrap => ({ ...demoBootstrap, orgSettings: { ...demoOrgSettings, workingDays: [...demoOrgSettings.workingDays] }, calendar: demoCalendar(TODAY), ...over });

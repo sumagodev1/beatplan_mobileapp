@@ -3,8 +3,9 @@ import { router } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday } from '../../../core/app';
-import { label, stateOf } from '../../../core/workflow/workflow';
-import { ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { codeWords, label, stateOf } from '../../../core/workflow/workflow';
+import { visitCategory, visitWorkflowOf } from '../../../core/workflow/visitWorkflow';
+import { isRejectedVisit, ownDayCounts, visitPhase } from '../../../core/visitProgress';
 import { visitCountsText } from '../../../ui/visitCounts';
 import { formatDay } from '../../../i18n';
 import { Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SearchBar, SyncBadge } from '../../../ui/components';
@@ -47,7 +48,7 @@ export default function BeatRoute() {
 function Beat() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
-  const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const boot = useApp((s) => s.bootstrap);
   const syncing = useApp((s) => s.syncing);
   // H3: the organization's day (tenant time zone), never the device date.
   const today = useOrgToday();
@@ -60,11 +61,12 @@ function Beat() {
     const visits = await repos.visits.listForDate(today, meId ? { mine: meId } : undefined);
     // The day on a map: a visit is drawn where its customer is saved.
     const places = new Map((await repos.customers.byIds([...new Set(visits.map((v) => v.customerId))])).filter(hasPosition).map((c) => [c.id, { lat: c.lat!, lng: c.lng! }]));
-    if (!plansOn) return { visits, places, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
-    const [byVisit, plans] = await Promise.all([repos.plans.itemsForVisits(visits.map((v) => v.id)), repos.plans.overlapping(today, today)]);
+    const plans = await repos.plans.overlapping(today, today);
+    if (!plansOn) return { visits, places, plans, byVisit: new Map<string, PlanItem>(), waiting: [] as PlanItem[] };
+    const byVisit = await repos.plans.itemsForVisits(visits.map((v) => v.id));
     const day = dayPlan(plans, today);
     const waiting = day?.published ? itemsWithoutVisit(day.items, new Set(visits.map((v) => v.id))) : [];
-    return { visits, places, byVisit, waiting };
+    return { visits, places, plans, byVisit, waiting };
   }, [today, plansOn, meId]);
   const data = pq?.visits ?? null;
   const planMasters = useMasters(PLAN_LISTS);
@@ -82,8 +84,11 @@ function Beat() {
   // Workflow state categories (tenant data): DONE = done (green tick, counted); CANCELLED (missed, cancelled) = closed —
   // shown with its own state, neither done nor pending; everything else is pending.
   // H3: closed on the phone but not taken by the server yet → waiting / refused, never done.
-  const phase = (v: { status: string; syncStatus?: string | null }) => visitPhase(wf, v.status, v.syncStatus);
-  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(wf, all), i18n.language) });
+  const phase = (v: (typeof all)[number]) => visitPhase(boot, v);
+  // P11-M103: names and colours from the visit's own workflow version; a state this phone cannot name reads as words.
+  const stateIn = (v: (typeof all)[number]) => { const wf = visitWorkflowOf(boot, v); return wf ? stateOf(wf, v.status) : undefined; };
+  const nameOf = (v: (typeof all)[number]) => label(stateIn(v)?.labels, i18n.language, codeWords(v.status));
+  const progress = t('visitCount.done', { counts: visitCountsText(t, ownDayCounts(boot, all, pq?.plans ?? []), i18n.language) });
   const needle = q.trim().toLowerCase();
   const shown = all
     .map((v, index) => ({ v, index }))
@@ -92,9 +97,8 @@ function Beat() {
 
   const points: MapPoint[] = shown.flatMap(({ v }) => {
     const at = pq?.places.get(v.customerId);
-    const st = wf ? stateOf(wf, v.status) : undefined;
     const ph = phase(v);
-    return at ? [{ ...at, id: v.id, title: v.customerName ?? '—', detail: [v.sequence !== null ? t('beat.sequence', { n: v.sequence }) : null, label(st?.labels, i18n.language, v.status)].filter(Boolean).join(' · '), tone: ph === 'done' ? 'success' : ph === 'closed' || ph === 'refused' ? 'danger' : 'primary' }] : [];
+    return at ? [{ ...at, id: v.id, title: v.customerName ?? '—', detail: [v.sequence !== null ? t('beat.sequence', { n: v.sequence }) : null, nameOf(v)].filter(Boolean).join(' · '), tone: ph === 'done' ? 'success' : ph === 'closed' || ph === 'refused' ? 'danger' : 'primary' }] : [];
   });
   const map = useMapMode(points.length, 'list');
 
@@ -203,19 +207,20 @@ function Beat() {
             ) : undefined
           }
           renderItem={({ item: { v: item, index } }) => {
-            const st = wf ? stateOf(wf, item.status) : undefined;
+            const category = visitCategory(boot, item);
+            const rejected = isRejectedVisit(item) ? t('flags.UNPLANNED_REJECTED') : null;
             // An unplanned visit has no stop (sequence null): no made-up number.
             const seqN = item.sequence;
             const seq = seqN !== null ? t('beat.sequence', { n: seqN }) : null;
             const ph = phase(item);
-            const stateText = label(st?.labels, i18n.language, item.status);
+            const stateText = nameOf(item);
             const status = ph === 'waiting' ? t('visit.phaseWaiting', { status: stateText }) : ph === 'refused' ? t('visit.phaseRefused') : stateText;
             // Screen readers hear the whole card at once: stop, customer, workflow status and sync state.
             const planItem = pq?.byVisit.get(item.id) ?? null;
             const place = pq?.places.get(item.customerId);
             const history = planItem ? historyText(planItem) : null;
             const badge = planItem ? sourceBadge(planItem) : null;
-            const a11y = [seq, item.customerName ?? '—', status, item.joint ? t('visit.joint.badge') : null, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
+            const a11y = [seq, item.customerName ?? '—', status, rejected, item.joint ? t('visit.joint.badge') : null, badge ? t(badge.key) : null, history, t(`status.${item.syncStatus}`)].filter(Boolean).join(', ');
             return (
               <WithNavigate testID={`visit-navigate-${index}`} to={['done', 'closed'].includes(ph) || !place ? null : { ...place, name: item.customerName }}>
               <Card testID={`visit-card-${index}`} onPress={() => router.push(`/(app)/visit/${item.id}`)} accessibilityLabel={a11y}>
@@ -251,7 +256,8 @@ function Beat() {
                 </Row>
                 <Row style={{ flexWrap: 'wrap', marginLeft: 56 }}>
                   {seq ? <Pill label={seq} /> : null}
-                  <Pill label={status} tone={ph === 'refused' ? 'danger' : ph === 'waiting' ? 'info' : st ? TONE[st.category] : 'neutral'} />
+                  <Pill label={status} tone={ph === 'refused' ? 'danger' : ph === 'waiting' ? 'info' : category ? TONE[category] : 'neutral'} />
+                  {rejected ? <Pill testID={`visit-rejected-${index}`} icon="flag" tone="warning" label={rejected} /> : null}
                   {planItem ? <PlanSourceBadge item={planItem} testID={`visit-source-${index}`} /> : null}
                   {item.joint ? <Pill testID={`visit-joint-${index}`} icon="team" tone="info" label={t('visit.joint.badge')} /> : null}
                   <SyncBadge status={item.syncStatus} />

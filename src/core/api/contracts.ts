@@ -126,6 +126,12 @@ export type Bootstrap = {
   policies: { allowOfflineAttendance: boolean; visitRadiusMeters: number };
   /** PHASE9 §11.11: `task` / `expense_claim` only while those modules are on. */
   workflows: { visit: WorkflowDef; task?: WorkflowDef; expense_claim?: WorkflowDef };
+  /**
+   * PHASE11 §13.B5-4: the version of `workflows.visit`, and the older versions my visits under way still use (newest
+   * first). Read them only through core/workflow/visitWorkflow.ts. Missing = an older server.
+   */
+  workflowVersions?: { visit?: number };
+  olderWorkflows?: { visit?: { version: number; definition: WorkflowDef }[] };
   // ---- PHASE4_CONTRACT §6–8 / §11 (required on the wire; a bootstrap cached by an older build may still lack them,
   // so readers go through core/authz.ts, which treats a missing authzVersion as "permissions unknown") ----
   channels: Channel[];

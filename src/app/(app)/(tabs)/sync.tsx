@@ -29,6 +29,7 @@ import { ApiError, toErrorCode } from '../../../core/api/types';
 import { refusedFieldLabels } from '../../../core/api/errorText';
 import { formatDate, formatDateTime, formatDay, formatTime, isSupported, LOCALE_TAG } from '../../../i18n';
 import { actionLabel as transitionLabel, label, stateOf } from '../../../core/workflow/workflow';
+import { useVisitWorkflow } from '../../../ui/useVisitWorkflow';
 import { ENTITY_MODULE, isModuleEnabled, isSubscriptionActive } from '../../../core/modules';
 import { DEPENDENCY_MISSING, DUPLICATE_SUSPECTED, MODULE_NOT_ENABLED, SUBSCRIPTION_EXPIRED } from '../../../core/sync/syncEngine';
 import { HeldNotice, InfoNotice, useModuleName } from '../../../ui/moduleGate';
@@ -540,7 +541,7 @@ function OpCard({ op, recordName, waiting, waitsForCheckIn = null, laterEdits, d
   head?: OutboxOperation | null; dayCheckOut?: OutboxOperation | null; waitsForCorrection?: { date: string; kind: 'GOES' | 'DAY' } | null; appliedDate?: string | null; settledIds?: readonly string[]; correctedDates?: readonly string[]; keepsCheckOutIds?: readonly string[]; earlierCheckOuts?: Readonly<Record<string, EarlierCheckOut>>; statesLoaded?: boolean; errorText: (code: string, details?: unknown) => string;
 }) {
   const { t, i18n } = useTranslation();
-  const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const wf = useVisitWorkflow(op.entity === 'visit' ? op.entityId : null);
   const taskWf = useApp((s) => s.bootstrap?.workflows.task);
   const claimWf = useApp((s) => s.bootstrap?.workflows.expense_claim);
   const modules = useApp((s) => s.bootstrap?.modules);

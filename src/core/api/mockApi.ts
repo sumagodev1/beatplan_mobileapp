@@ -1,3 +1,4 @@
+import { visitWorkflowOf } from '../workflow/visitWorkflow';
 import type { BeatplanApi, NavItem } from './contracts';
 import { ApiError } from './types';
 import { demoBeats, demoPlans, demoBootstrap, demoCalendar, demoClaimCustomFields, demoCustomerCustomFields, demoCustomers, demoHierarchyFor, demoMasters, demoOrgSettings, demoTerminology, demoVisits, mockScopesByPermission } from './mockData';
@@ -237,8 +238,16 @@ export function createMockApi(deps: {
   }
   function put(entity: keyof ServerState['records'], rec: Rec) {
     state!.seq += 1;
-    state!.records[entity][rec.id] = { ...rec, _seq: state!.seq };
+    state!.records[entity][rec.id] = { ...(entity === 'visit' ? versioned(rec) : rec), _seq: state!.seq };
   }
+  /** PHASE11 §13.B5-4: a visit stays on its workflow version and says what its state means. Without versions in the demo bootstrap the mock answers like an older server. */
+  function versioned(rec: Rec): Rec {
+    const newest = demoBootstrap.workflowVersions?.visit;
+    if (typeof newest !== 'number') return rec;
+    const v = { ...rec, workflowVersion: rec.workflowVersion ?? newest };
+    return { ...v, statusCategory: stateOf(visitFlow(v), String(rec.status))?.category };
+  }
+  const visitFlow = (rec: Record<string, unknown>) => visitWorkflowOf(demoBootstrap, rec) ?? demoBootstrap.workflows.visit;
   async function save() {
     await deps.kv.setItem(STATE_KEY, JSON.stringify(state));
   }
@@ -495,7 +504,7 @@ export function createMockApi(deps: {
       if (op.action === 'join') {
         if (!holdsKey(permissions, 'visit.joint.create')) return reject('FORBIDDEN', 'You may not join visits', { permission: 'visit.joint.create' });
         if (me.id === String(existing.userId ?? 'u-1')) return reject('INVALID_TRANSITION', 'This is your own visit');
-        const category = stateOf(demoBootstrap.workflows.visit, String(existing.status))?.category;
+        const category = stateOf(visitFlow(existing), String(existing.status))?.category;
         if (!(category === 'IN_PROGRESS' || (category === 'OPEN' && existing.plannedDate === deps.today()))) return reject('INVALID_TRANSITION', 'Only a visit in progress, or open today, can be joined', { reason: 'NOT_JOINABLE' });
         if (mine) return reject('DUPLICATE', 'You already joined this visit');
         parts.push({ userId: me.id, name: me.name, role: 'JOINT', leftAt: null });
@@ -573,7 +582,7 @@ export function createMockApi(deps: {
     }
     if (op.entity === 'visit' && op.op === 'ACTION') {
       const to = String(payload.status ?? '');
-      if (!canTransition(demoBootstrap.workflows.visit, String(current.status), to, op.action ?? '')) {
+      if (!canTransition(visitFlow(current), String(current.status), to, op.action ?? '')) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'INVALID_TRANSITION', message: `${String(current.status)} → ${to} not allowed` } };
       }
       // PHASE8 §11.4: a missed reason whose master metadata says remarkRequired (seed: OTHER) needs notes / comment.
@@ -588,7 +597,7 @@ export function createMockApi(deps: {
         }
       }
       // PHASE7 §11.7.4 engine rules: transition permissions (any of), gps / comment evidence (reasonRequired).
-      const tr = transitionFor(demoBootstrap.workflows.visit, String(current.status), op.action ?? '');
+      const tr = transitionFor(visitFlow(current), String(current.status), op.action ?? '');
       if (tr?.permissions?.length && !tr.permissions.some((k) => permissions.includes(k))) {
         return { operationId: op.operationId, status: 'REJECTED', error: { code: 'FORBIDDEN', message: 'You may not run this action', details: { permission: tr.permissions[0], anyOf: tr.permissions } } };
       }
@@ -605,7 +614,7 @@ export function createMockApi(deps: {
       // Server time and category rules: entering IN_PROGRESS stores check-in GPS, any other transition with a
       // position stores check-out GPS; DONE stamps completedAt.
       for (const k of ['lat', 'lng', 'checkInLat', 'checkInLng', 'checkInAt', 'completedAt', 'checkOutAt', 'checkOutLat', 'checkOutLng']) delete payload[k];
-      const category = stateOf(demoBootstrap.workflows.visit, to)?.category;
+      const category = stateOf(visitFlow(current), to)?.category;
       const now = new Date().toISOString();
       // Backend 9a47ef3 (visit-execution): attendance first — refused for good (REJECTED, details.permanent).
       if (category === 'IN_PROGRESS' && (demoBootstrap.policy?.visit as Record<string, unknown> | undefined)?.requireAttendance !== false) {

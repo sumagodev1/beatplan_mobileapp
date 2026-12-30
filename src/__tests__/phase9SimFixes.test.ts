@@ -100,15 +100,14 @@ describe('H3a: visit completion requirements from the bootstrap', () => {
 });
 
 describe('H3b: a visit is done only once the server took it', () => {
-  const wf = demoBootstrap.workflows.visit;
   it('completed locally: waiting while queued, refused when FAILED / CONFLICT, done when synced', () => {
-    expect(visitPhase(wf, 'COMPLETED', 'QUEUED')).toBe('waiting');
-    expect(visitPhase(wf, 'COMPLETED', 'SYNCING')).toBe('waiting');
-    expect(visitPhase(wf, 'COMPLETED', 'FAILED')).toBe('refused');
-    expect(visitPhase(wf, 'COMPLETED', 'CONFLICT')).toBe('refused');
-    expect(visitPhase(wf, 'COMPLETED', 'SYNCED')).toBe('done');
-    expect(visitPhase(wf, 'IN_PROGRESS', 'FAILED')).toBe('open');
-    expect(dayProgress(wf, [{ status: 'COMPLETED', syncStatus: 'SYNCED' }, { status: 'COMPLETED', syncStatus: 'QUEUED' }, { status: 'COMPLETED', syncStatus: 'FAILED' }])).toEqual({ done: 1, closed: 0, waiting: 1, refused: 1, open: 0, total: 3 });
+    expect(visitPhase(demoBootstrap, { status: 'COMPLETED', syncStatus: 'QUEUED' })).toBe('waiting');
+    expect(visitPhase(demoBootstrap, { status: 'COMPLETED', syncStatus: 'SYNCING' })).toBe('waiting');
+    expect(visitPhase(demoBootstrap, { status: 'COMPLETED', syncStatus: 'FAILED' })).toBe('refused');
+    expect(visitPhase(demoBootstrap, { status: 'COMPLETED', syncStatus: 'CONFLICT' })).toBe('refused');
+    expect(visitPhase(demoBootstrap, { status: 'COMPLETED', syncStatus: 'SYNCED' })).toBe('done');
+    expect(visitPhase(demoBootstrap, { status: 'IN_PROGRESS', syncStatus: 'FAILED' })).toBe('open');
+    expect(dayProgress(demoBootstrap, [{ status: 'COMPLETED', syncStatus: 'SYNCED' }, { status: 'COMPLETED', syncStatus: 'QUEUED' }, { status: 'COMPLETED', syncStatus: 'FAILED' }])).toEqual({ done: 1, closed: 0, waiting: 1, refused: 1, open: 0, total: 3 });
   });
 });
 

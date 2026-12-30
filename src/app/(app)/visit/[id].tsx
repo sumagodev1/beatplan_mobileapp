@@ -4,7 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, followUpModules, repos, useApp, useOrgToday, visitFormDraftKey } from '../../../core/app';
 import { formatDay, formatTime } from '../../../i18n';
-import { actionLabel, availableActions, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
+import { visitServerFacts, visitWorkflowOf } from '../../../core/workflow/visitWorkflow';
+import { actionLabel, availableActions, codeWords, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { hasPosition } from '../../../core/map/provider';
@@ -65,7 +66,7 @@ const FOLLOW_UP_DAYS = 42;
 function VisitScreen() {
   const { t, i18n } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const boot = useApp((s) => s.bootstrap);
   // H3a: effective visit policy from the bootstrap (minimum duration, evidence) — warned before submitting.
   const visitPolicy = useApp((s) => s.bootstrap?.policy?.visit);
   const radiusFallback = useApp((s) => s.bootstrap?.policies?.visitRadiusMeters ?? null);
@@ -97,6 +98,7 @@ function VisitScreen() {
     // §11.12: server flags (EVIDENCE_MISSING / SHORT_DURATION under a FLAG policy, FOLLOW_UP_DATE_ADJUSTED …) — shown only.
     const extras = visit ? await repos.visits.extras(visit.id) : {};
     const flags = flagsOf(extras);
+    const facts = visitServerFacts(extras);
     // H3a: the purpose's master metadata overrides the visit policy (photoMin, minDurationMin, signatureRequired).
     const purposeCode = typeof extras.purposeCode === 'string' ? extras.purposeCode : null;
     const purpose = purposeCode ? (await repos.masters.list(MASTER_LIST.visitPurpose)).find((m) => m.code === purposeCode) ?? null : null;
@@ -121,8 +123,10 @@ function VisitScreen() {
     const carriedName = typeof extras.customerName === 'string' && extras.customerName ? extras.customerName : null;
     // Simulator round 5 H3: a completion the server refused for something added here (photos, form, minimum time …).
     const fix = visit ? await actions.refusedCompletion(visit.id) : null;
-    return { visit, customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+    return { visit, facts, customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
   }, [id, plansOn, meId, zone]);
+  // P11-M103: this visit's own workflow version (work under way stays on the one it began with)
+  const wf = useMemo(() => visitWorkflowOf(boot, data?.facts), [boot, data?.facts]);
   const today = useOrgToday();
   const online = useApp((s) => s.online);
   // P10-B1: what Complete needs (policy + purpose + the completing transition's evidence.form), known before opening it.
@@ -508,8 +512,8 @@ function VisitScreen() {
   const needsText = needList.length ? t('visitForm.needs', { list: needList.join(' · ') }) : null;
   const customer = data?.customer;
   // H3: closed here but not taken by the server → "waiting to sync" / "refused — action needed" (server wins).
-  const phase = visitPhase(wf, visit.status, visit.syncStatus);
-  const stateText = label(state?.labels, i18n.language, visit.status);
+  const phase = visitPhase(boot, { ...data!.facts, ...visit });
+  const stateText = label(state?.labels, i18n.language, codeWords(visit.status));
   const statusLabel = phase === 'waiting' ? t('visit.phaseWaiting', { status: stateText }) : phase === 'refused' ? t('visit.phaseRefused') : stateText;
   // Primary action goes in the sticky CTA bar; the workflow (tenant data) decides which actions exist.
   const primary = acts.includes('check_in') ? 'check_in' : acts.includes('complete') ? 'complete' : null;

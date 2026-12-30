@@ -13,17 +13,17 @@ jest.mock('expo-router', () => ({ router: {}, useFocusEffect: jest.fn() }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-status-bar', () => ({ StatusBar: { setStyle: jest.fn() } }));
 
-const wf = demoBootstrap.workflows.visit;
+const boot = demoBootstrap;
 
 describe('day progress (missed is closed, not done)', () => {
   it('DONE category = done; CANCELLED category (missed, cancelled) = closed; the rest = open', () => {
-    expect(visitPhase(wf, 'COMPLETED')).toBe('done');
-    expect(visitPhase(wf, 'MISSED')).toBe('closed');
-    expect(visitPhase(wf, 'CANCELLED')).toBe('closed');
-    expect(visitPhase(wf, 'PLANNED')).toBe('open');
-    expect(visitPhase(wf, 'SOMETHING_NEW')).toBe('open');
-    expect(visitPhase(null, 'COMPLETED')).toBe('open');
-    expect(dayProgress(wf, [{ status: 'COMPLETED' }, { status: 'MISSED' }, { status: 'PLANNED' }, { status: 'PLANNED' }])).toEqual({ done: 1, closed: 1, waiting: 0, refused: 0, open: 2, total: 4 });
+    expect(visitPhase(boot, { status: 'COMPLETED' })).toBe('done');
+    expect(visitPhase(boot, { status: 'MISSED' })).toBe('closed');
+    expect(visitPhase(boot, { status: 'CANCELLED' })).toBe('closed');
+    expect(visitPhase(boot, { status: 'PLANNED' })).toBe('open');
+    expect(visitPhase(boot, { status: 'SOMETHING_NEW' })).toBe('open');
+    expect(visitPhase(null, { status: 'COMPLETED' })).toBe('open');
+    expect(dayProgress(boot, [{ status: 'COMPLETED' }, { status: 'MISSED' }, { status: 'PLANNED' }, { status: 'PLANNED' }])).toEqual({ done: 1, closed: 1, waiting: 0, refused: 0, open: 2, total: 4 });
   });
 });
 

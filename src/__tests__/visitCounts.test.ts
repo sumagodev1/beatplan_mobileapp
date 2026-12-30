@@ -9,10 +9,10 @@ import { countsOf, visitCountsText } from '../ui/visitCounts';
 import { teamLiveSchema, teamSummarySchema, livePositionSchema } from '../core/team/reads';
 import { daySummarySchema } from '../core/fieldwork/reads';
 import { demoBootstrap } from '../core/api/mockData';
-import type { WorkflowDef } from '../core/api/contracts';
 
-const wf = (demoBootstrap as unknown as { workflows: { visit: WorkflowDef } }).workflows.visit;
-const v = (status: string, over: Record<string, unknown> = {}) => ({ status, syncStatus: 'SYNCED', sequence: 1, source: null as string | null, ...over });
+const boot = demoBootstrap;
+let n = 0;
+const v = (status: string, over: Record<string, unknown> = {}) => ({ id: `v${++n}`, status, syncStatus: 'SYNCED', sequence: 1, source: null as string | null, ...over });
 
 beforeAll(async () => {
   await warmUpReactNative();
@@ -34,12 +34,12 @@ describe('own day on the phone', () => {
       ...Array.from({ length: 5 }, () => v('PLANNED')),
       v('COMPLETED', { sequence: null }), v('COMPLETED', { source: 'UNPLANNED', sequence: null }),
     ];
-    const c = ownDayCounts(wf, visits);
+    const c = ownDayCounts(boot, visits, []);
     expect(c).toEqual({ planned: 11, done: 8, plannedDone: 6, unplannedDone: 2 });
     expect(visitCountsText(i18n.t, c, 'en')).toBe('6 of 11 planned · +2 unplanned');
   });
   it('a completion still waiting for the server is not done (H3), planned or not', () => {
-    const c = ownDayCounts(wf, [v('COMPLETED', { syncStatus: 'QUEUED' }), v('COMPLETED', { sequence: null, syncStatus: 'QUEUED' })]);
+    const c = ownDayCounts(boot, [v('COMPLETED', { syncStatus: 'QUEUED' }), v('COMPLETED', { sequence: null, syncStatus: 'QUEUED' })], []);
     expect(c).toEqual({ planned: 1, done: 0, plannedDone: 0, unplannedDone: 0 });
   });
 });

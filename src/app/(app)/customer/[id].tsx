@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { actions, repos, useApp, useOrgToday } from '../../../core/app';
 import { canCreateUnplannedVisit } from '../../../core/authz';
 import { CUSTOMER_STATUS_LIST, isActiveCustomer } from '../../../core/customers/record';
-import { label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
+import { codeWords, label, stateOf, unplannedEntryState } from '../../../core/workflow/workflow';
+import { visitCategory, visitServerFacts, visitWorkflowOf } from '../../../core/workflow/visitWorkflow';
 import { formatDateTime, formatDay } from '../../../i18n';
 import { Body, Button, Card, Choice, CtaBar, Divider, Empty, ErrorView, HeaderButton, ListRow, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel, SyncBadge } from '../../../ui/components';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
@@ -44,7 +45,8 @@ function CustomerDetail() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const wf = useApp((s) => s.bootstrap?.workflows.visit);
+  const boot = useApp((s) => s.bootstrap);
+  const wf = boot?.workflows.visit; // new visits: always the newest version
   // H3: upcoming / recent split by the organization's day, not the device date.
   const today = useOrgToday();
   const canEdit = useCan('customers.edit');
@@ -66,7 +68,9 @@ function CustomerDetail() {
     const customer = await repos.customers.get(String(id));
     if (!customer) return null;
     const [visits, beats] = await Promise.all([repos.visits.forCustomer(customer.id), repos.beats.forCustomer(customer.id).catch(() => [])]);
-    return { customer, visits, beats };
+    // P11-M103: each visit is read in its own workflow version
+    const facts = new Map(await Promise.all(visits.map(async (v) => [v.id, visitServerFacts(await repos.visits.extras(v.id))] as const)));
+    return { customer, visits, facts, beats };
   }, [id]);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/customers'));
@@ -119,24 +123,27 @@ function CustomerDetail() {
         setUnplannedBusy(false);
       }
     });
-  const isDone = (status: string) => {
-    const cat = wf ? stateOf(wf, status)?.category : undefined;
+  const isDone = (v: { id: string; status: string; syncStatus?: string | null }) => {
+    const cat = visitCategory(boot, { ...q.data?.facts.get(v.id), ...v });
     return cat === 'DONE' || cat === 'CANCELLED';
   };
   const visits = q.data?.visits ?? [];
-  const upcoming = visits.filter((v) => v.plannedDate >= today && !isDone(v.status)).sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
+  const upcoming = visits.filter((v) => v.plannedDate >= today && !isDone(v)).sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
   const recent = visits.filter((v) => !upcoming.includes(v)).slice(0, RECENT);
   const freq = masters.labelOf(MASTER_LIST.visitFrequency, c.visitFrequency);
   const freqText = c.visitEveryDays ? t('customers.everyNDays', { count: c.visitEveryDays }) : freq;
   const address = [c.address, c.addressLine2, c.city, c.district, c.state, c.pincode].filter(Boolean).join(', ');
   const hasCustom = custom.status === 'ready' && Object.values(c.customData).some((v) => v !== null && v !== undefined && v !== '');
   const visitRow = (v: (typeof visits)[number]) => {
-    const st = wf ? stateOf(wf, v.status) : undefined;
+    const own = visitWorkflowOf(boot, q.data?.facts.get(v.id));
+    const st = own ? stateOf(own, v.status) : undefined;
+    const category = visitCategory(boot, { ...q.data?.facts.get(v.id), ...v });
+    const name = label(st?.labels, i18n.language, codeWords(v.status));
     return (
-      <Card key={v.id} testID={`customer-visit-${v.id}`} onPress={() => router.push(`/(app)/visit/${v.id}`)} accessibilityLabel={`${formatDay(v.plannedDate, i18n.language)}, ${label(st?.labels, i18n.language, v.status)}`}>
+      <Card key={v.id} testID={`customer-visit-${v.id}`} onPress={() => router.push(`/(app)/visit/${v.id}`)} accessibilityLabel={`${formatDay(v.plannedDate, i18n.language)}, ${name}`}>
         <Row style={{ flexWrap: 'wrap' }}>
           <Text style={{ flex: 1, color: theme.text, fontWeight: '700', fontSize: font.md }}>{formatDay(v.plannedDate, i18n.language)}</Text>
-          <Pill label={label(st?.labels, i18n.language, v.status)} tone={st ? TONE[st.category] : 'neutral'} />
+          <Pill label={name} tone={category ? TONE[category] : 'neutral'} />
           <SyncBadge status={v.syncStatus} />
         </Row>
         {v.outcome ? <Body muted>{masters.labelOf(MASTER_LIST.visitOutcome, v.outcome) ?? v.outcome}</Body> : null}

@@ -25,7 +25,7 @@ import { asksRouteSharing } from '../../../core/tracking/routeSharing';
 import { RouteSharingCard } from '../../../ui/routeSharingCard';
 import { useFieldAction } from '../../../ui/permissionGate';
 import { achievementTone, homeTargets } from '../../../core/targets';
-import { dayProgress, ownDayCounts, visitPhase } from '../../../core/visitProgress';
+import { dayProgress, isRejectedVisit, ownDayCounts, visitPhase } from '../../../core/visitProgress';
 import { visitCountsText } from '../../../ui/visitCounts';
 import { useTargetName, useTargetFormat } from '../../../ui/targets';
 
@@ -65,22 +65,22 @@ export default function Home() {
   const { data, error, reload } = useLocalQuery(async () => {
     // Review B4: only my own visits (a manager's phone also holds the team's).
     // Review 2 #8: the working day — an open day carried past midnight (P10-MF17 / MF20) — not only today's row.
-    const [att, visits] = await Promise.all([actions.workingDay().then((w) => w.day), repos.visits.listForDate(today, meId ? { mine: meId } : undefined)]);
+    const [att, visits, plans] = await Promise.all([actions.workingDay().then((w) => w.day), repos.visits.listForDate(today, meId ? { mine: meId } : undefined), repos.plans.overlapping(today, today)]);
     const fieldStartedAt = att && fieldStep ? await actions.fieldWorkStartedAt().catch(() => null) : null;
     // PHASE9 §3.3: a running break on the open day (policy attendance.trackBreaks).
     const onBreakSince = breaksOn && att?.checkInAt && !att.checkOutAt ? ((await actions.dayBreaks().catch(() => null))?.onBreakSince ?? null) : null;
-    return { att, visits, fieldStartedAt, onBreakSince };
+    return { att, visits, plans, fieldStartedAt, onBreakSince };
   }, [today, meId, fieldStep, breaksOn]);
   const fieldStartedAt = data?.fieldStartedAt ?? null;
 
   const visits = data?.visits ?? [];
   // Done = DONE category only; a missed / cancelled visit is closed but never counted as done (simulator run).
   // H3: a visit closed on the phone counts as done only once the server took it (waiting / refused are not done).
-  const { done, waiting, refused } = dayProgress(boot?.workflows.visit, visits);
-  // One definition with the team counts: planned done of planned, unplanned apart (sim run 2 "8 of 13").
-  const dayCounts = ownDayCounts(boot?.workflows.visit, visits);
+  const { waiting, refused } = dayProgress(boot, visits);
+  // One definition with the server (P11-M102): planned done of planned, unplanned apart; the same numbers as on Beat.
+  const dayCounts = ownDayCounts(boot, visits, data?.plans ?? []);
   const progress = t('visitCount.done', { counts: visitCountsText(t, dayCounts, i18n.language) });
-  const next = visits.find((v) => visitPhase(boot?.workflows.visit, v.status) === 'open');
+  const next = visits.find((v) => visitPhase(boot, v) === 'open' && !isRejectedVisit(v));
   const att = data?.att;
   const attStatus = att?.checkOutAt
     ? t('home.checkedOutAt', { time: formatTime(att.checkOutAt, i18n.language) })
@@ -256,7 +256,7 @@ export default function Home() {
           <Card>
             <Row style={{ gap: spacing.sm, alignItems: 'stretch' }}>
               {sections.has('stat-planned') ? <StatTile testID="stat-planned" icon="route" value={dayCounts.planned} label={t('home.planned')} /> : null}
-              {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={done} label={t('home.done')} /> : null}
+              {sections.has('stat-done') ? <StatTile testID="stat-done" icon="check" value={dayCounts.done} label={t('home.done')} /> : null}
               <StatTile testID="stat-to-sync" icon="cloudUpload" value={unsynced} label={t('home.toSync')} tone={issues ? 'danger' : attention ? 'warning' : 'primary'} />
             </Row>
           </Card>
