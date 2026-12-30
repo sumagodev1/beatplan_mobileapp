@@ -6,6 +6,7 @@
  * never 0, basis and `mixed` in words, `at: 'CUSTOMER'` without any hint why, layers left out by name, more than the
  * server sent, the list with the same places as the map — en / hi / mr × light / dark without raw keys or banned words.
  */
+import { StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -225,6 +226,14 @@ describe('calendar screen', () => {
     fireEvent.press(screen.getByTestId('calendar-show-map'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(app)/layer-map', params: { date: expect.any(String) } });
   });
+  it('look on the simulator: somebody who may see no layer is not sent to an empty map', async () => {
+    useApp.setState({ bootstrap: boot(['portal.mobile.access']) });
+    render(<CalendarRoute />);
+    await screen.findByTestId('calendar-day');
+    expect(screen.queryByTestId('calendar-show-map')).toBeNull();
+    act(() => useApp.setState({ bootstrap: boot(['portal.mobile.access', 'beat.record.view']) }));
+    expect(screen.getByTestId('calendar-show-map')).toBeTruthy();
+  });
   it('P5: from the own calendar the map is asked for the own places (never the whole scope as "mine")', async () => {
     useApp.setState({ me: { ...(useApp.getState().me ?? {}), user: { ...(useApp.getState().me?.user ?? {}), id: 'u-me' } } } as never);
     render(<CalendarRoute />);
@@ -309,6 +318,23 @@ describe('P3 review', () => {
     const shown = jest.mocked(actions.calendar).mock.calls.at(-1)![0];
     fireEvent.press(screen.getByTestId('calendar-next'));
     await waitFor(() => expect(actions.calendar).toHaveBeenLastCalledWith(shiftMonth(shown, 1), null));
+  });
+  it('look on the simulator: the month has the room between two arrows named in words; the grid stops growing before a number breaks', async () => {
+    render(<CalendarRoute />);
+    await screen.findByTestId('calendar-month-grid');
+    expect(screen.getByTestId('calendar-prev').props.accessibilityLabel).toBe(i18n.t('workCalendar.prevMonth'));
+    expect(screen.getByTestId('calendar-next').props.accessibilityLabel).toBe(i18n.t('workCalendar.nextMonth'));
+    expect(screen.queryByText(i18n.t('workCalendar.prevMonth'))).toBeNull();
+    expect(StyleSheet.flatten(screen.getByTestId('calendar-month').props.style)).toMatchObject({ flex: 1 });
+    const grid = screen.getByTestId('calendar-month-grid').findAllByType(Text).filter((x) => typeof x.props.children === 'number' || x.props.testID?.startsWith('calendar-marks-'));
+    expect(grid.length).toBeGreaterThan(28);
+    for (const x of grid) expect(x.props.maxFontSizeMultiplier).toBeLessThanOrEqual(1.3);
+  });
+  it('look on the simulator: an item without a time and a state has no empty second line', async () => {
+    jest.spyOn(actions, 'calendar').mockResolvedValue(cached(withDay({ cells: [{ layer: 'planned_visits', count: '1', items: [item({ state: null })] }] })) as never);
+    render(<CalendarRoute />);
+    const it1 = await screen.findByTestId('calendar-item-i1');
+    expect(it1.findAllByType(Text).map((x) => x.props.children)).toEqual(['Shop']);
   });
   it('a plan item opens the week of its day, not a new plan', () => {
     expect(targetOf(item({}) as never, null)).toEqual({ pathname: '/(app)/plans', params: { week: CAL.today } });

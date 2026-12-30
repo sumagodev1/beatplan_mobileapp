@@ -10,6 +10,7 @@
  */
 import { outsideYears, yearRange } from '../../core/forms/yearRange';
 import { useState, type ReactNode } from 'react';
+import { NavButton } from '../periodNav';
 import { useSheetStatusBar } from '../statusBar';
 import { sheetBottomPadding, useKeyboardHeight } from '../keyboard';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
@@ -18,7 +19,6 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatClock, formatDayWithYear, getOrgFormat, isSupported, LOCALE_TAG } from '../../i18n';
 import { Button } from '../components';
-import { Icon } from '../icons';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { latinDigits } from '../../core/digits';
 
@@ -245,21 +245,6 @@ function Calendar(p: DatePickerProps) {
         </View>
       ))}
     </View>
-  );
-}
-
-function NavButton({ testID, icon, label, onPress }: { testID: string; icon: 'back' | 'chevronRight'; label: string; onPress: () => void }) {
-  const t = useTheme();
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN, borderRadius: TOUCH_MIN / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}
-    >
-      <Icon name={icon} size={20} color={t.text} />
-    </Pressable>
   );
 }
 

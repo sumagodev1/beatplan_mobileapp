@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Stack, router, usePathname, useSegments, useUnstableGlobalHref } from 'expo-router';
-import { applyStatusBar } from '../ui/statusBar';
+import { applyStatusBar, followAppearance } from '../ui/statusBar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { getLocales } from 'expo-localization';
@@ -33,6 +33,7 @@ export default function RootLayout() {
     // Simulator M6: one imperative owner of the status bar (a declarative <StatusBar> here would reset every
     // screen's choice whenever the root re-renders); screens set theirs on focus.
     applyStatusBar('auto');
+    const unfollow = followAppearance();
     SplashScreen.hide();
     (async () => {
       try {
@@ -49,6 +50,7 @@ export default function RootLayout() {
       }
       void actions.checkGate();
     })();
+    return unfollow;
   }, []);
 
   return (

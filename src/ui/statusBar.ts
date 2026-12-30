@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Appearance, Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar, type StatusBarStyle } from 'expo-status-bar';
 
@@ -8,16 +8,32 @@ import { StatusBar, type StatusBarStyle } from 'expo-status-bar';
  * Tab screens stay mounted, so a declarative <StatusBar> per screen would fight; focus decides instead.
  */
 let current: StatusBarStyle = 'auto';
+/** What was set last (the focused screen's style, or an override while a drawer / sheet is open). */
+let shown: StatusBarStyle = 'auto';
+
+function set(style: StatusBarStyle) {
+  shown = style;
+  StatusBar.setStyle(style, true);
+}
 
 export function applyStatusBar(style: StatusBarStyle) {
   current = style;
-  StatusBar.setStyle(style, true);
+  set(style);
 }
 
 /** Temporarily override (e.g. while the drawer is open) and restore the focused screen's style afterwards. */
 export function overrideStatusBar(style: StatusBarStyle) {
-  StatusBar.setStyle(style, true);
-  return () => StatusBar.setStyle(current, true);
+  set(style);
+  return () => set(current);
+}
+
+/**
+ * Look on the simulator (2026-12-30): 'auto' becomes dark or light text once, when it is set. A phone that turned dark
+ * while a screen was open (at sunset) kept the dark text on the dark background, so it is worked out again then.
+ */
+export function followAppearance(): () => void {
+  const sub = Appearance.addChangeListener(() => set(shown));
+  return () => sub.remove();
 }
 
 export function useFocusStatusBar(style: StatusBarStyle) {

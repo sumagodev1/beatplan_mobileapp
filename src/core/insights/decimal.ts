@@ -5,6 +5,8 @@
  * digits. The web has the same function (src/features/insights/decimal.ts) and the same test table.
  */
 
+import { latinDigits } from '../digits';
+
 const DEC = /^(-?)(\d+)(?:\.(\d+))?$/;
 
 /** A decimal string as the server sends it (any number of decimals is read; the server sends 2). */
@@ -52,10 +54,12 @@ export function numberStyle(tag: string): Style {
   if (kept) return kept;
   let style: Style = { group: ',', decimal: '.', primary: 3, secondary: 3 };
   try {
-    const parts = new Intl.NumberFormat(tag, { useGrouping: true, minimumFractionDigits: 1 }).formatToParts(1234567.5);
-    const ints = parts.filter((p) => p.type === 'integer').map((p) => p.value);
-    const group = parts.find((p) => p.type === 'group')?.value ?? ',';
-    const decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.';
+    // read from the text: the phone's engine on iOS has no Intl.NumberFormat#formatToParts
+    const text = latinDigits(new Intl.NumberFormat(tag, { useGrouping: true, minimumFractionDigits: 1 }).format(1234567.5));
+    const ints = (text.match(/\d+/g) ?? []).slice(0, -1);
+    const between = text.split(/\d+/).slice(1, -1);
+    const decimal = between.at(-1) ?? '.';
+    const group = between.length > 1 ? between[0]! : ',';
     // "12,34,567" → groups [12, 34, 567]: primary 3, secondary 2; "1,234,567" → 3 and 3
     const primary = ints.at(-1)?.length ?? 3;
     const secondary = ints.length > 2 ? (ints.at(-2)?.length ?? primary) : primary;

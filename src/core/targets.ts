@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import type { Labels } from './api/contracts';
-import { latinDigits } from './digits';
+import { latinDigits, moneyTag } from './digits';
 
 export const TARGET_PERIOD_KINDS = ['MONTH', 'WEEK'] as const;
 export type TargetPeriodKind = (typeof TARGET_PERIOD_KINDS)[number];
@@ -133,7 +133,7 @@ export function formatTargetValue(v: number | null, unit: TargetUnit, localeTag:
   if (v === null || !Number.isFinite(v)) return '—';
   try {
     if (unit === 'CURRENCY' && currency) {
-      return latinDigits(new Intl.NumberFormat(localeTag, { style: 'currency', currency, maximumFractionDigits: 0 }).format(v));
+      return latinDigits(new Intl.NumberFormat(moneyTag(localeTag), { style: 'currency', currency, maximumFractionDigits: 0 }).format(v));
     }
     if (unit === 'PERCENT') return `${latinDigits(new Intl.NumberFormat(localeTag, { maximumFractionDigits: 1 }).format(v))}%`;
     return latinDigits(new Intl.NumberFormat(localeTag, { maximumFractionDigits: unit === 'COUNT' ? 0 : 2 }).format(v));
