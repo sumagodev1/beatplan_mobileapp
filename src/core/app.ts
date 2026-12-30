@@ -43,6 +43,7 @@ import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
 import { parseOrgSettings } from './calendar';
 import { positionEvidence, type Coords } from './location';
@@ -104,7 +105,7 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
@@ -1088,6 +1089,20 @@ export const fileQueue = new FileUploadQueue({
     wipeEvidenceFiles(nativeFs, [uri], { folders: false });
   },
 });
+/**
+ * Android test 1fd44bb: a refused file says that it is tried again after an app update. Once per build number, before the
+ * first upload of a session. The build is noted afterwards: an app ended in between tries again.
+ */
+async function retryFilesAfterUpdate(): Promise<void> {
+  try {
+    const build = String(env.buildNumber);
+    if ((await kv.getItem(KEYS.filesTriedBuild)) === build) return;
+    await fileQueue.retryAfterUpdate();
+    await kv.setItem(KEYS.filesTriedBuild, build);
+  } catch {
+    // the next start tries it again
+  }
+}
 
 /**
  * Review M8: evidence files nothing refers to any more (cancelled captures, removed photos, discarded drafts, copies
@@ -1337,6 +1352,7 @@ export const actions = {
       if (!was && now) void actions.onReconnect();
     });
     const appStateSub = AppState.addEventListener('change', (st) => actions.onAppState(st));
+    disposers.push(followLockInRecents(useApp));
     // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
     const unCounts = engine.subscribe(() => void refreshCounts());
     disposers.push(unCounts);
@@ -1431,6 +1447,7 @@ export const actions = {
       await getDb();
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
       await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
+      await retryFilesAfterUpdate();
       await migrateLegacyApprovals();
       await loadTerminology();
       await restoreFieldworkState();
@@ -1848,6 +1865,7 @@ export const actions = {
       registerKey = null;
       // Review LOW 5: an upload cut off by the sign-out / app kill starts again (UPLOADING → waiting).
       await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
+      await retryFilesAfterUpdate();
       engine.resume();
     } catch (caught) {
       // A /mobile/* route refused for the missing mobile access permission = this role cannot use the app (M5).
@@ -2922,6 +2940,7 @@ export const actions = {
       trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
+      trackingConfigReads += 1;
       await applyTrackingConfig(fetched);
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
@@ -4148,7 +4167,9 @@ export const actions = {
     const news = difference !== null && difference !== trackingDifference;
     trackingDifference = difference;
     if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
-      void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
+      const reads = trackingConfigReads;
+      // it could not be read: asked again with the next upload
+      void actions.refreshTrackingConfig().then((c) => { if (reads === trackingConfigReads || !differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
     }
     if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
     await refreshGpsCounts();
@@ -5130,6 +5151,8 @@ async function restoreFieldworkState() {
 
 /** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
 let trackingConfigReadAt = 0;
+/** How often the server's answer arrived (a read that failed does not count). */
+let trackingConfigReads = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
@@ -6138,6 +6161,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
     await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
       waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
+      service: { title: i18n.t('tracking.notRecording'), body: i18n.t('tracking.tapToOpen') },
     });
     await saveOffText(i18n.t('tracking.title'), { CONSENT_REQUIRED: i18n.t('tracking.consentAgain'), MODE_DISABLED: i18n.t('tracking.reason.MODE_DISABLED') });
     if (!trackingTurnCurrent(turn)) return;
@@ -6249,6 +6273,7 @@ async function stopTracker(reason: string, turn: number) {
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
   if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
+  const before = await loadTrackingWindow().catch(() => null);
   const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
   if (running && reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
@@ -6259,6 +6284,11 @@ async function stopTracker(reason: string, turn: number) {
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  // Android test 1fd44bb: the policy changed while the app is behind the screen. Nobody sees Home, so the person is told,
+  // as when the app is closed (headless.ts); only by the stop that closed a window still open, so once.
+  if ((reason === 'CONSENT_REQUIRED' || reason === 'MODE_DISABLED') && !inFront() && before?.active && (before.until === null || Date.now() < before.until)) {
+    await noticeSwitchedOff(reason).catch(() => undefined);
+  }
   // Simulator round 3 T2: tracking ended — what waits goes now, in batches until none is left (later if offline).
   if (reason !== 'LOGGED_OUT') {
     await gpsBuffer().requestFlush().catch(() => undefined);

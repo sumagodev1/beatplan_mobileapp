@@ -15,7 +15,7 @@ import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 let lastError: string | null = null;
 
 /** modules/tracking-restart (Android only; null on iOS and in builds from before it). */
-type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean>; setNotice?(title: string, body: string, waitMs: number, offTitle: string, offBody: string, permissionBody: string): Promise<void>; noteHandled?(): Promise<void> };
+type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean>; setNotice?(title: string, body: string, waitMs: number, offTitle: string, offBody: string, permissionBody: string): Promise<void>; setServiceNotice?(title: string, body: string): Promise<void>; noteHandled?(): Promise<void> };
 const restart = requireOptionalNativeModule<TrackingRestart>('TrackingRestart');
 
 /**
@@ -99,7 +99,10 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
         },
         serviceRunning: (waitMs: number) => restart.isServiceRunning(waitMs),
         // not in builds from before P11-M105
-        setHandledNotice: async (n: RecordingNotices) => restart.setNotice?.(n.title, n.body, n.waitMs, n.off.title, n.off.body, n.permission),
+        setHandledNotice: async (n: RecordingNotices) => {
+          await restart.setServiceNotice?.(n.service.title, n.service.body);
+          await restart.setNotice?.(n.title, n.body, n.waitMs, n.off.title, n.off.body, n.permission);
+        },
         noteHandled: async () => restart.noteHandled?.(),
       }
     : {}),

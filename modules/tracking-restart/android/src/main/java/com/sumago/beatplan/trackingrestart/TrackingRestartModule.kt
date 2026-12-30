@@ -40,6 +40,14 @@ class TrackingRestartModule : Module() {
       HandledCheck.appRuns(context)
     }
 
+    /** What the service's own notice says while recording does not work; before setNotice, which looks at once. */
+    AsyncFunction("setServiceNotice") { title: String, body: String ->
+      Recording.edit(context) {
+        putString(Recording.SERVICE_TITLE, title)
+        putString(Recording.SERVICE_BODY, body)
+      }
+    }
+
     /** A delivery of the system was handled (stored, or not due). */
     AsyncFunction("noteHandled") {
       HandledCheck.handled(context)

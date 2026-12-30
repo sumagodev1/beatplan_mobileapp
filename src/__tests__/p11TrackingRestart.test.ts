@@ -65,7 +65,7 @@ beforeEach(async () => {
   Object.assign(mocks.background, {
     setRestartUntil: async (u: number | null) => void until.push(u),
     serviceRunning: async (ms: number) => (waits.push(ms), running),
-    setHandledNotice: async (x: RecordingNotices) => void native.push([x.title, x.body, x.waitMs / 60_000, x.off.title, x.off.body, x.permission].join('|')),
+    setHandledNotice: async (x: RecordingNotices) => void native.push([x.title, x.body, x.waitMs / 60_000, x.off.title, x.off.body, x.permission, x.service.title, x.service.body].join('|')),
     noteHandled: async () => void native.push('handled'),
   });
   stopped = jest.spyOn(mocks.background, 'stop');
@@ -151,8 +151,8 @@ describe('the notice "Open the app"', () => {
 
 describe('P11-M105: positions nobody handles after a restart (the check itself is Kotlin, HandledCheck.kt)', () => {
   it('the phone gets the words in the person\'s language and a wait longer than the interval', async () => {
-    await saveReopenText({ title: 'T', body: 'ॲप उघडा' }, { waitMs: handledWaitMs(900), off: { title: 'O', body: 'o' }, permission: 'p' });
-    expect(native).toEqual(['T|ॲप उघडा|22.5|O|o|p']);
+    await saveReopenText({ title: 'T', body: 'ॲप उघडा' }, { waitMs: handledWaitMs(900), off: { title: 'O', body: 'o' }, permission: 'p', service: { title: 'S', body: 's' } });
+    expect(native).toEqual(['T|ॲप उघडा|22.5|O|o|p|S|s']);
     expect([60, 300, 900, 3600].map((s) => handledWaitMs(s) / 60_000)).toEqual([15, 15, 22.5, 90]);
   });
   it('a stored delivery and one that is not due both count as handled; one that could not be stored does not', async () => {
@@ -177,6 +177,10 @@ describe('P11-M105: positions nobody handles after a restart (the check itself i
     const module = src('TrackingRestartModule');
     expect(module).toMatch(/AsyncFunction\("setRecordingUntil"\)[^}]*if \(until <= 0\.0\) HandledCheck\.end\(context, recording = false\)/);
     expect(module).toMatch(/AsyncFunction\("setNotice"\)[\s\S]*?HandledCheck\.appRuns\(context\)\s+\}/);
+    // the service's words first: setNotice looks at once
+    const js = readFileSync(`${root}/src/core/native/expo/backgroundLocation.ts`, 'utf8');
+    expect(js.indexOf('await restart.setServiceNotice?.(')).toBeGreaterThan(0);
+    expect(js.indexOf('await restart.setServiceNotice?.(')).toBeLessThan(js.indexOf('await restart.setNotice?.('));
     expect(module).toMatch(/AsyncFunction\("noteHandled"\)[^}]*HandledCheck\.handled\(context\)/);
     expect(readFileSync(`${dir}/src/main/AndroidManifest.xml`, 'utf8')).toContain('android:name=".HandledCheckReceiver" android:exported="false"');
     const gms = /play-services-location:([\d.]+)/;
@@ -191,9 +195,11 @@ describe('P11-C87: after an update the request for positions is made again (rule
   const android = `${root}/modules/tracking-restart/android`;
   it('a build that left no words uses the same ones in the phone\'s language', () => {
     for (const [dir, lng] of [['values', 'en'], ['values-hi', 'hi'], ['values-mr', 'mr']]) {
-      const t = JSON.parse(readFileSync(`${root}/src/i18n/locales/${lng}.json`, 'utf8')) as { tracking: { reopen: string; reason: { PERMISSION: string } }; perm: { trackingPaused: string; trackingPausedBody: string } };
+      const t = JSON.parse(readFileSync(`${root}/src/i18n/locales/${lng}.json`, 'utf8')) as { tracking: { reopen: string; notRecording: string; tapToOpen: string; reason: { PERMISSION: string } }; perm: { trackingPaused: string; trackingPausedBody: string } };
       const xml = readFileSync(`${android}/src/main/res/${dir}/strings.xml`, 'utf8');
-      const words = { reopen: t.tracking.reopen, off_title: t.perm.trackingPaused, off_body: t.perm.trackingPausedBody, permission: t.tracking.reason.PERMISSION };
+      const words = { reopen: t.tracking.reopen, off_title: t.perm.trackingPaused, off_body: t.perm.trackingPausedBody, permission: t.tracking.reason.PERMISSION, service_title: t.tracking.notRecording, service_body: t.tracking.tapToOpen };
+      // Android test 1fd44bb: the alert and the service's own notice stand side by side, so nothing is said twice
+      for (const mine of [words.service_title, words.service_body]) for (const alert of [words.reopen, words.off_title, words.off_body, words.permission]) expect(alert).not.toContain(mine);
       for (const [name, text] of Object.entries(words)) expect(xml).toContain(`<string name="tracking_restart_${name}">${text}</string>`);
     }
   });

@@ -15,6 +15,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
@@ -28,11 +29,13 @@ import com.google.android.gms.location.Priority
 private const val TAG = "TrackingRestart"
 private const val CHANNEL = "beatplan.recording"
 private const val NOTICE_ID = 0x42505254
+/** On the service's notice: its words are ours at the moment. */
+private const val NOT_RECORDING = "beatplan.notRecording"
 private const val LOOK_MS = 20_000L
 /** The service puts its notice up first. */
 private const val SERVICE_MS = 5_000L
 
-/** What the notice says instead of "recording". */
+/** Why nothing is recorded: what the person is told. */
 internal enum class Trouble {
   /** Positions do not come, nobody handles them, or only the opened app may ask for them (CheckRules.trouble). */
   OPEN_APP,
@@ -45,8 +48,8 @@ internal enum class Trouble {
 /**
  * P11-M105 / P11-C87: recording was restored after a restart or an update, but do positions really come, and does the app
  * handle them? Looked at without any JavaScript, by the rules in CheckRules: ask again a few times; if still nothing comes
- * although the phone has a position, the notice "recording" of the service becomes "Open the app so your day goes on being
- * recorded", and the person is told once. It goes on asking, and when positions come after all, the notice is put back.
+ * although the phone has a position, the person is told once to open the app, and the notice "recording" of the service says
+ * that nothing is recorded right now. It goes on asking, and when positions come after all, the notice is put back.
  *
  * Location switched off, or no permission to use it: said at once, with words of its own. A phone without a
  * position (a cellar) or in deep sleep has nothing to handle, so there is nothing to say. Never
@@ -158,7 +161,7 @@ internal object HandledCheck {
       return done()
     }
     if (trouble != null) {
-      if (shown == trouble) changeServiceNotice(context, trouble) else show(context, trouble)
+      if (shown == trouble) changeServiceNotice(context) else show(context, trouble)
       lookIn(context, wait)
       return done()
     }
@@ -182,7 +185,7 @@ internal object HandledCheck {
       step == CheckStep.WAIT -> lookIn(context, (state.asked + wait - now()).coerceAtLeast(1_000L))
       step == CheckStep.ASK || shown != null -> {
         askAgain(context, state)
-        if (shown != null) changeServiceNotice(context, shown)
+        if (shown != null) changeServiceNotice(context)
       }
       else -> {
         lookIn(context, wait) // whatever goes wrong below, it is looked at again
@@ -239,7 +242,7 @@ internal object HandledCheck {
   private fun show(context: Context, trouble: Trouble) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     Recording.edit(context) { putString(Recording.SHOWN, trouble.name) }
-    changeServiceNotice(context, trouble)
+    changeServiceNotice(context)
     val (title, body) = words(context, trouble)
     val manager = notices(context)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_HIGH))
@@ -274,27 +277,34 @@ internal object HandledCheck {
   private fun serviceNotice(context: Context): StatusBarNotification? =
     notices(context).activeNotifications.firstOrNull { it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 }
 
-  private fun changeServiceNotice(context: Context, trouble: Trouble) {
+  /**
+   * It only says that nothing is recorded, in words of its own: why, and what helps, stands in the notice the person was
+   * alerted with (Android test 1fd44bb: two notices with the same text).
+   */
+  private fun changeServiceNotice(context: Context) {
     val notice = serviceNotice(context) ?: return
-    val (title, body) = words(context, trouble)
+    val title = Recording.text(context, Recording.SERVICE_TITLE) ?: context.getString(R.string.tracking_restart_service_title)
+    val body = Recording.text(context, Recording.SERVICE_BODY) ?: context.getString(R.string.tracking_restart_service_body)
     val old = notice.notification.extras
-    if (old.getCharSequence(Notification.EXTRA_TEXT)?.toString() == body) return
-    // from one trouble to another: what stands there is not the service's own
-    if (Trouble.entries.none { words(context, it).second == old.getCharSequence(Notification.EXTRA_TEXT)?.toString() }) Recording.edit(context) {
+    val changed = old.getBoolean(NOT_RECORDING)
+    if (changed && old.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title) return
+    // changed already, only the language is another one: what stands there is not the service's own
+    if (!changed) Recording.edit(context) {
       putString(Recording.OLD_TITLE, old.getCharSequence(Notification.EXTRA_TITLE)?.toString())
       putString(Recording.OLD_BODY, old.getCharSequence(Notification.EXTRA_TEXT)?.toString())
     }
-    write(context, notice, title, body)
+    write(context, notice, title, body, notRecording = true)
   }
 
   private fun putServiceNoticeBack(context: Context) {
     val notice = serviceNotice(context) ?: return
     val title = Recording.text(context, Recording.OLD_TITLE) ?: return
-    write(context, notice, title, Recording.text(context, Recording.OLD_BODY) ?: return)
+    write(context, notice, title, Recording.text(context, Recording.OLD_BODY) ?: return, notRecording = false)
   }
 
-  private fun write(context: Context, notice: StatusBarNotification, title: String, body: String) {
-    val changed = Notification.Builder.recoverBuilder(context, notice.notification).setContentTitle(title).setContentText(body).build()
+  private fun write(context: Context, notice: StatusBarNotification, title: String, body: String, notRecording: Boolean) {
+    val changed = Notification.Builder.recoverBuilder(context, notice.notification).setContentTitle(title).setContentText(body)
+      .addExtras(Bundle().apply { putBoolean(NOT_RECORDING, notRecording) }).build()
     notices(context).notify(notice.tag, notice.id, changed)
   }
 

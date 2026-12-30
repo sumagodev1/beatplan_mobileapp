@@ -96,7 +96,7 @@ export type BackgroundSample = {
 /** `unknown`: the system did not answer (then `running` is false and says nothing). */
 export type BackgroundStatus = { running: boolean; unknown?: true; provider: BackgroundSample['provider']; lastError?: string | null };
 
-export type RecordingNotices = { title: string; body: string; waitMs: number; off: { title: string; body: string }; permission: string };
+export type RecordingNotices = { title: string; body: string; waitMs: number; off: { title: string; body: string }; permission: string; /** What the notice of the running recording says meanwhile. */ service: { title: string; body: string } };
 export interface BackgroundLocationAdapter {
   readonly provider: BackgroundSample['provider'];
   /** Never runs in this build, and why (shown as the tracker's reason); absent = it can run. */

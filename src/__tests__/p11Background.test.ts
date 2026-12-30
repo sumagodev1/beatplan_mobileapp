@@ -4,13 +4,14 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, engine, repos, useApp } from '../core/app';
+import i18n from '../i18n';
 import { getDb } from '../core/db/database';
 import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { createMockAdapters } from '../core/native/mocks';
-import { setNativeAdapters } from '../core/native/registry';
+import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { FileUploadQueue } from '../core/fieldwork/files';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
@@ -159,6 +160,57 @@ it('the server still misses a consent the phone has (given offline, waiting): th
   }
   expect(calls.filter((c) => c === 'trackingBatch')).toHaveLength(3);
   expect(calls.filter((c) => c === 'trackingConfig')).toHaveLength(1);
+});
+
+describe('the tracking policy changes while the app is behind the screen (Android test 1fd44bb)', () => {
+  const local = () => (native().push as unknown as { local: { title: string; body: string; data?: Record<string, unknown> }[] }).local;
+  const NEW_POLICY = { ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, policyHash: 'h2', accepted: false, acceptedAt: null } } as TrackingConfig;
+  const refused = async () => { throw new ApiError('CONSENT_REQUIRED', 'consent', false, { disclosureVersion: 'v1', policyHash: 'h2' } as never); };
+  const deliverDue = async () => {
+    await trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: Date.now() - 16 * 60_000, retryAt: null } as never));
+    await deliverSamples([point()]);
+    await settle();
+  };
+  beforeEach(() => { local().length = 0; });
+
+  it('a new consent is needed: recording stops and the person is told once', async () => {
+    actions.onAppState('background');
+    answers.set('trackingBatch', refused);
+    answers.set('trackingConfig', async () => NEW_POLICY);
+    await deliverDue();
+    expect(os.registered).toBe(false);
+    expect(local().map((n) => [n.body, n.data?.eventCode, n.data?.route])).toEqual([[i18n.t('tracking.consentAgain'), 'TRACKING_OFF', 'attendance']]);
+    await actions.syncTracking();
+    await deliverDue();
+    expect(local()).toHaveLength(1);
+  });
+  it('the organization switched tracking off: told with that reason', async () => {
+    actions.onAppState('background');
+    const off = { ...CONFIG, mode: 'DISABLED', active: false, inactiveReason: 'MODE_DISABLED' } as TrackingConfig;
+    answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'MODE_DISABLED' }));
+    answers.set('trackingConfig', async () => off);
+    await deliverDue();
+    expect(os.registered).toBe(false);
+    expect(local().map((n) => n.body)).toEqual([i18n.t('tracking.reason.MODE_DISABLED')]);
+  });
+  it('in front nothing is announced: the screen says it', async () => {
+    answers.set('trackingConfig', async () => NEW_POLICY);
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect(os.registered).toBe(false);
+    expect(local()).toEqual([]);
+  });
+  it('the new policy could not be read: asked again with the next upload, and then recording stops', async () => {
+    actions.onAppState('background');
+    answers.set('trackingBatch', refused);
+    answers.set('trackingConfig', async () => { throw new ApiError('NETWORK_ERROR', 'no', true); });
+    await deliverDue();
+    expect(os.registered).toBe(true);
+    answers.set('trackingConfig', async () => NEW_POLICY);
+    await deliverDue();
+    expect(os.registered).toBe(false);
+    expect(local()).toHaveLength(1);
+  });
 });
 
 it('back in front everything is read at once, also when a push-only run is still on its way', async () => {
