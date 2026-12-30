@@ -411,6 +411,9 @@ export class GpsBuffer {
         }
         // Kept with the SAME batch id; the next try waits (P10-S8: no try on every point while offline).
         await this.withState(async (st) => {
+          // P11-C82: somebody else is signed in at the server. Nothing is wrong with the points or the connection: no
+          // pause, so they go as soon as their own person is there.
+          if (codeOf(e) === 'PERSON_MISMATCH') return { next: { ...st, lastError: codeOf(e) }, out: null };
           const failures = (st.failures ?? 0) + 1;
           return { next: { ...st, lastError: codeOf(e), failures, retryAt: this.deps.now() + retryPauseMs(failures) }, out: null };
         });

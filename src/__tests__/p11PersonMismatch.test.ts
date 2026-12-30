@@ -10,7 +10,7 @@ import { raiseSessionNumber } from '../core/api/refreshTurn';
 import { ApiError } from '../core/api/types';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
 import { getDb } from '../core/db/database';
-import { MemorySampleStore } from '../core/tracking/buffer';
+import { GpsBuffer, MemorySampleStore } from '../core/tracking/buffer';
 import { stopApp } from '../testing/stopApp';
 import { warmUpReactNative } from '../testing/warmUp';
 
@@ -90,7 +90,10 @@ it('positions: the batch stays with its id and goes again; it is never taken for
   await actions.uploadGps(true);
   expect(send.mock.calls[0]![0]).toMatchObject({ forUserId: me() });
   expect(await mem.count()).toBe(1);
-  await actions.uploadGps(true);
+  // no pause: the next upload that is due goes, nobody has to press "Send now"
+  const paused = await mem.getState();
+  expect([paused.failures ?? 0, paused.retryAt ?? null, paused.lastError]).toEqual([0, null, 'PERSON_MISMATCH']);
+  await actions.uploadGps();
   expect(send.mock.calls[1]![0].batchId).toBe(send.mock.calls[0]![0].batchId);
   expect(await mem.count()).toBe(0);
 });
@@ -189,6 +192,19 @@ describe('the server was set back since the bootstrap was read', () => {
     await expect(sendNamed({ capabilities: ['FOR_USER_ID'] }, 'A', send)).rejects.toMatchObject({ code: 'CONFLICT', retryable: true });
     expect(send).toHaveBeenCalledTimes(1);
   });
+});
+
+it('positions: a pause that a broken connection began stays as it was', async () => {
+  const mem = new MemorySampleStore();
+  let now = Date.parse('2026-12-30T06:00:00.000Z');
+  const buffer = new GpsBuffer(mem, { now: () => now, uuid: () => 'b-1' });
+  await mem.append([{ t: new Date(now).toISOString(), ...LOC, acc: 10, speed: 0, heading: null, isMock: false, battery: 80, provider: 'mock' } as never]);
+  await buffer.upload(async () => { throw new ApiError('NETWORK_ERROR', 'x', true); }, 'mock');
+  const before = await mem.getState();
+  expect(before.failures).toBe(1);
+  now += 1_000;
+  await buffer.upload(async () => { throw mismatch(); }, 'mock');
+  expect(await mem.getState()).toEqual({ ...before, lastError: 'PERSON_MISMATCH' });
 });
 
 it('the mock refuses the work of somebody else before anything is stored, and takes it without a name as before', async () => {
