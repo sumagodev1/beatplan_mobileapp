@@ -11,7 +11,9 @@ import { ApiError } from '../core/api/types';
 import { MemorySampleStore, type BatchAnswer } from '../core/tracking/buffer';
 import { clearHeadlessBlock, configureHeadless, deliverHeadless, type HeadlessDeps } from '../core/tracking/headless';
 import { handledWaitMs } from '../core/tracking/readingPlan';
-import { configureTrackingSink, loadTrackingWindow, noticeSwitchedOff, openTrackingWindow, saveOffText, saveReopenText, saveTrackingWindow, takeBackRecordingNotice, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
+import { kv } from '../core/storage';
+import { recordingUntil } from '../core/tracking/tracker';
+import { configureTrackingSink, handleLocationError, loadTrackingWindow, noticeSwitchedOff, openTrackingWindow, saveOffText, saveReopenText, saveTrackingWindow, takeBackRecordingNotice, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
 
 declare const __dirname: string;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -183,9 +185,14 @@ describe('the app is still closed: when its notice goes', () => {
     expect(seen()).toEqual([]);
   });
   it('the hours are over: gone', async () => {
-    await saveTrackingWindow({ active: true, until: Date.now() - 1, userId: 'u-1' });
+    await saveTrackingWindow({ active: true, until: Date.now() - 1, userId: 'u-1', overAtEnd: true });
     await deliver();
     expect(seen()).toEqual([]);
+  });
+  it('a window of a build that did not note what comes after its end: the notice stays', async () => {
+    await saveTrackingWindow({ active: true, until: Date.now() - 1, userId: 'u-1' });
+    await deliver();
+    expect(seen()).toEqual(['open the app']);
   });
   it('a consent is missing: that notice takes its place and stays with a late position', async () => {
     await saveOffText('T', { CONSENT_REQUIRED: 'agree', MODE_DISABLED: 'off' });
@@ -199,7 +206,9 @@ describe('the app is still closed: when its notice goes', () => {
     Object.assign(mocks.background, { serviceRunning: () => new Promise<boolean>((r) => { go = r; }) });
     const old = takeBackRecordingNotice('RUNS');
     await new Promise((r) => setTimeout(r, 20));
+    await saveTrackingWindow({ active: false, until: null, userId: 'u-1' });
     await noticeSwitchedOff('MODE_DISABLED');
+    await open();
     go(true);
     await old;
     expect(seen()).toHaveLength(1);
@@ -213,6 +222,134 @@ describe('the app is still closed: when its notice goes', () => {
     expect(seen()).toEqual([]);
     await deliver();
     expect(dismiss).toHaveBeenCalledTimes(2); // nothing there any more: the system is not asked
+  });
+});
+
+describe('one place for several reasons: the more important one stays (review of efd5a02)', () => {
+  const seen = () => [...mocks.push.shown.values()];
+  beforeEach(async () => {
+    await saveReopenText({ title: 'T', body: 'open the app' });
+    await saveOffText('T', { CONSENT_REQUIRED: 'agree', MODE_DISABLED: 'off' });
+    await open();
+    running = false;
+  });
+  const refuse = async (off: 'CONSENT_REQUIRED' | 'MODE_DISABLED' = 'CONSENT_REQUIRED') => {
+    await saveTrackingWindow({ active: false, until: null, userId: 'u-1' });
+    await noticeSwitchedOff(off);
+  };
+  it('the consent is refused while "open the app" is being written: "agree"', async () => {
+    const real = kv.getJSON;
+    const read = jest.spyOn(kv, 'getJSON').mockImplementation(async (k: string) => {
+      if (k === 'tracking.reopenText') await refuse();
+      return real.call(kv, k) as never;
+    });
+    try {
+      await deliver();
+    } finally { read.mockRestore(); }
+    expect(seen()).toEqual(['agree']);
+  });
+  it('closed for another reason in that moment: nothing is said, and the next time it is said after all', async () => {
+    const real = kv.getJSON;
+    const read = jest.spyOn(kv, 'getJSON').mockImplementation(async (k: string) => {
+      if (k === 'tracking.reopenText') await saveTrackingWindow({ active: false, until: null, userId: 'u-1' });
+      return real.call(kv, k) as never;
+    });
+    try {
+      await deliver();
+    } finally { read.mockRestore(); }
+    expect(seen()).toEqual([]);
+    await open();
+    await deliver();
+    expect(seen()).toEqual(['open the app']);
+  });
+  it('"location is off" does not take the place of a missing consent; without one it is said', async () => {
+    mocks.permissions.set('location', { state: 'denied', canAskAgain: false });
+    await refuse();
+    await handleLocationError();
+    expect(seen()).toEqual(['agree']);
+    await takeBackRecordingNotice('DAY_OVER');
+    await handleLocationError();
+    expect(seen()).toHaveLength(1);
+    expect(seen()).not.toEqual(['agree']);
+  });
+  it('location allowed again takes only "location is off" away', async () => {
+    mocks.permissions.set('location', { state: 'denied', canAskAgain: false });
+    await handleLocationError();
+    await takeBackRecordingNotice('ALLOWED');
+    expect(seen()).toHaveLength(1); // not allowed yet
+    mocks.permissions.set('location', { state: 'granted', canAskAgain: true });
+    await takeBackRecordingNotice('ALLOWED');
+    expect(seen()).toEqual([]);
+    await refuse();
+    await takeBackRecordingNotice('ALLOWED');
+    expect(seen()).toEqual(['agree']);
+  });
+  it('the Android check after a restart has told the person already: the app does not say it a second time', async () => {
+    Object.assign(mocks.background, { handledNoticeShown: async () => true });
+    await deliver();
+    expect(seen()).toEqual([]);
+    const src = readFileSync(`${root}/modules/tracking-restart/android/src/main/java/com/sumago/beatplan/trackingrestart/HandledCheck.kt`, 'utf8');
+    expect(src).toMatch(/private fun show\([\s\S]*?manager\.cancel\(APP_NOTICE, 0\)[\s\S]*?manager\.notify\(/);
+    const id = (s: string, re: RegExp) => re.exec(s)?.[1];
+    expect(id(src, /APP_NOTICE = "([^"]+)"/)).toBe(id(readFileSync(`${root}/src/core/tracking/sink.ts`, 'utf8'), /NOTICE_ID = '([^']+)'/));
+  });
+});
+
+describe('night shift with the app closed', () => {
+  const seen = () => [...mocks.push.shown.values()];
+  const NOW = Date.parse('2026-12-22T23:10:00+05:30');
+  const cfg = (more: object) => ({ mode: 'LIVE', trackingDays: 'ALL_DAYS', trackingStart: null, trackingEnd: null, workWindowOnly: true, consent: { required: false, accepted: true }, ...more }) as never;
+  const day = { checkInAt: '2026-12-22T16:30:00Z', checkOutAt: null };
+  let now = NOW;
+  const start = async (more: object) => {
+    now = NOW;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    await saveReopenText({ title: 'T', body: 'open the app' });
+    const end = recordingUntil(cfg(more), day, { startFieldWorkStep: false, now: new Date(now), timeZone: 'Asia/Kolkata' });
+    await openTrackingWindow({ until: end.until, overAtEnd: end.over, userId: 'u-1', from: null });
+  };
+  const at = async (time: string) => {
+    now = Date.parse(`${time}:00+05:30`);
+    await deliverHeadless([{ ...point(), t: new Date(now).toISOString() }]);
+  };
+  it.each([['no hours', {}], ['hours 22:00-06:00', { trackingStart: '22:00', trackingEnd: '06:00' }]])('%s: goes on over midnight, every position is kept, nobody is told', async (_n, more) => {
+    await start(more);
+    for (const t of ['2026-12-22T23:50', '2026-12-23T00:01', '2026-12-23T00:20', '2026-12-23T05:50']) await at(t);
+    expect(await store.count()).toBe(0); // all of them were sent
+    expect((await loadTrackingWindow()).active).toBe(true);
+    expect([stopped.mock.calls.length, seen()]).toEqual([0, []]);
+    expect(until.at(-1)).toBeGreaterThan(now); // also after a restart of the phone at night
+  });
+  it('the service is gone before midnight: "open the app" stays after it', async () => {
+    await start({ trackingStart: '22:00', trackingEnd: '06:00' });
+    running = false;
+    await at('2026-12-22T23:50');
+    await at('2026-12-23T00:10');
+    expect(seen()).toEqual(['open the app']);
+    await at('2026-12-23T06:01');
+    expect(seen()).toEqual([]);
+  });
+  it('the hours end: recording stops, nobody is told', async () => {
+    await start({ trackingStart: '22:00', trackingEnd: '06:00' });
+    await at('2026-12-23T06:01');
+    expect([(await loadTrackingWindow()).active, stopped.mock.calls.length > 0, seen()]).toEqual([false, true, []]);
+  });
+  it('a day left open without hours: after the second midnight it stops, and the person is told once', async () => {
+    await start({});
+    await at('2026-12-24T00:01');
+    expect((await loadTrackingWindow()).active).toBe(false);
+    expect(seen()).toEqual(['open the app']);
+    await at('2026-12-24T00:05');
+    expect(mocks.push.local).toHaveLength(1);
+  });
+  it.each([['nobody is signed in', async () => void (user = null)], ['the server closed the day', async () => void (answer = CLOSED)]])('…but not when %s', async (_n, arrange) => {
+    await start({});
+    await at('2026-12-23T23:50');
+    await store.append([{ ...point(), t: new Date(now).toISOString() }] as never);
+    await store.setState({ ...(await store.getState()), lastSentAt: now - 16 * 60_000 });
+    await arrange();
+    await at('2026-12-24T00:01');
+    expect(seen()).toEqual([]);
   });
 });
 

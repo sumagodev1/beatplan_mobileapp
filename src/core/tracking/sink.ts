@@ -35,8 +35,10 @@ export const TRACKING_WINDOW_KEY = 'tracking.window';
  * true time, so on such a phone they look older than `openedAt`. `delivered`: positions came since the opening.
  * `openedBefore`: the opening on the clock as it was before it was set back (the latest, if that happened more than once).
  * `everyMs` (P11-M106): the policy's interval the system's readings are thinned out to (readingPlan.ts); null: all count.
+ * `overAtEnd`: at `until` there is nothing more to record (recordingUntil); false: the day goes on, and stopping there has
+ * to be said; null: opened by a build that did not ask.
  */
-export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean; openedBefore?: number | null; everyMs?: number | null };
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean; openedBefore?: number | null; everyMs?: number | null; overAtEnd?: boolean | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -102,7 +104,7 @@ export async function closeTrackingWindow(w: TrackingWindow): Promise<boolean> {
  * after it was switched on count — the system hands over its last known position first, which may come from a signed-out
  * time, a stop or the night. A window that is still open (an app restart, a new policy) keeps the moment it opened.
  */
-export async function openTrackingWindow(w: { until: number | null; userId: string | null; from: number | null; clockOffsetMs?: number | null; everyMs?: number | null }): Promise<{ opened: boolean }> {
+export async function openTrackingWindow(w: { until: number | null; userId: string | null; from: number | null; clockOffsetMs?: number | null; everyMs?: number | null; overAtEnd?: boolean | null }): Promise<{ opened: boolean }> {
   const now = Date.now();
   let opened = false;
   await changeWindow((saved) => {
@@ -112,7 +114,7 @@ export async function openTrackingWindow(w: { until: number | null; userId: stri
     if (!goesOn) openedHere = performance.now();
     const aheadMs = typeof w.clockOffsetMs === 'number' ? Math.max(0, w.clockOffsetMs) : goesOn ? (before.aheadMs ?? 0) : 0;
     opened = !goesOn;
-    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true, openedBefore: goesOn ? (before.openedBefore ?? null) : null, everyMs: w.everyMs ?? null };
+    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true, openedBefore: goesOn ? (before.openedBefore ?? null) : null, everyMs: w.everyMs ?? null, overAtEnd: w.overAtEnd ?? null };
   });
   return { opened };
 }
@@ -178,7 +180,7 @@ export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
   return w && typeof w.active === 'boolean'
-    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true, openedBefore: typeof w.openedBefore === 'number' ? w.openedBefore : null, everyMs: typeof w.everyMs === 'number' ? w.everyMs : null }
+    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true, openedBefore: typeof w.openedBefore === 'number' ? w.openedBefore : null, everyMs: typeof w.everyMs === 'number' ? w.everyMs : null, overAtEnd: typeof w.overAtEnd === 'boolean' ? w.overAtEnd : null }
     : { active: false, until: null, userId: null };
 }
 
@@ -275,42 +277,57 @@ async function persist(samples: readonly BackgroundSample[], now: number, asked:
   if (asked && everyMs !== null && inside.length) await startPlan(inside[0]!, w, everyMs);
   const windowEnded = !w.active || (w.until !== null && now >= w.until);
   if (windowEnded) {
-    await saveTrackingWindow({ active: false, until: w.until, userId: w.userId ?? null });
+    await saveTrackingWindow({ active: false, until: w.until, userId: w.userId ?? null, overAtEnd: w.overAtEnd ?? null });
     await stopUpdates();
   }
   return { stored, windowEnded, notDue };
 }
 
 /**
- * The phone's own notices about recording (switched off, paused, open the app) share one place: a new one replaces the
- * old, and it goes once it is not true any more (Android test of 791043d: "is not being recorded" stayed beside "is
+ * The notices the app itself writes about recording (switched off, paused, open the app) share one place: a new one
+ * replaces the old. The Android check after a restart writes its own (HandledCheck.kt); it takes this one away, and this
+ * one is not written while that one is shown. It goes once it is not true any more (Android test of 791043d: "is not being recorded" stayed beside "is
  * recording your work route"). The notice of the recording service itself is another one and is never touched here.
  */
 const NOTICE_ID = 'beatplan-recording';
+/** Which one is shown: a missing consent is what the person has to do first, "open the app" or "location is off" never take its place. */
+type NoticeKind = SwitchedOff | 'PAUSED' | 'REOPEN';
 const NOTICE_SHOWN_KEY = 'tracking.noticeShown';
+const noticeShown = () => kv.getItem(NOTICE_SHOWN_KEY).catch(() => null);
 let noticeNo = 0;
-let noticeTail: Promise<void> = Promise.resolve();
-function noticeTurn(fn: () => Promise<void>): Promise<void> {
+let noticeTail: Promise<unknown> = Promise.resolve();
+function noticeTurn<T>(fn: () => Promise<T>): Promise<T> {
   const mine = noticeTail.then(fn);
   noticeTail = mine.catch(() => undefined);
   return mine;
 }
-function sayAboutRecording(title: string, body: string, data: PushData): Promise<void> {
-  noticeNo += 1;
+/** `still`: is it true now, directly before it is said? What was read before may have changed meanwhile. */
+function sayAboutRecording(kind: NoticeKind, title: string, body: string, data: PushData, still: () => Promise<boolean> = async () => true): Promise<boolean> {
   return noticeTurn(async () => {
-    await kv.setItem(NOTICE_SHOWN_KEY, '1').catch(() => undefined);
+    if ((kind === 'PAUSED' || kind === 'REOPEN') && (await noticeShown()) === 'CONSENT_REQUIRED') return false;
+    if (!(await still())) return false;
+    noticeNo += 1;
+    await kv.setItem(NOTICE_SHOWN_KEY, kind).catch(() => undefined);
     await native().push.notifyLocal(title, body, data, NOTICE_ID);
+    return true;
   });
 }
 /**
  * Takes that notice away. RUNS: only if recording really does — on Android the service, not just the request for it; else
- * it stays and the next decision tries again. A notice said meanwhile stays.
+ * it stays and the next decision tries again. DAY_OVER: nothing more to record. ALLOWED: only "location is off", when it
+ * is allowed again (something else may still stop recording). A notice said meanwhile stays.
  */
-export async function takeBackRecordingNotice(why: 'RUNS' | 'DAY_OVER' | 'SIGNED_OUT'): Promise<void> {
+export async function takeBackRecordingNotice(why: 'RUNS' | 'DAY_OVER' | 'ALLOWED' | 'SIGNED_OUT'): Promise<void> {
   const no = noticeNo;
   await noticeTail;
+  const shown = await noticeShown();
   // the sign-out may already have cleared the mark
-  if (why !== 'SIGNED_OUT' && !(await kv.getItem(NOTICE_SHOWN_KEY).catch(() => null))) return;
+  if (why !== 'SIGNED_OUT' && !shown) return;
+  if (why === 'ALLOWED') {
+    if (shown !== 'PAUSED') return;
+    const perm = await native().permissions.status('location').catch(() => null);
+    if (perm?.state !== 'granted' && perm?.state !== 'reduced') return;
+  }
   if (why === 'RUNS') {
     const bg = native().background;
     if (bg.serviceRunning && !(await bg.serviceRunning(SERVICE_WAIT_MS).catch(() => false))) return;
@@ -351,7 +368,7 @@ const OFF_ROUTE: Record<SwitchedOff, string> = { CONSENT_REQUIRED: 'location-dis
 export async function noticeSwitchedOff(off: SwitchedOff): Promise<void> {
   const text = await kv.getJSON<{ title: string; body: Partial<Record<SwitchedOff, string>> }>(OFF_TEXT_KEY).catch(() => null);
   const body = text?.body?.[off] ?? 'Your location is not being recorded. Please open the app.';
-  await sayAboutRecording(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: OFF_ROUTE[off], params: {} });
+  await sayAboutRecording(off, text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: OFF_ROUTE[off], params: {} }, async () => !(await loadTrackingWindow()).active);
 }
 /** Android brings the service back a moment after it ended the app; after that long it does not come. */
 const SERVICE_WAIT_MS = 5000;
@@ -372,13 +389,26 @@ export async function noticeServiceGone(): Promise<boolean> {
   // decided on what is true now: the day may have been closed while waiting
   const w = await loadTrackingWindow();
   if (noticed || !w.active || (w.until !== null && Date.now() >= w.until)) return false;
+  // the Android check after a restart has said it, with the reason if it knows one
+  if (await n.background.handledNoticeShown?.().catch(() => false)) return false;
+  const said = await sayReopen(async () => (await loadTrackingWindow()).active);
+  if (said) await kv.setItem(REOPEN_NOTICED_KEY, '1').catch(() => undefined);
+  return said;
+}
+/**
+ * Recording has ended although the day goes on, and it cannot begin again by itself: the system refuses a start from
+ * behind the screen, or the window reached its last end with the app closed. Told once, not when it runs again meanwhile.
+ */
+export async function noticeStandsStill(): Promise<boolean> {
+  if ((await noticeShown()) === 'REOPEN') return false;
+  return sayReopen(async () => !(await loadTrackingWindow()).active);
+}
+async function sayReopen(still: () => Promise<boolean>): Promise<boolean> {
   const text = (await kv.getJSON<{ title: string; body: string }>(REOPEN_TEXT_KEY).catch(() => null)) ?? {
     title: 'Beatplan',
     body: 'Open the app so your day goes on being recorded.',
   };
-  await kv.setItem(REOPEN_NOTICED_KEY, '1').catch(() => undefined);
-  await sayAboutRecording(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_REOPEN', route: 'attendance', params: {} }).catch(() => undefined);
-  return true;
+  return sayAboutRecording('REOPEN', text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_REOPEN', route: 'attendance', params: {} }, still).catch(() => false);
 }
 export async function forgetServiceNotice(): Promise<void> {
   await kv.removeItem(REOPEN_NOTICED_KEY).catch(() => undefined);
@@ -399,6 +429,6 @@ export async function handleLocationError(): Promise<boolean> {
     title: 'Beatplan',
     body: 'Location is off — tracking paused. Allow location to resume.',
   };
-  await sayAboutRecording(text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_PAUSED', route: 'permissions', params: {} }).catch(() => undefined);
+  await sayAboutRecording('PAUSED', text.title, text.body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_PAUSED', route: 'permissions', params: {} }).catch(() => undefined);
   return true;
 }

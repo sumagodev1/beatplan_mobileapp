@@ -29,6 +29,8 @@ import com.google.android.gms.location.Priority
 private const val TAG = "TrackingRestart"
 private const val CHANNEL = "beatplan.recording"
 private const val NOTICE_ID = 0x42505254
+/** The app's own notice about recording (NOTICE_ID in src/core/tracking/sink.ts); expo-notifications shows it with this tag and id 0. */
+private const val APP_NOTICE = "beatplan-recording"
 /** On the service's notice: its words are ours at the moment. */
 private const val NOT_RECORDING = "beatplan.notRecording"
 private const val LOOK_MS = 20_000L
@@ -245,6 +247,7 @@ internal object HandledCheck {
     changeServiceNotice(context)
     val (title, body) = words(context, trouble)
     val manager = notices(context)
+    manager.cancel(APP_NOTICE, 0) // the app's own "open the app": one of the two is enough
     manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_HIGH))
     val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
       ?.let { PendingIntent.getActivity(context, NOTICE_ID, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
@@ -261,6 +264,9 @@ internal object HandledCheck {
     )
     Log.w(TAG, "Recording does not work, the person is told: $trouble")
   }
+
+  /** Has the person been told here, and is it still so? Also when they swiped the notice away: the app does not say it again. */
+  fun noticeShown(context: Context): Boolean = Recording.shown(context) != null
 
   /** The app's words in the person's language; a build before this one has not left any: the phone's language. */
   private fun words(context: Context, trouble: Trouble): Pair<String, String> {

@@ -77,7 +77,7 @@ export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZon
     const [nh, nm] = parts.time.split(':').map(Number);
     let delta = ((h! * 60 + m!) - (nh! * 60 + nm!)) * 60_000;
     if (delta <= 0) delta += 24 * 60 * 60_000;
-    return now.getTime() + delta;
+    return now.getTime() - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds() + delta; // the edge itself, not up to a minute after it
   });
   return Math.min(...edges);
 }
@@ -96,4 +96,23 @@ export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone
   }
   const all = [edge, midnight].filter((x): x is number => x !== null);
   return all.length ? Math.min(...all) : null;
+}
+
+/**
+ * Until when recording may go on without the app deciding again: not the next edge of the hours or midnight itself, but
+ * the first of them after which this same rule says no. An open night shift goes on over midnight: the updates must not
+ * stop there, because Android (and expo-location) refuse to start them again while the app is behind the screen.
+ * Over at most one midnight (a check-out that was forgotten with the app closed does not record for days): then `over`
+ * is false, the day still wants to be recorded, and whoever stops there has to say so.
+ */
+export function recordingUntil(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): { until: number | null; over: boolean } {
+  let midnights = 0;
+  let at = trackingUntil(config, opts.now, opts.timeZone);
+  while (at !== null) {
+    const after = new Date(at + 1000);
+    if (!trackingDecision(config, day, { ...opts, now: after }).run) return { until: at, over: true };
+    if (zonedParts(new Date(at).toISOString(), opts.timeZone)?.time === '00:00' && ++midnights > 1) return { until: at, over: false };
+    at = trackingUntil(config, after, opts.timeZone);
+  }
+  return { until: null, over: false };
 }

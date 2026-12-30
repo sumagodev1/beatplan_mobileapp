@@ -105,12 +105,12 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeStandsStill, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
-import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
+import { backgroundConfigFor, nextWindowEdge, recordingUntil, trackingDecision } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
 import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
@@ -5256,6 +5256,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     await applyRouteSharing(null);
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
     await stopTrackerInTurn('NO_CONFIG');
+    void takeBackRecordingNotice('DAY_OVER'); // this person is not recorded (any more)
     return;
   }
   const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
@@ -6177,21 +6178,23 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   listenToBackground();
   const s = get();
   if (sessionEnding) return stopTracker('LOGGED_OUT', turn);
-  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG', turn);
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) {
+    await stopTracker('NO_CONFIG', turn);
+    if (s.session !== 'unknown') void takeBackRecordingNotice('DAY_OVER');
+    return;
+  }
   // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
   const read = await actions.workingDay().then((w) => w.day, () => undefined);
   const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
-    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
-    now: new Date(),
-    timeZone: orgTimeZone(s.bootstrap, s.me),
-  });
+  const track = a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null;
+  const rule = { startFieldWorkStep: startFieldWorkStep(s.bootstrap), now: new Date(), timeZone: orgTimeZone(s.bootstrap, s.me) };
+  const decision = trackingDecision(s.trackingConfig, track, rule);
   if (!trackingTurnCurrent(turn)) return;
   if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
   if (!decision.run) {
     await stopTracker(decision.reason, turn);
-    if (nothingToRecord(read, decision.reason)) void takeBackRecordingNotice('DAY_OVER');
+    void takeBackRecordingNotice(nothingToRecord(read, decision.reason) ? 'DAY_OVER' : 'ALLOWED');
     return;
   }
   const bg = native().background;
@@ -6207,7 +6210,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
     const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
     if (!trackingTurnCurrent(turn)) return;
-    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
+    const end = recordingUntil(s.trackingConfig, track, { ...rule, now: new Date() });
+    const { opened } = await openTrackingWindow({ until: end.until, overAtEnd: end.over, userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
     await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
       waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
@@ -6240,6 +6244,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (allowed) {
       trackerKey = fg.st.running ? trackerKey : null;
       set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
+      // Android refuses to begin behind the screen: nobody sees Home, so the person is asked to open the app
+      if (!fg.st.running && !fg.st.unknown && !inFront()) void noticeStandsStill().catch(() => undefined);
     } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
   }
   await refreshGpsCounts();

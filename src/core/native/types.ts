@@ -122,6 +122,8 @@ export interface BackgroundLocationAdapter {
   setHandledNotice?(notice: RecordingNotices): Promise<void>;
   /** P11-M105, Android: a delivery of the system was handled. */
   noteHandled?(): Promise<void>;
+  /** P11-M121, Android: is the notice of that check shown? Then the app does not write a second one. */
+  handledNoticeShown?(): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

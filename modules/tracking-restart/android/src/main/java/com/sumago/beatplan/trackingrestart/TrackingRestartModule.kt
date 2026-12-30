@@ -53,6 +53,10 @@ class TrackingRestartModule : Module() {
       HandledCheck.handled(context)
     }
 
+    AsyncFunction("isNoticeShown") {
+      HandledCheck.noticeShown(context)
+    }
+
     /**
      * Is expo-location's service recording in the foreground? Waits up to `waitMs` for it: after the system ended the
      * app it brings the service back itself, a moment later. (Waiting here, because JavaScript timers may stand still.)

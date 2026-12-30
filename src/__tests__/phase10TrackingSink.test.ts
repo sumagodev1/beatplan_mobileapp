@@ -9,7 +9,7 @@ import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { MemorySampleStore, type SampleStore } from '../core/tracking/buffer';
 import { configureTrackingSink, handleLocationError, loadTrackingWindow, persistSamples, saveTrackingWindow, splitByWindow, trackingBuffer, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
-import { trackingUntil } from '../core/tracking/tracker';
+import { recordingUntil, trackingUntil } from '../core/tracking/tracker';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 
 jest.mock('../core/db/database', () => ({ getDb: jest.fn(async () => Promise.reject(new Error('not in this test'))) }));
@@ -117,6 +117,23 @@ describe('window end while JS was paused (M6)', () => {
     expect(trackingUntil(cfg, new Date('2026-12-23T05:00:00Z'), 'Asia/Kolkata')).toBe(Date.parse('2026-12-23T13:30:00Z'));
     // no hours → midnight IST = 18:30Z
     expect(trackingUntil({ trackingStart: null, trackingEnd: null } as unknown as TrackingConfig, new Date('2026-12-23T05:00:00Z'), 'Asia/Kolkata')).toBe(Date.parse('2026-12-23T18:30:00Z'));
+  });
+});
+
+describe('until when an open day may be recorded without the app (night shift)', () => {
+  const ist = (s: string) => Date.parse(`${s}:00+05:30`);
+  const cfg = (more: Partial<TrackingConfig>) => ({ mode: 'LIVE', trackingDays: 'ALL_DAYS', trackingStart: null, trackingEnd: null, workWindowOnly: true, consent: { required: false, accepted: true }, ...more }) as TrackingConfig;
+  const day = { checkInAt: '2026-12-22T17:00:00Z', checkOutAt: null, fieldWorkStartedAt: null };
+  // 22 December 2026 is a Tuesday, 25 a Friday
+  it.each([
+    ['hours 22:00-06:00: over midnight, to their end', { trackingStart: '22:00', trackingEnd: '06:00' }, '2026-12-22T23:10', '2026-12-23T06:00', true],
+    ['no hours: over one midnight, not for days', {}, '2026-12-22T23:10', '2026-12-24T00:00', false],
+    ['hours 09:00-18:00 that do not limit recording: their edges end nothing', { trackingStart: '09:00', trackingEnd: '18:00', workWindowOnly: false }, '2026-12-22T17:10', '2026-12-24T00:00', false],
+    ['hours 09:00-18:00: their end', { trackingStart: '09:00', trackingEnd: '18:00' }, '2026-12-22T17:10', '2026-12-22T18:00', true],
+    ['the next day is no tracking day: midnight', { trackingDays: 'MON_FRI' }, '2026-12-25T23:10', '2026-12-26T00:00', true],
+    ['night hours into a day that is no tracking day: midnight', { trackingStart: '22:00', trackingEnd: '06:00', trackingDays: 'MON_FRI' }, '2026-12-25T23:10', '2026-12-26T00:00', true],
+  ] as const)('%s', (_n, more, now, until, over) => {
+    expect(recordingUntil(cfg(more), day, { startFieldWorkStep: false, now: new Date(ist(now) + 25_300), timeZone: 'Asia/Kolkata' })).toEqual({ until: ist(until), over });
   });
 });
 
