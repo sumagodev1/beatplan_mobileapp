@@ -283,7 +283,7 @@ describe('approval detail', () => {
     expect(screen.getByTestId('approval-record-qty')).toHaveProp('accessibilityLabel', 'Qty: 1,200');
     expect(screen.getByTestId('approval-record-needed_on').props.accessibilityLabel).toMatch(/^Needed on: Sun, 20 Dec,? 2026$/);
     expect(screen.getByTestId('approval-record-approved')).toHaveProp('accessibilityLabel', `Approved: ${tr('common.yes')}`);
-    expect(screen.getByTestId('approval-record-specs')).toHaveProp('accessibilityLabel', `Specs: ${tr('approvals.moreOnWeb')}`);
+    expect(screen.getByTestId('approval-record-specs')).toHaveProp('accessibilityLabel', `Specs: ${tr('approvals.moreOnWeb_phoneOnly')}`);
     expect(screen.getByTestId('approval-record-note')).toHaveProp('accessibilityLabel', `Note: ${tr('forms.noValue')}`);
     expect(box).not.toHaveTextContent(/[{}]|item_name/);
     // known fields first, in form order

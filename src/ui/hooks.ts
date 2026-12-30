@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../core/app';
 import { describeError } from '../core/api/errorText';
-import { formatDate, formatMonth, formatTime } from '../i18n';
+import { formatDate, formatMonth, formatTime, webContext } from '../i18n';
 import type { FieldErrors } from '../validation/schemas';
 
 /** Loads local data and reloads whenever local data changes (dataVersion) — offline-first. */
@@ -39,7 +39,7 @@ export function useErrorText() {
     const shown = params
       ? Object.fromEntries(Object.entries(params).map(([k, v]) => [k, k === 'month' && typeof v === 'string' ? formatMonth(v, i18n.language) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v, i18n.language) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? formatTime(v, i18n.language) : v]))
       : params;
-    const text = t(key, shown);
+    const text = t(key, { ...shown, ...webContext() });
     return text === key ? t('errors.UNKNOWN') : text;
   };
 }

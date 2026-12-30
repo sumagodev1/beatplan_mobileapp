@@ -17,7 +17,7 @@ import {
   cutLayers, DEFAULT_MAP_LAYERS, holdsLayers, MAP_LAYERS, pinsOf, ringsOf, toneOf, withoutPositionCount, type LayerMapAnswer, type MapLayer, type MapLayerAnswer,
 } from '../../core/insights/layerMap';
 import { hasPosition, type MapLine, type MapOutline } from '../../core/map/provider';
-import { formatCount, formatDay } from '../../i18n';
+import { formatCount, formatDay, webContext } from '../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, SectionLabel } from '../components';
 import { AsOfNotice, useCachedRead } from '../fieldwork';
 import { useErrorText } from '../hooks';
@@ -190,13 +190,13 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
       {l.truncated && l.total !== null ? (
         <InfoNotice
           testID={`layer-map-truncated-${l.layer}`}
-          title={t('layerMap.truncated', { layer: name, total: formatCount(l.total, i18n.language), shown: formatCount(shown, i18n.language) })}
+          title={t('layerMap.truncated', { layer: name, total: formatCount(l.total, i18n.language), shown: formatCount(shown, i18n.language), ...webContext() })}
         />
       ) : null}
       {l.stopsHidden ? <Body muted testID={`layer-map-stops-hidden-${l.layer}`}>{t('layerMap.stopsHidden')}</Body> : null}
       {l.clusters?.length ? (
         <>
-          <Body muted testID={`layer-map-clustered-${l.layer}`}>{t('layerMap.clustered')}</Body>
+          <Body muted testID={`layer-map-clustered-${l.layer}`}>{t('layerMap.clustered', webContext())}</Body>
           {l.clusters.map((c, i) => row(`${l.layer}-cluster-${i}`, t('layerMap.cluster', { count: c.count }), null))}
         </>
       ) : null}

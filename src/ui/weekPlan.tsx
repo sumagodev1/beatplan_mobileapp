@@ -15,7 +15,7 @@ import { addDays, dayInfo, localizedName, parseCalendar, parseOrgSettings, weekO
 import { MASTER_LIST } from '../core/masterLists';
 import { canSendForApproval, isLiveItem, planHasWork, latestChangeRequest, sourceBadge, stopsPerDay, UNKNOWN_ITEM_STATE, upcomingWeekPlans, weekPlan, type ClosedPlan, type DayPlan, type Plan, type PlanChangeSummary, type PlanItem, type PlanLoadWarning } from '../core/plans';
 import { label } from '../core/workflow/workflow';
-import { formatClock, formatCount, formatDateTime, formatDay, formatMonth, isSupported, LOCALE_TAG } from '../i18n';
+import { formatClock, formatCount, formatDateTime, formatDay, formatMonth, isSupported, LOCALE_TAG, webContext } from '../i18n';
 import { cancelText } from '../core/ownPlan';
 import type { MyWeekSummary } from '../core/weekSummary';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, SectionLabel } from './components';
@@ -348,7 +348,7 @@ export function UpcomingPlans({ week }: { week: readonly string[] }) {
                 {!online ? <Text style={{ color: theme.textMuted, fontSize: font.sm, textAlign: 'center' }}>{t('plan.upcoming.needsOnline')}</Text> : null}
               </View>
             ) : null}
-            {draftSide && !sendable ? <Text testID={`upcoming-plan-empty-${p.id}`} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('plan.upcoming.empty')}</Text> : null}
+            {draftSide && !sendable ? <Text testID={`upcoming-plan-empty-${p.id}`} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('plan.upcoming.empty', webContext())}</Text> : null}
             <PlanLoadWarnings warnings={p.loadWarnings} testID={`upcoming-plan-warnings-${p.id}`} />
             {p.changeRequests.length ? <ChangeRequestLine change={latestChangeRequest([p])!} testID={`upcoming-plan-change-${p.id}`} /> : null}
             {mine ? <Text testID={`upcoming-plan-result-${p.id}`} style={{ color: mine.ok ? theme.success : theme.danger, fontSize: font.sm }}>{mine.text}</Text> : null}

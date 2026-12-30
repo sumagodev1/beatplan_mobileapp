@@ -4,7 +4,7 @@
  * user's language; nested objects are not dumped as JSON (a "details on the web" note instead).
  */
 import type { TFunction } from 'i18next';
-import { formatDateTime } from '../../i18n';
+import { formatDateTime, webContext } from '../../i18n';
 import { formatNumber } from './FormRenderer';
 import { localize } from './formText';
 import { formatDateValue, formatTimeValue, parseDateValue, parseTimeValue } from './pickers';
@@ -91,6 +91,6 @@ export function recordSummary(data: Record<string, unknown>, rawSchema: unknown,
       const parts = Object.entries(v).filter(([, x]) => x !== null && x !== '').map(([k2, x]) => opts.entry!(key, k2, x));
       value = parts.length && parts.every((x): x is string => typeof x === 'string') ? parts.join(', ') : null;
     } else value = formatScalar(v, fi, lang, t);
-    return { key, label, value: value ?? t('approvals.moreOnWeb'), empty: value === null };
+    return { key, label, value: value ?? t('approvals.moreOnWeb', webContext()), empty: value === null };
   });
 }

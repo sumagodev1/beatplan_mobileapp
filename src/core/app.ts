@@ -12,7 +12,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { Appearance, AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
+import i18n, { setOrgFormat, setTenantTerminology, setWebSignIn } from '../i18n';
 import { env } from '../config/env';
 import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
@@ -97,7 +97,7 @@ import { canDiscard, collapseLeftScope, completionRefusal, isFinalRefusal, leftS
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
-import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
+import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks, webChannelAllowed } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
@@ -392,6 +392,7 @@ useApp.subscribe((s, prev) => {
   if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings || s.bootstrap !== prev.bootstrap || s.me !== prev.me) {
     setOrgFormat(s.bootstrap?.orgSettings ?? null, s.bootstrap || s.me ? orgTimeZone(s.bootstrap, s.me) : null);
   }
+  if (s.bootstrap?.channels !== prev.bootstrap?.channels) setWebSignIn(webChannelAllowed(s.bootstrap));
 });
 const set = useApp.setState;
 const get = useApp.getState;

@@ -860,6 +860,7 @@
     },
     "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
     "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web.",
+    "IMPACT_CONFIRMATION_REQUIRED_phoneOnly": "This change affects planned work and can't be confirmed in the app. Ask your {{manager}}.",
     "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
     "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again.",
     "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
@@ -886,7 +887,8 @@
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
       "APPROVAL_PENDING": "This is already waiting for {{approval}}.",
-      "PLAN_EMPTY": "This plan has no {{visits}} or activities yet, so it was not sent. Add them in the web portal or ask your {{manager}}, then send it. The plan stays a draft until then."
+      "PLAN_EMPTY": "This plan has no {{visits}} or activities yet, so it was not sent. Add them in the web portal or ask your {{manager}}, then send it. The plan stays a draft until then.",
+      "PLAN_EMPTY_phoneOnly": "This plan has no {{visits}} or activities yet, so it was not sent. Ask your {{manager}} to add them, then send it. The plan stays a draft until then."
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough {{leave}} balance for these days.",
@@ -1234,6 +1236,7 @@
     "done": "Done",
     "noMatches": "Nothing matches your search.",
     "unsupported": "This field cannot be filled in this version of the app. Update the app, or fill it on the web.",
+    "unsupported_phoneOnly": "This field cannot be filled in this version of the app. Update the app.",
     "unsupportedType": "Field type: {{type}}",
     "type": {
       "string": "text",
@@ -1460,6 +1463,7 @@
     "boxLabel": "Show requests",
     "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
     "moreOnWeb": "Details on the web",
+    "moreOnWeb_phoneOnly": "Can't be shown in the app",
     "actionsLabel": "Your decision",
     "recordSnapshot": "Shown as submitted for {{approval}}. The record may have changed since.",
     "recordHidden": "You can follow this request, but the record details are not shown to you.",
@@ -1718,7 +1722,8 @@
       "send": "Send for {{approval}}",
       "sent": "Sent to your {{manager}} for {{approval}}.",
       "needsOnline": "Connect to the internet to send the plan.",
-      "empty": "No {{visits}} or activities in this plan yet. Add them in the web portal or ask your {{manager}}; then you can send it for {{approval}}. It stays a draft until then."
+      "empty": "No {{visits}} or activities in this plan yet. Add them in the web portal or ask your {{manager}}; then you can send it for {{approval}}. It stays a draft until then.",
+      "empty_phoneOnly": "No {{visits}} or activities in this plan yet. Ask your {{manager}} to add them; then you can send it for {{approval}}. It stays a draft until then."
     },
     "closed": {
       "title": "Closed plans for this day",
@@ -3203,6 +3208,7 @@
     "total_one": "{{count}} in this layer",
     "total_other": "{{count}} in this layer",
     "clustered": "Too many to show one by one: grouped by area. Zoom in on the web to see each one.",
+    "clustered_phoneOnly": "Too many to show one by one: grouped by area.",
     "without_one": "{{count}} without a saved location",
     "without_other": "{{count}} without a saved location",
     "stops_one": "{{count}} stop",
@@ -3213,6 +3219,7 @@
     "empty": "Nothing to show for this day.",
     "chooseLayers": "Choose at least one layer.",
     "truncated": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown. Zoom in on the map on the web to see everything.",
+    "truncated_phoneOnly": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown.",
     "stopsHidden": "Each {{beat}} is listed without its stops because you don’t have access to {{customers}}.",
     "noAccess": "You don’t have access to this map.",
     "listSame": "The list below has the same places as the map, also those without a location.",
