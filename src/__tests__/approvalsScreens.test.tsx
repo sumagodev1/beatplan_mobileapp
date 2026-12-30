@@ -4,6 +4,8 @@
  * buttons disabled with a message, inbox still readable), conflict and refusal display, legacy offline decisions
  * note, en / hi / mr. Plus the app actions behind them (online-only send, same operationId on retry, server wins).
  */
+import { FormRenderer } from '../ui/forms/FormRenderer';
+import { recordConflictLines } from '../ui/syncGroups';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
 import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
@@ -264,6 +266,44 @@ describe('approval detail', () => {
     render(<ApprovalDetailScreen />);
     await screen.findByTestId('approval-no-action');
     expect(screen.queryByTestId('approval-screen-footer')).toBeNull();
+  });
+
+  it.each(LANGS)('P11-B179 a place that is null as a whole reads "not filled", a required one and one in a repeated group too (%s)', async (lng) => {
+    await setLang(lng);
+    const n = (en: string) => ({ en, hi: en, mr: en });
+    const geo = (key: string, en: string, more: object = {}) => ({ key, type: 'geo', labels: n(en), ...more });
+    const schema = {
+      schemaVersion: 1,
+      fields: [
+        geo('spot', 'Spot'), geo('must', 'Must', { required: true, ui: { maxAccuracyM: 50 } }),
+        { key: 'stops', type: 'repeat', labels: n('Stops'), fields: [geo('at', 'At', { required: true })] },
+      ],
+    };
+    const data = { spot: null, must: null, stops: [{ at: null }] };
+    const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 1, schema } } as unknown as typeof detail;
+    const list = { ...d, form: null } as unknown as typeof detail;
+    for (const x of [d, list]) {
+      jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: x, box: 'mine', fetchedAt: 1 });
+      jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: x });
+      const view = render(<ApprovalDetailScreen />);
+      if (x === d) {
+        expect((await screen.findByTestId('record-spot')).props.accessibilityLabel).toBe(`Spot: ${tr('forms.noValue')}`);
+        expect(screen.getByTestId('record-must').props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
+        expect(within(screen.getByTestId('record-stops')).getByText(tr('forms.noValue'))).toBeTruthy();
+      } else {
+        expect((await screen.findByTestId('approval-record-must')).props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
+      }
+      expect(screen.getByTestId('approval-record')).not.toHaveTextContent(/null|NaN|undefined/);
+      view.unmount();
+    }
+    // every other way the same answers are drawn: read-only, and as an own form with its errors shown
+    for (const mode of [{ readOnly: true }, { reviewMode: true }, { showErrors: true }]) {
+      const view = render(<FormRenderer schema={schema as never} values={data as never} onChange={() => undefined} testIDPrefix="zz" {...mode} />);
+      expect(screen.getByTestId('zz-must')).toBeTruthy();
+      expect(screen.getByTestId('zz')).not.toHaveTextContent(/null|NaN|undefined/);
+      view.unmount();
+    }
+    expect(JSON.stringify(recordConflictLines({ entityKey: 'asset', data: { must: { lat: 1, lng: 2 } } }, { data }, schema as never, lng))).not.toMatch(/NaN|undefined/);
   });
 
   it('record without a usable form: readable labels and formatted values, no raw keys or JSON (MM3)', async () => {
