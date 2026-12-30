@@ -55,7 +55,11 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
     acceptLocationDisclosure: (input, idempotencyKey) =>
       http.request('/mobile/me/location-disclosure', { method: 'POST', body: input, idempotencyKey: idempotencyKey ?? uuid() }),
     syncPush: (operations, meta) =>
-      http.request('/mobile/sync/push', { method: 'POST', body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}) }, idempotencyKey: uuid() }),
+      http.request('/mobile/sync/push', {
+        method: 'POST',
+        body: { operations, ...(meta?.deviceTime ? { deviceTime: meta.deviceTime } : {}), ...(meta?.unsent ? { unsent: meta.unsent } : {}) },
+        idempotencyKey: uuid(),
+      }),
     syncPull: (dataset, cursor) => http.request('/mobile/sync/pull', { query: { dataset, cursor } }),
     publishedForm: (key) => http.request(`/forms/${encodeURIComponent(key)}/published`),
     workForm: (key) => http.request(`/mobile/work-forms/${encodeURIComponent(key)}`),

@@ -206,7 +206,7 @@ const me: Required<Me> = {
   hierarchyFetchedAt: 0,
   employeeProfile: null,
 };
-const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '' };
+const hbIn: Required<HeartbeatInput> = { appVersion: '', appBuild: 1, osVersion: '', pushToken: '', batteryLevel: 1, locationPermission: '', unsent: { operations: 0, files: 0, oldestAt: null } };
 const hbOut: Required<HeartbeatResponse> = { status: 'ACTIVE', wipe: false, configurationVersion: 1, tenantConfigVersion: 1, authzVersion: 1, serverTime: '' };
 const reg: Required<DeviceRegistration> = { deviceId: '', platform: '', model: '', osVersion: '', appVersion: '', appBuild: 1 };
 const pushItem: Required<PushRequestItem> = { operationId: '', entity: 'visit', entityId: '', op: 'ACTION', action: null, payload: {}, baseVersion: null, clientTime: '' };
@@ -1105,7 +1105,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const datasets = spec().paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
     expect(PHASE9_PULL_DATASETS.filter((ds) => !datasets.includes(ds))).toEqual([]);
     // The meta the phone sends next to the operations (PushMeta) is exactly the optional rest of SyncPushRequest.
-    const meta: Required<PushMeta> = { deviceTime: '' };
+    const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null } };
     expect(keysOf('SyncPushRequest')).toEqual(['operations', ...sorted(meta)].sort());
     expect(requiredOf('SyncPushRequest')).toEqual(['operations']);
     expect(PHASE9_PENDING).toEqual({ datasets: [], entities: [], paths: [], errorCodes: [], bootstrapFields: [], pushRequestFields: [] });

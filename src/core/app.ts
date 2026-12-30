@@ -113,7 +113,8 @@ import { notificationPreferencesSchema, parseWith, trackingOf, type Notification
 import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
-import { FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
+import { createUnsentReporter, NOTHING_UNSENT, unsentOf, type UnsentWork } from './unsent';
+import { evidenceStateOf, FileReadError, FileUploadQueue, fileCounts, filesOfRemovedOps, localCopyReleasable, ownerOf, type FileCounts, type FileTransport, type LocalFileRef, type NewFileRef } from './fieldwork/files';
 import {
   cancelOp, changedKeys, correctionOp, entityRecordCreateOp, entityRecordTransitionOp, entityRecordUpdateOp, expenseActionOp, expenseDraftOp, formSubmissionOp,
   leaveRequestOp, taskActionOp, taskProgressOp, type CorrectionInput, type ExpenseDraftInput, type FieldOp, type FormContext, type LeaveInput, type TaskEvidence,
@@ -721,8 +722,13 @@ export const engine = new SyncEngine({
   transport: {
     async push(ops, meta) {
       try {
+        // P11-C51: what stays on the phone besides this push (numbers only; to a server that takes them)
+        const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
-        return (await api.syncPush(ops, meta)).results;
+        const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
+        // the server took these numbers: a heartbeat sends them again only when they differ (a refused op of this push)
+        if (unsent) unsentReporter.confirm(unsent);
+        return results;
       } catch (e) {
         throw asTransportError(e);
       }
@@ -809,6 +815,52 @@ async function pendingWorkOnPhone(): Promise<PendingWork> {
   ]);
   // A comment still on the phone is a change that a logout would lose, like a queued one.
   return { ops: ops + comments, files, samples, drafts, acceptances, ...(no ? { routeNo: true as const } : {}), ...(unknown ? { unknown: true as const } : {}) };
+}
+
+/**
+ * P11-C51: the numbers of what is still on this phone for the office (no contents), or null when a part cannot be read
+ * (then nothing is sent: the server keeps the last numbers). `exclude`: the operations of the push that carries them.
+ */
+async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<UnsentWork | null> {
+  try {
+    const [ops, files, comments, acceptances] = await Promise.all([
+      engine.listOperations(),
+      new SqliteFileRefStore(getDb).listAll(),
+      commentQueue.unsent(),
+      countQueued(),
+    ]);
+    const waitingFiles = files.filter((f) => evidenceStateOf(f) !== 'uploaded');
+    const oldestComment = comments.reduce<number | null>((m, c) => {
+      const t = Date.parse(c.createdAt);
+      return Number.isFinite(t) && (m === null || t < m) ? t : m;
+    }, null);
+    // handed over to the office: on the server already (as in the sign-out question)
+    const outbox = ops.filter((o) => !(handedOver(o) && !handedOverSeen(o)));
+    return unsentOf(outbox, waitingFiles, [{ count: comments.length, oldest: oldestComment }, { count: acceptances, oldest: null }], exclude);
+  } catch {
+    return null;
+  }
+}
+const unsentReporter = createUnsentReporter();
+/** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
+export const UNSENT_SIGN_OUT_WAIT_MS = 3_000;
+/**
+ * P11-C51: before a sign-out, one heartbeat with the numbers that stay on the phone — the session still valid; after
+ * it the phone cannot report any more. A wipe leaves nothing (0). Offline or failed: the server keeps the last report.
+ */
+async function reportUnsentBeforeSignOut(wipe: boolean): Promise<void> {
+  if (get().session !== 'signedIn' || !serverTakesUnsent()) return;
+  const unsent = wipe ? NOTHING_UNSENT : await unsentOnPhone();
+  if (!unsent) return;
+  const report = api
+    .heartbeat({ appVersion: env.appVersion, appBuild: env.buildNumber, osVersion: String(Platform.Version), unsent })
+    .then(() => undefined, () => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([report, new Promise<void>((r) => (timer = setTimeout(r, UNSENT_SIGN_OUT_WAIT_MS)))]);
+  clearTimeout(timer);
+}
+function serverTakesUnsent(): boolean {
+  return serverCan(get().bootstrap, 'UNSENT_COUNTS');
 }
 
 /**
@@ -1889,16 +1941,21 @@ export const actions = {
     if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
     lastHeartbeatAt = now;
     let res;
+    // P11-C51: the numbers of unsent work when they changed since the server last took them (the first time always)
+    const counted = serverTakesUnsent() ? await unsentOnPhone() : null;
+    const unsent = counted ? unsentReporter.next(counted) : undefined;
     try {
       res = await api.heartbeat({
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
         osVersion: String(Platform.Version),
         ...(await devicePermissionReport()),
+        ...(unsent ? { unsent } : {}),
       });
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
     }
+    if (unsent) unsentReporter.confirm(unsent);
     // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
     set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });
     const stored = await kv.getItem(KEYS.configVersion);
@@ -2046,6 +2103,8 @@ export const actions = {
 
   async logout(wipe = true) {
     const rt = await secure.get(KEYS.refreshToken);
+    // P11-C51: the last report while the session is still valid — what stays on the phone (nothing when it is wiped)
+    if (rt && get().online) await reportUnsentBeforeSignOut(wipe);
     if (rt && get().online) void rawApi.logout(rt).catch(() => undefined);
     accessToken = null;
     registerKey = null;
@@ -4301,6 +4360,7 @@ const REVOKE_WIPE_KEYS: WipeKeys = {
 
 function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
+  unsentReporter.reset();
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -4619,7 +4679,7 @@ function withoutDeviceMoment<T extends { deviceAcceptedAt?: string }>(body: T): 
   void _gone;
   return plain;
 }
-function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME'): boolean {
+function serverCan(boot: Bootstrap | null | undefined, capability: 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS'): boolean {
   return Array.isArray(boot?.capabilities) && boot.capabilities.includes(capability);
 }
 type QueuedDisclosure = { accepted: true; textVersion: string; deviceAcceptedAt?: string; idempotencyKey: string };
