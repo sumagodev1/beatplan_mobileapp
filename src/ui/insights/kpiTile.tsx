@@ -31,7 +31,8 @@ export function reasonText(kpi: Pick<KpiValue, 'reason' | 'missingComponents'>, 
   return null;
 }
 
-export function KpiTile({ kpi, currency, testID }: { kpi: KpiValue; currency: string; testID?: string }) {
+/** `web`: may the person sign in on the web (webChannelAllowed)? If not, a comparison shown only there is just not here. */
+export function KpiTile({ kpi, currency, web, testID }: { kpi: KpiValue; currency: string; web: boolean; testID?: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const ctx = useFigureCtx(currency);
@@ -44,7 +45,7 @@ export function KpiTile({ kpi, currency, testID }: { kpi: KpiValue; currency: st
   const hiddenNote = kpi.hiddenPeople && kpi.reason !== 'SCOPE' && kpi.reason !== 'PARTIAL' ? t('insights.hiddenPeopleGps') : null;
   const change = kpi.value !== null ? changeOf(kpi, ctx) : null;
   const before = !change && kpi.previous ? t('insights.previous', { value: tileFigure(kpi.previous, kpi.unit, ctx) }) : null;
-  const webOnly = kpi.value !== null && !change && !before && kpi.previousReason === 'WEB_ONLY' ? t('insights.previousWebOnly') : null;
+  const webOnly = kpi.value !== null && !change && !before && kpi.previousReason === 'WEB_ONLY' ? t(web ? 'insights.previousWebOnly' : 'insights.previousNotHere') : null;
   const late = kpi.value !== null && kpi.changedSinceClosure && kpi.current ? t('insights.changedAfterClosure', { value: tileFigure(kpi.current, kpi.unit, ctx) }) : null;
   const levelColor = kpi.level === 'GOOD' ? theme.success : kpi.level === 'WARN' ? theme.warning : kpi.level === 'LOW' ? theme.danger : theme.text;
   const changeColor = !change || change.good === null ? theme.textMuted : change.good ? theme.success : theme.danger;

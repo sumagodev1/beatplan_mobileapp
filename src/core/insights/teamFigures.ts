@@ -9,7 +9,7 @@
  * open for the caller comes back in `omitted` and is left out without a word (§8.2a).
  */
 import { z } from 'zod';
-import { hasAnyPermission, type AuthzLike } from '../authz';
+import { hasAnyPermission, webChannelAllowed, type AuthzLike } from '../authz';
 import { isModuleEnabled, type ModuleSet } from '../modules';
 import { kpiBreakdownSchema, kpiValuesSchema, type KpiBreakdown, type KpiValues } from './kpi';
 import type { PlaceOptionsQuery } from './calendar';
@@ -20,7 +20,7 @@ export type TeamFigurePeriod = (typeof TEAM_FIGURE_PERIODS)[number];
 export const TEAM_FIGURES_PERMISSIONS = ['dashboard.team.view', 'dashboard.org.view'] as const;
 /** §10 `openReports`: reports and exports stay on the web; only who can open them there is told so. */
 export function hasReportsOnWeb(boot: (AuthzLike & { modules?: ModuleSet }) | null | undefined): boolean {
-  return !!boot && hasAnyPermission(boot, ['report.standard.view']) && isModuleEnabled(boot.modules, 'reports');
+  return !!boot && webChannelAllowed(boot) && hasAnyPermission(boot, ['report.standard.view']) && isModuleEnabled(boot.modules, 'reports');
 }
 /** Until B5 names the template's widgets (DECISIONS P11-M67). */
 export const TEAM_FIGURE_CODES_FALLBACK = ['planned_visits', 'completed_visits', 'pending_visits', 'missed_visits', 'visit_adherence_pct', 'productive_visit_pct', 'distance_travelled'] as const;

@@ -48,7 +48,7 @@ jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 
 const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
 const MANAGER = ['dashboard.team.view', 'portal.mobile.access'];
-const boot = (perms: string[] = MANAGER, over: Record<string, unknown> = {}): Bootstrap => ({ ...demoBootstrap, permissions: perms, authzVersion: 7, ...over }) as unknown as Bootstrap;
+const boot = (perms: string[] = MANAGER, over: Record<string, unknown> = {}): Bootstrap => ({ ...demoBootstrap, permissions: perms, authzVersion: 7, channels: ['WEB', 'MOBILE'], ...over }) as unknown as Bootstrap;
 const NOW = Date.parse('2026-12-29T06:00:00Z');
 const insights = (perms: string[], id = 'u-2') => createMockInsights({ now: () => NOW, user: async () => ({ id, permissions: perms }) });
 const Q = { period: 'THIS_WEEK' as const, teamId: null };
@@ -198,6 +198,10 @@ describe('screen', () => {
       [boot(reports), true],
       [boot(MANAGER), false],
       [boot(reports, { modules: [] }), false],
+      // signs in on the phone only: not sent to the web; an older server names no channels: as before
+      [boot(reports, { channels: ['MOBILE'] }), false],
+      [boot(reports, { channels: ['WEB', 'MOBILE'] }), true],
+      [boot(reports, { channels: undefined }), true],
     ] as const) {
       for (const online of [true, false]) {
         useApp.setState({ bootstrap, online });

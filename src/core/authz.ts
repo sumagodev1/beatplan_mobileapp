@@ -271,6 +271,15 @@ export function mobileChannelAllowed(a: AuthzLike): boolean {
   return a.channels.includes('MOBILE');
 }
 
+/**
+ * May this user sign in on the web? Only then may a text send them there (review of 76ad882). Unknown channels (older
+ * server) → yes, as before.
+ */
+export function webChannelAllowed(a: AuthzLike): boolean {
+  if (!a || !Array.isArray(a.channels)) return true;
+  return a.channels.includes('WEB');
+}
+
 /** Channel MOBILE and the mobile access permission (review M5). Unknown sets → yes (the server decides). */
 export function mobileAccessAllowed(a: AuthzLike): boolean {
   return mobileChannelAllowed(a) && hasAnyPermission(a, [MOBILE_ACCESS_PERMISSION]);

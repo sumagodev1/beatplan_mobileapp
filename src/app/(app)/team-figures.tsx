@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
-import { gateAllows } from '../../core/authz';
+import { gateAllows, webChannelAllowed } from '../../core/authz';
 import { listHidesPeople, showsAsOf, type KpiBreakdown, type KpiValue } from '../../core/insights/kpi';
 import { tileFigure } from '../../core/insights/tile';
 import { hasReportsOnWeb, TEAM_FIGURES_PERMISSIONS, type FilterOptions, type TeamFigurePeriod, type TeamFigures } from '../../core/insights/teamFigures';
@@ -44,6 +44,7 @@ function TeamFiguresScreen() {
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const reportsOnWeb = useApp((s) => hasReportsOnWeb(s.bootstrap));
+  const web = useApp((s) => webChannelAllowed(s.bootstrap));
   const [period, setPeriod] = useState<TeamFigurePeriod>('THIS_WEEK');
   const [teamId, setTeamId] = useState<string | null>(null);
   // review of 0b6ee8c #4: a change of role, permission or scope while the screen is open asks again (figures and picker)
@@ -75,7 +76,7 @@ function TeamFiguresScreen() {
         {values.building ? <Body muted testID="team-figures-building">{t('insights.building')}</Body> : null}
         {values.restated ? <Body muted testID="team-figures-restated">{t('insights.restated', { date: formatDate(values.restated.on, i18n.language) })}</Body> : null}
         <View testID="team-figures-tiles" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {items.map((k) => <KpiTile key={k.code} kpi={k} currency={values.currency} />)}
+          {items.map((k) => <KpiTile key={k.code} kpi={k} currency={values.currency} web={web} />)}
         </View>
         {data!.people ? <PeopleList first={data!.people} query={q} currency={values.currency} /> : null}
       </>
