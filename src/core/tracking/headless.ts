@@ -127,7 +127,10 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
  * entry that waits, or a phone whose storage cannot be read: recording goes on, the app decides when it runs.
  */
 async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
-  if (!answer || answer.active || answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
+  if (!answer || answer.active) return false;
+  // asked before the day itself (activeNow): on a weekly off or holiday the phone never hears that the day was closed
+  if (answer.inactiveReason === 'NOT_TRACKING_DAY') return true;
+  if (answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
   return !(await d.attendanceWaiting().catch(() => true));
 }
 /** Only the server's own word counts: no network, a time-out or a 5xx says nothing about consent or policy. */

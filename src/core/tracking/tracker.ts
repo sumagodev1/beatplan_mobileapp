@@ -7,7 +7,8 @@
 import type { TrackingConfig } from '../fieldwork/contract';
 import { DEFAULT_PERIODIC_MINUTES, IOS_DISTANCE_FILTER_M, needsTrackingConsent, recordingIntervalSec } from '../fieldwork/tracking';
 import type { BackgroundConfig } from '../native/types';
-import { zonedParts } from '../orgTime';
+import { addDays } from '../calendar';
+import { zonedInstant, zonedParts } from '../orgTime';
 
 export type TrackDay = { checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
 export type TrackReason = 'NO_CONFIG' | 'MODE_DISABLED' | 'CONSENT_REQUIRED' | 'NOT_CHECKED_IN' | 'CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | 'NOT_TRACKING_DAY' | 'OUTSIDE_HOURS';
@@ -33,6 +34,8 @@ export function trackingDecision(config: TrackingConfig | null, day: TrackDay, o
     // WORK_DAYS (the employee's calendar) and unknown codes: the server decides; the phone does not guess holidays.
     const set = config.trackingDays ? DAY_SETS[config.trackingDays] : undefined;
     if (set && !set.includes(weekday(parts.date))) return { run: false, reason: 'NOT_TRACKING_DAY' };
+    // … and has it said so for this date (weekly off, holiday), it takes no position of it, also not of last night's open day
+    if (config.inactiveReason === 'NOT_TRACKING_DAY' && config.serverTime && zonedParts(config.serverTime, opts.timeZone)?.date === parts.date) return { run: false, reason: 'NOT_TRACKING_DAY' };
     if (config.workWindowOnly !== false && config.trackingStart && config.trackingEnd) {
       const inside = config.trackingStart <= config.trackingEnd ? parts.time >= config.trackingStart && parts.time < config.trackingEnd : parts.time >= config.trackingStart || parts.time < config.trackingEnd;
       if (!inside) return { run: false, reason: 'OUTSIDE_HOURS' };
@@ -67,19 +70,28 @@ export function backgroundConfigFor(config: TrackingConfig, mode: BackgroundConf
   return { mode, intervalSec, distanceFilterM: IOS_DISTANCE_FILTER_M, accuracy: trackingAccuracy(mode, config.accuracyThresholdM), notificationTitle: texts.title, notificationBody: texts.body };
 }
 
+/** The next moment (ms, after `now`) the organization's clock shows `hhmm`; right also in the night the clocks change. */
+function nextAt(hhmm: string, now: Date, timeZone: string): number | null {
+  const parts = zonedParts(now.toISOString(), timeZone);
+  if (!parts) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  const [nh, nm] = parts.time.split(':').map(Number);
+  let delta = ((h! * 60 + m!) - (nh! * 60 + nm!)) * 60_000;
+  if (delta <= 0) delta += 24 * 60 * 60_000;
+  const at = now.getTime() - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds() + delta;
+  if (zonedParts(new Date(at).toISOString(), timeZone)?.time === hhmm) return at;
+  for (const n of [0, 1]) {
+    const changed = Date.parse(zonedInstant(addDays(parts.date, n), hhmm, timeZone));
+    if (changed > now.getTime()) return changed;
+  }
+  return at;
+}
+
 /** The next time (ms) the decision may change by the clock alone (window start / end), for a re-check timer. */
 export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
   if (!config?.trackingStart || !config.trackingEnd) return null;
-  const parts = zonedParts(now.toISOString(), timeZone);
-  if (!parts) return null;
-  const edges = [config.trackingStart, config.trackingEnd].map((hm) => {
-    const [h, m] = hm.split(':').map(Number);
-    const [nh, nm] = parts.time.split(':').map(Number);
-    let delta = ((h! * 60 + m!) - (nh! * 60 + nm!)) * 60_000;
-    if (delta <= 0) delta += 24 * 60 * 60_000;
-    return now.getTime() - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds() + delta; // the edge itself, not up to a minute after it
-  });
-  return Math.min(...edges);
+  const edges = [config.trackingStart, config.trackingEnd].map((hm) => nextAt(hm, now, timeZone));
+  return edges.includes(null) ? null : Math.min(...(edges as number[]));
 }
 
 /**
@@ -87,14 +99,7 @@ export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZon
  * organization's next midnight (a new day may not be a tracking day, and needs a new check-in), whichever is first.
  */
 export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
-  const edge = nextWindowEdge(config, now, timeZone);
-  const parts = zonedParts(now.toISOString(), timeZone);
-  let midnight: number | null = null;
-  if (parts) {
-    const [h, m] = parts.time.split(':').map(Number);
-    midnight = now.getTime() + (24 * 60 - (h! * 60 + m!)) * 60_000 - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds();
-  }
-  const all = [edge, midnight].filter((x): x is number => x !== null);
+  const all = [nextWindowEdge(config, now, timeZone), nextAt('00:00', now, timeZone)].filter((x): x is number => x !== null);
   return all.length ? Math.min(...all) : null;
 }
 
@@ -106,12 +111,16 @@ export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone
  * is false, the day still wants to be recorded, and whoever stops there has to say so.
  */
 export function recordingUntil(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): { until: number | null; over: boolean } {
+  const dateOf = (t: number) => zonedParts(new Date(t).toISOString(), opts.timeZone)?.date;
+  let date = dateOf(opts.now.getTime());
   let midnights = 0;
   let at = trackingUntil(config, opts.now, opts.timeZone);
   while (at !== null) {
     const after = new Date(at + 1000);
     if (!trackingDecision(config, day, { ...opts, now: after }).run) return { until: at, over: true };
-    if (zonedParts(new Date(at).toISOString(), opts.timeZone)?.time === '00:00' && ++midnights > 1) return { until: at, over: false };
+    // a new date, not the clock showing 00:00: in some zones that hour is skipped once a year
+    if (dateOf(at) !== date && ++midnights > 1) return { until: at, over: false };
+    date = dateOf(at);
     at = trackingUntil(config, after, opts.timeZone);
   }
   return { until: null, over: false };

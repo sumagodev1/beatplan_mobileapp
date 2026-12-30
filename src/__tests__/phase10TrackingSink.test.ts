@@ -9,7 +9,7 @@ import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { MemorySampleStore, type SampleStore } from '../core/tracking/buffer';
 import { configureTrackingSink, handleLocationError, loadTrackingWindow, persistSamples, saveTrackingWindow, splitByWindow, trackingBuffer, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
-import { recordingBegins, recordingUntil, trackingUntil } from '../core/tracking/tracker';
+import { recordingBegins, recordingUntil, trackingDecision, trackingUntil } from '../core/tracking/tracker';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 
 jest.mock('../core/db/database', () => ({ getDb: jest.fn(async () => Promise.reject(new Error('not in this test'))) }));
@@ -134,6 +134,36 @@ describe('until when an open day may be recorded without the app (night shift)',
     ['night hours into a day that is no tracking day: midnight', { trackingStart: '22:00', trackingEnd: '06:00', trackingDays: 'MON_FRI' }, '2026-12-25T23:10', '2026-12-26T00:00', true],
   ] as const)('%s', (_n, more, now, until, over) => {
     expect(recordingUntil(cfg(more), day, { startFieldWorkStep: false, now: new Date(ist(now) + 25_300), timeZone: 'Asia/Kolkata' })).toEqual({ until: ist(until), over });
+  });
+});
+
+describe('the server says that this date is no tracking day (weekly off, holiday; WORK_DAYS)', () => {
+  const ist = (s: string) => Date.parse(`${s}:00+05:30`);
+  const said = { mode: 'LIVE', trackingDays: 'WORK_DAYS', trackingStart: null, trackingEnd: null, workWindowOnly: true, consent: { required: false, accepted: true }, active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: new Date(ist('2026-12-27T00:20')).toISOString() } as unknown as TrackingConfig;
+  const day = { checkInAt: new Date(ist('2026-12-26T22:00')).toISOString(), checkOutAt: null, fieldWorkStartedAt: null };
+  const opts = (t: string) => ({ startFieldWorkStep: false, now: new Date(ist(t)), timeZone: 'Asia/Kolkata' });
+  it('for all of that date and for no other', () => {
+    expect(trackingDecision(said, day, opts('2026-12-26T23:50'))).toMatchObject({ run: true });
+    expect(trackingDecision(said, day, opts('2026-12-27T00:30'))).toEqual({ run: false, reason: 'NOT_TRACKING_DAY' });
+    expect(trackingDecision(said, day, opts('2026-12-27T23:59'))).toEqual({ run: false, reason: 'NOT_TRACKING_DAY' });
+    expect(trackingDecision(said, day, opts('2026-12-28T00:01'))).toMatchObject({ run: true });
+  });
+  it('checked in on that evening: recording begins at midnight', () => {
+    expect(recordingBegins(said, { ...day, checkInAt: new Date(ist('2026-12-27T22:00')).toISOString() }, opts('2026-12-27T22:01'))?.at).toBe(ist('2026-12-28T00:00'));
+  });
+});
+
+describe('the night the clocks change (review of a53b7b5)', () => {
+  const cfg = (more: object) => ({ mode: 'LIVE', trackingDays: 'ALL_DAYS', trackingStart: null, trackingEnd: null, workWindowOnly: true, consent: { required: false, accepted: true }, ...more }) as never;
+  const until = (now: string, timeZone: string, more: object = {}) =>
+    new Date(recordingUntil(cfg(more), { checkInAt: '2026-01-01T00:00:00Z', checkOutAt: null }, { startFieldWorkStep: false, now: new Date(now), timeZone }).until!).toISOString();
+  it('Berlin, 29 March 2026 (02:00 becomes 03:00) and 25 October (03:00 becomes 02:00)', () => {
+    expect(until('2026-03-28T10:42:00Z', 'Europe/Berlin')).toBe('2026-03-29T22:00:00.000Z');
+    expect(until('2026-03-28T21:30:00Z', 'Europe/Berlin', { trackingStart: '22:00', trackingEnd: '06:00' })).toBe('2026-03-29T04:00:00.000Z');
+    expect(until('2026-10-24T20:30:00Z', 'Europe/Berlin', { trackingStart: '22:00', trackingEnd: '06:00' })).toBe('2026-10-25T05:00:00.000Z');
+  });
+  it('Cairo, 24 April 2026: midnight itself is skipped, the date still changes', () => {
+    expect(until('2026-04-23T10:00:00Z', 'Africa/Cairo')).toBe('2026-04-24T21:00:00.000Z');
   });
 });
 

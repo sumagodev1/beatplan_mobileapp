@@ -704,6 +704,27 @@ describe('night shift, app alive behind the screen: Android refuses a new start 
     expect(sent).toBeGreaterThanOrEqual(5);
     expect(r).toEqual({ stops: 0, shown: [], said: 0 });
   });
+  it('after midnight the weekly off, the server says so: recording stops', async () => {
+    const off = { ...CONFIG, trackingDays: 'WORK_DAYS' } as TrackingConfig;
+    await night('23:20', off, async (clock) => {
+      const orgDay = todayStr();
+      clock.forward(16 * 60_000);
+      await deliverSamples([point()]);
+      await settle();
+      expect(os.registered).toBe(true);
+      for (let i = 0; i < 3; i++) {
+        clock.forward(16 * 60_000);
+        const serverTime = new Date().toISOString();
+        if (todayStr() !== orgDay) {
+          answers.set('trackingConfig', async () => ({ ...off, active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime }));
+          answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'NOT_TRACKING_DAY' }));
+        }
+        if (os.registered) await deliverSamples([point()]);
+        await settle();
+      }
+      expect(os.registered).toBe(false);
+    });
+  });
   it('checked in before the hours begin: they begin behind the screen, Android refuses, and the person is told at once, once', async () => {
     const r = await night('21:40', { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' }, async (clock) => {
       expect(os.registered).toBe(false);
