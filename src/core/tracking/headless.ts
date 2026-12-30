@@ -12,12 +12,14 @@
  *  - due: 200 waiting points or 15 minutes since the last upload, and not in the pause after a failed upload;
  *  - online, a short time budget (at most 2 batches, the request has its own timeout), a lease so two senders never
  *    run together, and the SAME batch id when a batch is sent again (the server stores it once);
+ *  - P11-C85: the server says a (new) consent is missing or tracking is switched off → recording stops here too, the
+ *    person is told once, and the stored policy says so, so that the app does not begin again from the old one;
  *  - a failure keeps every point (the next try after a pause; the app sends them at the latest on its next sync).
  */
 import { kv } from '../storage';
 import type { BackgroundSample } from '../native/types';
 import type { BatchAnswer, BatchWire } from './buffer';
-import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, persistSamples, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore, type TrackingWindow } from './sink';
+import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, noticeSwitchedOff, persistDelivery, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore, type SwitchedOff, type TrackingWindow } from './sink';
 
 export const HEADLESS_LEASE_KEY = 'tracking.upload.lease';
 /** Set from a background answer (DEVICE_REVOKED / FORCE_UPDATE_REQUIRED …); cleared by the app when it runs. */
@@ -38,10 +40,14 @@ export type HeadlessDeps = {
   provider: BackgroundSample['provider'];
   /** Does an attendance entry (check-in, start of field work …) wait on the phone that the server does not know yet? */
   attendanceWaiting: () => Promise<boolean>;
+  /** Does a consent given offline wait on the phone that answers what the server asks for (`asked`: its refusal's details)? */
+  consentWaiting: (asked: unknown) => Promise<boolean>;
+  /** The stored policy says from now on what the server said (the app may be opened without a network). */
+  noteSwitchedOff: (off: SwitchedOff) => Promise<void>;
 };
 
 export type HeadlessOutcome =
-  | 'SENT' | 'DAY_CLOSED' | 'NOT_DUE' | 'NOTHING_WAITING' | 'OFFLINE' | 'BUSY' | 'SIGNED_OUT' | 'OTHER_PERSON' | 'BLOCKED' | 'UPDATE_REQUIRED' | 'FAILED';
+  | 'SENT' | 'DAY_CLOSED' | 'SWITCHED_OFF' | 'NOT_DUE' | 'NOTHING_WAITING' | 'OFFLINE' | 'BUSY' | 'SIGNED_OUT' | 'OTHER_PERSON' | 'BLOCKED' | 'UPDATE_REQUIRED' | 'FAILED';
 
 let deps: HeadlessDeps | null = null;
 /** Set by the task module (live app) or a test; null: background deliveries are only stored. */
@@ -57,13 +63,15 @@ const codeOf = (e: unknown) => {
 /** One OS delivery with no app listening: store (window rules), then send if due. */
 export async function deliverHeadless(samples: readonly BackgroundSample[]): Promise<HeadlessOutcome | null> {
   const now = deps?.now() ?? Date.now();
-  const r = await persistSamples(samples, now);
+  const r = await persistDelivery(samples, now);
+  // P11-M106: a reading between two planned ones — nothing written, nothing to send
+  if (r.idle) return null;
   // Simulator round 3 T2: the tracking hours ended while the app was not running — everything waiting goes now.
   if (r.windowEnded) await trackingBuffer().requestFlush().catch(() => undefined);
   // Stored first; a failed send never throws back to the hub (which would keep the points in memory a second time).
   const sent = deps ? await uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
   // Last: the upload may just have heard that the day is closed, or nobody is signed in any more.
-  if (!r.windowEnded && sent !== 'SIGNED_OUT' && sent !== 'OTHER_PERSON' && sent !== 'DAY_CLOSED') await noticeServiceGone().catch(() => false);
+  if (!r.windowEnded && sent !== 'SIGNED_OUT' && sent !== 'OTHER_PERSON' && sent !== 'DAY_CLOSED' && sent !== 'SWITCHED_OFF') await noticeServiceGone().catch(() => false);
   return sent;
 }
 
@@ -85,6 +93,8 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
   try {
     let answer: BatchAnswer | null = null;
     const r = await buffer.upload(async (b) => (answer = await d.send(b)), d.provider, HEADLESS_MAX_BATCHES);
+    const off = switchedOff(r.stoppedBy, answer);
+    if (off && (await endRecording(d, w, off, r.stoppedBy))) return 'SWITCHED_OFF';
     if (!r.stoppedBy) return (await closedOnServer(d, answer)) && (await stopRecording(w)) ? 'DAY_CLOSED' : 'SENT';
     const code = codeOf(r.stoppedBy);
     if (code && BLOCKING.has(code)) {
@@ -110,6 +120,24 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
 async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
   if (!answer || answer.active || answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
   return !(await d.attendanceWaiting().catch(() => true));
+}
+/** Only the server's own word counts: no network, a time-out or a 5xx says nothing about consent or policy. */
+function switchedOff(refusal: unknown, answer: BatchAnswer | null): SwitchedOff | null {
+  if (codeOf(refusal) === 'CONSENT_REQUIRED') return 'CONSENT_REQUIRED';
+  const reason = answer && !answer.active ? answer.inactiveReason : null;
+  return reason === 'CONSENT_REQUIRED' || reason === 'MODE_DISABLED' ? reason : null;
+}
+/** What is stored stays on the phone. False: recording goes on, or it was not on any more (then nobody is told again). */
+async function endRecording(d: HeadlessDeps, w: TrackingWindow, off: SwitchedOff, refusal: unknown): Promise<boolean> {
+  if (!w.active || (w.until !== null && d.now() >= w.until)) return false;
+  const asked = (refusal as { details?: unknown } | null)?.details;
+  // storage that cannot be read: as with a check-in that waits, the app decides when it runs
+  if (off === 'CONSENT_REQUIRED' && (await d.consentWaiting(asked).catch(() => true))) return false;
+  if (!(await closeTrackingWindow(w))) return false; // closed or opened again meanwhile
+  await d.noteSwitchedOff(off).catch(() => undefined);
+  await stopUpdates();
+  await noticeSwitchedOff(off).catch(() => undefined);
+  return true;
 }
 async function stopRecording(w: TrackingWindow): Promise<true> {
   await closeTrackingWindow(w);

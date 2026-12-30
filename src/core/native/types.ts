@@ -96,6 +96,7 @@ export type BackgroundSample = {
 /** `unknown`: the system did not answer (then `running` is false and says nothing). */
 export type BackgroundStatus = { running: boolean; unknown?: true; provider: BackgroundSample['provider']; lastError?: string | null };
 
+export type RecordingNotices = { title: string; body: string; waitMs: number; off: { title: string; body: string }; permission: string };
 export interface BackgroundLocationAdapter {
   readonly provider: BackgroundSample['provider'];
   /** Never runs in this build, and why (shown as the tracker's reason); absent = it can run. */
@@ -114,6 +115,13 @@ export interface BackgroundLocationAdapter {
   setRestartUntil?(until: number | null): Promise<void>;
   /** Phase 11, Android: does the system's recording service run (waits up to `waitMs` for it)? */
   serviceRunning?(waitMs: number): Promise<boolean>;
+  /**
+   * P11-M105 / P11-C87, Android: what the notice says when no positions come after a restart (and how long to wait for one),
+   * when location is switched off, and when the app may not use it all the time. Only the running app calls it.
+   */
+  setHandledNotice?(notice: RecordingNotices): Promise<void>;
+  /** P11-M105, Android: a delivery of the system was handled. */
+  noteHandled?(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

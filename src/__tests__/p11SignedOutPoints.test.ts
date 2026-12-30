@@ -12,7 +12,12 @@ import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackground
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundSample, GeoFix } from '../core/native/types';
-import { deliverHeadless } from '../core/tracking/headless';
+import { env } from '../config/env';
+import { sessionVault } from '../core/db/sessionVault';
+import { needsTrackingConsent } from '../core/fieldwork/tracking';
+import { configureHeadless, deliverHeadless, type HeadlessOutcome } from '../core/tracking/headless';
+import { liveHeadlessDeps } from '../core/tracking/headlessLive';
+import { KEYS } from '../core/storage';
 import { loadTrackingWindow, noteClockAhead, saveTrackingWindow, TRACKING_WINDOW_KEY, trackingStore } from '../core/tracking/sink';
 import { stopApp } from '../testing/stopApp';
 
@@ -340,6 +345,84 @@ it('a stop (check-out, break) while the system does not say whether it is runnin
   useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
   await actions.syncTracking();
   expect(os.registered).toBe(false);
+});
+
+describe('P11-C85: the policy changes while the app is closed', () => {
+  const needed = { ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, policyHash: 'h2', accepted: false, acceptedAt: null } } as TrackingConfig;
+  const refused = () => new ApiError('CONSENT_REQUIRED', 'x', false, { disclosureVersion: 'v1', policyHash: 'h2' }, 403);
+  let refuse: () => ApiError | null;
+  let outcomes: (HeadlessOutcome | null)[];
+  /** Only the system's task is left; it uses the phone's real storage. */
+  const closeApp = async () => {
+    await sessionVault.setJSON(KEYS.trackingConfig, useApp.getState().trackingConfig);
+    actions.dispose();
+    resetBackgroundHub();
+    outcomes = [];
+    (env as { apiMode: string }).apiMode = 'live';
+    const live = liveHeadlessDeps()!;
+    (env as { apiMode: string }).apiMode = 'mock';
+    configureHeadless({ ...live, isOnline: async () => true, send: async (b) => { const e = refuse(); if (e) throw e; return { received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null }; } });
+    setDefaultSampleSink(async (x) => void outcomes.push(await deliverHeadless(x)));
+  };
+  const position = async () => {
+    pass(21 * MIN);
+    const t = at();
+    await deliverSamples([point(t)]);
+    await settle();
+    return t;
+  };
+  beforeEach(() => { refuse = refused; });
+  afterEach(() => {
+    configureHeadless(null);
+    (env as { apiMode: string }).apiMode = 'mock';
+  });
+
+  it('stopped; opened without a network it stays off; after agreeing it records again and what waited goes', async () => {
+    await closeApp();
+    const waiting = await position();
+    expect(outcomes).toEqual(['SWITCHED_OFF']);
+    expect(os.registered).toBe(false);
+    expect(await stored()).toContain(waiting);
+    jest.spyOn(api, 'trackingConfig').mockRejectedValue(new ApiError('NETWORK_ERROR', 'x', true));
+    jest.spyOn(api, 'trackingBatch').mockRejectedValue(refused());
+    await actions.start();
+    await settle();
+    await actions.syncTracking();
+    expect(needsTrackingConsent(useApp.getState().trackingConfig)).toBe(true);
+    expect(os.registered).toBe(false);
+    // a tap on the notice starts the app: the consent is asked first, also without a network
+    useApp.setState({ needsProfileConfirm: false }); // the demo person's first sign-in
+    expect(mocks.push.local.map((n) => n.data?.eventCode)).toEqual(['TRACKING_OFF']);
+    expect(needsTrackingConsent(useApp.getState().trackingConfig) && actions.nextRoute()).toBe('/(app)/location-disclosure');
+    jest.spyOn(api, 'trackingConfig').mockResolvedValue(needed as never);
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect(os.registered).toBe(false);
+    jest.spyOn(api, 'trackingBatch').mockImplementation(async (b) => {
+      sent.push(...b.samples.map((x: { recordedAt: string }) => x.recordedAt));
+      return { received: b.samples.length, stored: b.samples.length, active: true, inactiveReason: null } as never;
+    });
+    jest.spyOn(api, 'trackingConsent').mockResolvedValue({ ...needed.consent, accepted: true } as never);
+    expect(await actions.acceptTrackingConsent()).toBe('ACCEPTED');
+    await settle();
+    expect(os.registered).toBe(true);
+    expect(sent).toContain(waiting);
+  });
+
+  it('a consent given offline for exactly this policy waits: goes on; for an older one: stops', async () => {
+    useApp.setState({ online: false, trackingConfig: needed });
+    expect(await actions.acceptTrackingConsent()).toBe('QUEUED');
+    await settle();
+    expect(os.registered).toBe(true);
+    await closeApp();
+    await position();
+    expect(outcomes.at(-1)).toBe('FAILED');
+    expect(os.registered).toBe(true);
+    refuse = () => new ApiError('CONSENT_REQUIRED', 'x', false, { disclosureVersion: 'v1', policyHash: 'h3' }, 403);
+    await position();
+    expect(outcomes.at(-1)).toBe('SWITCHED_OFF');
+    expect(os.registered).toBe(false);
+  });
 });
 
 /** Emulator round on 55e70a9: consent accepted 70 s before the sign-out, 6 points deleted that waited for the pause. */

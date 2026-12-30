@@ -5,22 +5,23 @@
 import { requireOptionalNativeModule } from 'expo';
 import * as Location from 'expo-location';
 import { Platform } from 'react-native';
-import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundStatus } from '../types';
+import type { BackgroundConfig, BackgroundLocationAdapter, BackgroundStatus, RecordingNotices } from '../types';
 import { DevicePermissionError } from '../types';
 import { normalizePermission, type RawPermission } from '../permissionState';
 import { onBackgroundError, onBackgroundSamples } from '../backgroundHub';
+import { askEveryMs, plannedIntervalMs } from '../../tracking/readingPlan';
 import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 
 let lastError: string | null = null;
 
 /** modules/tracking-restart (Android only; null on iOS and in builds from before it). */
-type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean> };
+type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean>; setNotice?(title: string, body: string, waitMs: number, offTitle: string, offBody: string, permissionBody: string): Promise<void>; noteHandled?(): Promise<void> };
 const restart = requireOptionalNativeModule<TrackingRestart>('TrackingRestart');
 
 /**
  * Simulator round 3 T1: the longest time the OS holds positions before the app gets them. expo-location keeps held
  * positions in memory and clears them when updates stop (check-out) or the app ends, so a hold of the policy interval
- * (15 min) lost up to 15 minutes of the route. The policy interval stays the density of points (Android `timeInterval`;
+ * (15 min) lost up to 15 minutes of the route. The policy interval stays the density of points (Android: readingPlan.ts;
  * iOS records by distance) and the sending rhythm (core/tracking/buffer.ts); the hold is at most a minute (Android at
  * a minute or more apart: none; below that the first position behind the screen waits for the second). Cost: the app
  * is woken at most once a minute while points come in (moving), never while the phone stands still.
@@ -46,7 +47,9 @@ export const MAX_HOLD_MS = 60_000;
  * `activityType` only matters for those pauses. `distanceInterval` (50 m) already limits how often the app is woken.
  */
 export function expoTaskOptions(config: BackgroundConfig, os: string = Platform.OS): Location.LocationTaskOptions {
-  const ms = Math.max(5, config.intervalSec) * 1000;
+  // P11-M106: Android is asked more often than the policy's interval; core/tracking/sink.ts keeps the reading that is due
+  const planned = plannedIntervalMs(config, os);
+  const ms = planned ? askEveryMs(planned) : Math.max(5, config.intervalSec) * 1000;
   const high = config.mode === 'LIVE' || config.accuracy !== 'BALANCED';
   return {
     accuracy: high ? Location.Accuracy.High : Location.Accuracy.Balanced,
@@ -95,6 +98,9 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
           await restart.setRecordingUntil(until ?? 0);
         },
         serviceRunning: (waitMs: number) => restart.isServiceRunning(waitMs),
+        // not in builds from before P11-M105
+        setHandledNotice: async (n: RecordingNotices) => restart.setNotice?.(n.title, n.body, n.waitMs, n.off.title, n.off.body, n.permission),
+        noteHandled: async () => restart.noteHandled?.(),
       }
     : {}),
 };

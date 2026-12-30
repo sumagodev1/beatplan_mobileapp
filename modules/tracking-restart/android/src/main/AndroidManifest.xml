@@ -11,5 +11,7 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
+    <!-- P11-M105: the alarm that looks whether positions are handled after a restart -->
+    <receiver android:name=".HandledCheckReceiver" android:exported="false" />
   </application>
 </manifest>

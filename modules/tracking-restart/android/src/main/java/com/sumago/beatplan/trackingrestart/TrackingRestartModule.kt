@@ -19,7 +19,30 @@ class TrackingRestartModule : Module() {
 
     /** Epoch ms until which recording may be restored after a restart; 0: not at all. */
     AsyncFunction("setRecordingUntil") { until: Double ->
+      // off (check-out, sign-out, a missing consent): nothing to look at. On is also noted by the closed app.
+      if (until <= 0.0) HandledCheck.end(context, recording = false)
       Recording.set(context, until.toLong())
+    }
+
+    /**
+     * P11-M105: the words of the notices, in the person's language, and how long to wait for a handled position. Only the
+     * running app calls it, just before it asks for positions itself: what was looked at after a restart is over.
+     */
+    AsyncFunction("setNotice") { title: String, body: String, waitMs: Double, offTitle: String, offBody: String, permissionBody: String ->
+      Recording.edit(context) {
+        putString(Recording.TITLE, title)
+        putString(Recording.BODY, body)
+        putLong(Recording.WAIT, waitMs.toLong())
+        putString(Recording.OFF_TITLE, offTitle)
+        putString(Recording.OFF_BODY, offBody)
+        putString(Recording.PERMISSION_BODY, permissionBody)
+      }
+      HandledCheck.appRuns(context)
+    }
+
+    /** A delivery of the system was handled (stored, or not due). */
+    AsyncFunction("noteHandled") {
+      HandledCheck.handled(context)
     }
 
     /**

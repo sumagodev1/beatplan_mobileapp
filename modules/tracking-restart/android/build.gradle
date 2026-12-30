@@ -14,3 +14,9 @@ android {
     consumerProguardFiles 'consumer-rules.pro'
   }
 }
+
+dependencies {
+  // the version expo-location brings (src/__tests__/p11TrackingRestart.test.ts keeps them the same)
+  implementation 'com.google.android.gms:play-services-location:21.0.1'
+  testImplementation 'junit:junit:4.13.2'
+}

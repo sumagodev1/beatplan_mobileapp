@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
@@ -20,8 +21,8 @@ private const val TAG = "TrackingRestart"
  * in front. This receiver runs before Expo's: for the moment of the restoration it says "in front", so the task comes
  * back with its service and its visible notification.
  *
- * Only when recording was on (the app noted until when, see Recording). Whatever is missing or different: nothing
- * happens here, and the app shows the notice "Open the app" instead (src/core/tracking/headless.ts).
+ * Only when recording was on (the app noted until when, see Recording). Whether positions then really come is looked at
+ * afterwards (HandledCheck): it asks again, and at last tells the person to open the app.
  */
 class RestartReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -30,6 +31,7 @@ class RestartReceiver : BroadcastReceiver() {
     try {
       val app = context.applicationContext
       if (!mayRecord(app)) return
+      HandledCheck.begin(app, replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
       ExpoLocationBridge.restoreTasksAsInFront(app)
       Log.i(TAG, "Recording restored after ${intent.action}")
     } catch (e: Throwable) {
@@ -51,6 +53,7 @@ class RestartReceiver : BroadcastReceiver() {
 /** The internals of expo-location / expo-task-manager used here, by name (src/__tests__/p11TrackingRestart.test.ts pins the versions). */
 internal object ExpoLocationBridge {
   const val SERVICE = "expo.modules.location.services.LocationTaskService"
+  private const val CONSUMER = "expo.modules.location.taskConsumers.LocationTaskConsumer"
 
   fun restoreTasksAsInFront(context: Context) {
     val type = Class.forName("expo.modules.location.AppForegroundedSingleton")
@@ -67,14 +70,66 @@ internal object ExpoLocationBridge {
       if (!before) set.invoke(front, before)
     }
   }
+
+  /**
+   * The request for positions once more, with the same options: expo-location removes its old one and makes a new one, as
+   * it does when the app is opened. The service and its notice stay as they are. Returns how many tasks asked.
+   */
+  fun askAgain(context: Context): Int {
+    val service = Class.forName("expo.modules.taskmanager.TaskService")
+    // a new process: this alone restores the tasks, with their requests
+    val tasks = service.getConstructor(Context::class.java).newInstance(context)
+    val repository = service.getDeclaredField("mTasksAndEventsRepository").apply { isAccessible = true }.get(tasks)!!
+    val of = Class.forName("expo.modules.taskmanager.repository.TasksAndEventsRepository").getMethod("getTasks", String::class.java).apply { isAccessible = true }
+    var asked = 0
+    for (app in context.getSharedPreferences("TaskManagerModule", Context.MODE_PRIVATE).all.keys) {
+      for (task in (of.invoke(repository, app) as Map<*, *>?)?.values.orEmpty()) {
+        val type = task!!.javaClass
+        val consumer = type.getMethod("getConsumer").invoke(task)!!
+        if (consumer.javaClass.name != CONSUMER) continue
+        consumer.javaClass.getMethod("setOptions", Map::class.java).invoke(consumer, type.getMethod("getOptions").invoke(task))
+        asked += 1
+      }
+    }
+    return asked
+  }
 }
 
-/** Until when recording is on, as the app decided (checked in, consent, tracking hours, signed in); 0: it is off. */
+/**
+ * Until when recording is on, as the app decided (checked in, consent, tracking hours, signed in); 0: it is off. And what
+ * HandledCheck needs: since when it looks (time since the phone started; 0: not at all), its state, and the notice's words.
+ */
 internal object Recording {
   private const val FILE = "beatplan.trackingRestart"
   private const val UNTIL = "until"
+  const val SINCE = "checkSince"
+  const val ASKED = "checkAsked"
+  const val ASKS = "checkAsks"
+  const val HANDLED = "checkHandled"
+  const val REPLACED = "checkReplaced"
+  const val SILENT = "checkSilent"
+  const val SHOWN = "checkShown"
+  const val OLD_TITLE = "serviceTitle"
+  const val OLD_BODY = "serviceBody"
+  const val WAIT = "checkWaitMs"
+  const val TITLE = "noticeTitle"
+  const val BODY = "noticeBody"
+  const val OFF_TITLE = "offTitle"
+  const val OFF_BODY = "offBody"
+  const val PERMISSION_BODY = "permissionBody"
+  private const val DEFAULT_WAIT_MS = 30 * 60_000L
 
   private fun file(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
   fun until(context: Context): Long = file(context).getLong(UNTIL, 0L)
   fun set(context: Context, until: Long): Boolean = file(context).edit().putLong(UNTIL, until).commit()
+  fun since(context: Context): Long = file(context).getLong(SINCE, 0L)
+  fun shown(context: Context): Trouble? = file(context).getString(SHOWN, null)?.let { name -> Trouble.entries.find { it.name == name } }
+  fun check(context: Context): CheckState = file(context).run {
+    CheckState(getLong(ASKED, 0L), getInt(ASKS, 1), getLong(HANDLED, 0L), getBoolean(REPLACED, false), getBoolean(SILENT, false))
+  }
+  fun waitMs(context: Context): Long = file(context).getLong(WAIT, DEFAULT_WAIT_MS)
+  fun text(context: Context, key: String): String? = file(context).getString(key, null)
+  fun edit(context: Context, change: SharedPreferences.Editor.() -> Unit) {
+    file(context).edit().apply(change).commit()
+  }
 }

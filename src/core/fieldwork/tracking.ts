@@ -42,7 +42,7 @@ export function consentReason(config: TrackingConfig, last: AcceptedConsent | nu
 }
 
 /** A consent accepted offline: kept until sent; dropped when the server's pair moved on (it must be shown again). */
-export function queuedConsentStillCurrent(queued: TrackingConsentRequest | null | undefined, config: TrackingConfig | null | undefined): boolean {
+export function queuedConsentStillCurrent(queued: TrackingConsentRequest | null | undefined, config: { consent: Pick<TrackingConfig['consent'], 'disclosureVersion' | 'policyHash'> } | null | undefined): boolean {
   if (!queued || !config) return false;
   const versionOk = config.consent.disclosureVersion === null || queued.disclosureVersion === config.consent.disclosureVersion;
   return versionOk && queued.policyHash === config.consent.policyHash;

@@ -101,8 +101,9 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
+import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
@@ -5955,9 +5956,12 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
     const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
     if (!trackingTurnCurrent(turn)) return;
-    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs });
+    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
-    await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
+    await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
+      waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
+    });
+    await saveOffText(i18n.t('tracking.title'), { CONSENT_REQUIRED: i18n.t('tracking.consentAgain'), MODE_DISABLED: i18n.t('tracking.reason.MODE_DISABLED') });
     if (!trackingTurnCurrent(turn)) return;
     if (!st.running || trackerKey !== JSON.stringify(cfg)) await bg.start(cfg);
     // the start itself hung and a later decision went on meanwhile (maybe a stop): decided again from what is true now
@@ -6107,10 +6111,11 @@ function listenToBackground() {
   bgSource = bg;
   bgUnsub = [
     bg.onSamples(async (samples) => {
-      const r = await persistSamples(samples).catch(() => null);
+      const r = await persistDelivery(samples).catch(() => null);
       if (!r) await loadTrackingWindow().then((w) => gpsBuffer().add(splitByWindow(samples, w).inside)).catch(() => undefined);
       // Simulator round 4: a temporary error (no fix yet) ends with the next positions.
       if (samples.length && get().tracker.error) set((x) => ({ tracker: { ...x.tracker, error: null } }));
+      if (r?.idle) return; // P11-M106: not due — nothing written, nothing to send
       await gpsBuffer().countDropped(takeOverflowed()).catch(() => undefined);
       // Phase 11: the numbers are for the screens; behind the screen onResume reads them
       if (inFront()) await refreshGpsCounts();

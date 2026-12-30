@@ -185,9 +185,10 @@ describe('a changed policy that needs a new consent', () => {
     await act(async () => actions.syncNow(true)); // the check-in is on the server, so the points may go
     config = CHANGED;
     const batch = jest.spyOn(api, 'trackingBatch').mockImplementation(answer as never);
+    batch.mockClear(); // what was sent before the change does not count
     actions.onAppState('background');
     await act(async () => {
-      await mocks.background.emitSamples(1);
+      await mocks.background.emitSamples(1, new Date(Date.now() + 15 * 60_000)); // the next one that is due (P11-M106)
       await actions.uploadGps(true);
     });
     expect(batch).toHaveBeenCalled();

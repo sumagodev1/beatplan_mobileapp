@@ -18,8 +18,9 @@ import { getDb } from '../db/database';
 import { SqliteSampleStore } from '../db/sqliteStores';
 import { kv } from '../storage';
 import { native } from '../native/registry';
-import type { BackgroundSample } from '../native/types';
+import type { BackgroundSample, RecordingNotices } from '../native/types';
 import { GpsBuffer, type SampleStore } from './buffer';
+import { keepReading, type ReadingPlan } from './readingPlan';
 
 export const TRACKING_WINDOW_KEY = 'tracking.window';
 /** `userId`: the person the window was decided for (P10-S8: a background upload sends only for that person). */
@@ -33,8 +34,9 @@ export const TRACKING_WINDOW_KEY = 'tracking.window';
  * (see openTrackingWindow). `aheadMs`: how far the phone's clock is ahead of the server's; satellite positions carry the
  * true time, so on such a phone they look older than `openedAt`. `delivered`: positions came since the opening.
  * `openedBefore`: the opening on the clock as it was before it was set back (the latest, if that happened more than once).
+ * `everyMs` (P11-M106): the policy's interval the system's readings are thinned out to (readingPlan.ts); null: all count.
  */
-export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean; openedBefore?: number | null };
+export type TrackingWindow = { active: boolean; until: number | null; userId?: string | null; from?: number | null; openedAt?: number | null; aheadMs?: number; delivered?: boolean; openedBefore?: number | null; everyMs?: number | null };
 
 let store: SampleStore | null = null;
 let buffer: GpsBuffer | null = null;
@@ -86,16 +88,21 @@ function changeWindow(change: (saved: TrackingWindow | null) => TrackingWindow |
   windowTurn = mine.catch(() => undefined);
   return mine.catch(() => undefined);
 }
-/** Closes the window that was open when `w` was read; one opened since then stays. */
-export function closeTrackingWindow(w: TrackingWindow): Promise<void> {
-  return changeWindow((saved) => (saved?.active && saved.openedAt === w.openedAt ? { active: false, until: null, userId: saved.userId ?? null } : null));
+/** Closes the window that was open when `w` was read; one opened since then stays. True: it was closed here. */
+export async function closeTrackingWindow(w: TrackingWindow): Promise<boolean> {
+  let mine = false;
+  await changeWindow((saved) => {
+    mine = !!saved?.active && saved.openedAt === w.openedAt;
+    return mine ? { active: false, until: null, userId: saved!.userId ?? null } : null;
+  });
+  return mine && !(await loadTrackingWindow()).active; // not saved: not closed
 }
 /**
  * Phase 11 (owner's phone: a point from the time nobody was signed in): recording is on from now. Only points taken
  * after it was switched on count — the system hands over its last known position first, which may come from a signed-out
  * time, a stop or the night. A window that is still open (an app restart, a new policy) keeps the moment it opened.
  */
-export async function openTrackingWindow(w: { until: number | null; userId: string | null; from: number | null; clockOffsetMs?: number | null }): Promise<{ opened: boolean }> {
+export async function openTrackingWindow(w: { until: number | null; userId: string | null; from: number | null; clockOffsetMs?: number | null; everyMs?: number | null }): Promise<{ opened: boolean }> {
   const now = Date.now();
   let opened = false;
   await changeWindow((saved) => {
@@ -105,7 +112,7 @@ export async function openTrackingWindow(w: { until: number | null; userId: stri
     if (!goesOn) openedHere = performance.now();
     const aheadMs = typeof w.clockOffsetMs === 'number' ? Math.max(0, w.clockOffsetMs) : goesOn ? (before.aheadMs ?? 0) : 0;
     opened = !goesOn;
-    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true, openedBefore: goesOn ? (before.openedBefore ?? null) : null };
+    return { active: true, until: w.until, userId: w.userId, from: w.from, openedAt, aheadMs, delivered: goesOn && before.delivered === true, openedBefore: goesOn ? (before.openedBefore ?? null) : null, everyMs: w.everyMs ?? null };
   });
   return { opened };
 }
@@ -171,7 +178,7 @@ export async function loadTrackingWindow(): Promise<TrackingWindow> {
   const w = await kv.getJSON<TrackingWindow>(TRACKING_WINDOW_KEY).catch(() => null);
   // Nothing saved (a build before this one was tracking): keep everything; the app re-decides when it opens.
   return w && typeof w.active === 'boolean'
-    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true, openedBefore: typeof w.openedBefore === 'number' ? w.openedBefore : null }
+    ? { active: w.active, until: typeof w.until === 'number' ? w.until : null, userId: typeof w.userId === 'string' ? w.userId : null, from: typeof w.from === 'number' ? w.from : null, openedAt: typeof w.openedAt === 'number' ? w.openedAt : null, aheadMs: typeof w.aheadMs === 'number' ? w.aheadMs : 0, delivered: w.delivered === true, openedBefore: typeof w.openedBefore === 'number' ? w.openedBefore : null, everyMs: typeof w.everyMs === 'number' ? w.everyMs : null }
     : { active: false, until: null, userId: null };
 }
 
@@ -203,19 +210,75 @@ export function splitByWindow(samples: readonly BackgroundSample[], saved: Track
  * updates were stopped here and the caller should re-decide / show why).
  */
 export async function persistSamples(samples: readonly BackgroundSample[], now = Date.now(), asked = false): Promise<{ stored: number; windowEnded: boolean }> {
+  const { stored, windowEnded } = await persist(samples, now, asked, false);
+  return { stored, windowEnded };
+}
+/**
+ * The same for what the system hands over by itself: with a plan only the readings that are due are kept.
+ * `idle`: nothing was due — nothing was written, and there is nothing to send either.
+ */
+export async function persistDelivery(samples: readonly BackgroundSample[], now = Date.now()): Promise<{ stored: number; windowEnded: boolean; idle: boolean }> {
+  const r = await persist(samples, now, false, true);
+  await native().background.noteHandled?.().catch(() => undefined);
+  return { stored: r.stored, windowEnded: r.windowEnded, idle: !r.windowEnded && r.notDue > 0 && r.stored === 0 };
+}
+
+const READING_PLAN_KEY = 'tracking.readingPlan';
+/** `openedAt`: the plan belongs to one opening of the window; the next one starts its own. */
+type SavedPlan = ReadingPlan & { openedAt: number | null };
+let planTurn: Promise<unknown> = Promise.resolve();
+/** Stores the readings that are due; the plan is saved only once they are stored. */
+function addDue(inside: BackgroundSample[], w: TrackingWindow, everyMs: number): Promise<{ stored: number; notDue: number }> {
+  const mine = planTurn.then(async () => {
+    const openedAt = w.openedAt ?? null;
+    const saved = await kv.getJSON<SavedPlan>(READING_PLAN_KEY).catch(() => null);
+    let plan: ReadingPlan | null = saved && saved.openedAt === openedAt && Number.isFinite(saved.at) && Number.isFinite(saved.next) ? saved : null;
+    const due = inside.filter((s) => {
+      const t = Date.parse(s.t);
+      const next = Number.isNaN(t) ? null : keepReading(plan, t, everyMs);
+      if (next) plan = next;
+      return next !== null || Number.isNaN(t);
+    });
+    const stored = due.length ? await trackingBuffer().add(due) : 0;
+    if (due.length) await kv.setJSON(READING_PLAN_KEY, { ...(plan ?? {}), openedAt }).catch(() => undefined);
+    return { stored, notDue: inside.length - due.length };
+  });
+  planTurn = mine.catch(() => undefined);
+  return mine;
+}
+/** The position asked for when recording was switched on is the first of the plan. */
+async function startPlan(first: BackgroundSample, w: TrackingWindow, everyMs: number): Promise<void> {
+  const t = Date.parse(first.t);
+  const openedAt = w.openedAt ?? null;
+  const mine = planTurn.then(async () => {
+    const saved = await kv.getJSON<SavedPlan>(READING_PLAN_KEY).catch(() => null);
+    const next = Number.isNaN(t) || saved?.openedAt === openedAt ? null : keepReading(null, t, everyMs);
+    if (next) await kv.setJSON(READING_PLAN_KEY, { ...next, openedAt });
+  });
+  planTurn = mine.catch(() => undefined);
+  await mine.catch(() => undefined);
+}
+
+async function persist(samples: readonly BackgroundSample[], now: number, asked: boolean, delivery: boolean): Promise<{ stored: number; windowEnded: boolean; notDue: number }> {
   const saved = await loadTrackingWindow();
   const w = afterClockSetBack(saved, now);
   const { inside } = splitByWindow(samples, w, now, asked);
   // the position the app asked for itself says nothing about what the system still hands over
   const first = !asked && w.active && !!w.aheadMs && !w.delivered && samples.length > 0;
   if (first || w !== saved) await changeWindow((x) => (x?.active && x.openedAt === saved.openedAt ? { ...x, openedAt: w.openedAt, openedBefore: w.openedBefore ?? null, aheadMs: w.aheadMs, delivered: x.delivered === true || first } : null));
-  const stored = inside.length ? await trackingBuffer().add(inside) : 0;
+  const everyMs = w.everyMs ?? null;
+  const { stored, notDue } = !inside.length
+    ? { stored: 0, notDue: 0 }
+    : delivery && everyMs !== null
+      ? await addDue(inside, w, everyMs)
+      : { stored: await trackingBuffer().add(inside), notDue: 0 };
+  if (asked && everyMs !== null && inside.length) await startPlan(inside[0]!, w, everyMs);
   const windowEnded = !w.active || (w.until !== null && now >= w.until);
   if (windowEnded) {
     await saveTrackingWindow({ active: false, until: w.until, userId: w.userId ?? null });
     await stopUpdates();
   }
-  return { stored, windowEnded };
+  return { stored, windowEnded, notDue };
 }
 
 /** Texts of the "tracking paused" notification, set by the app in the person's language (headless has no i18n). */
@@ -227,8 +290,21 @@ export async function savePausedText(t: { title: string; body: string }) {
 /** The same for "Open the app so your day goes on being recorded" (noticeServiceGone in headless.ts). */
 const REOPEN_TEXT_KEY = 'tracking.reopenText';
 const REOPEN_NOTICED_KEY = 'tracking.reopenNoticed';
-export async function saveReopenText(t: { title: string; body: string }) {
+export async function saveReopenText(t: { title: string; body: string }, more: Omit<RecordingNotices, 'title' | 'body'> | null = null) {
+  if (more) await native().background.setHandledNotice?.({ ...t, ...more }).catch(() => undefined);
   await kv.setJSON(REOPEN_TEXT_KEY, t).catch(() => undefined);
+}
+/** P11-C85: why the server takes no positions, and the words for it in the person's language (set by the app). */
+export type SwitchedOff = 'CONSENT_REQUIRED' | 'MODE_DISABLED';
+const OFF_TEXT_KEY = 'tracking.offText';
+export async function saveOffText(title: string, body: Record<SwitchedOff, string>) {
+  await kv.setJSON(OFF_TEXT_KEY, { title, body }).catch(() => undefined);
+}
+/** Told once by whoever closed the window; a closed window tells nobody again. */
+export async function noticeSwitchedOff(off: SwitchedOff): Promise<void> {
+  const text = await kv.getJSON<{ title: string; body: Partial<Record<SwitchedOff, string>> }>(OFF_TEXT_KEY).catch(() => null);
+  const body = text?.body?.[off] ?? 'Your location is not being recorded. Please open the app.';
+  await native().push.notifyLocal(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: 'attendance', params: {} });
 }
 /** Android brings the service back a moment after it ended the app; after that long it does not come. */
 const SERVICE_WAIT_MS = 5000;

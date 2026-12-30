@@ -66,7 +66,7 @@ describe('OS options per system', () => {
   });
   it('iOS keeps updates running (no automatic pause: the route would end until the app is opened), 50 m filter', () => {
     expect(bg.expoTaskOptions(cfg('PERIODIC', 50), 'ios')).toMatchObject({ pausesUpdatesAutomatically: false, distanceInterval: 50, activityType: 1 });
-    expect(bg.expoTaskOptions(cfg('PERIODIC', 50), 'android')).toMatchObject({ distanceInterval: 0, timeInterval: 900_000 });
+    expect(bg.expoTaskOptions(cfg('PERIODIC', 50), 'android')).toMatchObject({ distanceInterval: 0, timeInterval: 300_000 });
   });
 });
 

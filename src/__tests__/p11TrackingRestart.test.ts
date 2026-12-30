@@ -6,10 +6,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
-import type { BackgroundSample } from '../core/native/types';
+import type { BackgroundSample, RecordingNotices } from '../core/native/types';
+import { ApiError } from '../core/api/types';
 import { MemorySampleStore, type BatchAnswer } from '../core/tracking/buffer';
 import { clearHeadlessBlock, configureHeadless, deliverHeadless, type HeadlessDeps } from '../core/tracking/headless';
-import { configureTrackingSink, loadTrackingWindow, openTrackingWindow, saveReopenText, saveTrackingWindow, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
+import { handledWaitMs } from '../core/tracking/readingPlan';
+import { configureTrackingSink, loadTrackingWindow, openTrackingWindow, saveOffText, saveReopenText, saveTrackingWindow, TRACKING_WINDOW_KEY } from '../core/tracking/sink';
 
 declare const __dirname: string;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -25,13 +27,18 @@ let running: boolean;
 let waits: number[];
 let until: (number | null)[];
 let answer: BatchAnswer;
+let refusal: unknown;
+let consent: (asked: unknown) => Promise<boolean>;
+let noted: string[];
 let waiting: () => Promise<boolean>;
 let user: string | null;
 let stopped: jest.SpyInstance;
+let native: string[];
 
 const deps = (): HeadlessDeps => ({
   now: () => Date.now(), isOnline: async () => true, signedInUser: async () => user, updateRequired: async () => false,
-  provider: 'expo', send: async () => answer, attendanceWaiting: () => waiting(),
+  provider: 'expo', send: async () => { if (refusal) throw refusal; return answer; }, attendanceWaiting: () => waiting(),
+  consentWaiting: (asked) => consent(asked), noteSwitchedOff: async (off) => void noted.push(off),
 });
 const point = (): BackgroundSample => ({ t: new Date().toISOString(), lat: 19.99, lng: 73.78, acc: 12, speed: 0, heading: null, isMock: false, battery: 70, provider: 'expo' });
 const deliver = async () => {
@@ -48,12 +55,18 @@ beforeEach(async () => {
   waits = [];
   until = [];
   answer = OK;
+  refusal = null;
+  consent = async () => false;
+  noted = [];
   waiting = async () => false;
   user = 'u-1';
+  native = [];
   mocks = createMockAdapters();
   Object.assign(mocks.background, {
     setRestartUntil: async (u: number | null) => void until.push(u),
     serviceRunning: async (ms: number) => (waits.push(ms), running),
+    setHandledNotice: async (x: RecordingNotices) => void native.push([x.title, x.body, x.waitMs / 60_000, x.off.title, x.off.body, x.permission].join('|')),
+    noteHandled: async () => void native.push('handled'),
   });
   stopped = jest.spyOn(mocks.background, 'stop');
   setNativeAdapters(mocks);
@@ -136,6 +149,75 @@ describe('the notice "Open the app"', () => {
   });
 });
 
+describe('P11-M105: positions nobody handles after a restart (the check itself is Kotlin, HandledCheck.kt)', () => {
+  it('the phone gets the words in the person\'s language and a wait longer than the interval', async () => {
+    await saveReopenText({ title: 'T', body: 'ॲप उघडा' }, { waitMs: handledWaitMs(900), off: { title: 'O', body: 'o' }, permission: 'p' });
+    expect(native).toEqual(['T|ॲप उघडा|22.5|O|o|p']);
+    expect([60, 300, 900, 3600].map((s) => handledWaitMs(s) / 60_000)).toEqual([15, 15, 22.5, 90]);
+  });
+  it('a stored delivery and one that is not due both count as handled; one that could not be stored does not', async () => {
+    await openTrackingWindow({ until: Date.now() + HOUR, userId: 'u-1', from: null, everyMs: 15 * 60_000 });
+    await deliver();
+    await deliverHeadless([point()]);
+    expect(native).toEqual(['handled', 'handled']);
+    expect(store.rows).toHaveLength(1);
+    await openTrackingWindow({ until: Date.now() + HOUR, userId: 'u-1', from: null });
+    jest.spyOn(store, 'append').mockRejectedValue(new Error('locked'));
+    await expect(deliverHeadless([point()])).rejects.toThrow('locked');
+    expect(native).toHaveLength(2);
+  });
+  it('the check begins before the restoration, ends when the app runs or recording is off, not when the closed app notes "on"; only this app can call it', () => {
+    const dir = `${root}/modules/tracking-restart/android`;
+    const src = (f: string) => readFileSync(`${dir}/src/main/java/com/sumago/beatplan/trackingrestart/${f}.kt`, 'utf8');
+    const receive = src('RestartReceiver');
+    expect(receive.indexOf('if (!mayRecord(app)) return')).toBeLessThan(receive.indexOf('HandledCheck.begin(app,'));
+    expect(receive.indexOf('HandledCheck.begin(app,')).toBeGreaterThan(0);
+    expect(receive.indexOf('HandledCheck.begin(app,')).toBeLessThan(receive.indexOf('ExpoLocationBridge.restoreTasksAsInFront(app)'));
+    const module = src('TrackingRestartModule');
+    expect(module).toMatch(/AsyncFunction\("setRecordingUntil"\)[^}]*if \(until <= 0\.0\) HandledCheck\.end\(context, recording = false\)/);
+    expect(module).toMatch(/AsyncFunction\("setNotice"\)[\s\S]*?HandledCheck\.appRuns\(context\)\s+\}/);
+    expect(module).toMatch(/AsyncFunction\("noteHandled"\)[^}]*HandledCheck\.handled\(context\)/);
+    expect(readFileSync(`${dir}/src/main/AndroidManifest.xml`, 'utf8')).toContain('android:name=".HandledCheckReceiver" android:exported="false"');
+    const gms = /play-services-location:([\d.]+)/;
+    expect(gms.exec(readFileSync(`${dir}/build.gradle`, 'utf8'))![1]).toBe(gms.exec(readFileSync(`${root}/node_modules/expo-location/android/build.gradle`, 'utf8'))![1]);
+  });
+});
+
+describe('P11-C87: after an update the request for positions is made again (rules: CheckRulesTest.kt, run with the Android build)', () => {
+  const android = `${root}/modules/tracking-restart/android`;
+  it('a build that left no words uses the same ones in the phone\'s language', () => {
+    for (const [dir, lng] of [['values', 'en'], ['values-hi', 'hi'], ['values-mr', 'mr']]) {
+      const t = JSON.parse(readFileSync(`${root}/src/i18n/locales/${lng}.json`, 'utf8')) as { tracking: { reopen: string; reason: { PERMISSION: string } }; perm: { trackingPaused: string; trackingPausedBody: string } };
+      const xml = readFileSync(`${android}/src/main/res/${dir}/strings.xml`, 'utf8');
+      const words = { reopen: t.tracking.reopen, off_title: t.perm.trackingPaused, off_body: t.perm.trackingPausedBody, permission: t.tracking.reason.PERMISSION };
+      for (const [name, text] of Object.entries(words)) expect(xml).toContain(`<string name="tracking_restart_${name}">${text}</string>`);
+    }
+  });
+  it('location switched off or not allowed is watched from the start of the process (Expo finds the package by its import)', () => {
+    const pkg = readFileSync(`${android}/src/main/java/com/sumago/beatplan/trackingrestart/TrackingRestartPackage.kt`, 'utf8');
+    expect(pkg).toMatch(/^import expo\.modules\.core\.interfaces\.Package$/m);
+    expect(pkg).toContain('HandledCheck.watch(application)');
+  });
+  it('the parts of Expo it asks through are there: new options make a new request, the service stays', () => {
+    const nm = `${root}/node_modules`;
+    const consumer = readFileSync(`${nm}/expo-location/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt`, 'utf8');
+    expect(consumer).toMatch(/override fun setOptions\(options: Map<String, Any>\) \{[^}]*stopLocationUpdates\(\)\s+startLocationUpdates\(\)[^}]*maybeStartForegroundService\(\)/);
+    expect(consumer).toMatch(/if \(!isForegrounded\) \{[^}]*return\s+\}/);
+    const tm = `${nm}/expo-task-manager/android/src/main/java/expo/modules/taskmanager`;
+    const service = readFileSync(`${tm}/TaskService.java`, 'utf8');
+    expect(service).toContain('SHARED_PREFERENCES_NAME = "TaskManagerModule"');
+    expect(service).toContain('private TasksAndEventsRepository mTasksAndEventsRepository;');
+    expect(readFileSync(`${tm}/repository/TasksAndEventsRepository.java`, 'utf8')).toContain('Map<String, TaskInterface> getTasks(String appScopeKey);');
+    const mine = readFileSync(`${android}/src/main/java/com/sumago/beatplan/trackingrestart/RestartReceiver.kt`, 'utf8');
+    const rules = readFileSync(`${android}/consumer-rules.pro`, 'utf8');
+    for (const name of ['expo.modules.taskmanager.repository.TasksAndEventsRepository', 'expo.modules.location.taskConsumers.LocationTaskConsumer']) {
+      expect(mine).toContain(name);
+      expect(rules).toContain(name); // R8 leaves the name and the method
+    }
+    expect(readFileSync(`${tm}/Task.java`, 'utf8')).toMatch(/public TaskConsumerInterface getConsumer\(\)[\s\S]*public Map<String, Object> getOptions\(\)/);
+  });
+});
+
 describe('Android has ended the app and the server closes the day', () => {
   it('nothing waits on the phone: recording stops, and does not come back after a restart', async () => {
     await open();
@@ -170,6 +252,93 @@ describe('Android has ended the app and the server closes the day', () => {
     await deliver();
     expect((await loadTrackingWindow()).active).toBe(true);
     expect(stopped).not.toHaveBeenCalled();
+  });
+});
+
+describe('P11-C85: the server takes no positions any more while the app is closed', () => {
+  const ASKED = { disclosureVersion: 'v1', policyHash: 'h2' };
+  const noConsent = () => new ApiError('CONSENT_REQUIRED', 'x', false, ASKED, 403);
+  const off = (inactiveReason: string): BatchAnswer => ({ received: 1, stored: 0, active: false, inactiveReason });
+  const goesOn = async () => {
+    expect((await loadTrackingWindow()).active).toBe(true);
+    expect(stopped).not.toHaveBeenCalled();
+    expect(until.at(-1)).not.toBeNull();
+    expect(mocks.push.local).toEqual([]);
+    expect(noted).toEqual([]);
+  };
+  beforeEach(async () => {
+    await saveOffText('T', { CONSENT_REQUIRED: 'सहमती', MODE_DISABLED: 'बंद' });
+    await open();
+  });
+
+  it.each<[string, () => void, string, string]>([
+    ['403 for a missing consent', () => void (refusal = noConsent()), 'CONSENT_REQUIRED', 'सहमती'],
+    ['inactive for a missing consent', () => void (answer = off('CONSENT_REQUIRED')), 'CONSENT_REQUIRED', 'सहमती'],
+    ['inactive: switched off', () => void (answer = off('MODE_DISABLED')), 'MODE_DISABLED', 'बंद'],
+  ])('%s: stopped, also after a restart of the phone; told once in the saved language', async (_n, arrange, why, words) => {
+    arrange();
+    expect(await deliver()).toBe('SWITCHED_OFF');
+    expect((await loadTrackingWindow()).active).toBe(false);
+    expect(stopped).toHaveBeenCalled();
+    expect(until.at(-1)).toBeNull(); // the receiver brings nothing back
+    expect(noted).toEqual([why]);
+    const kept = store.rows.length;
+    for (let i = 0; i < 3; i++) await deliver();
+    expect(store.rows).toHaveLength(kept); // nothing new, and nothing of what was there is gone
+    expect(mocks.push.local.map((n) => n.body)).toEqual([words]);
+  });
+  it('a refused position stays on the phone', async () => {
+    refusal = noConsent();
+    await deliver();
+    expect(store.rows).toHaveLength(1);
+  });
+  it.each<[string, () => void]>([
+    ['a consent given offline waits', () => void (consent = async () => true)],
+    ['the storage is locked and cannot say it', () => void (consent = async () => { throw new Error('locked'); })],
+  ])('%s: recording goes on; once it does not wait any more and the server still refuses, it stops', async (_n, arrange) => {
+    refusal = noConsent();
+    arrange();
+    expect(await deliver()).toBe('FAILED');
+    await goesOn();
+    consent = async (asked) => (expect(asked).toEqual(ASKED), false);
+    await store.setState({ ...(await store.getState()), retryAt: null } as never);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 20 * 60_000);
+    expect(await deliver()).toBe('SWITCHED_OFF');
+    expect(mocks.push.local).toHaveLength(1);
+  });
+  it.each<[string, unknown]>([
+    ['no network', new ApiError('NETWORK_ERROR', 'x', true)],
+    ['a time-out', new ApiError('TIMEOUT', 'x', true)],
+    ['a server fault', new ApiError('INTERNAL_ERROR', 'x', true, undefined, 500)],
+    ['a gateway without a body', new ApiError('UNKNOWN', 'x', true, undefined, 502)],
+    ['another 403', new ApiError('FORBIDDEN', 'x', false, undefined, 403)],
+  ])('%s is no such refusal: recording goes on', async (_n, e) => {
+    refusal = e;
+    await deliver();
+    await goesOn();
+  });
+  it('the day ended in the meantime: stopped as always, nobody is told', async () => {
+    refusal = noConsent();
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * HOUR);
+    await deliver();
+    expect((await loadTrackingWindow()).active).toBe(false);
+    expect(mocks.push.local).toEqual([]);
+    expect(noted).toEqual([]);
+  });
+  it('checked out, or opened again, while the answer was on its way: that decision stays', async () => {
+    refusal = noConsent();
+    consent = async () => (await saveTrackingWindow({ active: false, until: null }), false);
+    expect(await deliver()).not.toBe('SWITCHED_OFF');
+    consent = async () => {
+      const w = JSON.parse((await AsyncStorage.getItem(TRACKING_WINDOW_KEY))!);
+      await AsyncStorage.setItem(TRACKING_WINDOW_KEY, JSON.stringify({ ...w, openedAt: w.openedAt + 1 }));
+      return false;
+    };
+    await open();
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 20 * 60_000);
+    await deliver();
+    expect((await loadTrackingWindow()).active).toBe(true);
+    expect(mocks.push.local).toEqual([]);
   });
 });
 
