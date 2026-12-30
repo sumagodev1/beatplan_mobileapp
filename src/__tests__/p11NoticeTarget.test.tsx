@@ -4,7 +4,9 @@
  * something about it. The REAL router, root, app layout, lock screen and location notice; stubs for the rest. The tap
  * carries what the phone really wrote.
  */
-import { Text } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Text, TextInput } from 'react-native';
+import { router } from 'expo-router';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 import { actions, useApp } from '../core/app';
@@ -43,6 +45,23 @@ const config = (accepted: boolean): TrackingConfig => ({
   uploadEveryMinutes: 15, batchMaxSamples: 500, serverTime: null,
 });
 const stub = (name: string) => function Stub() { return <Text testID={`stub-${name}`}>{name}</Text>; };
+let homes = 0;
+function Home() {
+  useEffect(() => {
+    homes += 1;
+    return () => void (homes -= 1);
+  }, []);
+  return <Text testID="stub-home">home</Text>;
+}
+function Customer() {
+  const [typed, setTyped] = useState('');
+  return (
+    <>
+      <Text testID="stub-customer">customer</Text>
+      <TextInput testID="typed" value={typed} onChangeText={setTyped} />
+    </>
+  );
+}
 const { Stack } = jest.requireActual('expo-router');
 const real = (p: string) => jest.requireActual(p);
 const routes = () => ({
@@ -51,8 +70,8 @@ const routes = () => ({
   '(auth)/_layout': real('../app/(auth)/_layout'), '(auth)/org-code': stub('org-code'), '(auth)/login': stub('login'),
   '(app)/_layout': real('../app/(app)/_layout'),
   '(app)/(tabs)/_layout': () => <Stack screenOptions={{ headerShown: false }} />,
-  '(app)/(tabs)/index': stub('home'),
-  '(app)/customer/[id]': stub('customer'), '(app)/attendance/index': stub('attendance'), '(app)/permissions': stub('permissions'), '(app)/notifications': stub('inbox'),
+  '(app)/(tabs)/index': Home,
+  '(app)/customer/[id]': Customer, '(app)/attendance/index': stub('attendance'), '(app)/permissions': stub('permissions'), '(app)/notifications': stub('inbox'),
   '(app)/location-disclosure': real('../app/(app)/location-disclosure'),
   '(app)/profile-confirm': stub('profile-confirm'), '(app)/biometric-setup': stub('biometric-setup'),
 });
@@ -151,12 +170,57 @@ describe('"read and accept the location notice"', () => {
     r.unmount();
   });
 
-  it('agreed in the meantime: Home, not a page with nothing to agree to', async () => {
-    const r = await open('/customer/c1', { trackingConfig: config(true) });
+  /** From Home to a page with half-filled text, as a person comes there. */
+  const typing = async (accepted: boolean) => {
+    const r = await open('/', { trackingConfig: config(accepted) });
+    await act(async () => router.push('/customer/c1'));
+    await wait();
+    fireEvent.changeText(screen.getByTestId('typed'), 'half filled');
+    return r;
+  };
+  const typed = () => screen.queryByTestId('typed')?.props.value;
+
+  it('agreed in the meantime: nothing opens, the page with the typed text stays in front, and Home is there once', async () => {
+    const r = await typing(true);
+    for (let i = 0; i < 2; i++) {
+      await tap(await consentNotice());
+      await wait();
+      expect([page(), typed(), homes]).toEqual([null, 'half filled', 1]);
+    }
+    expect(useApp.getState().pushNav).toBeNull();
+    await act(async () => router.back());
+    await wait();
+    expect([!!screen.queryByTestId('stub-home'), homes]).toEqual([true, 1]);
+    r.unmount();
+  });
+
+  it('the consent is missing: the typed text is still there after agreeing', async () => {
+    const r = await typing(false);
     await tap(await consentNotice());
     await wait();
+    expect(page()).toBeTruthy();
+    await agree();
+    expect([page(), typed(), homes]).toEqual([null, 'half filled', 1]);
+    r.unmount();
+  });
+
+  it('tapped while signed out, then somebody else signs in: only their own consent counts', async () => {
+    const data = await consentNotice();
+    const r = await open('/', { session: 'signedOut', bootstrap: null, trackingConfig: null });
+    await tap(data);
+    await wait();
+    await act(async () => useApp.setState({ session: 'signedIn', bootstrap: { ...demoBootstrap, user: { ...demoBootstrap.user, id: 'other' } }, trackingConfig: null }));
+    await act(async () => router.replace('/(app)/(tabs)'));
+    await wait(600);
+    expect([page(), !!screen.queryByTestId('stub-home'), homes]).toEqual([null, true, 1]);
+    r.unmount();
+  });
+
+  it('open for reading, then signed out: no question', async () => {
+    const r = await open('/location-disclosure?from=review', { trackingConfig: config(true) });
+    await act(async () => useApp.setState({ session: 'signedOut', bootstrap: null, trackingConfig: null }));
+    await wait();
     expect(page()).toBeNull();
-    expect(screen.getByTestId('stub-home')).toBeTruthy();
     r.unmount();
   });
 

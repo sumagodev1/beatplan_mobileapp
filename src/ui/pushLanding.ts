@@ -20,13 +20,13 @@ export function pushLandingReady(segments: readonly string[]): boolean {
 /**
  * What a link opens now, or `null` for nothing. The location notice is decided at this moment, not when the phone wrote
  * its notice: already on it (the start and the unlock lead there by themselves) → it is not opened a second time; agreed
- * meanwhile → Home, not the page with nothing to agree to.
+ * meanwhile → nothing: the person stays where they were, with what they typed (after a closed app the start leads Home).
  */
-export function landingFor(link: AppLink, segments: readonly string[], consentMissing: boolean): { how: 'push' | 'navigate'; to: AppLink } | null {
-  if (link.pathname !== LOCATION_NOTICE_PATH) return { how: 'push', to: link };
+export function landingFor(link: AppLink, segments: readonly string[], consentMissing: boolean): AppLink | null {
+  if (link.pathname !== LOCATION_NOTICE_PATH) return link;
   if (`/${segments.slice(0, 2).join('/')}` === LOCATION_NOTICE_PATH) return null;
   // `from`: agreeing (or "Not now") leads back to where the person was
-  return consentMissing ? { how: 'push', to: { ...link, params: { from: 'action' } } } : { how: 'navigate', to: { pathname: '/(app)/(tabs)' } };
+  return consentMissing ? { ...link, params: { from: 'action' } } : null;
 }
 
 /**
@@ -49,6 +49,6 @@ export function usePushLanding(clear: boolean) {
     actions.clearPushNav();
     const land = landingFor(pushNav, top.split('/'), consentMissing);
     if (!land) return;
-    router[land.how]((land.to.params ? { pathname: land.to.pathname, params: land.to.params } : land.to.pathname) as Href);
+    router.push((land.params ? { pathname: land.pathname, params: land.params } : land.pathname) as Href);
   }, [pushNav, ready, top, consentMissing]);
 }
