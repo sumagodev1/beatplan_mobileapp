@@ -148,8 +148,55 @@ describe('the server says that this date is no tracking day (weekly off, holiday
     expect(trackingDecision(said, day, opts('2026-12-27T23:59'))).toEqual({ run: false, reason: 'NOT_TRACKING_DAY' });
     expect(trackingDecision(said, day, opts('2026-12-28T00:01'))).toMatchObject({ run: true });
   });
-  it('checked in on that evening: recording begins at midnight', () => {
+  it('checked in on that evening, a server that judges by the calendar date: recording begins at midnight', () => {
     expect(recordingBegins(said, { ...day, checkInAt: new Date(ist('2026-12-27T22:00')).toISOString() }, opts('2026-12-27T22:01'))?.at).toBe(ist('2026-12-28T00:00'));
+  });
+});
+
+describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, the 27th the weekly off)', () => {
+  const ist = (s: string) => Date.parse(`${s}:00+05:30`);
+  const iso = (s: string) => new Date(ist(s)).toISOString();
+  const NIGHT = { workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' };
+  const NONE = { workWindowOnly: false, trackingStart: '09:00', trackingEnd: '19:00' };
+  const cfg = (more: object) => ({ mode: 'LIVE', trackingDays: 'MON_SAT', consent: { required: false, accepted: true }, decidedBy: { date: '2026-12-26', trackingDay: true, until: null }, ...more }) as unknown as TrackingConfig;
+  const SAT = { date: '2026-12-26', checkInAt: iso('2026-12-26T21:50'), checkOutAt: null };
+  const SUN = { date: '2026-12-27', checkInAt: iso('2026-12-27T21:50'), checkOutAt: null };
+  const opts = (t: string) => ({ startFieldWorkStep: false, now: new Date(ist(t)), timeZone: 'Asia/Kolkata' });
+  const run = (c: TrackingConfig, day: typeof SAT, t: string) => {
+    const d = trackingDecision(c, day, opts(t));
+    return d.run || d.reason;
+  };
+  const sunday = { trackingDays: 'WORK_DAYS', active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: iso('2026-12-27T21:55'), decidedBy: { date: '2026-12-27', trackingDay: false, until: iso('2026-12-28T06:10') } };
+  const closes = { decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-27T06:10') } };
+  it.each([
+    ['hours over midnight, the evening', cfg(NIGHT), SAT, '2026-12-26T23:00', true],
+    ['… after midnight, the day off', cfg(NIGHT), SAT, '2026-12-27T02:00', true],
+    ['… after the hours', cfg(NIGHT), SAT, '2026-12-27T06:30', 'NOT_TRACKING_DAY'],
+    ['… the next evening, check-out forgotten', cfg(NIGHT), SAT, '2026-12-27T22:30', 'NOT_TRACKING_DAY'],
+    ['… an older day left open opens no second night', cfg(NIGHT), { ...SAT, date: '2026-12-25' }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… checked in on the day off itself, after midnight', cfg(NIGHT), { ...SUN, checkInAt: iso('2026-12-27T01:00') }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… the server judges by the calendar date', cfg({ ...NIGHT, decidedBy: undefined }), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… the date of the attendance day is not known', cfg(NIGHT), { ...SAT, date: undefined as never }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['the day off into a working day', cfg(NIGHT), SUN, '2026-12-28T02:00', 'NOT_TRACKING_DAY'],
+    ['… by the word of the server', cfg({ ...NIGHT, ...sunday }), SUN, '2026-12-28T02:00', 'NOT_TRACKING_DAY'],
+    ['… without hours', cfg({ ...NONE, ...sunday }), SUN, '2026-12-28T02:00', 'NOT_TRACKING_DAY'],
+    ['… and the shift of the working day itself', cfg({ ...NIGHT, ...sunday }), { ...SUN, date: '2026-12-28', checkInAt: iso('2026-12-28T21:50') }, '2026-12-28T22:30', true],
+    ['no hours, after midnight, the server has said until when', cfg({ ...NONE, ...closes }), SAT, '2026-12-27T02:00', true],
+    ['… and later', cfg({ ...NONE, ...closes }), SAT, '2026-12-27T06:11', 'NOT_CHECKED_IN'],
+    ['… also when the phone does not know that it is a day off', cfg({ ...NONE, ...closes, trackingDays: 'WORK_DAYS' }), SAT, '2026-12-27T12:00', 'NOT_CHECKED_IN'],
+    ['… and with night hours, the next evening', cfg({ ...NIGHT, ...closes, trackingDays: 'WORK_DAYS' }), SAT, '2026-12-27T22:30', 'NOT_CHECKED_IN'],
+    ['… on the day itself it goes on', cfg({ ...NONE, decidedBy: { date: '2026-12-26', trackingDay: true, until: iso('2026-12-26T22:00') } }), { ...SAT, checkInAt: iso('2026-12-26T09:00') }, '2026-12-26T22:30', true],
+    ['… it has not said it', cfg(NONE), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… it said it of another day', cfg({ ...NONE, decidedBy: { ...closes.decidedBy, date: '2026-12-25' } }), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+  ] as const)('%s', (_n, c, day, t, expected) => expect(run(c, day as never, t)).toBe(expected));
+  it('until when: the end of the hours; without hours the automatic closing, else midnight', () => {
+    const until = (c: TrackingConfig) => recordingUntil(c, SAT, opts('2026-12-26T23:10'));
+    expect(until(cfg(NIGHT))).toEqual({ until: ist('2026-12-27T06:00'), over: true });
+    expect(until(cfg({ ...NONE, ...closes }))).toEqual({ until: ist('2026-12-27T06:10'), over: true });
+    expect(until(cfg(NONE))).toEqual({ until: ist('2026-12-27T00:00'), over: true });
+  });
+  it('the evening of a weekly off: nothing begins at midnight', () => {
+    for (const hours of [NIGHT, NONE]) expect(recordingBegins(cfg({ ...hours, ...sunday }), SUN, opts('2026-12-27T21:56'))).toBeNull();
   });
 });
 

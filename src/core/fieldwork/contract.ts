@@ -68,6 +68,11 @@ export const trackingConfigSchema = z.object({
   mockLocationAction: strOrNull,
   active: z.boolean().catch(false),
   inactiveReason: strOrNull,
+  /**
+   * P11-B182: the date that decided at `serverTime` (a shift counts as one day), whether it is a tracking day, and when
+   * that attendance day closes by itself. Missing: a server that judges every position by its own calendar date.
+   */
+  decidedBy: z.object({ date: z.string(), trackingDay: z.boolean(), until: isoOrNull }).nullish().catch(undefined),
   consent: trackingConsentSchema,
   uploadEveryMinutes: numOrNull,
   batchMaxSamples: z.number().catch(500),

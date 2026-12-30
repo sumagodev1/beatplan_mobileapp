@@ -6187,7 +6187,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   const read = await actions.workingDay().then((w) => w.day, () => undefined);
   const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const track = a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null;
+  const track = a ? { date: a.date, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null;
   const rule = { startFieldWorkStep: startFieldWorkStep(s.bootstrap), now: new Date(), timeZone: orgTimeZone(s.bootstrap, s.me) };
   const decision = trackingDecision(s.trackingConfig, track, rule);
   if (!trackingTurnCurrent(turn)) return;
@@ -6260,7 +6260,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
  */
 function nothingToRecord(day: { checkInAt?: string | null; checkOutAt?: string | null } | null | undefined, reason: string): boolean {
   if (day === undefined) return false;
-  return !day?.checkInAt || !!day.checkOutAt || reason === 'OUTSIDE_HOURS' || reason === 'NOT_TRACKING_DAY' || reason === 'FIELD_WORK_NOT_STARTED';
+  return !day?.checkInAt || !!day.checkOutAt || reason === 'NOT_CHECKED_IN' || reason === 'OUTSIDE_HOURS' || reason === 'NOT_TRACKING_DAY' || reason === 'FIELD_WORK_NOT_STARTED';
 }
 // ---------- tracking decisions, one after the other (review of e9cbf7b, race R1) ----------
 const TRACKING_TURN_WAIT_MS = 5_000;
@@ -6334,7 +6334,7 @@ async function trackingTurnTimedOut() {
   const read = await actions.workingDay().then((w) => w.day, () => undefined);
   const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+  const decision = trackingDecision(s.trackingConfig, a ? { date: a.date, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
     startFieldWorkStep: startFieldWorkStep(s.bootstrap),
     now: new Date(),
     timeZone: orgTimeZone(s.bootstrap, s.me),

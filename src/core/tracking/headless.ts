@@ -129,7 +129,8 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
 async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
   if (!answer || answer.active) return false;
   // asked before the day itself (activeNow): on a weekly off or holiday the phone never hears that the day was closed
-  if (answer.inactiveReason === 'NOT_TRACKING_DAY') return true;
+  // the evening of a weekly off into a working day: the whole shift is of the day off, the server names another reason
+  if (answer.inactiveReason === 'NOT_TRACKING_DAY' || answer.dayOff) return true;
   if (answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
   return !(await d.attendanceWaiting().catch(() => true));
 }

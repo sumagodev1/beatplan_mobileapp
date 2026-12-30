@@ -725,6 +725,22 @@ describe('night shift, app alive behind the screen: Android refuses a new start 
       expect(os.registered).toBe(false);
     });
   });
+  it('into the weekly off with a server that counts a shift as one day (P11-B182): recording goes on over midnight', async () => {
+    const shift = todayStr();
+    const work = { ...CONFIG, trackingDays: 'WORK_DAYS', workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00', decidedBy: { date: shift, trackingDay: true, until: null } } as TrackingConfig;
+    const r = await night('23:20', work, async (clock) => {
+      for (let i = 0; i < 6; i++) {
+        clock.forward(16 * 60_000);
+        const serverTime = new Date().toISOString();
+        answers.set('trackingConfig', async () => ({ ...work, active: true, inactiveReason: null, serverTime }));
+        await deliverSamples([point()]);
+        await settle();
+        expect(os.registered).toBe(true);
+      }
+      expect(todayStr()).not.toBe(shift);
+    });
+    expect(r).toEqual({ stops: 0, shown: [], said: 0 });
+  });
   it('checked in before the hours begin: they begin behind the screen, Android refuses, and the person is told at once, once', async () => {
     const r = await night('21:40', { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' }, async (clock) => {
       expect(os.registered).toBe(false);

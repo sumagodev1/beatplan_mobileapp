@@ -139,7 +139,8 @@ export type BatchWire = {
   /** P11-C82: the person these points belong to; only to a server with FOR_USER_ID. */
   forUserId?: string;
 };
-export type BatchAnswer = { received: number; stored: number; active: boolean; inactiveReason: string | null };
+/** `dayOff`: the server judged by a date that is no tracking day (P11-B182), whatever the reason it names. */
+export type BatchAnswer = { received: number; stored: number; active: boolean; inactiveReason: string | null; dayOff?: boolean };
 
 /** One stored sample → its wire row (accuracy unknown → 9 999 m: the server's accuracy filter decides). */
 export function wireSample(s: BackgroundSample): BatchWire['samples'][number] {

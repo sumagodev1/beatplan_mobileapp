@@ -1037,10 +1037,12 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const cfg: Required<TrackingConfig> = {
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
       workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
+      decidedBy: { date: '', trackingDay: true, until: null }, // P11-B182, optional on the phone
       consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null, deviceAcceptedAt: null },
     };
-    expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
-    expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
+    expect(sorted(cfg)).toEqual(orNotYet('TrackingConfig', 'decidedBy'));
+    expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg).filter((k) => keysOf('TrackingConfig').includes(k)));
+    if (keysOf('TrackingConfig').includes('decidedBy')) expect(Object.keys(propsOf('TrackingConfig', 'decidedBy')?.properties ?? {}).sort()).toEqual(sorted(cfg.decidedBy!));
     expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
     expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
     const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '', forUserId: '' };

@@ -10,7 +10,8 @@ import type { BackgroundConfig } from '../native/types';
 import { addDays } from '../calendar';
 import { zonedInstant, zonedParts } from '../orgTime';
 
-export type TrackDay = { checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
+/** `date` = the attendance day's own date (a night shift: the evening it began). */
+export type TrackDay = { date?: string | null; checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
 export type TrackReason = 'NO_CONFIG' | 'MODE_DISABLED' | 'CONSENT_REQUIRED' | 'NOT_CHECKED_IN' | 'CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | 'NOT_TRACKING_DAY' | 'OUTSIDE_HOURS';
 export type TrackDecision = { run: true; mode: BackgroundConfig['mode'] } | { run: false; reason: TrackReason };
 
@@ -19,6 +20,38 @@ const DAY_SETS: Record<string, readonly number[]> = { MON_FRI: [1, 2, 3, 4, 5], 
 
 function weekday(date: string): number {
   return new Date(`${date}T12:00:00Z`).getUTCDay();
+}
+
+/** Is a date a tracking day, as far as this phone knows? */
+function isTrackingDate(config: TrackingConfig, date: string, timeZone: string): boolean {
+  // WORK_DAYS (the employee's calendar) and unknown codes: the server decides; the phone does not guess holidays.
+  const set = config.trackingDays ? DAY_SETS[config.trackingDays] : undefined;
+  if (set && !set.includes(weekday(date))) return false;
+  // … and has it said so for this date (weekly off, holiday), it counts
+  if (config.inactiveReason === 'NOT_TRACKING_DAY' && config.serverTime && zonedParts(config.serverTime, timeZone)?.date === date) return false;
+  return !(config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === date);
+}
+/** When the server closes this attendance day by itself, as far as this phone knows (else NaN). */
+function closesAt(config: TrackingConfig, day: NonNullable<TrackDay>): number {
+  return config.decidedBy && config.decidedBy.date === day.date ? Date.parse(config.decidedBy.until ?? '') : NaN;
+}
+/**
+ * The server's rule (`trackVerdict`, P11-B182): a shift counts as one day. In the second half of hours over midnight the
+ * date on which they began decides, without hours the date of the open attendance day. A calendar date that is no
+ * tracking day takes positions only of a shift that began before it.
+ * Without hours only the server's `until` says when that is: not known here, recording ends at midnight as before.
+ */
+function shiftCounts(config: TrackingConfig, day: NonNullable<TrackDay>, now: { ms: number; date: string; time: string }, limited: boolean, timeZone: string): boolean {
+  const counts = (date: string) => isTrackingDate(config, date, timeZone);
+  // a server that judges by the calendar date takes nothing of a day off, also not of last night's open day
+  if (config.decidedBy === undefined || !day.date) return counts(now.date);
+  const { trackingStart: start, trackingEnd: end } = config;
+  const second = limited && start! > end! && now.time < end!;
+  const before = day.date < now.date;
+  const open = before && (now.ms <= closesAt(config, day) || (second && day.date === addDays(now.date, -1)));
+  if (!limited && before && !counts(day.date)) return false; // the evening of a day off, into a working day
+  const date = second ? addDays(now.date, -1) : !limited && open ? day.date : now.date;
+  return counts(date) && (date === now.date || (open && day.date <= date) || counts(now.date));
 }
 
 export function trackingDecision(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): TrackDecision {
@@ -31,12 +64,11 @@ export function trackingDecision(config: TrackingConfig | null, day: TrackDay, o
   if (opts.startFieldWorkStep && !day.fieldWorkStartedAt) return { run: false, reason: 'FIELD_WORK_NOT_STARTED' };
   const parts = zonedParts(opts.now.toISOString(), opts.timeZone);
   if (parts) {
-    // WORK_DAYS (the employee's calendar) and unknown codes: the server decides; the phone does not guess holidays.
-    const set = config.trackingDays ? DAY_SETS[config.trackingDays] : undefined;
-    if (set && !set.includes(weekday(parts.date))) return { run: false, reason: 'NOT_TRACKING_DAY' };
-    // … and has it said so for this date (weekly off, holiday), it takes no position of it, also not of last night's open day
-    if (config.inactiveReason === 'NOT_TRACKING_DAY' && config.serverTime && zonedParts(config.serverTime, opts.timeZone)?.date === parts.date) return { run: false, reason: 'NOT_TRACKING_DAY' };
-    if (config.workWindowOnly !== false && config.trackingStart && config.trackingEnd) {
+    const limited = config.workWindowOnly !== false && !!config.trackingStart && !!config.trackingEnd;
+    // a day of yesterday or before (check-out forgotten): the server has closed it and takes nothing any more
+    if (day.date && day.date < parts.date && opts.now.getTime() > closesAt(config, day)) return { run: false, reason: 'NOT_CHECKED_IN' };
+    if (!shiftCounts(config, day, { ms: opts.now.getTime(), ...parts }, limited, opts.timeZone)) return { run: false, reason: 'NOT_TRACKING_DAY' };
+    if (limited && config.trackingStart && config.trackingEnd) {
       const inside = config.trackingStart <= config.trackingEnd ? parts.time >= config.trackingStart && parts.time < config.trackingEnd : parts.time >= config.trackingStart || parts.time < config.trackingEnd;
       if (!inside) return { run: false, reason: 'OUTSIDE_HOURS' };
     }
@@ -96,10 +128,12 @@ export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZon
 
 /**
  * Review M6: until when a running tracker may record without the app re-deciding — the next working-hours edge or the
- * organization's next midnight (a new day may not be a tracking day, and needs a new check-in), whichever is first.
+ * organization's next midnight (a new day may not be a tracking day, and needs a new check-in), or the time at which the
+ * server closes the open day by itself, whichever is first.
  */
 export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
-  const all = [nextWindowEdge(config, now, timeZone), nextAt('00:00', now, timeZone)].filter((x): x is number => x !== null);
+  const closes = Date.parse(config?.decidedBy?.until ?? '');
+  const all = [nextWindowEdge(config, now, timeZone), nextAt('00:00', now, timeZone), closes > now.getTime() ? closes : null].filter((x): x is number => x !== null);
   return all.length ? Math.min(...all) : null;
 }
 

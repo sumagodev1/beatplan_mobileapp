@@ -351,6 +351,15 @@ describe('night shift with the app closed', () => {
     await at('2026-12-23T00:20');
     expect([(await loadTrackingWindow()).active, stopped.mock.calls.length > 0, seen()]).toEqual([false, true, []]);
   });
+  it('the night after a weekly off (P11-B182): the server names the hours, but the shift is of the day off: recording stops', async () => {
+    await start({ trackingDays: 'WORK_DAYS' });
+    await at('2026-12-22T23:50');
+    answer = { received: 1, stored: 0, active: false, inactiveReason: 'OUTSIDE_HOURS', dayOff: true };
+    now = Date.parse('2026-12-23T00:20:00+05:30');
+    await store.setState({ ...(await store.getState()), lastSentAt: now - 16 * 60_000 });
+    await at('2026-12-23T00:20');
+    expect([(await loadTrackingWindow()).active, stopped.mock.calls.length > 0, seen()]).toEqual([false, true, []]);
+  });
   it.each([['nobody is signed in', async () => void (user = null)], ['the server closed the day', async () => void (answer = CLOSED)]])('…but not when %s', async (_n, arrange) => {
     await start({});
     await at('2026-12-23T23:50');
