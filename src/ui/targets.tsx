@@ -2,6 +2,7 @@
  * My targets pieces (PHASE8 §3/§4): one row per target type with Target / Planned / Actual / Gap / Achievement and a
  * progress bar, plus the hook that loads them (online, else the copy kept on the phone with its "as of" time).
  */
+import { Spoken } from './spoken';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -66,7 +67,8 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
   ];
   const pct = row.achievementPct !== null ? fmt(row.achievementPct, 'PERCENT') : '—';
   return (
-    <Card testID={testID} accessibilityLabel={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`].join(', ')}>
+    <Card testID={testID}>
+      <Spoken testID={testID ? `${testID}-spoken` : undefined} label={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`].join(', ')}>
       <Row style={{ justifyContent: 'space-between' }}>
         <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '800' }}>{name}</Text>
         <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={pct} testID={testID ? `${testID}-pct` : undefined} />
@@ -88,6 +90,7 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
           </View>
         ))}
       </Row>
+      </Spoken>
     </Card>
   );
 }

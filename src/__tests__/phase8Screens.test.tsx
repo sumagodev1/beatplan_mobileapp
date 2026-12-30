@@ -193,6 +193,11 @@ describe('My targets', () => {
     expect(screen.getByText('75%')).toBeTruthy();
     expect(screen.getByText('Gap')).toBeTruthy();
     expect(screen.queryByTestId('targets-as-of')).toBeNull();
+    // the card has no button: a screen reader hears it as one sentence
+    const spoken = screen.getByTestId('target-row-VISIT-spoken');
+    expect(spoken).toHaveProp('accessible', true);
+    expect(spoken.props.accessibilityLabel).toMatch(/Target .+, Planned .+, Actual .+, Gap .+, Achievement 75%$/);
+    expect(within(screen.getByTestId('target-row-VISIT')).queryAllByRole('button')).toEqual([]);
   });
   it('offline: the copy kept on the phone with its "as of" time; nothing cached → offline state', async () => {
     useApp.setState({ online: false });
@@ -363,6 +368,9 @@ describe('Phase 8 review fixes on screens', () => {
     expect(await screen.findByTestId('week-summary')).toBeTruthy();
     expect(screen.getByText('1,234')).toBeTruthy(); // locale count
     expect(screen.getByTestId('week-summary-adherencePct')).toBeTruthy();
+    expect(screen.getByTestId('week-summary-spoken')).toHaveProp('accessible', true);
+    expect(screen.getByTestId('week-summary-spoken').props.accessibilityLabel).toMatch(/1,234.*12.*1.*2.*3.*—$/);
+    expect(within(screen.getByTestId('week-summary')).queryAllByRole('button')).toEqual([]);
     expect(screen.getAllByText('—').length).toBeGreaterThan(0); // server null kept
     expect(screen.getByTestId('plan-state-odd')).toBeTruthy();
     expect(screen.getByText('Other status')).toBeTruthy();
