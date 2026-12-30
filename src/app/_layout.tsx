@@ -16,8 +16,6 @@ import { PushToast } from '../ui/pushToast';
 import { ContentCover } from '../ui/contentCover';
 import { usePushLanding } from '../ui/pushLanding';
 import { coverContent, forgetLockedScreen, gateRedirect, pushClear, rememberLockedScreen } from '../ui/gateRoute';
-// PHASE10 §2.2: the background location task must be defined at module top level (headless start after a kill).
-import '../core/tracking/task';
 import { setMockFileResolver } from '../core/native/registry';
 import { assetMockFiles } from '../core/native/mockAssets';
 

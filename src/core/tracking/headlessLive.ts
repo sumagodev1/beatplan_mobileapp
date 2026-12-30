@@ -8,6 +8,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { env } from '../../config/env';
 import { createHttpClient } from '../api/http';
 import { createLiveApi } from '../api/liveApi';
+import { inRefreshTurn } from '../api/refreshTurn';
 import { ApiError } from '../api/types';
 import { getDb } from '../db/database';
 import { SqliteOutboxStore } from '../db/sqliteStores';
@@ -33,11 +34,13 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
     getDeviceId: () => device,
     getAccessToken: () => access,
     timeoutMs: 15_000,
-    refresh: async () => {
+    refresh: () => inRefreshTurn(async () => {
       const rt = await secure.get(KEYS.refreshToken);
       if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
       try {
         const t = await api.refresh(rt);
+        // signed out in the app meanwhile: nothing of the old session is stored again
+        if ((await secure.get(KEYS.refreshToken)) !== rt) return { transient: new ApiError('CONFLICT', 'The session changed', true) };
         access = t.accessToken;
         await secure.set(KEYS.accessToken, t.accessToken);
         await secure.set(KEYS.refreshToken, t.refreshToken);
@@ -46,7 +49,7 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
         if (e instanceof ApiError && !e.retryable) return { rejected: true, code: e.code, error: e };
         return { transient: e instanceof ApiError ? e : new ApiError('NETWORK_ERROR', String(e), true) };
       }
-    },
+    }),
     onBlocked: (code) => void kv.setItem(HEADLESS_BLOCKED_KEY, code).catch(() => undefined),
     uuid,
   });

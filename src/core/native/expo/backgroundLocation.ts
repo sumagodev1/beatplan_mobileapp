@@ -21,7 +21,8 @@ const restart = requireOptionalNativeModule<TrackingRestart>('TrackingRestart');
  * Simulator round 3 T1: the longest time the OS holds positions before the app gets them. expo-location keeps held
  * positions in memory and clears them when updates stop (check-out) or the app ends, so a hold of the policy interval
  * (15 min) lost up to 15 minutes of the route. The policy interval stays the density of points (Android `timeInterval`;
- * iOS records by distance) and the sending rhythm (core/tracking/buffer.ts); the hold is at most a minute. Cost: the app
+ * iOS records by distance) and the sending rhythm (core/tracking/buffer.ts); the hold is at most a minute (Android at
+ * a minute or more apart: none; below that the first position behind the screen waits for the second). Cost: the app
  * is woken at most once a minute while points come in (moving), never while the phone stands still.
  */
 export const MAX_HOLD_MS = 60_000;

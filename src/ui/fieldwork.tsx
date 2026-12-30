@@ -6,9 +6,10 @@
  */
 import { resolveUri } from '../core/fieldwork/fileUri';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import { AppState, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
+import { inFront } from '../core/appFront';
 import { ApiError } from '../core/api/types';
 import { refusedFieldLabels } from '../core/api/errorText';
 import type { Labels } from '../core/api/contracts';
@@ -42,7 +43,17 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
     [key],
   );
   useEffect(() => {
-    void fetchNow();
+    if (inFront()) {
+      void fetchNow();
+      return undefined;
+    }
+    // Nobody looks (screen off, the network comes and goes): asked once, when the app is in front again.
+    const back = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      back.remove();
+      void fetchNow();
+    });
+    return () => back.remove();
   }, [fetchNow]);
   const reload = useCallback(async () => {
     setRefreshing(true);

@@ -4,6 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS } from '../core/storage';
+import { inRefreshTurn } from '../core/api/refreshTurn';
 import { MemorySampleStore } from '../core/tracking/buffer';
 
 type Reply = { status: number; body: unknown };
@@ -178,6 +179,68 @@ describe('refresh outcome (H4/M9)', () => {
     await settle();
     mockRoutes.delete('/mobile/bootstrap');
     expect(useApp.getState().authNotice).toMatchObject({ code: 'ACCOUNT_INACTIVE' });
+  });
+});
+
+/** One refresh at a time touches signing in for the whole app: what is under way belongs to the session it began in. */
+describe('signing out while a refresh is under way', () => {
+  const TOKENS = ok({ accessToken: 'late-access', refreshToken: 'late-refresh' });
+  /** The next person is signed in on the same phone, with tokens of their own. */
+  async function nextSession() {
+    await actions.logout(false);
+    await signedIn();
+    mockSecure.set(KEYS.accessToken, 'next-access');
+    mockSecure.set(KEYS.refreshToken, 'next-refresh');
+  }
+  const untouched = () => {
+    expect(mockSecure.get(KEYS.accessToken)).toBe('next-access');
+    expect(mockSecure.get(KEYS.refreshToken)).toBe('next-refresh');
+    expect(useApp.getState()).toMatchObject({ session: 'signedIn', authNotice: null });
+  };
+
+  it.each([
+    ['new tokens', TOKENS],
+    ['a refusal', err(401, 'UNAUTHENTICATED')],
+  ])('the late answer (%s) neither brings the old session back nor touches the next one', async (_n, late) => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/auth/refresh')) return real(url);
+      mockCalls.push('/auth/refresh');
+      await held;
+      return { status: late.status, json: async () => late.body } as unknown as Response;
+    });
+    try {
+      const call = api.me().catch((e: unknown) => e);
+      await settle();
+      expect(mockCalls).toContain('/auth/refresh');
+      await nextSession();
+      answer();
+      expect(await call).toMatchObject({ code: 'CONFLICT', retryable: true });
+      await settle();
+      untouched();
+    } finally {
+      answer();
+      fetchMock.mockImplementation(real);
+    }
+  });
+
+  it('a refresh that still waits for its turn never presents the next session\'s token', async () => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', TOKENS);
+    let done!: () => void;
+    const background = inRefreshTurn(() => new Promise<void>((r) => (done = r))); // the sending behind the screen
+    const call = api.me().catch((e: unknown) => e);
+    await settle();
+    await nextSession();
+    done();
+    await background;
+    expect(await call).toMatchObject({ code: 'CONFLICT', retryable: true });
+    await settle();
+    expect(mockCalls).not.toContain('/auth/refresh');
+    untouched();
   });
 });
 

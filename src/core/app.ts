@@ -99,6 +99,7 @@ import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload }
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
+import { inRefreshTurn } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistSamples, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
@@ -651,17 +652,25 @@ function isTransientRefreshFailure(e: ApiError) {
   return (e.status ?? 0) >= 500;
 }
 
-async function refreshTokens(): Promise<RefreshOutcome> {
-  const rt = await secure.get(KEYS.refreshToken);
-  if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
+/** One refresh at a time, for the session the call began in (it may have to wait: core/api/refreshTurn.ts). */
+function refreshTokens(): Promise<RefreshOutcome> {
   const epoch = sessionEpoch;
+  return inRefreshTurn(() => refreshStoredToken(epoch));
+}
+async function refreshStoredToken(epoch: number): Promise<RefreshOutcome> {
+  // Signed out (or someone else signed in) meanwhile: never resurrect old tokens, never use or end the new session.
+  const over = (): RefreshOutcome => ({ transient: new ApiError('CONFLICT', 'The session changed', true) });
+  if (epoch !== sessionEpoch) return over();
+  const rt = await secure.get(KEYS.refreshToken);
+  if (epoch !== sessionEpoch) return over();
+  if (!rt) return { rejected: true, code: 'UNAUTHENTICATED' };
   try {
     const tokens = await api.refresh(rt);
-    // Signed out (or someone else signed in) while the refresh was in flight: never resurrect old tokens.
-    if (epoch !== sessionEpoch) return { rejected: true, code: 'UNAUTHENTICATED' };
+    if (epoch !== sessionEpoch) return over();
     await storeTokens(tokens.accessToken, tokens.refreshToken);
     return { token: tokens.accessToken };
   } catch (e) {
+    if (epoch !== sessionEpoch) return over();
     if (!(e instanceof ApiError)) return { transient: new ApiError('NETWORK_ERROR', String(e), true) };
     if (isTransientRefreshFailure(e)) {
       // 409 (C5/C6) and friends arrive as retryable=false sometimes: sync must back off, not give up.
