@@ -107,7 +107,10 @@ function memberOrTeam(p: Record<string, string>): AppLink {
  * Catalogue entries with a link but no phone screen for their recipient (decided on the web, D-27): the notification
  * is read in the inbox only. Entries without a link are inbox-only too.
  */
-export const INBOX_ONLY: readonly string[] = ['leave.requested', 'leave.cancelled', 'expense.submitted', 'attendance.correction_requested'];
+export const INBOX_ONLY: readonly string[] = ['leave.requested', 'leave.cancelled', 'expense.submitted', 'attendance.correction_requested', 'role.permissions_not_added'];
+
+/** Route keys of the server whose page exists on the admin web only (roles are managed there): no phone screen. */
+export const WEB_ONLY_ROUTES: readonly string[] = ['roles'];
 
 const stringParams = (params: Record<string, unknown> | undefined): Record<string, string> =>
   Object.fromEntries(Object.entries(params ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''));
