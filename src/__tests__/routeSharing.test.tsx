@@ -104,7 +104,7 @@ describe('answers', () => {
     expect(useApp.getState().routeSharing?.accepted).toBeNull();
     expect(await queued()).toBeNull();
     await actions.answerRouteSharing(true);
-    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: true, answeredAt: expect.any(String) }, expect.any(String));
+    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: true, answeredAt: expect.any(String), forUserId: useApp.getState().me!.user.id }, expect.any(String));
     expect(useApp.getState().routeSharing?.accepted).toBe(true);
     expect(await sessionVault.getJSON(KEYS.routeSharing)).toMatchObject({ accepted: true });
   });
@@ -120,7 +120,7 @@ describe('answers', () => {
     await actions.refreshRouteSharing();
     expect(useApp.getState().routeSharing?.accepted).toBe(false);
     await actions.refreshRouteSharing();
-    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: false, answeredAt: q!.answeredAt }, q!.idempotencyKey);
+    expect(answer).toHaveBeenLastCalledWith({ textVersion: ROUTE_TEXT_VERSION, accepted: false, answeredAt: q!.answeredAt, forUserId: useApp.getState().me!.user.id }, q!.idempotencyKey);
     expect(await queued()).toBeNull();
     expect(server.accepted).toBe(false);
   });

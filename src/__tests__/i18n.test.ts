@@ -5,6 +5,9 @@ import hi from '../i18n/locales/hi.json';
 import mr from '../i18n/locales/mr.json';
 import i18n, { initI18n, pickInitialLanguage, setTenantTerminology, TERM_KEYS } from '../i18n';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const fs = require('fs') as { readdirSync(p: string): string[]; readFileSync(p: string, enc: 'utf8'): string };
+
 type Tree = { [k: string]: string | Tree };
 function flatten(t: Tree, prefix = ''): Record<string, string> {
   return Object.entries(t).reduce<Record<string, string>>((acc, [k, v]) => {
@@ -19,6 +22,31 @@ const TERMS = new Set<string>([...TERM_KEYS, ...TERM_KEYS.map((k) => `${k}_obl`)
 const one = (v: string) => v.replace(/_obl$/, '').replace(/s$/, '');
 const nonTermVars = (s: string) => vars(s).filter((v) => !TERMS.has(v!));
 const EN = flatten(en as Tree);
+
+/** Keys written twice in one object of a JSON text (the parser keeps the last one and says nothing). */
+function keysTwice(json: string): string[] {
+  const open: { name: string; keys: Set<string> }[] = [];
+  const twice: string[] = [];
+  let key = '';
+  for (const [token, str, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/g)) {
+    if (token === '{') open.push({ name: key, keys: new Set() });
+    else if (token === '}') open.pop();
+    else if (colon) {
+      key = JSON.parse(str!) as string;
+      const here = open[open.length - 1]!;
+      if (here.keys.has(key)) twice.push([...open.slice(1).map((o) => o.name), key].join('.'));
+      here.keys.add(key);
+    }
+  }
+  return twice;
+}
+const LOCALES = 'src/i18n/locales';
+it.each(fs.readdirSync(LOCALES).filter((f) => f.endsWith('.json')))('%s has no key twice', (file) => {
+  expect(keysTwice(fs.readFileSync(`${LOCALES}/${file}`, 'utf8'))).toEqual([]);
+});
+it('a key written twice is found, in its own object only', () => {
+  expect(keysTwice('{"a":{"x":"1","y":"\\"{x\\":"},"b":{"x":"2","c":{"x":"3","x":"4"}},"a":"5"}')).toEqual(['b.c.x', 'a']);
+});
 
 describe.each([
   ['hi', flatten(hi as Tree)],

@@ -100,8 +100,10 @@ it('a sign behind the number, a comma for the decimals, a currency nobody knows'
 });
 
 /** What must not be written in the app: missing in the phone's engine, or taken there without a word and ignored. */
+/** They take dates apart, which the phone can do (Intl.DateTimeFormat#formatToParts); everywhere else it is forbidden. */
+const DATE_PARTS = ['core/orgTime.ts', 'core/orgFormat.ts'];
 const FORBIDDEN: [string, RegExp][] = [
-  ['formatToParts of a number', /NumberFormat\([^;]*formatToParts/],
+  ['formatToParts', /\.formatToParts\(/],
   ['formatRange', /\.formatRange(ToParts)?\(/],
   ['Intl without the phone', /\bIntl\.(PluralRules|RelativeTimeFormat|ListFormat|DisplayNames|Locale|Segmenter|supportedValuesOf|DurationFormat)\b/],
   ['toSorted', /\.toSorted\(/],
@@ -120,14 +122,18 @@ it('the app uses nothing the phone does not have', () => {
     // src/testing runs in Node only
     return e.isDirectory() ? (e.name === '__tests__' || e.name === 'testing' ? [] : files(p)) : /\.tsx?$/.test(e.name) ? [p] : [];
   });
-  const all = files(`${__dirname}/..`);
+  const root = `${__dirname}/..`;
+  const nameOf = (p: string) => p.slice(root.length + 1);
+  const all = files(root);
   expect(all.length).toBeGreaterThan(200);
   const code = (p: string) => fs.readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
-  const found = all.flatMap((p) => { const s = code(p); return FORBIDDEN.filter(([, re]) => re.test(s)).map(([what]) => `${p.split('/src/').pop()}: ${what}`); });
-  expect(found).toEqual([]);
+  const found = all.flatMap((p) => { const s = code(p); return FORBIDDEN.filter(([, re]) => re.test(s)).map(([what]) => `${nameOf(p)}: ${what}`); });
+  expect(found.sort()).toEqual(DATE_PARTS.map((f) => `${f}: formatToParts`).sort());
+  // …and these two format no number, so it is a date there
+  for (const f of DATE_PARTS) expect([f, /NumberFormat/.test(code(all.find((p) => nameOf(p) === f)!))]).toEqual([f, false]);
 });
 
 it('the search finds each of them', () => {
-  const bad = ["new Intl.NumberFormat(tag).formatToParts(1)", 'f.formatRange(a, b)', 'new Intl.PluralRules(l)', 'rows.toSorted(cmp)', 'Array.fromAsync(x)', 'new WeakRef(o)', 'Atomics.add(a, 0, 1)', 'JSON.rawJSON(s)', 'Buffer.from(s)', '/[a]/v.test(s)', "{ notation: 'compact' }"];
+  const bad = ['const f = new Intl.NumberFormat(tag); f.formatToParts(v)', 'f.formatRange(a, b)', 'new Intl.PluralRules(l)', 'rows.toSorted(cmp)', 'Array.fromAsync(x)', 'new WeakRef(o)', 'Atomics.add(a, 0, 1)', 'JSON.rawJSON(s)', 'Buffer.from(s)', '/[a]/v.test(s)', "{ notation: 'compact' }"];
   expect(bad.map((s, i) => FORBIDDEN[i]![1].test(s))).toEqual(bad.map(() => true));
 });

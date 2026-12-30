@@ -137,7 +137,7 @@ export function createMockApi(deps: {
     const disabled = await mockDisabledModules(deps.kv);
     return demoBootstrap.modules.filter((m) => !disabled.includes(m));
   };
-  /** P11-C82 (server not merged yet): work of somebody else is refused whole, before anything else. Only compared. */
+  /** P11-C82 (server not released yet): work of somebody else is refused whole, before anything else. Only compared. */
   const samePerson = async (forUserId: string | undefined) => {
     if (forUserId !== undefined && forUserId !== (await currentUser()).id) throw new ApiError('PERSON_MISMATCH', 'This work belongs to another person', false, undefined, 409);
   };
@@ -743,6 +743,16 @@ export function createMockApi(deps: {
       return p;
     },
     ...authApi,
+    async acceptLocationDisclosure(input) {
+      online();
+      await samePerson(input.forUserId);
+      return authApi.acceptLocationDisclosure(input);
+    },
+    async confirmProfile(input) {
+      online();
+      await samePerson(input.forUserId);
+      return authApi.confirmProfile(input);
+    },
     async bootstrap() {
       online();
       await wait();
@@ -1031,6 +1041,7 @@ export function createMockApi(deps: {
       online();
       await wait();
       await guardMobileRoute();
+      await samePerson(body.forUserId);
       return field.trackingConsent(body);
     },
     // sample data: the organization does not draw routes on roads
@@ -1042,6 +1053,7 @@ export function createMockApi(deps: {
     async answerRouteSharing(body) {
       online();
       await wait();
+      await samePerson(body.forUserId);
       return { available: false, textVersion: body.textVersion, accepted: body.accepted, at: new Date().toISOString() };
     },
     async notifications(params) {

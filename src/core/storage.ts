@@ -121,6 +121,8 @@ export const KEYS = {
   themePreference: 'device.theme',
   /** Capabilities that were usable on the last check (§2.7 "revoked" = was usable, now not). Device-level, not personal. */
   permissionsLastUsable: 'device.permissions.lastUsable',
+  /** Android test 1fd44bb: the build that has tried the files the server had refused again. Device-level, not personal. */
+  filesTriedBuild: 'device.filesTriedBuild',
   /** Simulator low: the older build's HTTP response cache (with signed URLs) was removed once on this install. */
   legacyUrlCacheCleared: 'device.legacyUrlCacheCleared',
   /** Rationale shown at least once per capability (§2.7). */

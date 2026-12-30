@@ -112,6 +112,9 @@ export const ownerOf = (f: Pick<LocalFileRef, 'ownerEntityId' | 'parentId'>) => 
 /** Server refusals a re-send cannot fix (the file is kept and shown; the user re-captures in Phase 10 screens). */
 const PERMANENT = new Set(['VALIDATION_FAILED', 'CONFLICT', 'FORBIDDEN', 'STORAGE_LIMIT_EXCEEDED', 'NOT_FOUND']);
 
+/** What another build of the app can put right: only the request itself (its text says so: files.reason.VALIDATION_FAILED). */
+const UPDATE_CAN_SOLVE = new Set(['VALIDATION_FAILED']);
+
 export type NewFileRef = Pick<LocalFileRef, 'id' | 'purpose' | 'localUri' | 'mime' | 'sizeBytes' | 'sha256'> &
   Partial<Pick<LocalFileRef, 'parentType' | 'parentId' | 'ownerEntityId' | 'fileName' | 'capturedAt' | 'lat' | 'lng'>>;
 
@@ -218,6 +221,13 @@ export class FileUploadQueue {
     const f = await this.deps.store.get(id);
     if (!f || f.status === 'UPLOADED' || f.status === 'UPLOADING') return;
     await this.deps.store.update(id, { status: 'PENDING_UPLOAD', nextAttemptAt: 0, lastError: null, updatedAt: this.now() });
+  }
+
+  /** A new build runs for the first time: files whose request the server did not accept go once more. How many. */
+  async retryAfterUpdate(): Promise<number> {
+    const again = (await this.deps.store.listAll()).filter((f) => f.status === 'FAILED' && UPDATE_CAN_SOLVE.has(f.lastError ?? ''));
+    for (const f of again) await this.retry(f.id);
+    return again.length;
   }
 
   private async runOnce(force: boolean): Promise<FileUploadReport> {

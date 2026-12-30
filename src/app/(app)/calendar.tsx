@@ -4,12 +4,11 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next';
 import { actions, useApp, useOrgToday } from '../../core/app';
 import { isNoAccess } from '../../core/api/types';
-import { hasAnyPermission } from '../../core/authz';
 import { WEEKDAYS } from '../../core/calendar';
 import {
   basisKey, CALENDAR_LAYERS, cellOf, marks, monthGrid, monthOf, shiftMonth, targetOf, weekdayOrder, type CalendarAnswer, type CalendarCell, type CalendarLayer,
 } from '../../core/insights/calendar';
-import { MAP_LAYER_KEYS } from '../../core/insights/layerMap';
+import { canSeeLayerMap } from '../../core/insights/layerMap';
 import type { FilterOptions } from '../../core/insights/teamFigures';
 import { formatDateTime, formatDay, formatDecimal, formatMonth, formatTime } from '../../i18n';
 import { weekdayName } from '../../ui/calendarCard';
@@ -266,7 +265,7 @@ function Omitted({ answer }: { answer: CalendarAnswer }) {
 /** The chosen day: days off, then per layer the server's count (or "—" and why), the parts, and the items. */
 function Day({ answer, date, person }: { answer: CalendarAnswer; date: string; person: { id: string; name: string } | null }) {
   const { t, i18n } = useTranslation();
-  const hasLayers = useApp((s) => hasAnyPermission(s.bootstrap, MAP_LAYER_KEYS));
+  const hasLayers = useApp((s) => canSeeLayerMap(s.bootstrap));
   const myId = useApp((s) => s.me?.user.id ?? null);
   const theme = useTheme();
   const off = answer.days.find((d) => d.date === date)?.off ?? [];

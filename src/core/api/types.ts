@@ -21,6 +21,8 @@ export const ERROR_CODES = [
   'CONSENT_REQUIRED', 'INSUFFICIENT_BALANCE',
   // Phase 11 (PHASE11_CONTRACT 13.B7a): exports are made on the web; the phone only has to name them, never UNKNOWN.
   'EXPORT_NOT_READY', 'EXPORT_EXPIRED', 'EXPORT_SCOPE_CHANGED',
+  // Phase 11 (contract §9): 503 of a report that ran too long; reports are on the web only.
+  'REPORT_TIMEOUT',
   // Phase 11 (P11-C82): 409 — the request names another person than the signed-in one (`forUserId`); nothing was stored.
   'PERSON_MISMATCH',
   // client-side only
@@ -94,6 +96,11 @@ export function isAlreadySaved(e: unknown): boolean {
 export function isResultUnknown(e: unknown): boolean {
   return reasonOf(e) === 'RESULT_UNKNOWN';
 }
+/**
+ * P11-C82: 409 — the server has somebody else signed in. Nothing was stored and no id used up: the work stays on the
+ * phone as it was and goes when its own person is signed in. Never a reason to drop it, never sent without the name.
+ */
+export const isPersonMismatch = (e: unknown): boolean => e instanceof ApiError && e.code === 'PERSON_MISMATCH';
 /**
  * Third review of 12f7f38 (9): the server forgets an Idempotency-Key 24 hours after it saw it. An entry whose repeat
  * would add a second record (a comment, a profile correction request) that has only got RESULT_UNKNOWN since then is

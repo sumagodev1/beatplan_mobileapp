@@ -32,6 +32,8 @@ export const kpiValueSchema = z.object({
   level: z.enum(['GOOD', 'WARN', 'LOW']).optional().catch(undefined),
   definitionVersion: z.number().int().catch(1),
   previous: decOrNull.optional(),
+  /** Why there is no `previous`. Only WEB_ONLY has a sentence (P11-K77: the phone's dashboard leaves this comparison out) */
+  previousReason: z.enum([...KPI_REASONS, 'WEB_ONLY']).optional().catch(undefined),
   previousPeriod: z.object({ from: z.string(), to: z.string() }).optional().catch(undefined),
   changePct: decOrNull.optional(),
   changePoints: decOrNull.optional(),

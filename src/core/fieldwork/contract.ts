@@ -84,7 +84,7 @@ export function parseTrackingConfig(raw: unknown): TrackingConfig | null {
 }
 
 /** POST /mobile/tracking/consent body (400 STALE_VERSION when either value is not the current one). */
-export type TrackingConsentRequest = { disclosureVersion: string; policyHash: string; /** 13.B7a-2 */ deviceAcceptedAt?: string };
+export type TrackingConsentRequest = { disclosureVersion: string; policyHash: string; /** 13.B7a-2 */ deviceAcceptedAt?: string; /** P11-C82: only to a server with FOR_USER_ID */ forUserId?: string };
 
 // ---------------------------------------------------------------------------------------------------------------
 // §2 Notifications (own inbox) + push tokens

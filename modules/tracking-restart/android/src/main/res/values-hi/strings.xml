@@ -5,4 +5,6 @@
   <string name="tracking_restart_off_title">लोकेशन बंद है — ट्रैकिंग रुकी है</string>
   <string name="tracking_restart_off_body">काम का दिन जारी रखने के लिए लोकेशन फिर चालू करें।</string>
   <string name="tracking_restart_permission">लोकेशन बंद है — ट्रैकिंग रुकी है। फिर शुरू करने के लिए लोकेशन की अनुमति दें।</string>
+  <string name="tracking_restart_service_title">अभी आपका दिन रिकॉर्ड नहीं हो रहा है</string>
+  <string name="tracking_restart_service_body">ऐप खोलने के लिए टैप करें।</string>
 </resources>

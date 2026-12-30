@@ -93,8 +93,9 @@ export function createMockMine(deps: {
         history: comments.map((c) => ({ id: c.id, kind: 'COMMENT', action: null, fromState: null, toState: null, comment: c.body, actorName: c.actorName, actorUserId: c.actorUserId ?? null, source: c.source ?? 'WEB', clientId: c.clientId ?? null, at: c.at })),
       });
     },
-    async taskComment(id, body, idempotencyKey, clientId) {
+    async taskComment(id, body, idempotencyKey, clientId, forUserId) {
       const u = await guard('tasks', PERMISSION_GATES['mobile.tasks']);
+      if (forUserId !== undefined && forUserId !== u.id) throw new ApiError('PERSON_MISMATCH', 'This work belongs to another person', false, undefined, 409);
       await task(id);
       const s = await load();
       if (s.keys[idempotencyKey]) return;

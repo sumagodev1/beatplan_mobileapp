@@ -9,6 +9,8 @@ import { sendNamed } from '../core/api/capabilities';
 import { raiseSessionNumber } from '../core/api/refreshTurn';
 import { ApiError } from '../core/api/types';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
+import { KEYS } from '../core/storage';
+import { queueAs, queuedEntry, unqueue } from '../testing/queued';
 import { getDb } from '../core/db/database';
 import { GpsBuffer, MemorySampleStore } from '../core/tracking/buffer';
 import { stopApp } from '../testing/stopApp';
@@ -117,6 +119,93 @@ it('a server that does not list FOR_USER_ID never gets the field: push, photo an
   } finally {
     useApp.setState({ bootstrap: boot });
   }
+});
+
+describe('answers given on the phone and comments (consent is evidence: never dropped, never under the other name)', () => {
+  const CONSENT = { disclosureVersion: 'v1', policyHash: 'h' };
+  const answers = [
+    ['the tracking consent', KEYS.pendingTrackingConsent, 'trackingConsent', CONSENT, () => actions.flushTrackingConsent()],
+    ['the location disclosure', KEYS.pendingLocationDisclosure, 'acceptLocationDisclosure', { accepted: true, textVersion: 'v1' }, () => actions.flushLocationDisclosure()],
+    ['the no to route sharing', KEYS.pendingRouteNo, 'answerRouteSharing', { textVersion: 'v1', accepted: false, answeredAt: '2026-12-30T10:00:00.000Z' }, () => actions.refreshRouteSharing()],
+    ['the profile confirmation', KEYS.pendingProfileConfirm, 'confirmProfile', { name: 'A', clientId: 'c-1' }, () => actions.flushProfileConfirm()],
+  ] as const;
+  const OK = { accepted: true, disclosureVersion: 'v1', policyHash: 'h', acceptedAt: '2026-12-30T10:00:00.000Z', textVersion: 'v1', deviceAcceptedAt: null, profileConfirmedAt: '2026-12-30T10:00:00.000Z', correctionRequest: null, available: true, at: null };
+  afterEach(async () => { for (const [, key] of answers) await unqueue(key); });
+
+  it.each(answers)('%s: refused → it stays as it was; goes for its own person with the same content and key', async (_n, key, method, body, flush) => {
+    await queueAs(key, { ...body, idempotencyKey: 'k-1' });
+    const before = await queuedEntry(key);
+    const send = jest.spyOn(api as never, method as never) as unknown as jest.SpyInstance;
+    send.mockRejectedValue(mismatch());
+    useApp.setState({ online: true });
+    await flush();
+    await flush();
+    expect(await queuedEntry(key)).toEqual(before);
+    expect(send.mock.calls).toEqual([[{ ...body, forUserId: me() }, 'k-1'], [{ ...body, forUserId: me() }, 'k-1']]); // never without the name
+    send.mockClear();
+    send.mockResolvedValue(OK);
+    await flush();
+    expect(send.mock.calls[0]).toEqual([{ ...body, forUserId: me() }, 'k-1']);
+    expect(await queuedEntry(key)).toBeNull();
+  });
+
+  it.each(answers)('%s: a server that does not list FOR_USER_ID never gets the field', async (_n, key, method, body, flush) => {
+    const boot = useApp.getState().bootstrap!;
+    useApp.setState({ online: true, bootstrap: { ...boot, capabilities: boot.capabilities!.filter((c) => c !== 'FOR_USER_ID') } });
+    try {
+      await queueAs(key, { ...body, idempotencyKey: 'k-2' });
+      const send = jest.spyOn(api as never, method as never) as unknown as jest.SpyInstance;
+      send.mockResolvedValue(OK);
+      await flush();
+      expect(send.mock.calls[0]).toEqual([body, 'k-2']);
+    } finally {
+      useApp.setState({ bootstrap: boot });
+    }
+  });
+
+  it('an answer given just now and refused: kept for its person instead of an error', async () => {
+    useApp.setState({ online: true });
+    await actions.refreshTrackingConfig();
+    jest.spyOn(api, 'trackingConsent').mockRejectedValue(mismatch());
+    jest.spyOn(api, 'confirmProfile').mockRejectedValue(mismatch());
+    expect(await actions.acceptTrackingConsent()).toBe('QUEUED');
+    expect(await actions.confirmProfile({ name: 'A' })).toBe('QUEUED');
+    for (const key of [KEYS.pendingTrackingConsent, KEYS.pendingProfileConfirm]) expect(await queuedEntry(key)).toMatchObject({ userId: me() });
+    expect(await queuedEntry(KEYS.pendingTrackingConsent)).not.toHaveProperty('forUserId');
+  });
+
+  it('comments: all wait, none is shown as refused; then they go in order under their ids', async () => {
+    const taskId = '00000000-0000-4000-9000-000000000001';
+    await actions.addTaskComment(taskId, 'one');
+    // nobody writes two comments within one millisecond (their order is their time)
+    for (const t = Date.now(); Date.now() === t; ) await new Promise((r) => setTimeout(r, 1));
+    await actions.addTaskComment(taskId, 'two');
+    const before = await actions.queuedComments(taskId);
+    expect(before.map((c) => c.state)).toEqual(['WAITING', 'WAITING']);
+    const send = jest.spyOn(api, 'taskComment').mockRejectedValueOnce(mismatch());
+    useApp.setState({ online: true });
+    await actions.syncNow(true);
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send).toHaveBeenCalledTimes(1); // the second one is not even tried
+    expect(send.mock.calls[0]!.slice(0, 3)).toEqual([taskId, 'one', before[0]!.id]);
+    expect(send.mock.calls[0]![4]).toBe(me());
+    expect(await actions.queuedComments(taskId)).toEqual(before);
+    await actions.syncNow(true);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(send.mock.calls.slice(1).map((c) => c[2])).toEqual(before.map((c) => c.id));
+  });
+
+  it('the mock refuses them for somebody else', async () => {
+    useApp.setState({ online: true });
+    const taskId = '00000000-0000-4000-9000-000000000001';
+    for (const p of [
+      api.trackingConsent({ ...CONSENT, forUserId: SOMEBODY }, 'k'),
+      api.acceptLocationDisclosure({ accepted: true, textVersion: 'v1', forUserId: SOMEBODY }, 'k'),
+      api.answerRouteSharing({ textVersion: 'v1', accepted: false, forUserId: SOMEBODY }, 'k'),
+      api.confirmProfile({ name: 'B', forUserId: SOMEBODY }, 'k'),
+      api.taskComment(taskId, 'x', 'k', undefined, SOMEBODY),
+    ]) await expect(p).rejects.toMatchObject({ code: 'PERSON_MISMATCH', status: 409, retryable: false });
+  });
 });
 
 describe('the server was set back since the bootstrap was read', () => {

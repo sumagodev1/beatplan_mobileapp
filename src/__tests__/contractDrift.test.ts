@@ -187,7 +187,7 @@ const navItemRequired: ReqList<NavItem> = {
   key: true, labels: true, icon: true, route: true, order: true, permissionKeys: true, moduleKey: true, children: true,
 };
 const navigationRequired: ReqList<Navigation> = { tabs: true, drawer: true };
-const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '', deviceAcceptedAt: '' };
+const disclosureIn: Required<LocationDisclosureInput> = { accepted: true, textVersion: '', deviceAcceptedAt: '', forUserId: '' };
 const disclosureInRequired: ReqList<LocationDisclosureInput> = { accepted: true, textVersion: true };
 const disclosureOut: Required<LocationDisclosureResult> = { acceptedAt: '', textVersion: '', deviceAcceptedAt: null };
 const disclosureOutRequired: ReqList<LocationDisclosureResult> = { acceptedAt: true, textVersion: true, deviceAcceptedAt: true };
@@ -262,7 +262,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('POST /mobile/me/location-disclosure request / response match', () => {
-    expect(sorted(disclosureIn)).toEqual(keysOf('LocationDisclosureRequest'));
+    expect(sorted(disclosureIn)).toEqual(orNotYet('LocationDisclosureRequest', 'forUserId')); // P11-C82
     expect(sorted(disclosureOut)).toEqual(keysOf('LocationDisclosureResponse'));
   });
 
@@ -637,7 +637,7 @@ const employeeProfileWire: Required<MeEmployeeProfile> = {
   team: { id: '', name: '' }, territory: { nodeId: '', code: '', name: '' }, manager: { id: '', name: '' }, correctionRequest: null,
   offices: [], shift: { id: '', code: '', name: '', labels: {}, start: '', end: '' }, status: 'ACTIVE',
 };
-const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null }, deviceConfirmedAt: '', clientId: '' };
+const confirmIn: Required<ProfileConfirmInput> = { name: '', email: '', correction: { fields: ['team'], note: null }, deviceConfirmedAt: '', clientId: '', forUserId: '' };
 const confirmOut: Required<ProfileConfirmResult> = { profileConfirmedAt: '', correctionRequest: null, deviceConfirmedAt: null };
 const contactWire: Required<CustomerContactWire> = { id: '', name: '', designation: null, phone: null, email: null, isPrimary: true };
 const customerWire: Required<CustomerRecordWire> = {
@@ -689,7 +689,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       expect([k, fieldsOf(propsOf('MeEmployeeProfile', k))]).toEqual([k, sorted(employeeProfileWire[k]!)]);
     }
     expect(keysOf('ProfileCorrection')).toEqual(sorted(correctionWire));
-    expect(keysOf('ProfileConfirmRequest')).toEqual(sorted(confirmIn));
+    expect(orNotYet('ProfileConfirmRequest', 'forUserId')).toEqual(sorted(confirmIn));
     expect(fieldsOf(propsOf('ProfileConfirmRequest', 'correction'))).toEqual(sorted(confirmIn.correction));
     expect(propsOf('ProfileConfirmRequest', 'correction')?.required).toEqual(['fields']);
     // Correctable field names fit the server's limits (1–64 characters, at most 20).
@@ -822,7 +822,7 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
   const issueComment: Required<IssueCommentWire> = { id: '', kind: '', author: person, body: '', metadata: {}, createdAt: '', clientId: null };
   const issueDetail: Required<IssueDetailWire> = { ...issue, actions: [issueAction], comments: [issueComment], canComment: true };
   const figures: Required<WeekFiguresWire> = {
-    employees: 0, planned: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
+    employees: 0, planned: 0, plannedToDate: 0, completed: 0, missed: 0, pending: 0, carriedForward: 0, rescheduled: 0, reassigned: 0, unplanned: 0, sales: null, collection: null,
     coveragePct: null, productivePct: null, adherencePct: null, target: null, achievementPct: null, gap: null,
   };
   const weekEmployee: Required<WeekEmployeeWire> = { ...figures, userId: '', userName: '', nodeId: null, nodeName: null };
@@ -840,7 +840,8 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(requiredOf('WorkPlanDetail')).toEqual(sorted(plan).filter((k) => !['ownPlan', 'origin', 'canDecide'].includes(k)));
     expect(keysOf('PlanItem')).toEqual(sorted(item));
     expect(keysOf('PlanItemOrigin')).toEqual(sorted(origin));
-    expect(fieldsOf(at('PlanItemOrigin', 'moves.[]'))).toEqual(sorted(move));
+    // `systemReason` (P11-C65): not read yet, a move without a reason shows none
+    expect(fieldsOf(at('PlanItemOrigin', 'moves.[]')).filter((k) => k !== 'systemReason')).toEqual(sorted(move));
     expect(fieldsOf(at('WorkPlanDetail', 'items.[]'))).toEqual(sorted(item));
     expect(fieldsOf(propsOf('PlanItem', 'origin'))).toEqual(sorted(origin));
     expect(keysOf('PlanAction')).toEqual(sorted(action));
@@ -907,7 +908,10 @@ d('PHASE8 §11 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.3 my targets: MobileTargets / TargetAchievement / TargetTypeInfo', () => {
     expect(keysOf('MobileTargets')).toEqual(sorted(targetsWire));
-    expect(keysOf('TargetAchievement')).toEqual(sorted(achievement));
+    // optional fields that say why a figure is missing: `reason` and `hiddenPeople` are read (P11-C55), the others not yet ("—")
+    const why = ['closedValueAvailable', 'hiddenPeople', 'plannedReason', 'reason'];
+    expect(keysOf('TargetAchievement').filter((k) => !why.includes(k))).toEqual(sorted(achievement));
+    for (const k of why) expect(requiredOf('TargetAchievement')).not.toContain(k);
     expect(keysOf('TargetTypeInfo')).toEqual(sorted(typeInfo));
   });
 
@@ -1030,8 +1034,8 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
     expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
     expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
-    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '' };
-    expect(sorted(req)).toEqual(keysOf('TrackingConsentRequest'));
+    const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '', forUserId: '' };
+    expect(sorted(req)).toEqual(orNotYet('TrackingConsentRequest', 'forUserId'));
     // 13.B7a-2: the phone's moment is optional on the server (older phones send none).
     expect(requiredOf('TrackingConsentRequest')).toEqual(['disclosureVersion', 'policyHash']);
     expect(enumOf('TrackingConfig', 'mode')).toEqual([...TRACKING_MODES].sort());
@@ -1277,7 +1281,7 @@ d('PHASE11 13.L1 leave in the next leave year ↔ docs/openapi.json', () => {
   it('RouteSharingState and RouteSharingRequest', () => {
     expect(Object.keys(routeSharingSchema.shape).sort()).toEqual(keysOf('RouteSharingState'));
     expect(requiredOf('RouteSharingState')).toEqual(Object.keys(routeSharingSchema.shape).sort());
-    expect(keysOf('RouteSharingRequest')).toEqual(['accepted', 'answeredAt', 'textVersion']);
+    expect(orNotYet('RouteSharingRequest', 'forUserId')).toEqual(['accepted', 'answeredAt', 'forUserId', 'textVersion']);
     expect(requiredOf('RouteSharingRequest')).toEqual(['accepted', 'textVersion']);
   });
 });

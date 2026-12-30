@@ -3,6 +3,7 @@
  * time nobody was signed in. A tracking point counts only when it was taken after recording was switched on, and the
  * system's updates are really stopped at the sign-out. Real migrations and buffer (node:sqlite), mock server.
  */
+import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, orgToday, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -21,6 +22,15 @@ import { KEYS } from '../core/storage';
 import { loadTrackingWindow, noteClockAhead, saveTrackingWindow, TRACKING_WINDOW_KEY, trackingStore } from '../core/tracking/sink';
 import { stopApp } from '../testing/stopApp';
 
+// Today, but always from noon (IST): the recording window ends at the organization's midnight, and these cases go on for
+// up to an hour (they failed from 23:12 on). The way over midnight has its own case in p11Background.
+// Set while the first import loads, so that the app, the engine and the mock server are made with this clock: they keep
+// the one they find then, and a later jump would put them apart.
+jest.mock('../testing/fixedClock', () => {
+  const clock = jest.requireActual<typeof import('../testing/fixedClock')>('../testing/fixedClock');
+  clock.shiftClockTo(`${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}T12:00:00+05:30`);
+  return clock;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();
@@ -75,6 +85,8 @@ let mocks: MockAdapters;
 let sent: string[] = [];
 const settle = () => new Promise((r) => setTimeout(r, 80));
 const stored = async () => (await trackingStore().since('2000-01-01T00:00:00.000Z', 100)).map((s) => s.t);
+const checkOut = () =>
+  jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ id: 'd1', date: '2026-12-22', checkInAt: day, checkInLat: 19.9, checkInLng: 73.7, checkOutAt: at(), checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED' }) as never);
 const checkInAt = () => new Date(real() - 3 * 60 * MIN).toISOString();
 let day: string;
 
@@ -208,10 +220,25 @@ it('a check-out with the last known position: the point has the time it was take
   pass(2 * MIN);
   const taken = at(-90_000);
   jest.spyOn(mocks.location, 'current').mockResolvedValue({ lat: 19.9, lng: 73.7, accuracyM: 10, capturedAt: taken });
-  useApp.setState({ trackingConfig: { ...CONFIG, mode: 'DISABLED' } });
+  checkOut();
   await actions.syncTracking();
   await settle();
+  expect(os.registered).toBe(false);
   expect([...(await stored()), ...sent]).toContain(taken);
+});
+
+it.each([
+  ['tracking was switched off', { mode: 'DISABLED' }],
+  ['a new consent is needed', { active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } }],
+] as const)('%s: recording ends without a last position', async (_n, change) => {
+  pass(2 * MIN);
+  const taken = at(-90_000);
+  jest.spyOn(mocks.location, 'current').mockResolvedValue({ lat: 19.9, lng: 73.7, accuracyM: 10, capturedAt: taken });
+  useApp.setState({ trackingConfig: { ...CONFIG, ...change } as TrackingConfig });
+  await actions.syncTracking();
+  await settle();
+  expect(os.registered).toBe(false);
+  expect([...(await stored()), ...sent]).not.toContain(taken);
 });
 
 describe('the open day after a sign-out (said on the sign-in screens)', () => {

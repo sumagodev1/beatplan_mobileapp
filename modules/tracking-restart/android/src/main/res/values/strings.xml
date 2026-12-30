@@ -5,4 +5,6 @@
   <string name="tracking_restart_off_title">Location is off — tracking paused</string>
   <string name="tracking_restart_off_body">Turn location back on to continue your work day.</string>
   <string name="tracking_restart_permission">Location is off — tracking paused. Allow location to resume.</string>
+  <string name="tracking_restart_service_title">Your day is not being recorded right now</string>
+  <string name="tracking_restart_service_body">Tap to open the app.</string>
 </resources>

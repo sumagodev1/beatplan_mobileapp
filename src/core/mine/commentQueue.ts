@@ -44,6 +44,7 @@ export type CommentQueueDeps = {
 const STOP_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'FORCE_UPDATE_REQUIRED', 'MAINTENANCE_BLOCKED', 'UNAUTHENTICATED', 'TOKEN_EXPIRED', 'ACCOUNT_INACTIVE', 'ACCOUNT_LOCKED',
   'TENANT_SUSPENDED', 'CHANNEL_NOT_ALLOWED', 'DEVICE_NOT_ALLOWED', 'DEVICE_REVOKED', 'RATE_LIMITED', 'TIMEOUT',
+  'PERSON_MISMATCH', // P11-C82: somebody else is signed in at the server: all of them wait for their own person
 ]);
 type Answer = 'STOP' | 'SKIP_TASK' | 'REFUSED' | 'SAVED';
 /** May the server have saved it? RESULT_UNKNOWN, a timeout, a lost connection or an answer we could not read. */

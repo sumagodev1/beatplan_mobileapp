@@ -124,6 +124,8 @@ internal object Recording {
   const val OFF_TITLE = "offTitle"
   const val OFF_BODY = "offBody"
   const val PERMISSION_BODY = "permissionBody"
+  const val SERVICE_TITLE = "serviceOffTitle"
+  const val SERVICE_BODY = "serviceOffBody"
   private const val DEFAULT_WAIT_MS = 30 * 60_000L
 
   private fun file(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

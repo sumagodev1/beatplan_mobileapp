@@ -5,4 +5,6 @@
   <string name="tracking_restart_off_title">लोकेशन बंद आहे — ट्रॅकिंग थांबले आहे</string>
   <string name="tracking_restart_off_body">कामाचा दिवस सुरू ठेवण्यासाठी लोकेशन पुन्हा चालू करा.</string>
   <string name="tracking_restart_permission">लोकेशन बंद आहे — ट्रॅकिंग थांबले आहे. पुन्हा सुरू करण्यासाठी लोकेशनची परवानगी द्या.</string>
+  <string name="tracking_restart_service_title">सध्या तुमच्या दिवसाची नोंद होत नाही</string>
+  <string name="tracking_restart_service_body">ॲप उघडण्यासाठी टॅप करा.</string>
 </resources>

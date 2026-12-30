@@ -7,6 +7,7 @@
  *  G5 the small Sync points: B1 the Issues tab; B2 a correction from any refused check-out; B4 / B5 texts; the second
  *     dialog; no ordinary Remove of a kept check-out; the date of each time on another day; a rejection seen in place.
  */
+import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as RN from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
@@ -31,6 +32,14 @@ import * as appModule from '../core/app';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { orgTimeZone, zonedParts } from '../core/orgTime';
 
+// Today, but always from noon (IST): many cases need a day that is some minutes old, which there is none of just after the organization's midnight.
+// Set while the first import loads, so that the app, the engine and the mock server are made with this clock: they keep
+// the one they find then, and a later jump would put them apart.
+jest.mock('../testing/fixedClock', () => {
+  const clock = jest.requireActual<typeof import('../testing/fixedClock')>('../testing/fixedClock');
+  clock.shiftClockTo(`${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}T12:00:00+05:30`);
+  return clock;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('expo-sqlite', () => require('../testing/nodeSqlite').createNodeSqliteModule());
 const mockSecure = new Map<string, string>();

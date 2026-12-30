@@ -84,7 +84,23 @@ it('the system draws no header over any screen of the app', () => {
   expect(over).toEqual([]);
 });
 
-it('every screen brings its own header, with a way back', () => {
-  const without = ROUTES.filter((r) => !/<ScreenHeader\b/.test(fs.readFileSync(`${ROOT}/${r}.tsx`, 'utf8')));
-  expect(without).toEqual(NO_WAY_BACK);
+/** Every `<ScreenHeader …>` of a source as written, up to the end of the tag (a `>` inside braces is not the end). */
+function headersIn(src: string): string[] {
+  return src.split(/<ScreenHeader\b/).slice(1).map((rest) => {
+    let depth = 0;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '{') depth++;
+      else if (rest[i] === '}') depth--;
+      else if (rest[i] === '>' && depth === 0) return rest.slice(0, i);
+    }
+    return rest;
+  });
+}
+it('every screen brings its own header, and each of its headers has a way back', () => {
+  const headers = ROUTES.map((r) => ({ r, tags: headersIn(fs.readFileSync(`${ROOT}/${r}.tsx`, 'utf8')) }));
+  expect(headers.filter((h) => !h.tags.length).map((h) => h.r)).toEqual(NO_WAY_BACK);
+  expect(headers.filter((h) => h.tags.some((tag) => !/\bonBack=/.test(tag))).map((h) => h.r)).toEqual([]);
+});
+it('the search for the way back finds a header without one', () => {
+  expect(headersIn('<ScreenHeader title={a > b ? x : y}\n  onBack={() => go()} /><ScreenHeader title={t(1)}><B onBack={go} /></ScreenHeader>').map((tag) => /\bonBack=/.test(tag))).toEqual([true, false]);
 });

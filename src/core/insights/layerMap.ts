@@ -9,17 +9,32 @@
  * nothing more about it. Google Roads is not used (P11-MAP7). Read leniently: an unknown layer or object is left out.
  */
 import { z } from 'zod';
+import { hasAnyPermission, type AuthzLike } from '../authz';
+import { isModuleEnabled, type ModuleSet } from '../modules';
 import type { MapPoint, MapTone } from '../map/provider';
 
 export const MAP_LAYERS = ['customers', 'visits_planned', 'visits_completed', 'visits_pending', 'territories', 'beats', 'geofences'] as const;
 export type MapLayer = (typeof MAP_LAYERS)[number];
 /** Layers asked for when the screen opens: the day's work and the customers. Shapes are one tap away. */
 export const DEFAULT_MAP_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
+/** The view key and the module of each layer, as on the server (§7.2, map-layers.ts); null: no module of its own. */
+export const MAP_LAYER_KEYS: Readonly<Record<MapLayer, { key: string; module: string | null }>> = {
+  customers: { key: 'customer.record.view', module: 'customers' },
+  visits_planned: { key: 'plan.record.view', module: 'beat_planning' },
+  visits_completed: { key: 'visit.record.view', module: 'visits' },
+  visits_pending: { key: 'plan.record.view', module: 'beat_planning' },
+  territories: { key: 'territory.node.view', module: null },
+  beats: { key: 'beat.record.view', module: 'beat_planning' },
+  geofences: { key: 'geofence.record.view', module: null },
+};
 /**
- * The view key of each layer, any of them (§7.2). Look on the simulator (2026-12-30): somebody without one got "Show on
- * the map" in their own calendar and then a map with nothing but "you don't have access"; their own route is under Map.
+ * May this person see at least one layer? Look on the simulator (2026-12-30): somebody without one got "Show on the map"
+ * in their own calendar and then a map with nothing but "you don't have access"; their own route is under Map. The way to
+ * the map and the map itself ask here.
  */
-export const MAP_LAYER_KEYS = ['customer.record.view', 'plan.record.view', 'visit.record.view', 'territory.node.view', 'beat.record.view', 'geofence.record.view'] as const;
+export function canSeeLayerMap(boot: (AuthzLike & { modules?: ModuleSet }) | null | undefined): boolean {
+  return MAP_LAYERS.some((l) => hasAnyPermission(boot, [MAP_LAYER_KEYS[l].key]) && isModuleEnabled(boot?.modules, MAP_LAYER_KEYS[l].module));
+}
 export const POINT_LAYERS: readonly MapLayer[] = ['customers', 'visits_planned', 'visits_completed', 'visits_pending'];
 
 const layer = z.enum(MAP_LAYERS);

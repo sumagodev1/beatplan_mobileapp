@@ -48,7 +48,7 @@ jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 
 const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
 const MANAGER = ['dashboard.team.view', 'portal.mobile.access'];
-const boot = (perms: string[] = MANAGER, over: Record<string, unknown> = {}): Bootstrap => ({ ...demoBootstrap, permissions: perms, authzVersion: 7, ...over }) as unknown as Bootstrap;
+const boot = (perms: string[] = MANAGER, over: Record<string, unknown> = {}): Bootstrap => ({ ...demoBootstrap, permissions: perms, authzVersion: 7, channels: ['WEB', 'MOBILE'], ...over }) as unknown as Bootstrap;
 const NOW = Date.parse('2026-12-29T06:00:00Z');
 const insights = (perms: string[], id = 'u-2') => createMockInsights({ now: () => NOW, user: async () => ({ id, permissions: perms }) });
 const Q = { period: 'THIS_WEEK' as const, teamId: null };
@@ -192,6 +192,26 @@ describe('screen', () => {
     render(<TeamFiguresRoute />);
     expect(await screen.findByText(i18n.t('insights.emptyPeriod'))).toBeTruthy();
   });
+  it('§10 openReports: only who can open reports on the web is told where they are, also offline', async () => {
+    const reports = [...MANAGER, 'report.standard.view'];
+    for (const [bootstrap, told] of [
+      [boot(reports), true],
+      [boot(MANAGER), false],
+      [boot(reports, { modules: [] }), false],
+      // signs in on the phone only: not sent to the web; an older server names no channels: as before
+      [boot(reports, { channels: ['MOBILE'] }), false],
+      [boot(reports, { channels: ['WEB', 'MOBILE'] }), true],
+      [boot(reports, { channels: undefined }), true],
+    ] as const) {
+      for (const online of [true, false]) {
+        useApp.setState({ bootstrap, online });
+        const r = render(<TeamFiguresRoute />);
+        await screen.findByTestId('kpi-planned_visits');
+        expect(screen.queryAllByText(i18n.t('insights.openReports'))).toHaveLength(told ? 1 : 0);
+        r.unmount();
+      }
+    }
+  });
   it('without either key: permission denied, nothing asked', async () => {
     useApp.setState({ bootstrap: boot(['portal.mobile.access']) });
     render(<TeamFiguresRoute />);
@@ -219,8 +239,10 @@ describe.each(MATRIX)('%s / %s', (lang, scheme) => {
     await act(async () => void (await i18n.changeLanguage(lang)));
   });
   it('renders, no raw keys', async () => {
+    useApp.setState({ bootstrap: boot([...MANAGER, 'report.standard.view']) });
     render(<TeamFiguresRoute />);
     expect(await screen.findByTestId('team-figures-people')).toBeTruthy();
+    expect(screen.getByTestId('team-figures-reports-on-web')).toBeTruthy();
     expect(rawKeysOnScreen()).toEqual([]);
   });
 });

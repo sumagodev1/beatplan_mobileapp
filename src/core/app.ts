@@ -28,8 +28,8 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
-import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
+import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LocationDisclosureInput, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
+import { ApiError, isAlreadySaved, isNoAccess, isPersonMismatch, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import { sendNamed, serverCan } from './api/capabilities';
 import { inFront, noteAppState } from './appFront';
@@ -43,6 +43,7 @@ import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
 import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
 import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
 import { parseOrgSettings } from './calendar';
 import { positionEvidence, type Coords } from './location';
@@ -59,7 +60,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing } from './tracking/routeSharing';
+import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing, type RouteSharingAnswer } from './tracking/routeSharing';
 import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued, type QueuedAcceptanceKey } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -104,7 +105,7 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
@@ -123,7 +124,7 @@ import { parseHandoverConflicts, type HandoverConflict } from './fieldwork/hando
 import { activityRows, syncInfoById, syncInfoOf, type ActivityRow, type LocalSyncInfo } from './fieldwork/views';
 import { LOCAL_CORRECTIONS, type FieldRecordRow } from './fieldwork/records';
 import { notificationPreferencesSchema, parseWith, trackingOf, type NotificationItem, type NotificationPreferencesUpdate, type PushTokenRequest, type TrackingConfig, type TrackingConsentRequest } from './fieldwork/contract';
-import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
+import { consentBody, isStaleConsent, needsTrackingConsent, queuedConsentStillCurrent, switchedOffConfig, waitingConsentAnswers, withLocalConsent, type AcceptedConsent } from './fieldwork/tracking';
 import { linkOf, type AppLink, markReadLocally, mergeNotifications, mockPushToken, NOTIFICATION_CACHE_MAX, pushTokenNeedsRegistration, unreadOf, type StoredPushToken } from './fieldwork/notifications';
 import { clockOffsetMs } from './fieldwork/clock';
 import { createUnsentCache, NOTHING_UNSENT, queueChanged, unsentOf, type UnsentWork } from './unsent';
@@ -524,6 +525,14 @@ const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 /** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
 const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
   sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+/** The answers of one person (consent, disclosure, route sharing, profile) go out under their name. */
+const answersOf = (person: string | null | undefined) => ({
+  routeSharing: () => api.routeSharing(),
+  answerRouteSharing: (b: RouteSharingAnswer, key: string) => named(person, (whose) => api.answerRouteSharing({ ...b, ...whose }, key)),
+  acceptLocationDisclosure: (b: LocationDisclosureInput, key: string) => named(person, (whose) => api.acceptLocationDisclosure({ ...b, ...whose }, key)),
+  confirmProfile: (b: ProfileConfirmInput, key: string) => named(person, (whose) => api.confirmProfile({ ...b, ...whose }, key)),
+  trackingConsent: (b: TrackingConsentRequest, key: string) => named(person, (whose) => api.trackingConsent({ ...b, ...whose }, key)),
+});
 export class StaleSessionError extends Error {
   readonly code = 'STALE_SESSION';
   constructor() {
@@ -838,7 +847,7 @@ const commentQueue = new CommentQueue({
   put: (row) => repos.fieldRecords.put(row).finally(queueChanged),
   remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id).finally(queueChanged),
   // review of e7b22d3 (4): the comment's id is its client id (P11-K38), sent once the server takes it
-  send: (taskId, body, key) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined),
+  send: (taskId, body, key) => named(personHere(), (whose) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined, whose.forUserId)),
   // round 6 (6): the thread as the server has it now (not the cached copy); one that does not read as one: asked
   readThread: async (taskId) => parseOr(teamTaskDetailSchema, await api.taskThread(taskId))?.history ?? [],
   myUserId: () => get().me?.user.id ?? null,
@@ -1088,6 +1097,20 @@ export const fileQueue = new FileUploadQueue({
     wipeEvidenceFiles(nativeFs, [uri], { folders: false });
   },
 });
+/**
+ * Android test 1fd44bb: a refused file says that it is tried again after an app update. Once per build number, before the
+ * first upload of a session. The build is noted afterwards: an app ended in between tries again.
+ */
+async function retryFilesAfterUpdate(): Promise<void> {
+  try {
+    const build = String(env.buildNumber);
+    if ((await kv.getItem(KEYS.filesTriedBuild)) === build) return;
+    await fileQueue.retryAfterUpdate();
+    await kv.setItem(KEYS.filesTriedBuild, build);
+  } catch {
+    // the next start tries it again
+  }
+}
 
 /**
  * Review M8: evidence files nothing refers to any more (cancelled captures, removed photos, discarded drafts, copies
@@ -1337,6 +1360,7 @@ export const actions = {
       if (!was && now) void actions.onReconnect();
     });
     const appStateSub = AppState.addEventListener('change', (st) => actions.onAppState(st));
+    disposers.push(followLockInRecents(useApp));
     // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
     const unCounts = engine.subscribe(() => void refreshCounts());
     disposers.push(unCounts);
@@ -1431,6 +1455,7 @@ export const actions = {
       await getDb();
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
       await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
+      await retryFilesAfterUpdate();
       await migrateLegacyApprovals();
       await loadTerminology();
       await restoreFieldworkState();
@@ -1639,7 +1664,7 @@ export const actions = {
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
     if (get().consentQueued && !engine.isRunning()) await actions.flushTrackingConsent();
     // "Sync now" in the sign-out question names this answer too. It never stops the sync.
-    if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
+    if (!engine.isRunning()) await flushNo(answersOf(get().me?.user.id), get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) {
       syncRunEpoch = sessionEpoch;
@@ -1848,6 +1873,7 @@ export const actions = {
       registerKey = null;
       // Review LOW 5: an upload cut off by the sign-out / app kill starts again (UPLOADING → waiting).
       await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
+      await retryFilesAfterUpdate();
       engine.resume();
     } catch (caught) {
       // A /mobile/* route refused for the missing mobile access permission = this role cannot use the app (M5).
@@ -1917,7 +1943,7 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        await api.acceptLocationDisclosure(body, idempotencyKey);
+        await answersOf(mark.userId).acceptLocationDisclosure(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError();
         await applyDisclosureAccepted(false);
         return 'ACCEPTED';
@@ -1935,19 +1961,19 @@ export const actions = {
           const key2 = uuid();
           void refreshBootstrap().catch(() => undefined);
           try {
-            await api.acceptLocationDisclosure(plain, key2);
+            await answersOf(mark.userId).acceptLocationDisclosure(plain, key2);
             if (!mark.live()) throw new StaleSessionError();
             await applyDisclosureAccepted(false);
             return 'ACCEPTED';
           } catch (e2) {
-            if (!(e2 instanceof ApiError) || !e2.retryable) throw e2;
+            if (!(e2 instanceof ApiError) || (!e2.retryable && !isPersonMismatch(e2))) throw e2;
             if (!mark.live()) throw new StaleSessionError();
             await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
             await applyDisclosureAccepted(true);
             return 'QUEUED';
           }
         }
-        if (!(e instanceof ApiError) || !e.retryable) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isPersonMismatch(e))) throw e;
       }
     }
     if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never into the next person's session
@@ -1974,7 +2000,7 @@ export const actions = {
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
-      await api.acceptLocationDisclosure(body, idempotencyKey);
+      await answersOf(mark.userId).acceptLocationDisclosure(body, idempotencyKey);
       await done();
     } catch (e) {
       // backend b2e4d64: saved by the first attempt → done, and the state read again
@@ -2000,7 +2026,7 @@ export const actions = {
         await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
         void refreshBootstrap().catch(() => undefined);
         try {
-          await api.acceptLocationDisclosure(plain, key2);
+          await answersOf(mark.userId).acceptLocationDisclosure(plain, key2);
           await done();
           return;
         } catch (e2) {
@@ -2008,11 +2034,11 @@ export const actions = {
             await done();
             return;
           }
-          if (isResultUnknown(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
+          if (isResultUnknown(e2) || isPersonMismatch(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
           refused = e2;
         }
       }
-      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED') {
+      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED' && !isPersonMismatch(refused)) {
         const e = refused;
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await removeQueued(KEYS.pendingLocationDisclosure);
@@ -2045,13 +2071,13 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        const result = await api.confirmProfile(body, idempotencyKey);
+        const result = await answersOf(mark.userId).confirmProfile(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never on the next person's profile
         await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
         // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
-        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e) && !isPersonMismatch(e))) throw e;
       }
     }
     const queued: QueuedProfileConfirm = { ...body, idempotencyKey };
@@ -2078,7 +2104,7 @@ export const actions = {
       return actions.flushProfileConfirm();
     }
     try {
-      const result = await api.confirmProfile(body, idempotencyKey);
+      const result = await answersOf(mark.userId).confirmProfile(body, idempotencyKey);
       if (!mark.live()) return;
       await removeQueued(KEYS.pendingProfileConfirm);
       await applyProfileConfirmed(body, result);
@@ -2104,7 +2130,7 @@ export const actions = {
         }
         return;
       }
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED' && !isPersonMismatch(e)) {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
         await removeQueued(KEYS.pendingProfileConfirm);
         await kv.setItem(KEYS.needsProfileConfirm, '1');
@@ -2923,6 +2949,7 @@ export const actions = {
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       await applyTrackingConfig(fetched);
+      trackingConfigReads += 1;
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
@@ -2947,7 +2974,7 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        const consent = await api.trackingConsent(body, idempotencyKey);
+        const consent = await answersOf(mark.userId).trackingConsent(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError(); // round 6 (5)
         await rememberConsent(body);
         await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
@@ -2963,7 +2990,7 @@ export const actions = {
           return 'STALE';
         }
         // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
-        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e) && !isPersonMismatch(e))) throw e;
       }
     }
     if (!mark.live()) throw new StaleSessionError();
@@ -2982,15 +3009,15 @@ export const actions = {
     void _owner;
     const done = async () => {
       if (!mark.live()) return; // round 6 (5): the session changed meanwhile — nothing is written
+      await rememberConsent(body); // first: at no moment is it in neither place (noteTrackingOff)
       await removeQueued(KEYS.pendingTrackingConsent);
-      await rememberConsent(body);
       set({ consentQueued: false });
       await actions.refreshTrackingConfig();
       void actions.uploadGps(true).catch(() => undefined);
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
-      await api.trackingConsent(body, idempotencyKey);
+      await answersOf(mark.userId).trackingConsent(body, idempotencyKey);
       await done();
     } catch (e) {
       // backend b2e4d64: saved by the first attempt → done (the configuration is read again in done())
@@ -3002,7 +3029,7 @@ export const actions = {
         return;
       }
       if (!mark.live()) return;
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED' && !isPersonMismatch(e)) {
         // The pair is not current any more: ask again (never retried forever), and say why.
         await removeQueued(KEYS.pendingTrackingConsent);
         set({ consentQueued: false, consentStale: isStaleConsent(e), disclosureDeferred: false });
@@ -3015,7 +3042,7 @@ export const actions = {
     if (!get().online || get().session !== 'signedIn') return;
     const mark = sessionMark();
     try {
-      await flushNo(api, mark.userId); // also with tracking switched off: a no is always taken
+      await flushNo(answersOf(mark.userId), mark.userId); // also with tracking switched off: a no is always taken
       if (!get().trackingConfig) return;
       const fetched = await api.routeSharing();
       if (mark.live()) await applyRouteSharing(fetched);
@@ -3031,8 +3058,8 @@ export const actions = {
     if (!mark.userId || !cur) throw new StaleSessionError();
     if (accepted) {
       // answers reach the server in the order they were given
-      if ((await flushNo(api, mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
-      const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
+      if ((await flushNo(answersOf(mark.userId), mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
+      const r = await answersOf(mark.userId).answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
       if (mark.live()) await applyRouteSharing(r);
       return r.accepted ? 'SENT' : 'NOT_TAKEN';
     }
@@ -3040,7 +3067,7 @@ export const actions = {
     await queueNo(mark.userId, cur.textVersion, at, uuid());
     if (mark.live()) await applyRouteSharing({ ...cur, accepted: false, at });
     if (!get().online) return 'QUEUED';
-    return (await flushNo(api, mark.userId)) === 'LATER' ? 'QUEUED' : 'SENT';
+    return (await flushNo(answersOf(mark.userId), mark.userId)) === 'LATER' ? 'QUEUED' : 'SENT';
   },
   async lastAcceptedConsent(): Promise<AcceptedConsent | null> {
     return kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
@@ -4132,6 +4159,7 @@ export const actions = {
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
+    const askedAt = Date.now(); // a consent given from here on is newer than this upload's refusal
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
       const answer = await named(person, (whose) => api.trackingBatch({ ...b, ...whose }));
@@ -4148,7 +4176,14 @@ export const actions = {
     const news = difference !== null && difference !== trackingDifference;
     trackingDifference = difference;
     if (news || (!inFront() && !r.stoppedBy && Date.now() - trackingConfigReadAt >= TRACKING_CONFIG_AGAIN_MS)) {
-      void actions.refreshTrackingConfig().then((c) => { if (!differsFrom(c)) trackingDifference = null; }).catch(() => undefined);
+      const reads = trackingConfigReads;
+      const refusal = r.stoppedBy;
+      void actions.refreshTrackingConfig().then(async (c) => {
+        const unread = reads === trackingConfigReads;
+        // it could not be read: asked again with the next upload; until then the server's refusal counts
+        if (unread || !differsFrom(c)) trackingDifference = null;
+        if (unread && news && epoch === sessionEpoch) await noteTrackingOff(off as SwitchedOff, refusal, cfg, askedAt);
+      }).catch(() => undefined);
     }
     if (off === 'NOT_CHECKED_IN') void readDayBehindScreen();
     await refreshGpsCounts();
@@ -5130,6 +5165,8 @@ async function restoreFieldworkState() {
 
 /** Phase 11: when the tracking configuration was last asked for (behind the screen: again after 15 minutes). */
 let trackingConfigReadAt = 0;
+/** How often the server's answer arrived (a read that failed does not count). */
+let trackingConfigReads = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
@@ -5180,6 +5217,36 @@ function watchNotificationPermission(): () => void {
 }
 /** The app is in front again a moment after the answer to the permission question. */
 const NOTICE_AFTER_MS = 700;
+
+/**
+ * The server refused positions (no valid consent, tracking switched off) and the policy that says so could not be read.
+ * Recording ends at once, as when the app is closed (headless.ts endRecording), and the stored policy says so. What was
+ * recorded stays on the phone. Only the server's own refusal leads here: a lost connection says nothing about consent.
+ * `known` = the policy the refusal was compared with: another one that came meanwhile is newer and stays.
+ * `askedAt` = when the refused upload began: a consent the server took since then answers this refusal, which was already
+ * on its way (review of 791043d).
+ */
+async function noteTrackingOff(off: SwitchedOff, refusal: unknown, known: TrackingConfig | null, askedAt: number): Promise<void> {
+  const epoch = sessionEpoch;
+  if (off === 'CONSENT_REQUIRED') {
+    // storage that cannot be read: as with the closed app, recording is decided when it can
+    const asked = (refusal as { details?: unknown } | null)?.details;
+    // the waiting one first: it is remembered as accepted before it leaves the queue (flushTrackingConsent)
+    const answers = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id)
+      .then(async (q) => {
+        if (waitingConsentAnswers(q, asked)) return true;
+        const last = await kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
+        return !!last && last.acceptedAt >= askedAt && waitingConsentAnswers(last, asked);
+      })
+      .catch(() => true);
+    if (answers) return;
+  }
+  if (!known || get().trackingConfig !== known || get().session !== 'signedIn' || epoch !== sessionEpoch) return;
+  const next = switchedOffConfig(known, off);
+  set({ trackingConfig: next });
+  await sessionVault.setJSON(KEYS.trackingConfig, next).catch(() => undefined);
+  await actions.syncTracking().catch(() => undefined);
+}
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
@@ -6138,6 +6205,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
     await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
       waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
+      service: { title: i18n.t('tracking.notRecording'), body: i18n.t('tracking.tapToOpen') },
     });
     await saveOffText(i18n.t('tracking.title'), { CONSENT_REQUIRED: i18n.t('tracking.consentAgain'), MODE_DISABLED: i18n.t('tracking.reason.MODE_DISABLED') });
     if (!trackingTurnCurrent(turn)) return;
@@ -6207,12 +6275,25 @@ function inTrackingTurn<T>(fn: (turn: number) => Promise<T>): Promise<T> {
   return run;
 }
 const trackingTurnCurrent = (turn: number) => turn === trackingTurnNo;
+/**
+ * Android test 1fd44bb: consent or policy ended a recording while the app is behind the screen. Nobody sees Home, so the
+ * person is told, as when the app is closed (headless.ts). Closes the window; the reason only for the one who closed it
+ * while it was still open, so it is told once, however many stops run (also one whose native module hangs).
+ */
+async function closedOpenWindow(reason: string): Promise<SwitchedOff | null> {
+  if ((reason !== 'CONSENT_REQUIRED' && reason !== 'MODE_DISABLED') || inFront()) return null;
+  const w = await loadTrackingWindow().catch(() => null);
+  if (!w?.active || (w.until !== null && Date.now() >= w.until)) return null;
+  return (await closeTrackingWindow(w).catch(() => false)) ? reason : null;
+}
 /** Recording ends without the native module (it hangs): the window closes, so no point is kept from here on. */
 async function trackingOffWithoutNative(reason: string) {
   trackingTurnNo += 1; // what still hangs starts nothing any more
   trackerKey = null;
+  const ended = await closedOpenWindow(reason);
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  if (ended) void noticeSwitchedOff(ended).catch(() => undefined);
   // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
   // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
   const mine = trackingTurnNo;
@@ -6251,14 +6332,18 @@ async function stopTracker(reason: string, turn: number) {
   if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
   const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
-  if (running && reason !== 'LOGGED_OUT' && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
+  // Not without a valid consent or a policy that allows it: then nothing new is recorded, not even a last position.
+  const mayRecord = reason !== 'LOGGED_OUT' && reason !== 'CONSENT_REQUIRED' && reason !== 'MODE_DISABLED';
+  if (running && mayRecord && Date.now() - lastEndPointAt > 60_000) await recordTrackingPoint(null);
   if (running || reason === 'LOGGED_OUT') await stopUpdates(() => trackingTurnCurrent(turn));
   if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
   trackerKey = null;
   // Review M6: a late OS delivery (JS was paused) is not stored and stops the OS updates (core/tracking/sink.ts).
   // P10-S8: the person stays named (not after sign-out): points recorded before can still go from the background.
+  const ended = await closedOpenWindow(reason);
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) });
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
+  if (ended) await noticeSwitchedOff(ended).catch(() => undefined);
   // Simulator round 3 T2: tracking ended — what waits goes now, in batches until none is left (later if offline).
   if (reason !== 'LOGGED_OUT') {
     await gpsBuffer().requestFlush().catch(() => undefined);

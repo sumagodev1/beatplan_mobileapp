@@ -94,7 +94,7 @@ describe('13.B7a-2: moments and client ids made once, sent the same every time',
     useApp.setState({ online: true });
     const send = jest.spyOn(api, 'acceptLocationDisclosure');
     await actions.flushLocationDisclosure();
-    expect(send.mock.calls[0]![0]).toEqual({ accepted: true, textVersion: queued.textVersion, deviceAcceptedAt: queued.deviceAcceptedAt });
+    expect(send.mock.calls[0]![0]).toEqual({ accepted: true, textVersion: queued.textVersion, deviceAcceptedAt: queued.deviceAcceptedAt, forUserId: useApp.getState().me!.user.id });
     useApp.setState({ bootstrap: boot });
   });
   it('tracking consent: the moment of acceptance goes with the queued copy', async () => {
@@ -109,7 +109,7 @@ describe('13.B7a-2: moments and client ids made once, sent the same every time',
     await actions.flushTrackingConsent();
     await actions.flushTrackingConsent();
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
-    expect(send.mock.calls[0]![0]).toEqual({ disclosureVersion: 'v1', policyHash: 'h1', deviceAcceptedAt: queued.deviceAcceptedAt });
+    expect(send.mock.calls[0]![0]).toEqual({ disclosureVersion: 'v1', policyHash: 'h1', deviceAcceptedAt: queued.deviceAcceptedAt, forUserId: useApp.getState().me!.user.id });
   });
   it('an older server (no DEVICE_CONSENT_TIME): none of the three moments is sent, decided when the person answers', async () => {
     const boot = useApp.getState().bootstrap!;
