@@ -48,7 +48,8 @@ export default function AppLayout() {
   // MB-05: the one-time confirmation cannot be skipped by deep links / back navigation.
   if (needsProfileConfirm && segments[1] !== 'profile-confirm') return <Redirect href="/(app)/profile-confirm" />;
   return (
-    <Stack screenOptions={{ headerBackTitle: t('common.back') }}>
+    // every screen here draws its own header; one that is not listed below must not get a second one with its route name
+    <Stack screenOptions={{ headerBackTitle: t('common.back'), headerShown: false }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="profile-confirm" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="biometric-setup" options={{ headerShown: false, gestureEnabled: false }} />
