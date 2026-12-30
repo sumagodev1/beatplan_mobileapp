@@ -147,6 +147,8 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
   const name = t(`layerMap.layer.${l.layer}`);
   const shown = (l.points?.length ?? 0) + (l.shapes?.length ?? 0) + (l.paths?.length ?? 0);
   const where = (at: string | undefined) => (at === 'CUSTOMER' ? t('layerMap.atCustomer') : at === 'CHECK_IN' ? t('layerMap.atCheckIn') : null);
+  // the state as the organization names it (server text), then where a completed visit is drawn
+  const detailOf = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ') || null;
   const row = (key: string, title: string, detail: string | null) => (
     <View key={key} testID={`layer-map-row-${key}`} style={{ minHeight: TOUCH_MIN, justifyContent: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingVertical: spacing.xs }}>
       <Text style={{ color: theme.text, fontSize: font.md }}>{title}</Text>
@@ -169,7 +171,7 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
           {l.clusters.map((c, i) => row(`${l.layer}-cluster-${i}`, t('layerMap.cluster', { count: c.count }), null))}
         </>
       ) : null}
-      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, l.layer === 'visits_completed' ? where(p.at) : null))}
+      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, detailOf(p.stateLabel, l.layer === 'visits_completed' ? where(p.at) : null)))}
       {(l.shapes ?? []).map((s) => row(`${l.layer}-${s.id}`, s.title, s.kind === 'CIRCLE' && s.radiusM ? t('layerMap.circle', { m: formatCount(s.radiusM, i18n.language) }) : t('layerMap.area')))}
       {(l.paths ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, t('layerMap.stops', { count: p.stops.length })))}
       {l.withoutPosition.count || (l.withoutPosition.count === null && l.withoutPosition.items.length) ? (
@@ -177,7 +179,7 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
           <Body muted testID={`layer-map-without-${l.layer}`}>
             {l.withoutPosition.count === null ? t('layerMap.withoutUnknown') : t('layerMap.without', { count: l.withoutPosition.count })}
           </Body>
-          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, null))}
+          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, detailOf(w.stateLabel)))}
         </>
       ) : null}
     </Card>

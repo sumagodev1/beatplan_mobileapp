@@ -32,6 +32,8 @@ const pointSchema = z.object({
   lng: num,
   title: z.string().catch(''),
   state: z.string().optional().catch(undefined),
+  /** B9: the state in the organization's own words and the caller's language (customer status, visit state) */
+  stateLabel: z.string().optional().catch(undefined),
   at: z.enum(['CHECK_IN', 'CUSTOMER']).optional().catch(undefined),
   link,
 });
@@ -63,7 +65,7 @@ export const mapLayerSchema = z.object({
   /** Beats without stops because the caller may not see customers (not because their customers have no position). */
   stopsHidden: z.literal(true).optional().catch(undefined),
   withoutPosition: z
-    .object({ count: z.number().int().nullable().catch(null), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), link })) })
+    .object({ count: z.number().int().nullable().catch(null), items: lenientList(z.object({ id: z.string(), title: z.string().catch(''), state: z.string().optional().catch(undefined), stateLabel: z.string().optional().catch(undefined), link })) })
     .catch({ count: null, items: [] }),
 });
 export type MapLayerAnswer = z.infer<typeof mapLayerSchema>;
@@ -104,7 +106,8 @@ export function pinsOf(answer: LayerMapAnswer, label: (l: MapLayer, n?: number) 
   return answer.layers.flatMap((l) => {
     if (l.clusters?.length)
       return l.clusters.map((c, i) => ({ id: `${l.layer}:cluster:${i}`, lat: c.lat, lng: c.lng, title: label(l.layer, c.count), tone: toneOf(l.layer) }));
-    return (l.points ?? []).map((p) => ({ id: `${l.layer}:${p.id}`, lat: p.lat, lng: p.lng, title: p.title, detail: label(l.layer), tone: toneOf(l.layer) }));
+    // the layer says what it is; the server's text says its state, as the organization names it (never the code)
+    return (l.points ?? []).map((p) => ({ id: `${l.layer}:${p.id}`, lat: p.lat, lng: p.lng, title: p.title, detail: p.stateLabel ? `${label(l.layer)} · ${p.stateLabel}` : label(l.layer), tone: toneOf(l.layer) }));
   });
 }
 /** Objects without a position, all layers together (they are only in the list). */

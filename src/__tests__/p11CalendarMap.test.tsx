@@ -19,7 +19,7 @@ import type { Bootstrap } from '../core/api/contracts';
 import {
   basisKey, calendarQuery, monthGrid, monthOf, parseCalendar, shiftMonth, targetOf, weekdayOrder, type CalendarAnswer,
 } from '../core/insights/calendar';
-import { DEFAULT_MAP_LAYERS, layerMapQuery, parseLayerMap, type LayerMapAnswer } from '../core/insights/layerMap';
+import { DEFAULT_MAP_LAYERS, layerMapQuery, parseLayerMap, pinsOf, type LayerMapAnswer } from '../core/insights/layerMap';
 import { linesOf, outlinesOf } from '../ui/map/LayerMap';
 import { isNavScreenAllowed } from '../ui/navItems';
 import CalendarRoute from '../app/(app)/calendar';
@@ -314,6 +314,20 @@ describe('P3 review', () => {
     render(<LayerMapRoute />);
     await screen.findByTestId('layer-map-list-visits_planned');
     expect(strings().join(' | ')).not.toMatch(/PLANNED|PENDING/);
+  });
+  it('B9: the state stands in the organization’s words below the name, on the list and on the pin; the mock sends it', async () => {
+    const m = parseLayerMap({ date: DAY, omitted: [], layers: [{ layer: 'visits_completed', total: 1, points: [{ id: 'p', lat: 20, lng: 73, title: 'Shop p', state: 'COMPLETED', stateLabel: 'Done and paid', at: 'CUSTOMER', link: { kind: 'VISIT', id: 'p' } }], withoutPosition: { count: 1, items: [{ id: 'w', title: 'Shop w', state: 'PENDING', stateLabel: 'Waiting', link: { kind: 'VISIT', id: 'w' } }] } }] })!;
+    expect(pinsOf(m, (l) => l)[0]).toMatchObject({ title: 'Shop p', detail: 'visits_completed · Done and paid' });
+    jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(m) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-list-visits_completed');
+    const all = strings().join(' | ');
+    expect(all).toMatch(/Done and paid · /);
+    expect(all).toContain('Waiting');
+    expect(all).not.toMatch(/COMPLETED|PENDING/);
+    const served = await mock().layerMap(layerMapQuery(['visits_planned', 'visits_completed'], DAY, null));
+    for (const l of served.layers) for (const p of l.points ?? []) expect(p.stateLabel).toEqual(expect.any(String));
   });
   it('an unreadable total or count without a position is "—", never 0', async () => {
     const m = parseLayerMap({ date: DAY, omitted: [], layers: [{ layer: 'customers', total: 'x', points: [], withoutPosition: { count: 'x', items: [{ id: 'w', title: 'Shop w', link: { kind: 'CUSTOMER', id: 'w' } }] } }] })!;

@@ -176,11 +176,11 @@ export function createMockCalendar(deps: { user: () => Promise<Caller>; modules:
           const points = Array.from({ length: c }, (_, i) => {
             const spot = at(i + (l === 'visits_completed' ? 0 : 4));
             const id = `${l}-${person.id}-${i}`;
-            if (l !== 'visits_completed') return { id, ...spot, title: `Customer ${i + 5}`, state: l === 'visits_pending' ? 'PENDING' : 'PLANNED', link: { kind: 'PLAN_ITEM', id } };
+            if (l !== 'visits_completed') return { id, ...spot, title: `Customer ${i + 5}`, state: l === 'visits_pending' ? 'PENDING' : 'PLANNED', stateLabel: l === 'visits_pending' ? 'Pending' : 'Planned', link: { kind: 'PLAN_ITEM', id } };
             // §2.8b: own or with the timeline key at the check-in; otherwise at the customer (also without any position)
             return gps && i > 0
-              ? { id, lat: spot.lat + 0.0004, lng: spot.lng + 0.0003, title: `Customer ${i + 1}`, state: 'COMPLETED', at: 'CHECK_IN' as const, link: { kind: 'VISIT', id } }
-              : { id, ...spot, title: `Customer ${i + 1}`, state: 'COMPLETED', at: 'CUSTOMER' as const, link: { kind: 'VISIT', id } };
+              ? { id, lat: spot.lat + 0.0004, lng: spot.lng + 0.0003, title: `Customer ${i + 1}`, state: 'COMPLETED', stateLabel: 'Completed', at: 'CHECK_IN' as const, link: { kind: 'VISIT', id } }
+              : { id, ...spot, title: `Customer ${i + 1}`, state: 'COMPLETED', stateLabel: 'Completed', at: 'CUSTOMER' as const, link: { kind: 'VISIT', id } };
           });
           layers.push({ layer: l, total: points.length, points, withoutPosition: none });
         }
