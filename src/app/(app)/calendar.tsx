@@ -72,7 +72,8 @@ function CalendarScreen() {
   const searchable = offered && (search !== '' || typed !== '' || !!people.data?.hasMore);
   const peopleItems = people.data?.items ?? [];
   const data = read.data;
-  const today = data?.today ?? null;
+  // P3 review should 1: today is the organization's today of this moment, never the one a kept copy was read on
+  const today = orgToday;
   const selected = day && data && day >= data.from && day <= data.to ? day : today && data && today >= data.from && today <= data.to ? today : data?.from ?? null;
   const stale = !!data && (!online || !!read.error);
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
@@ -176,6 +177,7 @@ function useDayWords() {
 }
 
 function Month({ answer, selected, onSelect }: { answer: CalendarAnswer; selected: string | null; onSelect: (d: string) => void }) {
+  const today = useOrgToday();
   const { i18n } = useTranslation();
   const theme = useTheme();
   const words = useDayWords();
@@ -197,7 +199,7 @@ function Month({ answer, selected, onSelect }: { answer: CalendarAnswer; selecte
             if (!d) return <View key={j} style={{ flex: 1 }} />;
             const off = answer.days.find((x) => x.date === d)?.off ?? [];
             const on = d === selected;
-            const isToday = d === answer.today;
+            const isToday = d === today;
             return (
               <Pressable
                 key={d}

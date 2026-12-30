@@ -110,6 +110,16 @@ export function pinsOf(answer: LayerMapAnswer, label: (l: MapLayer, n?: number) 
     return (l.points ?? []).map((p) => ({ id: `${l.layer}:${p.id}`, lat: p.lat, lng: p.lng, title: p.title, detail: p.stateLabel ? `${label(l.layer)} · ${p.stateLabel}` : label(l.layer), tone: toneOf(l.layer) }));
   });
 }
+/** Does an answer say something about every asked layer (came, or left out with a reason)? */
+export function holdsLayers(answer: LayerMapAnswer, layers: readonly MapLayer[]): boolean {
+  const known = new Set<MapLayer>([...answer.layers.map((l) => l.layer), ...answer.omitted.map((o) => o.layer)]);
+  return layers.every((l) => known.has(l));
+}
+/** An answer cut to the asked layers: a copy with more layers answers a question with fewer (offline, P3 review). */
+export function cutLayers(answer: LayerMapAnswer, layers: readonly MapLayer[]): LayerMapAnswer {
+  const asked = (l: { layer: MapLayer }) => layers.includes(l.layer);
+  return { ...answer, layers: answer.layers.filter(asked), omitted: answer.omitted.filter(asked) };
+}
 /** Objects without a position, all layers together (they are only in the list). */
 export function withoutPositionCount(answer: LayerMapAnswer): number {
   return answer.layers.reduce((n, l) => n + (l.withoutPosition.count ?? 0), 0);

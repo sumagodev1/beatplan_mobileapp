@@ -3192,6 +3192,7 @@
     "noAccess": "You don’t have access to this map.",
     "listSame": "The list below has the same places as the map, also those without a location.",
     "totalUnknown": "— in this layer",
-    "withoutUnknown": "— without a saved location"
+    "withoutUnknown": "— without a saved location",
+    "showing": "{{shown}} of {{count}} shown"
   }
 }

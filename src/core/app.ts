@@ -103,7 +103,7 @@ import { takeOverflowed } from './native/backgroundHub';
 import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
-import { layerMapQuery, parseLayerMap, type MapLayer } from './insights/layerMap';
+import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
 import { parseTeamFigures, peopleRequest, TEAM_FIGURE_CODES_FALLBACK, TEAM_FIGURES_PERMISSIONS, teamOptionsQuery, valuesRequest, type TeamFiguresQuery } from './insights/teamFigures';
 import { parsePublishedEntities, publishedFormSchema, type EntityRecordView, type PublishedEntity, type PublishedFormView, type RecordWorkflow } from './records/reads';
 import {
@@ -3339,14 +3339,27 @@ export const actions = {
       : cachedRead(`calendar:${get().bootstrap?.authzVersion ?? 0}:me:${month}`, true, () => api.calendar(calendarQuery(month, null)), parseCalendar),
   /** People the caller may open the calendar or map of (§8.2b); online only. */
   placePeople: (surface: 'CALENDAR' | 'MAP', search?: string | null) => online(() => api.filterOptions(personOptionsQuery(surface, search))),
-  /** PHASE11 P3 map layers (§7.2): the last answer per day, person and layers is kept like the calendar's. */
-  layerMap: (layers: readonly MapLayer[], date: string, userId: string | null) =>
-    cachedRead(
-      `layerMap:${get().bootstrap?.authzVersion ?? 0}:${userId ?? 'all'}:${date}:${layers.join(',')}`,
-      true,
-      () => api.layerMap(layerMapQuery(layers, date, userId)),
-      parseLayerMap,
-    ),
+  /**
+   * PHASE11 P3 map layers (§7.2, §10): only the own day is kept on the phone (per day and layers), as the calendar's
+   * months; another person's map and the map of the whole team are online only, and copies of them kept by an earlier
+   * build are removed (P3 review should 2: colleagues' positions do not stay on the phone). Offline, a kept copy of the
+   * same day that holds every asked layer answers with those layers (should 3).
+   */
+  layerMap: async (layers: readonly MapLayer[], date: string, userId: string | null) => {
+    await forgetOthersMaps().catch(() => undefined);
+    if (userId !== get().me?.user.id)
+      return online(() => api.layerMap(layerMapQuery(layers, date, userId))).then(
+        (raw) => {
+          const data = parseLayerMap(raw);
+          return data ? { cached: { data, fetchedAt: Date.now() } } : { cached: null, error: new ApiError('INTERNAL_ERROR', 'Unreadable answer', true) };
+        },
+        (error: unknown) => ({ cached: null, error }),
+      );
+    const prefix = `layerMap:${get().bootstrap?.authzVersion ?? 0}:me:${date}:`;
+    const r = await cachedRead(`${prefix}${layers.join(',')}`, true, () => api.layerMap(layerMapQuery(layers, date, userId)), parseLayerMap);
+    if (r.cached || !(r.error instanceof ApiError) || r.error.code !== 'NETWORK_ERROR') return r;
+    return { cached: await keptMapWith(prefix, layers), error: r.error };
+  },
   memberDay: (userId: string, date: string) =>
     cachedRead(`memberDay:${userId}:${date}`, teamAllowed(MEMBER_DAY_KEYS), () => api.teamMemberDay(userId, date), (r) => parseOr(memberDaySchema, r)),
   liveTracking: () => cachedRead('liveTracking', teamAllowed(['gps.live.view']), () => api.liveTracking(), (r) => livePositionsSchema.parse(r)),
@@ -5021,6 +5034,25 @@ async function storedExpenseCurrency(date: string): Promise<string | null> {
   for (const key of (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:expensePolicy:`).catch(() => null)) ?? []) {
     const c = await of(key);
     if (c) return c;
+  }
+  return null;
+}
+/** Kept maps of other people or of the whole team (kept before P3 review should 2) leave the phone. */
+async function forgetOthersMaps() {
+  const list = (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:layerMap:`).catch(() => null)) ?? [];
+  for (const key of list) if (key.split(':')[2] !== 'me') await forgetRead(key);
+}
+/** A kept own map of the same day and rights that holds every asked layer, cut to them (offline only). */
+async function keptMapWith(prefix: string, layers: readonly MapLayer[]): Promise<CachedRead<LayerMapAnswer> | null> {
+  const list = (await sessionVault.getJSON<string[]>(`${FIELD_READ_PREFIX}index:layerMap:`).catch(() => null)) ?? [];
+  for (const key of list) {
+    if (!key.startsWith(prefix)) continue;
+    const held = key.slice(prefix.length).split(',');
+    if (!layers.every((l) => held.includes(l))) continue;
+    const raw = await sessionVault.getJSON<{ data: unknown; fetchedAt: number }>(FIELD_READ_PREFIX + key).catch(() => null);
+    const data = raw ? parseLayerMap(raw.data) : null;
+    if (!raw || !data) continue;
+    return { data: cutLayers(data, layers), fetchedAt: raw.fetchedAt };
   }
   return null;
 }

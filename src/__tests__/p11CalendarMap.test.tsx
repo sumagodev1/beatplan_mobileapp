@@ -68,7 +68,10 @@ beforeAll(async () => {
   MAP = await mock().layerMap(layerMapQuery(ALL_LAYERS, DAY, 'u-1'));
 }, 30_000);
 const cached = <T,>(data: T, fetchedAt = NOW) => ({ cached: { data, fetchedAt } });
+/** The phone's clock stands at NOW (the calendar's today is the organization's today of the clock, P3 review 2). */
+const CLOCK_ONLY = ['setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'];
 beforeEach(() => {
+  jest.useFakeTimers({ now: NOW, doNotFake: CLOCK_ONLY as never });
   jest.restoreAllMocks();
   router.push.mockClear();
   useLocalSearchParams.mockReturnValue({});
@@ -77,7 +80,10 @@ beforeEach(() => {
   jest.spyOn(actions, 'placePeople').mockResolvedValue({ available: true, items: [{ id: 'u-1', code: 'EMP-0001', name: 'Rahul Patil' }], page: 1, hasMore: false });
   jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(MAP) as never);
 });
-afterEach(() => act(async () => void (await i18n.changeLanguage('en'))));
+afterEach(async () => {
+  await act(async () => void (await i18n.changeLanguage('en')));
+  jest.useRealTimers();
+});
 
 /** The calendar with one count not known on `date` (BUILDING). */
 const unknownCell = (a: CalendarAnswer, date: string): CalendarAnswer => ({
@@ -428,12 +434,12 @@ describe('map layers screen', () => {
     expect(screen.getByTestId('layer-map-stops-hidden-beats')).toBeTruthy();
     expect(screen.getByTestId('layer-map-row-beats-nopos-b1')).toBeTruthy();
   });
-  it('layers left out are named; nothing at all: empty', async () => {
+  it('layers left out are named; with every layer left out nothing is known, so no "nothing to show"', async () => {
     jest.spyOn(actions, 'layerMap').mockResolvedValue(cached({ ...MAP, layers: [], omitted: [{ layer: 'customers' as const, reason: 'PERMISSION' as const }, { layer: 'beats' as const, reason: 'MODULE' as const }] }) as never);
     render(<LayerMapRoute />);
     expect(await screen.findByTestId('layer-map-omitted')).toBeTruthy();
     expect(screen.getByTestId('layer-map-omitted-module')).toBeTruthy();
-    expect(screen.getByTestId('layer-map-empty')).toBeTruthy();
+    expect(screen.queryByTestId('layer-map-empty')).toBeNull();
   });
   it('offline with the last copy: shown with the time it was read', async () => {
     useApp.setState({ online: false });
@@ -498,5 +504,110 @@ describe.each(MATRIX)('%s / %s', (lang, scheme) => {
     render(<LayerMapRoute />);
     expect(await screen.findByTestId('layer-map-list-customers')).toBeTruthy();
     expect(rawKeysOnScreen()).toEqual([]);
+  });
+});
+
+describe('P3 review 2 (aa09bceb: should 1–5)', () => {
+  const offline = new ApiError('NETWORK_ERROR', 'Offline', true);
+  /** The vault as a plain map, so that what is kept on the phone can be read back. */
+  const vault = () => {
+    const store = new Map<string, unknown>();
+    jest.spyOn(sessionVault, 'getJSON').mockImplementation((async (k: string) => (store.has(k) ? structuredClone(store.get(k)) : null)) as never);
+    jest.spyOn(sessionVault, 'setJSON').mockImplementation((async (k: string, v: unknown) => void store.set(k, structuredClone(v))) as never);
+    jest.spyOn(sessionVault, 'remove').mockImplementation((async (k: string) => void store.delete(k)) as never);
+    return store;
+  };
+  const mapKeys = (store: Map<string, unknown>) => [...store.keys()].filter((k) => k.includes('layerMap:') && !k.includes('index:')).map((k) => k.slice(k.indexOf('layerMap:')));
+
+  it('1: a copy read yesterday, offline this morning: today is chosen and marked, not the day of the copy', async () => {
+    const month = CAL.today.slice(0, 7);
+    const now = `${month}-20`;
+    jest.useFakeTimers({ now: Date.parse(`${now}T04:00:00Z`), doNotFake: ['setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance'] as never });
+    try {
+      useApp.setState({ online: false });
+      jest.spyOn(actions, 'calendar').mockResolvedValue({ ...cached({ ...CAL, today: `${month}-19` }), error: offline } as never);
+      render(<CalendarRoute />);
+      await screen.findByTestId('calendar-month-grid');
+      const chosen = CAL.days.map((x) => x.date).filter((x) => screen.queryByTestId(`calendar-day-${x}`)?.props.accessibilityState?.selected);
+      expect(chosen).toEqual([now]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('2: only the own map day is kept; another person’s and the team’s are online only, and copies kept before go', async () => {
+    jest.mocked(actions.layerMap).mockRestore();
+    const store = vault();
+    useApp.setState({ me: { user: { id: 'u-me' } } } as never);
+    // a copy of a colleague's day kept by the build before
+    store.set('field.read.v1:layerMap:7:u-1:2027-01-08:customers', { data: MAP, fetchedAt: NOW });
+    store.set('field.read.v1:index:layerMap:', ['layerMap:7:u-1:2027-01-08:customers']);
+    const get = jest.spyOn(api, 'layerMap').mockResolvedValue(MAP);
+    expect((await actions.layerMap(['customers'], DAY, 'u-1')).cached?.data).toEqual(MAP);
+    expect((await actions.layerMap(['customers'], DAY, null)).cached?.data).toEqual(MAP);
+    expect(mapKeys(store)).toEqual([]);
+    expect((await actions.layerMap(['customers'], DAY, 'u-me')).cached?.data).toEqual(MAP);
+    expect(mapKeys(store)).toEqual([`layerMap:7:me:${DAY}:customers`]);
+    useApp.setState({ online: false });
+    expect(await actions.layerMap(['customers'], DAY, 'u-1')).toMatchObject({ cached: null, error: { code: 'NETWORK_ERROR' } });
+    expect(get).toHaveBeenCalledTimes(3);
+    useApp.setState({ me: null } as never);
+  });
+
+  it('3: offline, the own day with one layer less comes from the copy that holds it, cut to the asked layers', async () => {
+    jest.mocked(actions.layerMap).mockRestore();
+    vault();
+    useApp.setState({ me: { user: { id: 'u-me' } } } as never);
+    jest.spyOn(api, 'layerMap').mockResolvedValue(MAP);
+    await actions.layerMap(DEFAULT_MAP_LAYERS, DAY, 'u-me');
+    useApp.setState({ online: false });
+    const fewer = DEFAULT_MAP_LAYERS.filter((l) => l !== 'visits_pending');
+    const r = await actions.layerMap(fewer, DAY, 'u-me');
+    expect(r.cached?.data.layers.map((l) => l.layer)).toEqual(fewer.filter((l) => MAP.layers.some((x) => x.layer === l)));
+    expect(r.error).toMatchObject({ code: 'NETWORK_ERROR' });
+    // a layer the copy does not hold: nothing
+    expect((await actions.layerMap(['geofences'], DAY, 'u-me')).cached).toBeNull();
+    useApp.setState({ me: null } as never);
+  });
+
+  it('3 (screen): offline, a layer switched off keeps what the phone already shows of the others', async () => {
+    useApp.setState({ online: false });
+    jest
+      .spyOn(actions, 'layerMap')
+      .mockImplementation((async (l: readonly string[]) => (l.length === DEFAULT_MAP_LAYERS.length ? { ...cached(MAP), error: offline } : { cached: null, error: offline })) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-list-customers');
+    await act(async () => void fireEvent.press(screen.getByTestId('layer-map-layer-visits_pending')));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(screen.queryByTestId('layer-map-list-customers')).not.toBeNull();
+    expect(screen.queryByTestId('layer-map-list-visits_pending')).toBeNull();
+    expect(screen.getByTestId('layer-map-as-of')).toBeTruthy();
+  });
+
+  it('4: every layer left out: not "nothing to show for this day"', async () => {
+    const none = parseLayerMap({ date: DAY, layers: [], omitted: [{ layer: 'customers', reason: 'PERMISSION' }] })!;
+    jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(none) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-omitted');
+    expect(screen.queryByTestId('layer-map-empty')).toBeNull();
+  });
+
+  it('5: a layer with many objects lists 100 at first, then 100 more per "Show more"', async () => {
+    const points = Array.from({ length: 230 }, (_, i) => ({ id: `p${i}`, lat: 20, lng: 73, title: `Shop ${i}`, link: { kind: 'CUSTOMER', id: `p${i}` } }));
+    const big = parseLayerMap({ date: DAY, omitted: [], layers: [{ layer: 'customers', total: 230, points, withoutPosition: { count: 0, items: [] } }] })!;
+    jest.spyOn(actions, 'layerMap').mockResolvedValue(cached(big) as never);
+    useLocalSearchParams.mockReturnValue({ date: DAY });
+    render(<LayerMapRoute />);
+    await screen.findByTestId('layer-map-list-customers');
+    const rows = () => screen.queryAllByTestId(/^layer-map-row-customers-p\d+$/).length;
+    expect(rows()).toBe(100);
+    expect(screen.getByTestId('layer-map-showing-customers')).toBeTruthy();
+    await act(async () => void fireEvent.press(screen.getByTestId('layer-map-more-customers')));
+    expect(rows()).toBe(200);
+    await act(async () => void fireEvent.press(screen.getByTestId('layer-map-more-customers')));
+    expect(rows()).toBe(230);
+    expect(screen.queryByTestId('layer-map-more-customers')).toBeNull();
   });
 });

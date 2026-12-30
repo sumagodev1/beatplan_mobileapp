@@ -11,10 +11,10 @@ import { router } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
-import { isNoAccess } from '../../core/api/types';
+import { ApiError, isNoAccess } from '../../core/api/types';
 import { addDays } from '../../core/calendar';
 import {
-  DEFAULT_MAP_LAYERS, MAP_LAYERS, pinsOf, ringsOf, toneOf, withoutPositionCount, type LayerMapAnswer, type MapLayer, type MapLayerAnswer,
+  cutLayers, DEFAULT_MAP_LAYERS, holdsLayers, MAP_LAYERS, pinsOf, ringsOf, toneOf, withoutPositionCount, type LayerMapAnswer, type MapLayer, type MapLayerAnswer,
 } from '../../core/insights/layerMap';
 import { hasPosition, type MapLine, type MapOutline } from '../../core/map/provider';
 import { formatCount, formatDay } from '../../i18n';
@@ -24,6 +24,8 @@ import { useErrorText } from '../hooks';
 import { InfoNotice } from '../moduleGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { MapSwitch, PlaceMap, useMapMode } from './PlaceMap';
+
+const isNetworkError = (e: unknown) => e instanceof ApiError && e.code === 'NETWORK_ERROR';
 
 export function outlinesOf(answer: LayerMapAnswer): MapOutline[] {
   return answer.layers.flatMap((l) =>
@@ -50,7 +52,17 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
     () => (layers.length ? actions.layerMap(layers, date, userId) : Promise.resolve({ cached: null })),
     [layers.join(','), date, userId, authz],
   );
-  const data = read.data;
+  // P3 review should 3: offline, a layer switched off keeps what the phone already shows of the others (same day,
+  // person and rights); the kept copies of the own day do the same after a restart (actions.layerMap)
+  const shownFor = `${date}|${userId ?? ''}|${authz}`;
+  const [last, setLast] = useState<{ key: string; data: LayerMapAnswer; fetchedAt: number | null } | null>(null);
+  if (read.data && (last?.key !== shownFor || last.data !== read.data)) setLast({ key: shownFor, data: read.data, fetchedAt: read.fetchedAt ?? null });
+  const kept =
+    !read.data && !read.loading && !isNoAccess(read.error) && (!online || isNetworkError(read.error)) && last?.key === shownFor && holdsLayers(last.data, layers)
+      ? { data: cutLayers(last.data, layers), fetchedAt: last.fetchedAt }
+      : null;
+  const data = read.data ?? kept?.data ?? null;
+  const fetchedAt = read.data ? read.fetchedAt : (kept?.fetchedAt ?? null);
   const label = (l: MapLayer, n?: number) => (n === undefined ? t(`layerMap.layer.${l}`) : t('layerMap.cluster', { count: n }));
   const pins = data ? pinsOf(data, label) : [];
   const outlines = data ? outlinesOf(data) : [];
@@ -72,10 +84,11 @@ export function LayerMap({ date: firstDate, userId }: { date: string; userId: st
     );
   } else if (!data) body = <ErrorView message={errorText(read.error)} onRetry={() => void read.reload()} />;
   else {
-    const empty = data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0 && !l.withoutPosition.items.length);
+    // P3 review should 4: with every layer left out nothing is known about the day, so "nothing to show" is not said
+    const empty = data.layers.length > 0 && data.layers.every((l) => l.total === 0 && l.withoutPosition.count === 0 && !l.withoutPosition.items.length);
     body = (
       <>
-        <AsOfNotice testID="layer-map-as-of" fetchedAt={read.fetchedAt} error={read.error} />
+        <AsOfNotice testID="layer-map-as-of" fetchedAt={fetchedAt} error={kept ? (read.error ?? new ApiError('NETWORK_ERROR', 'Offline', true)) : read.error} />
         <Omitted answer={data} />
         {empty ? <Body muted testID="layer-map-empty">{t('layerMap.empty')}</Body> : null}
         {map.mode === 'map' ? (
@@ -140,10 +153,14 @@ function Omitted({ answer }: { answer: LayerMapAnswer }) {
   );
 }
 
+/** Rows of one layer's list at first and per "Show more", as the web's lists (P3 review should 5). */
+export const LAYER_LIST_PAGE = 100;
+
 /** One layer as a list: what the map shows, plus what it cannot (no position). */
 function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
+  const [limit, setLimit] = useState(LAYER_LIST_PAGE);
   const name = t(`layerMap.layer.${l.layer}`);
   const shown = (l.points?.length ?? 0) + (l.shapes?.length ?? 0) + (l.paths?.length ?? 0);
   const where = (at: string | undefined) => (at === 'CUSTOMER' ? t('layerMap.atCustomer') : at === 'CHECK_IN' ? t('layerMap.atCheckIn') : null);
@@ -155,6 +172,13 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
       {detail ? <Text style={{ color: theme.textMuted, fontSize: font.sm }}>{detail}</Text> : null}
     </View>
   );
+  // rows are made only for what is shown: up to 2 000 objects per layer can come
+  const objects = [
+    ...(l.points ?? []).map((p) => () => row(`${l.layer}-${p.id}`, p.title, detailOf(p.stateLabel, l.layer === 'visits_completed' ? where(p.at) : null))),
+    ...(l.shapes ?? []).map((s) => () => row(`${l.layer}-${s.id}`, s.title, s.kind === 'CIRCLE' && s.radiusM ? t('layerMap.circle', { m: formatCount(s.radiusM, i18n.language) }) : t('layerMap.area'))),
+    ...(l.paths ?? []).map((p) => () => row(`${l.layer}-${p.id}`, p.title, t('layerMap.stops', { count: p.stops.length }))),
+  ];
+  const rows = objects.length + l.withoutPosition.items.length;
   return (
     <Card testID={`layer-map-list-${l.layer}`}>
       <SectionLabel text={`${name} · ${l.total === null ? t('layerMap.totalUnknown') : t('layerMap.total', { count: l.total })}`} />
@@ -171,15 +195,19 @@ function LayerList({ layer: l }: { layer: MapLayerAnswer }) {
           {l.clusters.map((c, i) => row(`${l.layer}-cluster-${i}`, t('layerMap.cluster', { count: c.count }), null))}
         </>
       ) : null}
-      {(l.points ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, detailOf(p.stateLabel, l.layer === 'visits_completed' ? where(p.at) : null)))}
-      {(l.shapes ?? []).map((s) => row(`${l.layer}-${s.id}`, s.title, s.kind === 'CIRCLE' && s.radiusM ? t('layerMap.circle', { m: formatCount(s.radiusM, i18n.language) }) : t('layerMap.area')))}
-      {(l.paths ?? []).map((p) => row(`${l.layer}-${p.id}`, p.title, t('layerMap.stops', { count: p.stops.length })))}
+      {objects.slice(0, limit).map((o) => o())}
       {l.withoutPosition.count || (l.withoutPosition.count === null && l.withoutPosition.items.length) ? (
         <>
           <Body muted testID={`layer-map-without-${l.layer}`}>
             {l.withoutPosition.count === null ? t('layerMap.withoutUnknown') : t('layerMap.without', { count: l.withoutPosition.count })}
           </Body>
-          {l.withoutPosition.items.map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, detailOf(w.stateLabel)))}
+          {l.withoutPosition.items.slice(0, Math.max(0, limit - objects.length)).map((w) => row(`${l.layer}-nopos-${w.id}`, w.title, detailOf(w.stateLabel)))}
+        </>
+      ) : null}
+      {rows > limit ? (
+        <>
+          <Body muted testID={`layer-map-showing-${l.layer}`}>{t('layerMap.showing', { shown: formatCount(limit, i18n.language), count: formatCount(rows, i18n.language) })}</Body>
+          <Button testID={`layer-map-more-${l.layer}`} variant="secondary" title={t('insights.more')} onPress={() => setLimit((n) => n + LAYER_LIST_PAGE)} />
         </>
       ) : null}
     </Card>
