@@ -87,3 +87,27 @@ it('the app follows the lock from every start, and the native part begins before
   expect(src('RecentsCoverModule')).toMatch(/remember\([\s\S]*RecentsCover\.apply\(it, on\)[\s\S]*runOnQueue\(Queues\.MAIN\)/);
   expect(src('RecentsCover')).toMatch(/SDK_INT >= Build\.VERSION_CODES\.TIRAMISU\) \{\s+activity\.setRecentsScreenshotEnabled\(!on\)/);
 });
+
+describe('the plain cover while the list shows the app live (P11-M123); what is really seen there only a device shows', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const plugin = require('../../plugins/withRecentsCover') as { patchKotlin(s: string): string };
+  const activity = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}\n';
+  const kotlin = (f: string) => readFileSync(`${root}/modules/recents-cover/android/src/main/java/com/sumago/beatplan/recentscover/${f}.kt`, 'utf8');
+
+  it('the activity passes on what only it is told, and everything it opens itself; written once', () => {
+    const out = plugin.patchKotlin(activity);
+    for (const [fun, call] of [['onTopResumedActivityChanged', 'topResumed(this, isTopResumedActivity)'], ['onMultiWindowModeChanged', 'multiWindow(isInMultiWindowMode)'], ['startActivityForResult', 'opensItself()'], ['startIntentSenderForResult', 'opensItself()'], ['requestPermissions', 'opensItself()']] as const)
+      expect(out.replace(/\s+/g, ' ')).toMatch(new RegExp(`override fun ${fun}\\([^{]*\\) \\{ super\\.${fun}\\([^)]*\\) com\\.sumago\\.beatplan\\.recentscover\\.RecentsCover\\.${call.replace(/[()]/g, '\\$&')} \\}`));
+    expect(out).toContain('super.onCreate(null)');
+    expect(plugin.patchKotlin(out)).toBe(out);
+    expect(() => plugin.patchKotlin('class Other')).toThrow();
+  });
+  it('in the app\'s own background colours, over every window, and gone when the lock is switched off', () => {
+    const src = kotlin('RecentsCover');
+    const theme = readFileSync(`${root}/src/ui/theme.ts`, 'utf8');
+    const colours = [...src.matchAll(/0xFF([0-9A-F]{6})\.toInt/g)].map((m) => `#${m[1]}`);
+    expect(colours).toEqual([...theme.matchAll(/^ {2}bg: '(#[0-9A-F]{6})'/gm)].map((m) => m[1]).reverse());
+    expect(src).toContain('WindowInspector.getGlobalWindowViews()');
+    expect(src).toMatch(/if \(!on\) uncover\(\)/);
+  });
+});

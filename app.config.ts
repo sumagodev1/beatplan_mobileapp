@@ -197,6 +197,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withNoHttpCache',
     // Round 11 release crash: R8 strict full mode dropped the constructors Room / WorkManager create by reflection.
     './plugins/withR8KeepRules',
+    './plugins/withRecentsCover',
     // P11-MAP9: the Android prebuild of a production build with a map stops without the owner's key.
     ...(NEEDS_ANDROID_MAPS_KEY ? ['./plugins/withAndroidMapsKeyCheck'] : []),
   ],
