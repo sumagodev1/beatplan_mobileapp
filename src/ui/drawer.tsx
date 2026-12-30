@@ -74,7 +74,7 @@ export function DrawerProvider({ children }: { children: ReactNode }) {
       {children}
       <Modal visible={visible} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => closeThen()}>
         <View style={{ flex: 1, pointerEvents: closing ? 'none' : 'auto' }}>
-          <DrawerPanel progress={progress} onClose={closeThen} />
+          <DrawerPanel progress={progress} closing={closing} onClose={closeThen} />
         </View>
         <CoverInModal />
       </Modal>
@@ -82,7 +82,7 @@ export function DrawerProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose: (then?: () => void) => void }) {
+function DrawerPanel({ progress, closing, onClose }: { progress: Animated.Value; closing: boolean; onClose: (then?: () => void) => void }) {
   const t = useTheme();
   const { t: tr, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -98,7 +98,11 @@ function DrawerPanel({ progress, onClose }: { progress: Animated.Value; onClose:
   const syncBadge = useDrawerSyncBadge();
   const unread = useApp((s) => s.notificationsUnread);
   const badgeOf = (k: string) => (k === 'sync' ? syncBadge : k === 'notifications' ? unread : 0);
-  const { logout, busy: leaving } = useConfirmLogout();
+  const open = useRef(!closing);
+  useEffect(() => {
+    open.current = !closing;
+  }, [closing]);
+  const { logout, busy: leaving } = useConfirmLogout(() => open.current);
   const errorText = useErrorText();
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);

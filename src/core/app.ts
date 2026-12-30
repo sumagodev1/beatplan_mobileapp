@@ -1620,7 +1620,8 @@ export const actions = {
       // P11-C51: not after a run that failed (the server is not there now); the next push or heartbeat has the number
       if (pushLeftSome && !report.error) {
         pushLeftSome = false;
-        await actions.heartbeat(true);
+        // whatever goes wrong with this report, the rest of the sync (files, comments, positions) goes on
+        await actions.heartbeat(true).catch(() => undefined);
         if (epoch !== sessionEpoch) return report; // it was told that the session or the device is over
       }
       if (report.pulled) await loadTerminology();
@@ -2233,6 +2234,7 @@ export const actions = {
 
   /** Before the sign-out question: waiting points get one more try, so it names only what is really left. Never throws. */
   async lastTryForPoints(): Promise<void> {
+    waitedBeforeQuestion = 0; // of an earlier question that was cancelled
     if (!get().online || get().session !== 'signedIn') return;
     const send = async () => {
       if ((await gpsStore().count()) > 0) await actions.uploadGps(true);

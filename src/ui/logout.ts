@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -24,12 +24,22 @@ const SAY_AFTER_MS = 500;
  * explicitly choose "Log out anyway". Shared by the drawer and the Profile screen.
  *
  * `busy`: the last try to send runs (a few seconds) — the button shows it, with `profile.logoutSending` beside it.
+ * `stillHere`: false once the person has left the place of the button (drawer closed, other screen): then the question is
+ * not asked, it would stand over something else. The same when the button is gone.
  * `logout(show)`: `show` gets the question to open (the drawer closes itself first); without it, it opens at once.
  */
-export function useConfirmLogout() {
+export function useConfirmLogout(stillHere?: () => boolean) {
   const { t } = useTranslation();
   const asking = useRef(false);
   const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const here = () => mounted.current && stillHere?.() !== false;
   const ask = async () => {
     const work = await actions.pendingWork().catch(() => null);
     const total = work ? pendingWorkTotal(work) : 0;
@@ -61,7 +71,7 @@ export function useConfirmLogout() {
     asking.current = true;
     setBusy(true);
     // said only when it really takes a moment
-    const slow = setTimeout(() => AccessibilityInfo.announceForAccessibility(t('profile.logoutSending')), SAY_AFTER_MS);
+    const slow = setTimeout(() => here() && AccessibilityInfo.announceForAccessibility(t('profile.logoutSending')), SAY_AFTER_MS);
     try {
       await actions.lastTryForPoints();
     } finally {
@@ -69,7 +79,7 @@ export function useConfirmLogout() {
       setBusy(false);
     }
     try {
-      await (show ? new Promise<void>((done) => show(() => void ask().finally(done))) : ask());
+      if (here()) await (show ? new Promise<void>((done) => show(() => void ask().finally(done))) : ask());
     } finally {
       asking.current = false;
     }

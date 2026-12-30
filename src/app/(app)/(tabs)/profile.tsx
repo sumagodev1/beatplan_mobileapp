@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Platform, Switch, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { roleLabel } from '../../../i18n';
 import { actions, useApp } from '../../../core/app';
@@ -30,7 +30,16 @@ export default function Profile() {
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const errorText = useErrorText();
 
-  const { logout, busy: leaving } = useConfirmLogout();
+  const onScreen = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      onScreen.current = true;
+      return () => {
+        onScreen.current = false;
+      };
+    }, []),
+  );
+  const { logout, busy: leaving } = useConfirmLogout(() => onScreen.current);
   const goBack = () => (router.canGoBack() ? router.back() : router.navigate('/(app)/(tabs)'));
 
   return (

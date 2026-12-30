@@ -214,6 +214,16 @@ describe('the app', () => {
     expect(out.at(-1)?.operations).toBe(left);
     expect(jest.mocked(api.heartbeat)).toHaveBeenCalledTimes(1);
   });
+  it('review of ce05f66 (1): an error in that heartbeat does not stop the rest of the sync', async () => {
+    withCapability(true);
+    await leaveOffline('2027-02-08');
+    told((ops) => ops.map((o) => ({ operationId: o.operationId, status: 'REJECTED', error: { code: 'VALIDATION_FAILED', message: 'x' } })));
+    const beat = jest.spyOn(actions, 'heartbeat').mockRejectedValue(new Error('storage'));
+    const after = jest.spyOn(actions, 'uploadGps');
+    expect((await actions.syncNow(true))?.failed).toBeGreaterThan(0);
+    expect(beat).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalled(); // positions come last
+  });
   it.each(['ACCEPTED', 'DUPLICATE_ALREADY_PROCESSED'])('a push the server has (%s) needs no heartbeat of its own', async (status) => {
     withCapability(true);
     await leaveOffline(status === 'ACCEPTED' ? '2027-02-03' : '2027-02-04');
@@ -304,6 +314,26 @@ describe('the app', () => {
     expect(Date.now() - from).toBeLessThan(6_000); // 5 s of waiting, the rest is the wipe itself
     expect(order).toEqual(['report']);
     expect(over()).toBe(true);
+  });
+
+  it('review of ce05f66 (3): the time of a cancelled question does not shorten the next sign-out', async () => {
+    await signIn().catch(() => undefined);
+    if (useApp.getState().previousUserPending) await actions.discardPreviousUserDataAndContinue();
+    expect(useApp.getState().session).toBe('signedIn');
+    withCapability(true);
+    jest.spyOn(trackingStore(), 'count').mockResolvedValue(3);
+    jest.spyOn(actions, 'uploadGps').mockImplementation(() => new Promise(() => undefined));
+    await actions.lastTryForPoints(); // 3 s, then Cancel
+    useApp.setState({ online: false });
+    await actions.lastTryForPoints(); // asked again without network: no wait
+    useApp.setState({ online: true });
+    let from = 0;
+    let waited = 0;
+    jest.spyOn(api, 'heartbeat').mockImplementation(() => { from = Date.now(); return new Promise(() => undefined); });
+    const keep = jest.mocked(SecureStore.setItemAsync);
+    keep.mockImplementation(async (k: string, v: string) => { if (/ended/i.test(k) && from && !waited) waited = Date.now() - from; mockSecure.set(k, v); });
+    await actions.logout(true);
+    expect(waited).toBeGreaterThan(2_500); // the report has its full 3 s, not the half second left of the old question
   });
 
   it('a sign-out report never holds the sign-out longer than the wait', async () => {
