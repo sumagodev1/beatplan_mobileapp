@@ -6,7 +6,7 @@
  */
 import { resolveUri } from '../core/fieldwork/fileUri';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Image, Pressable, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { ApiError } from '../core/api/types';
@@ -20,7 +20,7 @@ import { DevicePermissionError } from '../core/native/types';
 import { label as labelOf } from '../core/workflow/workflow';
 import { formatDateTime } from '../i18n';
 import { Body, Button, Pill, Row } from './components';
-import { afterSheetClosed, useDevicePermission } from './devicePermission';
+import { tellAfterSheet, useDevicePermission } from './devicePermission';
 import { useErrorText } from './hooks';
 import { Icon } from './icons';
 import { InfoNotice } from './moduleGate';
@@ -123,8 +123,7 @@ export function useCapture() {
         // No sheet can help here (a simulator against a live API, P10-MS22): say it instead of doing nothing.
         const st = await native().permissions.status('camera').catch(() => null);
         if (st?.state === 'unavailable') {
-          await afterSheetClosed();
-          Alert.alert(t('media.refusedTitle'), t('media.refused.NO_CAMERA'));
+          await tellAfterSheet(t('media.refusedTitle'), t('media.refused.NO_CAMERA'), t('common.ok'));
         }
         return null;
       }
@@ -134,13 +133,12 @@ export function useCapture() {
         return await actions.captureMedia(req);
       } catch (e) {
         if (e instanceof DevicePermissionError) return null;
-        await afterSheetClosed();
         if (e instanceof CaptureRefused) {
           const mb = typeof e.detail?.maxBytes === 'number' ? Math.round((e.detail.maxBytes as number) / 1048576) : null;
-          Alert.alert(t('media.refusedTitle'), t(`media.refused.${e.reason}`, { mb }));
+          await tellAfterSheet(t('media.refusedTitle'), t(`media.refused.${e.reason}`, { mb }), t('common.ok'));
           return null;
         }
-        Alert.alert(t('media.refusedTitle'), t('media.failed'));
+        await tellAfterSheet(t('media.refusedTitle'), t('media.failed'), t('common.ok'));
         return null;
       } finally {
         setBusy(false);

@@ -328,7 +328,7 @@ describe('field work + tracking', () => {
     await act(async () => {
       await expect(result.current.capture({ source: 'camera', purpose: 'ATTENDANCE_SELFIE' })).resolves.toBeNull();
     });
-    expect(alert).toHaveBeenCalledWith(i18n.t('media.refusedTitle'), i18n.t('media.refused.NO_CAMERA'));
+    expect(alert).toHaveBeenCalledWith(i18n.t('media.refusedTitle'), i18n.t('media.refused.NO_CAMERA'), expect.any(Array), { cancelable: false });
     expect(media).not.toHaveBeenCalled();
   });
 

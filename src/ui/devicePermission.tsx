@@ -9,7 +9,7 @@
  * Explained before the OS asks (J.3): the OS prompt never appears without the rationale first.
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Modal, Platform, Pressable, Text, View } from 'react-native';
 import { CoverInModal } from './contentCover';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,6 +55,13 @@ let sheetClosedAt: number | null = null;
 export async function afterSheetClosed(): Promise<void> {
   const left = sheetClosedAt === null ? 0 : SHEET_CLOSING_MS - (performance.now() - sheetClosedAt);
   if (left > 0) await new Promise((r) => setTimeout(r, left));
+}
+
+let messageOpen: Promise<void> = Promise.resolve();
+/** A message of the capture ("no camera" …). It does not hold up what was asked for; sheets that come by themselves wait for it. */
+export async function tellAfterSheet(title: string, body: string, ok: string): Promise<void> {
+  await afterSheetClosed();
+  messageOpen = new Promise((closed) => Alert.alert(title, body, [{ text: ok, onPress: () => closed() }], { cancelable: false }));
 }
 
 export function useDevicePermission(cap: DeviceCapability) {
@@ -148,6 +155,7 @@ export function useBackgroundOffer() {
       backgroundOfferedTo(userId),
     ]);
     if (!shouldOfferBackground({ tracking, location, background, offeredBefore })) return false;
+    await messageOpen; // emulator round on 230ef76: the sheet opened over "This device has no camera"
     if (!(await claimBackgroundOffer(userId))) return false;
     const ok = await gate.ensure();
     if (ok) await actions.syncTracking().catch(() => undefined);

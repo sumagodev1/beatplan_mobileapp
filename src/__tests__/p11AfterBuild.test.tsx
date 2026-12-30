@@ -83,6 +83,6 @@ it('no camera, found out by the permission question: said once the sheet has clo
   expect(alert).not.toHaveBeenCalled();
   await act(async () => new Promise((r) => setTimeout(r, 700)));
   expect(alert).toHaveBeenCalledTimes(1);
-  expect(alert).toHaveBeenCalledWith(i18n.t('media.refusedTitle'), i18n.t('media.refused.NO_CAMERA'));
+  expect(alert).toHaveBeenCalledWith(i18n.t('media.refusedTitle'), i18n.t('media.refused.NO_CAMERA'), expect.any(Array), { cancelable: false });
   expect(closedFor[0]).toBeGreaterThan(300);
 });
