@@ -10,6 +10,7 @@ import { FormRenderer } from '../ui/forms/FormRenderer';
 import { useFirstError } from '../ui/firstError';
 import { warmUpReactNative } from '../testing/warmUp';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({ useFocusEffect: () => undefined, router: {} }));
 beforeAll(() => warmUpReactNative(), 30_000);
