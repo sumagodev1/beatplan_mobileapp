@@ -56,7 +56,8 @@ export type RequestOptions = {
 
 export function createHttpClient(ctx: HttpContext) {
   const doFetch = ctx.fetchImpl ?? fetch;
-  let refreshing: Promise<RefreshOutcome> | null = null;
+  /** One refresh for all calls of a session; the next person's calls never wait for, or get, the answer to another's. */
+  let refreshing: { session: number; outcome: Promise<RefreshOutcome> } | null = null;
 
   async function send<T>(path: string, opts: RequestOptions, retried: boolean, mine: number): Promise<T> {
     const qs = opts.query
@@ -147,8 +148,11 @@ export function createHttpClient(ctx: HttpContext) {
         ctx.onBlocked('UNAUTHENTICATED', { reason });
         throw error;
       }
-      refreshing ??= ctx.refresh().finally(() => (refreshing = null));
-      const outcome = await refreshing;
+      if (refreshing?.session !== mine) {
+        const now = { session: mine, outcome: ctx.refresh().finally(() => { if (refreshing === now) refreshing = null; }) };
+        refreshing = now;
+      }
+      const outcome = await refreshing.outcome;
       // Never repeated with another person's token: the server would count this one's work as theirs.
       if (mine !== sessionNumber()) throw sessionChanged();
       if ('token' in outcome) return send<T>(path, opts, true, mine);

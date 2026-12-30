@@ -99,7 +99,7 @@ import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload }
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
 import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
-import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged } from './api/refreshTurn';
+import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
 import { configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore } from './tracking/sink';
 import { isUsable } from './native/permissionState';
@@ -610,10 +610,17 @@ function learnYearRange(details: unknown): void {
   setYearRange(r, learnedAt + LEARNED_YEAR_RANGE_MS);
   void kv.setJSON(KEYS.yearRange, { minYear: r.minYear, maxYear: r.maxYear, learnedAt } satisfies LearnedYearRange).catch(() => undefined);
 }
+/**
+ * A late answer says that the device was revoked: the server keeps devices per person, so it says nothing about someone who
+ * has signed in (or is about to) since. The first person's data went, or goes, with that sign-in. With nobody signed in, or
+ * while the session still ends, it counts: what the phone holds is theirs.
+ */
+const someoneElseIsHere = () => !ending && (accessToken !== null || get().session === 'signedIn');
 function onApiError(e: unknown, method?: string, late = false) {
   if (!(e instanceof ApiError)) return;
   if (e.code === 'VALIDATION_FAILED') learnYearRange(e.details);
   if (e.code === 'CHANNEL_NOT_ALLOWED' && method && !SESSION_LEVEL_CALLS.has(method)) return;
+  if (e.code === 'DEVICE_REVOKED' && late && someoneElseIsHere()) return;
   if (e.code === 'DEVICE_REVOKED') {
     const wipe = (e.details as { wipe?: unknown } | undefined)?.wipe === true;
     void actions.handleDeviceRevoked(wipe);
@@ -2091,19 +2098,27 @@ export const actions = {
     const now = Date.now();
     if (!force && !heartbeatDue(lastHeartbeatAt, now)) return;
     lastHeartbeatAt = now;
+    const mine = sessionNumber();
     let res;
     // P11-C51: the numbers of unsent work with every heartbeat, zeros included (counted again only after a write)
     const unsent = serverTakesUnsent() ? await unsentCache.get() : null;
+    const permissions = await devicePermissionReport();
+    if (mine !== sessionNumber()) return; // these numbers are the first person's
     try {
       res = await api.heartbeat({
         appVersion: env.appVersion,
         appBuild: env.buildNumber,
         osVersion: String(Platform.Version),
-        ...(await devicePermissionReport()),
+        ...permissions,
         ...(unsent ? { unsent } : {}),
       });
     } catch {
       return; // DEVICE_REVOKED / account states are handled by the interceptor; network → next time
+    }
+    if (mine !== sessionNumber()) {
+      const late = processHeartbeat(res, null);
+      if (late.kind === 'REVOKED' && !someoneElseIsHere()) await actions.handleDeviceRevoked(late.wipe);
+      return; // the versions in it are of the first person's session
     }
     // PHASE9 §3.2: how far the phone clock is from the server's (warning on Attendance; the server corrects times).
     set({ clockOffsetMs: clockOffsetMs(res.serverTime, Date.now()) });

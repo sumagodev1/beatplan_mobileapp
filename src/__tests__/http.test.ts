@@ -107,6 +107,30 @@ describe('http client', () => {
     await expect(createHttpClient(c).request('/x', { method: 'POST', body: { of: 'the first person' } })).rejects.toMatchObject({ code: 'CONFLICT', retryable: true });
     expect(f).toHaveBeenCalledTimes(1);
   });
+  it('the first person\'s refresh still runs: the next person\'s call gets its own, not that answer; calls of one session share one', async () => {
+    let answerFirst!: () => void;
+    let n = 0;
+    const token = { now: 'A' };
+    const refresh = jest.fn(async () => {
+      n += 1;
+      if (n === 1) {
+        await new Promise<void>((r) => { answerFirst = r; });
+        return { transient: new ApiError('CONFLICT', 'The session changed', true) };
+      }
+      token.now = 'B2';
+      return { token: 'B2' };
+    });
+    const f = jest.fn(async (_u: string, init: { headers: Record<string, string> }) => (init.headers.Authorization === 'Bearer B2' ? res(200, { success: true, data: 1 }) : e401()));
+    const http = createHttpClient(ctx(f as unknown as jest.Mock, { refresh, getAccessToken: () => token.now }));
+    const first = http.request('/x').catch((e: ApiError) => e.code);
+    await new Promise((r) => setTimeout(r, 0));
+    raiseSessionNumber();
+    token.now = 'B';
+    await expect(Promise.all([http.request('/y'), http.request('/z')])).resolves.toEqual([1, 1]);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    answerFirst();
+    expect(await first).toBe('CONFLICT');
+  });
   it.each([undefined, { reason: 'SESSION_REVOKED' }])('a 401 that comes after the session changed neither refreshes nor ends the new one (%p)', async (details) => {
     const refresh = jest.fn();
     const c = ctx(jest.fn(async () => { raiseSessionNumber(); return e401('UNAUTHENTICATED', details); }), { refresh });

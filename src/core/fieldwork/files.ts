@@ -13,7 +13,7 @@
  * parent record reached the server (dependency order "files after data", §10.3); one upload run at a time.
  */
 import { backoffDelayMs } from '../sync/backoff';
-import { sessionNumber } from '../api/refreshTurn';
+import { sessionChanged, sessionNumber } from '../api/refreshTurn';
 import { isAlreadySaved, isResultUnknown } from '../api/types';
 import type { FilePresignUploadRequest, FilePurpose, FileUploadTicket } from './contract';
 
@@ -239,7 +239,7 @@ export class FileUploadQueue {
       try {
         const ticket = await this.deps.transport.presign(presignBody(f), `file-${f.id}-${f.attempts}`);
         // Review H5: the same id is already READY with this hash (the app died after complete): nothing to send.
-        const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f);
+        const done = ticket.status === 'READY' ? { status: 'READY' } : await this.putAndComplete(ticket, f, mine);
         if (done.status === 'READY' || done.status === 'PENDING_UPLOAD') {
           // PENDING_UPLOAD after complete = the scan is still running; the bytes are on the server either way.
           await this.deps.store.update(f.id, { status: 'UPLOADED', serverStatus: done.status, attempts: f.attempts + 1, lastError: null, updatedAt: this.now() });
@@ -255,6 +255,12 @@ export class FileUploadQueue {
           report.failed++;
         }
       } catch (e) {
+        // Signed out meanwhile (the bytes can take minutes): whatever went wrong says nothing about the file. It waits as
+        // it was and goes again in its own person's next session; what the server has by then is recognized there.
+        if (mine !== sessionNumber()) {
+          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', updatedAt: this.now() });
+          return report;
+        }
         if (e instanceof FileReadError) {
           await this.deps.store.update(f.id, { status: 'LOCAL_MISSING', attempts: f.attempts + 1, lastError: 'LOCAL_MISSING', updatedAt: this.now() });
           report.missing++;
@@ -318,11 +324,18 @@ export class FileUploadQueue {
   }
 
   /** PUT + complete; a complete refused CONFLICT NOT_PENDING means an earlier run finished it: the server's status counts. */
-  private async putAndComplete(ticket: FileUploadTicket, f: LocalFileRef): Promise<{ status: string }> {
+  private async putAndComplete(ticket: FileUploadTicket, f: LocalFileRef, mine: number): Promise<{ status: string }> {
+    // asked for again before each call: the server knows whose it is only by the token of whoever is signed in
+    const stillMine = () => {
+      if (mine !== sessionNumber()) throw sessionChanged();
+    };
+    stillMine();
     await this.deps.transport.put(ticket, f);
+    stillMine();
     try {
       return await this.deps.transport.complete(f.id, f.sha256);
     } catch (e) {
+      stillMine();
       const err = e as { code?: string; details?: { reason?: unknown } };
       if (err.code === 'CONFLICT' && err.details?.reason === 'NOT_PENDING') {
         const meta = await this.deps.transport.get(f.id);
