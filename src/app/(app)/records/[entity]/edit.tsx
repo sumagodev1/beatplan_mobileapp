@@ -17,6 +17,7 @@ import { FormFilesProvider } from '../../../../ui/forms/mediaFields';
 import { useErrorText, useLocalQuery } from '../../../../ui/hooks';
 import { AllowedGate } from '../../../../ui/permissionGate';
 import { useEntity, useEntityText } from '../../../../ui/records';
+import { useFirstError } from '../../../../ui/firstError';
 import { spacing } from '../../../../ui/theme';
 
 /**
@@ -52,6 +53,7 @@ function RecordEdit() {
   const ready = !!ent.entity && !!schema && (!id || !existing.loading);
   const session = useFormSession({ draftKey: draftKey('record', key, id ?? 'new'), initial: record?.data ?? {}, purpose: 'FORM_FILE', parentType: 'entity_record', enabled: ready && (!id || !!record), ...(id ? { version: existing.data?.row?.version ?? null } : {}) });
   const [showErrors, setShowErrors] = useState(false);
+  const first = useFirstError();
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Simulator round 3: a record the server refused for its fields opens with those fields marked and named.
@@ -81,6 +83,7 @@ function RecordEdit() {
     const errors = formErrors(schema, session.values, today, masters, undefined, stored);
     if (errors.length) {
       setShowErrors(true);
+      first.show();
       setErr(t('records.fixErrors', { count: errors.length }));
       return;
     }
@@ -109,6 +112,7 @@ function RecordEdit() {
   return (
     <Screen
       testID="record-edit-screen"
+      firstError={first}
       header={header}
       footer={
         <View style={{ gap: spacing.sm }}>

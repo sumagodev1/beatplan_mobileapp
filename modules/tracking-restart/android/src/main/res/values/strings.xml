@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- the same words as tracking.reopen, perm.trackingPaused, perm.trackingPausedBody and tracking.reason.PERMISSION -->
+  <string name="tracking_restart_reopen">Open the app so your day goes on being recorded.</string>
+  <string name="tracking_restart_off_title">Location is off — tracking paused</string>
+  <string name="tracking_restart_off_body">Turn location back on to continue your work day.</string>
+  <string name="tracking_restart_permission">Location is off — tracking paused. Allow location to resume.</string>
+</resources>

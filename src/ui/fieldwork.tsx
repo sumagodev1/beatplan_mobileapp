@@ -6,9 +6,10 @@
  */
 import { resolveUri } from '../core/fieldwork/fileUri';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Image, Pressable, Text, View } from 'react-native';
+import { AppState, Image, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
+import { inFront } from '../core/appFront';
 import { ApiError } from '../core/api/types';
 import { refusedFieldLabels } from '../core/api/errorText';
 import type { Labels } from '../core/api/contracts';
@@ -20,7 +21,7 @@ import { DevicePermissionError } from '../core/native/types';
 import { label as labelOf } from '../core/workflow/workflow';
 import { formatDateTime } from '../i18n';
 import { Body, Button, Pill, Row } from './components';
-import { useDevicePermission } from './devicePermission';
+import { tellAfterSheet, useDevicePermission } from './devicePermission';
 import { useErrorText } from './hooks';
 import { Icon } from './icons';
 import { InfoNotice } from './moduleGate';
@@ -48,7 +49,17 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
     return q.load().then((res) => { if (asked.current === mine) setState({ key: q.key, depsKey: q.depsKey, res }); });
   }, []);
   useEffect(() => {
-    void fetchNow();
+    if (inFront()) {
+      void fetchNow();
+      return undefined;
+    }
+    // Nobody looks (screen off, the network comes and goes): asked once, when the app is in front again.
+    const back = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      back.remove();
+      void fetchNow();
+    });
+    return () => back.remove();
   }, [fetchNow, key]);
   const reload = useCallback(async () => {
     setRefreshing(true);
@@ -128,7 +139,9 @@ export function useCapture() {
       if (req.source === 'camera' && !(await camera.ensure())) {
         // No sheet can help here (a simulator against a live API, P10-MS22): say it instead of doing nothing.
         const st = await native().permissions.status('camera').catch(() => null);
-        if (st?.state === 'unavailable') Alert.alert(t('media.refusedTitle'), t('media.refused.NO_CAMERA'));
+        if (st?.state === 'unavailable') {
+          await tellAfterSheet(t('media.refusedTitle'), t('media.refused.NO_CAMERA'), t('common.ok'));
+        }
         return null;
       }
       if (req.source === 'library' && !(await photos.ensure())) return null;
@@ -139,10 +152,10 @@ export function useCapture() {
         if (e instanceof DevicePermissionError) return null;
         if (e instanceof CaptureRefused) {
           const mb = typeof e.detail?.maxBytes === 'number' ? Math.round((e.detail.maxBytes as number) / 1048576) : null;
-          Alert.alert(t('media.refusedTitle'), t(`media.refused.${e.reason}`, { mb }));
+          await tellAfterSheet(t('media.refusedTitle'), t(`media.refused.${e.reason}`, { mb }), t('common.ok'));
           return null;
         }
-        Alert.alert(t('media.refusedTitle'), t('media.failed'));
+        await tellAfterSheet(t('media.refusedTitle'), t('media.failed'), t('common.ok'));
         return null;
       } finally {
         setBusy(false);

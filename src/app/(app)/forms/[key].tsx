@@ -13,6 +13,7 @@ import { FormFilesProvider } from '../../../ui/forms/mediaFields';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
+import { useFirstError } from '../../../ui/firstError';
 import { spacing } from '../../../ui/theme';
 
 /**
@@ -42,6 +43,7 @@ function FormFill() {
   const masters = useSchemaMasters(schema);
   const session = useFormSession({ draftKey: draftKey('form', key, 'new'), initial: {}, purpose: 'FORM_FILE', parentType: 'form_submission', enabled: !!schema });
   const [showErrors, setShowErrors] = useState(false);
+  const first = useFirstError();
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -64,6 +66,7 @@ function FormFill() {
     const errors = formErrors(schema, session.values, today, masters);
     if (errors.length) {
       setShowErrors(true);
+      first.show();
       setErr(t('records.fixErrors', { count: errors.length }));
       return;
     }
@@ -83,6 +86,7 @@ function FormFill() {
   return (
     <Screen
       testID="form-fill-screen"
+      firstError={first}
       header={header}
       footer={
         <View style={{ gap: spacing.sm }}>

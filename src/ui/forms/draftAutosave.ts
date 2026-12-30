@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { actions } from '../../core/app';
 import type { NewFileRef } from '../../core/fieldwork/files';
+import { useFrontInterval } from '../useFrontInterval';
 import { AUTOSAVE_MS } from './formSession';
 
 type Snapshot = { values: Record<string, unknown>; files: readonly NewFileRef[] };
@@ -44,17 +45,18 @@ export function useDraftAutosave(key: string, snapshot: Snapshot | null, enabled
 
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(() => void flush(), AUTOSAVE_MS);
     // Android report 1 (seen once): leaving the app saves at once, not up to AUTOSAVE_MS later (a swipe-away kills it).
     const away = AppState.addEventListener('change', (st) => {
       if (st !== 'active') void flush();
     });
     return () => {
-      clearInterval(timer);
       away.remove();
       void flush();
     };
   }, [enabled, flush]);
+
+  // behind the screen only while the save at leaving has not worked
+  useFrontInterval(flush, AUTOSAVE_MS, enabled, () => dirty.current);
 
   const touch = useCallback(() => {
     dirty.current = true;

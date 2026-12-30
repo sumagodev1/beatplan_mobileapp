@@ -316,10 +316,13 @@ describe('real adapters — specifics', () => {
     expect(realBg.expoTaskOptions({ mode: 'PERIODIC', intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED', notificationTitle: '', notificationBody: '' }).accuracy).toBe(3);
     // Review LOW 12: Android is time-driven (a person standing still still sends positions); iOS keeps the filter.
     const periodic = { mode: 'PERIODIC' as const, intervalSec: 600, distanceFilterM: 50, accuracy: 'BALANCED' as const, notificationTitle: '', notificationBody: '' };
-    expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 600_000, distanceInterval: 0 });
+    // P11-M106: asked at an even part of the interval; the reading that is due is kept (p11PlannedReadings)
+    expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 300_000, distanceInterval: 0 });
     // Simulator round 3 T1: the OS holds positions at most a minute (they are lost when updates stop); the policy
-    // interval stays the density of points
-    for (const os of ['ios', 'android']) expect(realBg.expoTaskOptions(periodic, os)).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: realBg.MAX_HOLD_MS });
+    // interval stays the density of points; Android holds nothing at a minute or more apart (p11AfterBuild)
+    expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ timeInterval: 600_000, deferredUpdatesInterval: realBg.MAX_HOLD_MS });
+    expect(realBg.expoTaskOptions(periodic, 'android')).toMatchObject({ timeInterval: 300_000, deferredUpdatesInterval: 0 });
+    expect(realBg.expoTaskOptions({ ...periodic, mode: 'LIVE' }, 'android').timeInterval).toBe(600_000);
     expect(realBg.MAX_HOLD_MS).toBe(60_000);
     expect(realBg.expoTaskOptions({ ...periodic, mode: 'LIVE', intervalSec: 20 }, 'ios').deferredUpdatesInterval).toBe(20_000);
     expect(realBg.expoTaskOptions(periodic, 'ios')).toMatchObject({ distanceInterval: 50 });

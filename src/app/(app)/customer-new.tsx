@@ -19,6 +19,7 @@ import { ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate, useCan } from '../../ui/permissionGate';
 import { FormRenderer } from '../../ui/forms/FormRenderer';
 import { CUSTOMER_LISTS, DuplicateSheet, useCustomerCustomFields, useMasters, type DuplicateChoice } from '../../ui/customers';
+import { useFirstError } from '../../ui/firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
 import { MASTER_LIST } from '../../core/masterLists';
 import type { NewFileRef } from '../../core/fieldwork/files';
@@ -129,14 +130,14 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   // Android report 1 K10: Save with a missing field (category) scrolled far down seemed to do nothing — the message
   // was out of sight. The first part with an error is scrolled into view.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const first = useFirstError();
   const partY = useRef<Partial<Record<FormPart, number>>>({});
   const onPartY = useCallback((part: FormPart, y: number) => {
     partY.current[part] = y;
   }, []);
   function showFirstError(part: FormPart | null) {
     const y = part ? partY.current[part] : undefined;
-    if (y === undefined) return;
-    setTimeout(() => scroller.current?.scrollTo({ y: Math.max(0, y - spacing.md), animated: true }), 80);
+    first.show(() => (y === undefined ? undefined : scroller.current?.scrollTo({ y: Math.max(0, y - spacing.md), animated: true })));
   }
 
   /** Validated input, or null (errors shown). */
@@ -263,7 +264,7 @@ function CustomerForm({ id, title }: { id: string | null; title: string }) {
   const editContact = (key: string, patch: Partial<ContactDraft>) => setContacts((l) => l.map((y) => (y.key === key ? { ...y, ...patch } : y)));
 
   return (
-    <Screen testID="customer-new-screen" scrollRef={scroller} header={header} footer={<Button testID="customer-save" title={t('common.save')} loading={busy} onPress={save} />}>
+    <Screen testID="customer-new-screen" scrollRef={scroller} firstError={first} header={header} footer={<Button testID="customer-save" title={t('common.save')} loading={busy} onPress={save} />}>
       <SectionLabel text={t('customers.section.basic')} />
       <FormPartView part="basic" onY={onPartY}>
       <TextField testID="customer-name" label={t('customers.name')} value={form.name} onChangeText={setField('name')} maxLength={100} error={fieldError('name')} />

@@ -23,6 +23,7 @@ import { DatePickerSheet, Sheet } from '../../../ui/forms/pickers';
 import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
+import { FirstErrorLine, useFirstError } from '../../../ui/firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 import { ClaimCustomFields, claimCustomPatch, useClaimCustomFields } from '../../../ui/claimCustomFields';
 import { validate as validateForm } from '../../../core/forms/engine';
@@ -72,6 +73,7 @@ function Claim() {
   // P10 §3.3: claim custom fields (target `claim`), autosaved with the draft, validated by the engine before a save.
   const customFields = useClaimCustomFields();
   const [customErrors, setCustomErrors] = useState(false);
+  const first = useFirstError();
   const [files, setFilesState] = useState<NewFileRef[]>([]);
   const [restored, setRestored] = useState(false);
   // Review M5: the editable copy and its receipts are autosaved (an app kill while the camera is open loses nothing).
@@ -145,6 +147,7 @@ function Claim() {
     }
     if (customFields.status === 'ready' && validateForm(customFields.schema, custom, { today, masters: customFields.masters, years: { previous: draft.base?.version != null ? (baseCustom ?? {}) : {} } }).length) {
       setCustomErrors(true);
+      first.show();
       setFormError(t('expenses.customFix'));
       return null;
     }
@@ -202,7 +205,7 @@ function Claim() {
   };
 
   return (
-    <Screen testID="claim-screen" header={header}>
+    <Screen testID="claim-screen" header={header} firstError={first}>
       {claim ? (
         <Card testID="claim-summary">
           <Row style={{ flexWrap: 'wrap' }}>
@@ -284,6 +287,7 @@ function Claim() {
       {!policy.data && !types.length ? <InfoNotice testID="claim-no-policy" title={t('expenses.noTypes')} /> : null}
       {restored ? <InfoNotice testID="claim-draft-restored" title={t('forms.draft.restored')} /> : null}
       {formError ? <Body testID="claim-error">{formError}</Body> : null}
+      <FirstErrorLine first={first} testID="claim-first-error" />
 
       {editable ? <Button testID="claim-save" variant="secondary" title={t('expenses.saveDraft')} loading={busy === 'save'} onPress={() => void save()} /> : null}
       {(claimId ? available : editable ? ['submit'] : []).map((a) => (

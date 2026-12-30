@@ -14,6 +14,7 @@ import { SkeletonDashboard, SkeletonList } from './skeleton';
 import { useDrawer } from './drawerContext';
 import { useFocusStatusBar } from './statusBar';
 import { measureWindowY } from './keyboard';
+import { FirstErrorLine, FirstErrorProvider, useErrorAnchor, useFirstErrorScroll, type FirstError } from './firstError';
 
 /** One ref callback that fills our own ref and the caller's (object or function). */
 function bothRefs<T>(own: { current: T | null }, theirs: Ref<T> | undefined) {
@@ -40,7 +41,7 @@ export const KEYBOARD_ROOM_BELOW = TOUCH_MIN + spacing.lg * 2;
  * rounded top corners that overlaps the header.
  * `padded={false}` + `scroll={false}` hands the full sheet to a list (FlatList screens).
  */
-export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef, offline }: {
+export function Screen({ children, scroll = true, edges = ['top'], testID, footer, header, padded = true, scrollRef, offline, firstError }: {
   children: ReactNode; scroll?: boolean; edges?: Edge[]; testID?: string; footer?: ReactNode; header?: ReactNode; padded?: boolean;
   /**
    * What the offline banner says on a screen whose work is not queued (online-only steps): the default promises that the
@@ -49,6 +50,8 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   offline?: { text: string; testID: string };
   /** Lets a screen bring a section into view (simulator M11: the Complete form opening below the fold). */
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  /** After a refused submit: scrolls to the first field with an error and names it above the footer's button (ui/firstError). */
+  firstError?: FirstError;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -69,6 +72,7 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
   // helper leaves out (the same parent-relative fault as K1).
   const scroller = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const setScroller = useMemo(() => bothRefs(scroller, scrollRef), [scrollRef]);
+  const trackScroll = useFirstErrorScroll(firstError, scroller);
   useEffect(() => {
     if (!ios || footer || !scroll) return;
     const sub = Keyboard.addListener('keyboardDidShow', () => {
@@ -87,14 +91,16 @@ export function Screen({ children, scroll = true, edges = ['top'], testID, foote
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode={ios ? 'interactive' : 'on-drag'}
       automaticallyAdjustKeyboardInsets={ios && !footer}
+      {...trackScroll}
     >
-      {children}
+      <FirstErrorProvider first={firstError}>{children}</FirstErrorProvider>
     </ScrollView>
   ) : (
     <View style={{ flex: 1, padding: pad, paddingTop: header && padded ? spacing.xl : pad, paddingBottom: pad + navBar, gap: spacing.md }}>{children}</View>
   );
   const footerView = footer ? (
     <View testID={testID ? `${testID}-footer` : undefined} style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md, gap: spacing.sm, backgroundColor: t.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, ...shadow(t, 'float') }}>
+      {firstError ? <FirstErrorLine first={firstError} testID={testID ? `${testID}-first-error` : undefined} /> : null}
       {footer}
     </View>
   ) : null;
@@ -407,8 +413,9 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
 export function TextField({ label, error, testID, onFocus, onBlur, style, ...rest }: TextInputProps & { label: string; error?: string | null; testID?: string }) {
   const t = useTheme();
   const [focused, setFocused] = useState(false);
+  const anchor = useErrorAnchor(label, !!error);
   return (
-    <View style={{ gap: spacing.xs }}>
+    <View ref={anchor} collapsable={false} style={{ gap: spacing.xs }}>
       <Text style={{ fontSize: font.sm, fontWeight: '700', color: t.text }}>{label}</Text>
       <TextInput
         testID={testID}
@@ -595,8 +602,9 @@ export function Choice({ label, options, value, onChange, error, testIDPrefix, h
   hideLabel?: boolean;
 }) {
   const t = useTheme();
+  const anchor = useErrorAnchor(label, !!error);
   return (
-    <View testID={testIDPrefix} style={{ gap: spacing.xs }} accessibilityRole="radiogroup" accessibilityLabel={label}>
+    <View ref={anchor} collapsable={false} testID={testIDPrefix} style={{ gap: spacing.xs }} accessibilityRole="radiogroup" accessibilityLabel={label}>
       {label && !hideLabel ? <Text style={{ fontSize: font.sm, fontWeight: '700', color: t.text }}>{label}</Text> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
         {options.map((o) => {

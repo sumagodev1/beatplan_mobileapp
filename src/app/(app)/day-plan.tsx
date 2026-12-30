@@ -20,6 +20,7 @@ import { useMasters } from '../../ui/customers';
 import { useDraftAutosave } from '../../ui/forms/draftAutosave';
 import { useCustomerSearch } from '../../ui/customerSearch';
 import { DroppedWhy } from '../../ui/ownPlans';
+import { ErrorAnchor, useFirstError } from '../../ui/firstError';
 import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
@@ -314,6 +315,7 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
   const [activity, setActivity] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ date?: string; lines?: string }>({});
+  const firstError = useFirstError();
   const [busy, setBusy] = useState<'save' | 'send' | null>(null);
   const search = useCustomerSearch(lines.flatMap((l) => (l.customerId ? [l.customerId] : [])), date);
   const values = useMemo<Draft>(() => ({ date, notes, reason, lines, base, op }), [date, notes, reason, lines, base, op]);
@@ -339,7 +341,7 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
   const run = async (kind: 'save' | 'send') => {
     const e = { ...(date ? {} : { date: t('fieldScreens.plan.needDate') }), ...(lines.length ? {} : { lines: t('fieldScreens.plan.needStops') }) };
     setErrors(e);
-    if (!date || !lines.length) return;
+    if (!date || !lines.length) return firstError.show();
     setBusy(kind);
     setFailure(null);
     const fail = (error: unknown) => setFailure({ error, items: lines, add: lines.filter((l) => !l.id) });
@@ -381,6 +383,7 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
   return (
     <Screen
       testID="day-plan-screen"
+      firstError={firstError}
       header={header}
       offline={{ text: t('fieldScreens.plan.offline'), testID: 'day-plan-offline' }}
       footer={
@@ -403,7 +406,7 @@ function Editor({ dKey, header, plan, plans, today, start, canSend, draft, failu
       )}
 
       <SectionTitle title={t('plan.change.stops')} />
-      {errors.lines && !lines.length ? <InlineError testID="day-plan-lines-error" message={errors.lines} /> : null}
+      {errors.lines && !lines.length ? <ErrorAnchor label={t('plan.change.stops')} error><InlineError testID="day-plan-lines-error" message={errors.lines} /></ErrorAnchor> : null}
       {lines.length ? null : <Body muted testID="day-plan-empty">{t('fieldScreens.plan.empty')}</Body>}
       {lines.map((l, n) => {
         const name = l.name || t('plan.activity');

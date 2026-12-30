@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- the same words as tracking.reopen, perm.trackingPaused, perm.trackingPausedBody and tracking.reason.PERMISSION -->
+  <string name="tracking_restart_reopen">ऐप खोलें, ताकि आपके दिन की रिकॉर्डिंग जारी रहे।</string>
+  <string name="tracking_restart_off_title">लोकेशन बंद है — ट्रैकिंग रुकी है</string>
+  <string name="tracking_restart_off_body">काम का दिन जारी रखने के लिए लोकेशन फिर चालू करें।</string>
+  <string name="tracking_restart_permission">लोकेशन बंद है — ट्रैकिंग रुकी है। फिर शुरू करने के लिए लोकेशन की अनुमति दें।</string>
+</resources>

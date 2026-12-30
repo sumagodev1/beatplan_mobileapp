@@ -20,6 +20,7 @@ import { parentFieldOf, type EngineContext, type FormError, type FormField, type
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../theme';
 import { Icon } from '../icons';
 import { Button, TextField } from '../components';
+import { ErrorAnchor } from '../firstError';
 import { errorText, localize } from './formText';
 import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, parseTimeValue, TimePickerSheet } from './pickers';
 import { isSupported, LOCALE_TAG } from '../../i18n';
@@ -139,7 +140,11 @@ export function FormRenderer({ schema, values, onChange, masters, showErrors, re
           masters,
           showErrors,
         };
-        return <FieldView key={f.key} {...props} />;
+        return (
+          <ErrorAnchor key={f.key} label={props.label} error={!!props.error}>
+            <FieldView {...props} />
+          </ErrorAnchor>
+        );
       })}
     </View>
   );

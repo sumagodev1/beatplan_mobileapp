@@ -8,6 +8,7 @@ import { mobileSchema, validate, withoutField, type FieldErrors } from '../../va
 import { Body, Button, Choice, Screen, TextField, Title } from '../../ui/components';
 import { BrandMark, InlineError } from '../../ui/authComponents';
 import { DatabaseResetOffer } from '../../ui/databaseReset';
+import { DayLeftOpenNote } from '../../ui/dayLeftOpen';
 import { useErrorText, useFieldError } from '../../ui/hooks';
 import { routeAuthError } from '../../ui/authFlow';
 import { PasswordSignInFields, usePasswordSignIn } from '../../ui/passwordSignIn';
@@ -58,6 +59,7 @@ export default function Login() {
     <Screen testID="login-screen" footer={footer}>
       <BrandMark />
       <DatabaseResetOffer />
+      <DayLeftOpenNote />
       <Title>{t('auth.loginTitle', { org: orgCode ?? '' })}</Title>
       {both ? (
         <Choice

@@ -324,6 +324,11 @@ export class GpsBuffer {
     return this.running;
   }
 
+  /** Settles when no upload runs (either way). */
+  async whenIdle(): Promise<void> {
+    await this.running?.then(() => undefined, () => undefined);
+  }
+
   private async uploadOnce(send: (b: BatchWire) => Promise<BatchAnswer>, provider: BackgroundSample['provider'], maxBatches: number): Promise<UploadResult> {
     let sent = 0;
     let batches = 0;

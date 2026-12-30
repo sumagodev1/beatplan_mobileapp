@@ -1,3 +1,4 @@
+import { sessionChanged, sessionNumber } from './refreshTurn';
 import { ApiError, type ApiEnvelope, isAlreadySaved, isRetryableCode, toErrorCode } from './types';
 
 export type HttpContext = {
@@ -18,6 +19,8 @@ export type HttpContext = {
    * as done; the app reads the current state (a sync). Optional (headless tracking does not need it).
    */
   onAlreadySaved?: (path: string) => void;
+  /** The session a call belongs to, when that is not the one at the moment it is made (the sending behind the screen). */
+  session?: () => number;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
@@ -53,9 +56,10 @@ export type RequestOptions = {
 
 export function createHttpClient(ctx: HttpContext) {
   const doFetch = ctx.fetchImpl ?? fetch;
-  let refreshing: Promise<RefreshOutcome> | null = null;
+  /** One refresh for all calls of a session; the next person's calls never wait for, or get, the answer to another's. */
+  let refreshing: { session: number; outcome: Promise<RefreshOutcome> } | null = null;
 
-  async function send<T>(path: string, opts: RequestOptions, retried: boolean): Promise<T> {
+  async function send<T>(path: string, opts: RequestOptions, retried: boolean, mine: number): Promise<T> {
     const qs = opts.query
       ? '?' +
         Object.entries(opts.query)
@@ -87,28 +91,38 @@ export function createHttpClient(ctx: HttpContext) {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ctx.timeoutMs ?? 20_000);
+    // The time counts until the whole answer is here: headers can come and the body never does.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, refuse) => {
+      timer = setTimeout(() => {
+        refuse(new ApiError('TIMEOUT', 'Request timed out', true));
+        controller.abort();
+      }, ctx.timeoutMs ?? 20_000);
+    });
+    tooLong.catch(() => undefined);
     let res: Response;
+    let json: ApiEnvelope<T> | null = null;
     try {
-      res = await doFetch(ctx.baseUrl + path + qs, {
+      const asked = doFetch(ctx.baseUrl + path + qs, {
         method: opts.method ?? 'GET',
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
         cache: 'no-store',
       });
+      res = await Promise.race([asked, tooLong]);
+      const answer = res;
+      const body = (async () => (await answer.json()) as ApiEnvelope<T>)().catch((e: unknown) => {
+        if (controller.signal.aborted) throw e;
+        return null; // not JSON: the status decides
+      });
+      json = await Promise.race([body, tooLong]);
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       const aborted = (e as Error)?.name === 'AbortError';
       throw new ApiError(aborted ? 'TIMEOUT' : 'NETWORK_ERROR', aborted ? 'Request timed out' : 'Network unavailable', true);
     } finally {
       clearTimeout(timer);
-    }
-
-    let json: ApiEnvelope<T> | null = null;
-    try {
-      json = (await res.json()) as ApiEnvelope<T>;
-    } catch {
-      json = null;
     }
 
     if (json && json.success) return (opts.envelope ? { data: json.data, pagination: json.pagination ?? null } : json.data) as T;
@@ -127,14 +141,21 @@ export function createHttpClient(ctx: HttpContext) {
     if (isAlreadySaved(error)) ctx.onAlreadySaved?.(path);
 
     if (REFRESHABLE.has(code) && opts.auth !== false && !retried) {
+      // Someone else may be signed in by now: their session is not refreshed or ended for this call.
+      if (mine !== sessionNumber()) throw sessionChanged();
       const reason = (details as { reason?: unknown } | undefined)?.reason;
       if (typeof reason === 'string' && FINAL_REASONS.has(reason)) {
         ctx.onBlocked('UNAUTHENTICATED', { reason });
         throw error;
       }
-      refreshing ??= ctx.refresh().finally(() => (refreshing = null));
-      const outcome = await refreshing;
-      if ('token' in outcome) return send<T>(path, opts, true);
+      if (refreshing?.session !== mine) {
+        const now = { session: mine, outcome: ctx.refresh().finally(() => { if (refreshing === now) refreshing = null; }) };
+        refreshing = now;
+      }
+      const outcome = await refreshing.outcome;
+      // Never repeated with another person's token: the server would count this one's work as theirs.
+      if (mine !== sessionNumber()) throw sessionChanged();
+      if ('token' in outcome) return send<T>(path, opts, true, mine);
       if ('transient' in outcome) throw outcome.transient;
       if (outcome.code === 'UNAUTHENTICATED' || outcome.code === 'TOKEN_EXPIRED') {
         const r = (outcome.error?.details as { reason?: unknown } | undefined)?.reason;
@@ -152,7 +173,7 @@ export function createHttpClient(ctx: HttpContext) {
   }
 
   return {
-    request: <T>(path: string, opts: RequestOptions = {}) => send<T>(path, opts, false),
+    request: <T>(path: string, opts: RequestOptions = {}) => send<T>(path, opts, false, ctx.session?.() ?? sessionNumber()),
   };
 }
 export type HttpClient = ReturnType<typeof createHttpClient>;

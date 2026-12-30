@@ -4,6 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS } from '../core/storage';
+import { inRefreshTurn } from '../core/api/refreshTurn';
 import { MemorySampleStore } from '../core/tracking/buffer';
 
 type Reply = { status: number; body: unknown };
@@ -178,6 +179,126 @@ describe('refresh outcome (H4/M9)', () => {
     await settle();
     mockRoutes.delete('/mobile/bootstrap');
     expect(useApp.getState().authNotice).toMatchObject({ code: 'ACCOUNT_INACTIVE' });
+  });
+});
+
+/** One refresh at a time touches signing in for the whole app: what is under way belongs to the session it began in. */
+describe('signing out while a refresh is under way', () => {
+  const TOKENS = ok({ accessToken: 'late-access', refreshToken: 'late-refresh' });
+  /** The next person is signed in on the same phone, with tokens of their own. */
+  async function nextSession() {
+    await actions.logout(false);
+    await signedIn();
+    mockSecure.set(KEYS.accessToken, 'next-access');
+    mockSecure.set(KEYS.refreshToken, 'next-refresh');
+  }
+  const untouched = () => {
+    expect(mockSecure.get(KEYS.accessToken)).toBe('next-access');
+    expect(mockSecure.get(KEYS.refreshToken)).toBe('next-refresh');
+    expect(useApp.getState()).toMatchObject({ session: 'signedIn', authNotice: null });
+  };
+
+  it.each([
+    ['new tokens', TOKENS],
+    ['a refusal', err(401, 'UNAUTHENTICATED')],
+    ['the first person is locked', err(423, 'ACCOUNT_LOCKED')],
+  ])('the late answer (%s) neither brings the old session back nor touches the next one', async (_n, late) => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/auth/refresh')) return real(url);
+      mockCalls.push('/auth/refresh');
+      await held;
+      return { status: late.status, json: async () => late.body } as unknown as Response;
+    });
+    try {
+      const call = api.me().catch((e: unknown) => e);
+      await settle();
+      expect(mockCalls).toContain('/auth/refresh');
+      await nextSession();
+      answer();
+      expect(await call).toMatchObject({ code: 'CONFLICT', retryable: true });
+      await settle();
+      untouched();
+    } finally {
+      answer();
+      fetchMock.mockImplementation(real);
+    }
+  });
+
+  it('a late answer about the first person (deactivated) does not sign the next one out', async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/auth/me')) return real(url);
+      await held;
+      const r = err(403, 'ACCOUNT_INACTIVE', { status: 'INACTIVE' });
+      return { status: r.status, json: async () => r.body } as unknown as Response;
+    });
+    try {
+      const call = api.me().catch((e: unknown) => e);
+      await nextSession();
+      answer();
+      expect(await call).toMatchObject({ code: 'ACCOUNT_INACTIVE' });
+      await settle();
+      untouched();
+    } finally {
+      answer();
+      fetchMock.mockImplementation(real);
+    }
+  });
+
+  it('positions in several batches: none goes out after the first person signed out; back again, the rest goes once', async () => {
+    const store = new MemorySampleStore();
+    const start = Date.now() - 3_600_000;
+    await store.append(Array.from({ length: 501 }, (_, i) => ({ t: new Date(start + i * 1000).toISOString(), lat: 1, lng: 2, acc: 5, speed: null, heading: null, isMock: false, battery: null, provider: 'expo' as const })));
+    setGpsStoreForTests(store);
+    const real = fetchMock.getMockImplementation()!;
+    let batches = 0;
+    const bodies: { batchId: string; samples: { recordedAt: string }[] }[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/mobile/tracking/batches')) return real(url);
+      batches += 1;
+      bodies.push(JSON.parse(String(init!.body)) as (typeof bodies)[number]);
+      if (batches === 1) await nextSession();
+      return { status: 200, json: async () => ok({ received: 500, stored: 500, active: true, inactiveReason: null }).body } as unknown as Response;
+    });
+    try {
+      await actions.uploadGps(true);
+      expect(batches).toBe(1);
+      expect(await store.count()).toBe(1);
+      untouched();
+      await actions.logout(false);
+      await signedIn(); // the first person again
+      await actions.uploadGps(true);
+      await actions.uploadGps(true);
+      expect(batches).toBe(2);
+      expect(await store.count()).toBe(0);
+      const times = bodies.flatMap((b) => b.samples.map((x) => x.recordedAt));
+      expect([times.length, new Set(times).size, new Set(bodies.map((b) => b.batchId)).size]).toEqual([501, 501, 2]);
+    } finally {
+      fetchMock.mockImplementation(real);
+      setGpsStoreForTests(null);
+    }
+  });
+
+  it('a refresh that still waits for its turn never presents the next session\'s token', async () => {
+    mockRoutes.set('/auth/me', err(401, 'UNAUTHENTICATED'));
+    mockRoutes.set('/auth/refresh', TOKENS);
+    let done!: () => void;
+    const background = inRefreshTurn(() => new Promise<void>((r) => (done = r))); // the sending behind the screen
+    const call = api.me().catch((e: unknown) => e);
+    await settle();
+    await nextSession();
+    done();
+    await background;
+    expect(await call).toMatchObject({ code: 'CONFLICT', retryable: true });
+    await settle();
+    expect(mockCalls).not.toContain('/auth/refresh');
+    untouched();
   });
 });
 

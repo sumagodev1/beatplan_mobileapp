@@ -4,8 +4,10 @@
  * badge, push token registration through the adapter (en / hi / mr).
  */
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, Pressable } from 'react-native';
 import { useConfirmLogout } from '../ui/logout';
+import { DrawerProvider } from '../ui/drawer';
+import { useDrawer } from '../ui/drawerContext';
 import i18n from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, useApp } from '../core/app';
@@ -278,15 +280,63 @@ describe('logout warning (review M1)', () => {
     jest.spyOn(actions, 'pendingWork').mockResolvedValue(work);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toMatch(text);
     expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
+  });
+  it('Phase 11 (emulator round on 55e70a9): waiting points are tried once more first; a second tap meanwhile asks nothing', async () => {
+    let done!: () => void;
+    const order: string[] = [];
+    const last = jest.spyOn(actions, 'lastTryForPoints').mockImplementation(() => new Promise((r) => { done = () => { order.push('sent'); r(); }; }));
+    const work = jest.spyOn(actions, 'pendingWork').mockImplementation(async () => { order.push('counted'); return { ops: 0, files: 0, samples: 0, drafts: 0 }; });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useConfirmLogout());
+    await act(async () => { const a = result.current.logout(); const b = result.current.logout(); done(); await Promise.all([a, b]); });
+    expect(order).toEqual(['sent', 'counted']);
+    expect(alert).toHaveBeenCalledTimes(1);
+    last.mockRestore();
+    work.mockRestore();
+  });
+  it.each([['stays open', false], ['closed meanwhile', true]] as const)('from the drawer, %s: the question comes only where Log out was tapped', async (_n, closed) => {
+    let done!: () => void;
+    jest.spyOn(actions, 'lastTryForPoints').mockImplementation(() => new Promise((r) => { done = r; }));
+    jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const wait = () => act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    const Opener = () => { const d = useDrawer(); return <Pressable testID="open" onPress={() => d?.open()} />; };
+    render(<DrawerProvider><Opener /></DrawerProvider>);
+    await act(async () => void fireEvent.press(screen.getByTestId('open')));
+    await act(async () => void fireEvent.press(await screen.findByTestId('drawer-item-logout')));
+    expect(screen.getByTestId('drawer-item-logout').props.accessibilityLabel).toContain(i18n.t('profile.logoutSending'));
+    if (closed) {
+      await act(async () => void fireEvent.press(screen.getByTestId('drawer-close')));
+      await wait();
+    }
+    await act(async () => done());
+    await wait();
+    expect(alert).toHaveBeenCalledTimes(closed ? 0 : 1);
+  });
+  it('the place of the button was left (other screen, or the button is gone) → no question; the next tap asks again', async () => {
+    jest.spyOn(actions, 'lastTryForPoints').mockResolvedValue(undefined);
+    jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    let here = false;
+    const { result, unmount } = renderHook(() => useConfirmLogout(() => here));
+    await act(async () => result.current.logout());
+    expect(alert).not.toHaveBeenCalled();
+    here = true;
+    await act(async () => result.current.logout());
+    expect(alert).toHaveBeenCalledTimes(1);
+    const { logout } = result.current;
+    unmount();
+    await act(async () => logout());
+    expect(alert).toHaveBeenCalledTimes(1);
   });
   it('nothing pending → the plain confirmation', async () => {
     jest.spyOn(actions, 'pendingWork').mockResolvedValue({ ops: 0, files: 0, samples: 0, drafts: 0 });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toBe(i18n.t('profile.logoutConfirm'));
   });
   it.each([
@@ -297,7 +347,7 @@ describe('logout warning (review M1)', () => {
     else jest.spyOn(actions, 'pendingWork').mockRejectedValue(new Error('database is locked'));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const { result } = renderHook(() => useConfirmLogout());
-    await act(async () => result.current());
+    await act(async () => result.current.logout());
     expect(alert.mock.calls[0]![1]).toContain(i18n.t('profile.logoutUnknown'));
     expect(alert.mock.calls[0]![2]!.map((b) => b.text)).toEqual([i18n.t('sync.syncNow'), i18n.t('common.cancel'), i18n.t('profile.logoutAnyway')]);
   });

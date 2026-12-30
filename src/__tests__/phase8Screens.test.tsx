@@ -278,6 +278,16 @@ describe('plan change request', () => {
     expect(await screen.findByText('Change applied')).toBeTruthy();
   });
 
+  it('review of 840fb3e A3: a reason but no change → what is missing stands beside the button, nothing is sent', async () => {
+    const send = jest.spyOn(actions, 'requestPlanChange');
+    render(<PlanChangeScreen />);
+    fireEvent.changeText(await screen.findByTestId('plan-change-reason'), 'Shop closed');
+    await act(async () => fireEvent.press(screen.getByTestId('plan-change-submit')));
+    const text = screen.getByTestId('plan-change-changes-error').props.children as string;
+    await waitFor(() => expect(screen.getByTestId('plan-change-screen-first-error')).toHaveTextContent(text));
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('without the permission → permission-denied state', async () => {
     useApp.setState({ bootstrap: boot({ permissions: [] }) });
     render(<PlanChangeScreen />);
@@ -880,6 +890,26 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
       jest.useRealTimers();
       toEnd.mockRestore();
       to.mockRestore();
+    }
+  });
+  it('Phase 11 (230ef76): Submit without notes for "Other" names the notes beside the button, not the end of the form', async () => {
+    const { ScrollView } = jest.requireActual('react-native') as typeof import('react-native');
+    const toEnd = jest.spyOn(ScrollView.prototype as unknown as { scrollToEnd: () => void }, 'scrollToEnd').mockImplementation(() => undefined);
+    try {
+      useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: false, signatureRequired: false } }) });
+      const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+      jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+      useLocalSearchParams.mockReturnValue({ id: v.id });
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+      await act(async () => fireEvent.press(screen.getByTestId('outcome-OTHER')));
+      await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+      expect(await screen.findByTestId('visit-screen-first-error', {}, { timeout: 2000 })).toHaveTextContent(i18n.t('forms.firstError', { field: i18n.t('visit.notes') }));
+      await act(async () => fireEvent.changeText(screen.getByTestId('visit-notes'), 'Shop closed early'));
+      await act(async () => fireEvent.press(screen.getByTestId('visit-cancel')));
+    } finally {
+      toEnd.mockRestore();
     }
   });
   it('PHASE10 N.9: BLOCK evidence — no photo, nothing queued; a captured photo + signature go with the completion', async () => {

@@ -1,5 +1,6 @@
 import type { RouteSharing, RouteSharingAnswer } from '../tracking/routeSharing';
 import type { HandoverConflict } from '../fieldwork/handover';
+import type { UnsentWork } from '../unsent';
 import type { DayPlanCreateBody, PlanEditBody } from '../ownPlan';
 import type { BootstrapVisitRules } from '../fieldwork/visitRequirements';
 import type { PurposeRule } from '../media/capture';
@@ -245,6 +246,8 @@ export type HeartbeatInput = {
   pushToken?: string;
   batteryLevel?: number;
   locationPermission?: string;
+  /** P11-C51: numbers of what is still on the phone (only to a server with `UNSENT_COUNTS`). */
+  unsent?: UnsentWork;
 };
 export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; configurationVersion: number; tenantConfigVersion: number; authzVersion: number; serverTime: string };
 

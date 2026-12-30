@@ -1,6 +1,6 @@
 /**
- * PHASE10 §2.2 — the background location task, defined at module top level (imported by `app/_layout.tsx`) so the OS
- * can run it headless after the app was killed. Samples go to the background hub; the GPS buffer stores them.
+ * PHASE10 §2.2 — the background location task, defined at module top level and imported by the app's entry
+ * file (`index.js`), so the OS can run it with no screen; a route file (`app/_layout.tsx`) is loaded only when one is drawn. Samples go to the background hub; the GPS buffer stores them.
  * Loaded only when the native module exists (older dev clients skip it).
  */
 import { requireOptionalNativeModule } from 'expo';
@@ -18,8 +18,12 @@ let configured = false;
 setDefaultSampleSink(
   async (samples) => {
     if (!configured) {
-      configured = true;
-      configureHeadless(liveHeadlessDeps());
+      try {
+        configureHeadless(liveHeadlessDeps());
+        configured = true;
+      } catch {
+        // storing never waits for what sending needs; tried again with the next delivery
+      }
     }
     await deliverHeadless(samples);
   },

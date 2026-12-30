@@ -2,7 +2,7 @@
  * PHASE10 N.8 — Permission centre, device-permission gate, revoked detection, Home warning card and the heartbeat
  * permission block. Rendered in en / hi / mr × light / dark.
  */
-import { Text } from 'react-native';
+import { Alert, Text } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import i18n, { setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -15,7 +15,7 @@ import { backgroundNeeded, notAskedYet, refreshPermissions, shouldOfferBackgroun
 import { kv, KEYS } from '../core/storage';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import PermissionCentre from '../app/(app)/permissions';
-import { DevicePermissionDenied, PermissionWarningCard, useBackgroundOffer, useDevicePermission } from '../ui/devicePermission';
+import { DevicePermissionDenied, PermissionWarningCard, tellAfterSheet, useBackgroundOffer, useDevicePermission } from '../ui/devicePermission';
 
 let mockScheme: 'light' | 'dark' = 'light';
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({ __esModule: true, default: () => mockScheme }));
@@ -166,6 +166,19 @@ describe('Android report 1 K9: background location offered once after the check-
     expect(got).toEqual([true]);
     expect(sync).toHaveBeenCalled();
     sync.mockRestore();
+  });
+
+  it('Phase 11 (230ef76): not over the message "no camera" — asked once that is closed', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    render(<OfferProbe onResult={() => undefined} />);
+    await act(async () => tellAfterSheet('t', 'b', 'OK'));
+    await act(async () => fireEvent.press(screen.getByTestId('offer')));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByTestId('perm-sheet-rationale')).toBeNull();
+    expect(await kv.getJSON(KEYS.backgroundOffered)).toBeNull(); // not used up meanwhile
+    await act(async () => { alert.mock.calls[0]![2]![0]!.onPress!(); });
+    expect(await screen.findByText(i18n.t('perm.why.backgroundPeriodic', { minutes: 10 }))).toBeTruthy();
+    alert.mockRestore();
   });
 
   it('nothing is offered when the policy does not track, or background location is already allowed', async () => {

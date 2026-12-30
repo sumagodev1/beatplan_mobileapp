@@ -6,6 +6,7 @@
  * LOW_ACCURACY / MOCK_LOCATION by policy; the phone never decides. PHASE10 §2.2: an approximate position (iOS reduced
  * accuracy, Android coarse) is flagged `approximate`; the screen shows "Precise location is off", the op still goes.
  */
+import { withFixTime } from './fixTime';
 import { native } from './native/registry';
 import { isUsable } from './native/permissionState';
 import type { GeoFix } from './native/types';
@@ -21,9 +22,9 @@ export function positionEvidence(loc: Coords | null | undefined): { accuracyM?: 
   };
 }
 
-const coordsOf = (f: GeoFix): Coords => ({
+const coordsOf = (f: GeoFix): Coords => withFixTime({
   lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, ...(typeof f.isMock === 'boolean' ? { isMock: f.isMock } : {}), ...(f.approximate ? { approximate: true } : {}),
-});
+}, f.capturedAt);
 
 export async function locationPermission(): Promise<'granted' | 'denied' | 'undetermined'> {
   const p = await native().permissions.status('location');

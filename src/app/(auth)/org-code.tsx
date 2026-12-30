@@ -6,6 +6,7 @@ import { orgCodeSchema, validate, withoutField, type FieldErrors } from '../../v
 import { Body, Button, Screen, TextField, Title } from '../../ui/components';
 import { useErrorText, useFieldError } from '../../ui/hooks';
 import { BrandMark, InlineError } from '../../ui/authComponents';
+import { DayLeftOpenNote } from '../../ui/dayLeftOpen';
 import { ApiError } from '../../core/api/types';
 import { env } from '../../config/env';
 
@@ -38,6 +39,7 @@ export default function OrgCode() {
   return (
     <Screen testID="org-code-screen">
       <BrandMark neutral />
+      <DayLeftOpenNote />
       <Body muted>{t('auth.welcome')}</Body>
       <Title>{t('auth.orgTitle')}</Title>
       <Body muted>{t('auth.orgSubtitle')}</Body>

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
+import { trackingOf } from '../core/fieldwork/contract';
 import { isModuleEnabled } from '../core/modules';
-import { requestPermission, usePermissions } from '../core/native/permissionStore';
+import { backgroundNeeded, requestPermission, usePermissions } from '../core/native/permissionStore';
 import { KEYS, kv } from '../core/storage';
 import { Body, Button, Card, IconChip, Row } from './components';
 import { Icon } from './icons';
@@ -60,8 +61,9 @@ export function PushToast() {
  */
 export function NotificationRationaleCard() {
   const { t } = useTranslation();
-  const state = usePermissions((s) => s.rows.notifications?.status.state ?? null);
-  const enabled = useApp((s) => s.session === 'signedIn' && isModuleEnabled(s.bootstrap?.modules, 'notifications'));
+  const state = usePermissions((s) => s.rows.notifications?.display ?? null);
+  const notice = useApp((s) => Platform.OS === 'android' && backgroundNeeded(s.trackingConfig ?? trackingOf(s.bootstrap)));
+  const enabled = useApp((s) => s.session === 'signedIn' && isModuleEnabled(s.bootstrap?.modules, 'notifications')) || notice;
   const [done, setDone] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -82,6 +84,7 @@ export function NotificationRationaleCard() {
         <IconChip name="bell" tone="primary" />
         <View style={{ flex: 1, gap: spacing.xs }}>
           <Body style={{ fontWeight: '800' }}>{t('push.rationale.title')}</Body>
+          {notice ? <Body muted testID="home-push-tracking">{t('perm.why.trackingNotice')}</Body> : null}
           <Body muted>{t('push.rationale.body')}</Body>
         </View>
       </Row>
