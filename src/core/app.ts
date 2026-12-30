@@ -513,6 +513,9 @@ let registerKey: string | null = null;
  */
 let sessionEpoch = 0;
 let syncRunEpoch: number | null = null;
+/** P11-C82: whose work the current run sends (the person it began with, not whoever is signed in later). */
+let syncRunPerson: string | null = null;
+const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 export class StaleSessionError extends Error {
   readonly code = 'STALE_SESSION';
   constructor() {
@@ -773,7 +776,7 @@ export const engine = new SyncEngine({
         const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
         if (unsent) pushLeftSome = true;
-        const { results } = await api.syncPush(ops, unsent ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, unsent } : meta);
+        const { results } = await api.syncPush(ops, unsent || syncRunPerson ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...(syncRunPerson ? { forUserId: syncRunPerson } : {}) } : meta);
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -1060,6 +1063,7 @@ export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
+  person: personHere,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
     return (await opsHoldingFiles(ownerId)).length === 0;
@@ -1626,7 +1630,10 @@ export const actions = {
     // "Sync now" in the sign-out question names this answer too. It never stops the sync.
     if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
-    if (!engine.isRunning()) syncRunEpoch = sessionEpoch;
+    if (!engine.isRunning()) {
+      syncRunEpoch = sessionEpoch;
+      syncRunPerson = personHere();
+    }
     const epoch = syncRunEpoch;
     try {
       // Simulator round 5 H3: visits made before the purpose was kept with them take it from their CREATE.
@@ -3998,6 +4005,7 @@ export const actions = {
   async uploadGps(force = false) {
     if (!get().online || get().session !== 'signedIn' || !isModuleEnabled(get().bootstrap?.modules, 'gps_tracking')) return;
     const epoch = sessionEpoch;
+    const person = personHere();
     const buffer = gpsBuffer();
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
@@ -4012,7 +4020,7 @@ export const actions = {
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
-      const answer = await api.trackingBatch(b);
+      const answer = await api.trackingBatch({ ...b, ...(person ? { forUserId: person } : {}) });
       off = answer.active ? null : answer.inactiveReason;
       return answer;
     }), native().background.provider);

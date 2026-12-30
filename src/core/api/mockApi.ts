@@ -135,6 +135,10 @@ export function createMockApi(deps: {
     const disabled = await mockDisabledModules(deps.kv);
     return demoBootstrap.modules.filter((m) => !disabled.includes(m));
   };
+  /** P11-C82 (server not merged yet): work of somebody else is refused whole, before anything else. Only compared. */
+  const samePerson = async (forUserId: string | undefined) => {
+    if (forUserId !== undefined && forUserId !== (await currentUser()).id) throw new ApiError('PERSON_MISMATCH', 'This work belongs to another person', false, undefined, 409);
+  };
   const approvals = createMockApprovals({ kv: deps.kv, now: deps.now ?? Date.now, user: currentUser, modules: enabledModules });
   const planning = createMockPlanning({
     kv: deps.kv, now: deps.now ?? Date.now, today: deps.today, user: currentUser, modules: enabledModules,
@@ -777,6 +781,7 @@ export function createMockApi(deps: {
       return JSON.parse(JSON.stringify(demoCustomerCustomFields));
     },
     async syncPush(operations, meta) {
+      await samePerson(meta?.forUserId);
       // deviceTime: the mock stamps server time itself (no skew correction to show); without it attendance is flagged.
       const deviceTime = meta?.deviceTime ?? null;
       online();
@@ -983,6 +988,7 @@ export function createMockApi(deps: {
       online();
       await wait();
       await guardMobileRoute();
+      await samePerson(body.forUserId);
       return field.trackingBatch(body);
     },
     async trackingConsent(body) {
@@ -1051,6 +1057,7 @@ export function createMockApi(deps: {
     async presignUpload(body) {
       online();
       await wait();
+      await samePerson(body.forUserId);
       return field.presignUpload(body);
     },
     async completeFile(id, sha256) {

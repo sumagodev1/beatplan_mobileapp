@@ -27,6 +27,8 @@ import { HEADLESS_BLOCKED_KEY, type HeadlessDeps } from './headless';
 export function liveHeadlessDeps(): HeadlessDeps | null {
   if (env.apiMode !== 'live') return null;
   let access: string | null = null;
+  /** P11-C82: whose points this run sends, read together with the tokens. */
+  let person: string | null = null;
   let org: string | null = null;
   let device: string | null = null;
   /** The session this upload began in: its points are that person's and never go out in another one. */
@@ -80,13 +82,14 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
       access = at;
       org = o;
       device = d;
+      person = user;
       return rt && user ? user : null;
     },
     updateRequired: async () => {
       const c = await kv.getJSON<CachedPolicy>(KEYS.versionPolicy);
       return !!c?.policy && gateBlocks(evaluateVersionPolicy(env.buildNumber, c.policy));
     },
-    send: withNo(() => kv.getItem(KEYS.lastUserId), (b) => api.trackingBatch(b)),
+    send: withNo(() => kv.getItem(KEYS.lastUserId), (b) => api.trackingBatch({ ...b, ...(person ? { forUserId: person } : {}) })),
     provider: native().background.provider,
     attendanceWaiting: () => new SqliteOutboxStore(getDb).anyUnsynced('attendance'),
     consentWaiting: async (asked) => {

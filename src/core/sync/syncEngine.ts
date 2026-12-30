@@ -622,7 +622,11 @@ export class SyncEngine {
       } catch (e) {
         // Whole batch failed (offline / server down): back to QUEUED with backoff. Nothing lost.
         const err = e as TransportError;
-        for (const op of ready) await this.scheduleRetry(op, err.code ?? 'NETWORK_ERROR', err.message, retryAfterOf(err.details));
+        for (const op of ready) {
+          // P11-C82: refused whole because somebody else is signed in at the server — it waits as it was, same id, no pause
+          if (err.code === 'PERSON_MISMATCH') await this.deps.store.update(op.operationId, { status: 'QUEUED', updatedAt: this.now() });
+          else await this.scheduleRetry(op, err.code ?? 'NETWORK_ERROR', err.message, retryAfterOf(err.details));
+        }
         report.retrying += ready.length;
         throw e;
       }

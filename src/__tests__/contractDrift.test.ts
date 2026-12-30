@@ -1065,9 +1065,9 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.1 files: presign body, ticket, complete body; statuses; FileMeta has what the phone reads', () => {
     const presign: Required<FilePresignUploadRequest> = {
-      fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0,
+      fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0, forUserId: '',
     };
-    expect(sorted(presign)).toEqual(keysOf('FilePresignUploadRequest'));
+    expect(sorted(presign)).toEqual(orNotYet('FilePresignUploadRequest', 'forUserId')); // P11-C82
     expect(requiredOf('FilePresignUploadRequest')).toEqual(['mime', 'purpose', 'sha256', 'sizeBytes']);
     expect(keysOf('FileParentRef')).toEqual(['id', 'type']);
     const ticket: Required<FileUploadTicket> = { fileId: '', method: 'PUT', url: '', headers: {}, expiresAt: '', maxBytes: 0, status: '' };
@@ -1109,8 +1109,8 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const datasets = spec().paths['/api/v1/mobile/sync/pull']!.get!.parameters!.find((x) => x.name === 'dataset')!.schema!.enum!;
     expect(PHASE9_PULL_DATASETS.filter((ds) => !datasets.includes(ds))).toEqual([]);
     // The meta the phone sends next to the operations (PushMeta) is exactly the optional rest of SyncPushRequest.
-    const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null } };
-    expect(keysOf('SyncPushRequest')).toEqual(['operations', ...sorted(meta)].sort());
+    const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null }, forUserId: '' };
+    expect(orNotYet('SyncPushRequest', 'forUserId')).toEqual(['operations', ...sorted(meta)].sort());
     expect(requiredOf('SyncPushRequest')).toEqual(['operations']);
     expect(PHASE9_PENDING).toEqual({ datasets: [], entities: [], paths: [], errorCodes: [], bootstrapFields: [], pushRequestFields: [] });
   });
