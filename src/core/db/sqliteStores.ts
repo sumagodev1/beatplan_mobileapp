@@ -220,7 +220,7 @@ export class SqliteFileRefStore implements FileRefStore {
   }
   async listAll() {
     const d = await this.db();
-    return (await d.getAllAsync<Record<string, unknown>>('SELECT * FROM files ORDER BY created_at')).map(fileFromRow);
+    return (await d.getAllAsync<Record<string, unknown>>('SELECT * FROM files ORDER BY created_at, rowid')).map(fileFromRow);
   }
   async remove(id: string) {
     const d = await this.db();

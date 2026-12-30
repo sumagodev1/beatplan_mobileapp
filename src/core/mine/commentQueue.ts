@@ -13,7 +13,7 @@
 import { ApiError, isAlreadySaved, isResultUnknown, RESULT_UNKNOWN_ASK_AFTER_MS, type ErrorCode } from '../api/types';
 import { isMobileAccessForbidden } from '../authz';
 import { HELD_CODES } from '../sync/types';
-import { queuedCommentSchema, type QueuedComment } from './reads';
+import { inOrderWritten, queuedCommentSchema, type QueuedComment } from './reads';
 
 export const COMMENT_QUEUE = 'task_comment_queue';
 
@@ -102,6 +102,7 @@ export function findInThread(history: readonly ThreadEntry[], c: QueuedComment, 
 
 export class CommentQueue {
   private tail: Promise<void> = Promise.resolve();
+  private adding: Promise<void> = Promise.resolve();
   constructor(private readonly deps: CommentQueueDeps) {}
 
   /** Everything on the phone, oldest first. */
@@ -111,7 +112,7 @@ export class CommentQueue {
       const p = queuedCommentSchema.safeParse(r.record);
       if (p.success) out.push({ ...p.data, id: r.id });
     }
-    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return out.sort(inOrderWritten);
   }
   async unsent(): Promise<QueuedComment[]> {
     return (await this.all()).filter((c) => c.state !== 'SENT');
@@ -119,8 +120,15 @@ export class CommentQueue {
   private write({ id, ...record }: QueuedComment) {
     return this.deps.put({ entity: COMMENT_QUEUE, id, dataset: COMMENT_QUEUE, version: null, record });
   }
-  async add(taskId: string, body: string): Promise<void> {
-    await this.write({ id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null, unknownSince: null });
+  /** One after the other: each comment gets the next number. */
+  add(taskId: string, body: string): Promise<void> {
+    const run = this.adding.then(() => this.addNext(taskId, body));
+    this.adding = run.catch(() => undefined);
+    return run;
+  }
+  private async addNext(taskId: string, body: string): Promise<void> {
+    const no = Math.max(0, ...(await this.all()).map((c) => c.no ?? 0)) + 1;
+    await this.write({ no, id: this.deps.uuid(), taskId, body, createdAt: new Date(this.deps.now()).toISOString(), state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null, unknownSince: null });
   }
   /** A refused one, or one that could not be confirmed (the person chose to send it again: it may then show twice). */
   async retry(id: string): Promise<void> {

@@ -109,3 +109,44 @@ describe('review of e7b22d3 (4): the client id', () => {
     expect(SEND_COMMENT_CLIENT_ID).toBe(false);
   });
 });
+
+describe('sent in the order written, whatever the clock and the ids say', () => {
+  function queue(rows: Map<string, Record<string, unknown>>) {
+    const clock = { now: Date.parse('2026-12-30T04:00:00Z'), fail: false };
+    const sent: string[] = [];
+    let n = 100;
+    const q = new CommentQueue({
+      list: async () => [...rows].sort(([a], [b]) => a.localeCompare(b)).map(([id, record]) => ({ id, record })),
+      put: async (r) => void rows.set(r.id, r.record),
+      remove: async (id) => void rows.delete(id),
+      uuid: () => `k${--n}`, // the later comment has the smaller id
+      now: () => clock.now,
+      send: async (_t, body) => {
+        if (clock.fail) throw unknown();
+        sent.push(body);
+      },
+    });
+    return { q, clock, sent };
+  }
+
+  it('three within one millisecond, also after the first was tried and rewritten', async () => {
+    const { q, clock, sent } = queue(new Map());
+    await Promise.all(['one', 'two', 'three'].map((b) => q.add('t', b)));
+    expect((await q.all()).map((c) => c.body)).toEqual(['one', 'two', 'three']);
+    clock.fail = true;
+    await q.flush(() => true);
+    clock.fail = false;
+    await q.flush(() => true);
+    expect(sent).toEqual(['one', 'two', 'three']);
+  });
+
+  it('the clock set back in between; a comment of an older build (without a number) goes first', async () => {
+    const old = { taskId: 't', body: 'old build', createdAt: '2026-12-30T03:00:00.000Z', state: 'WAITING', errorCode: null, errorDetails: null, sentAt: null };
+    const { q, clock, sent } = queue(new Map([['k0', old]]));
+    await q.add('t', 'one');
+    clock.now -= 5 * 3_600_000;
+    await q.add('t', 'two');
+    await q.flush(() => true);
+    expect(sent).toEqual(['old build', 'one', 'two']);
+  });
+});

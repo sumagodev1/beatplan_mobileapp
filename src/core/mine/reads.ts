@@ -98,15 +98,20 @@ export const queuedCommentSchema = z.object({
    * One entry stands for one comment only.
    */
   serverEntryId: z.string().nullable().optional().catch(null),
+  /** Its place in the queue, given when it is written and never changed (comments of older builds have none: before all). */
+  no: z.number().nullable().optional().catch(null),
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
+/** The order in which comments were written: by their number, so that neither the same millisecond nor a clock set back swaps two. */
+export const inOrderWritten = (a: Pick<QueuedComment, 'no' | 'createdAt'>, b: Pick<QueuedComment, 'no' | 'createdAt'>): number =>
+  (a.no ?? 0) - (b.no ?? 0) || a.createdAt.localeCompare(b.createdAt);
 
 /**
  * Round 5 (5): a waiting comment that is held because an earlier comment of its task could not be confirmed and waits
  * for the person's decision (the queue sends a task's comments in order).
  */
 export function waitsBehindUnconfirmed(queue: readonly QueuedComment[], c: QueuedComment): boolean {
-  return c.state === 'WAITING' && queue.some((x) => x.taskId === c.taskId && x.state === 'UNCONFIRMED' && x.id !== c.id && x.createdAt <= c.createdAt);
+  return c.state === 'WAITING' && queue.some((x) => x.taskId === c.taskId && x.state === 'UNCONFIRMED' && x.id !== c.id && inOrderWritten(x, c) <= 0);
 }
 
 /** What the thread adds from this phone: waiting, refused, and sent since the thread was read. */
