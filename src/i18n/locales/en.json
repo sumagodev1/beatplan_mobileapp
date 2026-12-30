@@ -836,6 +836,8 @@
     "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
     "MODULE_DISABLED": "This feature is off for your organization, so this cannot be saved. Ask your administrator.",
     "EXCEEDS_PARENT": "This is more than the share above allows.",
+    "EXCEEDS_PARENT_month": "This is more than the share above allows for {{month}}.",
+    "EXCEEDS_PARENT_period": "This is more than the share above allows from {{from}} to {{to}}.",
     "planning": {
       "PLAN_EDITABLE": "This plan is still a draft. Ask your {{manager}} to change it directly.",
       "PLAN_CLOSED": "This plan can no longer change.",
@@ -1697,6 +1699,7 @@
       "title": "Noted when it was sent (not a refusal):",
       "capacity_one": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} was given by others",
       "capacity_other": "On {{date}}: {{planned}} {{visits}}, limit {{max}}; {{n}} were given by others",
+      "month": "In {{month}}: {{planned}} {{visits}} for the whole team, approved {{max}}",
       "duplicate": "On {{date}}: {{names}} planned more than once"
     }
   },

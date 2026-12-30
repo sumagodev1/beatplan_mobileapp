@@ -3,9 +3,12 @@
  * submission notes it (`PlanVersionEntry.warnings`). The person's plan shows it: "On {{date}}: {{planned}} visits,
  * limit {{max}}; {{count}} were given by others", and a customer planned twice that day. en / hi / mr.
  */
-import { render, screen } from '@testing-library/react-native';
+import { render, renderHook, screen } from '@testing-library/react-native';
 import { latestLoadWarnings, parsePlan } from '../core/plans';
-import i18n, { formatDay } from '../i18n';
+import i18n, { formatDate, formatDay, formatMonth } from '../i18n';
+import { ApiError } from '../core/api/types';
+import { leaveYearLabel } from '../core/fieldwork/views';
+import { useErrorText } from '../ui/hooks';
 import { PlanLoadWarnings } from '../ui/weekPlan';
 import { rawKeysOnScreen } from '../testing/screenMatrix';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -22,6 +25,7 @@ afterAll(() => i18n.changeLanguage('en'));
 
 const CAP = { code: 'CAPACITY_EXCEEDED', date: '2027-01-04', planned: 14, max: 12, customers: [{ id: 'c1', name: 'Shree Traders' }, { id: 'c2', name: null }, { id: 'c3', name: 'Om Stores' }] };
 const DUP = { code: 'DUPLICATE_VISIT', date: '2027-01-05', planned: null, max: null, customers: [{ id: 'c4', name: 'Patil & Sons "Main"' }] };
+const MONTH = { code: 'EXCEEDS_PARENT', date: '2027-02-01', planned: 45, max: 40, customers: [] };
 const entry = (version: number, action: string, warnings?: unknown[]) => ({ version, action, status: 'SUBMITTED', reason: null, actorUserId: null, actorName: null, at: '', itemCount: 3, ...(warnings ? { warnings } : {}) });
 
 describe('the warnings of the latest submission', () => {
@@ -50,6 +54,23 @@ describe.each(['en', 'hi', 'mr'] as const)('%s: shown in words', (lang) => {
     expect(screen.getByText(i18n.t('plan.loadWarning.title'))).toBeTruthy();
     expect(rawKeysOnScreen()).toEqual([]);
     expect(JSON.stringify(screen.toJSON())).not.toMatch(/\{\{|[०-९]/);
+  });
+  it('a month beyond its approved commitment: the month in words, planned and approved', () => {
+    render(<PlanLoadWarnings warnings={latestLoadWarnings([entry(2, 'submit', [MONTH])])} testID="w" />);
+    expect(screen.getByTestId('w-0')).toHaveTextContent(formatMonth('2027-02', lang), { exact: false });
+    expect(screen.getByTestId('w-0')).toHaveTextContent(/45.*40/);
+    expect(rawKeysOnScreen()).toEqual([]);
+    expect(JSON.stringify(screen.toJSON())).not.toMatch(/\{\{|[०-९]/);
+  });
+  it('refused beyond the commitment: the month is named; without it (older server) the sentence as before', () => {
+    const { result } = renderHook(() => useErrorText());
+    const said = (details?: Record<string, unknown>) => result.current(new ApiError('EXCEEDS_PARENT', 'x', false, details));
+    const other = { metricCode: 'VISITS', parentValue: 40, allocated: 45, remaining: -5 };
+    expect(said({ ...other, periodStart: '2027-02-01', periodEnd: '2027-02-28' })).toBe(i18n.t('errors.EXCEEDS_PARENT_month', { month: formatMonth('2027-02', lang) }));
+    expect(said({ ...other, periodStart: '2027-01-26', periodEnd: '2027-02-25' })).toBe(i18n.t('errors.EXCEEDS_PARENT_period', { from: formatDate('2027-01-26', lang), to: formatDate('2027-02-25', lang) }));
+    for (const d of [undefined, other, { ...other, periodStart: '2027-02-01' }, { ...other, periodStart: 'x', periodEnd: 7 }]) expect(said(d)).toBe(i18n.t('errors.EXCEEDS_PARENT'));
+    // a leave year is not a month
+    expect(result.current(new ApiError('INSUFFICIENT_BALANCE', 'x', false, { reason: 'YEAR_NOT_OPENED', year: 2026, yearStartMonth: 4 }))).toContain(leaveYearLabel(2026, 4));
   });
   it('none: nothing shown', () => {
     render(<PlanLoadWarnings warnings={[]} testID="w" />);
