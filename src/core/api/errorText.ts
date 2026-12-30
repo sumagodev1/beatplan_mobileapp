@@ -21,6 +21,13 @@ export function attendanceDayOf(e: { details?: unknown }): Pick<PushErrorDetails
   return { date: str(d.date), recordedDate: str(d.recordedDate), recordedAt: str(d.recordedAt) };
 }
 
+/** details { periodStart, periodEnd } (calendar days), or null when the server did not name them (older server). */
+function periodOf(e: ApiError): { from: string; to: string } | null {
+  const [from, to] = [detailString(e, 'periodStart'), detailString(e, 'periodEnd')];
+  const isDay = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  return isDay(from) && isDay(to) ? { from, to } : null;
+}
+
 /** Security audit 3 A2: the day events a check-out may not be earlier than, each with its own sentence. */
 const BEFORE_LAST_EVENT_KINDS = ['BREAK_START', 'BREAK_END', 'FIELD_WORK_STARTED'] as const;
 
@@ -111,6 +118,11 @@ export function describeError(e: unknown): ErrorText {
     if (named) return { key: named };
     // §11.10 M3: an extra (custom) field the organization requires — the fields are marked on the form.
     if (validationIssues(e).some((i) => i.path.startsWith('customData.'))) return { key: 'errors.customDataInvalid' };
+  }
+  if (e.code === 'EXCEEDS_PARENT') {
+    // a weekly plan over a month end is held against both months: the server names the one this is about
+    const span = periodOf(e);
+    if (span) return span.from.slice(0, 7) === span.to.slice(0, 7) ? { key: 'errors.EXCEEDS_PARENT_month', params: { month: span.from.slice(0, 7) } } : { key: 'errors.EXCEEDS_PARENT_period', params: span };
   }
   if (e.code === 'INSUFFICIENT_BALANCE') {
     // PHASE11 13.L1: a leave year that has not begun and gets nothing posted by itself — the admin adds its days.

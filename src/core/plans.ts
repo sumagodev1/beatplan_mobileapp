@@ -70,7 +70,7 @@ export type PlanVersionEntryWire = {
   warnings?: PlanLoadWarningWire[];
 };
 /** `PlanLoadWarning`. */
-export type PlanLoadWarningWire = { code: 'CAPACITY_EXCEEDED' | 'DUPLICATE_VISIT'; date: string; planned: number | null; max: number | null; customers: { id: string; name: string | null }[] };
+export type PlanLoadWarningWire = { code: 'CAPACITY_EXCEEDED' | 'DUPLICATE_VISIT' | 'EXCEEDS_PARENT'; date: string; planned: number | null; max: number | null; customers: { id: string; name: string | null }[] };
 /** `PlanItemInput` (change request `add[]`). */
 export type PlanItemInputWire = {
   itemType?: PlanItemType; customerId?: string | null; beatId?: string | null; date?: string | null; endDate?: string | null; sequence?: number | null;
@@ -261,10 +261,12 @@ export type PlanChangeSummary = z.output<typeof planChangeSchema>;
 
 /**
  * Phase 11 P11-C50 (`PlanLoadWarning`): what a submission noted — more visits on a day than the limit because others put
- * work into the plan (hand-over, reassignment), or a customer planned twice that day. Never a refusal.
+ * work into the plan (hand-over, reassignment), a customer planned twice that day, or a month beyond its approved
+ * commitment. Never a refusal.
  */
 const loadWarningSchema = z.object({
-  code: z.enum(['CAPACITY_EXCEEDED', 'DUPLICATE_VISIT']),
+  code: z.enum(['CAPACITY_EXCEEDED', 'DUPLICATE_VISIT', 'EXCEEDS_PARENT']),
+  /** EXCEEDS_PARENT: the first day of the month; `planned` = the visits of everyone under the commitment. */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   planned: z.number().int().nullish().catch(null).transform((v) => v ?? null),
   max: z.number().int().nullish().catch(null).transform((v) => v ?? null),
