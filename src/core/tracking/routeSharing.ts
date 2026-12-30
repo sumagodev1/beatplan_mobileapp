@@ -21,7 +21,7 @@ export const routeSharingSchema = z.object({
   at: z.string().nullable(),
 });
 export type RouteSharing = z.infer<typeof routeSharingSchema>;
-export type RouteSharingAnswer = { textVersion: string; accepted: boolean; /** phone time: the server keeps the order in which the answers were given */ answeredAt?: string };
+export type RouteSharingAnswer = { textVersion: string; accepted: boolean; /** P11-C82: only to a server with FOR_USER_ID */ forUserId?: string; /** phone time: the server keeps the order in which the answers were given */ answeredAt?: string };
 /** The text this app shows. With another version on the server the app cannot ask (an update brings the new text). */
 export const ROUTE_TEXT_VERSION = '2026-12-roads-v1';
 

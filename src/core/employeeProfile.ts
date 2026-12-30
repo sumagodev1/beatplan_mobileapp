@@ -37,6 +37,8 @@ export type ProfileConfirmInput = {
   deviceConfirmedAt?: string;
   /** 13.B7a-2: one id per confirmation, the same on every repetition — the server never makes a second request of it. */
   clientId?: string;
+  /** P11-C82: the person who confirmed; only to a server with FOR_USER_ID, never kept in the queue's copy. */
+  forUserId?: string;
 };
 /** PATCH /mobile/profile/confirm response (ProfileConfirmResponse). */
 export type ProfileConfirmResult = { profileConfirmedAt: string; correctionRequest: ProfileCorrection | null; /** 13.B7a-2 (absent on older servers) */ deviceConfirmedAt?: string | null };

@@ -259,7 +259,8 @@ export type HeartbeatResponse = { status: 'ACTIVE' | 'REVOKED'; wipe: boolean; c
 
 /** POST /mobile/me/location-disclosure (PHASE4_CONTRACT §7). textVersion = the disclosure text the user saw. */
 /** 13.B7a-2: `deviceAcceptedAt` = the moment on the phone's clock when the person accepted (sent also when queued). */
-export type LocationDisclosureInput = { accepted: true; textVersion: string; deviceAcceptedAt?: string };
+/** `forUserId` (P11-C82): the person who answered; only to a server with FOR_USER_ID. */
+export type LocationDisclosureInput = { accepted: true; textVersion: string; deviceAcceptedAt?: string; forUserId?: string };
 /** `deviceAcceptedAt`: what the server kept of the phone's moment (null: none sent, or not believable). */
 export type LocationDisclosureResult = { acceptedAt: string; textVersion: string; deviceAcceptedAt: string | null };
 

@@ -95,6 +95,11 @@ export function isResultUnknown(e: unknown): boolean {
   return reasonOf(e) === 'RESULT_UNKNOWN';
 }
 /**
+ * P11-C82: 409 — the server has somebody else signed in. Nothing was stored and no id used up: the work stays on the
+ * phone as it was and goes when its own person is signed in. Never a reason to drop it, never sent without the name.
+ */
+export const isPersonMismatch = (e: unknown): boolean => e instanceof ApiError && e.code === 'PERSON_MISMATCH';
+/**
  * Third review of 12f7f38 (9): the server forgets an Idempotency-Key 24 hours after it saw it. An entry whose repeat
  * would add a second record (a comment, a profile correction request) that has only got RESULT_UNKNOWN since then is
  * no longer sent by itself: "Could not be confirmed yet", and the person decides. One hour short of the 24 as margin

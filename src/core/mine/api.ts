@@ -15,7 +15,8 @@ export interface MineApi {
   /** A task I see, with its history (comments included). */
   taskThread(id: string): Promise<TeamTaskDetail>;
   /** `clientId`: the comment's own id, kept by the server for good (P11-K38); sent only when given. */
-  taskComment(id: string, body: string, idempotencyKey: string, clientId?: string): Promise<void>;
+  /** `forUserId` (P11-C82): the person who wrote it; only to a server with FOR_USER_ID. */
+  taskComment(id: string, body: string, idempotencyKey: string, clientId?: string, forUserId?: string): Promise<void>;
   mySubmissions(cursor?: string | null): Promise<MySubmissionPage>;
 }
 
@@ -42,8 +43,8 @@ export function createLiveMineApi(http: HttpClient): MineApi {
     customerTimeline: async (id, cursor) =>
       must(customerTimelineSchema, await http.request(`/mobile/customers/${enc(id)}/timeline`, { query: { cursor: cursor ?? undefined, limit: TIMELINE_PAGE } }), 'timeline'),
     taskThread: async (id) => must(teamTaskDetailSchema, await http.request(`/mobile/tasks/${enc(id)}`), 'task'),
-    taskComment: async (id, body, idempotencyKey, clientId) => {
-      await http.request(`/mobile/tasks/${enc(id)}/comments`, { method: 'POST', body: clientId ? { body, clientId } : { body }, idempotencyKey });
+    taskComment: async (id, body, idempotencyKey, clientId, forUserId) => {
+      await http.request(`/mobile/tasks/${enc(id)}/comments`, { method: 'POST', body: { body, ...(clientId ? { clientId } : {}), ...(forUserId ? { forUserId } : {}) }, idempotencyKey });
     },
     mySubmissions: async (cursor) => {
       const res = await http.request<{ data: unknown; pagination: unknown }>('/mobile/forms/submissions', { query: { cursor: cursor ?? undefined, limit: SUBMISSIONS_PAGE }, envelope: true });

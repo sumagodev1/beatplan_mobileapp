@@ -28,8 +28,8 @@ import {
   needsLocationDisclosure,
   releasableForbiddenOps, SYNC_PULL_PERMISSIONS, VISIT_UNPLANNED_PERMISSION, type Capability,
 } from './authz';
-import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
-import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
+import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LocationDisclosureInput, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
+import { ApiError, isAlreadySaved, isNoAccess, isPersonMismatch, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import { sendNamed, serverCan } from './api/capabilities';
 import { inFront, noteAppState } from './appFront';
@@ -60,7 +60,7 @@ import { setPhoneCountry } from '../config/phone';
 import { checkVersion, type CachedPolicy } from './version/versionService';
 import { evaluateVersionPolicy, gateBlocks, type GateDecision } from './version/versionPolicy';
 import { KEYS, kv, secure } from './storage';
-import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing } from './tracking/routeSharing';
+import { flushNo, queuedNo, queueNo, routeNoWaiting, withNo, type RouteSharing, type RouteSharingAnswer } from './tracking/routeSharing';
 import { countQueued, moveLegacyQueued, QUEUED_ACCEPTANCE_KEYS, readQueued, removeQueued, writeQueued, type QueuedAcceptanceKey } from './queuedAcceptances';
 import { needsComment, needsGps, nextStateFor, stateOf, transitionFor, unplannedEntryState } from './workflow/workflow';
 import { withValidHierarchy } from './hierarchy';
@@ -525,6 +525,14 @@ const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 /** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
 const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
   sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+/** The answers of one person (consent, disclosure, route sharing, profile) go out under their name. */
+const answersOf = (person: string | null | undefined) => ({
+  routeSharing: () => api.routeSharing(),
+  answerRouteSharing: (b: RouteSharingAnswer, key: string) => named(person, (whose) => api.answerRouteSharing({ ...b, ...whose }, key)),
+  acceptLocationDisclosure: (b: LocationDisclosureInput, key: string) => named(person, (whose) => api.acceptLocationDisclosure({ ...b, ...whose }, key)),
+  confirmProfile: (b: ProfileConfirmInput, key: string) => named(person, (whose) => api.confirmProfile({ ...b, ...whose }, key)),
+  trackingConsent: (b: TrackingConsentRequest, key: string) => named(person, (whose) => api.trackingConsent({ ...b, ...whose }, key)),
+});
 export class StaleSessionError extends Error {
   readonly code = 'STALE_SESSION';
   constructor() {
@@ -839,7 +847,7 @@ const commentQueue = new CommentQueue({
   put: (row) => repos.fieldRecords.put(row).finally(queueChanged),
   remove: (id) => repos.fieldRecords.remove(COMMENT_QUEUE, id).finally(queueChanged),
   // review of e7b22d3 (4): the comment's id is its client id (P11-K38), sent once the server takes it
-  send: (taskId, body, key) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined),
+  send: (taskId, body, key) => named(personHere(), (whose) => api.taskComment(taskId, body, key, SEND_COMMENT_CLIENT_ID ? key : undefined, whose.forUserId)),
   // round 6 (6): the thread as the server has it now (not the cached copy); one that does not read as one: asked
   readThread: async (taskId) => parseOr(teamTaskDetailSchema, await api.taskThread(taskId))?.history ?? [],
   myUserId: () => get().me?.user.id ?? null,
@@ -1656,7 +1664,7 @@ export const actions = {
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
     if (get().consentQueued && !engine.isRunning()) await actions.flushTrackingConsent();
     // "Sync now" in the sign-out question names this answer too. It never stops the sync.
-    if (!engine.isRunning()) await flushNo(api, get().me?.user.id).catch(() => undefined);
+    if (!engine.isRunning()) await flushNo(answersOf(get().me?.user.id), get().me?.user.id).catch(() => undefined);
     // A run already in flight keeps the epoch it started with (single flight in the engine).
     if (!engine.isRunning()) {
       syncRunEpoch = sessionEpoch;
@@ -1935,7 +1943,7 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        await api.acceptLocationDisclosure(body, idempotencyKey);
+        await answersOf(mark.userId).acceptLocationDisclosure(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError();
         await applyDisclosureAccepted(false);
         return 'ACCEPTED';
@@ -1953,19 +1961,19 @@ export const actions = {
           const key2 = uuid();
           void refreshBootstrap().catch(() => undefined);
           try {
-            await api.acceptLocationDisclosure(plain, key2);
+            await answersOf(mark.userId).acceptLocationDisclosure(plain, key2);
             if (!mark.live()) throw new StaleSessionError();
             await applyDisclosureAccepted(false);
             return 'ACCEPTED';
           } catch (e2) {
-            if (!(e2 instanceof ApiError) || !e2.retryable) throw e2;
+            if (!(e2 instanceof ApiError) || (!e2.retryable && !isPersonMismatch(e2))) throw e2;
             if (!mark.live()) throw new StaleSessionError();
             await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
             await applyDisclosureAccepted(true);
             return 'QUEUED';
           }
         }
-        if (!(e instanceof ApiError) || !e.retryable) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isPersonMismatch(e))) throw e;
       }
     }
     if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never into the next person's session
@@ -1992,7 +2000,7 @@ export const actions = {
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
-      await api.acceptLocationDisclosure(body, idempotencyKey);
+      await answersOf(mark.userId).acceptLocationDisclosure(body, idempotencyKey);
       await done();
     } catch (e) {
       // backend b2e4d64: saved by the first attempt → done, and the state read again
@@ -2018,7 +2026,7 @@ export const actions = {
         await writeQueued(KEYS.pendingLocationDisclosure, mark.userId, { ...plain, idempotencyKey: key2 } satisfies QueuedDisclosure);
         void refreshBootstrap().catch(() => undefined);
         try {
-          await api.acceptLocationDisclosure(plain, key2);
+          await answersOf(mark.userId).acceptLocationDisclosure(plain, key2);
           await done();
           return;
         } catch (e2) {
@@ -2026,11 +2034,11 @@ export const actions = {
             await done();
             return;
           }
-          if (isResultUnknown(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
+          if (isResultUnknown(e2) || isPersonMismatch(e2) || !(e2 instanceof ApiError) || e2.retryable || !mark.live()) return; // kept, sent again
           refused = e2;
         }
       }
-      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED') {
+      if (refused instanceof ApiError && !refused.retryable && refused.code !== 'DEVICE_REVOKED' && !isPersonMismatch(refused)) {
         const e = refused;
         // Refused (e.g. an older text version): ask again instead of retrying forever, and say why.
         await removeQueued(KEYS.pendingLocationDisclosure);
@@ -2063,13 +2071,13 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        const result = await api.confirmProfile(body, idempotencyKey);
+        const result = await answersOf(mark.userId).confirmProfile(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError(); // round 6 (5): never on the next person's profile
         await applyProfileConfirmed(body, result);
         return 'CONFIRMED';
       } catch (e) {
         // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
-        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e) && !isPersonMismatch(e))) throw e;
       }
     }
     const queued: QueuedProfileConfirm = { ...body, idempotencyKey };
@@ -2096,7 +2104,7 @@ export const actions = {
       return actions.flushProfileConfirm();
     }
     try {
-      const result = await api.confirmProfile(body, idempotencyKey);
+      const result = await answersOf(mark.userId).confirmProfile(body, idempotencyKey);
       if (!mark.live()) return;
       await removeQueued(KEYS.pendingProfileConfirm);
       await applyProfileConfirmed(body, result);
@@ -2122,7 +2130,7 @@ export const actions = {
         }
         return;
       }
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED' && !isPersonMismatch(e)) {
         // Server rejected what was typed offline (e.g. e-mail): ask the user again.
         await removeQueued(KEYS.pendingProfileConfirm);
         await kv.setItem(KEYS.needsProfileConfirm, '1');
@@ -2966,7 +2974,7 @@ export const actions = {
     if (!mark.userId) throw new StaleSessionError();
     if (get().online) {
       try {
-        const consent = await api.trackingConsent(body, idempotencyKey);
+        const consent = await answersOf(mark.userId).trackingConsent(body, idempotencyKey);
         if (!mark.live()) throw new StaleSessionError(); // round 6 (5)
         await rememberConsent(body);
         await applyTrackingConfig({ ...config, consent: { ...consent, accepted: true } });
@@ -2982,7 +2990,7 @@ export const actions = {
           return 'STALE';
         }
         // backend 58f69c9: not known whether it was saved → queued with the same key (the queue decides), never lost
-        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e))) throw e;
+        if (!(e instanceof ApiError) || (!e.retryable && !isResultUnknown(e) && !isPersonMismatch(e))) throw e;
       }
     }
     if (!mark.live()) throw new StaleSessionError();
@@ -3009,7 +3017,7 @@ export const actions = {
       if ((await releaseForbiddenOps()) > 0 && !engine.isRunning()) void actions.syncNow();
     };
     try {
-      await api.trackingConsent(body, idempotencyKey);
+      await answersOf(mark.userId).trackingConsent(body, idempotencyKey);
       await done();
     } catch (e) {
       // backend b2e4d64: saved by the first attempt → done (the configuration is read again in done())
@@ -3021,7 +3029,7 @@ export const actions = {
         return;
       }
       if (!mark.live()) return;
-      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED') {
+      if (e instanceof ApiError && !e.retryable && e.code !== 'DEVICE_REVOKED' && !isPersonMismatch(e)) {
         // The pair is not current any more: ask again (never retried forever), and say why.
         await removeQueued(KEYS.pendingTrackingConsent);
         set({ consentQueued: false, consentStale: isStaleConsent(e), disclosureDeferred: false });
@@ -3034,7 +3042,7 @@ export const actions = {
     if (!get().online || get().session !== 'signedIn') return;
     const mark = sessionMark();
     try {
-      await flushNo(api, mark.userId); // also with tracking switched off: a no is always taken
+      await flushNo(answersOf(mark.userId), mark.userId); // also with tracking switched off: a no is always taken
       if (!get().trackingConfig) return;
       const fetched = await api.routeSharing();
       if (mark.live()) await applyRouteSharing(fetched);
@@ -3050,8 +3058,8 @@ export const actions = {
     if (!mark.userId || !cur) throw new StaleSessionError();
     if (accepted) {
       // answers reach the server in the order they were given
-      if ((await flushNo(api, mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
-      const r = await api.answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
+      if ((await flushNo(answersOf(mark.userId), mark.userId)) === 'LATER') throw new ApiError('NETWORK_ERROR', 'The earlier answer still waits', true);
+      const r = await answersOf(mark.userId).answerRouteSharing({ textVersion: cur.textVersion, accepted: true, answeredAt: new Date().toISOString() }, uuid());
       if (mark.live()) await applyRouteSharing(r);
       return r.accepted ? 'SENT' : 'NOT_TAKEN';
     }
@@ -3059,7 +3067,7 @@ export const actions = {
     await queueNo(mark.userId, cur.textVersion, at, uuid());
     if (mark.live()) await applyRouteSharing({ ...cur, accepted: false, at });
     if (!get().online) return 'QUEUED';
-    return (await flushNo(api, mark.userId)) === 'LATER' ? 'QUEUED' : 'SENT';
+    return (await flushNo(answersOf(mark.userId), mark.userId)) === 'LATER' ? 'QUEUED' : 'SENT';
   },
   async lastAcceptedConsent(): Promise<AcceptedConsent | null> {
     return kv.getJSON<AcceptedConsent>(KEYS.lastTrackingConsent);
