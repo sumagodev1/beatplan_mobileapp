@@ -60,7 +60,7 @@ export interface FileRefStore {
   get(id: string): Promise<LocalFileRef | null>;
   update(id: string, patch: Partial<LocalFileRef>): Promise<void>;
   listAll(): Promise<LocalFileRef[]>;
-  /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD (presign resumes, server idempotent). */
+  /** Crash recovery: UPLOADING left by a killed app → PENDING_UPLOAD, one attempt more (a new presign key, a fresh link). */
   resetInFlight(): Promise<number>;
   /** Simulator re-test (1): the reference of a file whose change was removed from the phone (never uploaded). */
   remove?(id: string): Promise<void>;
@@ -258,10 +258,12 @@ export class FileUploadQueue {
           report.failed++;
         }
       } catch (e) {
-        // Signed out meanwhile (the bytes can take minutes): whatever went wrong says nothing about the file. It waits as
-        // it was and goes again in its own person's next session; what the server has by then is recognized there.
+        // Signed out meanwhile (the bytes can take minutes): whatever went wrong says nothing about the file. It waits
+        // and goes again in its own person's next session; what the server has by then is recognized there. Counted as
+        // an attempt, because the presign key was used: under the same key the server gives its stored answer again for
+        // a day, with a link that is over after minutes. `attempts` has no limit, so interruptions never end a file.
         if (mine !== sessionNumber()) {
-          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', updatedAt: this.now() });
+          await this.deps.store.update(f.id, { status: 'PENDING_UPLOAD', attempts: f.attempts + 1, updatedAt: this.now() });
           return report;
         }
         if (e instanceof FileReadError) {
@@ -378,7 +380,7 @@ export class MemoryFileRefStore implements FileRefStore {
   }
   async resetInFlight() {
     let n = 0;
-    for (const r of this.rows.values()) if (r.status === 'UPLOADING') { r.status = 'PENDING_UPLOAD'; n++; }
+    for (const r of this.rows.values()) if (r.status === 'UPLOADING') { r.status = 'PENDING_UPLOAD'; r.attempts += 1; n++; }
     return n;
   }
 }

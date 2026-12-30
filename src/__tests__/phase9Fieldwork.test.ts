@@ -288,7 +288,7 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     await q.run();
     expect(calls.filter((c) => c.startsWith('presign'))).toHaveLength(1);
     expect(calls.filter((c) => c.startsWith('complete'))).toEqual([]);
-    expect((await store.listAll()).map((f) => [f.status, f.attempts])).toEqual([['PENDING_UPLOAD', 0], ['PENDING_UPLOAD', 0]]);
+    expect((await store.listAll()).map((f) => [f.status, f.attempts])).toEqual([['PENDING_UPLOAD', 1], ['PENDING_UPLOAD', 0]]);
     await q.run();
     await q.run();
     expect(calls.filter((c) => c.startsWith('complete')).sort()).toEqual(['complete:f1', 'complete:f2']);
@@ -309,7 +309,8 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     const r = await q.run();
     expect(r).toMatchObject({ failed: 0, missing: 0 });
     expect(calls.filter((c) => /^(complete|get)|f2$/.test(c))).toEqual([]);
-    expect(await store.get('f1')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0 });
+    expect(await store.get('f1')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 1, lastError: null, nextAttemptAt: 0 });
+    expect(await store.get('f2')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 0 });
   });
   it('file gone from the phone → LOCAL_MISSING (kept, shown as evidence missing)', async () => {
     const { store, q } = setup({ async put() { throw new FileReadError(); } });
@@ -414,7 +415,7 @@ describe('§1 file upload queue (files after data, never deleted)', () => {
     const store = new MemoryFileRefStore();
     await store.insert({ ...(await new FileUploadQueue({ store: new MemoryFileRefStore(), transport: {} as FileTransport, parentSynced: async () => true, uuid: () => 'x' }).add(file('f9'))), status: 'UPLOADING' });
     expect(await store.resetInFlight()).toBe(1);
-    expect((await store.get('f9'))?.status).toBe('PENDING_UPLOAD');
+    expect(await store.get('f9')).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 1 });
   });
 });
 
