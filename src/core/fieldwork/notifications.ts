@@ -25,6 +25,8 @@ export function markReadLocally(list: readonly NotificationItem[], ids: readonly
 
 export const unreadOf = (list: readonly NotificationItem[]) => list.filter((n) => !n.readAt).length;
 
+export const LOCATION_NOTICE_PATH = '/(app)/location-disclosure';
+
 /**
  * Server route (navigation key or path, e.g. `issues`, `/issues/:id`, `my-plan`) + params → an app route, or null
  * when the phone has no such screen. App structure (like navItems SCREEN_ALIASES), not a business rule. PHASE10 §5:
@@ -70,6 +72,8 @@ const ROUTES: Record<string, RouteDef> = {
   team: { list: '/(app)/(tabs)/team', detail: '/(app)/team/member/[userId]', param: 'userId' },
   forms: { list: '/(app)/forms' },
   permissions: { list: '/(app)/permissions' },
+  // the phone's own notice that recording ended for want of consent (tracking/sink.ts); ui/pushLanding.ts decides at the tap
+  'location-disclosure': { list: LOCATION_NOTICE_PATH },
   // `record` / `records` (entityKey + id) are handled in linkOf (two params).
   records: { list: '/(app)/records' },
   record: { list: '/(app)/records' },

@@ -192,7 +192,7 @@ describe('the tracking policy changes while the app is behind the screen (Androi
     answers.set('trackingConfig', async () => NEW_POLICY);
     await deliverDue();
     expect(os.registered).toBe(false);
-    expect(local().map((n) => [n.body, n.data?.eventCode, n.data?.route])).toEqual([[i18n.t('tracking.consentAgain'), 'TRACKING_OFF', 'attendance']]);
+    expect(local().map((n) => [n.body, n.data?.eventCode, n.data?.route])).toEqual([[i18n.t('tracking.consentAgain'), 'TRACKING_OFF', 'location-disclosure']]);
     await actions.syncTracking();
     await deliverDue();
     expect(local()).toHaveLength(1);

@@ -300,11 +300,16 @@ const OFF_TEXT_KEY = 'tracking.offText';
 export async function saveOffText(title: string, body: Record<SwitchedOff, string>) {
   await kv.setJSON(OFF_TEXT_KEY, { title, body }).catch(() => undefined);
 }
+/**
+ * Where the notice leads: a missing consent to the location notice, where the person can agree. Nothing can be done on
+ * the phone about recording the organization switched off: Attendance, where the day itself goes on.
+ */
+const OFF_ROUTE: Record<SwitchedOff, string> = { CONSENT_REQUIRED: 'location-disclosure', MODE_DISABLED: 'attendance' };
 /** Told once by whoever closed the window; a closed window tells nobody again. */
 export async function noticeSwitchedOff(off: SwitchedOff): Promise<void> {
   const text = await kv.getJSON<{ title: string; body: Partial<Record<SwitchedOff, string>> }>(OFF_TEXT_KEY).catch(() => null);
   const body = text?.body?.[off] ?? 'Your location is not being recorded. Please open the app.';
-  await native().push.notifyLocal(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: 'attendance', params: {} });
+  await native().push.notifyLocal(text?.title ?? 'Beatplan', body, { v: 1, kind: 'notification', notificationId: null, eventCode: 'TRACKING_OFF', route: OFF_ROUTE[off], params: {} });
 }
 /** Android brings the service back a moment after it ended the app; after that long it does not come. */
 const SERVICE_WAIT_MS = 5000;
