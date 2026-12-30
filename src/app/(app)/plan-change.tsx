@@ -13,6 +13,7 @@ import { useErrorText, useLocalQuery } from '../../ui/hooks';
 import { ModuleGate, goHome } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
 import { PlanSourceBadge } from '../../ui/plans';
+import { useFirstError } from '../../ui/firstError';
 import { font, spacing, useTheme } from '../../ui/theme';
 
 /**
@@ -65,6 +66,7 @@ function PlanChangeForm() {
   const [addDate, setAddDate] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const first = useFirstError();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [sent, setSent] = useState<{ id: string; status: string } | null>(null);
@@ -119,7 +121,7 @@ function PlanChangeForm() {
   async function submit() {
     const e = changeRequestErrors({ reason, changes }, plan, today);
     setErrors(e);
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length) return first.show();
     setBusy(true);
     setErr(null);
     try {
@@ -154,6 +156,7 @@ function PlanChangeForm() {
   return (
     <Screen
       testID="plan-change-screen"
+      firstError={first}
       header={header}
       footer={<Button testID="plan-change-submit" title={t('plan.change.submit')} loading={busy} disabled={!online} onPress={() => void submit()} />}
     >

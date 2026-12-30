@@ -1183,6 +1183,7 @@
     "asOf": "शेवटच्या सिंकनुसार, {{time}}"
   },
   "forms": {
+    "firstError": "कृपया तपासा: {{field}}",
     "required": "आवश्यक",
     "noValue": "भरलेले नाही",
     "autoNumberAssigned": "आपोआप दिला जाईल",

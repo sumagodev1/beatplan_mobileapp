@@ -16,6 +16,7 @@ import { DatePickerSheet, TimePickerSheet } from '../../../../ui/forms/pickers';
 import { useErrorText } from '../../../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../../../ui/moduleGate';
 import { AllowedGate } from '../../../../ui/permissionGate';
+import { ErrorAnchor, useFirstError } from '../../../../ui/firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../../ui/theme';
 
 type Kind = (typeof CORRECTION_KINDS)[number];
@@ -72,6 +73,7 @@ function CorrectionForm() {
   const [files, setFiles] = useState<NewFileRef[]>([]);
   const [picker, setPicker] = useState<'date' | 'in' | 'out' | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const first = useFirstError();
   const [busy, setBusy] = useState(false);
   /** Simulator round 5 L4: a message about a value goes as soon as that value is changed (checked again on Send). */
   const clearErrors = (...keys: string[]) =>
@@ -113,7 +115,7 @@ function CorrectionForm() {
     if (inAt && Date.parse(inAt) > Date.now()) e.requestedCheckInAt = t('correction.err.future');
     if (outAt && Date.parse(outAt) > Date.now()) e.requestedCheckOutAt = t('correction.err.future');
     setErrors(e);
-    if (Object.keys(e).length || !kind || !reason) return;
+    if (Object.keys(e).length || !kind || !reason) return first.show();
     const input: CorrectionInput = {
       date, kind, reasonCode: reason, remark,
       ...(inAt ? { requestedCheckInAt: inAt } : {}),
@@ -133,12 +135,14 @@ function CorrectionForm() {
 
   const pickBox = (testID: string, title: string, value: string, onPress: () => void, error?: string, note?: string | null) => (
     <View style={{ flex: 1, gap: 4 }}>
+      <ErrorAnchor label={title} error={!!error}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}: ${value}${note ? `, ${note}` : ''}`} onPress={onPress}
         style={{ minHeight: TOUCH_MIN + 6, borderWidth: 1.5, borderColor: error ? theme.danger : theme.border, borderRadius: radius.md, padding: spacing.md, backgroundColor: theme.surface, gap: 2 }}>
         <Text style={{ color: theme.textMuted, fontSize: font.xs, fontWeight: '700' }}>{title}</Text>
         <Text style={{ color: theme.text, fontSize: font.md, fontWeight: '700' }}>{value}</Text>
         {note ? <Text testID={`${testID}-note`} style={{ color: theme.textMuted, fontSize: font.sm, fontWeight: '600' }}>{note}</Text> : null}
       </Pressable>
+      </ErrorAnchor>
       {error ? <Text accessibilityRole="alert" style={{ color: theme.danger, fontSize: font.sm }}>{error}</Text> : null}
     </View>
   );
@@ -146,6 +150,7 @@ function CorrectionForm() {
   return (
     <Screen
       testID="correction-new-screen"
+      firstError={first}
       header={<ScreenHeader title={t('correction.newTitle')} onBack={() => (router.canGoBack() ? router.back() : goHome())} backTestID="correction-back" />}
       footer={<View style={{ padding: spacing.lg }}><Button testID="correction-submit" title={online ? t('correction.send') : t('correction.queue')} loading={busy} onPress={() => void submit()} /></View>}
     >

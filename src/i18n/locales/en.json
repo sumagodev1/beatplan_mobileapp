@@ -1183,6 +1183,7 @@
     "asOf": "As of last sync, {{time}}"
   },
   "forms": {
+    "firstError": "Please check: {{field}}",
     "required": "required",
     "noValue": "Not filled",
     "autoNumberAssigned": "Assigned automatically",

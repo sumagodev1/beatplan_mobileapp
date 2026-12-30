@@ -20,6 +20,7 @@ import { useErrorText, useLocalQuery } from '../../../ui/hooks';
 import { leaveFigure, leavePartInWords, leaveYearLabel } from '../../../ui/leaveParts';
 import { goHome, InfoNotice, ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
+import { ErrorAnchor, useFirstError } from '../../../ui/firstError';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../../ui/theme';
 
 type Half = 'FULL' | 'FIRST' | 'SECOND';
@@ -58,6 +59,7 @@ function LeaveForm() {
   const [doc, setDoc] = useState<NewFileRef[]>([]);
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const first = useFirstError();
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ key: string; value: LeavePreview | null; error: unknown } | null>(null);
   // Review M5: the request and its document are autosaved (an app kill while the camera is open loses nothing).
@@ -141,7 +143,7 @@ function LeaveForm() {
     if (!reason.trim()) e.reason = t('leave.err.reason');
     if (shown?.value?.documentRequired && !doc.length) e.document = t('leave.err.document');
     setErrors(e);
-    if (Object.keys(e).length || !typeCode) return;
+    if (Object.keys(e).length || !typeCode) return first.show();
     setBusy(true);
     try {
       await actions.requestLeave({ typeCode, fromDate: from, toDate: to, ...halves, reason }, doc);
@@ -171,6 +173,7 @@ function LeaveForm() {
   return (
     <Screen
       testID="leave-new-screen"
+      firstError={first}
       header={<ScreenHeader title={t('leave.newTitle')} onBack={() => (router.canGoBack() ? router.back() : goHome())} backTestID="leave-new-back" />}
       footer={<View style={{ padding: spacing.lg }}><Button testID="leave-submit" title={online ? t('leave.send') : t('leave.queue')} loading={busy} onPress={() => void submit()} /></View>}
     >
@@ -178,10 +181,12 @@ function LeaveForm() {
       {restored ? <InfoNotice testID="leave-draft-restored" title={t('forms.draft.restored')} /> : null}
       <Choice label={t('leave.type')} testIDPrefix="leave-type" value={typeCode} onChange={setTypeCode} options={types.map(({ value, label: l }) => ({ value, label: l }))} error={errors.typeCode} />
       {!types.length ? <Body muted testID="leave-no-types">{t('leave.noTypes')}</Body> : null}
-      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-        {dateButton('from', from)}
-        {dateButton('to', to)}
-      </View>
+      <ErrorAnchor label={t('leave.to')} error={!!errors.toDate}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          {dateButton('from', from)}
+          {dateButton('to', to)}
+        </View>
+      </ErrorAnchor>
       {errors.toDate ? <Body testID="leave-err-to">{errors.toDate}</Body> : null}
       {type?.halfDayAllowed !== false ? (
         single ? (
@@ -238,7 +243,9 @@ function LeaveForm() {
 
       <TextField testID="leave-reason" label={t('leave.reason')} multiline maxLength={1000} value={reason} onChangeText={setReason} error={errors.reason} />
       {docWanted ? (
-        <EvidenceStrip testID="leave-document" label={t('leave.document')} required={!!shown?.value?.documentRequired} files={doc} onChange={setDoc} request={{ purpose: 'LEAVE_DOCUMENT' }} sources={['camera', 'document']} max={1} />
+        <ErrorAnchor label={t('leave.document')} error={!!errors.document}>
+          <EvidenceStrip testID="leave-document" label={t('leave.document')} required={!!shown?.value?.documentRequired} files={doc} onChange={setDoc} request={{ purpose: 'LEAVE_DOCUMENT' }} sources={['camera', 'document']} max={1} />
+        </ErrorAnchor>
       ) : null}
       {errors.document ? <Body testID="leave-err-document">{errors.document}</Body> : null}
       {errors.form ? <Body testID="leave-err-form">{errors.form}</Body> : null}

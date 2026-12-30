@@ -882,6 +882,26 @@ describe('Phase 9 simulator run H3: completion before the server took it', () =>
       to.mockRestore();
     }
   });
+  it('Phase 11 (230ef76): Submit without notes for "Other" names the notes beside the button, not the end of the form', async () => {
+    const { ScrollView } = jest.requireActual('react-native') as typeof import('react-native');
+    const toEnd = jest.spyOn(ScrollView.prototype as unknown as { scrollToEnd: () => void }, 'scrollToEnd').mockImplementation(() => undefined);
+    try {
+      useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: false, signatureRequired: false } }) });
+      const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };
+      jest.spyOn(repos.visits, 'get').mockResolvedValue(v);
+      useLocalSearchParams.mockReturnValue({ id: v.id });
+      render(<VisitScreen />);
+      await screen.findByTestId('visit-status', {}, { timeout: 4000 });
+      await act(async () => fireEvent.press(screen.getAllByTestId('visit-complete')[0]!));
+      await act(async () => fireEvent.press(screen.getByTestId('outcome-OTHER')));
+      await act(async () => fireEvent.press(screen.getByTestId('visit-submit')));
+      expect(await screen.findByTestId('visit-screen-first-error', {}, { timeout: 2000 })).toHaveTextContent(i18n.t('forms.firstError', { field: i18n.t('visit.notes') }));
+      await act(async () => fireEvent.changeText(screen.getByTestId('visit-notes'), 'Shop closed early'));
+      await act(async () => fireEvent.press(screen.getByTestId('visit-cancel')));
+    } finally {
+      toEnd.mockRestore();
+    }
+  });
   it('PHASE10 N.9: BLOCK evidence — no photo, nothing queued; a captured photo + signature go with the completion', async () => {
     useApp.setState({ bootstrap: boot({ visitRules: { ...demoBootstrap.visitRules!, minDurationMin: 0, photoRequired: true, signatureRequired: true, evidenceMissingAction: 'BLOCK' } }) });
     const v = { ...visits[0]!, userId: demoBootstrap.user.id, status: 'IN_PROGRESS', checkInAt: new Date(Date.now() - 30 * 60_000).toISOString(), syncStatus: 'SYNCED' as const };

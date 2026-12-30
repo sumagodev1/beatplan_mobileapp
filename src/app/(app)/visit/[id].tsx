@@ -9,6 +9,7 @@ import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors }
 import { Body, Button, Card, Choice, CtaBar, ErrorView, FeatureChip, HeaderButton, LinkText, Loading, Pill, Row, Screen, ScreenHeader, SectionTitle, SyncBadge, TextField } from '../../../ui/components';
 import { hasPosition } from '../../../core/map/provider';
 import { NavigateButton } from '../../../ui/navigateButton';
+import { useFirstError } from '../../../ui/firstError';
 import { spacing, useTheme } from '../../../ui/theme';
 import { useErrorText, useFieldError, useLocalQuery } from '../../../ui/hooks';
 import { InlineError } from '../../../ui/authComponents';
@@ -143,7 +144,9 @@ function VisitScreen() {
   const [clock, setClock] = useState(0);
   // Simulator M11: the opened form (and any error after Submit) is scrolled into view.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const showForm = () => setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80);
+  // After a refused Submit: the first field with an error; without one, the messages at the end of the form.
+  const first = useFirstError();
+  const showForm = () => first.show(() => scroller.current?.scrollToEnd({ animated: true }));
   // Sim run 2 L2: opening Complete / Missed shows the START of the form (its first question), not its end; an error
   // after Submit still scrolls to the message at the end.
   const formTop = useRef<number | null>(null);
@@ -574,6 +577,7 @@ function VisitScreen() {
     <Screen
       testID="visit-screen"
       scrollRef={scroller}
+      firstError={first}
       footer={footer}
       header={
         <ScreenHeader

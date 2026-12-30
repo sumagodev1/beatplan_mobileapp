@@ -1183,6 +1183,7 @@
     "asOf": "अंतिम सिंक के अनुसार, {{time}}"
   },
   "forms": {
+    "firstError": "कृपया जाँचें: {{field}}",
     "required": "आवश्यक",
     "noValue": "नहीं भरा गया",
     "autoNumberAssigned": "अपने-आप दिया जाएगा",
