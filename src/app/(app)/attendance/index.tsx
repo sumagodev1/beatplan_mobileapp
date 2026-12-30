@@ -20,7 +20,7 @@ import { flagsOf } from '../../../core/fieldwork/flags';
 import { useCapture } from '../../../ui/fieldwork';
 import { useBackgroundOffer, useTrackingNoticeAsk } from '../../../ui/devicePermission';
 import { RecordFlags } from '../../../ui/recordFlags';
-import { codeWords, hasLabel, label as labelOf, stateOf } from '../../../core/workflow/workflow';
+import { codeWords, hasLabel, label as labelOf } from '../../../core/workflow/workflow';
 import { visitCategory } from '../../../core/workflow/visitWorkflow';
 import { MASTER_LIST } from '../../../core/masterLists';
 

@@ -31,7 +31,7 @@ import {
 import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LoginMethod, Me, OtpChallenge, PasswordPolicy, PublishedForm, Tokens, WorkflowDef, WorkflowTransition } from './api/contracts';
 import { ApiError, isAlreadySaved, isNoAccess, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
-import { forPerson, serverCan } from './api/capabilities';
+import { sendNamed, serverCan } from './api/capabilities';
 import { inFront, noteAppState } from './appFront';
 import { EndedSessions } from './security/endedSessions';
 import { BackgroundSend } from './sync/backgroundSend';
@@ -517,6 +517,9 @@ let syncRunEpoch: number | null = null;
 /** P11-C82: whose work the current run sends (the person it began with, not whoever is signed in later). */
 let syncRunPerson: string | null = null;
 const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
+/** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
+const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
+  sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
 export class StaleSessionError extends Error {
   readonly code = 'STALE_SESSION';
   constructor() {
@@ -777,8 +780,8 @@ export const engine = new SyncEngine({
         const unsent = serverTakesUnsent() ? await unsentOnPhone(new Set(ops.map((o) => o.operationId))) : null;
         // Approval decisions never reach the outbox (online-only, PHASE6_CONTRACT §11.6 / F.7).
         if (unsent) pushLeftSome = true;
-        const whose = forPerson(get().bootstrap, syncRunPerson);
-        const { results } = await api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta);
+        const { results } = await named(syncRunPerson, (whose) =>
+          api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta));
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -1003,7 +1006,7 @@ async function finishUnfinishedWipe(): Promise<void> {
 }
 
 export const fileTransport: FileTransport = {
-  presign: (body, key) => api.presignUpload(body, key),
+  presign: ({ forUserId, ...body }, key) => named(forUserId, (whose) => api.presignUpload({ ...body, ...whose }, key)),
   complete: (id, sha256) => api.completeFile(id, sha256),
   get: (id) => api.getFile(id),
   async put(ticket, file) {
@@ -1065,7 +1068,7 @@ export const fileQueue = new FileUploadQueue({
   store: new SqliteFileRefStore(syncDb),
   transport: fileTransport,
   uuid,
-  person: () => forPerson(get().bootstrap, personHere()).forUserId ?? null,
+  person: personHere,
   // Review H6 / L8: the owner record (op entity) of the file, looked up by index.
   async parentSynced(ownerId) {
     return (await opsHoldingFiles(ownerId)).length === 0;
@@ -4022,7 +4025,7 @@ export const actions = {
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const r = await buffer.upload(withNo(() => get().me?.user.id ?? null, async (b) => {
       if (epoch !== sessionEpoch) throw sessionChanged();
-      const answer = await api.trackingBatch({ ...b, ...forPerson(get().bootstrap, person) });
+      const answer = await named(person, (whose) => api.trackingBatch({ ...b, ...whose }));
       off = answer.active ? null : answer.inactiveReason;
       return answer;
     }), native().background.provider);

@@ -8,7 +8,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { env } from '../../config/env';
 import { createHttpClient } from '../api/http';
 import { createLiveApi } from '../api/liveApi';
-import { forPerson } from '../api/capabilities';
+import { sendNamed } from '../api/capabilities';
 import type { Bootstrap } from '../api/contracts';
 import { queuedConsentStillCurrent } from '../fieldwork/tracking';
 import type { TrackingConfig, TrackingConsentRequest } from '../fieldwork/contract';
@@ -93,7 +93,7 @@ export function liveHeadlessDeps(): HeadlessDeps | null {
     },
     send: withNo(() => kv.getItem(KEYS.lastUserId), async (b) => {
       const boot = await sessionVault.getJSON<Bootstrap>(KEYS.bootstrap).catch(() => null);
-      return api.trackingBatch({ ...b, ...forPerson(boot, person) });
+      return sendNamed(boot, person, (whose) => api.trackingBatch({ ...b, ...whose }));
     }),
     provider: native().background.provider,
     attendanceWaiting: () => new SqliteOutboxStore(getDb).anyUnsynced('attendance'),
