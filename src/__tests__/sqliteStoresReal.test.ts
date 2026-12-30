@@ -154,6 +154,14 @@ describe('files waiting for upload (real SQLite)', () => {
     expect(await store.get('a')).toBeNull();
     expect(await store.listAll()).toHaveLength(1);
   });
+
+  it('several of the same millisecond: in the order they were made, also after a change to the first', async () => {
+    // an index that would let SQLite hand them out by id: the order must come from the query, not from chance
+    await (await getDb()).execAsync('CREATE INDEX test_files_time ON files(created_at, id)');
+    for (const id of ['z', 'm', 'a']) await store.insert(file(id));
+    await store.update('z', { attempts: 1 });
+    expect((await store.listAll()).map((f) => f.id)).toEqual(['z', 'm', 'a']);
+  });
 });
 
 describe('location samples (real SQLite)', () => {

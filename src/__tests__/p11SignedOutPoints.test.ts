@@ -258,6 +258,18 @@ describe('the open day after a sign-out (said on the sign-in screens)', () => {
     await restart();
     expect(useApp.getState().dayLeftOpen).toBeNull();
   });
+  // the clock of this file is noon, where the organization's day and the UTC date are always the same (review of 716011d, D1)
+  it('just after midnight of the organization (UTC still the day before): the day is the organization\'s', async () => {
+    const night = Date.parse(`${orgToday()}T00:30:00+05:30`) + 86_400_000;
+    jest.useFakeTimers({ now: night, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    try {
+      expect(orgToday()).not.toBe(new Date().toISOString().slice(0, 10));
+      await actions.logout(true);
+      expect(useApp.getState().dayLeftOpen).toBe(orgToday());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
   it('no open day → nothing is said; a storage that does not answer never holds the sign-out up', async () => {
     const open = jest.spyOn(actions, 'dayOpen').mockResolvedValue(false);
     await actions.logout(true);

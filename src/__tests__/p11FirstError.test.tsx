@@ -52,6 +52,7 @@ const press = async () => {
   const before = answers();
   await act(async () => { fireEvent.press(screen.getByTestId('submit')); });
   await waitFor(() => expect(answers()).toBeGreaterThan(before), { timeout: 5000 });
+  await act(async () => { await new Promise((r) => setTimeout(r, 150)); }); // a second, wrong answer after it would be seen
 };
 
 beforeEach(() => {
