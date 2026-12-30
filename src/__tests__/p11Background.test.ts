@@ -3,7 +3,7 @@
  * the screen. Real migrations and engine (node:sqlite), mock server; every server call and every statement is counted.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, repos, setTrackingTurnWaitForTests, useApp } from '../core/app';
+import { actions, api, engine, repos, setTrackingTurnWaitForTests, todayStr, useApp } from '../core/app';
 import i18n from '../i18n';
 import { getDb } from '../core/db/database';
 import { demoBootstrap } from '../core/api/mockData';
@@ -474,11 +474,16 @@ it.each([
   ['the day stays open past midnight', false, '23:20'],
 ])('behind the screen; %s', async (_n, closed, from) => {
   const clock = clockFrom(orgAt(from));
+  const openDay = jest.spyOn(repos.attendance, 'openDay');
   try {
     const checkInAt = new Date(Date.now() - 3_600_000).toISOString();
     const open = { id: 'd1', date: '2026-12-22', checkInAt, checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED', syncError: null };
     // the pull is what brings the closed day to the phone
-    jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ ...open, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null }) as never);
+    // both reads answer by date, as the real ones: after midnight only `openDay` finds the day that began yesterday
+    const startDay = todayStr();
+    const dayNow = () => ({ ...open, date: startDay, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null });
+    jest.spyOn(repos.attendance, 'forDate').mockImplementation(async (d) => (d === startDay ? dayNow() : null) as never);
+    openDay.mockImplementation(async (max) => (!dayNow().checkOutAt && startDay <= max ? dayNow() : null) as never);
     answers.set('trackingBatch', async () => (closed ? { received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' } : { received: 1, stored: 1, active: true, inactiveReason: null }));
     await actions.syncTracking();
     actions.onAppState('background');
@@ -501,6 +506,7 @@ it.each([
       expect(await trackingStore().count()).toBe(before + 1);
     }
   } finally {
+    openDay.mockRestore();
     clock.end();
   }
 });
