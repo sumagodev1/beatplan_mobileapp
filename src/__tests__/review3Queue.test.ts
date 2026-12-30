@@ -305,4 +305,44 @@ describe('Sim run 2 part 2: Discard with later edits of a record\'s fields (M4) 
     expect(server.recs.get('c1')!.phone).toBe(want);
     expect(await repos.customers.get('c1')).toMatchObject({ phone: want, version: server.recs.get('c1')!.version });
   });
+
+  // Review of c2b11e8 (C1): losing the right to positions does not raise the version (PHASE11 §4.2d).
+  it('the same version again without the position: Discard writes no old coordinate; a copy with nothing new writes nothing', async () => {
+    const visit = (more: Record<string, unknown>) => ({
+      id: 'v1', customerId: 'c1', plannedDate: '2026-12-30', sequence: 1, status: 'IN_PROGRESS', outcome: null, notes: 'web', missedReason: null, checkInAt: '2026-12-30T05:00:00.000Z',
+      checkInLat: null, checkInLng: null, completedAt: null, userId: 'someone-else', version: 5, ...more,
+    });
+    const exact = visit({ checkInLat: 19.98765, checkInLng: 73.12345, checkInDistanceM: 7420 });
+    let sent: Record<string, unknown> = exact;
+    const { repos, server, engine, store } = await setup({
+      pull: (async (ds: string) => ({ changes: ds === 'visits' ? [{ entity: 'visit', id: 'v1', version: 5, deleted: false, record: sent }] : [], nextCursor: 'x', hasMore: false, resetRequired: false })) as never,
+    });
+    server.recs.set('v1', exact as never);
+    await repos.applier.applyServerRecord('visit', { ...exact, notes: 'old', version: 4 });
+    await engine.enqueue({ entity: 'visit', entityId: 'v1', op: 'UPDATE', payload: { notes: 'mine' }, baseVersion: 4 });
+    await engine.syncNow({ force: true, pull: false });
+    const c = (await store.listAll()).find((o) => o.status === 'CONFLICT')!;
+    expect(c.serverRecord).toMatchObject({ checkInLat: 19.98765, version: 5 });
+
+    sent = visit({ checkInDistanceM: 1000, checkInDistanceOver: true, checkInDistanceRounded: true, positionsHidden: true });
+    await engine.syncNow({ force: true });
+    const limited = (await store.get(c.operationId))!;
+    expect(limited).toMatchObject({ status: 'CONFLICT', serverRecord: { checkInLat: null, checkInDistanceM: 1000, version: 5 } });
+
+    // the same copy again and again: the conflict stays exactly as it is, and is asked once
+    const update = jest.spyOn(store, 'update');
+    for (let i = 0; i < 3; i++) await engine.syncNow({ force: true });
+    expect(update).not.toHaveBeenCalled();
+    expect(await store.get(c.operationId)).toEqual(limited);
+    expect((await store.listAll()).filter((o) => o.status === 'CONFLICT')).toHaveLength(1);
+    update.mockRestore();
+
+    await engine.resolveConflict(c.operationId, 'KEEP_SERVER');
+    const db = await getDb();
+    const stored = JSON.stringify([await db.getAllAsync('SELECT * FROM visits'), await db.getAllAsync('SELECT * FROM outbox')]);
+    for (const gone of ['19.98765', '73.12345', '7420']) expect(stored).not.toContain(gone);
+    expect((await repos.visits.get('v1'))!.notes).toBe('web');
+    await engine.syncNow({ force: true });
+    expect((await store.listAll()).filter((o) => o.status !== 'SYNCED')).toEqual([]); // no second question
+  });
 });

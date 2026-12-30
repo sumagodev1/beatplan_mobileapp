@@ -981,6 +981,8 @@ export class SyncEngine {
    * Sim run 2 part 2 N5: a record that changed again on the server while its conflict waits. The pull does not write it
    * over the local copy (local work is kept), so the conflict takes the newer server copy: the card compares with it,
    * Discard shows it and Keep mine builds on its version. Nothing else changes (the cursor moves on as usual).
+   * Review of c2b11e8 (C1): the same version counts too — whoever loses the right to positions gets the same record
+   * again without them, and Discard must not write the exact copy back. A copy that says nothing new is not written.
    */
   private async refreshConflicts(changes: readonly PullChange[]): Promise<void> {
     const waiting = (await this.deps.store.listAll()).filter((o) => o.status === 'CONFLICT' && o.serverRecord);
@@ -991,8 +993,11 @@ export class SyncEngine {
       for (const o of waiting) {
         if (o.entity !== ch.entity || o.entityId !== ch.id) continue;
         const had = typeof o.serverRecord?.version === 'number' ? o.serverRecord.version : -1;
-        if (ch.version <= had) continue;
-        await this.deps.store.update(o.operationId, { serverRecord: { ...ch.record, id: ch.id, version: ch.version }, updatedAt: t });
+        if (ch.version < had) continue;
+        const serverRecord = { ...ch.record, id: ch.id, version: ch.version };
+        if (ch.version === had && JSON.stringify(serverRecord) === JSON.stringify(o.serverRecord)) continue;
+        await this.deps.store.update(o.operationId, { serverRecord, updatedAt: t });
+        o.serverRecord = serverRecord;
       }
     }
   }
