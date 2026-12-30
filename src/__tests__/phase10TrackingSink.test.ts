@@ -175,6 +175,8 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
     ['… the next evening, check-out forgotten', cfg(NIGHT), SAT, '2026-12-27T22:30', 'NOT_TRACKING_DAY'],
     ['… an older day left open opens no second night', cfg(NIGHT), { ...SAT, date: '2026-12-25' }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
     ['… checked in on the day off itself, after midnight', cfg(NIGHT), { ...SUN, checkInAt: iso('2026-12-27T01:00') }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… checked in on the day off, dated the day before: not without the word of the server', cfg(NIGHT), { ...SAT, checkInAt: iso('2026-12-27T00:20') }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
+    ['… the server takes it (the late check-in of the running shift)', cfg({ ...NIGHT, ...closes }), { ...SAT, checkInAt: iso('2026-12-27T00:20') }, '2026-12-27T02:00', true],
     ['… the server judges by the calendar date', cfg({ ...NIGHT, decidedBy: undefined }), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
     ['… the date of the attendance day is not known', cfg(NIGHT), { ...SAT, date: undefined as never }, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
     ['the day off into a working day', cfg(NIGHT), SUN, '2026-12-28T02:00', 'NOT_TRACKING_DAY'],
