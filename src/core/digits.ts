@@ -13,3 +13,10 @@ export function latinDigits(text: string): string {
     return String(code - zero);
   });
 }
+
+/**
+ * Look on the simulator (2026-12-30): the language data groups money in Marathi in thousands ("₹800,000") but its plain
+ * numbers the Indian way ("8,00,000"), so one screen showed both. Money in Marathi is formatted as in Hindi: the same
+ * sign, the same place, the Indian groups.
+ */
+export const moneyTag = (tag: string): string => (tag.startsWith('mr') ? 'hi-IN' : tag);

@@ -5,7 +5,7 @@ import en from './locales/en.json';
 import hi from './locales/hi.json';
 import mr from './locales/mr.json';
 import * as fmt from '../core/orgFormat';
-import { latinDigits } from '../core/digits';
+import { latinDigits, moneyTag } from '../core/digits';
 
 export const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
@@ -159,7 +159,7 @@ export function formatMonth(month: string, lang: string): string {
 /** Money in its currency, in the language's number format ("₹5,400.00"); an unknown currency code → "XYZ 5,400". */
 export function formatMoney(value: number, currency: string | null | undefined, lang: string): string {
   try {
-    if (currency) return latinDigits(new Intl.NumberFormat(tagOf(lang), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value));
+    if (currency) return latinDigits(new Intl.NumberFormat(moneyTag(tagOf(lang)), { style: 'currency', currency, maximumFractionDigits: 2 }).format(value));
   } catch {
     // unknown ISO code: code + number
   }

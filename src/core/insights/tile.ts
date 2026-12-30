@@ -2,6 +2,7 @@
  * PHASE11 §2.2a: what a tile shows for a figure, by unit — shortened from the exact string (decimal.ts). Tables and
  * the screen-reader text use the unshortened value (`fullFigure`).
  */
+import { latinDigits, moneyTag } from '../digits';
 import { dropZeroDecimal, localizeDec, minutesParts, numberStyle, shorten } from './decimal';
 import type { KpiUnit, KpiValue } from './kpi';
 
@@ -11,10 +12,9 @@ export type FigureCtx = { t: T; tag: string; currency: string };
 /** Currency sign and its place in the language, read from a fixed sample (never from a figure). */
 function currencyAffix(tag: string, currency: string): { prefix: string; suffix: string } {
   try {
-    const parts = new Intl.NumberFormat(tag, { style: 'currency', currency }).formatToParts(1.5);
-    const first = parts.findIndex((p) => p.type === 'integer');
-    const last = parts.length - 1 - [...parts].reverse().findIndex((p) => p.type === 'fraction' || p.type === 'integer');
-    return { prefix: parts.slice(0, first).map((p) => p.value).join(''), suffix: parts.slice(last + 1).map((p) => p.value).join('') };
+    // read from the text: the phone's engine on iOS has no Intl.NumberFormat#formatToParts
+    const text = latinDigits(new Intl.NumberFormat(moneyTag(tag), { style: 'currency', currency }).format(1.5));
+    return { prefix: /^\D*/.exec(text)![0], suffix: /\D*$/.exec(text)![0] };
   } catch {
     return { prefix: `${currency} `, suffix: '' };
   }
