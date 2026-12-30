@@ -18,6 +18,8 @@ internal data class CheckState(
   val replaced: Boolean,
   /** A whole wait has passed once already without a delivery although the phone had a position. */
   val silentBefore: Boolean,
+  /** Positions only come when the phone has moved (places mode); known as soon as the check has asked itself. */
+  val byDistance: Boolean = false,
 )
 
 internal enum class CheckStep {
@@ -37,7 +39,24 @@ internal object CheckRules {
   /** After the first, second … request, until it is looked at. Without an answer: about 6 minutes in all. */
   val SOON_MS = longArrayOf(15_000L, 45_000L, 120_000L, 180_000L)
 
-  fun proven(s: CheckState): Boolean = s.handled >= s.asked + SETTLE_MS
+  /**
+   * What stands in the way of recording, if it is known. "While using the app" is enough for what the open app started,
+   * also behind the screen; nothing is said then. A process that Android started itself (restart, update, the app was
+   * ended) gets no position with it until the app is opened.
+   */
+  fun trouble(allowed: Boolean, always: Boolean, switchedOn: Boolean, askedInFront: Boolean): Trouble? = when {
+    !allowed -> Trouble.PERMISSION
+    !switchedOn -> Trouble.LOCATION_OFF
+    !always && !askedInFront -> Trouble.OPEN_APP
+    else -> null
+  }
+
+  /**
+   * By distance a phone at rest gets one position for each request and then none, all day: there the answer to the last
+   * request is proof enough (after an update not to the first one, which Google Play services removes).
+   */
+  fun proven(s: CheckState): Boolean =
+    if (s.byDistance) s.handled > s.asked && !(s.replaced && s.asks < 2) else s.handled >= s.asked + SETTLE_MS
 
   fun next(s: CheckState, now: Long, waitMs: Long): CheckStep {
     if (proven(s)) return CheckStep.DONE

@@ -170,9 +170,10 @@ describe('P11-M105: positions nobody handles after a restart (the check itself i
     const dir = `${root}/modules/tracking-restart/android`;
     const src = (f: string) => readFileSync(`${dir}/src/main/java/com/sumago/beatplan/trackingrestart/${f}.kt`, 'utf8');
     const receive = src('RestartReceiver');
-    expect(receive.indexOf('if (!mayRecord(app)) return')).toBeLessThan(receive.indexOf('HandledCheck.begin(app,'));
-    expect(receive.indexOf('HandledCheck.begin(app,')).toBeGreaterThan(0);
-    expect(receive.indexOf('HandledCheck.begin(app,')).toBeLessThan(receive.indexOf('ExpoLocationBridge.restoreTasksAsInFront(app)'));
+    // without the permission nothing is restored, but the check has begun and says so
+    const order = ['if (!wasRecording(app)) return', 'HandledCheck.begin(app,', 'if (!mayRecord(app)) return', 'ExpoLocationBridge.restoreTasksAsInFront(app)'].map((s) => receive.indexOf(s));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
     const module = src('TrackingRestartModule');
     expect(module).toMatch(/AsyncFunction\("setRecordingUntil"\)[^}]*if \(until <= 0\.0\) HandledCheck\.end\(context, recording = false\)/);
     expect(module).toMatch(/AsyncFunction\("setNotice"\)[\s\S]*?HandledCheck\.appRuns\(context\)\s+\}/);
@@ -180,6 +181,9 @@ describe('P11-M105: positions nobody handles after a restart (the check itself i
     expect(readFileSync(`${dir}/src/main/AndroidManifest.xml`, 'utf8')).toContain('android:name=".HandledCheckReceiver" android:exported="false"');
     const gms = /play-services-location:([\d.]+)/;
     expect(gms.exec(readFileSync(`${dir}/build.gradle`, 'utf8'))![1]).toBe(gms.exec(readFileSync(`${root}/node_modules/expo-location/android/build.gradle`, 'utf8'))![1]);
+    // the library reaches the app through expo-location: this module only compiles against it
+    expect(readFileSync(`${dir}/build.gradle`, 'utf8')).toMatch(/^\s*compileOnly\('com\.google\.android\.gms:play-services-location:/m);
+    expect(readFileSync(`${root}/node_modules/expo-location/android/build.gradle`, 'utf8')).toMatch(/^\s*api 'com\.google\.android\.gms:play-services-location:/m);
   });
 });
 
@@ -203,6 +207,8 @@ describe('P11-C87: after an update the request for positions is made again (rule
     const consumer = readFileSync(`${nm}/expo-location/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt`, 'utf8');
     expect(consumer).toMatch(/override fun setOptions\(options: Map<String, Any>\) \{[^}]*stopLocationUpdates\(\)\s+startLocationUpdates\(\)[^}]*maybeStartForegroundService\(\)/);
     expect(consumer).toMatch(/if \(!isForegrounded\) \{[^}]*return\s+\}/);
+    // places mode is told from the request's own options (HandledCheck, CheckRules.byDistance)
+    expect(readFileSync(`${nm}/expo-location/android/src/main/java/expo/modules/location/records/LocationArguments.kt`, 'utf8')).toContain('"distanceInterval" to distanceInterval');
     const tm = `${nm}/expo-task-manager/android/src/main/java/expo/modules/taskmanager`;
     const service = readFileSync(`${tm}/TaskService.java`, 'utf8');
     expect(service).toContain('SHARED_PREFERENCES_NAME = "TaskManagerModule"');

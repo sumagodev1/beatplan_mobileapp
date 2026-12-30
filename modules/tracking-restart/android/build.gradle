@@ -16,7 +16,9 @@ android {
 }
 
 dependencies {
-  // the version expo-location brings (src/__tests__/p11TrackingRestart.test.ts keeps them the same)
-  implementation 'com.google.android.gms:play-services-location:21.0.1'
+  // Only to compile against: expo-location brings the library into the app, in this version
+  // (src/__tests__/p11TrackingRestart.test.ts keeps them the same). Without its screen parts, which this module does not
+  // use: resolved for this module alone they ask for an old swiperefreshlayout that no other part of the app needs.
+  compileOnly('com.google.android.gms:play-services-location:21.0.1') { exclude group: 'androidx.fragment' }
   testImplementation 'junit:junit:4.13.2'
 }

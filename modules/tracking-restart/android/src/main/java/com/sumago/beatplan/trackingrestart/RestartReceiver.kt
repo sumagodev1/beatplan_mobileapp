@@ -22,7 +22,8 @@ private const val TAG = "TrackingRestart"
  * back with its service and its visible notification.
  *
  * Only when recording was on (the app noted until when, see Recording). Whether positions then really come is looked at
- * afterwards (HandledCheck): it asks again, and at last tells the person to open the app.
+ * afterwards (HandledCheck): it asks again, and at last tells the person to open the app. Without the permission nothing
+ * is restored; HandledCheck says so.
  */
 class RestartReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -30,8 +31,9 @@ class RestartReceiver : BroadcastReceiver() {
     // Throwable: a class or method that is gone is an Error, and the start of the phone must never see a crash of ours.
     try {
       val app = context.applicationContext
-      if (!mayRecord(app)) return
+      if (!wasRecording(app)) return
       HandledCheck.begin(app, replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
+      if (!mayRecord(app)) return
       ExpoLocationBridge.restoreTasksAsInFront(app)
       Log.i(TAG, "Recording restored after ${intent.action}")
     } catch (e: Throwable) {
@@ -39,11 +41,13 @@ class RestartReceiver : BroadcastReceiver() {
     }
   }
 
-  private fun mayRecord(context: Context): Boolean {
+  private fun wasRecording(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
     val users = context.getSystemService(Context.USER_SERVICE) as? UserManager
-    if (users?.isUserUnlocked != true) return false
-    if (System.currentTimeMillis() >= Recording.until(context)) return false
+    return users?.isUserUnlocked == true && System.currentTimeMillis() < Recording.until(context)
+  }
+
+  private fun mayRecord(context: Context): Boolean {
     val granted = { p: String -> ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED }
     if (!granted(Manifest.permission.ACCESS_FINE_LOCATION) && !granted(Manifest.permission.ACCESS_COARSE_LOCATION)) return false
     return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -73,22 +77,24 @@ internal object ExpoLocationBridge {
 
   /**
    * The request for positions once more, with the same options: expo-location removes its old one and makes a new one, as
-   * it does when the app is opened. The service and its notice stay as they are. Returns how many tasks asked.
+   * it does when the app is opened. The service and its notice stay as they are. Returns, for each task that asked, the
+   * metres the phone must have moved for a position (0: it comes by time).
    */
-  fun askAgain(context: Context): Int {
+  fun askAgain(context: Context): List<Double> {
     val service = Class.forName("expo.modules.taskmanager.TaskService")
     // a new process: this alone restores the tasks, with their requests
     val tasks = service.getConstructor(Context::class.java).newInstance(context)
     val repository = service.getDeclaredField("mTasksAndEventsRepository").apply { isAccessible = true }.get(tasks)!!
     val of = Class.forName("expo.modules.taskmanager.repository.TasksAndEventsRepository").getMethod("getTasks", String::class.java).apply { isAccessible = true }
-    var asked = 0
+    val asked = mutableListOf<Double>()
     for (app in context.getSharedPreferences("TaskManagerModule", Context.MODE_PRIVATE).all.keys) {
       for (task in (of.invoke(repository, app) as Map<*, *>?)?.values.orEmpty()) {
         val type = task!!.javaClass
         val consumer = type.getMethod("getConsumer").invoke(task)!!
         if (consumer.javaClass.name != CONSUMER) continue
-        consumer.javaClass.getMethod("setOptions", Map::class.java).invoke(consumer, type.getMethod("getOptions").invoke(task))
-        asked += 1
+        val options = type.getMethod("getOptions").invoke(task) as Map<*, *>?
+        consumer.javaClass.getMethod("setOptions", Map::class.java).invoke(consumer, options)
+        asked += (options?.get("distanceInterval") as? Number)?.toDouble() ?: 0.0
       }
     }
     return asked
@@ -108,6 +114,7 @@ internal object Recording {
   const val HANDLED = "checkHandled"
   const val REPLACED = "checkReplaced"
   const val SILENT = "checkSilent"
+  const val BY_DISTANCE = "checkByDistance"
   const val SHOWN = "checkShown"
   const val OLD_TITLE = "serviceTitle"
   const val OLD_BODY = "serviceBody"
@@ -125,7 +132,7 @@ internal object Recording {
   fun since(context: Context): Long = file(context).getLong(SINCE, 0L)
   fun shown(context: Context): Trouble? = file(context).getString(SHOWN, null)?.let { name -> Trouble.entries.find { it.name == name } }
   fun check(context: Context): CheckState = file(context).run {
-    CheckState(getLong(ASKED, 0L), getInt(ASKS, 1), getLong(HANDLED, 0L), getBoolean(REPLACED, false), getBoolean(SILENT, false))
+    CheckState(getLong(ASKED, 0L), getInt(ASKS, 1), getLong(HANDLED, 0L), getBoolean(REPLACED, false), getBoolean(SILENT, false), getBoolean(BY_DISTANCE, false))
   }
   fun waitMs(context: Context): Long = file(context).getLong(WAIT, DEFAULT_WAIT_MS)
   fun text(context: Context, key: String): String? = file(context).getString(key, null)

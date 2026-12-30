@@ -2,6 +2,7 @@ package com.sumago.beatplan.trackingrestart
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -33,10 +34,11 @@ private const val SERVICE_MS = 5_000L
 
 /** What the notice says instead of "recording". */
 internal enum class Trouble {
-  /** Positions do not come, or nobody handles them. */
+  /** Positions do not come, nobody handles them, or only the opened app may ask for them (CheckRules.trouble). */
   OPEN_APP,
   /** Known for certain, and the person can change it; also in the middle of the day (see watch). */
   LOCATION_OFF,
+  /** No permission to use the location at all. */
   PERMISSION,
 }
 
@@ -46,11 +48,14 @@ internal enum class Trouble {
  * although the phone has a position, the notice "recording" of the service becomes "Open the app so your day goes on being
  * recorded", and the person is told once. It goes on asking, and when positions come after all, the notice is put back.
  *
- * Location switched off, or no permission to use it all the time: said at once, with words of its own. A phone without a
+ * Location switched off, or no permission to use it: said at once, with words of its own. A phone without a
  * position (a cellar) or in deep sleep has nothing to handle, so there is nothing to say. Never
  * after a sign-out or outside the tracking hours: then the app has set "until" to 0, or it has passed.
  */
 internal object HandledCheck {
+  /** In this process the app itself, in front, went on to record: then "while using the app" is enough until the process ends. */
+  @Volatile private var askedInFront = false
+
   private fun now() = SystemClock.elapsedRealtime().coerceAtLeast(1L)
 
   /** Before the restoration (it makes the first request), so that nothing handled right away is missed. */
@@ -63,6 +68,7 @@ internal object HandledCheck {
       putLong(Recording.HANDLED, 0L)
       putBoolean(Recording.REPLACED, replaced)
       putBoolean(Recording.SILENT, false)
+      putBoolean(Recording.BY_DISTANCE, false)
       putString(Recording.SHOWN, null)
     }
     lookIn(context, CheckRules.lookAfter(1, Recording.waitMs(context)))
@@ -94,16 +100,25 @@ internal object HandledCheck {
 
   /** The running app asks for positions itself now. A trouble that is still there keeps its notice, without a new alert. */
   fun appRuns(context: Context) {
+    if (inFront()) askedInFront = true
     if (Recording.shown(context)?.let { it == trouble(context) } != true) end(context, recording = true)
     changed(context)
   }
 
   private fun trouble(context: Context): Trouble? {
     val may = { p: String -> ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED }
-    val always = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || may(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-    if (!always || !(may(Manifest.permission.ACCESS_FINE_LOCATION) || may(Manifest.permission.ACCESS_COARSE_LOCATION))) return Trouble.PERMISSION
-    val location = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    return if (LocationManagerCompat.isLocationEnabled(location)) null else Trouble.LOCATION_OFF
+    return CheckRules.trouble(
+      allowed = may(Manifest.permission.ACCESS_FINE_LOCATION) || may(Manifest.permission.ACCESS_COARSE_LOCATION),
+      always = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || may(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+      switchedOn = LocationManagerCompat.isLocationEnabled(context.getSystemService(Context.LOCATION_SERVICE) as LocationManager),
+      askedInFront = askedInFront,
+    )
+  }
+
+  private fun inFront(): Boolean {
+    val state = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(state)
+    return state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
   }
 
   /** The app handled a delivery. */
@@ -137,6 +152,11 @@ internal object HandledCheck {
     val wait = Recording.waitMs(context)
     val trouble = trouble(context)
     val shown = Recording.shown(context)
+    if (trouble == Trouble.OPEN_APP && inFront()) {
+      // it is open, only not that far yet
+      lookIn(context, CheckRules.SETTLE_MS)
+      return done()
+    }
     if (trouble != null) {
       if (shown == trouble) changeServiceNotice(context, trouble) else show(context, trouble)
       lookIn(context, wait)
@@ -192,7 +212,9 @@ internal object HandledCheck {
     // before the request: whatever goes wrong with it, it is looked at again
     lookIn(context, CheckRules.lookAfter(asks, Recording.waitMs(context)))
     try {
-      Log.i(TAG, "Asked for positions again ($asks): ${ExpoLocationBridge.askAgain(context)}")
+      val distances = ExpoLocationBridge.askAgain(context)
+      Recording.edit(context) { putBoolean(Recording.BY_DISTANCE, distances.any { it > 0 }) }
+      Log.i(TAG, "Asked for positions again ($asks): ${distances.size}")
     } catch (e: Throwable) {
       Log.w(TAG, "Positions could not be asked for again", e)
     }

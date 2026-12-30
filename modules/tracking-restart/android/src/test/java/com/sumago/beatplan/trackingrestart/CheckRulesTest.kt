@@ -2,6 +2,7 @@ package com.sumago.beatplan.trackingrestart
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,6 +54,33 @@ class CheckRulesTest {
     assertEquals(CheckStep.LOOK, next(s, WAIT))
     assertFalse(CheckRules.tell(s))
     assertTrue(CheckRules.tell(s.copy(silentBefore = true)))
+  }
+
+  @Test fun `by distance the answer to the last request is proof, also when the phone then stays in one place all day`() {
+    val s = update.copy(asks = 2, handled = T0 + 5_000L, byDistance = true)
+    assertEquals(CheckStep.DONE, next(s, 45_000L))
+    assertEquals(CheckStep.DONE, next(s.copy(silentBefore = true), 10 * WAIT))
+    // not the first one after an update, and not an answer to an earlier request
+    assertEquals(CheckStep.ASK, next(s.copy(asks = 1), 15_000L))
+    assertEquals(CheckStep.ASK, next(s.copy(handled = T0 - 1L), 45_000L))
+    // without any answer the person is still told
+    assertEquals(CheckStep.LOOK, next(s.copy(asks = 4, handled = 0L), 180_000L))
+    assertTrue(CheckRules.tell(s.copy(asks = 4, handled = 0L)))
+  }
+
+  @Test fun `while using the app is enough for what the open app started, until its process ends`() {
+    val whileUsing = { inFront: Boolean, on: Boolean -> CheckRules.trouble(allowed = true, always = false, switchedOn = on, askedInFront = inFront) }
+    assertNull(whileUsing(true, true))
+    assertEquals(Trouble.OPEN_APP, whileUsing(false, true))
+    assertEquals(Trouble.LOCATION_OFF, whileUsing(true, false))
+  }
+
+  @Test fun `paused for a missing permission is only said when there is none at all`() {
+    for (inFront in listOf(true, false)) {
+      assertEquals(Trouble.PERMISSION, CheckRules.trouble(allowed = false, always = false, switchedOn = true, askedInFront = inFront))
+      assertNull(CheckRules.trouble(allowed = true, always = true, switchedOn = true, askedInFront = inFront))
+      assertEquals(Trouble.LOCATION_OFF, CheckRules.trouble(allowed = true, always = true, switchedOn = false, askedInFront = inFront))
+    }
   }
 
   @Test fun `after the quick requests the normal wait counts`() {
