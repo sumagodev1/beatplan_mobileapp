@@ -99,6 +99,14 @@ function Targets({ periodId }: { periodId?: string }) {
       setLooking(sure && answered ? 'EARLIER' : 'UNSURE');
     }
   }
+  // Trying again by hand also looks for the period of the notice again.
+  const again = () => {
+    if (looking === 'UNSURE') {
+      setSure(true);
+      setLooking('MONTH');
+    }
+    void reload();
+  };
   const today = useOrgToday();
   // A kept copy of a period that already ended (offline at a month / week change) is labelled, never shown as current.
   const stale = !!data && (data.periodEnd < today || data.periodStart > today);
@@ -106,7 +114,7 @@ function Targets({ periodId }: { periodId?: string }) {
   let body;
   if (loading && !data) body = <Loading variant="list" />;
   else if (!data && !online) body = <Empty icon="offline" message={t('targets.offlineEmpty')} />;
-  else if (!data && error) body = <ErrorView message={errorText(error)} onRetry={() => void reload()} />;
+  else if (!data && error) body = <ErrorView message={errorText(error)} onRetry={again} />;
   else if (!data || !data.items.length) body = <Empty icon="target" message={t('targets.empty')} />;
   else {
     body = (
@@ -126,7 +134,7 @@ function Targets({ periodId }: { periodId?: string }) {
     <Screen testID="targets-screen" scroll={false} padded={false} header={<ScreenHeader title={t('targets.title')} onBack={goBack} backTestID="targets-back" />}>
       <ScrollView
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
-        refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={() => void reload()} tintColor={theme.primary} colors={[theme.primary]} />}
+        refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={again} tintColor={theme.primary} colors={[theme.primary]} />}
       >
         <Choice
           hideLabel

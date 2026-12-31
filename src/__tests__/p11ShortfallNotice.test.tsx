@@ -5,6 +5,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { RefreshControl } from 'react-native';
 import NotificationsScreen from '../app/(app)/notifications';
 import TargetsScreen from '../app/(app)/targets';
 import { actions, useApp } from '../core/app';
@@ -166,6 +167,26 @@ describe('my own target', () => {
     await act(async () => useApp.setState({ online: true }));
     expect(screen.getByTestId('targets-earlier')).toBeTruthy();
     expect(screen.queryByTestId('targets-unchecked')).toBeNull();
+  });
+  it.each(['MONTH', 'WEEK'])('both answers failed and nothing is kept: "Retry" finds the period of the notice (%s)', async (want) => {
+    asked.mockImplementation(async () => ({ cached: null, error: new ApiError('UNKNOWN', 'x', true) }));
+    await mine(`per-${want}`);
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
+    asked.mockImplementation(async (kind) => ({ cached: kept(kind) }));
+    await act(async () => void fireEvent.press(screen.getByText(i18n.t('common.retry'))));
+    expect(chosen()).toBe(want);
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
+    expect(screen.queryByTestId('targets-earlier')).toBeNull();
+  });
+  it('pulling down looks again too: without an answer it stays unchecked, with one it is found', async () => {
+    const pull = () => act(async () => void screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    asked.mockImplementation(async (kind) => ({ cached: { data: { ...wire(kind), periodId: 'before' }, fetchedAt: 1 }, error: new ApiError('UNKNOWN', 'x', true) }));
+    await mine('per-WEEK');
+    await pull();
+    expect([chosen(), !!screen.queryByTestId('targets-unchecked')]).toEqual(['MONTH', true]);
+    asked.mockImplementation(async (kind) => ({ cached: kept(kind) }));
+    await pull();
+    expect([chosen(), !!screen.queryByTestId('targets-unchecked')]).toEqual(['WEEK', false]);
   });
   it('offline: the kept week is found; with nothing kept the screen says so', async () => {
     useApp.setState({ online: false });
