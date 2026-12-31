@@ -28,14 +28,31 @@ export async function getBiometricCapability(): Promise<BiometricCapability> {
   }
 }
 
+let asked = 0;
+let unanswered = false;
+
+/**
+ * P11-M131. Android drops a question that comes while the app is being hidden, without an answer; expo-local-authentication
+ * then counts as busy and refuses every later one. So a new question first takes the old one back, and only the newest
+ * counts: an answer to an earlier one that arrives late is none. (iPhone: each question is on its own and always answered.)
+ */
 export async function authenticateBiometric(labels: { prompt: string; cancel: string; fallback: string }): Promise<BiometricResult> {
+  const mine = ++asked;
+  const before = unanswered;
+  unanswered = true;
   try {
+    if (Platform.OS === 'android') {
+      await LocalAuthentication.cancelAuthenticate().catch(() => undefined);
+      if (before) await new Promise((r) => setTimeout(r, LOCK_POLICY.promptSettleMs));
+      if (mine !== asked) return 'cancelled';
+    }
     const r = await LocalAuthentication.authenticateAsync({
       promptMessage: labels.prompt,
       cancelLabel: labels.cancel,
       fallbackLabel: labels.fallback,
       disableDeviceFallback: !LOCK_POLICY.allowDeviceCredentialFallback,
     });
+    if (mine !== asked) return 'cancelled';
     if (r.success) return 'success';
     switch (r.error) {
       case 'user_cancel':
@@ -54,6 +71,8 @@ export async function authenticateBiometric(labels: { prompt: string; cancel: st
         return 'failed';
     }
   } catch {
-    return 'failed';
+    return mine === asked ? 'failed' : 'cancelled';
+  } finally {
+    if (mine === asked) unanswered = false;
   }
 }

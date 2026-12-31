@@ -32,7 +32,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LocationDiscl
 import { ApiError, isAlreadySaved, isNoAccess, isPersonMismatch, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import { sendNamed, serverCan } from './api/capabilities';
-import { inFront, noteAppState } from './appFront';
+import { inFront, noteAppState, noteFocus } from './appFront';
 import { EndedSessions } from './security/endedSessions';
 import { BackgroundSend } from './sync/backgroundSend';
 import { fixTimeOf, withFixTime } from './fixTime';
@@ -509,6 +509,8 @@ let startIsRetry = false;
 let deviceId: string | null = null;
 
 let backgroundedAt: number | null = null;
+/** Counts up each time the lock is due: an answer to a question of an earlier lock opens nothing (P11-M131). */
+let lockTurn = 0;
 let lastHeartbeatAt: number | null = null;
 /** Idempotency key of the current sign-in's device registration (same key on every retry of that sign-in). */
 let registerKey: string | null = null;
@@ -1364,6 +1366,9 @@ export const actions = {
       if (!was && now) void actions.onReconnect();
     });
     const appStateSub = AppState.addEventListener('change', (st) => actions.onAppState(st));
+    // Android only: the iPhone does not tell
+    const focusSubs = [AppState.addEventListener('blur', () => noteFocus(false)), AppState.addEventListener('focus', () => noteFocus(true))];
+    disposers.push(() => focusSubs.forEach((sub) => sub?.remove?.()));
     disposers.push(followLockInRecents(useApp));
     // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
     const unCounts = engine.subscribe(() => void refreshCounts());
@@ -1566,7 +1571,10 @@ export const actions = {
     if (typeof checkDatabaseKeyIfWaiting === 'function') void checkDatabaseKeyIfWaiting().catch(() => undefined);
     const s = get();
     const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
-    if (!s.locked && shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) set({ locked: true });
+    if (shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) {
+      lockTurn++;
+      if (!s.locked) set({ locked: true });
+    }
     // F5: decided (synchronously, before any render) — a lock that is due keeps the content covered in the root layout
     // until the lock screen is on top
     if (get().covered) set({ covered: false });
@@ -2281,12 +2289,17 @@ export const actions = {
     return result;
   },
   async unlock(labels: BiometricLabels): Promise<BiometricResult> {
+    const turn = lockTurn;
     const result = await authenticateBiometric(labels);
-    if (result === 'success' || result === 'unavailable') {
-      // 'unavailable' = enrolment removed in OS settings: the lock can no longer apply.
-      backgroundedAt = null;
-      set({ locked: false });
-    }
+    if (result !== 'success' && result !== 'unavailable') return result;
+    // P11-M131: the answer came late, and the app was away so long meanwhile that it is locked anew: asked again
+    const s = get();
+    const away = shouldLockOnResume({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available }, backgroundedAt, Date.now());
+    if (turn !== lockTurn || away) return 'cancelled';
+    // 'unavailable' = enrolment removed in OS settings: the lock can no longer apply.
+    // Answered while the app was already leaving: how long it is away still counts.
+    if (inFront()) backgroundedAt = null;
+    set({ locked: false });
     return result;
   },
   /**

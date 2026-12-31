@@ -11,6 +11,9 @@ export type LockPolicy = {
   maxPromptAttempts: number;
   allowDeviceCredentialFallback: boolean;
   lockoutWaitMs: number;
+  askAgainAfterMs: number;
+  answerGraceMs: number;
+  promptSettleMs: number;
 };
 
 export const LOCK_POLICY: Readonly<LockPolicy> = {
@@ -28,6 +31,12 @@ export const LOCK_POLICY: Readonly<LockPolicy> = {
   allowDeviceCredentialFallback: false,
   /** Android refuses the sensor for 30 s after 5 failed tries (BiometricPrompt ERROR_LOCKOUT); iOS names no time. */
   lockoutWaitMs: 30_000,
+  /** A question without an answer: from then on "Unlock" asks a new one. It never unlocks. */
+  askAgainAfterMs: 1_500,
+  /** Android, our window has the focus again (no question lies over it): that long its answer may still be on the way. */
+  answerGraceMs: 1_000,
+  /** Android shows no new question while the one just taken back is still closing. */
+  promptSettleMs: 300,
 };
 
 export type LockInputs = {
