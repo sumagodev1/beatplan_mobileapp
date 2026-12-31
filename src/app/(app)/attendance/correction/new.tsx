@@ -7,6 +7,7 @@ import { canRequestCorrection } from '../../../../core/authz';
 import type { NewFileRef } from '../../../../core/fieldwork/files';
 import { CORRECTION_KINDS, FieldOpError, type CorrectionInput } from '../../../../core/fieldwork/ops';
 import { MASTER_LIST, remarkRequired } from '../../../../core/masterLists';
+import { nightShiftEnd, parseCalendar } from '../../../../core/calendar';
 import { orgTimeZone, zonedInstant, zonedParts } from '../../../../core/orgTime';
 import { formatClock, formatDate } from '../../../../i18n';
 import { Body, Button, Choice, Screen, ScreenHeader, TextField } from '../../../../ui/components';
@@ -81,14 +82,14 @@ function CorrectionForm() {
   const clearErrors = (...keys: string[]) =>
     setErrors((e) => (keys.some((k) => k in e) ? Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k) && k !== 'form')) : e));
   // Code review re-check P5: a night shift (22:00 → 06:00) — a check-out not later than the check-in is on the next day;
-  // with no check-in time in the request, the day's own check-in on the phone decides.
+  // with no check-in time in the request, the day's own check-in on the phone decides (by its date too, P11-M130).
   const me = useApp((s) => s.bootstrap?.user.id ?? null);
-  const [dayInClock, setDayInClock] = useState<string | null>(null);
+  const [dayIn, setDayIn] = useState<{ date: string; time: string } | null>(null);
   useEffect(() => {
     let alive = true;
     repos.attendance.forDate(date, me).then(
-      (d) => alive && setDayInClock(d?.checkInAt ? (zonedParts(d.checkInAt, zone)?.time ?? null) : null),
-      () => alive && setDayInClock(null),
+      (d) => alive && setDayIn(d?.checkInAt ? zonedParts(d.checkInAt, zone) : null),
+      () => alive && setDayIn(null),
     );
     return () => {
       alive = false;
@@ -99,8 +100,22 @@ function CorrectionForm() {
   const needsRemark = remarkRequired(reasonValue);
   const wantsIn = kind === 'MISSED_CHECK_IN' || kind === 'WRONG_TIME' || kind === 'MARK_PRESENT';
   const wantsOut = kind === 'MISSED_CHECK_OUT' || kind === 'WRONG_TIME' || kind === 'MARK_PRESENT';
-  const startClock = wantsIn && inTime ? inTime : dayInClock;
-  const outNextDay = wantsOut && !!outTime && !!startClock && outTime <= startClock;
+  /** The day of a time the phone itself recorded (`exact`), while the form still shows that minute; else null. */
+  const recordedOn = (clock: string | null, exact: unknown) => {
+    const p = clock && typeof exact === 'string' ? zonedParts(exact, zone) : null;
+    return p && p.time === clock && (p.date === date || p.date === dayAfter(date)) ? p.date : null;
+  };
+  // P11-M130: a check-in after midnight belongs to the night shift that began on `date`: before the shift's end it is on
+  // the next day — unless the day's own check-in shows that its work began on the morning of `date` itself.
+  const calendar = useApp((s) => s.bootstrap?.calendar);
+  const nightEnd = useMemo(() => nightShiftEnd(parseCalendar(calendar)), [calendar]);
+  const inTheNight = (clock: string) => !!nightEnd && clock < nightEnd;
+  const began = dayIn?.date === date && inTheNight(dayIn.time);
+  const inDate = recordedOn(inTime, params.inAt) ?? (inTime && inTheNight(inTime) && !began ? dayAfter(date) : date);
+  const start = wantsIn && inTime ? { date: inDate, time: inTime } : dayIn;
+  const outDate = recordedOn(outTime, params.outAt) ?? (outTime && start && (start.date > date || outTime <= start.time) ? dayAfter(date) : date);
+  const inNextDay = wantsIn && !!inTime && inDate !== date;
+  const outNextDay = wantsOut && !!outTime && outDate !== date;
 
   const submit = async () => {
     const e: Record<string, string> = {};
@@ -111,8 +126,8 @@ function CorrectionForm() {
     if (kind === 'MISSED_CHECK_OUT' && !outTime) e.requestedCheckOutAt = t('correction.err.time');
     if (kind === 'WRONG_TIME' && !inTime && !outTime) e.requestedCheckInAt = t('correction.err.time');
     if (kind === 'WORK_TYPE' && !workType) e.workTypeCode = t('correction.err.workType');
-    const inAt = exactWithin(wantsIn && inTime ? zonedInstant(date, inTime, zone) : null, params.inAt);
-    const outAt = exactWithin(wantsOut && outTime ? zonedInstant(outNextDay ? dayAfter(date) : date, outTime, zone) : null, params.outAt);
+    const inAt = exactWithin(wantsIn && inTime ? zonedInstant(inDate, inTime, zone) : null, params.inAt);
+    const outAt = exactWithin(wantsOut && outTime ? zonedInstant(outDate, outTime, zone) : null, params.outAt);
     // The server takes no time that has not come yet (a check-out next morning is asked for once the morning came).
     if (inAt && Date.parse(inAt) > Date.now()) e.requestedCheckInAt = t('correction.err.future');
     if (outAt && Date.parse(outAt) > Date.now()) e.requestedCheckOutAt = t('correction.err.future');
@@ -164,7 +179,7 @@ function CorrectionForm() {
         options={CORRECTION_KINDS.map((k) => ({ value: k, label: t(`correction.kind.${k}`) }))} />
       {wantsIn || wantsOut ? (
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          {wantsIn ? pickBox('correction-in', t('correction.inTime'), inTime ? formatClock(inTime, i18n.language) : t('correction.pickTime'), () => setPicker('in'), errors.requestedCheckInAt) : null}
+          {wantsIn ? pickBox('correction-in', t('correction.inTime'), inTime ? formatClock(inTime, i18n.language) : t('correction.pickTime'), () => setPicker('in'), errors.requestedCheckInAt, inNextDay ? t('correction.nextDay') : null) : null}
           {wantsOut ? pickBox('correction-out', t('correction.outTime'), outTime ? formatClock(outTime, i18n.language) : t('correction.pickTime'), () => setPicker('out'), errors.requestedCheckOutAt, outNextDay ? t('correction.nextDay') : null) : null}
         </View>
       ) : null}

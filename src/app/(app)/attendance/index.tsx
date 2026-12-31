@@ -52,6 +52,13 @@ function AttendanceScreen() {
   const { data: work, loading, error: loadError, reload } = useLocalQuery(async () => ({ ...(await actions.workingDay()), late: await actions.lateShift() }));
   // P11-M128: after midnight, for a night shift that began yesterday and has no check-in: its day, not today's.
   const late = work?.late ?? null;
+  const lateUntil = late?.until ?? null;
+  // left open past the end of that shift: a check-in is then today's again
+  useEffect(() => {
+    if (lateUntil === null) return;
+    const timer = setTimeout(reload, Math.max(0, lateUntil - Date.now()) + 1000);
+    return () => clearTimeout(timer);
+  }, [lateUntil, reload]);
   const att = late ? null : (work?.day ?? null);
   const carried = !!work?.carried;
   const dayLabel = formatDay(late?.date ?? att?.date ?? new Date(), i18n.language);

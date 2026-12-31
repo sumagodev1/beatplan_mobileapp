@@ -10,8 +10,11 @@ import type { BackgroundConfig } from '../native/types';
 import { addDays } from '../calendar';
 import { zonedInstant, zonedParts } from '../orgTime';
 
-/** `date` = the attendance day's own date (a night shift: the evening it began). */
-export type TrackDay = { date?: string | null; checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
+/**
+ * `date` = the attendance day's own date (a night shift: the evening it began). `shiftEnd` (ms): only for a check-in made
+ * after midnight and dated the evening before — when that shift ends (P11-M130).
+ */
+export type TrackDay = { date?: string | null; shiftEnd?: number | null; checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
 export type TrackReason = 'NO_CONFIG' | 'MODE_DISABLED' | 'CONSENT_REQUIRED' | 'NOT_CHECKED_IN' | 'CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | 'NOT_TRACKING_DAY' | 'OUTSIDE_HOURS';
 export type TrackDecision = { run: true; mode: BackgroundConfig['mode'] } | { run: false; reason: TrackReason };
 
@@ -49,15 +52,20 @@ function shiftCounts(config: TrackingConfig, day: NonNullable<TrackDay>, now: { 
   const counts = (date: string) => isTrackingDate(config, date, timeZone);
   // a server that judges by the calendar date takes nothing of a day off, also not of last night's open day
   if (config.decidedBy === undefined || !day.date) return counts(now.date);
-  // the server looked at this very date: no shift that began before it is open there (closed on the web, a correction)
-  if (config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === now.date) return false;
+  // P11-M130: checked in after midnight for the shift that still runs — the server takes this day until the shift ends
+  const checkInMs = Date.parse(day.checkInAt ?? '');
+  const late = !!day.shiftEnd && checkInMs <= day.shiftEnd && now.ms <= day.shiftEnd;
+  // the server looked at this very date: no shift that began before it is open there (closed on the web, a correction).
+  // Said before such a check-in, it could not know of it.
+  const unaware = late && Date.parse(config.serverTime ?? '') < checkInMs;
+  if (config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === now.date && !unaware) return false;
   const { trackingStart: start, trackingEnd: end } = config;
   const second = limited && start! > end! && now.time < end!;
   const before = day.date < now.date;
-  // checked in on this very date and dated the day before: only the server knows whether that is still last night's shift
+  // checked in on this very date and dated the day before: last night's shift only when its end is known (`late`)
   const checkIn = zonedParts(day.checkInAt ?? '', timeZone)?.date;
   const checkedInToday = checkIn === now.date;
-  const open = before && (now.ms <= closesAt(config, day) || (second && !checkedInToday && day.date === addDays(now.date, -1)));
+  const open = before && (late || now.ms <= closesAt(config, day) || (second && !checkedInToday && day.date === addDays(now.date, -1)));
   if (!limited && before && !counts(day.date)) return false; // the evening of a day off, into a working day
   // … also when that evening's check-in is dated the working day before (two days off in a row: review of 5979fd9)
   if (!limited && before && !open && checkIn && checkIn > day.date && !counts(checkIn)) return false;
@@ -140,11 +148,11 @@ export function nextWindowEdge(config: TrackingConfig | null, now: Date, timeZon
 /**
  * Review M6: until when a running tracker may record without the app re-deciding — the next working-hours edge or the
  * organization's next midnight (a new day may not be a tracking day, and needs a new check-in), or the time at which the
- * server closes the open day by itself, whichever is first.
+ * server closes the open day by itself, or the end of a shift checked in after midnight, whichever is first.
  */
-export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone: string): number | null {
+export function trackingUntil(config: TrackingConfig | null, now: Date, timeZone: string, shiftEnd?: number | null): number | null {
   const closes = Date.parse(config?.decidedBy?.until ?? '');
-  const all = [nextWindowEdge(config, now, timeZone), nextAt('00:00', now, timeZone), closes > now.getTime() ? closes : null].filter((x): x is number => x !== null);
+  const all = [nextWindowEdge(config, now, timeZone), nextAt('00:00', now, timeZone), closes > now.getTime() ? closes : null, shiftEnd && shiftEnd > now.getTime() ? shiftEnd : null].filter((x): x is number => x !== null);
   return all.length ? Math.min(...all) : null;
 }
 
@@ -159,14 +167,14 @@ export function recordingUntil(config: TrackingConfig | null, day: TrackDay, opt
   const dateOf = (t: number) => zonedParts(new Date(t).toISOString(), opts.timeZone)?.date;
   let date = dateOf(opts.now.getTime());
   let midnights = 0;
-  let at = trackingUntil(config, opts.now, opts.timeZone);
+  let at = trackingUntil(config, opts.now, opts.timeZone, day?.shiftEnd);
   while (at !== null) {
     const after = new Date(at + 1000);
     if (!trackingDecision(config, day, { ...opts, now: after }).run) return { until: at, over: true };
     // a new date, not the clock showing 00:00: in some zones that hour is skipped once a year
     if (dateOf(at) !== date && ++midnights > 1) return { until: at, over: false };
     date = dateOf(at);
-    at = trackingUntil(config, after, opts.timeZone);
+    at = trackingUntil(config, after, opts.timeZone, day?.shiftEnd);
   }
   return { until: null, over: false };
 }
@@ -183,11 +191,11 @@ const BEGINS_WITHIN_MS = 6 * 60 * 60_000;
 export function recordingBegins(config: TrackingConfig | null, day: TrackDay, opts: { startFieldWorkStep: boolean; now: Date; timeZone: string }): { at: number; until: number | null } | null {
   const last = Date.parse(day?.checkInAt ?? '') + BEGINS_WITHIN_MS;
   if (trackingDecision(config, day, opts).run) return null;
-  let at = trackingUntil(config, opts.now, opts.timeZone);
+  let at = trackingUntil(config, opts.now, opts.timeZone, day?.shiftEnd);
   while (at !== null && at <= last) {
     const after = { ...opts, now: new Date(at + 1000) };
     if (trackingDecision(config, day, after).run) return { at, until: recordingUntil(config, day, after).until };
-    at = trackingUntil(config, after.now, opts.timeZone);
+    at = trackingUntil(config, after.now, opts.timeZone, day?.shiftEnd);
   }
   return null;
 }

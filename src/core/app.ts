@@ -45,7 +45,7 @@ import { authenticateBiometric, getBiometricCapability, type BiometricKind, type
 import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { parseCalendar as parseOrgCalendar, parseOrgSettings, shiftFromYesterday } from './calendar';
+import { addDays, parseCalendar as parseOrgCalendar, parseOrgSettings, shiftFromYesterday } from './calendar';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
@@ -110,7 +110,7 @@ import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
-import { backgroundConfigFor, nextWindowEdge, recordingBegins, recordingUntil, trackingDecision } from './tracking/tracker';
+import { backgroundConfigFor, nextWindowEdge, recordingBegins, recordingUntil, trackingDecision, type TrackDay } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
 import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
@@ -4141,7 +4141,10 @@ export const actions = {
     const today = todayStr();
     // Review 2 #1: only my own days (a manager's phone holds the team's too).
     const me = get().bootstrap?.user.id ?? null;
-    const open = await repos.attendance.openDay(today, me);
+    let open = await repos.attendance.openDay(today, me);
+    // P11-M130: a check-in the server refused because the night has its check-in on another date (another phone) opens no
+    // day; it stays on its Sync card.
+    while (open && open.date < today && (await refusedForAnotherDay(open))) open = await repos.attendance.openDay(addDays(open.date, -1), me);
     if (open) return { day: open, today, carried: open.date < today };
     return { day: await repos.attendance.forDate(today, me), today, carried: false };
   },
@@ -6212,6 +6215,22 @@ async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void
     // a point less on the map; never blocks the check-out or the break
   }
 }
+/** The attendance day as the tracking rule takes it; `shiftEnd` only when its check-in was made after midnight (P11-M130). */
+function trackDayOf(a: Attendance, started: unknown): NonNullable<TrackDay> {
+  const { bootstrap: boot, me } = get();
+  const zone = orgTimeZone(boot, me);
+  const morning = addDays(a.date, 1);
+  const late = !!a.checkInAt && zonedParts(a.checkInAt, zone)?.date === morning;
+  const shiftEnd = late ? (shiftFromYesterday(parseOrgSettings(boot?.orgSettings), parseOrgCalendar(boot?.calendar), morning, zone)?.until ?? null) : null;
+  return { date: a.date, shiftEnd, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null };
+}
+/** The server refused this day's check-in and named another date for it (ALREADY_CHECKED_IN of the same night). */
+async function refusedForAnotherDay(a: Pick<Attendance, 'id' | 'date'>): Promise<boolean> {
+  return (await engine.listOperations()).some((o) => {
+    const named = (o.lastErrorDetails as { date?: unknown } | null | undefined)?.date;
+    return o.entity === 'attendance' && o.op === 'CREATE' && o.entityId === a.id && o.status === 'FAILED' && typeof named === 'string' && named !== a.date;
+  });
+}
 /**
  * The tracking decision itself (was the body of syncTracking): only inside a turn. `turn` stops being current when a
  * later decision had to go on without waiting for this one (a native call hung): from then on it starts nothing.
@@ -6229,7 +6248,7 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   const read = await actions.workingDay().then((w) => w.day, () => undefined);
   const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const track = a ? { date: a.date, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null;
+  const track = a ? trackDayOf(a, started) : null;
   const rule = { startFieldWorkStep: startFieldWorkStep(s.bootstrap), now: new Date(), timeZone: orgTimeZone(s.bootstrap, s.me) };
   const decision = trackingDecision(s.trackingConfig, track, rule);
   if (!trackingTurnCurrent(turn)) return;
@@ -6376,7 +6395,7 @@ async function trackingTurnTimedOut() {
   const read = await actions.workingDay().then((w) => w.day, () => undefined);
   const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const decision = trackingDecision(s.trackingConfig, a ? { date: a.date, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+  const decision = trackingDecision(s.trackingConfig, a ? trackDayOf(a, started) : null, {
     startFieldWorkStep: startFieldWorkStep(s.bootstrap),
     now: new Date(),
     timeZone: orgTimeZone(s.bootstrap, s.me),

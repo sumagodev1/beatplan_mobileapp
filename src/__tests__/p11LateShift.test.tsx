@@ -171,3 +171,12 @@ describe.each(['en', 'hi', 'mr'])('the screen (%s)', (lang) => {
     expect(rawKeysOnScreen()).toEqual([]);
   });
 });
+
+it('left open past the end of the shift: the screen is about today again', async () => {
+  shiftClockTo('2026-12-30T05:59:58+05:30');
+  render(<AttendanceScreen />);
+  expect(await screen.findByTestId('attendance-late-shift')).toBeTruthy();
+  for (let i = 0; i < 20 && screen.queryByTestId('attendance-late-shift'); i += 1) await act(async () => void (await new Promise((r) => setTimeout(r, 500))));
+  expect(screen.queryByTestId('attendance-late-shift')).toBeNull();
+  expect(screen.getByTestId('attendance-day')).toHaveTextContent(formatDay(WED, i18n.language));
+});

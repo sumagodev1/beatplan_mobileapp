@@ -205,6 +205,27 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
     const sundayOff = { ...saturdayOff, serverTime: iso('2026-12-27T00:05'), decidedBy: { date: '2026-12-27', trackingDay: false, until: null } };
     if (t > '2026-12-27') expect(run(cfg({ ...hours, ...sundayOff, trackingDays: 'WORK_DAYS' }), FRI as never, t)).toBe('NOT_TRACKING_DAY');
   });
+  // P11-M130: checked in on Sunday at 00:20 without a network, dated Saturday; its shift ends at 06:00
+  const LATE = { date: '2026-12-26', checkInAt: iso('2026-12-27T00:20'), checkOutAt: null, shiftEnd: ist('2026-12-27T06:00') };
+  const readAt = (t: string) => ({ trackingDays: 'WORK_DAYS', active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: iso(t), decidedBy: { date: '2026-12-27', trackingDay: false, until: null } });
+  it.each([
+    ['MON_SAT, read on Saturday', { trackingDays: 'MON_SAT' }], ['WORK_DAYS, read on Saturday', { trackingDays: 'WORK_DAYS' }], ['read on Sunday before the check-in', readAt('2026-12-27T00:05')],
+  ])('a check-in after midnight for the shift that still runs records until the shift ends: %s', (n, more) => {
+    for (const hours of [NIGHT, NONE]) {
+      const c = cfg({ ...hours, ...more });
+      expect(run(c, LATE as never, '2026-12-27T00:21')).toBe(true);
+      expect(run(c, LATE as never, '2026-12-27T05:59')).toBe(true);
+      // WORK_DAYS before the server's word about Sunday: the phone does not guess the day off, without hours it goes on
+      const guessed = n === 'WORK_DAYS, read on Saturday';
+      if (!guessed || hours === NIGHT) {
+        expect(run(c, LATE as never, '2026-12-27T06:01')).not.toBe(true);
+        expect(recordingUntil(c, LATE, opts('2026-12-27T00:21'))).toEqual({ until: ist('2026-12-27T06:00'), over: true });
+      }
+      // the server has seen the check-in and still says no; the end of the shift is not known
+      expect(run(cfg({ ...hours, ...readAt('2026-12-27T01:00') }), LATE as never, '2026-12-27T01:01')).toBe('NOT_TRACKING_DAY');
+      if (!guessed) expect(run(c, { ...LATE, shiftEnd: null } as never, '2026-12-27T00:21')).toBe('NOT_TRACKING_DAY');
+    }
+  });
   it('until when: the end of the hours; without hours the automatic closing, else midnight', () => {
     const until = (c: TrackingConfig) => recordingUntil(c, SAT, opts('2026-12-26T23:10'));
     expect(until(cfg(NIGHT))).toEqual({ until: ist('2026-12-27T06:00'), over: true });

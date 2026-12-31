@@ -6,7 +6,10 @@
 import { shiftClockTo } from '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, useApp } from '../core/app';
+import type { Bootstrap } from '../core/api/contracts';
+import { demoBootstrap, demoCalendar } from '../core/api/mockData';
 import type { TrackingConfig } from '../core/fieldwork/contract';
+import { getDb } from '../core/db/database';
 import { onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { createMockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
@@ -152,4 +155,28 @@ it('P11-M129: an answer asked for before the one in force is dropped, a later on
   answers[2]?.({ ...NIGHT, trackingStart: '19:00' });
   await next;
   expect(useApp.getState().trackingConfig?.trackingStart).toBe('19:00');
+});
+
+it.each([
+  ['on Saturday evening', '2027-01-02T23:50:00+05:30', { date: '2027-01-02', trackingDay: true, until: null }],
+  ['on Sunday, a day off, before the check-in', '2027-01-03T00:10:00+05:30', { date: '2027-01-03', trackingDay: false, until: null }],
+])('P11-M130: checked in on Sunday 00:20 without a network for the shift of Saturday, the settings read %s: records at once', async (_n, read, decidedBy) => {
+  const open = (await actions.workingDay()).day;
+  if (open?.checkInAt && !open.checkOutAt) await actions.attendanceCheckOut(LOC);
+  shiftClockTo(read);
+  const cal = demoCalendar('2027-01-03');
+  useApp.setState({
+    online: true,
+    bootstrap: { ...useApp.getState().bootstrap!, capabilities: [...(demoBootstrap.capabilities ?? []), 'LATE_SHIFT_CHECK_IN'], calendar: { ...cal, shifts: [{ ...cal.shifts[0]!, startTime: '22:00', endTime: '06:00' }] } } as Bootstrap,
+  });
+  (api.trackingConfig as jest.Mock).mockImplementation(async () => ({ ...NIGHT, serverTime: new Date().toISOString(), active: decidedBy.trackingDay, inactiveReason: decidedBy.trackingDay ? null : 'NOT_TRACKING_DAY', decidedBy }));
+  await actions.refreshTrackingConfig();
+  useApp.setState({ online: false });
+  shiftClockTo('2027-01-03T00:20:00+05:30');
+  await actions.attendanceCheckIn(LOC);
+  await actions.syncTracking();
+  expect((await actions.workingDay()).day?.date).toBe('2027-01-02');
+  expect(await loadTrackingWindow()).toMatchObject({ active: true, until: Date.parse('2027-01-03T06:00:00+05:30') });
+  await (await getDb()).runAsync('DELETE FROM outbox');
+  await (await getDb()).runAsync('DELETE FROM attendance');
 });
