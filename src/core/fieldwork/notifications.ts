@@ -148,6 +148,12 @@ export function linkOf(link: NotificationItem['link'], eventCode?: string | null
     const p = { ...(params.date ? { week: params.date } : {}), ...(params.id ? { plan: params.id } : {}) };
     return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
   }
+  // P11-M137: whose target of which period (`target.shortfall`). The phone shows only the person's own targets, so the
+  // screen must know when the notice is about somebody else's.
+  if (key === 'targets') {
+    const p = Object.fromEntries(['periodId', 'subjectKind', 'subjectId'].flatMap((k) => (params[k] ? [[k, params[k]]] : []))) as Record<string, string>;
+    return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
+  }
   const name = r.param ?? 'id';
   const rawId = params[name] ?? params.id ?? params.recordId ?? parts[parts.indexOf(key) + 1];
   if (rawId && r.detail) return { pathname: r.detail, params: { [name]: rawId } };

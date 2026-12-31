@@ -104,6 +104,12 @@ export function parseMyTargets(v: unknown): MyTargets | null {
   return r.success ? r.data : null;
 }
 
+/** Whose targets a notice is about (its link, P11-M137). Without a subject (an older notice): one's own. */
+export function targetSubject(p: { subjectKind?: string; subjectId?: string }, me: string | null | undefined): 'MINE' | 'PERSON' | 'AREA' {
+  if (p.subjectKind === 'NODE') return 'AREA';
+  return !p.subjectId || p.subjectId === me ? 'MINE' : 'PERSON';
+}
+
 /** The cached answer per period kind, with the time the phone fetched it. */
 export type CachedTargets = { data: MyTargets; fetchedAt: number };
 /** v2: the §11.3 shape (`items`, `asOf`); copies kept by the pre-backend build (v1) are not read. */

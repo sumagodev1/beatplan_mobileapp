@@ -1813,6 +1813,7 @@
     "toYou": "To you"
   },
   "notifications": {
+    "untitled": "Notification",
     "title": "Notifications",
     "markAll": "Mark all read",
     "stale": "Could not refresh. Showing the notifications saved on this phone.",
@@ -3234,5 +3235,14 @@
     "totalUnknown": "— in this layer",
     "withoutUnknown": "— without a saved location",
     "showing": "{{shown}} of {{count}} shown"
+  },
+  "targetNotice": {
+    "person": "This notification is about another person's targets. The app shows only your own targets.",
+    "area": "This notification is about {{team}} targets. The app shows only your own targets.",
+    "web": "You can see the targets from this notification on the web, in the menu under \"Team targets\" or \"Targets\".",
+    "onlyNotice": "The app has no more about it than the notification says.",
+    "openPerson": "Open this person's day",
+    "mine": "Show my targets",
+    "earlier": "The notification was about an earlier period. These are the current figures."
   }
 }

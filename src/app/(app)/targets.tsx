@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useApp, useOrgToday } from '../../core/app';
-import { canViewTargets } from '../../core/authz';
-import type { TargetPeriodKind } from '../../core/targets';
+import { canViewTargets, gateAllows, hasAnyPermission, webChannelAllowed } from '../../core/authz';
+import { TEAM_FIGURES_PERMISSIONS } from '../../core/insights/teamFigures';
+import { targetSubject, type TargetPeriodKind } from '../../core/targets';
 import { formatDate, formatDateTime } from '../../i18n';
-import { Body, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader } from '../../ui/components';
+import { Body, Button, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader } from '../../ui/components';
 import { useErrorText } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
+import { isNavScreenAllowed } from '../../ui/navItems';
 import { AllowedGate } from '../../ui/permissionGate';
 import { TargetRowCard, useMyTargets } from '../../ui/targets';
 import { spacing, useTheme } from '../../ui/theme';
@@ -17,28 +19,76 @@ import { spacing, useTheme } from '../../ui/theme';
  * My targets (PHASE8 §3/§4), read-only: Target / Planned / Actual / Gap / Achievement per target type for the current
  * month or week. Fetched online; offline the copy kept on the phone is shown with its "as of" time. Needs module
  * `targets` and the target view permission.
+ *
+ * P11-M137: opened from a notice (`target.shortfall`), the link says whose target of which period. My own: the month or
+ * week it is about is chosen. Somebody else's: the server has no such answer for the phone, so that is said, never my own
+ * figures as if they were theirs.
  */
 export default function TargetsRoute() {
   const { t } = useTranslation();
   const allowed = useApp((s) => canViewTargets(s.bootstrap));
+  const me = useApp((s) => s.bootstrap?.user.id);
+  const raw = useLocalSearchParams<Record<'periodId' | 'subjectKind' | 'subjectId', string>>() ?? {};
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
+  const [periodId, subjectKind, subjectId] = [one(raw.periodId), one(raw.subjectKind), one(raw.subjectId)];
+  const about = targetSubject({ subjectKind, subjectId }, me);
+  const notice = `${periodId}:${subjectKind}:${subjectId}`;
+  const [mineFor, setMineFor] = useState<string | null>(null);
   return (
     <ModuleGate module="targets">
       <AllowedGate allowed={allowed} title={t('targets.title')}>
-        <Targets />
+        {about === 'MINE' || mineFor === notice ? (
+          <Targets key={notice} periodId={about === 'MINE' ? periodId : undefined} />
+        ) : (
+          <SomebodyElses about={about} userId={subjectId} onMine={() => setMineFor(notice)} />
+        )}
       </AllowedGate>
     </ModuleGate>
   );
 }
 
-function Targets() {
+const goBack = () => (router.canGoBack() ? router.back() : goHome());
+
+function SomebodyElses({ about, userId, onMine }: { about: 'PERSON' | 'AREA'; userId?: string; onMine: () => void }) {
+  const { t } = useTranslation();
+  const web = useApp((s) => webChannelAllowed(s.bootstrap) && hasAnyPermission(s.bootstrap, ['target.record.view']));
+  const person = useApp((s) => about === 'PERSON' && !!userId && isNavScreenAllowed('team', s.bootstrap));
+  const team = useApp((s) => about === 'AREA' && gateAllows(s.bootstrap, TEAM_FIGURES_PERMISSIONS));
+  return (
+    <Screen testID="targets-other" header={<ScreenHeader title={t('targets.short')} onBack={goBack} backTestID="targets-back" />}>
+      <InfoNotice testID="targets-other-text" title={t(about === 'AREA' ? 'targetNotice.area' : 'targetNotice.person')} body={t(web ? 'targetNotice.web' : 'targetNotice.onlyNotice')} />
+      {person ? (
+        <Button testID="targets-other-person" title={t('targetNotice.openPerson')} onPress={() => router.push({ pathname: '/(app)/team/member/[userId]', params: { userId: userId! } })} />
+      ) : null}
+      {team ? <Button testID="targets-other-team" title={t('insights.teamFigures')} onPress={() => router.push('/(app)/team-figures')} /> : null}
+      <Button testID="targets-other-mine" variant="secondary" title={t('targetNotice.mine')} onPress={onMine} />
+    </Screen>
+  );
+}
+
+function Targets({ periodId }: { periodId?: string }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const [kind, setKind] = useState<TargetPeriodKind>('MONTH');
   const { cached, error, loading, reload } = useMyTargets(kind);
-  const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const data = cached?.data ?? null;
+  // The period of the notice is this month, else this week, else one that is over (said only when the server has answered both).
+  const [looking, setLooking] = useState<'MONTH' | 'WEEK' | 'EARLIER' | null>(periodId ? 'MONTH' : null);
+  const [sure, setSure] = useState(true);
+  if ((looking === 'MONTH' || looking === 'WEEK') && !loading) {
+    const answered = online && !error && !!data;
+    if (data?.periodId === periodId) setLooking(null);
+    else if (looking === 'MONTH') {
+      setSure(answered);
+      setKind('WEEK');
+      setLooking('WEEK');
+    } else {
+      setKind('MONTH');
+      setLooking(sure && answered ? 'EARLIER' : null);
+    }
+  }
   const today = useOrgToday();
   // A kept copy of a period that already ended (offline at a month / week change) is labelled, never shown as current.
   const stale = !!data && (data.periodEnd < today || data.periodStart > today);
@@ -73,12 +123,16 @@ function Targets() {
           label={t('targets.periodKind')}
           testIDPrefix="targets-kind"
           value={kind}
-          onChange={(v) => setKind(v as TargetPeriodKind)}
+          onChange={(v) => {
+            setLooking(null);
+            setKind(v as TargetPeriodKind);
+          }}
           options={[
             { value: 'MONTH', label: t('targets.month') },
             { value: 'WEEK', label: t('targets.week') },
           ]}
         />
+        {looking === 'EARLIER' ? <InfoNotice testID="targets-earlier" title={t('targetNotice.earlier')} /> : null}
         {body}
       </ScrollView>
     </Screen>
