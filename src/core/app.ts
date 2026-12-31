@@ -93,7 +93,7 @@ import { leftDraftKind, visitOfDraft, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, V
 import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
+import { canDiscard, checkInOnServer, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
@@ -2960,12 +2960,12 @@ export const actions = {
     // P11-M129: a slow answer that was asked for before the one in force knows less (a check-in sent since then).
     const overtaken = () => epoch !== sessionEpoch || asked < trackingConfigApplied;
     try {
-      trackingConfigReadAt = Date.now();
+      const askedAt = (trackingConfigReadAt = Date.now());
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
       if (overtaken()) return get().trackingConfig;
       trackingConfigApplied = asked;
-      await applyTrackingConfig(fetched);
+      await applyTrackingConfig(fetched && { ...fetched, askedAt });
       trackingConfigReads += 1;
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
@@ -4938,6 +4938,8 @@ function refreshBootstrap(): Promise<boolean> {
 
 async function refreshBootstrapNow(): Promise<boolean> {
   const epoch = sessionEpoch;
+  const asked = ++trackingConfigAsked;
+  const askedAt = Date.now();
   try {
     const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
@@ -4968,8 +4970,11 @@ async function refreshBootstrapNow(): Promise<boolean> {
     const keep = (get().moduleNotice?.keys ?? []).filter((k) => Array.isArray(boot.modules) && !boot.modules.includes(k));
     const keys = active ? [...new Set([...keep, ...lost])] : [];
     set({ bootstrap: boot, moduleNotice: keys.length ? { keys } : null });
-    // §5.1 "also in bootstrap": a fresher tracking config than ours (module off → none).
-    await applyTrackingConfig(isModuleEnabled(boot.modules, 'gps_tracking') ? trackingOf(boot) ?? get().trackingConfig : null);
+    // §5.1 "also in bootstrap": a fresher tracking config than ours (module off → none). P11-M129: asked for before the
+    // one in force, it is not fresher.
+    const tracking = asked < trackingConfigApplied ? null : trackingOf(boot);
+    if (tracking) trackingConfigApplied = asked;
+    await applyTrackingConfig(isModuleEnabled(boot.modules, 'gps_tracking') ? (tracking ? { ...tracking, askedAt } : get().trackingConfig) : null);
     // A module or the subscription came back: ops held for it (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED) are sent
     // now with their original operationId (the engine releases them at the start of the run).
     // Permissions granted back / disclosure accepted elsewhere: ops refused with FORBIDDEN go again (same operationId).
@@ -6222,13 +6227,13 @@ function trackDayOf(a: Attendance, started: unknown): NonNullable<TrackDay> {
   const morning = addDays(a.date, 1);
   const late = !!a.checkInAt && zonedParts(a.checkInAt, zone)?.date === morning;
   const shiftEnd = late ? (shiftFromYesterday(parseOrgSettings(boot?.orgSettings), parseOrgCalendar(boot?.calendar), morning, zone)?.until ?? null) : null;
-  return { date: a.date, shiftEnd, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null };
+  return { date: a.date, shiftEnd, unsent: a.version == null, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null };
 }
-/** The server refused this day's check-in and named another date for it (ALREADY_CHECKED_IN of the same night). */
+/** The server refused this day's check-in because the same night already has one on another date (ALREADY_CHECKED_IN). */
 async function refusedForAnotherDay(a: Pick<Attendance, 'id' | 'date'>): Promise<boolean> {
   return (await engine.listOperations()).some((o) => {
     const named = (o.lastErrorDetails as { date?: unknown } | null | undefined)?.date;
-    return o.entity === 'attendance' && o.op === 'CREATE' && o.entityId === a.id && o.status === 'FAILED' && typeof named === 'string' && named !== a.date;
+    return o.entity === 'attendance' && o.op === 'CREATE' && o.entityId === a.id && checkInOnServer(o) && typeof named === 'string' && named !== a.date;
   });
 }
 /**

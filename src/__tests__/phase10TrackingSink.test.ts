@@ -215,16 +215,25 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
       const c = cfg({ ...hours, ...more });
       expect(run(c, LATE as never, '2026-12-27T00:21')).toBe(true);
       expect(run(c, LATE as never, '2026-12-27T05:59')).toBe(true);
-      // WORK_DAYS before the server's word about Sunday: the phone does not guess the day off, without hours it goes on
-      const guessed = n === 'WORK_DAYS, read on Saturday';
-      if (!guessed || hours === NIGHT) {
-        expect(run(c, LATE as never, '2026-12-27T06:01')).not.toBe(true);
-        expect(recordingUntil(c, LATE, opts('2026-12-27T00:21'))).toEqual({ until: ist('2026-12-27T06:00'), over: true });
-      }
+      // also where the phone does not know yet that Sunday is off (WORK_DAYS, read on Saturday)
+      expect(run(c, LATE as never, '2026-12-27T06:01')).toBe('NOT_CHECKED_IN');
+      expect(recordingUntil(c, LATE, opts('2026-12-27T00:21'))).toEqual({ until: ist('2026-12-27T06:00'), over: true });
+      // the server names a later closing of that day by itself: until then
+      expect(run(cfg({ ...NONE, ...closes }), LATE as never, '2026-12-27T06:05')).toBe(true);
       // the server has seen the check-in and still says no; the end of the shift is not known
       expect(run(cfg({ ...hours, ...readAt('2026-12-27T01:00') }), LATE as never, '2026-12-27T01:01')).toBe('NOT_TRACKING_DAY');
-      if (!guessed) expect(run(c, { ...LATE, shiftEnd: null } as never, '2026-12-27T00:21')).toBe('NOT_TRACKING_DAY');
+      if (n !== 'WORK_DAYS, read on Saturday') expect(run(c, { ...LATE, shiftEnd: null } as never, '2026-12-27T00:21')).toBe('NOT_TRACKING_DAY');
     }
+  });
+  it('was it read before the check-in: by the phone\'s clock while the check-in waits, by the server\'s once it is there', () => {
+    const c = (askedAt: string, serverTime: string) => cfg({ ...NIGHT, ...readAt(serverTime), askedAt: ist(askedAt) });
+    const at = (config: TrackingConfig, unsent: boolean) => run(config, { ...LATE, unsent } as never, '2026-12-27T00:30');
+    // the phone is ten minutes behind: asked at 00:15, answered at 00:25 by the server's clock, checked in at 00:20
+    expect(at(c('2026-12-27T00:15', '2026-12-27T00:25'), true)).toBe(true);
+    expect(at(c('2026-12-27T00:21', '2026-12-27T00:31'), true)).toBe('NOT_TRACKING_DAY');
+    expect(at(c('2026-12-27T00:15', '2026-12-27T00:25'), false)).toBe('NOT_TRACKING_DAY');
+    // settings kept by an older version have no time of the phone
+    expect(at(cfg({ ...NIGHT, ...readAt('2026-12-27T00:05') }), true)).toBe(true);
   });
   it('until when: the end of the hours; without hours the automatic closing, else midnight', () => {
     const until = (c: TrackingConfig) => recordingUntil(c, SAT, opts('2026-12-26T23:10'));

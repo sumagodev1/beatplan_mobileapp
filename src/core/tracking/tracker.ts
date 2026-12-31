@@ -12,9 +12,10 @@ import { zonedInstant, zonedParts } from '../orgTime';
 
 /**
  * `date` = the attendance day's own date (a night shift: the evening it began). `shiftEnd` (ms): only for a check-in made
- * after midnight and dated the evening before — when that shift ends (P11-M130).
+ * after midnight and dated the evening before — when that shift ends (P11-M130). `unsent`: the server does not have the
+ * check-in yet, so its time is by the phone's clock.
  */
-export type TrackDay = { date?: string | null; shiftEnd?: number | null; checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
+export type TrackDay = { date?: string | null; shiftEnd?: number | null; unsent?: boolean; checkInAt: string | null; checkOutAt: string | null; fieldWorkStartedAt?: string | null } | null;
 export type TrackReason = 'NO_CONFIG' | 'MODE_DISABLED' | 'CONSENT_REQUIRED' | 'NOT_CHECKED_IN' | 'CHECKED_OUT' | 'FIELD_WORK_NOT_STARTED' | 'NOT_TRACKING_DAY' | 'OUTSIDE_HOURS';
 export type TrackDecision = { run: true; mode: BackgroundConfig['mode'] } | { run: false; reason: TrackReason };
 
@@ -56,8 +57,8 @@ function shiftCounts(config: TrackingConfig, day: NonNullable<TrackDay>, now: { 
   const checkInMs = Date.parse(day.checkInAt ?? '');
   const late = !!day.shiftEnd && checkInMs <= day.shiftEnd && now.ms <= day.shiftEnd;
   // the server looked at this very date: no shift that began before it is open there (closed on the web, a correction).
-  // Said before such a check-in, it could not know of it.
-  const unaware = late && Date.parse(config.serverTime ?? '') < checkInMs;
+  // Said before such a check-in, it could not know of it (both times by the same clock).
+  const unaware = late && ((day.unsent ? config.askedAt : null) ?? Date.parse(config.serverTime ?? '')) < checkInMs;
   if (config.decidedBy && !config.decidedBy.trackingDay && config.decidedBy.date === now.date && !unaware) return false;
   const { trackingStart: start, trackingEnd: end } = config;
   const second = limited && start! > end! && now.time < end!;
@@ -84,8 +85,11 @@ export function trackingDecision(config: TrackingConfig | null, day: TrackDay, o
   const parts = zonedParts(opts.now.toISOString(), opts.timeZone);
   if (parts) {
     const limited = config.workWindowOnly !== false && !!config.trackingStart && !!config.trackingEnd;
-    // check-out forgotten: the server has closed the day by itself and takes nothing any more
-    if (day.date && opts.now.getTime() > closesAt(config, day)) return { run: false, reason: 'NOT_CHECKED_IN' };
+    // check-out forgotten: the server has closed the day by itself and takes nothing any more. When that is, only the
+    // server says; for a check-in after midnight the end of its shift is known, and recording ends there without that word
+    const closes = closesAt(config, day);
+    const ends = Number.isNaN(closes) && day.shiftEnd ? day.shiftEnd : closes;
+    if (day.date && opts.now.getTime() > ends) return { run: false, reason: 'NOT_CHECKED_IN' };
     if (!shiftCounts(config, day, { ms: opts.now.getTime(), ...parts }, limited, opts.timeZone)) return { run: false, reason: 'NOT_TRACKING_DAY' };
     if (limited && config.trackingStart && config.trackingEnd) {
       const inside = config.trackingStart <= config.trackingEnd ? parts.time >= config.trackingStart && parts.time < config.trackingEnd : parts.time >= config.trackingStart || parts.time < config.trackingEnd;

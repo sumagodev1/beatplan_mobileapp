@@ -1034,7 +1034,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.5 TrackingConfig / TrackingConsentState / TrackingConsentRequest: same fields, all required, same enums', () => {
     // Code review H1 #6: `rawRetentionDays` (server 1b2980a; the phone reads it as optional for older servers).
-    const cfg: Required<TrackingConfig> = {
+    const cfg: Required<Omit<TrackingConfig, 'askedAt'>> = { // askedAt: the phone's own
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
       workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
       decidedBy: { date: '', trackingDay: true, until: null }, // P11-B182, optional on the phone

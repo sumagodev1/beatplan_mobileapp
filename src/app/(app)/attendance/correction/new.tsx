@@ -7,7 +7,7 @@ import { canRequestCorrection } from '../../../../core/authz';
 import type { NewFileRef } from '../../../../core/fieldwork/files';
 import { CORRECTION_KINDS, FieldOpError, type CorrectionInput } from '../../../../core/fieldwork/ops';
 import { MASTER_LIST, remarkRequired } from '../../../../core/masterLists';
-import { nightShiftEnd, parseCalendar } from '../../../../core/calendar';
+import { nightShiftEnd, parseCalendar, parseOrgSettings, shiftFromYesterday } from '../../../../core/calendar';
 import { orgTimeZone, zonedInstant, zonedParts } from '../../../../core/orgTime';
 import { formatClock, formatDate } from '../../../../i18n';
 import { Body, Button, Choice, Screen, ScreenHeader, TextField } from '../../../../ui/components';
@@ -106,9 +106,14 @@ function CorrectionForm() {
     return p && p.time === clock && (p.date === date || p.date === dayAfter(date)) ? p.date : null;
   };
   // P11-M130: a check-in after midnight belongs to the night shift that began on `date`: before the shift's end it is on
-  // the next day — unless the day's own check-in shows that its work began on the morning of `date` itself.
+  // the next day. Not when no shift began on `date` (a day off), nor when the day's own check-in shows that its work
+  // began on the morning of `date` itself.
   const calendar = useApp((s) => s.bootstrap?.calendar);
-  const nightEnd = useMemo(() => nightShiftEnd(parseCalendar(calendar)), [calendar]);
+  const settings = useApp((s) => s.bootstrap?.orgSettings);
+  const nightEnd = useMemo(() => {
+    const cal = parseCalendar(calendar);
+    return shiftFromYesterday(parseOrgSettings(settings), cal, dayAfter(date), zone) ? nightShiftEnd(cal) : null;
+  }, [calendar, settings, date, zone]);
   const inTheNight = (clock: string) => !!nightEnd && clock < nightEnd;
   const began = dayIn?.date === date && inTheNight(dayIn.time);
   const inDate = recordedOn(inTime, params.inAt) ?? (inTime && inTheNight(inTime) && !began ? dayAfter(date) : date);

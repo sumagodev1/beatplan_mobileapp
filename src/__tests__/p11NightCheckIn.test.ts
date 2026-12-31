@@ -157,10 +157,43 @@ it('P11-M129: an answer asked for before the one in force is dropped, a later on
   expect(useApp.getState().trackingConfig?.trackingStart).toBe('19:00');
 });
 
+it('P11-M129: the settings in the start data follow the same order', async () => {
+  const real = await api.bootstrap();
+  let give: (() => void) | null = null;
+  const boot = jest.spyOn(api, 'bootstrap').mockImplementation(() => new Promise((ok) => { give = () => ok({ ...real, tracking: { ...NIGHT, trackingStart: '20:00' } } as never); }));
+  const beat = api.heartbeat.bind(api);
+  let version = 9000;
+  const hb = jest.spyOn(api, 'heartbeat').mockImplementation(async (...a) => ({ ...(await beat(...a)), tenantConfigVersion: ++version }));
+  const seen: (string | null | undefined)[] = [];
+  const stop = useApp.subscribe((x) => void seen.push(x.trackingConfig?.trackingStart));
+  (api.trackingConfig as jest.Mock).mockImplementation(async () => ({ ...NIGHT, trackingStart: '21:00' }));
+  const first = actions.heartbeat(true);
+  await until(() => !!give);
+  await actions.refreshTrackingConfig(); // asked for after the start data, answered before them
+  give!();
+  await first;
+  expect(seen).toContain('21:00');
+  expect(seen).not.toContain('20:00');
+  // nothing newer: taken, with the phone's time of the question
+  give = null;
+  (api.trackingConfig as jest.Mock).mockImplementation(async () => { throw new Error('network'); });
+  const from = Date.now();
+  const second = actions.heartbeat(true);
+  await until(() => !!give);
+  give!();
+  await second;
+  expect(useApp.getState().trackingConfig).toMatchObject({ trackingStart: '20:00', askedAt: expect.any(Number) });
+  expect(useApp.getState().trackingConfig!.askedAt!).toBeGreaterThanOrEqual(from);
+  stop();
+  boot.mockRestore();
+  hb.mockRestore();
+});
+
 it.each([
-  ['on Saturday evening', '2027-01-02T23:50:00+05:30', { date: '2027-01-02', trackingDay: true, until: null }],
-  ['on Sunday, a day off, before the check-in', '2027-01-03T00:10:00+05:30', { date: '2027-01-03', trackingDay: false, until: null }],
-])('P11-M130: checked in on Sunday 00:20 without a network for the shift of Saturday, the settings read %s: records at once', async (_n, read, decidedBy) => {
+  ['on Saturday evening', 0, '2027-01-02T23:50:00+05:30', { date: '2027-01-02', trackingDay: true, until: null }],
+  ['on Sunday, a day off, before the check-in', 0, '2027-01-03T00:10:00+05:30', { date: '2027-01-03', trackingDay: false, until: null }],
+  ['… and the clock of the phone is behind', 15, '2027-01-03T00:10:00+05:30', { date: '2027-01-03', trackingDay: false, until: null }],
+])('P11-M130: checked in on Sunday 00:20 without a network for the shift of Saturday, the settings read %s: records at once', async (_n, behindMin, read, decidedBy) => {
   const open = (await actions.workingDay()).day;
   if (open?.checkInAt && !open.checkOutAt) await actions.attendanceCheckOut(LOC);
   shiftClockTo(read);
@@ -169,7 +202,7 @@ it.each([
     online: true,
     bootstrap: { ...useApp.getState().bootstrap!, capabilities: [...(demoBootstrap.capabilities ?? []), 'LATE_SHIFT_CHECK_IN'], calendar: { ...cal, shifts: [{ ...cal.shifts[0]!, startTime: '22:00', endTime: '06:00' }] } } as Bootstrap,
   });
-  (api.trackingConfig as jest.Mock).mockImplementation(async () => ({ ...NIGHT, serverTime: new Date().toISOString(), active: decidedBy.trackingDay, inactiveReason: decidedBy.trackingDay ? null : 'NOT_TRACKING_DAY', decidedBy }));
+  (api.trackingConfig as jest.Mock).mockImplementation(async () => ({ ...NIGHT, serverTime: new Date(Date.now() + behindMin * 60_000).toISOString(), active: decidedBy.trackingDay, inactiveReason: decidedBy.trackingDay ? null : 'NOT_TRACKING_DAY', decidedBy }));
   await actions.refreshTrackingConfig();
   useApp.setState({ online: false });
   shiftClockTo('2027-01-03T00:20:00+05:30');

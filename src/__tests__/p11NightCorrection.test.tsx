@@ -172,3 +172,18 @@ it('… refused for its own date, it stays the open day', async () => {
   await sync('2026-12-30T00:30:00+05:30');
   expect(await actions.workingDay()).toMatchObject({ carried: true, day: { date: TUE } });
 });
+it('… refused because an earlier day is open on the server (its date is named): it stays the open day after midnight', async () => {
+  shiftClockTo('2026-12-29T22:05:00+05:30');
+  await actions.attendanceCheckIn(LOC);
+  refuse('CONFLICT', { reason: 'OPEN_DAY_EXISTS', date: '2026-12-28', dayId: 'd' });
+  await sync('2026-12-29T22:06:00+05:30');
+  expect((await actions.workingDay()).day?.date).toBe(TUE);
+  shiftClockTo('2026-12-30T00:10:00+05:30');
+  expect(await actions.workingDay()).toMatchObject({ carried: true, day: { date: TUE } });
+});
+it('a day off on which no shift began: work in its morning stays on it', async () => {
+  shiftClockTo('2026-12-29T10:00:00+05:30');
+  const { input, notes } = await send({ date: '2026-12-27', kind: 'WRONG_TIME', in: '05:00', out: '09:00' }, 'FORGOT_CHECK_IN');
+  expect(input).toMatchObject({ date: '2026-12-27', requestedCheckInAt: at('2026-12-27', '05:00'), requestedCheckOutAt: at('2026-12-27', '09:00') });
+  expect(notes).toEqual([false, false]);
+});
