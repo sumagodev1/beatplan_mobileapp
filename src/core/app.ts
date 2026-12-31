@@ -796,6 +796,7 @@ export const engine = new SyncEngine({
         if (unsent) pushLeftSome = true;
         const { results } = await named(syncRunPerson, (whose) =>
           api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta));
+        if (ops.some((o) => o.entity === 'attendance' && o.op === 'CREATE' && results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)))) checkInSent = true;
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -960,6 +961,8 @@ async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<
  * is still here, so the office has too small a number until the next heartbeat: runSync sends one after such a push.
  */
 let pushLeftSome = false;
+/** P11-M127: the server took a check-in in this run: what it said about tracking before that was about no shift. */
+let checkInSent = false;
 /** Every heartbeat carries the numbers; while nothing was written the last count is used again. */
 const unsentCache = createUnsentCache(() => unsentOnPhone());
 /** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
@@ -1680,6 +1683,12 @@ export const actions = {
       await loadServerDays().catch(() => undefined);
       await requeueAfterDayCheckIn().catch(() => 0);
       const report = await engine.syncNow(sendOnly ? { force, pull: false } : { force });
+      // P11-M127: settings read before a waiting check-in arrived know no shift (after midnight into a day off they end
+      // the recording). Asked again now, not in the next minute: put away by then, Android starts nothing again.
+      if (checkInSent) {
+        checkInSent = false;
+        if (epoch === sessionEpoch) await actions.refreshTrackingConfig().catch(() => null);
+      }
       await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
@@ -4742,6 +4751,7 @@ function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
   unsentCache.reset();
   pushLeftSome = false;
+  checkInSent = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
