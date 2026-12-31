@@ -129,6 +129,8 @@ export interface BackgroundLocationAdapter {
    * not begun to record by then (Android had ended or frozen it), and takes that back at `until`. Null: nothing to wait for.
    */
   setHoursBegin?(b: { at: number; until: number | null; title: string; body: string } | null): Promise<void>;
+  /** P11-M132, Android: this notice of the app is shown again after a restart of the phone, until null takes it back. */
+  setKeptNotice?(notice: { title: string; body: string } | null): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

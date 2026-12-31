@@ -31,7 +31,10 @@ class RestartReceiver : BroadcastReceiver() {
     // Throwable: a class or method that is gone is an Error, and the start of the phone must never see a crash of ours.
     try {
       val app = context.applicationContext
-      if (unlocked(app)) HoursBegin.restarted(app)
+      if (unlocked(app)) {
+        HoursBegin.restarted(app)
+        KeptNotice.restarted(app)
+      }
       if (!wasRecording(app)) return
       HandledCheck.begin(app, replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
       if (!mayRecord(app)) return
@@ -124,6 +127,9 @@ internal object Recording {
   const val BEGINS = "hoursBegin"
   const val BEGINS_UNTIL = "hoursBeginUntil"
   const val BEGIN_SHOWN = "hoursBeginShown"
+  const val KEPT_AT = "keptAt"
+  const val KEPT_TITLE = "keptTitle"
+  const val KEPT_BODY = "keptBody"
   const val TITLE = "noticeTitle"
   const val BODY = "noticeBody"
   const val OFF_TITLE = "offTitle"
@@ -144,6 +150,7 @@ internal object Recording {
   fun begins(context: Context): Long = file(context).getLong(BEGINS, 0L)
   fun beginsUntil(context: Context): Long = file(context).getLong(BEGINS_UNTIL, 0L)
   fun beginShown(context: Context): Boolean = file(context).getBoolean(BEGIN_SHOWN, false)
+  fun keptAt(context: Context): Long = file(context).getLong(KEPT_AT, 0L)
   fun waitMs(context: Context): Long = file(context).getLong(WAIT, DEFAULT_WAIT_MS)
   fun text(context: Context, key: String): String? = file(context).getString(key, null)
   fun edit(context: Context, change: SharedPreferences.Editor.() -> Unit) {

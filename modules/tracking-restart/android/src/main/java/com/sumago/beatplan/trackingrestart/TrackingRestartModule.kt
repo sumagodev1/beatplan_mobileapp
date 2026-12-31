@@ -58,6 +58,11 @@ class TrackingRestartModule : Module() {
       HoursBegin.set(context, at.toLong(), until.toLong(), title, body)
     }
 
+    /** P11-M132: the app has just said that the agreement is missing: said again after a restart of the phone. Empty: over. */
+    AsyncFunction("setKeptNotice") { title: String, body: String ->
+      if (body.isEmpty()) KeptNotice.drop(context) else KeptNotice.keep(context, title, body)
+    }
+
     AsyncFunction("isNoticeShown") {
       HandledCheck.noticeShown(context)
     }

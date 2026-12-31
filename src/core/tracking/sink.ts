@@ -309,6 +309,8 @@ function sayAboutRecording(kind: NoticeKind, title: string, body: string, data: 
     noticeNo += 1;
     await kv.setItem(NOTICE_SHOWN_KEY, kind).catch(() => undefined);
     await native().push.notifyLocal(title, body, data, NOTICE_ID);
+    // P11-M132: a restart of the phone throws notices away, and a missing consent is told only once
+    await native().background.setKeptNotice?.(kind === 'CONSENT_REQUIRED' ? { title, body } : null).catch(() => undefined);
     return true;
   });
 }
@@ -336,6 +338,7 @@ export async function takeBackRecordingNotice(why: 'RUNS' | 'DAY_OVER' | 'ALLOWE
   await noticeTurn(async () => {
     if (no !== noticeNo) return;
     await native().push.dismissLocal(NOTICE_ID);
+    await native().background.setKeptNotice?.(null).catch(() => undefined);
     await kv.removeItem(NOTICE_SHOWN_KEY);
   }).catch(() => undefined);
 }

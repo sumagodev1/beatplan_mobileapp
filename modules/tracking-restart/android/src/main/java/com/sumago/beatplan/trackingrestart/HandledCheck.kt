@@ -250,8 +250,13 @@ internal object HandledCheck {
 
   /** The alert itself. */
   fun tell(context: Context, trouble: Trouble) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val (title, body) = words(context, trouble)
+    post(context, title, body)
+    Log.w(TAG, "Recording does not work, the person is told: $trouble")
+  }
+
+  fun post(context: Context, title: String, body: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = notices(context)
     manager.cancel(APP_NOTICE, 0) // the app's own "open the app": one of the two is enough
     manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_HIGH))
@@ -268,7 +273,6 @@ internal object HandledCheck {
         .setAutoCancel(true)
         .build(),
     )
-    Log.w(TAG, "Recording does not work, the person is told: $trouble")
   }
 
   fun takeBack(context: Context) = notices(context).cancel(NOTICE_ID)

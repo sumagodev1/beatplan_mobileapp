@@ -650,6 +650,28 @@ it('P11-M124: the alarm for the beginning of the hours needs no permission, and 
   expect(manifest).toContain('<receiver android:name=".HoursBeginReceiver" android:exported="false" />');
   expect(manifest).not.toMatch(/EXACT_ALARM/);
   expect(src('HoursBegin')).toMatch(/setAndAllowWhileIdle\(AlarmManager\.RTC_WAKEUP/);
-  expect(src('RestartReceiver')).toMatch(/HoursBegin\.restarted\(app\)\s+if \(!wasRecording\(app\)\) return/);
+  expect(src('RestartReceiver')).toMatch(/HoursBegin\.restarted\(app\)[^]*?if \(!wasRecording\(app\)\) return/);
   expect(src('TrackingRestartModule')).toMatch(/AsyncFunction\("setHoursBegin"\)[^}]*HoursBegin\.set\(/);
+});
+
+describe('P11-M132: the notice about a missing consent and a restart of the phone', () => {
+  it('is kept on the phone while it is shown, and only that one', async () => {
+    const kept: ({ title: string; body: string } | null)[] = [];
+    Object.assign(mocks.background, { setKeptNotice: async (n: { title: string; body: string } | null) => void kept.push(n) });
+    await saveOffText('Beatplan', { CONSENT_REQUIRED: 'Please agree', MODE_DISABLED: 'Switched off' });
+    await saveTrackingWindow({ active: false, until: null, userId: 'u-1' });
+    await noticeSwitchedOff('CONSENT_REQUIRED');
+    expect(kept).toEqual([{ title: 'Beatplan', body: 'Please agree' }]);
+    await takeBackRecordingNotice('SIGNED_OUT');
+    expect(kept.at(-1)).toBeNull();
+    await noticeSwitchedOff('CONSENT_REQUIRED');
+    await noticeSwitchedOff('MODE_DISABLED'); // takes its place
+    expect(kept.at(-1)).toBeNull();
+  });
+
+  it('comes back from the receiver, before the look whether anything was recording', () => {
+    const src = (f: string) => readFileSync(`${root}/modules/tracking-restart/android/src/main/java/com/sumago/beatplan/trackingrestart/${f}.kt`, 'utf8');
+    expect(src('RestartReceiver')).toMatch(/KeptNotice\.restarted\(app\)\s+}\s+if \(!wasRecording\(app\)\) return/);
+    expect(src('TrackingRestartModule')).toMatch(/AsyncFunction\("setKeptNotice"\)[^}]*KeptNotice\.drop\(context\) else KeptNotice\.keep\(/);
+  });
 });
