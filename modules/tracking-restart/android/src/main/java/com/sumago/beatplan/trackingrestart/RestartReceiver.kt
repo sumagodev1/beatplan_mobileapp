@@ -36,6 +36,7 @@ class RestartReceiver : BroadcastReceiver() {
         KeptNotice.restarted(app)
       }
       if (!wasRecording(app)) return
+      WakeAlarm.follow(app)
       HandledCheck.begin(app, replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
       if (!mayRecord(app)) return
       ExpoLocationBridge.restoreTasksAsInFront(app)

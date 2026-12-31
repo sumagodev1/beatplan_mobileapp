@@ -675,3 +675,17 @@ describe('P11-M132: the notice about a missing consent and a restart of the phon
     expect(src('TrackingRestartModule')).toMatch(/AsyncFunction\("setKeptNotice"\)[^}]*KeptNotice\.drop\(context\) else KeptNotice\.keep\(/);
   });
 });
+
+it('P11-M133: the alarm that wakes the app hangs on the noted end of recording alone, and only wakes', () => {
+  const dir = `${root}/modules/tracking-restart/android/src/main`;
+  const src = (f: string) => readFileSync(`${dir}/java/com/sumago/beatplan/trackingrestart/${f}.kt`, 'utf8');
+  const manifest = readFileSync(`${dir}/AndroidManifest.xml`, 'utf8');
+  expect(manifest).toContain('<receiver android:name=".WakeReceiver" android:exported="false" />');
+  expect(manifest.match(/<uses-permission/g)).toHaveLength(1); // RECEIVE_BOOT_COMPLETED, as before
+  // every change of the end of recording, 0 included (check-out, sign-out, consent, switched off: see "restart until" above)
+  expect(src('TrackingRestartModule')).toMatch(/Recording\.set\(context, until\.toLong\(\)\)\s+WakeAlarm\.follow\(context\)/);
+  expect(src('RestartReceiver')).toMatch(/if \(!wasRecording\(app\)\) return\s+WakeAlarm\.follow\(app\)/);
+  const wake = src('WakeAlarm').replace(/\/\*[^]*?\*\/|\/\/.*/g, '');
+  expect(wake).toMatch(/setAndAllowWhileIdle\(AlarmManager\.ELAPSED_REALTIME_WAKEUP/);
+  expect(wake).not.toMatch(/ExpoLocationBridge|HandledCheck|startForegroundService|startService|Notification|LocationServices/);
+});

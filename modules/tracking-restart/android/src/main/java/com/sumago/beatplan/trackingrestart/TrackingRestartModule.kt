@@ -21,7 +21,9 @@ class TrackingRestartModule : Module() {
     AsyncFunction("setRecordingUntil") { until: Double ->
       // off (check-out, sign-out, a missing consent): nothing to look at. On is also noted by the closed app.
       if (until <= 0.0) HandledCheck.end(context, recording = false)
-      Recording.set(context, until.toLong())
+      val kept = Recording.set(context, until.toLong())
+      WakeAlarm.follow(context)
+      kept
     }
 
     /**
