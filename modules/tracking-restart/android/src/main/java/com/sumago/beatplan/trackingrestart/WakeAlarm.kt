@@ -6,7 +6,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.util.Log
 
+private const val TAG = "TrackingRestart"
 private const val REQUEST = 0x42505256
 
 /**
@@ -21,8 +23,15 @@ private const val REQUEST = 0x42505256
 internal object WakeAlarm {
   const val EVERY_MS = 5 * 60_000L
 
-  /** After each change of `until`, after a restart of the phone or an update, and after each alarm. */
-  fun follow(context: Context) {
+  /** After each change of `until`, after a restart of the phone or an update, and after each alarm. Whatever goes wrong here, recording itself goes on. */
+  fun follow(context: Context) = try {
+    set(context)
+  } catch (e: Throwable) {
+    Log.w(TAG, "The alarm that wakes the app could not be set", e)
+    Unit
+  }
+
+  private fun set(context: Context) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val intent = PendingIntent.getBroadcast(
       context, REQUEST, Intent(context, WakeReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

@@ -117,12 +117,12 @@ function Locked() {
       return setError(t('biometric.lockout'));
     }
     if (result === 'cancelled') return;
-    if (result === 'unavailable') return setError(t('biometric.notNowAvailable'));
+    if (result === 'unavailable') return setError(t(Platform.OS === 'ios' && kind !== 'fingerprint' ? 'biometric.faceIdRefused' : 'biometric.notNowAvailable'));
     const n = attempts + 1;
     setAttempts(n);
     if (n >= LOCK_POLICY.maxPromptAttempts) setBlocked(true);
     setError(t('biometric.failed'));
-  }, [attempts, fallback, t]);
+  }, [attempts, fallback, kind, t]);
 
   useEffect(() => {
     if (!waitUntil) return;

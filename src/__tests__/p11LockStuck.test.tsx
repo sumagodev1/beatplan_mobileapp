@@ -31,6 +31,8 @@ const mockPhone = {
   enrolled: true,
   hardware: true,
   exact: 'SOME' as string | Error,
+  /** iPhone: 1 has a code and nothing more, 0 not even that, 3 also a face or fingerprint. */
+  level: 1,
 };
 jest.mock('expo', () => ({
   ...jest.requireActual('expo'),
@@ -40,6 +42,8 @@ jest.mock('expo', () => ({
       : null,
 }));
 jest.mock('expo-local-authentication', () => ({
+  SecurityLevel: { NONE: 0, SECRET: 1, BIOMETRIC_WEAK: 2, BIOMETRIC_STRONG: 3 },
+  getEnrolledLevelAsync: jest.fn(async () => mockPhone.level),
   AuthenticationType: { FINGERPRINT: 1, FACIAL_RECOGNITION: 2, IRIS: 3 },
   hasHardwareAsync: jest.fn(async () => mockPhone.hardware),
   isEnrolledAsync: jest.fn(async () => mockPhone.enrolled),
@@ -97,7 +101,7 @@ beforeAll(() => warmUpReactNative(), 30_000);
 beforeEach(() => {
   jest.useFakeTimers();
   RN.Platform.OS = 'android';
-  Object.assign(mockPhone, { hidden: false, busy: false, answer: null, shown: 0, ios: false, enrolled: true, hardware: true, exact: 'SOME' });
+  Object.assign(mockPhone, { hidden: false, busy: false, answer: null, shown: 0, ios: false, enrolled: true, hardware: true, exact: 'SOME', level: 1 });
   handlers.length = 0;
   jest.spyOn(RN.AppState, 'addEventListener').mockImplementation(((type: string, h: (s?: string) => void) => {
     const one = { type, h };
@@ -259,19 +263,46 @@ describe('P11-M134: "not available" is no key', () => {
     await answer({ success: false, error: 'not_available' });
     await pass(LOCK_POLICY.promptSettleMs);
   };
-  const stays = () => {
+  const stays = (text = 'biometric.notNowAvailable') => {
     expect(useApp.getState()).toMatchObject({ locked: true, lockGone: false, biometric: { enabled: true } });
     expect(router.replace).not.toHaveBeenCalled();
-    expect(screen.getByText(i18n.t('biometric.notNowAvailable'))).toBeTruthy();
+    expect(screen.getByText(i18n.t(text))).toBeTruthy();
     expect(screen.getByTestId('unlock-button')).toBeEnabled();
     expect(screen.getByTestId('unlock-fallback')).toBeEnabled();
   };
 
-  it('Android, the fingerprint was removed: open, the lock switched off, the person will be told', async () => {
+  it('Android, the fingerprint was removed: said once it could be a moment of the sensor; said again later: open, switched off, the person will be told', async () => {
     Object.assign(mockPhone, { enrolled: false, exact: 'NONE' });
     await asked();
+    stays();
+    await press(); // within the same moments
+    await pass(LOCK_POLICY.promptSettleMs);
+    await answer({ success: false, error: 'not_available' });
+    await pass(0);
+    stays();
+    await pass(LOCK_POLICY.noneAgainAfterMs);
+    await press();
+    await pass(LOCK_POLICY.promptSettleMs);
+    await answer({ success: false, error: 'not_available' });
+    await pass(0);
     expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
     expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+  it('Android, NONE, then another answer, then NONE: counted from the start again; said again at a return, it is certain', async () => {
+    const none = { enrolled: false, exact: 'NONE' };
+    Object.assign(mockPhone, none);
+    await asked();
+    await pass(LOCK_POLICY.noneAgainAfterMs);
+    mockPhone.exact = 'UNKNOWN';
+    await act(async () => void (await actions.refreshBiometric()));
+    Object.assign(mockPhone, none);
+    await act(async () => void (await actions.refreshBiometric()));
+    stays();
+    await home();
+    await pass(LOCK_POLICY.noneAgainAfterMs);
+    await front();
+    await pass(0);
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
   });
   it('Android, another app has the sensor: locked, said, and the next try can work', async () => {
     Object.assign(mockPhone, { enrolled: false, exact: 'UNKNOWN' });
@@ -306,11 +337,22 @@ describe('P11-M134: "not available" is no key', () => {
   it('iPhone, Face ID not available (also: refused for this app in the settings), or only for a moment: locked', async () => {
     RN.Platform.OS = 'ios';
     Object.assign(mockPhone, { ios: true, enrolled: false, hardware: false });
+    (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([2]);
+    await actions.refreshBiometric(); // as at the start
     await asked();
-    stays();
+    stays('biometric.faceIdRefused');
     // available at the first question, gone at the second
     (LocalAuthentication.hasHardwareAsync as jest.Mock).mockResolvedValueOnce(true);
     await expect(getBiometricCapability()).resolves.toMatchObject({ available: false, enrolment: 'UNKNOWN' });
+    // "not enrolled", but the phone does not say that it has a code and nothing more
+    mockPhone.hardware = true;
+    for (const level of [0, 3]) {
+      mockPhone.level = level;
+      await expect(getBiometricCapability()).resolves.toMatchObject({ enrolment: 'UNKNOWN' });
+    }
+    mockPhone.level = 1;
+    await expect(getBiometricCapability()).resolves.toMatchObject({ kind: 'face', enrolment: 'NONE' });
+    (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([1]);
   });
 });
 

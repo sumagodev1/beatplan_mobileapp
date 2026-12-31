@@ -17,33 +17,31 @@ export async function getBiometricCapability(): Promise<BiometricCapability> {
   try {
     const [hardware, enrolled] = await Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]);
     enrolment = enrolled ? 'SOME' : await surelyNone(hardware);
-    if (!hardware || !enrolled) return { available: false, kind: 'generic', enrolment };
-    const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
-    // Android lists what the phone could do, not what was set up: with more than one the name stays general.
-    if (Platform.OS === 'android' && new Set(types).size > 1) return { available: true, kind: 'generic', enrolment };
-    const kind: BiometricKind = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
-      ? 'face'
-      : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)
-        ? 'fingerprint'
-        : types.includes(LocalAuthentication.AuthenticationType.IRIS)
-          ? 'iris'
-          : 'generic';
-    return { available: true, kind, enrolment };
+    return { available: hardware && enrolled, kind: await kindOf(), enrolment };
   } catch {
     return { available: false, kind: 'generic', enrolment };
   }
 }
 
+async function kindOf(): Promise<BiometricKind> {
+  const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
+  // Android lists what the phone could do, not what was set up: with more than one the name stays general.
+  if (Platform.OS === 'android' && new Set(types).size > 1) return 'generic';
+  if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) return 'face';
+  if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) return 'fingerprint';
+  return types.includes(LocalAuthentication.AuthenticationType.IRIS) ? 'iris' : 'generic';
+}
+
 /**
  * "Not enrolled" of expo-local-authentication 58.0.3 can also mean that the sensor cannot be used now.
  * iPhone: `hardware` is false then (not available, also when Face ID was refused for this app in the settings), so with
- * it nothing is set up, or the phone has no code any more. Android: only our own module gets the system's exact answer.
+ * it nothing is set up; the phone must also say that it has a code and nothing more than that. Android: only our own module gets the system's exact answer.
  */
 async function surelyNone(hardware: boolean): Promise<Enrolment> {
   if (Platform.OS === 'ios') {
     // asked again: the two answers before may stem from different moments
     if (!hardware || (await LocalAuthentication.isEnrolledAsync()) || !(await LocalAuthentication.hasHardwareAsync())) return 'UNKNOWN';
-    return 'NONE';
+    return (await LocalAuthentication.getEnrolledLevelAsync()) === LocalAuthentication.SecurityLevel.SECRET ? 'NONE' : 'UNKNOWN';
   }
   // a build from before this has no such function
   const native = requireOptionalNativeModule<{ enrolment?(): Promise<string> }>('RecentsCover');

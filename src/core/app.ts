@@ -41,8 +41,8 @@ import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatab
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
-import { authenticateBiometric, getBiometricCapability, takeBackQuestion, type BiometricKind, type BiometricResult } from './security/biometric';
-import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { authenticateBiometric, getBiometricCapability, takeBackQuestion, type BiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
+import { LOCK_POLICY, lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
 import { addDays, parseCalendar as parseOrgCalendar, parseOrgSettings, shiftFromYesterday } from './calendar';
@@ -516,6 +516,15 @@ let backgroundedAt: number | null = null;
 let lockTurn = 0;
 /** Stored in place of on / off: the lock was switched off by itself, and the person has not read it yet. */
 const LOCK_GONE = 'GONE';
+/** Android with a face and a fingerprint sensor may say NONE for a moment: only the same answer at a later moment counts. */
+let noneSince: number | null = null;
+function noneForSure(cap: BiometricCapability): boolean {
+  if (cap.enrolment !== 'NONE') noneSince = null;
+  else if (Platform.OS !== 'android') return true;
+  else if (noneSince === null) noneSince = performance.now();
+  else return performance.now() - noneSince >= LOCK_POLICY.noneAgainAfterMs;
+  return false;
+}
 /** The phone has no fingerprint or face any more: nothing could ever open the lock. The person is told (P11-M134). */
 async function switchLockOff() {
   useApp.setState((s) => ({ biometric: { ...s.biometric, enabled: false }, locked: false, lockGone: true }));
@@ -1445,7 +1454,7 @@ export const actions = {
         ]);
       }
     }
-    const gone = signedIn && bioOn === '1' && cap.enrolment === 'NONE';
+    const gone = signedIn && bioOn === '1' && noneForSure(cap);
     if (gone) await kv.setItem(KEYS.biometricEnabled, LOCK_GONE).catch(() => undefined);
     const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' && !gone };
     set({
@@ -1892,7 +1901,7 @@ export const actions = {
         session: 'signedIn',
         needsProfileConfirm,
         profileConfirmQueued: !!queued,
-        biometric: { available: cap.available, kind: cap.kind, enabled: enabled && cap.enrolment !== 'NONE' },
+        biometric: { available: cap.available, kind: cap.kind, enabled },
         biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
         locked: false,
         authNotice: null,
@@ -2279,7 +2288,7 @@ export const actions = {
   async refreshBiometric() {
     const cap = await getBiometricCapability();
     set((s) => ({ biometric: { ...s.biometric, available: cap.available, kind: cap.kind } }));
-    if (cap.enrolment === 'NONE' && get().session === 'signedIn' && get().biometric.enabled) await switchLockOff();
+    if (noneForSure(cap) && get().session === 'signedIn' && get().biometric.enabled) await switchLockOff();
     return cap;
   },
   /** The person has read that the lock is off. */
@@ -2318,7 +2327,7 @@ export const actions = {
     const turn = lockTurn;
     const result = await authenticateBiometric(labels);
     // P11-M134: "not available" is no key. Only when the phone surely has nothing set up any more, the lock is switched off.
-    const none = result === 'unavailable' && (await getBiometricCapability()).enrolment === 'NONE';
+    const none = result === 'unavailable' && noneForSure(await getBiometricCapability());
     if (result !== 'success' && !none) return result;
     // P11-M131: the answer came late, and the app was away so long meanwhile that it is locked anew: asked again
     const s = get();

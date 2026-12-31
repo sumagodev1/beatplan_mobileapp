@@ -14,6 +14,7 @@ export type LockPolicy = {
   askAgainAfterMs: number;
   answerGraceMs: number;
   promptSettleMs: number;
+  noneAgainAfterMs: number;
 };
 
 export const LOCK_POLICY: Readonly<LockPolicy> = {
@@ -37,6 +38,8 @@ export const LOCK_POLICY: Readonly<LockPolicy> = {
   answerGraceMs: 1_000,
   /** Android shows no new question while the one just taken back is still closing. */
   promptSettleMs: 300,
+  /** Android: "no fingerprint or face set up" counts only when it is said again at least that much later. */
+  noneAgainAfterMs: 3_000,
 };
 
 export type LockInputs = {

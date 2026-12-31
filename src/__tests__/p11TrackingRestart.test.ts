@@ -687,5 +687,6 @@ it('P11-M133: the alarm that wakes the app hangs on the noted end of recording a
   expect(src('RestartReceiver')).toMatch(/if \(!wasRecording\(app\)\) return\s+WakeAlarm\.follow\(app\)/);
   const wake = src('WakeAlarm').replace(/\/\*[^]*?\*\/|\/\/.*/g, '');
   expect(wake).toMatch(/setAndAllowWhileIdle\(AlarmManager\.ELAPSED_REALTIME_WAKEUP/);
+  expect(wake).toMatch(/fun follow\(context: Context\) = try \{\s+set\(context\)\s+\} catch \(e: Throwable\)/); // recording is restored all the same
   expect(wake).not.toMatch(/ExpoLocationBridge|HandledCheck|startForegroundService|startService|Notification|LocationServices/);
 });
