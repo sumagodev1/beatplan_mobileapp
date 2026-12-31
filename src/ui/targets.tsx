@@ -8,7 +8,7 @@ import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { parseOrgSettings } from '../core/calendar';
-import { achievementTone, formatTargetValue, progressOf, type CachedTargets, type MyTargetRow, type TargetPeriodKind } from '../core/targets';
+import { achievementTone, barPercent, formatAchievement, formatTargetValue, progressOf, shownFigures, type CachedTargets, type MyTargetRow, type TargetPeriodKind } from '../core/targets';
 import { MASTER_LIST } from '../core/masterLists';
 import { label } from '../core/workflow/workflow';
 import { LOCALE_TAG, isSupported } from '../i18n';
@@ -35,12 +35,20 @@ export function useMyTargets(kind: TargetPeriodKind) {
   return { cached: same ? state!.cached : null, error: same ? state!.error : null, loading: refreshing || state?.key !== key, reload };
 }
 
+/** The four figures of a target as they are read together, and its achievement. */
 export function useTargetFormat() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const rawSettings = useApp((s) => s.bootstrap?.orgSettings);
   const currency = useMemo(() => parseOrgSettings(rawSettings)?.currency ?? null, [rawSettings]);
   const tag = LOCALE_TAG[isSupported(i18n.language) ? i18n.language : 'en'];
-  return (v: number | null, unit: MyTargetRow['unit']) => formatTargetValue(v, unit, tag, currency);
+  return {
+    figures: (row: MyTargetRow) => {
+      const s = shownFigures(row, row.unit);
+      const text = (v: number | null) => formatTargetValue(v, row.unit, tag, currency, (k, o) => t(k, o), s.decimals);
+      return { target: text(s.target), planned: text(s.planned), actual: text(s.actual), gap: text(s.gap) };
+    },
+    achievement: (pct: number | null) => formatAchievement(pct, tag),
+  };
 }
 
 /** Name of a target type: the server's labels, else the offline `target_type` master, else the code. */
@@ -59,13 +67,14 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
   const tone = achievementTone(row.achievementPct);
   const fill = progressOf(row.achievementPct);
   const barColor = tone === 'success' ? theme.success : tone === 'warning' ? theme.warning : tone === 'danger' ? theme.danger : theme.textMuted;
+  const shown = fmt.figures(row);
   const cells: [string, string][] = [
-    [t('targets.target'), fmt(row.target, row.unit)],
-    [t('targets.planned'), fmt(row.planned, row.unit)],
-    [t('targets.actual'), fmt(row.actual, row.unit)],
-    [t('targets.gap'), fmt(row.gap, row.unit)],
+    [t('targets.target'), shown.target],
+    [t('targets.planned'), shown.planned],
+    [t('targets.actual'), shown.actual],
+    [t('targets.gap'), shown.gap],
   ];
-  const pct = row.achievementPct !== null ? fmt(row.achievementPct, 'PERCENT') : '—';
+  const pct = fmt.achievement(row.achievementPct);
   return (
     <Card testID={testID}>
       <Spoken testID={testID ? `${testID}-spoken` : undefined} label={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`, row.partial ? t('insights.targetPartial') : row.hiddenPeople ? t('insights.hiddenPeopleGps') : null].filter(Boolean).join(', ')}>
@@ -77,10 +86,10 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
         testID={testID ? `${testID}-bar` : undefined}
         accessibilityRole="progressbar"
         accessibilityLabel={`${t('targets.achievement')} ${pct}`}
-        accessibilityValue={row.achievementPct !== null ? { min: 0, max: 100, now: Math.round(fill * 100), text: pct } : { text: pct }}
+        accessibilityValue={row.achievementPct !== null ? { min: 0, max: 100, now: barPercent(fill), text: pct } : { text: pct }}
         style={{ height: 8, borderRadius: radius.pill, backgroundColor: theme.neutralBg, overflow: 'hidden' }}
       >
-        <View style={{ width: `${Math.round(fill * 100)}%`, height: 8, backgroundColor: barColor }} />
+        <View style={{ width: `${barPercent(fill)}%`, height: 8, backgroundColor: barColor }} />
       </View>
       {row.partial ? (
         <Text testID={testID ? `${testID}-partial` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('insights.targetPartial')}</Text>

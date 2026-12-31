@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../../core/app';
 import { gateAllows, webChannelAllowed } from '../../core/authz';
 import { listHidesPeople, showsAsOf, type KpiBreakdown, type KpiValue } from '../../core/insights/kpi';
-import { tileFigure } from '../../core/insights/tile';
+import { tileValue } from '../../core/insights/tile';
 import { hasReportsOnWeb, TEAM_FIGURES_PERMISSIONS, type FilterOptions, type TeamFigurePeriod, type TeamFigures } from '../../core/insights/teamFigures';
 import { formatDate, formatDateTime } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader, SectionLabel } from '../../ui/components';
@@ -136,7 +136,7 @@ function PeopleList({ first, query, currency }: { first: KpiBreakdown; query: { 
   });
   const hasMore = extra.page * first.pagination.pageSize < first.pagination.total;
   const codes = first.columns.map((c) => c.code);
-  const cell = (v: KpiValue | undefined) => (v && v.value !== null ? tileFigure(v.value, v.unit, ctx) : '—');
+  const cell = (v: KpiValue | undefined) => (v && v.value !== null ? tileValue({ ...v, value: v.value }, ctx) : '—');
   const why = (v: KpiValue | undefined) => (v && v.value === null ? reasonText(v, (k, o) => t(k, o)) : null);
   const loadMore = async () => {
     setBusy(true);

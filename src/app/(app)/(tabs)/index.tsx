@@ -324,7 +324,7 @@ function HomeTargetsCard() {
     view.state === 'stale' ? t('targets.homeStale')
     : rows.length ? t('targets.homeAsOf', { time: formatDateTime(view.state === 'current' ? view.fetchedAt : 0, i18n.language) })
     : t('targets.homeOpen');
-  const parts = rows.map((r) => `${nameOf(r)} ${r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'}`);
+  const parts = rows.map((r) => `${nameOf(r)} ${fmt.achievement(r.achievementPct)}`);
   return (
     <Card testID="home-targets" onPress={() => router.push('/(app)/targets')} accessibilityLabel={[t('targets.title'), ...parts, caption].join(', ')}>
       <Row style={{ gap: spacing.md }}>
@@ -340,7 +340,7 @@ function HomeTargetsCard() {
         return (
           <View key={r.typeCode} testID={`home-target-${r.typeCode}`} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: font.sm }}>{nameOf(r)}</Text>
-            <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={r.achievementPct !== null ? fmt(r.achievementPct, 'PERCENT') : '—'} />
+            <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={fmt.achievement(r.achievementPct)} />
           </View>
         );
       })}

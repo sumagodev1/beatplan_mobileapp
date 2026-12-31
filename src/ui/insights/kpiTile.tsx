@@ -7,7 +7,7 @@ import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { LOCALE_TAG, isSupported, type Language } from '../../i18n';
 import type { KpiValue } from '../../core/insights/kpi';
-import { baseText, changeOf, fullFigure, tileFigure, type FigureCtx } from '../../core/insights/tile';
+import { baseText, changeOf, fullValue, tileFigure, tileValue, type FigureCtx } from '../../core/insights/tile';
 import { font, radius, spacing, useTheme } from '../theme';
 
 export function useFigureCtx(currency: string): FigureCtx {
@@ -37,7 +37,7 @@ export function KpiTile({ kpi, currency, web, testID }: { kpi: KpiValue; currenc
   const theme = useTheme();
   const ctx = useFigureCtx(currency);
   const id = testID ?? `kpi-${kpi.code}`;
-  const figure = kpi.value !== null ? tileFigure(kpi.value, kpi.unit, ctx) : '—';
+  const figure = kpi.value !== null ? tileValue({ ...kpi, value: kpi.value }, ctx) : '—';
   const reason = kpi.value !== null ? null : reasonText(kpi, t);
   // PARTIAL: actual and target are sent and shown ("30 of 100"), the achievement never (P11-C55)
   const base = kpi.value !== null || kpi.reason === 'PARTIAL' ? baseText(kpi, ctx) : null;
@@ -49,7 +49,7 @@ export function KpiTile({ kpi, currency, web, testID }: { kpi: KpiValue; currenc
   const late = kpi.value !== null && kpi.changedSinceClosure && kpi.current ? t('insights.changedAfterClosure', { value: tileFigure(kpi.current, kpi.unit, ctx) }) : null;
   const levelColor = kpi.level === 'GOOD' ? theme.success : kpi.level === 'WARN' ? theme.warning : kpi.level === 'LOW' ? theme.danger : theme.text;
   const changeColor = !change || change.good === null ? theme.textMuted : change.good ? theme.success : theme.danger;
-  const spoken = [kpi.label, kpi.value !== null ? fullFigure(kpi.value, kpi.unit, ctx) : reason, base, hiddenNote, change?.text, before, webOnly, late].filter(Boolean).join(', ');
+  const spoken = [kpi.label, kpi.value !== null ? fullValue({ ...kpi, value: kpi.value }, ctx) : reason, base, hiddenNote, change?.text, before, webOnly, late].filter(Boolean).join(', ');
   return (
     <View
       testID={id}
