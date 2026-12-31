@@ -49,10 +49,12 @@ function AttendanceScreen() {
   const fieldAction = useFieldAction();
   const errorText = useErrorText();
   // P10-S1: the day the actions work on — an earlier day still open (night shift / left open past midnight) first.
-  const { data: work, loading, error: loadError, reload } = useLocalQuery(() => actions.workingDay());
-  const att = work?.day ?? null;
+  const { data: work, loading, error: loadError, reload } = useLocalQuery(async () => ({ ...(await actions.workingDay()), late: await actions.lateShift() }));
+  // P11-M128: after midnight, for a night shift that began yesterday and has no check-in: its day, not today's.
+  const late = work?.late ?? null;
+  const att = late ? null : (work?.day ?? null);
   const carried = !!work?.carried;
-  const dayLabel = att ? formatDay(att.date, i18n.language) : formatDay(new Date(), i18n.language);
+  const dayLabel = formatDay(late?.date ?? att?.date ?? new Date(), i18n.language);
   // §11.12: server flags of today's day (CLOCK_SKEW, NO_DEVICE_TIME, AUTO_CHECKOUT_CAPPED …) — shown only, never decided here.
   const { data: flags } = useLocalQuery(async () => (att?.id ? flagsOf(await repos.attendance.extras(att.id)) : []), [att?.id, att?.version, att?.syncStatus, att?.checkOutAt]);
   // Simulator round 4 H1: leave recorded for the day (a half-day leave, or leave and the person works anyway) stays in
@@ -206,7 +208,7 @@ function AttendanceScreen() {
         {/* Sim run 2 L6: at the largest text sizes the sync badge wraps below the date instead of running off the card. */}
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: spacing.sm }}>
           <View style={{ gap: 2, flexShrink: 1 }}>
-            <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{carried ? t('attendance.openDayLabel') : t('common.today')}</Text>
+            <Text style={{ color: theme.onHeroMuted, fontSize: font.sm }}>{carried ? t('attendance.openDayLabel') : late ? t('attendance.lateShift.label') : t('common.today')}</Text>
             <Text testID="attendance-day" style={{ color: theme.onHero, fontSize: font.xxl, lineHeight: headingLineHeight(font.xxl, i18n.language), fontWeight: '800' }}>{keepTogether(dayLabel)}</Text>
           </View>
           {att ? <SyncBadge status={att.syncStatus} /> : null}
@@ -218,8 +220,9 @@ function AttendanceScreen() {
       </View>
       {leaveName ? <InfoNotice testID="attendance-leave" title={t('attendance.leaveOnDay', { type: leaveName })} /> : null}
       <RecordFlags flags={flags ?? []} testID="attendance-flags" />
+      {late ? <InfoNotice testID="attendance-late-shift" title={t('attendance.lateShift.title', { date: dayLabel })} body={t('attendance.lateShift.body', { time: formatTime(new Date(late.until).toISOString(), i18n.language), date: dayLabel })} /> : null}
       {carried && att?.checkInAt ? (
-        <InfoNotice testID="attendance-open-earlier" title={t('attendance.openEarlierTitle', { date: dayLabel })} body={t('attendance.openEarlierBody', { time: formatTime(att.checkInAt, i18n.language), date: dayLabel })} />
+        <InfoNotice testID="attendance-open-earlier" title={t('attendance.openEarlierTitle', { date: dayLabel })} body={t('attendance.openEarlierBody', { time: formatTime(att.checkInAt, i18n.language), date: formatDay(new Date(att.checkInAt), i18n.language) })} />
       ) : null}
       {att?.checkOutAt && (flags ?? []).includes('AUTO_CHECKOUT') ? (
         <InfoNotice testID="attendance-auto-checkout" title={t('attendance.autoCheckoutTitle')} body={t('attendance.autoCheckoutBody', { time: formatTime(att.checkOutAt, i18n.language) })} />

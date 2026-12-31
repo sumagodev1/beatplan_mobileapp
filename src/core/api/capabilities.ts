@@ -3,7 +3,7 @@ import { sessionChanged, sessionNumber } from './refreshTurn';
 import { ApiError } from './types';
 
 /** 13.B7a-2: what the server says it takes (`bootstrap.capabilities`); an older server sends none. */
-export type ServerCapability = 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS' | 'FOR_USER_ID';
+export type ServerCapability = 'CLIENT_IDS' | 'DEVICE_CONSENT_TIME' | 'UNSENT_COUNTS' | 'FOR_USER_ID' | 'LATE_SHIFT_CHECK_IN';
 type Listed = Pick<Bootstrap, 'capabilities'> | null | undefined;
 
 export function serverCan(boot: Listed, capability: ServerCapability): boolean {

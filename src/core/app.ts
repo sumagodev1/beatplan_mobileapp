@@ -45,7 +45,7 @@ import { authenticateBiometric, getBiometricCapability, type BiometricKind, type
 import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { parseOrgSettings } from './calendar';
+import { parseCalendar as parseOrgCalendar, parseOrgSettings, shiftFromYesterday } from './calendar';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
@@ -3980,7 +3980,11 @@ export const actions = {
     assertFieldAction('attendance.mark');
     // P10-S1: an earlier day still open (night shift / left open past midnight) is checked out first — the server
     // refuses CONFLICT OPEN_DAY_EXISTS otherwise; never a silent return.
-    const { day: existing, today: date, carried } = await actions.workingDay();
+    const { day: working, today, carried } = await actions.workingDay();
+    // P11-M128: after midnight, for the shift that began yesterday: its day (the next night is then free)
+    const late = carried ? null : await actions.lateShift();
+    const existing = late ? late.day : working;
+    const date = late?.date ?? today;
     if (carried && existing) throw new ApiError('CONFLICT', 'Check out of your earlier day first', false, { reason: 'OPEN_DAY_EXISTS', date: existing.date, dayId: existing.id });
     if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     // Simulator round 4 H1: a row of today without a check-in is the server's placeholder (approved leave, a day closed
@@ -4132,6 +4136,23 @@ export const actions = {
     const open = await repos.attendance.openDay(today, me);
     if (open) return { day: open, today, carried: open.date < today };
     return { day: await repos.attendance.forDate(today, me), today, carried: false };
+  },
+  /**
+   * P11-M128: the running night shift of the day before, when it has no check-in yet: a check-in now is dated that day.
+   * Only for a server that takes it after its day close (else that day would answer DAY_CLOSED), and never over a leave,
+   * a day off or a correction of that day (the server keeps those).
+   */
+  async lateShift(): Promise<{ date: string; until: number; day: WithSync<Attendance> | null } | null> {
+    const boot = get().bootstrap;
+    if (!serverCan(boot, 'LATE_SHIFT_CHECK_IN')) return null;
+    const { day, today } = await actions.workingDay();
+    if (day?.checkInAt || (day && (await repos.attendance.extras(day.id)).source === 'CORRECTION')) return null;
+    const shift = shiftFromYesterday(parseOrgSettings(boot?.orgSettings), parseOrgCalendar(boot?.calendar), today, orgTimeZone(boot, get().me));
+    if (!shift || Date.now() >= shift.until) return null;
+    const before = await repos.attendance.forDate(shift.date, boot?.user.id ?? null);
+    if (!before) return { ...shift, day: null };
+    const x = await repos.attendance.extras(before.id);
+    return before.checkInAt || x.source !== 'JOB' || x.leaveTypeCode ? null : { ...shift, day: before };
   },
   /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {

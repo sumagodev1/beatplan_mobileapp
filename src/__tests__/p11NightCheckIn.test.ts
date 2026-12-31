@@ -3,7 +3,7 @@
  * settings are read before the check-in arrives: they know no shift and name the day off. Real stores, outbox and engine
  * (node:sqlite), mock server.
  */
-import '../testing/fixedClock'; // first: see the clock below
+import { shiftClockTo } from '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, api, useApp } from '../core/app';
 import type { TrackingConfig } from '../core/fieldwork/contract';
@@ -11,7 +11,6 @@ import { onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../c
 import { createMockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import { loadTrackingWindow } from '../core/tracking/sink';
-import { shiftClockTo } from '../testing/fixedClock';
 import { stopApp } from '../testing/stopApp';
 
 // A Saturday evening in the organization's time zone; Sunday is the day off.

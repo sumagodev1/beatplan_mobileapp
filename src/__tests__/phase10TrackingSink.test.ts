@@ -193,6 +193,18 @@ describe('a shift counts as one day (P11-B182; 26 December 2026 is a Saturday, t
     ['… it has not said it', cfg(NONE), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
     ['… it said it of another day', cfg({ ...NONE, decidedBy: { ...closes.decidedBy, date: '2026-12-25' } }), SAT, '2026-12-27T02:00', 'NOT_TRACKING_DAY'],
   ] as const)('%s', (_n, c, day, t, expected) => expect(run(c, day as never, t)).toBe(expected));
+  // Saturday and Sunday off, the row is Friday's, the check-in was made on Saturday evening
+  const saturdayOff = { active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime: iso('2026-12-26T20:05'), decidedBy: { date: '2026-12-26', trackingDay: false, until: null } };
+  const FRI = { date: '2026-12-25', checkInAt: iso('2026-12-26T20:00'), checkOutAt: null };
+  it.each([
+    ['no hours', NONE, '2026-12-26T21:00'], ['no hours', NONE, '2026-12-27T00:30'], ['no hours', NONE, '2026-12-27T03:30'],
+    ['hours over midnight', NIGHT, '2026-12-26T23:00'], ['hours over midnight', NIGHT, '2026-12-27T00:30'],
+  ] as const)('two days off in a row, a check-in of the first dated the day before, %s, without a network: nothing (%s %s)', (_n, hours, t) => {
+    for (const trackingDays of ['WORK_DAYS', 'MON_FRI']) expect(run(cfg({ ...hours, ...saturdayOff, trackingDays }), FRI as never, t)).toBe('NOT_TRACKING_DAY');
+    // with a network: the server's word of Sunday
+    const sundayOff = { ...saturdayOff, serverTime: iso('2026-12-27T00:05'), decidedBy: { date: '2026-12-27', trackingDay: false, until: null } };
+    if (t > '2026-12-27') expect(run(cfg({ ...hours, ...sundayOff, trackingDays: 'WORK_DAYS' }), FRI as never, t)).toBe('NOT_TRACKING_DAY');
+  });
   it('until when: the end of the hours; without hours the automatic closing, else midnight', () => {
     const until = (c: TrackingConfig) => recordingUntil(c, SAT, opts('2026-12-26T23:10'));
     expect(until(cfg(NIGHT))).toEqual({ until: ist('2026-12-27T06:00'), over: true });

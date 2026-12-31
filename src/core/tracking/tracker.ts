@@ -55,9 +55,12 @@ function shiftCounts(config: TrackingConfig, day: NonNullable<TrackDay>, now: { 
   const second = limited && start! > end! && now.time < end!;
   const before = day.date < now.date;
   // checked in on this very date and dated the day before: only the server knows whether that is still last night's shift
-  const checkedInToday = zonedParts(day.checkInAt ?? '', timeZone)?.date === now.date;
+  const checkIn = zonedParts(day.checkInAt ?? '', timeZone)?.date;
+  const checkedInToday = checkIn === now.date;
   const open = before && (now.ms <= closesAt(config, day) || (second && !checkedInToday && day.date === addDays(now.date, -1)));
   if (!limited && before && !counts(day.date)) return false; // the evening of a day off, into a working day
+  // … also when that evening's check-in is dated the working day before (two days off in a row: review of 5979fd9)
+  if (!limited && before && !open && checkIn && checkIn > day.date && !counts(checkIn)) return false;
   const date = second ? addDays(now.date, -1) : !limited && open ? day.date : now.date;
   return counts(date) && (date === now.date || (open && day.date <= date) || counts(now.date));
 }
