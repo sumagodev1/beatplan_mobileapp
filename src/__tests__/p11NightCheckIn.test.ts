@@ -110,3 +110,46 @@ it('checked in without a network, sent at 00:30 into the day off: the settings a
   await actions.syncNow(true);
   expect(order).toEqual([]);
 });
+
+/** The next readings wait until the test answers them, in the order they were asked. */
+function heldReadings() {
+  const answers: ((c: TrackingConfig) => void)[] = [];
+  (api.trackingConfig as jest.Mock).mockImplementation(() => new Promise<TrackingConfig>((ok) => { order.push('settings'); answers.push(ok); }));
+  return answers;
+}
+const until = async (done: () => boolean) => { for (let i = 0; i < 400 && !done(); i += 1) await new Promise((r) => setTimeout(r, 10)); };
+
+it('P11-M129: a reading that does not answer does not keep "Saved on this phone" on the screen', async () => {
+  await actions.attendanceCheckOut(LOC); // Saturday's shift, else it is still open
+  await actions.syncNow(true);
+  shiftClockTo('2026-12-28T10:00:00+05:30');
+  useApp.setState({ online: false });
+  await actions.attendanceCheckIn(LOC);
+  useApp.setState({ online: true, lastReport: null });
+  const answers = heldReadings();
+  const before = useApp.getState().dataVersion;
+  const sync = actions.syncNow(true);
+  await until(() => answers.length > 0);
+  expect(answers).toHaveLength(1);
+  expect(useApp.getState().lastReport?.pushed).toBeGreaterThan(0);
+  expect(useApp.getState().dataVersion).toBeGreaterThan(before);
+  answers[0]?.({ ...NIGHT });
+  await sync;
+});
+
+it('P11-M129: an answer asked for before the one in force is dropped, a later one is taken', async () => {
+  const answers = heldReadings();
+  const old = actions.refreshTrackingConfig();
+  const fresh = actions.refreshTrackingConfig();
+  await until(() => answers.length === 2);
+  answers[1]?.({ ...NIGHT, trackingStart: '21:00' });
+  await fresh;
+  answers[0]?.({ ...NIGHT, trackingStart: '20:00' });
+  expect((await old)?.trackingStart).toBe('21:00');
+  expect(useApp.getState().trackingConfig?.trackingStart).toBe('21:00');
+  const next = actions.refreshTrackingConfig();
+  await until(() => answers.length === 3);
+  answers[2]?.({ ...NIGHT, trackingStart: '19:00' });
+  await next;
+  expect(useApp.getState().trackingConfig?.trackingStart).toBe('19:00');
+});

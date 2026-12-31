@@ -1683,12 +1683,6 @@ export const actions = {
       await loadServerDays().catch(() => undefined);
       await requeueAfterDayCheckIn().catch(() => 0);
       const report = await engine.syncNow(sendOnly ? { force, pull: false } : { force });
-      // P11-M127: settings read before a waiting check-in arrived know no shift (after midnight into a day off they end
-      // the recording). Asked again now, not in the next minute: put away by then, Android starts nothing again.
-      if (checkInSent) {
-        checkInSent = false;
-        if (epoch === sessionEpoch) await actions.refreshTrackingConfig().catch(() => null);
-      }
       await reopenEarlyCheckOuts().catch(() => 0);
       // The session ended / changed during the run: report it, but record nothing for the next session.
       if (epoch !== sessionEpoch || report.skipped === 'PAUSED') return report;
@@ -1702,6 +1696,14 @@ export const actions = {
       // accepted (or sent) shows as soon as the push / pull is done.
       if (report.pushed || report.pulled) patch.dataVersion = get().dataVersion + 1;
       set(patch);
+      // P11-M127: settings read before a waiting check-in arrived know no shift (after midnight into a day off they end
+      // the recording). Asked again now, not in the next minute: put away by then, Android starts nothing again. Below
+      // set(patch) (P11-M129): an answer that does not come must not keep "Saved on this phone" on the screen.
+      if (checkInSent) {
+        checkInSent = false;
+        await actions.refreshTrackingConfig().catch(() => null);
+        if (epoch !== sessionEpoch) return report;
+      }
       // P11-C51: not after a run that failed (the server is not there now); the next push or heartbeat has the number
       if (pushLeftSome && !report.error) {
         pushLeftSome = false;
@@ -2954,16 +2956,22 @@ export const actions = {
     }
     if (!get().online) return get().trackingConfig;
     const epoch = sessionEpoch;
+    const asked = ++trackingConfigAsked;
+    // P11-M129: a slow answer that was asked for before the one in force knows less (a check-in sent since then).
+    const overtaken = () => epoch !== sessionEpoch || asked < trackingConfigApplied;
     try {
       trackingConfigReadAt = Date.now();
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
+      if (overtaken()) return get().trackingConfig;
+      trackingConfigApplied = asked;
       await applyTrackingConfig(fetched);
       trackingConfigReads += 1;
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
-      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
+      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED') && !overtaken()) {
+        trackingConfigApplied = asked;
         await applyTrackingConfig(null).catch(() => undefined);
         void actions.refreshRouteSharing();
       }
@@ -5199,6 +5207,9 @@ async function restoreFieldworkState() {
 let trackingConfigReadAt = 0;
 /** How often the server's answer arrived (a read that failed does not count). */
 let trackingConfigReads = 0;
+/** P11-M129: every reading has a number; `Applied` is the number of the one in force. Never reset: they only grow. */
+let trackingConfigAsked = 0;
+let trackingConfigApplied = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
