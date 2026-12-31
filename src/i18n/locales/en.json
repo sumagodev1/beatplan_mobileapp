@@ -1152,6 +1152,7 @@
     "tryAgainIn": "Try again in {{seconds}} s",
     "notNowAvailable": "Fingerprint or face cannot be used on this phone at the moment. Try again. If it stays like this, sign in with OTP or password.",
     "faceIdRefused": "Face ID is not available for Beatplan. Allow it in the iPhone's Settings under Beatplan, or sign in with OTP or password.",
+    "noPasscode": "This iPhone has no passcode, so Face ID and Touch ID don't work. Set a passcode in the iPhone's Settings, or sign in with OTP or password.",
     "goneTitle": "App lock is off",
     "goneBody": "No fingerprint or face is set up on this phone any more, so Beatplan opens without the lock. Set one up in the phone's settings, then turn the lock on again in your profile."
   },

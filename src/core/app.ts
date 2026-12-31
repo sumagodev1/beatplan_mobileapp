@@ -2307,6 +2307,7 @@ export const actions = {
       return 'disabled';
     }
     const result = await authenticateBiometric(labels);
+    if (result === 'success') noneSince = null; // something is set up: an earlier NONE was a moment
     if (epoch !== sessionEpoch) return 'cancelled'; // signed out meanwhile: not the next person's lock
     if (result === 'success') {
       await kv.setItem(KEYS.biometricEnabled, '1');
@@ -2326,6 +2327,7 @@ export const actions = {
   async unlock(labels: BiometricLabels): Promise<BiometricResult | 'off'> {
     const turn = lockTurn;
     const result = await authenticateBiometric(labels);
+    if (result === 'success') noneSince = null; // something is set up: an earlier NONE was a moment
     // P11-M134: "not available" is no key. Only when the phone surely has nothing set up any more, the lock is switched off.
     const none = result === 'unavailable' && noneForSure(await getBiometricCapability());
     if (result !== 'success' && !none) return result;

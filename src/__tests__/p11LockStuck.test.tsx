@@ -334,6 +334,38 @@ describe('P11-M134: "not available" is no key', () => {
     await asked();
     expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
   });
+  it('iPhone, the phone has no code any more: locked, and said what to do', async () => {
+    RN.Platform.OS = 'ios';
+    Object.assign(mockPhone, { ios: true, enrolled: false, hardware: false, level: 0 });
+    render(<Unlock />);
+    await pass(0);
+    await answer({ success: false, error: 'passcode_not_set' });
+    await pass(0);
+    stays('biometric.noPasscode');
+  });
+  it.each(['unlock', 'setBiometricEnabled'] as const)('Android, NONE for a moment, then a success (%s), hours later NONE for a moment: the lock stays', async (how) => {
+    const refresh = () => act(async () => void (await actions.refreshBiometric()));
+    await refresh(); // nothing remembered from the test before
+    Object.assign(mockPhone, { enrolled: false, exact: 'NONE' });
+    await refresh();
+    Object.assign(mockPhone, { enrolled: true, exact: 'SOME' });
+    let done: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      const labels = { prompt: 'p', cancel: 'c', fallback: 'f' };
+      done = how === 'unlock' ? actions.unlock(labels) : actions.setBiometricEnabled(true, labels);
+      await jest.advanceTimersByTimeAsync(LOCK_POLICY.promptSettleMs);
+    });
+    await answer({ success: true });
+    await expect(done).resolves.toBe('success');
+    await pass(3 * 3600_000);
+    Object.assign(mockPhone, { enrolled: false, exact: 'NONE' });
+    await refresh();
+    expect(useApp.getState()).toMatchObject({ lockGone: false, biometric: { enabled: true } });
+    // said again later without a success in between: certain
+    await pass(LOCK_POLICY.noneAgainAfterMs);
+    await refresh();
+    expect(useApp.getState()).toMatchObject({ lockGone: true, biometric: { enabled: false } });
+  });
   it('iPhone, Face ID not available (also: refused for this app in the settings), or only for a moment: locked', async () => {
     RN.Platform.OS = 'ios';
     Object.assign(mockPhone, { ios: true, enrolled: false, hardware: false });

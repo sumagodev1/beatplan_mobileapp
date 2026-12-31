@@ -117,6 +117,7 @@ function Locked() {
       return setError(t('biometric.lockout'));
     }
     if (result === 'cancelled') return;
+    if (result === 'noPasscode') return setError(t('biometric.noPasscode'));
     if (result === 'unavailable') return setError(t(Platform.OS === 'ios' && kind !== 'fingerprint' ? 'biometric.faceIdRefused' : 'biometric.notNowAvailable'));
     const n = attempts + 1;
     setAttempts(n);

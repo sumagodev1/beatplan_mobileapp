@@ -112,3 +112,18 @@ describe('the plain cover while the list shows the app live (P11-M123); what is 
     expect(src).toMatch(/if \(!on\) uncover\(\)/);
   });
 });
+it('the lock check uses the biometric library in the version of expo-local-authentication, which brings what that library needs', () => {
+  const line = (p: string) => {
+    const found = readFileSync(`${root}/${p}/android/build.gradle`, 'utf8').split('\n').filter((l) => l.includes('androidx.biometric:biometric:'));
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+  const ours = line('modules/recents-cover');
+  const expos = line('node_modules/expo-local-authentication');
+  const version = (l: string) => /androidx\.biometric:biometric:([^"':]+)["']/.exec(l)?.[1];
+  expect(version(expos)).toBeTruthy();
+  expect(version(ours)).toBe(version(expos));
+  // ours takes the library alone, so Expo's line must bring it with everything it needs
+  expect(expos).toMatch(/^\s*(implementation|api)\b/);
+  expect(expos).not.toMatch(/transitive|compileOnly/);
+});

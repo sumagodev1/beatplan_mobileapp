@@ -8,7 +8,8 @@ export type BiometricKind = 'face' | 'fingerprint' | 'iris' | 'generic';
 export type Enrolment = 'SOME' | 'NONE' | 'UNKNOWN';
 /** `available`: can be used right now. */
 export type BiometricCapability = { available: boolean; kind: BiometricKind; enrolment?: Enrolment };
-export type BiometricResult = 'success' | 'cancelled' | 'fallback' | 'lockout' | 'unavailable' | 'failed';
+/** `noPasscode` (iPhone only): the phone has no code, without which Face ID and Touch ID do not work. */
+export type BiometricResult = 'success' | 'cancelled' | 'fallback' | 'lockout' | 'unavailable' | 'noPasscode' | 'failed';
 
 /** Thin wrapper over expo-local-authentication so the rest of the app (and tests) never touch the module. */
 export async function getBiometricCapability(): Promise<BiometricCapability> {
@@ -92,8 +93,9 @@ export async function authenticateBiometric(labels: { prompt: string; cancel: st
       // no word of its own that nothing is set up: the caller asks for the enrolment (P11-M134)
       case 'not_enrolled':
       case 'not_available':
-      case 'passcode_not_set':
         return 'unavailable';
+      case 'passcode_not_set':
+        return 'noPasscode';
       default:
         return 'failed';
     }
