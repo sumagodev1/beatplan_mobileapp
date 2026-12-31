@@ -106,6 +106,9 @@ describe('the tap', () => {
     expect(targetSubject({ subjectKind: 'USER', subjectId: 'other' }, ME)).toBe('PERSON');
     expect(targetSubject({ subjectKind: 'USER', subjectId: 'other' }, undefined)).toBe('PERSON');
     expect(targetSubject({ subjectKind: 'NODE', subjectId: ME }, ME)).toBe('AREA');
+    // half a subject, or a kind of a newer server: never my own, unless the id says so
+    expect([{ subjectKind: 'USER' }, { subjectKind: 'TEAM' }, { subjectKind: 'TEAM', subjectId: 'x' }].map((p) => targetSubject(p, ME))).toEqual(['UNKNOWN', 'UNKNOWN', 'UNKNOWN']);
+    expect(targetSubject({ subjectKind: 'TEAM', subjectId: ME }, ME)).toBe('MINE');
   });
 });
 
@@ -133,11 +136,36 @@ describe('my own target', () => {
     await act(async () => void fireEvent.press(screen.getByTestId('targets-kind-WEEK')));
     expect(screen.queryByTestId('targets-earlier')).toBeNull();
   });
-  it.each(['MONTH', 'WEEK'])('one of the two answers failed (%s): nothing is claimed about the period', async (bad) => {
+  it.each(['MONTH', 'WEEK'])('one of the two answers failed (%s): the period could not be checked, and that is said', async (bad) => {
     asked.mockImplementation(async (kind) => (kind === bad ? { cached: kept(kind), error: new ApiError('NETWORK_ERROR', 'x', true) } : { cached: kept(kind) }));
     await mine('per-old');
     expect(screen.queryByTestId('targets-earlier')).toBeNull();
+    expect(screen.getByTestId('targets-unchecked')).toHaveTextContent(i18n.t('targetNotice.unchecked'));
     expect(screen.getByTestId('target-row-VISIT')).toBeTruthy();
+    await act(async () => void fireEvent.press(screen.getByTestId('targets-kind-WEEK')));
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
+  });
+  it.each(['en', 'hi', 'mr'])('offline and neither kept period is the one of the notice (%s): said; online again it is looked up', async (lng) => {
+    await act(async () => void (await i18n.changeLanguage(lng)));
+    useApp.setState({ online: false });
+    asked.mockImplementation(async (kind) => ({ cached: { data: { ...wire(kind), periodId: 'before' }, fetchedAt: 1 }, error: new ApiError('NETWORK_ERROR', 'Offline', true) }));
+    await mine('per-WEEK');
+    expect(chosen()).toBe('MONTH');
+    expect(screen.getByTestId('targets-unchecked')).toHaveTextContent(i18n.t('targetNotice.unchecked'));
+    asked.mockImplementation(async (kind) => ({ cached: kept(kind) }));
+    await act(async () => useApp.setState({ online: true }));
+    expect(chosen()).toBe('WEEK');
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
+  });
+  it('online again and the period is over: that is said instead', async () => {
+    useApp.setState({ online: false });
+    asked.mockImplementation(async (kind) => ({ cached: kept(kind), error: new ApiError('NETWORK_ERROR', 'Offline', true) }));
+    await mine('per-old');
+    expect(screen.getByTestId('targets-unchecked')).toBeTruthy();
+    asked.mockImplementation(async (kind) => ({ cached: kept(kind) }));
+    await act(async () => useApp.setState({ online: true }));
+    expect(screen.getByTestId('targets-earlier')).toBeTruthy();
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
   });
   it('offline: the kept week is found; with nothing kept the screen says so', async () => {
     useApp.setState({ online: false });
@@ -147,6 +175,7 @@ describe('my own target', () => {
     asked.mockResolvedValue({ cached: null, error: new ApiError('NETWORK_ERROR', 'Offline', true) });
     await mine('per-WEEK');
     expect(screen.getByText(i18n.t('targets.offlineEmpty'))).toBeTruthy();
+    expect(screen.queryByTestId('targets-unchecked')).toBeNull();
     expect(screen.queryByTestId('targets-earlier')).toBeNull();
   });
 });
@@ -172,6 +201,13 @@ describe('somebody else\'s target', () => {
     expect(screen.getByTestId('targets-other-text')).toHaveTextContent(new RegExp({ en: 'Region', hi: 'रीजन', mr: 'रीजन' }[lng]!));
     expect(screen.getByTestId('targets-other-text')).not.toHaveTextContent(/\{\{|_obl/);
     act(() => setTenantTerminology({}));
+  });
+  it.each(['en', 'hi', 'mr'])('a person without an id (%s): it is not known whose, no figures of mine, no person to open', async (lng) => {
+    await act(async () => void (await i18n.changeLanguage(lng)));
+    await open({ periodId: 'per-MONTH', subjectKind: 'USER' });
+    expect(screen.getByTestId('targets-other-text')).toHaveTextContent(new RegExp(i18n.t('targetNotice.unknown')));
+    expect(asked).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('targets-other-person')).toBeNull();
   });
   it('an area: said, no person to open', async () => {
     await open({ periodId: 'per-MONTH', subjectKind: 'NODE', subjectId: 'node-1' });

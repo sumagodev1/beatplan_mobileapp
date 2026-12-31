@@ -12,7 +12,7 @@ type Tree = { [k: string]: string | Tree };
 const flat = (t: Tree, at = ''): [string, string][] => Object.entries(t).flatMap(([k, v]) => (typeof v === 'string' ? [[at + k, v] as [string, string]] : flat(v, `${at}${k}.`)));
 const WEB = /\bweb\b|वेब/i;
 /** About the browser itself; the server says the phone is not this person's channel (then the web is); the screen asks first. */
-const ASKED_ELSEWHERE = ['gate.webLiveBody', 'errors.CHANNEL_NOT_ALLOWED', 'accountState.CHANNEL_NOT_ALLOWED.body', 'insights.previousWebOnly', 'insights.openReports'];
+const ASKED_ELSEWHERE = ['gate.webLiveBody', 'errors.CHANNEL_NOT_ALLOWED', 'accountState.CHANNEL_NOT_ALLOWED.body', 'insights.previousWebOnly', 'insights.openReports', 'targetNotice.web'];
 
 afterEach(() => setWebSignIn(true));
 

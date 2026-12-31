@@ -109,10 +109,13 @@ export function parseMyTargets(v: unknown): MyTargets | null {
   return r.success ? r.data : null;
 }
 
-/** Whose targets a notice is about (its link, P11-M137). Without a subject (an older notice): one's own. */
-export function targetSubject(p: { subjectKind?: string; subjectId?: string }, me: string | null | undefined): 'MINE' | 'PERSON' | 'AREA' {
+export type TargetSubject = 'MINE' | 'PERSON' | 'AREA' | 'UNKNOWN';
+/** Whose targets a notice is about (its link, P11-M137). Without any subject (an older notice): one's own. Half a subject, or a kind the phone does not know, is never taken for one's own. */
+export function targetSubject(p: { subjectKind?: string; subjectId?: string }, me: string | null | undefined): TargetSubject {
   if (p.subjectKind === 'NODE') return 'AREA';
-  return !p.subjectId || p.subjectId === me ? 'MINE' : 'PERSON';
+  if (!p.subjectId) return p.subjectKind ? 'UNKNOWN' : 'MINE';
+  if (p.subjectId === me) return 'MINE';
+  return !p.subjectKind || p.subjectKind === 'USER' ? 'PERSON' : 'UNKNOWN';
 }
 
 /** The cached answer per period kind, with the time the phone fetched it. */

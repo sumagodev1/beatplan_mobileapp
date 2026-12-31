@@ -9,7 +9,7 @@ import { actions, useApp } from '../core/app';
 import { demoBootstrap, demoOrgSettings } from '../core/api/mockData';
 import { lessDec } from '../core/insights/decimal';
 import type { KpiValue } from '../core/insights/kpi';
-import { baseText, fullValue, tileValue, type FigureCtx } from '../core/insights/tile';
+import { baseText, fullValue, tileFigure, tileValue, type FigureCtx } from '../core/insights/tile';
 import { achievementTone, barPercent, formatAchievement, parseMyTargets, shownFigures, TARGET_UNITS } from '../core/targets';
 import i18n, { LOCALE_TAG } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
@@ -96,7 +96,12 @@ describe.each(LANGS)('My targets, %s', (lng) => {
     expect(c.pct).toBe('99.98%');
     expect((await card('DURATION', 45, 60)).actual).toBe(i18n.t('insights.unit.minutes', { m: 45 }));
   });
+  it('the same words as the notice (server 6697402, formatFigure) for the same numbers', async () => {
+    const said = { en: ['119.99 km', '39 h 59 min', '45 min'], hi: ['119.99 कि.मी.', '39 घंटे 59 मिनट', '45 मिनट'], mr: ['119.99 कि.मी.', '39 तास 59 मिनिटे', '45 मिनिटे'] }[lng];
+    expect([(await card('DISTANCE', 119.99, 120)).actual, (await card('DURATION', 2399.6, 2400)).actual, (await card('DURATION', 45, 60)).actual]).toEqual(said);
+  });
   it('percent, money, count, and a unit the phone does not know', async () => {
+    expect(await card('CURRENCY', 999.6, 1000)).toEqual({ target: '₹1,000', actual: '₹999.60', gap: '₹0.40', pct: '99.96%', bar: 99 });
     expect(await card('PERCENT', 59.6, 60)).toMatchObject({ target: '60%', actual: '59.6%', gap: '0.4%', pct: '99.3%' });
     expect(await card('PERCENT', 59.96, 60)).toMatchObject({ target: '60%', actual: '59.96%', gap: '0.04%', pct: '99.9%' });
     expect(await card('CURRENCY', 4999999.99, 5000000)).toEqual({ target: '₹50,00,000', actual: '₹49,99,999.99', gap: '₹0.01', pct: '99.99%', bar: 99 });
@@ -123,7 +128,10 @@ describe.each(LANGS)('My targets, %s', (lng) => {
     // as before: reached, far away, without a base
     expect(tileValue(v('100.00', '120.00', '120.00'), ctx)).toBe('100.0 %');
     expect(tileValue(v('63.15', '12.00', '19.00'), ctx)).toBe('63.2 %');
-    expect(tileValue({ value: '99.96', unit: 'PERCENT' }, ctx)).toBe('100.0 %');
+    // "Before" and "changed after closure" have no base: one decimal, below 100 rounded down
+    expect(['99.96', '99.95', '99.94', '100.00', '100.04', '-99.96'].map((n) => tileFigure(n, 'PERCENT', ctx))).toEqual(['99.9 %', '99.9 %', '99.9 %', '100.0 %', '100.0 %', '-100.0 %']);
+    const min = (value: string) => tileValue(v(value, '2399.60', '2400.00', 'DURATION'), ctx);
+    expect(['0.40', '0.49', '0.50', '0.00'].map(min)).toEqual([i18n.t('insights.unit.underMinute'), i18n.t('insights.unit.underMinute'), i18n.t('insights.unit.minutes', { m: '1' }), i18n.t('insights.unit.minutes', { m: '0' })]);
     expect(baseText(v('63.15', '12.00', '19.00'), ctx)).toBe(i18n.t('insights.base', { part: '12', total: '19' }));
     render(<KpiTile web kpi={{ code: 'k', label: 'K', direction: 'UP', definitionVersion: 1, ...near }} currency="INR" />);
     expect(screen.getByTestId('kpi-k-value')).toHaveTextContent('99.97 %');

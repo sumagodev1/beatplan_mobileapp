@@ -29,8 +29,11 @@ function money(value: string, ctx: FigureCtx): string {
 /** A figure on a tile ("63.2 %", "19", "1 h 45 min", "₹2,400.75"). */
 export function tileFigure(value: string, unit: KpiUnit, ctx: FigureCtx): string {
   switch (unit) {
-    case 'PERCENT':
-      return ctx.t('insights.unit.percent', { n: localizeDec(shorten(value, 1), ctx.tag) });
+    case 'PERCENT': {
+      // below 100 it never reads "100.0 %"
+      const n = shorten(value, 1);
+      return ctx.t('insights.unit.percent', { n: localizeDec(lessDec(value, '100') && !lessDec(n, '100') ? '99.9' : n, ctx.tag) });
+    }
     case 'DISTANCE':
       return ctx.t('insights.unit.distance', { n: localizeDec(shorten(value, 1), ctx.tag) });
     case 'COUNT':
@@ -68,6 +71,7 @@ export function tileValue(v: Based & { value: string; unit: KpiUnit }, ctx: Figu
     if (v.unit === 'PERCENT' && !lessDec(shorten(value, 1), '100')) return fullFigure(value, v.unit, ctx);
     // the gap of a missed target: "0.04", not "0"
     if ((v.unit === 'COUNT' || v.unit === 'DISTANCE') && /[1-9]/.test(value) && !/[1-9]/.test(shorten(value, 1))) return fullFigure(value, v.unit, ctx);
+    if (v.unit === 'DURATION' && lessDec('0', value) && !/[1-9]/.test(shorten(value, 0))) return ctx.t('insights.unit.underMinute');
   }
   return tileFigure(value, v.unit, ctx);
 }

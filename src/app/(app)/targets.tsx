@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp, useOrgToday } from '../../core/app';
 import { canViewTargets, gateAllows, hasAnyPermission, webChannelAllowed } from '../../core/authz';
 import { TEAM_FIGURES_PERMISSIONS } from '../../core/insights/teamFigures';
-import { targetSubject, type TargetPeriodKind } from '../../core/targets';
+import { targetSubject, type TargetPeriodKind, type TargetSubject } from '../../core/targets';
 import { formatDate, formatDateTime } from '../../i18n';
 import { Body, Button, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader } from '../../ui/components';
 import { useErrorText } from '../../ui/hooks';
@@ -47,16 +47,17 @@ export default function TargetsRoute() {
   );
 }
 
+const WHOSE = { PERSON: 'targetNotice.person', AREA: 'targetNotice.area', UNKNOWN: 'targetNotice.unknown' } as const;
 const goBack = () => (router.canGoBack() ? router.back() : goHome());
 
-function SomebodyElses({ about, userId, onMine }: { about: 'PERSON' | 'AREA'; userId?: string; onMine: () => void }) {
+function SomebodyElses({ about, userId, onMine }: { about: Exclude<TargetSubject, 'MINE'>; userId?: string; onMine: () => void }) {
   const { t } = useTranslation();
   const web = useApp((s) => webChannelAllowed(s.bootstrap) && hasAnyPermission(s.bootstrap, ['target.record.view']));
   const person = useApp((s) => about === 'PERSON' && !!userId && isNavScreenAllowed('team', s.bootstrap));
   const team = useApp((s) => about === 'AREA' && gateAllows(s.bootstrap, TEAM_FIGURES_PERMISSIONS));
   return (
     <Screen testID="targets-other" header={<ScreenHeader title={t('targets.short')} onBack={goBack} backTestID="targets-back" />}>
-      <InfoNotice testID="targets-other-text" title={t(about === 'AREA' ? 'targetNotice.area' : 'targetNotice.person')} body={t(web ? 'targetNotice.web' : 'targetNotice.onlyNotice')} />
+      <InfoNotice testID="targets-other-text" title={t(WHOSE[about])} body={t(web ? 'targetNotice.web' : 'targetNotice.onlyNotice')} />
       {person ? (
         <Button testID="targets-other-person" title={t('targetNotice.openPerson')} onPress={() => router.push({ pathname: '/(app)/team/member/[userId]', params: { userId: userId! } })} />
       ) : null}
@@ -74,9 +75,18 @@ function Targets({ periodId }: { periodId?: string }) {
   const [kind, setKind] = useState<TargetPeriodKind>('MONTH');
   const { cached, error, loading, reload } = useMyTargets(kind);
   const data = cached?.data ?? null;
-  // The period of the notice is this month, else this week, else one that is over (said only when the server has answered both).
-  const [looking, setLooking] = useState<'MONTH' | 'WEEK' | 'EARLIER' | null>(periodId ? 'MONTH' : null);
+  // The period of the notice is this month, else this week, else one that is over. That is said only when the server has
+  // answered both; with an answer missing (offline) it is UNSURE, and looked up again once the phone is online.
+  const [looking, setLooking] = useState<'MONTH' | 'WEEK' | 'EARLIER' | 'UNSURE' | null>(periodId ? 'MONTH' : null);
   const [sure, setSure] = useState(true);
+  const [wasOffline, setWasOffline] = useState(false);
+  if (looking === 'UNSURE' && wasOffline === online) {
+    setWasOffline(!online);
+    if (online) {
+      setSure(true);
+      setLooking('MONTH');
+    }
+  }
   if ((looking === 'MONTH' || looking === 'WEEK') && !loading) {
     const answered = online && !error && !!data;
     if (data?.periodId === periodId) setLooking(null);
@@ -86,7 +96,7 @@ function Targets({ periodId }: { periodId?: string }) {
       setLooking('WEEK');
     } else {
       setKind('MONTH');
-      setLooking(sure && answered ? 'EARLIER' : null);
+      setLooking(sure && answered ? 'EARLIER' : 'UNSURE');
     }
   }
   const today = useOrgToday();
@@ -133,6 +143,7 @@ function Targets({ periodId }: { periodId?: string }) {
           ]}
         />
         {looking === 'EARLIER' ? <InfoNotice testID="targets-earlier" title={t('targetNotice.earlier')} /> : null}
+        {looking === 'UNSURE' && data ? <InfoNotice testID="targets-unchecked" title={t('targetNotice.unchecked')} /> : null}
         {body}
       </ScrollView>
     </Screen>

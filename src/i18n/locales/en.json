@@ -1873,7 +1873,8 @@
       "percent": "{{n}} %",
       "distance": "{{n}} km",
       "duration": "{{h}} h {{m}} min",
-      "minutes": "{{m}} min"
+      "minutes": "{{m}} min",
+      "underMinute": "less than 1 min"
     }
   },
   "tracking": {
@@ -3243,6 +3244,8 @@
     "onlyNotice": "The app has no more about it than the notification says.",
     "openPerson": "Open this person's day",
     "mine": "Show my targets",
-    "earlier": "The notification was about an earlier period. These are the current figures."
+    "earlier": "The notification was about an earlier period. These are the current figures.",
+    "unchecked": "The notification may be about another period. The app can't check that right now.",
+    "unknown": "The app can't tell whose targets this notification is about. It shows only your own targets."
   }
 }
