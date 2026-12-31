@@ -1149,7 +1149,10 @@
     "signInAgainUnknown": "It could not be checked whether everything on this phone was sent.",
     "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later.",
     "lockoutHelp": "Wait a little and try again. If it still does not work, lock this phone, unlock it with its PIN, pattern or password, and open Beatplan again. You stay signed in and your work goes on.",
-    "tryAgainIn": "Try again in {{seconds}} s"
+    "tryAgainIn": "Try again in {{seconds}} s",
+    "notNowAvailable": "Fingerprint or face cannot be used on this phone at the moment. Try again. If it stays like this, sign in with OTP or password.",
+    "goneTitle": "App lock is off",
+    "goneBody": "No fingerprint or face is set up on this phone any more, so Beatplan opens without the lock. Set one up in the phone's settings, then turn the lock on again in your profile."
   },
   "previousUser": {
     "title": "Unsynced work from another user",

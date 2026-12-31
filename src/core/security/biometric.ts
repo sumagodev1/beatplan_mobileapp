@@ -1,20 +1,26 @@
+import { requireOptionalNativeModule } from 'expo';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Platform } from 'react-native';
 import { LOCK_POLICY } from './lockPolicy';
 
 export type BiometricKind = 'face' | 'fingerprint' | 'iris' | 'generic';
-export type BiometricCapability = { available: boolean; kind: BiometricKind };
+/** Is a fingerprint or face set up on the phone? NONE only when that is certain; UNKNOWN: no answer, or the sensor cannot be used now. */
+export type Enrolment = 'SOME' | 'NONE' | 'UNKNOWN';
+/** `available`: can be used right now. */
+export type BiometricCapability = { available: boolean; kind: BiometricKind; enrolment?: Enrolment };
 export type BiometricResult = 'success' | 'cancelled' | 'fallback' | 'lockout' | 'unavailable' | 'failed';
 
 /** Thin wrapper over expo-local-authentication so the rest of the app (and tests) never touch the module. */
 export async function getBiometricCapability(): Promise<BiometricCapability> {
-  if (Platform.OS === 'web') return { available: false, kind: 'generic' };
+  if (Platform.OS === 'web') return { available: false, kind: 'generic', enrolment: 'UNKNOWN' };
+  let enrolment: Enrolment = 'UNKNOWN';
   try {
     const [hardware, enrolled] = await Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]);
-    if (!hardware || !enrolled) return { available: false, kind: 'generic' };
+    enrolment = enrolled ? 'SOME' : await surelyNone(hardware);
+    if (!hardware || !enrolled) return { available: false, kind: 'generic', enrolment };
     const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
     // Android lists what the phone could do, not what was set up: with more than one the name stays general.
-    if (Platform.OS === 'android' && new Set(types).size > 1) return { available: true, kind: 'generic' };
+    if (Platform.OS === 'android' && new Set(types).size > 1) return { available: true, kind: 'generic', enrolment };
     const kind: BiometricKind = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
       ? 'face'
       : types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)
@@ -22,14 +28,36 @@ export async function getBiometricCapability(): Promise<BiometricCapability> {
         : types.includes(LocalAuthentication.AuthenticationType.IRIS)
           ? 'iris'
           : 'generic';
-    return { available: true, kind };
+    return { available: true, kind, enrolment };
   } catch {
-    return { available: false, kind: 'generic' };
+    return { available: false, kind: 'generic', enrolment };
   }
+}
+
+/**
+ * "Not enrolled" of expo-local-authentication 58.0.3 can also mean that the sensor cannot be used now.
+ * iPhone: `hardware` is false then (not available, also when Face ID was refused for this app in the settings), so with
+ * it nothing is set up, or the phone has no code any more. Android: only our own module gets the system's exact answer.
+ */
+async function surelyNone(hardware: boolean): Promise<Enrolment> {
+  if (Platform.OS === 'ios') {
+    // asked again: the two answers before may stem from different moments
+    if (!hardware || (await LocalAuthentication.isEnrolledAsync()) || !(await LocalAuthentication.hasHardwareAsync())) return 'UNKNOWN';
+    return 'NONE';
+  }
+  // a build from before this has no such function
+  const native = requireOptionalNativeModule<{ enrolment?(): Promise<string> }>('RecentsCover');
+  return (await native?.enrolment?.().catch(() => 'UNKNOWN')) === 'NONE' ? 'NONE' : 'UNKNOWN';
 }
 
 let asked = 0;
 let unanswered = false;
+/** The question that is still open is not wanted any more: its answer counts as none. */
+export async function takeBackQuestion(): Promise<void> {
+  if (!unanswered) return;
+  asked++;
+  if (Platform.OS === 'android') await LocalAuthentication.cancelAuthenticate().catch(() => undefined);
+}
 
 /**
  * P11-M131. Android drops a question that comes while the app is being hidden, without an answer; expo-local-authentication
@@ -63,6 +91,7 @@ export async function authenticateBiometric(labels: { prompt: string; cancel: st
         return 'fallback';
       case 'lockout':
         return 'lockout';
+      // no word of its own that nothing is set up: the caller asks for the enrolment (P11-M134)
       case 'not_enrolled':
       case 'not_available':
       case 'passcode_not_set':

@@ -15,5 +15,7 @@ android {
 }
 
 dependencies {
+  // the version of expo-local-authentication (58.0.3)
+  implementation "androidx.biometric:biometric:1.2.0-alpha04"
   testImplementation 'junit:junit:4.13.2'
 }

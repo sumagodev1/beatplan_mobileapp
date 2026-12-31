@@ -41,13 +41,15 @@ export const LOCK_POLICY: Readonly<LockPolicy> = {
 
 export type LockInputs = {
   signedIn: boolean;
+  /**
+   * Whether the sensor can be used right now does not count: a sensor that is not available must not open the app
+   * (P11-M134). When the phone surely has no fingerprint or face any more, the lock is switched off (core/app.ts).
+   */
   biometricEnabled: boolean;
-  /** Hardware present AND enrolled right now (enrolment can be removed in OS settings). */
-  biometricAvailable: boolean;
 };
 
 export function lockApplies(i: LockInputs) {
-  return i.signedIn && i.biometricEnabled && i.biometricAvailable;
+  return i.signedIn && i.biometricEnabled;
 }
 
 export function shouldLockOnColdStart(i: LockInputs, policy: Pick<LockPolicy, 'requireOnColdStart'> = LOCK_POLICY): boolean {

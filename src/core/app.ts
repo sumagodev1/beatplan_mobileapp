@@ -41,7 +41,7 @@ import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatab
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
-import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
+import { authenticateBiometric, getBiometricCapability, takeBackQuestion, type BiometricKind, type BiometricResult } from './security/biometric';
 import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
@@ -186,6 +186,8 @@ type AppStore = {
   profileConfirmQueued: boolean;
   biometric: { available: boolean; kind: BiometricKind; enabled: boolean };
   biometricOfferPending: boolean;
+  /** The lock was switched off because the phone has no fingerprint or face any more; until the person has read it. */
+  lockGone: boolean;
   /** Biometric app lock is showing (MB-04). */
   locked: boolean;
   /**
@@ -357,6 +359,7 @@ export const useApp = create<AppStore>(() => ({
   needsProfileConfirm: false,
   profileConfirmQueued: false,
   biometric: { available: false, kind: 'generic', enabled: false },
+  lockGone: false,
   biometricOfferPending: false,
   locked: false,
   covered: false,
@@ -511,6 +514,13 @@ let deviceId: string | null = null;
 let backgroundedAt: number | null = null;
 /** Counts up each time the lock is due: an answer to a question of an earlier lock opens nothing (P11-M131). */
 let lockTurn = 0;
+/** Stored in place of on / off: the lock was switched off by itself, and the person has not read it yet. */
+const LOCK_GONE = 'GONE';
+/** The phone has no fingerprint or face any more: nothing could ever open the lock. The person is told (P11-M134). */
+async function switchLockOff() {
+  useApp.setState((s) => ({ biometric: { ...s.biometric, enabled: false }, locked: false, lockGone: true }));
+  await kv.setItem(KEYS.biometricEnabled, LOCK_GONE).catch(() => undefined);
+}
 let lastHeartbeatAt: number | null = null;
 /** Idempotency key of the current sign-in's device registration (same key on every retry of that sign-in). */
 let registerKey: string | null = null;
@@ -1435,7 +1445,9 @@ export const actions = {
         ]);
       }
     }
-    const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };
+    const gone = signedIn && bioOn === '1' && cap.enrolment === 'NONE';
+    if (gone) await kv.setItem(KEYS.biometricEnabled, LOCK_GONE).catch(() => undefined);
+    const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' && !gone };
     set({
       orgCode: org,
       // Review L14: cached copies are validated too (an older build's or a damaged summary never crashes Profile).
@@ -1455,7 +1467,8 @@ export const actions = {
       profileConfirmQueued: signedIn && !!queuedOwnConfirm,
       disclosureQueued: signedIn && !!queuedOwnDisclosure,
       biometric,
-      locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
+      lockGone: signedIn && (gone || bioOn === LOCK_GONE),
+      locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
       authNotice: signedIn || notice?.code === 'SIGN_IN_INCOMPLETE' ? null : notice,
       dayLeftOpen: signedIn ? null : await kv.getItem(KEYS.dayLeftOpen).catch(() => null),
@@ -1550,7 +1563,7 @@ export const actions = {
       }
       // F5: the app leaves the foreground — with the app lock on, nothing of the content stays visible
       const s = get();
-      if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available })) set({ covered: true });
+      if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled })) set({ covered: true });
     } else if (st === 'active') {
       void actions.onResume();
     }
@@ -1570,7 +1583,7 @@ export const actions = {
     // Review of b55c2cf (A): a start in the background left the check of the database key for now.
     if (typeof checkDatabaseKeyIfWaiting === 'function') void checkDatabaseKeyIfWaiting().catch(() => undefined);
     const s = get();
-    const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
+    const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled };
     if (shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) {
       lockTurn++;
       if (!s.locked) set({ locked: true });
@@ -1580,7 +1593,7 @@ export const actions = {
     if (get().covered) set({ covered: false });
     backgroundedAt = null;
     // Enrolment may have changed in OS settings while we were away.
-    void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
+    void actions.refreshBiometric();
     void actions.checkGate();
     if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined).then(refreshGpsCounts);
     if (get().online && get().session === 'signedIn') {
@@ -1879,7 +1892,7 @@ export const actions = {
         session: 'signedIn',
         needsProfileConfirm,
         profileConfirmQueued: !!queued,
-        biometric: { available: cap.available, kind: cap.kind, enabled: enabled && cap.available },
+        biometric: { available: cap.available, kind: cap.kind, enabled: enabled && cap.enrolment !== 'NONE' },
         biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
         locked: false,
         authNotice: null,
@@ -2266,16 +2279,26 @@ export const actions = {
   async refreshBiometric() {
     const cap = await getBiometricCapability();
     set((s) => ({ biometric: { ...s.biometric, available: cap.available, kind: cap.kind } }));
+    if (cap.enrolment === 'NONE' && get().session === 'signedIn' && get().biometric.enabled) await switchLockOff();
     return cap;
+  },
+  /** The person has read that the lock is off. */
+  async lockGoneRead() {
+    set({ lockGone: false });
+    if ((await kv.getItem(KEYS.biometricEnabled).catch(() => null)) === LOCK_GONE) await kv.setItem(KEYS.biometricEnabled, '0');
   },
   /** Turning ON requires one successful scan, so nobody enables it on someone else's face. */
   async setBiometricEnabled(on: boolean, labels: BiometricLabels): Promise<BiometricResult | 'disabled'> {
+    const epoch = sessionEpoch;
     if (!on) {
+      // a success that comes late must not switch it on again
+      if (typeof takeBackQuestion === 'function') await takeBackQuestion();
       await kv.setItem(KEYS.biometricEnabled, '0');
       set((s) => ({ biometric: { ...s.biometric, enabled: false } }));
       return 'disabled';
     }
     const result = await authenticateBiometric(labels);
+    if (epoch !== sessionEpoch) return 'cancelled'; // signed out meanwhile: not the next person's lock
     if (result === 'success') {
       await kv.setItem(KEYS.biometricEnabled, '1');
       set((s) => ({ biometric: { ...s.biometric, enabled: true } }));
@@ -2283,20 +2306,28 @@ export const actions = {
     return result;
   },
   async completeBiometricOffer(enable: boolean, labels: BiometricLabels) {
-    const result = enable ? await actions.setBiometricEnabled(true, labels) : 'disabled';
+    const epoch = sessionEpoch;
+    const result = await actions.setBiometricEnabled(enable, labels);
+    if (epoch !== sessionEpoch) return 'cancelled';
     await kv.setItem(KEYS.biometricOffered, '1');
     set({ biometricOfferPending: false });
     return result;
   },
-  async unlock(labels: BiometricLabels): Promise<BiometricResult> {
+  /** UNAVAILABLE stays locked: the sensor cannot be used now, or it is not certain that nothing is set up any more. */
+  async unlock(labels: BiometricLabels): Promise<BiometricResult | 'off'> {
     const turn = lockTurn;
     const result = await authenticateBiometric(labels);
-    if (result !== 'success' && result !== 'unavailable') return result;
+    // P11-M134: "not available" is no key. Only when the phone surely has nothing set up any more, the lock is switched off.
+    const none = result === 'unavailable' && (await getBiometricCapability()).enrolment === 'NONE';
+    if (result !== 'success' && !none) return result;
     // P11-M131: the answer came late, and the app was away so long meanwhile that it is locked anew: asked again
     const s = get();
-    const away = shouldLockOnResume({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available }, backgroundedAt, Date.now());
+    const away = shouldLockOnResume({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled }, backgroundedAt, Date.now());
     if (turn !== lockTurn || away) return 'cancelled';
-    // 'unavailable' = enrolment removed in OS settings: the lock can no longer apply.
+    if (none) {
+      await switchLockOff();
+      return 'off';
+    }
     // Answered while the app was already leaving: how long it is away still counts.
     if (inFront()) backgroundedAt = null;
     set({ locked: false });
@@ -4818,6 +4849,7 @@ function resetSessionState(forgetOrg: boolean) {
     profileConfirmQueued: false,
     biometric: { ...get().biometric, enabled: false },
     biometricOfferPending: false,
+    lockGone: false,
     locked: false,
     covered: false,
     disclosureDeferred: false,

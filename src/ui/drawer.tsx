@@ -164,7 +164,7 @@ function DrawerPanel({ progress, closing, onClose }: { progress: Animated.Value;
             />
           ))}
           <DrawerItem k="language" icon="language" label={tr('profile.language')} value={tr(`language.${i18n.language}`)} onPress={() => go('/language')} />
-          {biometric.available ? <DrawerItem k="security" icon="shield" label={tr('profile.security')} onPress={() => go('/(app)/(tabs)/profile')} /> : null}
+          {biometric.available || biometric.enabled ? <DrawerItem k="security" icon="shield" label={tr('profile.security')} onPress={() => go('/(app)/(tabs)/profile')} /> : null}
           <DrawerItem k="updates" icon="update" label={tr('profile.checkUpdates')} value={checking ? tr('common.loading') : checkMsg} onPress={checkUpdates} busy={checking} />
           <DrawerItem
             k="about"

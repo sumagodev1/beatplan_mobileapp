@@ -4,14 +4,19 @@
  * never answers it; expo-local-authentication then counts as busy and refuses every later one. The fake below does the same
  * as version 58.0.3 (LocalAuthenticationModule.kt).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import * as RN from 'react-native';
 import { router } from 'expo-router';
 import Unlock from '../app/unlock';
+import BiometricSetup from '../app/(app)/biometric-setup';
 import { actions, useApp } from '../core/app';
 import { noteAppState, noteFocus } from '../core/appFront';
-import { authenticateBiometric } from '../core/security/biometric';
+import { authenticateBiometric, getBiometricCapability } from '../core/security/biometric';
 import { LOCK_POLICY } from '../core/security/lockPolicy';
+import { KEYS, kv } from '../core/storage';
+import i18n from '../i18n';
+import { useLockGoneNotice } from '../ui/lockGone';
 import { warmUpReactNative } from '../testing/warmUp';
 
 type Answer = { success: boolean; error?: string };
@@ -22,11 +27,22 @@ const mockPhone = {
   answer: null as null | ((a: Answer) => void),
   shown: 0,
   ios: false,
+  /** What isEnrolledAsync / hasHardwareAsync say, and Android's own answer (modules/recents-cover). */
+  enrolled: true,
+  hardware: true,
+  exact: 'SOME' as string | Error,
 };
+jest.mock('expo', () => ({
+  ...jest.requireActual('expo'),
+  requireOptionalNativeModule: (n: string) =>
+    n === 'RecentsCover'
+      ? { setCovered: async () => undefined, enrolment: async () => { if (mockPhone.exact instanceof Error) throw mockPhone.exact; return mockPhone.exact; } }
+      : null,
+}));
 jest.mock('expo-local-authentication', () => ({
   AuthenticationType: { FINGERPRINT: 1, FACIAL_RECOGNITION: 2, IRIS: 3 },
-  hasHardwareAsync: jest.fn(async () => true),
-  isEnrolledAsync: jest.fn(async () => true),
+  hasHardwareAsync: jest.fn(async () => mockPhone.hardware),
+  isEnrolledAsync: jest.fn(async () => mockPhone.enrolled),
   supportedAuthenticationTypesAsync: jest.fn(async () => [1]),
   authenticateAsync: jest.fn(
     () =>
@@ -81,7 +97,7 @@ beforeAll(() => warmUpReactNative(), 30_000);
 beforeEach(() => {
   jest.useFakeTimers();
   RN.Platform.OS = 'android';
-  Object.assign(mockPhone, { hidden: false, busy: false, answer: null, shown: 0, ios: false });
+  Object.assign(mockPhone, { hidden: false, busy: false, answer: null, shown: 0, ios: false, enrolled: true, hardware: true, exact: 'SOME' });
   handlers.length = 0;
   jest.spyOn(RN.AppState, 'addEventListener').mockImplementation(((type: string, h: (s?: string) => void) => {
     const one = { type, h };
@@ -92,7 +108,7 @@ beforeEach(() => {
   jest.spyOn(actions, 'syncTracking').mockResolvedValue(undefined as never);
   noteAppState('active');
   noteFocus(true);
-  useApp.setState({ session: 'signedIn', online: false, locked: true, biometric: { ...useApp.getState().biometric, enabled: true, available: true } });
+  useApp.setState({ session: 'signedIn', online: false, locked: true, lockGone: false, biometric: { ...useApp.getState().biometric, enabled: true, available: true } });
   (router.replace as jest.Mock).mockClear();
 });
 afterEach(() => {
@@ -234,4 +250,139 @@ it('iPhone: asked at once while active, not while it is not active yet; a questi
   await front();
   await pass(10_000);
   expect(mockPhone.shown).toBe(1);
+});
+
+describe('P11-M134: "not available" is no key', () => {
+  const asked = async () => {
+    render(<Unlock />);
+    await pass(LOCK_POLICY.promptSettleMs);
+    await answer({ success: false, error: 'not_available' });
+    await pass(LOCK_POLICY.promptSettleMs);
+  };
+  const stays = () => {
+    expect(useApp.getState()).toMatchObject({ locked: true, lockGone: false, biometric: { enabled: true } });
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(screen.getByText(i18n.t('biometric.notNowAvailable'))).toBeTruthy();
+    expect(screen.getByTestId('unlock-button')).toBeEnabled();
+    expect(screen.getByTestId('unlock-fallback')).toBeEnabled();
+  };
+
+  it('Android, the fingerprint was removed: open, the lock switched off, the person will be told', async () => {
+    Object.assign(mockPhone, { enrolled: false, exact: 'NONE' });
+    await asked();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+  it('Android, another app has the sensor: locked, said, and the next try can work', async () => {
+    Object.assign(mockPhone, { enrolled: false, exact: 'UNKNOWN' });
+    await asked();
+    stays();
+    await press();
+    await pass(LOCK_POLICY.promptSettleMs);
+    await answer({ success: true });
+    expect(locked()).toBe(false);
+  });
+  it('Android, the sensor is free again when the enrolment is asked: locked', async () => {
+    await asked();
+    stays();
+  });
+  it('Android, the question about the enrolment fails: locked', async () => {
+    Object.assign(mockPhone, { enrolled: false, exact: new Error('no context') });
+    await asked();
+    stays();
+  });
+  it('Android, the question of the library itself fails: locked', async () => {
+    (LocalAuthentication.isEnrolledAsync as jest.Mock).mockRejectedValueOnce(new Error('x'));
+    mockPhone.exact = 'NONE';
+    await asked();
+    stays();
+  });
+  it('iPhone, nothing set up any more: open and switched off', async () => {
+    RN.Platform.OS = 'ios';
+    Object.assign(mockPhone, { ios: true, enrolled: false });
+    await asked();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
+  });
+  it('iPhone, Face ID not available (also: refused for this app in the settings), or only for a moment: locked', async () => {
+    RN.Platform.OS = 'ios';
+    Object.assign(mockPhone, { ios: true, enrolled: false, hardware: false });
+    await asked();
+    stays();
+    // available at the first question, gone at the second
+    (LocalAuthentication.hasHardwareAsync as jest.Mock).mockResolvedValueOnce(true);
+    await expect(getBiometricCapability()).resolves.toMatchObject({ available: false, enrolment: 'UNKNOWN' });
+  });
+});
+
+it('P11-M134: that the lock is off is said once the app is open, and is over when it was read', async () => {
+  const alert = jest.spyOn(RN.Alert, 'alert').mockImplementation(() => undefined);
+  useApp.setState({ lockGone: true, locked: false });
+  await kv.setItem(KEYS.biometricEnabled, 'GONE');
+  const view = renderHook(({ clear }: { clear: boolean }) => useLockGoneNotice(clear), { initialProps: { clear: false } });
+  expect(alert).not.toHaveBeenCalled();
+  view.rerender({ clear: true });
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert.mock.calls[0]!.slice(0, 2)).toEqual([i18n.t('biometric.goneTitle'), i18n.t('biometric.goneBody')]);
+  await act(async () => alert.mock.calls[0]![2]![0]!.onPress!());
+  await pass(0);
+  expect(useApp.getState().lockGone).toBe(false);
+  expect(await kv.getItem(KEYS.biometricEnabled)).toBe('0');
+  expect(alert).toHaveBeenCalledTimes(1);
+});
+
+describe('P11-M134: the offer after the first sign-in', () => {
+  beforeEach(async () => {
+    await kv.removeItem(KEYS.biometricEnabled);
+    useApp.setState({ locked: false, biometricOfferPending: true, biometric: { ...useApp.getState().biometric, enabled: false } });
+    render(<BiometricSetup />);
+    await pass(0);
+  });
+  const tap = (id: string) => act(async () => void fireEvent.press(screen.getByTestId(id)));
+
+  it('a dropped question holds the buttons for a moment only; "Not now" takes it back, and a late success switches nothing on', async () => {
+    mockPhone.hidden = true;
+    await tap('biometric-continue');
+    await pass(0);
+    const late = mockPhone.answer!;
+    await home();
+    await front();
+    await pass(LOCK_POLICY.askAgainAfterMs);
+    await tap('biometric-not-now');
+    await pass(0);
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    late({ success: true });
+    await pass(1_000);
+    expect(useApp.getState().biometric.enabled).toBe(false);
+    expect(await kv.getItem(KEYS.biometricEnabled)).toBe('0');
+    expect(screen.queryByTestId('biometric-error')).toBeNull();
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+  it('the same on an iPhone, where the old question cannot be taken back', async () => {
+    RN.Platform.OS = 'ios';
+    mockPhone.ios = true;
+    await tap('biometric-continue');
+    await pass(LOCK_POLICY.askAgainAfterMs);
+    const late = mockPhone.answer!;
+    await tap('biometric-not-now');
+    await pass(0);
+    late({ success: true });
+    await pass(1_000);
+    expect(useApp.getState().biometric.enabled).toBe(false);
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+  it('"Continue" once more asks a new question; the overtaken one says nothing', async () => {
+    mockPhone.hidden = true;
+    await tap('biometric-continue');
+    await pass(LOCK_POLICY.askAgainAfterMs);
+    mockPhone.hidden = false;
+    await tap('biometric-continue');
+    await pass(LOCK_POLICY.promptSettleMs);
+    expect(mockPhone.shown).toBe(1);
+    expect(screen.queryByTestId('biometric-error')).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
+    await answer({ success: true });
+    await pass(0);
+    expect(useApp.getState().biometric.enabled).toBe(true);
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
 });

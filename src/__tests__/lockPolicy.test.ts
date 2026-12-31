@@ -1,6 +1,6 @@
 import { LOCK_POLICY, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from '../core/security/lockPolicy';
 
-const on = { signedIn: true, biometricEnabled: true, biometricAvailable: true };
+const on = { signedIn: true, biometricEnabled: true };
 const T0 = 1_700_000_000_000;
 
 describe('biometric lock policy (MB-04)', () => {
@@ -10,12 +10,10 @@ describe('biometric lock policy (MB-04)', () => {
     expect(LOCK_POLICY.allowDeviceCredentialFallback).toBe(false);
   });
 
-  it('locks on cold start only when signed in, enabled and available', () => {
+  it('locks on cold start only when signed in and enabled; whether the sensor can be used now does not count', () => {
     expect(shouldLockOnColdStart(on)).toBe(true);
     expect(shouldLockOnColdStart({ ...on, signedIn: false })).toBe(false);
     expect(shouldLockOnColdStart({ ...on, biometricEnabled: false })).toBe(false);
-    // No hardware / enrolment removed: feature hidden, never locks the user out.
-    expect(shouldLockOnColdStart({ ...on, biometricAvailable: false })).toBe(false);
     expect(shouldLockOnColdStart(on, { requireOnColdStart: false })).toBe(false);
   });
 
@@ -33,11 +31,10 @@ describe('biometric lock policy (MB-04)', () => {
     expect(shouldLockOnResume(on, T0, T0 - 10_000)).toBe(true);
   });
 
-  it('never locks when never backgrounded, disabled, signed out or unavailable', () => {
+  it('never locks when never backgrounded, disabled or signed out', () => {
     expect(shouldLockOnResume(on, null, T0)).toBe(false);
     expect(shouldLockOnResume({ ...on, biometricEnabled: false }, T0, T0 + 10 * 60_000)).toBe(false);
     expect(shouldLockOnResume({ ...on, signedIn: false }, T0, T0 + 10 * 60_000)).toBe(false);
-    expect(shouldLockOnResume({ ...on, biometricAvailable: false }, T0, T0 + 10 * 60_000)).toBe(false);
   });
 
   it('honours a custom timeout from the policy object', () => {

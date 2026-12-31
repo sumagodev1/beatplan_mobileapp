@@ -51,9 +51,10 @@ it('the start does not know the session yet, or the storage cannot be read: what
   store.set({ session: 'signedIn', biometric: ON });
   expect(told()).toEqual([true]);
 });
-it('no fingerprint or face on the phone any more: the lock does not apply, nor does this', () => {
-  followLockInRecents(storeOf({ session: 'signedIn', biometric: { enabled: true, available: false } }));
-  expect(told()).toEqual([false]);
+it('P11-M134: the sensor cannot be used for the moment: the lock applies, and so does this', () => {
+  const now = { enabled: true, available: false };
+  followLockInRecents(storeOf({ session: 'signedIn', biometric: now }));
+  expect(told()).toEqual([true]);
 });
 it('not taken: told again with the next change', async () => {
   mockNative.module!.setCovered.mockRejectedValueOnce(new Error('no context'));

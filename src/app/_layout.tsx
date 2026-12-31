@@ -15,6 +15,7 @@ import { BootScreen } from '../ui/BootScreen';
 import { PushToast } from '../ui/pushToast';
 import { ContentCover } from '../ui/contentCover';
 import { usePushLanding } from '../ui/pushLanding';
+import { useLockGoneNotice } from '../ui/lockGone';
 import { coverContent, forgetLockedScreen, gateRedirect, pushClear, rememberLockedScreen } from '../ui/gateRoute';
 import { setMockFileResolver } from '../core/native/registry';
 import { assetMockFiles } from '../core/native/mockAssets';
@@ -103,6 +104,7 @@ function Gatekeeper() {
   const needsProfileConfirm = useApp((s) => s.needsProfileConfirm);
   const clear = pushClear({ gate, session, locked, notice, storageUnavailable, needsProfileConfirm });
   usePushLanding(clear);
+  useLockGoneNotice(clear);
 
   useEffect(() => {
     const to = gateRedirect({ gate, session, locked, notice, storageUnavailable, orgKnown }, top);

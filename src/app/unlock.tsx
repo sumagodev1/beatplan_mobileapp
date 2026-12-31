@@ -102,7 +102,7 @@ function Locked() {
     mine.open = mine.held = false;
     if (question.current !== mine) return; // a newer question is there
     setBusy(false);
-    if (result === 'success' || result === 'unavailable') {
+    if (result === 'success' || result === 'off') {
       // F8: back to the screen the lock replaced (a link from outside), unless a step of the sign-in comes first
       router.replace(screenAfterUnlock(actions.nextRoute()) as never);
       return;
@@ -117,6 +117,7 @@ function Locked() {
       return setError(t('biometric.lockout'));
     }
     if (result === 'cancelled') return;
+    if (result === 'unavailable') return setError(t('biometric.notNowAvailable'));
     const n = attempts + 1;
     setAttempts(n);
     if (n >= LOCK_POLICY.maxPromptAttempts) setBlocked(true);
