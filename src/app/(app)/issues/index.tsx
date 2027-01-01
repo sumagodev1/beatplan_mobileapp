@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -52,15 +52,19 @@ function Issues() {
   const items = list?.box === box ? list.items : null;
 
   // First page of the box. State changes only when the answer is there (never synchronously inside the effect).
+  // An answer overtaken by a newer question (another box) changes nothing.
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current;
     if (!online) return;
     await actions.myIssues(box, 1).then(
       (p) => {
+        if (asked.current !== mine) return;
         setList({ box, items: p.items, page: p.page, hasMore: p.hasMore });
         setError(null);
         setMoreError(null);
       },
-      (e: unknown) => setError(e),
+      (e: unknown) => { if (asked.current === mine) setError(e); },
     );
   }, [online, box]);
   useEffect(() => {

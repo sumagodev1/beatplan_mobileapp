@@ -8,6 +8,7 @@ import { TEAM_FIGURES_PERMISSIONS } from '../../core/insights/teamFigures';
 import { targetSubject, type TargetPeriodKind, type TargetSubject } from '../../core/targets';
 import { formatDate, formatDateTime } from '../../i18n';
 import { Body, Button, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader } from '../../ui/components';
+import { KeptCopyNotice } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { goHome, InfoNotice, ModuleGate } from '../../ui/moduleGate';
 import { isNavScreenAllowed } from '../../ui/navItems';
@@ -122,9 +123,7 @@ function Targets({ periodId }: { periodId?: string }) {
         <Body muted testID="targets-period">{t('targets.period', { from: formatDate(data.periodStart, i18n.language), to: formatDate(data.periodEnd, i18n.language) })}</Body>
         {stale ? <InfoNotice testID="targets-stale" title={t('targets.stale')} /> : null}
         {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} testID={`target-row-${r.typeCode}`} />)}
-        {(!online || error) && cached ? (
-          <InfoNotice testID="targets-as-of" title={t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) })} />
-        ) : null}
+        {cached ? <KeptCopyNotice testID="targets-as-of" fetchedAt={cached.fetchedAt} error={error} offline={{ title: t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) }) }} /> : null}
         <Body muted>{t('targets.readOnly')}</Body>
       </>
     );

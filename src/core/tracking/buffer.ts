@@ -105,6 +105,11 @@ export type BufferState = {
    * follows it too. Absent: UPLOAD_EVERY_MS.
    */
   uploadEveryMs?: number | null;
+  /**
+   * P11-M142: the server took this phone for another person's while the app was not running; the background asks again
+   * only then (else with every position). Nothing else waits for it: the app has its own hold.
+   */
+  otherPersonUntil?: number | null;
 };
 /** K8: the server's upload interval in ms, bounded to 1 … 15 minutes; null when it names none. */
 export function uploadEveryMsOf(minutes: unknown): number | null {
@@ -309,6 +314,20 @@ export class GpsBuffer {
   async setUploadEvery(minutes: unknown): Promise<void> {
     const ms = uploadEveryMsOf(minutes);
     await this.withState(async (st) => ((st.uploadEveryMs ?? null) === ms ? { out: null } : { next: { ...st, uploadEveryMs: ms }, out: null }));
+  }
+
+  /** P11-M142: does the background wait after PERSON_MISMATCH? A clock set back never makes it longer than one pause. */
+  async otherPerson(): Promise<boolean> {
+    const until = (await this.store.getState()).otherPersonUntil;
+    const now = this.deps.now();
+    return typeof until === 'number' && now < until && until - now <= UPLOAD_EVERY_MS;
+  }
+  async pauseForOtherPerson(): Promise<void> {
+    await this.withState(async (st) => ({ next: { ...st, otherPersonUntil: this.deps.now() + UPLOAD_EVERY_MS }, out: null }));
+  }
+  /** The app runs (signed in): the background's pause is over. */
+  async askPersonAgain(): Promise<void> {
+    await this.withState(async (st) => (st.otherPersonUntil ? { next: { ...st, otherPersonUntil: null }, out: null } : { out: null }));
   }
 
   /** Back online (or the person tapped Send now): the pause after a failed upload ends. */

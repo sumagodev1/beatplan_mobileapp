@@ -298,6 +298,15 @@ describe('the server was set back since the bootstrap was read', () => {
   });
 });
 
+it('positions: the pause of the background after such a refusal ends as soon as the app runs with a signed-in person', async () => {
+  const mem = new MemorySampleStore();
+  setGpsStoreForTests(mem);
+  await mem.setState({ ...(await mem.getState()), otherPersonUntil: Date.now() + 600_000 });
+  useApp.setState({ online: true });
+  await actions.uploadGps();
+  expect((await mem.getState()).otherPersonUntil).toBeNull();
+});
+
 it('positions: a pause that a broken connection began stays as it was', async () => {
   const mem = new MemorySampleStore();
   let now = Date.parse('2026-12-30T06:00:00.000Z');

@@ -4279,6 +4279,7 @@ export const actions = {
     }
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
+    await buffer.askPersonAgain(); // P11-M142: the app has its own hold; a new sign-in ends the background's pause
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
@@ -4538,10 +4539,16 @@ export const actions = {
     const keptOk = kept?.data ? (kept as CachedTargets) : null;
     if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0], anyOf: [...TARGET_VIEW_PERMISSIONS] }) };
     if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+    const epoch = sessionEpoch;
     try {
       const data = await api.myTargets(kind);
+      const live = () => epoch === sessionEpoch && get().session === 'signedIn';
+      if (!live()) return { cached: null, error: new StaleSessionError() };
       const fresh: CachedTargets = { data, fetchedAt: Date.now() };
-      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...all, [kind]: fresh }).catch(() => undefined);
+      // read again: with a busy server this took a while, and the other period may have been kept meanwhile
+      const now = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
+      if (!live()) return { cached: null, error: new StaleSessionError() };
+      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...now, [kind]: fresh }).catch(() => undefined);
       // The Home card (still mounted under this screen) reads the kept copy through useLocalQuery: tell it to re-read.
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return { cached: fresh };

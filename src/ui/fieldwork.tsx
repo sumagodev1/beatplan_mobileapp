@@ -76,12 +76,27 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
   };
 }
 
+/**
+ * Why the copy on screen is not fresh: offline (or no connection) in the words of the screen; online, what the server
+ * said (busy, a fault) with the time of the copy. Nothing while it is fresh.
+ */
+export function KeptCopyNotice({ fetchedAt, error, testID, offline }: { fetchedAt: number | null; error: unknown; testID: string; offline: { title: string; body?: string } }) {
+  const { t, i18n } = useTranslation();
+  const errorText = useErrorText();
+  const online = useApp((s) => s.online);
+  if (!fetchedAt || (online && !error)) return null;
+  const answered = online && !(error instanceof ApiError && error.code === 'NETWORK_ERROR');
+  return answered ? (
+    <InfoNotice testID={testID} title={errorText(error)} body={t('insights.lastAnswer', { time: formatDateTime(fetchedAt, i18n.language) })} />
+  ) : (
+    <InfoNotice testID={testID} title={offline.title} body={offline.body} />
+  );
+}
+
 /** "Shown as of <time>" when the copy on screen is not fresh (offline or the refresh failed). */
 export function AsOfNotice({ fetchedAt, error, testID }: { fetchedAt: number | null; error: unknown; testID: string }) {
   const { t, i18n } = useTranslation();
-  const online = useApp((s) => s.online);
-  if (!fetchedAt || (online && !error)) return null;
-  return <InfoNotice testID={testID} title={t('field.asOf', { time: formatDateTime(fetchedAt, i18n.language) })} />;
+  return <KeptCopyNotice testID={testID} fetchedAt={fetchedAt} error={error} offline={{ title: fetchedAt ? t('field.asOf', { time: formatDateTime(fetchedAt, i18n.language) }) : '' }} />;
 }
 
 // ---- Status + sync state --------------------------------------------------------------------------------------

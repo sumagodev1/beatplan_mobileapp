@@ -9,7 +9,7 @@ import { tileValue } from '../../core/insights/tile';
 import { hasReportsOnWeb, TEAM_FIGURES_PERMISSIONS, type FilterOptions, type TeamFigurePeriod, type TeamFigures } from '../../core/insights/teamFigures';
 import { formatDate, formatDateTime } from '../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Screen, ScreenHeader, SectionLabel } from '../../ui/components';
-import { useCachedRead } from '../../ui/fieldwork';
+import { KeptCopyNotice, useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { KpiTile, reasonText, useFigureCtx } from '../../ui/insights/kpiTile';
 import { goHome, InfoNotice } from '../../ui/moduleGate';
@@ -57,7 +57,6 @@ function TeamFiguresScreen() {
   );
   const data = read.data;
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
-  const stale = !!data && (!online || !!read.error);
   const values = data?.values ?? null;
   const items = values?.items ?? [];
 
@@ -69,8 +68,8 @@ function TeamFiguresScreen() {
   else {
     body = (
       <>
-        {stale && read.fetchedAt ? (
-          <InfoNotice testID="team-figures-stale" title={t('insights.offlineTeam')} body={t('insights.lastAnswer', { time: formatDateTime(read.fetchedAt, i18n.language) })} />
+        {read.fetchedAt ? (
+          <KeptCopyNotice testID="team-figures-stale" fetchedAt={read.fetchedAt} error={read.error} offline={{ title: t('insights.offlineTeam'), body: t('insights.lastAnswer', { time: formatDateTime(read.fetchedAt, i18n.language) }) }} />
         ) : null}
         {showsAsOf(values) ? <Body muted testID="team-figures-as-of">{t('insights.asOf', { time: formatDateTime(values.asOf, i18n.language) })}</Body> : null}
         {values.building ? <Body muted testID="team-figures-building">{t('insights.building')}</Body> : null}

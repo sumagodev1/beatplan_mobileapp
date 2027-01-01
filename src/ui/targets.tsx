@@ -3,7 +3,7 @@
  * progress bar, plus the hook that loads them (online, else the copy kept on the phone with its "as of" time).
  */
 import { Spoken } from './spoken';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
@@ -14,25 +14,14 @@ import { label } from '../core/workflow/workflow';
 import { LOCALE_TAG, isSupported } from '../i18n';
 import { Card, Pill, Row } from './components';
 import { useMasters } from './customers';
+import { useCachedRead } from './fieldwork';
 import { font, radius, spacing, useTheme } from './theme';
 
+/** Like every kept read: an answer the person no longer waits for never replaces the newer one (`useCachedRead`). */
 export function useMyTargets(kind: TargetPeriodKind) {
-  const online = useApp((s) => s.online);
-  const key = `${kind}:${online}`;
-  const [state, setState] = useState<{ key: string; kind: TargetPeriodKind; cached: CachedTargets | null; error: unknown } | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  // setState only once the answer is there (never synchronously inside the effect).
-  const fetchNow = useCallback(() => actions.myTargets(kind).then((r) => setState({ key, kind, cached: r.cached, error: r.error ?? null })), [kind, key]);
-  useEffect(() => {
-    void fetchNow();
-  }, [fetchNow]);
-  const reload = useCallback(async () => {
-    setRefreshing(true);
-    await fetchNow();
-    setRefreshing(false);
-  }, [fetchNow]);
-  const same = state?.kind === kind;
-  return { cached: same ? state!.cached : null, error: same ? state!.error : null, loading: refreshing || state?.key !== key, reload };
+  const q = useCachedRead(() => actions.myTargets(kind), [kind]);
+  const cached: CachedTargets | null = q.data && q.fetchedAt !== null ? { data: q.data, fetchedAt: q.fetchedAt } : null;
+  return { cached, error: q.error, loading: q.loading, reload: q.reload };
 }
 
 /** The four figures of a target as they are read together, and its achievement. */

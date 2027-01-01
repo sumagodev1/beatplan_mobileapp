@@ -14,6 +14,8 @@
  *    run together, and the SAME batch id when a batch is sent again (the server stores it once);
  *  - P11-C85: the server says a (new) consent is missing or tracking is switched off → recording stops here too, the
  *    person is told once, and the stored policy says so, so that the app does not begin again from the old one;
+ *  - P11-M142: the server takes the phone for another person's → every point stays, asked again after 15 minutes or once
+ *    the app has run;
  *  - a failure keeps every point (the next try after a pause; the app sends them at the latest on its next sync).
  */
 import { kv } from '../storage';
@@ -94,7 +96,7 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
   if (await d.updateRequired().catch(() => false)) return 'UPDATE_REQUIRED';
   const buffer = trackingBuffer();
   if (!(await trackingStore().count())) return 'NOTHING_WAITING';
-  if (!(await buffer.due())) return 'NOT_DUE';
+  if ((await buffer.otherPerson()) || !(await buffer.due())) return 'NOT_DUE';
   if (!(await d.isOnline().catch(() => false))) return 'OFFLINE';
   const lease = Number((await kv.getItem(HEADLESS_LEASE_KEY).catch(() => null)) ?? 0);
   if (lease > now) return 'BUSY';
@@ -106,6 +108,7 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
     if (off && (await endRecording(d, w, off, r.stoppedBy))) return 'SWITCHED_OFF';
     if (!r.stoppedBy) return (await closedOnServer(d, answer)) && (await stopRecording(w)) ? 'DAY_CLOSED' : 'SENT';
     const code = codeOf(r.stoppedBy);
+    if (code === 'PERSON_MISMATCH') await buffer.pauseForOtherPerson().catch(() => undefined);
     if (code && BLOCKING.has(code)) {
       // The app decides what follows (wipe on revoke, update screen, sign-in); until it runs nothing more is sent
       // and — revoked or signed out on the server — the OS updates stop.

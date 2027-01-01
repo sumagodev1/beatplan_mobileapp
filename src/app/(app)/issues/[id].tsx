@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -55,14 +55,17 @@ function Issue() {
   const [actionErr, setActionErr] = useState<string | null>(null);
 
   // State changes only when the answer is there (never synchronously inside the effect).
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current;
     if (!online || !id) return;
     await actions.issueDetail(id).then(
       (v) => {
+        if (asked.current !== mine) return;
         setIssue(v);
         setError(null);
       },
-      (e: unknown) => setError(e),
+      (e: unknown) => { if (asked.current === mine) setError(e); },
     );
   }, [online, id]);
   useEffect(() => {
