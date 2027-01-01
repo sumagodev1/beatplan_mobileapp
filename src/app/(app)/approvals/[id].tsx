@@ -430,6 +430,8 @@ const CODE_LISTS: Record<string, string> = { reasonCode: MASTER_LIST.attendanceC
 const CODE_TEXTS: Record<string, string> = { periodKind: 'approvals.code.periodKind', action: 'approvals.code.action' };
 const KIND_TEXTS: Record<string, string> = { attendance_correction: 'approvals.facts.kind', carry_forward: 'teamExceptions.kind' };
 const CORE_RECORDS = new Set(['attendance_correction', 'leave_request', 'expense_claim', 'task', 'visit', 'customer_verification', 'target', 'carry_forward', 'plan', 'plan_change']);
+/** Typed by people: shown as typed, whatever it looks like. */
+const TYPED = new Set(['title', 'description', 'remark', 'note', 'comment', 'number', 'subject', 'customerName', 'assigneeName']);
 /** A correction's `requested` says these again. */
 const REQUESTED_TWICE = new Set(['requestedCheckInAt', 'requestedCheckOutAt', 'workTypeCode']);
 const LEAVE_FIGURES = new Set(['balanceAfter', 'balanceAvailable']);
@@ -465,7 +467,7 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
    * text like "SN_4471" may be what somebody typed. Without a name here the person is told so, never shown the code.
    */
   const codeText = (k: string, v: string): string | null => {
-    if (!CORE_RECORDS.has(entityKey)) return null;
+    if (!CORE_RECORDS.has(entityKey) || TYPED.has(k)) return null;
     const text = (base: string) => (i18n.exists(`${base}.${v}`) ? t(`${base}.${v}`) : null);
     const list = entityKey === 'target' && k === 'typeCode' ? MASTER_LIST.targetType : CODE_LISTS[k];
     if (list) return expenseTypes.nameOf(list, v) ?? t('common.unknownCode');

@@ -937,6 +937,11 @@ describe('codes of the server are said in words, never shown', () => {
     expect(screen.getByTestId('approval-record-remark')).toHaveTextContent(/Battery empty/);
   });
 
+  it('what a person typed stays as typed, also when it looks like a code', async () => {
+    await open('attendance_correction', { ...CORRECTION, remark: 'SN_4471' });
+    expect(screen.getByTestId('approval-record-remark')).toHaveTextContent(/SN_4471/);
+  });
+
   it.each(LANGS)('a code this app has no name for (%s): said as that, nothing recorded is said too', async (lng) => {
     await setLang(lng);
     const box = await open('attendance_correction', { ...CORRECTION, kind: 'NEW_KIND', reasonCode: 'NEW_REASON', something: 'NEW_THING', original: { checkInAt: null, checkOutAt: null, workTypeCode: null, statusCode: null } });
