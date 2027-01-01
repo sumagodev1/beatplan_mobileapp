@@ -288,7 +288,7 @@ describe('backend 115cb33 alignment', () => {
     };
     const none = { leaveTypeCode: null, from: null, to: null, date: null, days: null, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null };
     expect(approvalFactParts({ ...none, leaveTypeCode: 'CASUAL', from: '2026-12-29', to: '2026-12-29', days: 1 }, fmt)).toEqual(['Casual', '29/12/2026', 'approvals.facts.days{"count":1}']);
-    expect(approvalFactParts({ ...none, number: 'CLM-1', categoryCode: 'NEW_CAT' }, fmt)).toEqual(['CLM-1', 'NEW_CAT']);
+    expect(approvalFactParts({ ...none, number: 'CLM-1', categoryCode: 'NEW_CAT' }, fmt)).toEqual(['CLM-1', 'common.unknownCode']);
     expect(approvalFactParts({ ...none, from: '2026-12-01', to: '2026-12-03' }, fmt)).toEqual(['approvals.facts.range{"from":"01/12/2026","to":"03/12/2026"}']);
     expect(approvalFactParts({ ...none, kindCode: 'WRONG_TIME', date: '2026-12-20' }, fmt)[0]).toMatch(/^approvals\.facts\.kind\.WRONG_TIME/);
     expect(hasFacts(none)).toBe(false);
