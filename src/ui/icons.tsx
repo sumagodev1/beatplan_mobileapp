@@ -1,5 +1,6 @@
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import type { ColorValue } from 'react-native';
+import { cloneElement, isValidElement, type ReactElement } from 'react';
+import { Platform, type ColorValue, type TextProps } from 'react-native';
 import { useTheme } from './theme';
 
 /**
@@ -102,11 +103,25 @@ type Props = {
   accessibilityLabel?: string;
 } & Pick<SymbolViewProps, 'weight' | 'style'>;
 
+/**
+ * P11-M146: on Android a symbol is a letter of a symbol font. The library lets it grow with the phone's text size while the
+ * box keeps its size, so from 130 % on the symbol was cut off. Neither grows here (many icons sit in chips and badges of a
+ * fixed size); the library offers no setting for it and its scale is not linear on Android 14, so the letter itself is told.
+ * A library that draws something else one day is left as it is.
+ */
+const useSymbol = SymbolView as (p: SymbolViewProps) => ReactElement<{ children?: unknown }> | null;
+function AndroidSymbol(props: SymbolViewProps) {
+  const box = useSymbol(props);
+  const letter = box?.props.children;
+  return box && isValidElement<TextProps>(letter) ? cloneElement(box, undefined, cloneElement(letter, { allowFontScaling: false })) : box;
+}
+
 export function Icon({ name, size = 22, color, accessibilityLabel, weight, style }: Props) {
   const t = useTheme();
   const n = ICONS[name];
+  const Drawn = Platform.OS === 'android' ? AndroidSymbol : SymbolView;
   return (
-    <SymbolView
+    <Drawn
       name={{ ios: n.ios, android: n.android, web: n.android } as SymbolViewProps['name']}
       size={size}
       tintColor={(color ?? t.text) as string}
