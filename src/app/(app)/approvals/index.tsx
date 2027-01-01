@@ -4,7 +4,7 @@ import { Alert, FlatList, RefreshControl, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, BULK_APPROVAL_MAX, repos, useApp } from '../../../core/app';
 import { canActOnApprovals, canViewApprovals, hasAnyPermission } from '../../../core/authz';
-import { approvalDisplay, approvalTitle, delegatedFrom, isPending, REASON_MAX, type ApprovalBox, type ApprovalSummary } from '../../../core/approvals';
+import { approvalDisplay, delegatedFrom, isPending, REASON_MAX, type ApprovalBox, type ApprovalSummary } from '../../../core/approvals';
 import { formatDateTime } from '../../../i18n';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, TextField } from '../../../ui/components';
 import { AsOfNotice, useCachedRead } from '../../../ui/fieldwork';
@@ -158,7 +158,7 @@ function ApprovalsInbox() {
                 <Body>{t('approvals.legacy.body')}</Body>
                 {legacy.notes.map((n) => (
                   <Body key={`${n.requestId}-${n.decidedAt}`} muted>
-                    {t('approvals.legacy.item', { action: t(`approvals.action.${n.action}`, { defaultValue: t('common.unknownCode') }), title: n.title ?? n.requestId.slice(0, 8), when: formatDateTime(n.decidedAt, i18n.language) })}
+                    {t('approvals.legacy.item', { action: t(`approvals.action.${n.action}`, { defaultValue: t('common.unknownCode') }), title: n.title || (n.request ? text.title(n.request) : t('common.unknownCode')), when: formatDateTime(n.decidedAt, i18n.language) })}
                   </Body>
                 ))}
                 <Button testID="approvals-legacy-dismiss" title={t('approvals.legacy.dismiss')} variant="secondary" onPress={() => void legacy.dismiss()} />
@@ -176,7 +176,7 @@ function ApprovalsInbox() {
           const from = delegatedFrom(item);
           const isSel = selected.some((x) => x.id === item.id);
           const otherKind = selecting && !!kind && item.entityKey !== kind;
-          const heading = text.title(item, approvalTitle(item, i18n.language));
+          const heading = text.title(item);
           const facts = text.facts(item, heading);
           return (
             <Card

@@ -24,7 +24,7 @@
     "confirm": "Confirm",
     "required": "Required",
     "close": "Close",
-    "unknownCode": "Not named in this app yet"
+    "unknownCode": "Name not available"
   },
   "language": {
     "title": "Choose your language",

@@ -7,7 +7,7 @@ import { isCode } from '../../../core/codes';
 import { cancelText, SYSTEM_CANCEL_REASONS } from '../../../core/ownPlan';
 import { canActOnApprovals, canViewApprovals } from '../../../core/authz';
 import {
-  APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, approvalTitle, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
+  APPROVAL_ACTIONS, approvalDisplay, approvalErrorReason, canTake, conflictStatus, decisionFailure, delegatedFrom, isPending, REASON_MAX, REASON_REQUIRED,
   type ApprovalAction, type ApprovalCan, type ApprovalDetail, type ApprovalOtherAction, type ApprovalSummary, type PendingDecision, type PlanStop,
 } from '../../../core/approvals';
 import { masterOptions, migrate } from '../../../core/forms/engine';
@@ -299,7 +299,7 @@ function ApprovalDetailScreen() {
       ? formatDate(period.from, i18n.language)
       : t('plan.approval.periodValue', { from: formatDate(period.from, i18n.language), to: formatDate(period.to, i18n.language) })
     : null;
-  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalText.title(s, approvalTitle(s, i18n.language));
+  const title = period && periodText ? [period.owner ?? s.title?.split(' · ')[0] ?? null, periodText].filter(Boolean).join(' · ') : approvalText.title(s);
   const header = <ScreenHeader title={title} subtitle={approvalStatusLabel(t, s.status)} onBack={goBack} backTestID="approval-back" />;
   return (
     <Screen testID="approval-screen" header={header} footer={footer}>

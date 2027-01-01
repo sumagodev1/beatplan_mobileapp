@@ -9,7 +9,7 @@ import { ApiError } from '../core/api/types';
 import { describeError } from '../core/api/errorText';
 import { demoBootstrap, demoMasters } from '../core/api/mockData';
 import { MOCK_REVOKED_PERMISSIONS_KEY } from '../core/api/mockAuth';
-import { approvalDisplay, approvalSummarySchema, approvalTitle, pickLabel } from '../core/approvals';
+import { approvalDisplay, approvalSummarySchema, pickLabel } from '../core/approvals';
 import { canCreateUnplannedVisit, SEED_LOCATION_DISCLOSURE_VERSION, VISIT_UNPLANNED_PERMISSION } from '../core/authz';
 import { findDuplicates } from '../core/customers/duplicates';
 import { isActiveCustomer, isActiveStatus } from '../core/customers/record';
@@ -163,7 +163,6 @@ describe('approval display labels (§11.7.3)', () => {
     expect(item.ruleLabels).toEqual({});
     expect(item.toStateLabels).toEqual({});
     expect(approvalDisplay(item, 'mr')).toEqual({ entity: 'मालमत्ता', action: 'Submit for approval', from: 'DRAFT', to: 'APPROVED', rule: 'asset_purchase' });
-    expect(approvalTitle(item, 'mr')).toBe('मालमत्ता rec-1234');
     expect(pickLabel(undefined, 'hi', 'key')).toBe('key');
   });
   it('an older server without the label fields still parses', () => {

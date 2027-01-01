@@ -360,11 +360,6 @@ export function conflictStatus(e: unknown): string | null {
 }
 
 /** Title of a request: the record title at submit, else entity key + short id. */
-export function approvalTitle(a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'recordId' | 'id'> & Partial<Pick<ApprovalSummary, 'entityLabels'>>, lang = 'en'): string {
-  if (a.title) return a.title;
-  return `${pickLabel(a.entityLabels, lang, a.entityKey)} ${(a.recordId || a.id).slice(0, 8)}`;
-}
-
 /** A server label in the user's language, else English, else the key (PHASE7 §11.7.3: prefer server labels). */
 export function pickLabel(labels: Record<string, string> | null | undefined, lang: string, fallback: string): string {
   return labels?.[lang] || labels?.en || fallback;

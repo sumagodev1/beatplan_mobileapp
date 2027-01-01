@@ -167,6 +167,25 @@ describe('approvals inbox', () => {
     expect(dismiss).toHaveBeenCalled();
   });
 
+  it.each(LANGS)('a decision that was not sent and has no title (%s): what it is about, never a part of an id', async (lng) => {
+    await setLang(lng);
+    jest.spyOn(actions, 'refreshApprovals').mockResolvedValue({ ok: true });
+    const leave = { ...summary, id: 'abcd1234-known', recordId: 'ef567890-rec', title: '', entityKey: 'leave_request', entityLabels: {}, requester: { id: 'u-9', name: 'Rahul Patil' }, titleParts: null, subject: null, period: null, facts: { leaveTypeCode: null, from: '2026-12-29', to: '2026-12-29', date: null, days: 1, kindCode: null, reasonCode: null, categoryCode: null, purposeCode: null, dueAt: null, number: null }, box: 'mine' as const };
+    jest.spyOn(repos.approvals, 'list').mockResolvedValue([leave]);
+    jest.spyOn(repos.approvals, 'get').mockImplementation(async (id: string) => (id === leave.id ? { summary: leave, detail: null, box: 'mine', fetchedAt: 1 } : null));
+    const note = (requestId: string): LegacyDecisionNote => ({ requestId, action: 'REJECT', title: null, comment: null, decidedAt: '2026-12-15T10:00:00Z', status: 'QUEUED' });
+    jest.spyOn(actions, 'legacyApprovalNotes').mockResolvedValue([note(leave.id), note('99998888-gone')]);
+    await render(<ApprovalsInbox />);
+    const card = await screen.findByTestId('approvals-legacy-notes');
+    const named = `${tr('approvals.coreEntity.leave_request')} · Rahul Patil · ${formatDate('2026-12-29', lng)}`;
+    await waitFor(() => expect(card).toHaveTextContent(contains(named)));
+    expect(card).toHaveTextContent(contains(tr('common.unknownCode')));
+    expect(card).not.toHaveTextContent(/abcd1234|99998888/);
+    // the same request in the list below
+    expect(screen.getByTestId(`approval-${leave.id}`)).toHaveTextContent(contains(named));
+    expect(screen.getByTestId(`approval-${leave.id}`)).not.toHaveTextContent(/abcd1234|ef567890|leave_request/);
+  });
+
   it('no approval.inbox.view → permission denied; module off → not enabled', async () => {
     useApp.setState({ bootstrap: perms(['visit.field.view']) });
     render(<ApprovalsInbox />);

@@ -5,7 +5,7 @@
  * and the renderer's option helpers (master sources, multi-value lookups, dependent lists).
  */
 import {
-  approvalErrorReason, approvalTitle, canTake, decisionFailure, isPending, parseApprovalDetail, parseInboxPage, reasonError, REASON_MAX,
+  approvalErrorReason, canTake, decisionFailure, isPending, parseApprovalDetail, parseInboxPage, reasonError, REASON_MAX,
 } from '../core/approvals';
 import { ApiError } from '../core/api/types';
 import { evaluate, isMultiValue, masterKeyOf, masterOptions, optionsOf } from '../core/forms/engine';
@@ -14,7 +14,7 @@ import i18n from '../i18n';
 import en from '../i18n/locales/en.json';
 import hi from '../i18n/locales/hi.json';
 import mr from '../i18n/locales/mr.json';
-import { approvalStatusLabel, approverReasonText, historyActionLabel } from '../ui/approvals';
+import { approvalStatusLabel, approverReasonText, historyActionLabel, untitledRequest } from '../ui/approvals';
 import { fieldInfoFromRaw, humanizeKey, recordSummary } from '../ui/forms/recordSummary';
 
 // The record summary formats through the renderer: the same native-module mocks as formRenderer.test.tsx.
@@ -160,10 +160,13 @@ describe('approval helpers', () => {
     expect(reasonError('APPROVE', 'x'.repeat(REASON_MAX + 1))).toBe('TOO_LONG');
   });
 
-  it('title: record title at submit, else entity key + short id (record id, then request id)', () => {
-    expect(approvalTitle({ title: 'AT-1', entityKey: 'asset', recordId: 'rec-123456789', id: 'req-1' })).toBe('AT-1');
-    expect(approvalTitle({ title: '', entityKey: 'asset', recordId: 'rec-123456789', id: 'req-1' })).toBe('asset rec-1234');
-    expect(approvalTitle({ title: '', entityKey: 'asset', recordId: '', id: 'request-abcdef' })).toBe('asset request-');
+  it('a request without a title: its kind, person and days as far as known, never a key or an id', () => {
+    const none = { entityKey: 'asset', entityLabels: {}, requester: { id: 'u-1', name: '' }, titleParts: null, subject: null, period: null, facts: null };
+    const named = (x: object) => untitledRequest(i18n.t, 'en', { ...none, ...x } as never);
+    expect(named({})).toBe(en.common.unknownCode);
+    expect(named({ entityLabels: { en: 'Asset' }, requester: { id: 'u-1', name: 'Rahul' } })).toBe('Asset · Rahul');
+    expect(named({ requester: { id: 'u-1', name: 'Rahul' }, subject: { id: 'u-2', name: 'Priya' } })).toBe('Priya');
+    expect(named({ entityKey: 'plan', period: { start: '2026-12-28', end: '2027-01-03', label: '' } })).toBe(`${i18n.t('approvals.coreEntity.plan')} · 28/12/2026 – 03/01/2027`);
   });
 });
 
