@@ -101,7 +101,7 @@ import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canS
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
-import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
+import { DEFAULT_RETENTION_DAYS, UPLOAD_EVERY_MS, waitHolds, type BatchAnswer, type GpsBuffer, type HeldDay, type SampleRange, type SampleStore, type StoredSample } from './tracking/buffer';
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
@@ -549,26 +549,60 @@ let syncRunPerson: string | null = null;
 const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 /** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
 const named = async <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>): Promise<T> => {
-  if (refusedAs && refusedAs.person === person && refusedAs.token === accessToken) throw refusedAs.error;
+  const held = refusedAs?.person === person ? refusedAs : null;
+  if (held && (held.asking || waitHolds(held.until, Date.now()))) throw held.error;
+  if (held) held.asking = true; // the wait is over: this one asks, everything else waits for its answer
   const mine = sessionNumber();
   try {
     const answer = await sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
-    if (mine === sessionNumber() && get().otherPersonAtServer) noteOtherPerson(null);
+    if (mine === sessionNumber() && refusedAs) {
+      await askPersonAgain();
+      if (held) setTimeout(() => void actions.syncNow().catch(() => null), 0); // what waited behind the question
+    }
     return answer;
   } catch (e) {
-    if (mine === sessionNumber() && person && isPersonMismatch(e)) noteOtherPerson({ person, token: accessToken, error: e });
+    if (held) held.asking = false;
+    if (mine === sessionNumber() && person && isPersonMismatch(e)) {
+      noteOtherPerson({ person, until: Date.now() + UPLOAD_EVERY_MS, error: e });
+      await gpsBuffer().pauseForOtherPerson().catch(() => undefined);
+    }
     throw e;
   }
 };
 /**
  * P11-M142: the server took this phone for somebody else's (409 PERSON_MISMATCH). The work waits as it was, the Sync centre
- * says so, and with the same sign-in it does not go again by itself: only when the person asks (a forced sync) or with
- * the next token.
+ * says so. It goes again when the person asks (a forced sync), with the next sign-in, or (P11-M145) once by itself
+ * after 15 minutes: one question, and refused again the next 15 minutes begin. The time is stored with the waiting
+ * points, where the background upload finds it and a new process takes it up again.
  */
-let refusedAs: { person: string; token: string | null; error: unknown } | null = null;
+let refusedAs: { person: string; until: number; error: unknown; asking?: boolean } | null = null;
+let refusedTimer: ReturnType<typeof setTimeout> | null = null;
 function noteOtherPerson(refusal: typeof refusedAs) {
   refusedAs = refusal;
+  askAfterTheWait();
   if (get().otherPersonAtServer !== !!refusal) set({ otherPersonAtServer: !!refusal });
+}
+/**
+ * Behind the screen Android runs this timer with the next position; without one the work goes when the app opens. No
+ * answer at all (no connection) is no refusal: then the usual tries go on, as for all waiting work.
+ */
+function askAfterTheWait() {
+  if (refusedTimer) clearTimeout(refusedTimer);
+  refusedTimer = refusedAs && setTimeout(() => {
+    refusedTimer = null;
+    if (waitHolds(refusedAs?.until, Date.now())) askAfterTheWait(); // the clock was set back a little
+    else if (refusedAs) void actions.syncNow().catch(() => null);
+  }, Math.min(Math.max(refusedAs.until - Date.now(), 0), UPLOAD_EVERY_MS) + 1_000);
+}
+async function askPersonAgain() {
+  noteOtherPerson(null);
+  await gpsBuffer().askPersonAgain().catch(() => undefined);
+}
+/** A new process goes on with the wait of the one before (also one that the background upload began). */
+async function restoreOtherPerson() {
+  const until = await gpsBuffer().otherPersonUntil();
+  const person = personHere();
+  if (until && person) noteOtherPerson({ person, until, error: new ApiError('PERSON_MISMATCH', 'Waiting after a refusal', false, undefined, 409) });
 }
 /** The answers of one person (consent, disclosure, route sharing, profile) go out under their name. */
 const answersOf = (person: string | null | undefined) => ({
@@ -1509,6 +1543,7 @@ export const actions = {
     });
     if (signedIn) {
       await getDb();
+      await restoreOtherPerson().catch(() => undefined);
       await engine.recoverAfterRestart(); // app was killed mid-sync → re-queue (server is idempotent)
       await new SqliteFileRefStore(syncDb).resetInFlight().catch(() => 0);
       await retryFilesAfterUpdate();
@@ -1572,6 +1607,8 @@ export const actions = {
     backgroundSend.leave();
     noteAppState(null);
     endWindowTimer();
+    if (refusedTimer) clearTimeout(refusedTimer);
+    refusedTimer = null;
     started = false;
   },
 
@@ -1718,7 +1755,7 @@ export const actions = {
   async runSync(force: boolean, sendOnly: boolean): Promise<SyncReport | null> {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;
-    if (force) noteOtherPerson(null);
+    if (force) await askPersonAgain();
     set({ syncing: true });
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
@@ -1867,6 +1904,7 @@ export const actions = {
       // previous user's unsynced work is never wiped silently either (M9): ask first.
       await finishUnfinishedWipe().catch(() => undefined);
       await finishForgettingReads();
+      await askPersonAgain(); // a wait begun by another sign-in says nothing about this one
       const lastUser = await kv.getItem(KEYS.lastUserId);
       if (lastUser && lastUser !== me.user.id) {
         if (!opts.discardPreviousUserData) {
@@ -4281,14 +4319,13 @@ export const actions = {
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
     if (force) {
-      noteOtherPerson(null);
+      await askPersonAgain();
       await buffer.whenIdle();
       await buffer.clearPause();
     }
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
-    await buffer.askPersonAgain(); // P11-M142: the app has its own hold; a new sign-in ends the background's pause
-    if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
+    if (!force && ((await buffer.otherPerson()) || !(await buffer.due()))) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
     const askedAt = Date.now(); // a consent given from here on is newer than this upload's refusal

@@ -298,12 +298,17 @@ describe('the server was set back since the bootstrap was read', () => {
   });
 });
 
-it('positions: the pause of the background after such a refusal ends as soon as the app runs with a signed-in person', async () => {
+it('positions: the pause of the background after such a refusal is the app\'s too, until the person asks (P11-M145)', async () => {
   const mem = new MemorySampleStore();
   setGpsStoreForTests(mem);
   await mem.setState({ ...(await mem.getState()), otherPersonUntil: Date.now() + 600_000 });
   useApp.setState({ online: true });
+  await mem.append([{ t: new Date().toISOString(), ...LOC, acc: 10, speed: 0, heading: null, isMock: false, battery: 80, provider: 'mock' } as never]);
+  const batch = jest.spyOn(api, 'trackingBatch');
   await actions.uploadGps();
+  expect([batch.mock.calls.length, await mem.count()]).toEqual([0, 1]);
+  await actions.uploadGps(true);
+  expect([batch.mock.calls.length, await mem.count()]).toEqual([1, 0]);
   expect((await mem.getState()).otherPersonUntil).toBeNull();
 });
 

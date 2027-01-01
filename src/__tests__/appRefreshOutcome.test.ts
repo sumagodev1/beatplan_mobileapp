@@ -497,7 +497,7 @@ describe('review M8: orphan sweep and delete-after-upload never remove a referen
   });
 });
 
-it('P11-M142: work refused as another person\'s does not go again by itself; with the next token it goes, as it was', async () => {
+it('P11-M142: work refused as another person\'s waits 15 minutes, also with a new token; then it goes, as it was (P11-M145)', async () => {
   const route = '/files/presign-upload';
   const sent = () => fetchMock.mock.calls.filter(([url]) => url.endsWith(route)) as unknown as [string, { body: string; headers: Record<string, string> }][];
   useApp.setState({ bootstrap: { ...BOOT, capabilities: ['FOR_USER_ID'] } as never });
@@ -510,8 +510,13 @@ it('P11-M142: work refused as another person\'s does not go again by itself; wit
   fetchMock.mockImplementationOnce(async () => ({ status: 401, json: async () => err(401, 'TOKEN_EXPIRED').body }) as unknown as Response);
   await api.me().catch(() => undefined);
   expect(mockSecure.get(KEYS.accessToken)).toBe('new-access');
+  expect([await send(), sent().length]).toEqual(['PERSON_MISMATCH', 1]);
+  const later = Date.now() + 15 * 60_000 + 1;
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(later);
   await send();
+  clock.mockRestore();
   expect(sent()).toHaveLength(2);
   expect(sent()[1]![1].body).toBe(sent()[0]![1].body);
   mockRoutes.delete(route);
+  actions.dispose(); // the clock of the next wait
 });

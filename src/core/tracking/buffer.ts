@@ -106,8 +106,8 @@ export type BufferState = {
    */
   uploadEveryMs?: number | null;
   /**
-   * P11-M142: the server took this phone for another person's while the app was not running; the background asks again
-   * only then (else with every position). Nothing else waits for it: the app has its own hold.
+   * P11-M142 / M145: the server took this phone for another person's; nobody asks again before then, neither the app
+   * nor the background. Kept with the points, so the wait outlasts a restart of the process.
    */
   otherPersonUntil?: number | null;
 };
@@ -115,6 +115,11 @@ export type BufferState = {
 export function uploadEveryMsOf(minutes: unknown): number | null {
   return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? Math.min(UPLOAD_EVERY_MS, Math.max(60_000, Math.round(minutes * 60_000))) : null;
 }
+/**
+ * Does a wait of at most 15 minutes still hold? One that ends further away than that was stored before the phone's clock
+ * was set back: it is over (one question too early, never a longer wait).
+ */
+export const waitHolds = (until: number | null | undefined, now: number): until is number => typeof until === 'number' && now < until && until - now <= UPLOAD_EVERY_MS;
 export const EMPTY_STATE: BufferState = { inFlight: null, droppedPending: 0, droppedTotal: 0, lastSentAt: null, lastResult: null, lastError: null, retryAt: null, failures: 0 };
 /** P10-S8: the first pause after a failed upload; doubles up to UPLOAD_EVERY_MS. */
 export const RETRY_FIRST_MS = 2 * 60_000;
@@ -291,10 +296,10 @@ export class GpsBuffer {
     const held = notToSend(st, now);
     const waiting = await this.store.count(held);
     if (!waiting) return false;
-    if (typeof st.retryAt === 'number' && now < st.retryAt) return false;
+    if (waitHolds(st.retryAt, now)) return false;
     // Android report 1 K8: the server's interval (Live mode: every minute), else 15 minutes
     const every = st.uploadEveryMs ?? UPLOAD_EVERY_MS;
-    if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || now - st.lastSentAt >= every) return true;
+    if (st.flush || waiting >= UPLOAD_AT || st.lastSentAt === null || st.lastSentAt > now || now - st.lastSentAt >= every) return true;
     const oldest = Date.parse((await this.store.oldest(1, held))[0]?.t ?? '');
     return Number.isFinite(oldest) && now - oldest >= every;
   }
@@ -316,16 +321,18 @@ export class GpsBuffer {
     await this.withState(async (st) => ((st.uploadEveryMs ?? null) === ms ? { out: null } : { next: { ...st, uploadEveryMs: ms }, out: null }));
   }
 
-  /** P11-M142: does the background wait after PERSON_MISMATCH? A clock set back never makes it longer than one pause. */
-  async otherPerson(): Promise<boolean> {
+  /** P11-M142: until when nobody asks again after PERSON_MISMATCH (null: no wait, or it is over). */
+  async otherPersonUntil(): Promise<number | null> {
     const until = (await this.store.getState()).otherPersonUntil;
-    const now = this.deps.now();
-    return typeof until === 'number' && now < until && until - now <= UPLOAD_EVERY_MS;
+    return waitHolds(until, this.deps.now()) ? until : null;
+  }
+  async otherPerson(): Promise<boolean> {
+    return (await this.otherPersonUntil()) !== null;
   }
   async pauseForOtherPerson(): Promise<void> {
     await this.withState(async (st) => ({ next: { ...st, otherPersonUntil: this.deps.now() + UPLOAD_EVERY_MS }, out: null }));
   }
-  /** The app runs (signed in): the background's pause is over. */
+  /** The server took the person again, the person asked, or the session ended: the wait is over. */
   async askPersonAgain(): Promise<void> {
     await this.withState(async (st) => (st.otherPersonUntil ? { next: { ...st, otherPersonUntil: null }, out: null } : { out: null }));
   }
