@@ -92,7 +92,7 @@ describe.each(LANGS)('My targets, %s', (lng) => {
   it('time: hours and minutes in the words of the app', async () => {
     const c = await card('DURATION', 2399.6, 2400);
     const said = (h: number, m: number) => i18n.t('insights.unit.duration', { h, m });
-    expect([c.target, c.actual, c.gap]).toEqual([said(40, 0), said(39, 59), i18n.t('insights.unit.minutes', { m: 1 })]);
+    expect([c.target, c.actual, c.gap]).toEqual([said(40, 0), said(39, 59), i18n.t('insights.unit.underMinute')]);
     expect(c.pct).toBe('99.98%');
     expect((await card('DURATION', 45, 60)).actual).toBe(i18n.t('insights.unit.minutes', { m: 45 }));
   });
@@ -155,6 +155,11 @@ it('any two values the server can send, in every unit: below the target never re
       if (actual < target) expect([what, formatAchievement(pct, 'en-IN').startsWith('100')]).toEqual([what, false]);
     }
   }
+});
+
+it('a gap under half a minute reads as on the team figures, not as one minute', async () => {
+  expect((await card('DURATION', 2399.7, 2400)).gap).toBe(i18n.t('insights.unit.underMinute'));
+  expect((await card('DURATION', 2399.4, 2400)).gap).toBe(i18n.t('insights.unit.minutes', { m: 1 }));
 });
 
 it('the bar is full and the colour green only when reached; digits are compared exactly', () => {

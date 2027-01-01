@@ -89,6 +89,7 @@ function TeamTask() {
           </Row>
           {x.customer ? <Body muted>{x.customer.name}</Body> : null}
           {x.description ? <Body>{x.description}</Body> : null}
+          {x.positionsHidden ? <Body muted testID="team-task-places-hidden">{t('forms.geo.hidden')}</Body> : null}
         </Card>
         {!online ? <Body muted testID="team-task-offline">{t('team.onlineOnly')}</Body> : null}
         {error ? <Body testID="team-task-error" style={{ color: theme.danger }}>{errorText(error)}</Body> : null}

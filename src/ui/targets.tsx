@@ -15,13 +15,19 @@ import { LOCALE_TAG, isSupported } from '../i18n';
 import { Card, Pill, Row } from './components';
 import { useMasters } from './customers';
 import { useCachedRead } from './fieldwork';
+import { useLocalQuery } from './hooks';
 import { font, radius, spacing, useTheme } from './theme';
 
-/** Like every kept read: an answer the person no longer waits for never replaces the newer one (`useCachedRead`). */
+/**
+ * Like every kept read: an answer the person no longer waits for never replaces the newer one (`useCachedRead`). Until the
+ * first answer (a busy server is asked twice) the copy on the phone is shown: `waiting`.
+ */
 export function useMyTargets(kind: TargetPeriodKind) {
   const q = useCachedRead(() => actions.myTargets(kind), [kind]);
   const cached: CachedTargets | null = q.data && q.fetchedAt !== null ? { data: q.data, fetchedAt: q.fetchedAt, limits: q.cached?.limits ?? null } : null;
-  return { cached, error: q.error, loading: q.loading, reload: q.reload };
+  const kept = useLocalQuery(() => actions.cachedTargets(kind), [kind]);
+  const waiting = !cached && q.loading && kept.data?.data.periodKind === kind ? kept.data : null;
+  return { cached, waiting, error: q.error, loading: q.loading, reload: q.reload };
 }
 
 /** The four figures of a target as they are read together, and its achievement. */
@@ -33,8 +39,10 @@ export function useTargetFormat() {
   return {
     figures: (row: MyTargetRow) => {
       const s = shownFigures(row, row.unit);
+      // as on the team figures: what is left is less than half a minute, and is said as that
+      const underMinute = row.unit === 'DURATION' && row.gap !== null && row.gap > 0 && row.gap < 0.5;
       const text = (v: number | null) => formatTargetValue(v, row.unit, tag, currency, (k, o) => t(k, o), s.decimals);
-      return { target: text(s.target), planned: text(s.planned), actual: text(s.actual), gap: text(s.gap) };
+      return { target: text(s.target), planned: text(s.planned), actual: text(s.actual), gap: underMinute ? t('insights.unit.underMinute') : text(s.gap) };
     },
     achievement: (pct: number | null) => formatAchievement(pct, tag),
   };

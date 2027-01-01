@@ -1928,7 +1928,8 @@
       "duration": "{{h}} h {{m}} min",
       "minutes": "{{m}} min",
       "underMinute": "less than 1 min"
-    }
+    },
+    "serverNotReached": "The server could not be reached."
   },
   "tracking": {
     "reopen": "Open the app so your day goes on being recorded.",

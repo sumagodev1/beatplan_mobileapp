@@ -85,6 +85,19 @@ afterEach(() => jest.restoreAllMocks());
 afterAll(() => i18n.changeLanguage('en'));
 
 describe('My targets: an overtaken answer', () => {
+  it('while a slow answer is waited for, the kept figures stay with their time (they gave way to "Loading…")', async () => {
+    jest.spyOn(actions, 'cachedTargets').mockImplementation((async (k: TargetPeriodKind) => kept(k)) as never);
+    let end!: (v: unknown) => void;
+    jest.spyOn(actions, 'myTargets').mockImplementation((() => new Promise((r) => { end = r; })) as never);
+    render(<TargetsScreen />);
+    await settle();
+    expect(screen.getByTestId('target-row-VISIT')).toBeTruthy();
+    expect(screen.getByTestId('targets-kept')).toHaveTextContent(i18n.t('targets.homeAsOf', { time: formatDateTime(kept('MONTH').fetchedAt, 'en') }));
+    await act(async () => end({ cached: kept('MONTH') }));
+    await settle();
+    expect(screen.queryByTestId('targets-kept')).toBeNull();
+    expect(screen.getByTestId('target-row-VISIT')).toBeTruthy();
+  });
   it.each([['answers late', true], ['is refused again', false]])('the month waits, the person taps "This week", then the month %s: the week stays', async (_n, ok) => {
     let end!: (v: unknown) => void;
     jest.spyOn(actions, 'myTargets').mockImplementation(((k: TargetPeriodKind) => (k === 'MONTH' ? new Promise((r) => { end = r; }) : Promise.resolve({ cached: kept(k) }))) as never);
@@ -189,6 +202,15 @@ describe('a kept answer and a busy server', () => {
     expect(said).toContain(formatDateTime(AT, lang));
     for (const k of ['targets.asOf', 'field.asOf']) expect(said).not.toContain(i18n.t(k, { time: formatDateTime(AT, lang) }));
     expect(said).not.toContain(i18n.t('insights.offlineTeam'));
+  });
+  // emulator round of build 12: the line to the server was cut while the phone was online
+  it.each(SCREENS.flatMap(([name], i) => LANGS.map((l) => [name, l, i] as const)))('%s, %s: online, but the server is not reached: said as that, no word of being offline', async (_n, lang, i) => {
+    await i18n.changeLanguage(lang);
+    const said = await show(i, true, offline());
+    expect(said).toContain(i18n.t('insights.serverNotReached'));
+    expect(said).toContain(i18n.t('insights.lastAnswer', { time: formatDateTime(AT, lang) }));
+    expect(said).not.toContain(i18n.t('errors.NETWORK_ERROR'));
+    expect(said).not.toContain(i18n.t('targets.asOf', { time: formatDateTime(AT, lang) }));
   });
   it.each(SCREENS.map(([name], i) => [name, i] as const))('%s: offline as before', async (_n, i) => {
     const said = await show(i, false, offline());

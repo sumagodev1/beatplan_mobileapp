@@ -363,3 +363,14 @@ describe('manager behaviour', () => {
     expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/(app)/team/timeline/[userId]' }));
   });
 });
+
+it.each(['en', 'hi', 'mr'])('team task (%s): a place of somebody I may not follow was left out: the page says so', async (lang) => {
+  await act(async () => void (await i18n.changeLanguage(lang)));
+  const shown = await render(<TeamTask />);
+  expect(await screen.findByTestId('team-task-facts')).toBeTruthy();
+  expect(screen.queryByTestId('team-task-places-hidden')).toBeNull();
+  shown.unmount();
+  jest.spyOn(actions, 'teamTask').mockResolvedValue(cached(teamTaskDetailSchema.parse({ ...TASK, positionsHidden: true })) as never);
+  await render(<TeamTask />);
+  expect(await screen.findByTestId('team-task-places-hidden')).toHaveTextContent(i18n.t('forms.geo.hidden'));
+});

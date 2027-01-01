@@ -78,17 +78,18 @@ export function useCachedRead<T, X = object>(load: () => Promise<CachedResult<T,
 }
 
 /**
- * Why the copy on screen is not fresh: offline (or no connection) in the words of the screen; online, what the server
- * said (busy, a fault) with the time of the copy. Nothing while it is fresh.
+ * Why the copy on screen is not fresh: offline in the words of the screen; online, what the server said (busy, a fault) or
+ * that it was not reached, with the time of the copy. Nothing while it is fresh.
  */
 export function KeptCopyNotice({ fetchedAt, error, testID, offline }: { fetchedAt: number | null; error: unknown; testID: string; offline: { title: string; body?: string } }) {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   if (!fetchedAt || (online && !error)) return null;
-  const answered = online && !(error instanceof ApiError && error.code === 'NETWORK_ERROR');
-  return answered ? (
-    <InfoNotice testID={testID} title={errorText(error)} body={t('insights.lastAnswer', { time: formatDateTime(fetchedAt, i18n.language) })} />
+  // the phone has a connection, the server was not reached: neither "offline" nor "No internet connection" is true
+  const unreached = error instanceof ApiError && error.code === 'NETWORK_ERROR';
+  return online ? (
+    <InfoNotice testID={testID} title={unreached ? t('insights.serverNotReached') : errorText(error)} body={t('insights.lastAnswer', { time: formatDateTime(fetchedAt, i18n.language) })} />
   ) : (
     <InfoNotice testID={testID} title={offline.title} body={offline.body} />
   );

@@ -202,6 +202,8 @@ export const teamTaskDetailSchema = z.object({
   ...taskRowShape,
   description: nStr,
   actions: z.array(z.object({ action: z.string(), to: str, labels, reasonRequired: z.boolean().catch(false) })).catch([]),
+  /** P11-B179: a place somebody else filled in was left out */
+  positionsHidden: z.literal(true).optional().catch(undefined),
   history: z.array(z.object({ id: str, kind: str, action: nStr, fromState: nStr, toState: nStr, comment: nStr, actorName: nStr, actorUserId: nStr.optional().catch(null), source: nStr.optional().catch(null), clientId: nStr.optional().catch(null), at: str })).catch([]),
 });
 export type TeamTaskDetail = z.infer<typeof teamTaskDetailSchema>;

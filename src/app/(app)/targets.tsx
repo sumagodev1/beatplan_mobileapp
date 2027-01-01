@@ -74,7 +74,7 @@ function Targets({ periodId }: { periodId?: string }) {
   const errorText = useErrorText();
   const online = useApp((s) => s.online);
   const [kind, setKind] = useState<TargetPeriodKind>('MONTH');
-  const { cached, error, loading, reload } = useMyTargets(kind);
+  const { cached, waiting, error, loading, reload } = useMyTargets(kind);
   const data = cached?.data ?? null;
   // The period of the notice is this month, else this week, else one that is over. That is said only when the server has
   // answered both; with an answer missing (offline) it is UNSURE, and looked up again once the phone is online.
@@ -110,19 +110,21 @@ function Targets({ periodId }: { periodId?: string }) {
   };
   const today = useOrgToday();
   // A kept copy of a period that already ended (offline at a month / week change) is labelled, never shown as current.
-  const stale = !!data && (data.periodEnd < today || data.periodStart > today);
+  const shown = data ?? waiting?.data ?? null;
+  const stale = !!shown && (shown.periodEnd < today || shown.periodStart > today);
 
   let body;
-  if (loading && !data) body = <Loading variant="list" />;
-  else if (!data && !online) body = <Empty icon="offline" message={t('targets.offlineEmpty')} />;
-  else if (!data && error) body = <ErrorView message={errorText(error)} onRetry={again} />;
-  else if (!data || !data.items.length) body = <Empty icon="target" message={t('targets.empty')} />;
+  if (loading && !shown) body = <Loading variant="list" />;
+  else if (!shown && !online) body = <Empty icon="offline" message={t('targets.offlineEmpty')} />;
+  else if (!shown && error) body = <ErrorView message={errorText(error)} onRetry={again} />;
+  else if (!shown || !shown.items.length) body = <Empty icon="target" message={t('targets.empty')} />;
   else {
     body = (
       <>
-        <Body muted testID="targets-period">{t('targets.period', { from: formatDate(data.periodStart, i18n.language), to: formatDate(data.periodEnd, i18n.language) })}</Body>
+        <Body muted testID="targets-period">{t('targets.period', { from: formatDate(shown.periodStart, i18n.language), to: formatDate(shown.periodEnd, i18n.language) })}</Body>
         {stale ? <InfoNotice testID="targets-stale" title={t('targets.stale')} /> : null}
-        {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} limits={cached?.limits} testID={`target-row-${r.typeCode}`} />)}
+        {shown.items.map((r) => <TargetRowCard key={r.typeCode} row={r} limits={(cached ?? waiting)?.limits} testID={`target-row-${r.typeCode}`} />)}
+        {!cached && waiting ? <Body muted testID="targets-kept">{t('targets.homeAsOf', { time: formatDateTime(waiting.fetchedAt, i18n.language) })}</Body> : null}
         {cached ? <KeptCopyNotice testID="targets-as-of" fetchedAt={cached.fetchedAt} error={error} offline={{ title: t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) }) }} /> : null}
         <Body muted>{t('targets.readOnly')}</Body>
       </>
