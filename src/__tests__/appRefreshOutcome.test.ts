@@ -66,9 +66,10 @@ jest.mock('../core/location', () => ({ locationPermission: jest.fn(async () => '
 
 // Imported after fetch is installed (the HTTP client captures fetch when app.ts loads).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { actions, api, setGpsStoreForTests, sweepOrphanEvidence, useApp } = require('../core/app') as typeof import('../core/app');
+const { actions, api, fileTransport, setGpsStoreForTests, sweepOrphanEvidence, useApp } = require('../core/app') as typeof import('../core/app');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const database = require('../core/db/database') as { destroyDatabase: jest.Mock; wipeDatabase: jest.Mock };
+
 
 jest.setTimeout(20_000);
 const settle = () => new Promise((r) => setTimeout(r, 50));
@@ -494,4 +495,23 @@ describe('review M8: orphan sweep and delete-after-upload never remove a referen
     await onUploaded(ref('free', 'v-1'));
     expect(del.mock.calls.map((c) => c[0])).toEqual([`${D}free.jpg`]);
   });
+});
+
+it('P11-M142: work refused as another person\'s does not go again by itself; with the next token it goes, as it was', async () => {
+  const route = '/files/presign-upload';
+  const sent = () => fetchMock.mock.calls.filter(([url]) => url.endsWith(route)) as unknown as [string, { body: string; headers: Record<string, string> }][];
+  useApp.setState({ bootstrap: { ...BOOT, capabilities: ['FOR_USER_ID'] } as never });
+  mockRoutes.set(route, err(409, 'PERSON_MISMATCH'));
+  const send = () => fileTransport.presign({ fileId: 'f-1', forUserId: 'u-1' } as never, 'k-1').then(() => 'taken', (e: { code: string }) => e.code);
+  expect([await send(), await send()]).toEqual(['PERSON_MISMATCH', 'PERSON_MISMATCH']);
+  expect([sent().length, useApp.getState().otherPersonAtServer]).toEqual([1, true]);
+  // any other call finds the token too old: a new one comes
+  mockRoutes.set('/auth/refresh', ok({ accessToken: 'new-access', refreshToken: 'new-refresh', expiresIn: 900 }));
+  fetchMock.mockImplementationOnce(async () => ({ status: 401, json: async () => err(401, 'TOKEN_EXPIRED').body }) as unknown as Response);
+  await api.me().catch(() => undefined);
+  expect(mockSecure.get(KEYS.accessToken)).toBe('new-access');
+  await send();
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1]![1].body).toBe(sent()[0]![1].body);
+  mockRoutes.delete(route);
 });

@@ -162,6 +162,8 @@ type AppStore = {
   droppedDrafts: number;
   /** Simulator round 3 T3: waiting changes closed because they no longer fit the server's copy the person kept. */
   closedObsolete: number;
+  /** P11-M142: the server refused waiting work because it takes this phone for another person's; it all waits here. */
+  otherPersonAtServer: boolean;
   lastSyncAt: number | null;
   lastReport: SyncReport | null;
   counts: SyncCounts;
@@ -346,6 +348,7 @@ export const useApp = create<AppStore>(() => ({
   syncing: false,
   droppedDrafts: 0,
   closedObsolete: 0,
+  otherPersonAtServer: false,
   lastSyncAt: null,
   lastReport: null,
   counts: EMPTY_COUNTS,
@@ -545,8 +548,28 @@ let syncRunEpoch: number | null = null;
 let syncRunPerson: string | null = null;
 const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 /** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
-const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
-  sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+const named = async <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>): Promise<T> => {
+  if (refusedAs && refusedAs.person === person && refusedAs.token === accessToken) throw refusedAs.error;
+  const mine = sessionNumber();
+  try {
+    const answer = await sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+    if (mine === sessionNumber() && get().otherPersonAtServer) noteOtherPerson(null);
+    return answer;
+  } catch (e) {
+    if (mine === sessionNumber() && person && isPersonMismatch(e)) noteOtherPerson({ person, token: accessToken, error: e });
+    throw e;
+  }
+};
+/**
+ * P11-M142: the server took this phone for somebody else's (409 PERSON_MISMATCH). The work waits as it was, the Sync centre
+ * says so, and with the same sign-in it does not go again by itself: only when the person asks (a forced sync) or with
+ * the next token.
+ */
+let refusedAs: { person: string; token: string | null; error: unknown } | null = null;
+function noteOtherPerson(refusal: typeof refusedAs) {
+  refusedAs = refusal;
+  if (get().otherPersonAtServer !== !!refusal) set({ otherPersonAtServer: !!refusal });
+}
 /** The answers of one person (consent, disclosure, route sharing, profile) go out under their name. */
 const answersOf = (person: string | null | undefined) => ({
   routeSharing: () => api.routeSharing(),
@@ -574,6 +597,7 @@ async function syncDb() {
 }
 function newSessionEpoch() {
   sessionEpoch = raiseSessionNumber();
+  noteOtherPerson(null);
 }
 
 /** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
@@ -1693,6 +1717,7 @@ export const actions = {
   async runSync(force: boolean, sendOnly: boolean): Promise<SyncReport | null> {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;
+    if (force) noteOtherPerson(null);
     set({ syncing: true });
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
@@ -4248,6 +4273,7 @@ export const actions = {
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
     if (force) {
+      noteOtherPerson(null);
       await buffer.whenIdle();
       await buffer.clearPause();
     }

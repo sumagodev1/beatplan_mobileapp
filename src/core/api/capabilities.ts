@@ -20,7 +20,7 @@ function refusesTheName(e: unknown): boolean {
 const outOfDate = new WeakSet<object>();
 
 /**
- * P11-C82: sends work with the name of the person it belongs to, to a server that lists FOR_USER_ID (none does yet).
+ * P11-C82: sends work with the name of the person it belongs to, to a server that lists FOR_USER_ID.
  * A server that was set back since the bootstrap was read may refuse the field: the same work goes once more without it,
  * and later work too until the bootstrap is read again (`onRefused`). So the field never makes work count as refused.
  */

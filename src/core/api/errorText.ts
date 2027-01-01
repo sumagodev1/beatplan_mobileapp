@@ -1,5 +1,6 @@
 import { ApiError, detailNumber, detailString, isAlreadySaved, isResultUnknown } from './types';
 import type { PushErrorDetails } from '../sync/types';
+import { isTooManyRunning } from './oneMoreTry';
 import { approvalErrorReason } from '../approvals';
 import { leaveYearLabel } from '../fieldwork/views';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
@@ -49,6 +50,8 @@ export function keepsTypedInput(e: unknown): boolean {
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   if (isServerBusy(e)) return { key: 'errors.serverBusy' };
+  // P11-K81: calm words, and the screen's own "Try again"
+  if (isTooManyRunning(e)) return { key: detailString(e, 'scope') === 'PERSON' ? 'errors.figuresBusyMine' : 'errors.figuresBusy' };
   // third review of 12f7f38 (must 2): the phone could not read whether the previous person's work is all sent
   if (detailString(e, 'reason') === 'PENDING_WORK_UNKNOWN') return { key: 'errors.pendingWorkUnknown' };
   // review of e7b22d3 (5): an answer given before (profile, location notice) could not be read; nothing was changed
