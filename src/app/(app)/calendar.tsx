@@ -15,7 +15,7 @@ import { weekdayName } from '../../ui/calendarCard';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Row, Screen, ScreenHeader, SearchBar, SectionLabel } from '../../ui/components';
 import { KeptCopyNotice, useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
-import { goHome, InfoNotice } from '../../ui/moduleGate';
+import { goHome } from '../../ui/moduleGate';
 import { PeriodNav } from '../../ui/periodNav';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
 

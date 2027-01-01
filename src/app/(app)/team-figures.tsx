@@ -12,7 +12,7 @@ import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Screen, ScreenHe
 import { KeptCopyNotice, useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
 import { KpiTile, reasonText, useFigureCtx } from '../../ui/insights/kpiTile';
-import { goHome, InfoNotice } from '../../ui/moduleGate';
+import { goHome } from '../../ui/moduleGate';
 import { AllowedGate } from '../../ui/permissionGate';
 import { font, radius, spacing, useTheme } from '../../ui/theme';
 
