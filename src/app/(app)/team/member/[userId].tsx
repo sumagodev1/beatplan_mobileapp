@@ -128,7 +128,7 @@ function MemberDay() {
                 <Card key={v.visitId} testID={`member-visit-${v.visitId}`}>
                   <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <Body style={{ fontWeight: '700' }}>{[v.plannedSequence != null ? `${v.plannedSequence}.` : null, v.customerName ?? t('common.notAvailable')].filter(Boolean).join(' ')}</Body>
-                    {st ? <StatusPill code={v.statusCode} labels={st.labels} /> : null}
+                    {st ? <StatusPill testID={`member-visit-${v.visitId}-state`} code={v.statusCode} labels={st.labels} category={st.category} /> : null}
                   </Row>
                   {/* Simulator low: a visit with no check-out time (older server copies of completed visits) shows the check-in only, not "Out —". */}
                   {v.checkInAt ? <Body muted>{v.checkOutAt ? t('team.day.inOut', { in: formatTime(v.checkInAt, i18n.language), out: formatTime(v.checkOutAt, i18n.language) }) : t('team.day.inOnly', { in: formatTime(v.checkInAt, i18n.language) })}</Body> : null}
@@ -151,15 +151,18 @@ function MemberDay() {
           <View style={{ gap: spacing.sm }} testID="member-tasks">
             <SectionLabel text={t('team.day.tasks', { count: d.tasks.length })} />
             {!d.tasks.length ? <Body muted>{t('team.day.noTasks')}</Body> : null}
-            {d.tasks.map((x) => (
+            {d.tasks.map((x) => {
+              const st = boot?.workflows?.task?.states?.find((s) => s.code === x.statusCode);
+              return (
               <Card key={x.id} testID={`member-task-${x.id}`} onPress={() => router.push({ pathname: '/(app)/team/task/[id]', params: { id: x.id } })}>
                 <Body style={{ fontWeight: '700' }}>{x.title}</Body>
                 <Row style={{ flexWrap: 'wrap' }}>
-                  <StatusPill code={x.statusCode} labels={boot?.workflows?.task?.states?.find((s) => s.code === x.statusCode)?.labels} />
+                  <StatusPill testID={`member-task-${x.id}-state`} code={x.statusCode} labels={st?.labels} category={st?.category} />
                   {x.overdue ? <Pill label={t('tasks.overdue')} tone="danger" /> : null}
                 </Row>
               </Card>
-            ))}
+              );
+            })}
           </View>
         ) : null}
         {d.exceptions ? (

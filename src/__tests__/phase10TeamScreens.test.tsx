@@ -7,6 +7,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import i18n, { formatTime } from '../i18n';
 import { approvalTransitionText } from '../ui/approvals';
+import { StyleSheet } from 'react-native';
 import { warmUpReactNative } from '../testing/warmUp';
 import { MATRIX, rawKeysOnScreen } from '../testing/screenMatrix';
 import { actions, repos, useApp } from '../core/app';
@@ -199,6 +200,17 @@ describe('manager behaviour', () => {
     render(<MemberDay />);
     expect(await screen.findByText('Planned before', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText(/WAS_PLANNED|NOBODY_KNOWS/)).toBeNull();
+  });
+  it('the state of a visit and of a task has the colour of its category, also from an older workflow', async () => {
+    mockScheme = 'light';
+    const older = { states: [{ code: 'WAS_DONE', labels: { en: 'Done before' }, category: 'DONE' }], transitions: [] };
+    useApp.setState({ bootstrap: boot({ workflowVersions: { visit: 5 }, workflows: { ...demoBootstrap.workflows, task: { states: [{ code: 'OPEN', labels: { en: 'Open' }, category: 'OPEN' }], transitions: [] } }, olderWorkflows: { visit: [{ version: 4, definition: older }] } }) });
+    const [a, b] = DAY.visits!;
+    jest.spyOn(actions, 'memberDay').mockResolvedValue(cached({ ...DAY, visits: [{ ...a, statusCode: 'PLANNED' }, { ...b, statusCode: 'WAS_DONE' }] }) as never);
+    await render(<MemberDay />);
+    await screen.findByTestId('member-visit-v1', {}, { timeout: 4000 });
+    const colour = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style).backgroundColor;
+    expect([colour('member-visit-v1-state'), colour('member-visit-v2-state'), colour('member-task-tk-1-state')]).toEqual(['#E6EFFA', '#E3F4EA', '#E6EFFA']);
   });
   it('simulator H7: a joined visit (on this phone as my JOINT copy) opens from the member day; others do not', async () => {
     jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(['v2']));
