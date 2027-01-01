@@ -184,6 +184,20 @@ describe('customer activity', () => {
     expect(router.push).toHaveBeenCalledWith('/(app)/visit/v1');
   });
 
+  it('a visit in a state of an older workflow shows its name, one nobody knows is left out', async () => {
+    const was = useApp.getState().bootstrap!;
+    const older = { states: [{ code: 'WAS_PLANNED', labels: { en: 'Planned before' }, category: 'OPEN' }], transitions: [] };
+    useApp.setState({ bootstrap: { ...was, workflowVersions: { visit: 5 }, olderWorkflows: { visit: [{ version: 4, definition: older }] } } as never });
+    jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([
+      item({ kind: 'VISIT', title: '', statusCode: 'WAS_PLANNED', refId: 'v1' }),
+      item({ kind: 'VISIT', title: '', statusCode: 'NOBODY_KNOWS', refId: 'v2' }),
+    ]));
+    ui();
+    expect(await screen.findByTestId('customer-activity-0')).toHaveTextContent('Planned before', { exact: false });
+    expect(screen.getByTestId('customer-activity-1')).not.toHaveTextContent(/NOBODY_KNOWS/);
+    act(() => useApp.setState({ bootstrap: was }));
+  });
+
   it('simulator part 2 (backend f7bdeee): a planned visit shows its day, never a time made up from midnight', async () => {
     jest.spyOn(actions, 'customerTimeline').mockResolvedValue(page([
       item({ kind: 'VISIT', at: '2027-01-17T18:30:00.000Z', dateOnly: true, date: '2027-01-18', title: '', statusCode: 'PLANNED', refId: 'v1' }),

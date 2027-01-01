@@ -6,6 +6,7 @@ import { actions, repos, useApp, useOrgToday } from '../../../../core/app';
 import { hasAnyPermission } from '../../../../core/authz';
 import { isModuleEnabled } from '../../../../core/modules';
 import type { MemberVisit } from '../../../../core/team/reads';
+import { visitStateNamed } from '../../../../core/workflow/visitWorkflow';
 import { formatDateValue } from '../../../../ui/forms/pickers';
 import { formatTime } from '../../../../i18n';
 import { Body, Button, Card, Empty, ErrorView, Loading, Pill, Row, Screen, ScreenHeader, SectionLabel } from '../../../../ui/components';
@@ -120,13 +121,14 @@ function MemberDay() {
             {!d.visits.length ? <Body muted>{t('team.day.noVisits')}</Body> : null}
             {d.visits.map((v) => {
               const op = ops[v.visitId];
+              const st = visitStateNamed(boot, v.statusCode);
               const waiting = op && op.action === 'join' && op.status !== 'FAILED' && op.status !== 'BLOCKED_BY_POLICY';
               const refused = op && op.action === 'join' && (op.status === 'FAILED' || op.status === 'BLOCKED_BY_POLICY');
               return (
                 <Card key={v.visitId} testID={`member-visit-${v.visitId}`}>
                   <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <Body style={{ fontWeight: '700' }}>{[v.plannedSequence != null ? `${v.plannedSequence}.` : null, v.customerName ?? t('common.notAvailable')].filter(Boolean).join(' ')}</Body>
-                    <StatusPill code={v.statusCode} labels={boot?.workflows?.visit?.states?.find((s) => s.code === v.statusCode)?.labels} />
+                    {st ? <StatusPill code={v.statusCode} labels={st.labels} /> : null}
                   </Row>
                   {/* Simulator low: a visit with no check-out time (older server copies of completed visits) shows the check-in only, not "Out —". */}
                   {v.checkInAt ? <Body muted>{v.checkOutAt ? t('team.day.inOut', { in: formatTime(v.checkInAt, i18n.language), out: formatTime(v.checkOutAt, i18n.language) }) : t('team.day.inOnly', { in: formatTime(v.checkInAt, i18n.language) })}</Body> : null}

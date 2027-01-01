@@ -14,6 +14,7 @@ import { clearPictureCache, nativeFs } from '../core/fieldwork/localFiles';
 import { resolveUploadUrl } from '../core/fieldwork/uploadPut';
 import { MASTER_LIST } from '../core/masterLists';
 import { PHOTO_CLOSED, linksExpired, type CustomerPhoto, type CustomerTimelineItem } from '../core/mine/reads';
+import { visitStateNamed } from '../core/workflow/visitWorkflow';
 import { label, stateOf } from '../core/workflow/workflow';
 import { formatDate, formatDateTime } from '../i18n';
 import { Body, Button, Card, Loading, Pill, Row, SectionLabel } from './components';
@@ -160,7 +161,7 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const allowed = useApp((s) => canViewCustomerActivity(s.bootstrap));
-  const workflows = useApp((s) => s.bootstrap?.workflows);
+  const boot = useApp((s) => s.bootstrap);
   const online = useApp((s) => s.online);
   const masters = useMasters(useMemo(() => [...LISTS], []));
   const q = useCachedRead(() => actions.customerTimeline(customerId), [customerId, allowed]);
@@ -198,8 +199,9 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
     return purpose && purpose !== x.title ? purpose : null;
   };
   const statusOf = (x: CustomerTimelineItem) => {
-    const wf = x.kind === 'VISIT' ? workflows?.visit : x.kind === 'TASK' ? workflows?.task : undefined;
-    const st = wf && x.statusCode ? stateOf(wf, x.statusCode) : undefined;
+    if (!x.statusCode) return null;
+    const task = boot?.workflows?.task;
+    const st = x.kind === 'VISIT' ? visitStateNamed(boot, x.statusCode) : x.kind === 'TASK' && task ? stateOf(task, x.statusCode) : null;
     return st ? { text: label(st.labels, i18n.language, ''), st } : null;
   };
 
