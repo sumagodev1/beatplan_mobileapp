@@ -117,7 +117,9 @@ describe('P10-I18N: words the user sees', () => {
   it('English texts have no hard-coded business noun', () => {
     const noun = /\b(customer|outlet|shop|visit|beat|task|claim|leave type|leave request|team|territory|territories|attendance|manager|employee|approval|position)s?\b/i;
     // a11y tab position is "tab 2 of 5"; GPS points are "location points", a position is a place in the hierarchy.
-    const bad = texts(en).filter(([, v]) => noun.test(v)).map(([k]) => k);
+    // targetNotice.web quotes a menu entry of the web, which has this fixed name there whatever the organization calls its team.
+    const quoted = (k: string, v: string) => (k === 'targetNotice.web' ? v.replace('"Team targets"', '') : v);
+    const bad = texts(en).filter(([k, v]) => noun.test(quoted(k, v))).map(([k]) => k);
     expect(bad).toEqual([]);
   });
   it('Hindi and Marathi texts use the attendance / manager / employee / approval terms too', () => {

@@ -4,7 +4,8 @@
  * user's language; nested objects are not dumped as JSON (a "details on the web" note instead).
  */
 import type { TFunction } from 'i18next';
-import { formatDateTime } from '../../i18n';
+import { formatDateTime, webContext } from '../../i18n';
+import { isClosedPlace } from './closedPlace';
 import { formatNumber } from './FormRenderer';
 import { localize } from './formText';
 import { formatDateValue, formatTimeValue, parseDateValue, parseTimeValue } from './pickers';
@@ -81,6 +82,7 @@ export function recordSummary(data: Record<string, unknown>, rawSchema: unknown,
     const own = v === null || v === undefined ? null : opts.value?.(key, v);
     if (own) return { key, label, value: own, empty: false };
     if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return { key, label, value: t('forms.noValue'), empty: true };
+    if (isClosedPlace(v)) return { key, label, value: t('forms.geo.hidden'), empty: false };
     let value: string | null;
     if (Array.isArray(v)) {
       const parts = v.map((x) => formatScalar(x, fi, lang, t));
@@ -91,6 +93,6 @@ export function recordSummary(data: Record<string, unknown>, rawSchema: unknown,
       const parts = Object.entries(v).filter(([, x]) => x !== null && x !== '').map(([k2, x]) => opts.entry!(key, k2, x));
       value = parts.length && parts.every((x): x is string => typeof x === 'string') ? parts.join(', ') : null;
     } else value = formatScalar(v, fi, lang, t);
-    return { key, label, value: value ?? t('approvals.moreOnWeb'), empty: value === null };
+    return { key, label, value: value ?? t('approvals.moreOnWeb', webContext()), empty: value === null };
   });
 }

@@ -21,7 +21,9 @@ class TrackingRestartModule : Module() {
     AsyncFunction("setRecordingUntil") { until: Double ->
       // off (check-out, sign-out, a missing consent): nothing to look at. On is also noted by the closed app.
       if (until <= 0.0) HandledCheck.end(context, recording = false)
-      Recording.set(context, until.toLong())
+      val kept = Recording.set(context, until.toLong())
+      WakeAlarm.follow(context)
+      kept
     }
 
     /**
@@ -51,6 +53,20 @@ class TrackingRestartModule : Module() {
     /** A delivery of the system was handled (stored, or not due). */
     AsyncFunction("noteHandled") {
       HandledCheck.handled(context)
+    }
+
+    /** P11-M124: checked in, the hours begin at `at` (0: nothing to wait for) and recording then goes on until `until` (0: open). */
+    AsyncFunction("setHoursBegin") { at: Double, until: Double, title: String, body: String ->
+      HoursBegin.set(context, at.toLong(), until.toLong(), title, body)
+    }
+
+    /** P11-M132: the app has just said that the agreement is missing: said again after a restart of the phone. Empty: over. */
+    AsyncFunction("setKeptNotice") { title: String, body: String ->
+      if (body.isEmpty()) KeptNotice.drop(context) else KeptNotice.keep(context, title, body)
+    }
+
+    AsyncFunction("isNoticeShown") {
+      HandledCheck.noticeShown(context)
     }
 
     /**

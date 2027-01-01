@@ -191,6 +191,15 @@ describe('manager behaviour', () => {
     expect(screen.queryByTestId('member-visit-v2-join')).toBeNull();
     expect(screen.getByTestId('member-selfie')).toBeTruthy();
   });
+  it('a visit in a state of an older workflow shows its name, one nobody knows is left out, never its code', async () => {
+    const older = { states: [{ code: 'WAS_PLANNED', labels: { en: 'Planned before' }, category: 'OPEN' }], transitions: [] };
+    useApp.setState({ bootstrap: boot({ workflowVersions: { visit: 5 }, olderWorkflows: { visit: [{ version: 4, definition: older }] } }) });
+    const [a, b] = DAY.visits!;
+    jest.spyOn(actions, 'memberDay').mockResolvedValue(cached({ ...DAY, visits: [{ ...a, statusCode: 'WAS_PLANNED' }, { ...b, statusCode: 'NOBODY_KNOWS' }] }) as never);
+    render(<MemberDay />);
+    expect(await screen.findByText('Planned before', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/WAS_PLANNED|NOBODY_KNOWS/)).toBeNull();
+  });
   it('simulator H7: a joined visit (on this phone as my JOINT copy) opens from the member day; others do not', async () => {
     jest.spyOn(repos.visits, 'existing').mockResolvedValue(new Set(['v2']));
     render(<MemberDay />);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Switch } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,16 @@ export default function BiometricSetup() {
   const [error, setError] = useState<string | null>(null);
   const labels = { prompt: t('biometric.prompt'), cancel: t('common.cancel'), fallback: t('biometric.notNow') };
 
+  // P11-M134: a question that Android dropped has no answer (see unlock.tsx). It must not hold the buttons, and whoever
+  // decides anew overtakes it.
+  const newest = useRef(0);
+  const buttonsBack = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(buttonsBack.current), []);
+
   async function finish(enable: boolean) {
+    const mine = ++newest.current;
+    clearTimeout(buttonsBack.current);
+    buttonsBack.current = setTimeout(() => setBusy(false), LOCK_POLICY.askAgainAfterMs);
     setBusy(true);
     setError(null);
     let ok = true;
@@ -28,9 +37,10 @@ export default function BiometricSetup() {
       ok = !enable || result === 'success';
     } catch {
       ok = !enable;
-    } finally {
-      setBusy(false);
     }
+    if (mine !== newest.current) return;
+    clearTimeout(buttonsBack.current);
+    setBusy(false);
     if (!ok) {
       // Not turned on (cancelled / failed / lockout): stay here so the user can try again or choose "Not now".
       setError(t('biometric.enableFailed'));

@@ -103,6 +103,7 @@ export default function SyncCentre() {
   const comments = useLocalQuery(() => actions.queuedComments());
   const droppedDrafts = useApp((s) => s.droppedDrafts);
   const closedObsolete = useApp((s) => s.closedObsolete);
+  const otherPerson = useApp((s) => s.otherPersonAtServer);
   const fileCounts = useApp((s) => s.fileCounts);
   const counts = syncTabCounts(lists, fileCounts, comments.data ?? []);
   const allSynced = !syncing && data !== null && !comments.data?.length && TABS.every((k) => counts[k] === 0);
@@ -120,6 +121,7 @@ export default function SyncCentre() {
   return (
     <Screen testID="sync-screen" header={header}>
       <DatabaseResetOffer />
+      {otherPerson ? <InfoNotice testID="sync-other-person" title={t('sync.otherPerson')} body={t('sync.otherPersonBody', { action: t('sync.syncNow') })} /> : null}
       <Button testID="sync-now" icon="sync" title={syncing ? t('sync.syncing') : t('sync.syncNow')} loading={syncing} disabled={!online} onPress={() => actions.syncNow(true)} />
       {allSynced ? (
         <Card>

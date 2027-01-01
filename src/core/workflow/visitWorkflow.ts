@@ -36,6 +36,20 @@ export function visitWorkflowMissing(boot: VisitWorkflows, visit: Versioned): bo
   return lookUp(boot, visit).missing;
 }
 
+/**
+ * The name of a state where the server sends only its code, without the version (a team member's day, a customer's
+ * activity): the newest version, else an older one. null = a state nobody here knows; then it is left out, never its code.
+ */
+export function visitStateNamed(boot: VisitWorkflows, code: string): WorkflowState | null {
+  if (!boot) return null;
+  const older = boot.olderWorkflows?.visit;
+  for (const wf of [boot.workflows.visit, ...(Array.isArray(older) ? older.map((x) => x?.definition) : [])]) {
+    const s = wf && stateOf(wf, code);
+    if (s) return s;
+  }
+  return null;
+}
+
 /** What the server said last about a visit, from its stored record; the visit's row may have changed here since. */
 export type VisitServerFacts = {
   /** undefined = the record does not say (an older server, or a visit made on this phone and not sent yet) */

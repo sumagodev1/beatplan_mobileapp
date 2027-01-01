@@ -12,7 +12,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { Appearance, AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import i18n, { setOrgFormat, setTenantTerminology } from '../i18n';
+import i18n, { setOrgFormat, setTenantTerminology, setWebSignIn } from '../i18n';
 import { env } from '../config/env';
 import { createHttpClient, type RefreshOutcome } from './api/http';
 import { createLiveApi } from './api/liveApi';
@@ -32,7 +32,7 @@ import type { BeatplanApi, Bootstrap, CustomFieldTarget, Branding, LocationDiscl
 import { ApiError, isAlreadySaved, isNoAccess, isPersonMismatch, isResultUnknown, detailString, RESULT_UNKNOWN_ASK_AFTER_MS } from './api/types';
 import { withErrorInterceptor } from './api/interceptor';
 import { sendNamed, serverCan } from './api/capabilities';
-import { inFront, noteAppState } from './appFront';
+import { inFront, noteAppState, noteFocus } from './appFront';
 import { EndedSessions } from './security/endedSessions';
 import { BackgroundSend } from './sync/backgroundSend';
 import { fixTimeOf, withFixTime } from './fixTime';
@@ -41,11 +41,11 @@ import { checkDatabaseKeyIfWaiting, checkDatabaseKeyWithoutOpening, destroyDatab
 import { lockDatabaseUntilSignIn, unlockDatabase } from './db/dbLock';
 import { removeStored, sessionVault } from './db/sessionVault';
 import { bootstrapStale, heartbeatDue, processHeartbeat } from './device/heartbeat';
-import { authenticateBiometric, getBiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
-import { lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
+import { authenticateBiometric, getBiometricCapability, takeBackQuestion, type BiometricCapability, type BiometricKind, type BiometricResult } from './security/biometric';
+import { LOCK_POLICY, lockApplies, shouldLockOnColdStart, shouldLockOnResume, shouldOfferBiometric } from './security/lockPolicy';
 import { followLockInRecents } from './security/recentsCover';
 import { clearLocalData, type WipeKeys } from './security/wipe';
-import { parseOrgSettings } from './calendar';
+import { addDays, parseCalendar as parseOrgCalendar, parseOrgSettings, shiftFromYesterday } from './calendar';
 import { positionEvidence, type Coords } from './location';
 import { native, setSimulatedDevice } from './native/registry';
 import { devicePermissionReport } from './native/report';
@@ -93,11 +93,11 @@ import { leftDraftKind, visitOfDraft, parseVisitLeft, VISIT_FORM_DRAFT_ENTITY, V
 import { flagsOf } from './fieldwork/flags';
 import type { IssueBox, IssueCommentInput, IssueTransitionInput, NewIssueInput } from './issues';
 import type { MyWeekSummary } from './weekSummary';
-import { canDiscard, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
+import { canDiscard, checkInOnServer, collapseLeftScope, completionRefusal, isFinalRefusal, leftScopeIssue, rekeyableCheckIn } from './sync/refusals';
 import { BREAK_END, BREAK_START, breakState, closedDayOp, earlierCheckOut, earlyCheckOut, isBreakOp, obsoleteBreakFollowers, stuckCheckIns, trackBreaks, type BreakState } from './fieldwork/breaks';
 import { clearLegacyUrlCache, EVIDENCE_DIR, nativeFs, sweepEvidence, wipeEvidenceFiles } from './fieldwork/localFiles';
 import { resolveUploadUrl, verifyPutResponse } from './fieldwork/uploadPut';
-import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks } from './authz';
+import { canBeTracked, canExecuteTasks, canFillForms, canRequestCorrection, canSubmitExpenses, canUseLeave, canUseRecords, canViewCustomerActivity, canViewExpenses, canViewTasks, webChannelAllowed } from './authz';
 import { captureMedia, type CaptureRequest, type PurposeRule } from './media/capture';
 import { parsePushData, pushUid, samePushUser, type PushHint, type PushPayload } from './push/payload';
 import { handlePush, INBOX_LINK, resumePendingOpen, type OpenDeps, type OpenSession } from './push/openHandler';
@@ -105,12 +105,12 @@ import { DEFAULT_RETENTION_DAYS, type BatchAnswer, type GpsBuffer, type HeldDay,
 import { clearHeadlessBlock } from './tracking/headless';
 import { inRefreshTurn, inStoreTurn, raiseSessionNumber, sessionChanged, sessionNumber } from './api/refreshTurn';
 import { migrateStoredFileUris, releaseFoundFiles, resolveUri } from './fieldwork/fileUri';
-import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, type SwitchedOff } from './tracking/sink';
+import { closeTrackingWindow, configureTrackingSink, decideWindowStart, handleLocationError, loadTrackingWindow, noteClockAhead, noticeStandsStill, noticeSwitchedOff, openTrackingWindow, persistDelivery, persistSamples, saveOffText, savePausedText, saveReopenText, saveTrackingWindow, splitByWindow, stopUpdates, takeBackRecordingNotice, TRACKING_WINDOW_KEY, TRACKING_WINDOW_START_KEY, trackingBuffer, trackingStore, waitForHours, type SwitchedOff } from './tracking/sink';
 import { isUsable } from './native/permissionState';
 import { handledWaitMs, plannedIntervalMs } from './tracking/readingPlan';
 import { backgroundNeeded, usePermissions } from './native/permissionStore';
 import { takeOverflowed } from './native/backgroundHub';
-import { backgroundConfigFor, nextWindowEdge, trackingDecision, trackingUntil } from './tracking/tracker';
+import { backgroundConfigFor, nextWindowEdge, recordingBegins, recordingUntil, trackingDecision, type TrackDay } from './tracking/tracker';
 import { FOLLOW_UP_REQUESTED_KEY, followUpKinds } from './fieldwork/followUp';
 import { calendarQuery, parseCalendar, personOptionsQuery } from './insights/calendar';
 import { cutLayers, layerMapQuery, parseLayerMap, type LayerMapAnswer, type MapLayer } from './insights/layerMap';
@@ -162,6 +162,8 @@ type AppStore = {
   droppedDrafts: number;
   /** Simulator round 3 T3: waiting changes closed because they no longer fit the server's copy the person kept. */
   closedObsolete: number;
+  /** P11-M142: the server refused waiting work because it takes this phone for another person's; it all waits here. */
+  otherPersonAtServer: boolean;
   lastSyncAt: number | null;
   lastReport: SyncReport | null;
   counts: SyncCounts;
@@ -186,6 +188,8 @@ type AppStore = {
   profileConfirmQueued: boolean;
   biometric: { available: boolean; kind: BiometricKind; enabled: boolean };
   biometricOfferPending: boolean;
+  /** The lock was switched off because the phone has no fingerprint or face any more; until the person has read it. */
+  lockGone: boolean;
   /** Biometric app lock is showing (MB-04). */
   locked: boolean;
   /**
@@ -344,6 +348,7 @@ export const useApp = create<AppStore>(() => ({
   syncing: false,
   droppedDrafts: 0,
   closedObsolete: 0,
+  otherPersonAtServer: false,
   lastSyncAt: null,
   lastReport: null,
   counts: EMPTY_COUNTS,
@@ -357,6 +362,7 @@ export const useApp = create<AppStore>(() => ({
   needsProfileConfirm: false,
   profileConfirmQueued: false,
   biometric: { available: false, kind: 'generic', enabled: false },
+  lockGone: false,
   biometricOfferPending: false,
   locked: false,
   covered: false,
@@ -392,6 +398,7 @@ useApp.subscribe((s, prev) => {
   if (s.bootstrap?.orgSettings !== prev.bootstrap?.orgSettings || s.bootstrap !== prev.bootstrap || s.me !== prev.me) {
     setOrgFormat(s.bootstrap?.orgSettings ?? null, s.bootstrap || s.me ? orgTimeZone(s.bootstrap, s.me) : null);
   }
+  if (s.bootstrap?.channels !== prev.bootstrap?.channels) setWebSignIn(webChannelAllowed(s.bootstrap));
 });
 const set = useApp.setState;
 const get = useApp.getState;
@@ -508,6 +515,24 @@ let startIsRetry = false;
 let deviceId: string | null = null;
 
 let backgroundedAt: number | null = null;
+/** Counts up each time the lock is due: an answer to a question of an earlier lock opens nothing (P11-M131). */
+let lockTurn = 0;
+/** Stored in place of on / off: the lock was switched off by itself, and the person has not read it yet. */
+const LOCK_GONE = 'GONE';
+/** Android with a face and a fingerprint sensor may say NONE for a moment: only the same answer at a later moment counts. */
+let noneSince: number | null = null;
+function noneForSure(cap: BiometricCapability): boolean {
+  if (cap.enrolment !== 'NONE') noneSince = null;
+  else if (Platform.OS !== 'android') return true;
+  else if (noneSince === null) noneSince = performance.now();
+  else return performance.now() - noneSince >= LOCK_POLICY.noneAgainAfterMs;
+  return false;
+}
+/** The phone has no fingerprint or face any more: nothing could ever open the lock. The person is told (P11-M134). */
+async function switchLockOff() {
+  useApp.setState((s) => ({ biometric: { ...s.biometric, enabled: false }, locked: false, lockGone: true }));
+  await kv.setItem(KEYS.biometricEnabled, LOCK_GONE).catch(() => undefined);
+}
 let lastHeartbeatAt: number | null = null;
 /** Idempotency key of the current sign-in's device registration (same key on every retry of that sign-in). */
 let registerKey: string | null = null;
@@ -523,8 +548,28 @@ let syncRunEpoch: number | null = null;
 let syncRunPerson: string | null = null;
 const personHere = () => get().me?.user.id ?? get().bootstrap?.user.id ?? null;
 /** P11-C82: with the person's name where the server takes it; refused by a server set back meanwhile, once more without. */
-const named = <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>) =>
-  sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+const named = async <T>(person: string | null | undefined, send: (whose: { forUserId?: string }) => Promise<T>): Promise<T> => {
+  if (refusedAs && refusedAs.person === person && refusedAs.token === accessToken) throw refusedAs.error;
+  const mine = sessionNumber();
+  try {
+    const answer = await sendNamed(get().bootstrap, person, send, () => void refreshBootstrap().catch(() => undefined));
+    if (mine === sessionNumber() && get().otherPersonAtServer) noteOtherPerson(null);
+    return answer;
+  } catch (e) {
+    if (mine === sessionNumber() && person && isPersonMismatch(e)) noteOtherPerson({ person, token: accessToken, error: e });
+    throw e;
+  }
+};
+/**
+ * P11-M142: the server took this phone for somebody else's (409 PERSON_MISMATCH). The work waits as it was, the Sync centre
+ * says so, and with the same sign-in it does not go again by itself: only when the person asks (a forced sync) or with
+ * the next token.
+ */
+let refusedAs: { person: string; token: string | null; error: unknown } | null = null;
+function noteOtherPerson(refusal: typeof refusedAs) {
+  refusedAs = refusal;
+  if (get().otherPersonAtServer !== !!refusal) set({ otherPersonAtServer: !!refusal });
+}
 /** The answers of one person (consent, disclosure, route sharing, profile) go out under their name. */
 const answersOf = (person: string | null | undefined) => ({
   routeSharing: () => api.routeSharing(),
@@ -552,6 +597,7 @@ async function syncDb() {
 }
 function newSessionEpoch() {
   sessionEpoch = raiseSessionNumber();
+  noteOtherPerson(null);
 }
 
 /** How long a session end / wipe waits for a sync run in flight before going ahead anyway. */
@@ -795,6 +841,7 @@ export const engine = new SyncEngine({
         if (unsent) pushLeftSome = true;
         const { results } = await named(syncRunPerson, (whose) =>
           api.syncPush(ops, unsent || whose.forUserId ? { deviceTime: meta?.deviceTime ?? new Date().toISOString(), ...meta, ...(unsent ? { unsent } : {}), ...whose } : meta));
+        if (ops.some((o) => o.entity === 'attendance' && o.op === 'CREATE' && results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)))) checkInSent = true;
         if (unsent) pushLeftSome = ops.some((o) => !results.some((x) => x.operationId === o.operationId && isAcceptedStatus(x.status)));
         return results;
       } catch (e) {
@@ -959,6 +1006,8 @@ async function unsentOnPhone(exclude: ReadonlySet<string> = new Set()): Promise<
  * is still here, so the office has too small a number until the next heartbeat: runSync sends one after such a push.
  */
 let pushLeftSome = false;
+/** P11-M127: the server took a check-in in this run: what it said about tracking before that was about no shift. */
+let checkInSent = false;
 /** Every heartbeat carries the numbers; while nothing was written the last count is used again. */
 const unsentCache = createUnsentCache(() => unsentOnPhone());
 /** How long a sign-out waits for its last report (it never blocks the sign-out for longer). */
@@ -1360,6 +1409,9 @@ export const actions = {
       if (!was && now) void actions.onReconnect();
     });
     const appStateSub = AppState.addEventListener('change', (st) => actions.onAppState(st));
+    // Android only: the iPhone does not tell
+    const focusSubs = [AppState.addEventListener('blur', () => noteFocus(false)), AppState.addEventListener('focus', () => noteFocus(true))];
+    disposers.push(() => focusSubs.forEach((sub) => sub?.remove?.()));
     disposers.push(followLockInRecents(useApp));
     // review of 5f6e767 (4): removed with the start's other listeners (a retry / fast refresh starts again)
     const unCounts = engine.subscribe(() => void refreshCounts());
@@ -1426,7 +1478,9 @@ export const actions = {
         ]);
       }
     }
-    const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' };
+    const gone = signedIn && bioOn === '1' && noneForSure(cap);
+    if (gone) await kv.setItem(KEYS.biometricEnabled, LOCK_GONE).catch(() => undefined);
+    const biometric = { available: cap.available, kind: cap.kind, enabled: bioOn === '1' && !gone };
     set({
       orgCode: org,
       // Review L14: cached copies are validated too (an older build's or a damaged summary never crashes Profile).
@@ -1446,7 +1500,8 @@ export const actions = {
       profileConfirmQueued: signedIn && !!queuedOwnConfirm,
       disclosureQueued: signedIn && !!queuedOwnDisclosure,
       biometric,
-      locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled, biometricAvailable: biometric.available }),
+      lockGone: signedIn && (gone || bioOn === LOCK_GONE),
+      locked: shouldLockOnColdStart({ signedIn, biometricEnabled: biometric.enabled }),
       // A half-finished sign-in cannot be resumed after a restart (its tokens were dropped above).
       authNotice: signedIn || notice?.code === 'SIGN_IN_INCOMPLETE' ? null : notice,
       dayLeftOpen: signedIn ? null : await kv.getItem(KEYS.dayLeftOpen).catch(() => null),
@@ -1541,7 +1596,7 @@ export const actions = {
       }
       // F5: the app leaves the foreground — with the app lock on, nothing of the content stays visible
       const s = get();
-      if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available })) set({ covered: true });
+      if (!s.covered && lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled })) set({ covered: true });
     } else if (st === 'active') {
       void actions.onResume();
     }
@@ -1561,14 +1616,17 @@ export const actions = {
     // Review of b55c2cf (A): a start in the background left the check of the database key for now.
     if (typeof checkDatabaseKeyIfWaiting === 'function') void checkDatabaseKeyIfWaiting().catch(() => undefined);
     const s = get();
-    const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available };
-    if (!s.locked && shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) set({ locked: true });
+    const lockInputs = { signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled };
+    if (shouldLockOnResume(lockInputs, backgroundedAt, Date.now())) {
+      lockTurn++;
+      if (!s.locked) set({ locked: true });
+    }
     // F5: decided (synchronously, before any render) — a lock that is due keeps the content covered in the root layout
     // until the lock screen is on top
     if (get().covered) set({ covered: false });
     backgroundedAt = null;
     // Enrolment may have changed in OS settings while we were away.
-    void getBiometricCapability().then((cap) => set((st) => ({ biometric: { ...st.biometric, available: cap.available, kind: cap.kind } })));
+    void actions.refreshBiometric();
     void actions.checkGate();
     if (get().session === 'signedIn') void actions.syncTracking().catch(() => undefined).then(refreshGpsCounts);
     if (get().online && get().session === 'signedIn') {
@@ -1659,6 +1717,7 @@ export const actions = {
   async runSync(force: boolean, sendOnly: boolean): Promise<SyncReport | null> {
     if (!get().online || get().session !== 'signedIn') return null;
     if (gateBlocks(get().gate)) return null;
+    if (force) noteOtherPerson(null);
     set({ syncing: true });
     // A disclosure accepted offline must reach the server before field ops are pushed (else 403 LOCATION_DISCLOSURE).
     if (get().disclosureQueued && !engine.isRunning()) await actions.flushLocationDisclosure();
@@ -1692,6 +1751,14 @@ export const actions = {
       // accepted (or sent) shows as soon as the push / pull is done.
       if (report.pushed || report.pulled) patch.dataVersion = get().dataVersion + 1;
       set(patch);
+      // P11-M127: settings read before a waiting check-in arrived know no shift (after midnight into a day off they end
+      // the recording). Asked again now, not in the next minute: put away by then, Android starts nothing again. Below
+      // set(patch) (P11-M129): an answer that does not come must not keep "Saved on this phone" on the screen.
+      if (checkInSent) {
+        checkInSent = false;
+        await actions.refreshTrackingConfig().catch(() => null);
+        if (epoch !== sessionEpoch) return report;
+      }
       // P11-C51: not after a run that failed (the server is not there now); the next push or heartbeat has the number
       if (pushLeftSome && !report.error) {
         pushLeftSome = false;
@@ -1859,7 +1926,7 @@ export const actions = {
         session: 'signedIn',
         needsProfileConfirm,
         profileConfirmQueued: !!queued,
-        biometric: { available: cap.available, kind: cap.kind, enabled: enabled && cap.available },
+        biometric: { available: cap.available, kind: cap.kind, enabled },
         biometricOfferPending: shouldOfferBiometric({ biometricAvailable: cap.available, alreadyOffered: offered }),
         locked: false,
         authNotice: null,
@@ -2246,16 +2313,27 @@ export const actions = {
   async refreshBiometric() {
     const cap = await getBiometricCapability();
     set((s) => ({ biometric: { ...s.biometric, available: cap.available, kind: cap.kind } }));
+    if (noneForSure(cap) && get().session === 'signedIn' && get().biometric.enabled) await switchLockOff();
     return cap;
+  },
+  /** The person has read that the lock is off. */
+  async lockGoneRead() {
+    set({ lockGone: false });
+    if ((await kv.getItem(KEYS.biometricEnabled).catch(() => null)) === LOCK_GONE) await kv.setItem(KEYS.biometricEnabled, '0');
   },
   /** Turning ON requires one successful scan, so nobody enables it on someone else's face. */
   async setBiometricEnabled(on: boolean, labels: BiometricLabels): Promise<BiometricResult | 'disabled'> {
+    const epoch = sessionEpoch;
     if (!on) {
+      // a success that comes late must not switch it on again
+      if (typeof takeBackQuestion === 'function') await takeBackQuestion();
       await kv.setItem(KEYS.biometricEnabled, '0');
       set((s) => ({ biometric: { ...s.biometric, enabled: false } }));
       return 'disabled';
     }
     const result = await authenticateBiometric(labels);
+    if (result === 'success') noneSince = null; // something is set up: an earlier NONE was a moment
+    if (epoch !== sessionEpoch) return 'cancelled'; // signed out meanwhile: not the next person's lock
     if (result === 'success') {
       await kv.setItem(KEYS.biometricEnabled, '1');
       set((s) => ({ biometric: { ...s.biometric, enabled: true } }));
@@ -2263,18 +2341,32 @@ export const actions = {
     return result;
   },
   async completeBiometricOffer(enable: boolean, labels: BiometricLabels) {
-    const result = enable ? await actions.setBiometricEnabled(true, labels) : 'disabled';
+    const epoch = sessionEpoch;
+    const result = await actions.setBiometricEnabled(enable, labels);
+    if (epoch !== sessionEpoch) return 'cancelled';
     await kv.setItem(KEYS.biometricOffered, '1');
     set({ biometricOfferPending: false });
     return result;
   },
-  async unlock(labels: BiometricLabels): Promise<BiometricResult> {
+  /** UNAVAILABLE stays locked: the sensor cannot be used now, or it is not certain that nothing is set up any more. */
+  async unlock(labels: BiometricLabels): Promise<BiometricResult | 'off'> {
+    const turn = lockTurn;
     const result = await authenticateBiometric(labels);
-    if (result === 'success' || result === 'unavailable') {
-      // 'unavailable' = enrolment removed in OS settings: the lock can no longer apply.
-      backgroundedAt = null;
-      set({ locked: false });
+    if (result === 'success') noneSince = null; // something is set up: an earlier NONE was a moment
+    // P11-M134: "not available" is no key. Only when the phone surely has nothing set up any more, the lock is switched off.
+    const none = result === 'unavailable' && noneForSure(await getBiometricCapability());
+    if (result !== 'success' && !none) return result;
+    // P11-M131: the answer came late, and the app was away so long meanwhile that it is locked anew: asked again
+    const s = get();
+    const away = shouldLockOnResume({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled }, backgroundedAt, Date.now());
+    if (turn !== lockTurn || away) return 'cancelled';
+    if (none) {
+      await switchLockOff();
+      return 'off';
     }
+    // Answered while the app was already leaving: how long it is away still counts.
+    if (inFront()) backgroundedAt = null;
+    set({ locked: false });
     return result;
   },
   /**
@@ -2944,16 +3036,22 @@ export const actions = {
     }
     if (!get().online) return get().trackingConfig;
     const epoch = sessionEpoch;
+    const asked = ++trackingConfigAsked;
+    // P11-M129: a slow answer that was asked for before the one in force knows less (a check-in sent since then).
+    const overtaken = () => epoch !== sessionEpoch || asked < trackingConfigApplied;
     try {
-      trackingConfigReadAt = Date.now();
+      const askedAt = (trackingConfigReadAt = Date.now());
       const fetched = await api.trackingConfig();
       if (epoch !== sessionEpoch) return null;
-      await applyTrackingConfig(fetched);
+      if (overtaken()) return get().trackingConfig;
+      trackingConfigApplied = asked;
+      await applyTrackingConfig(fetched && { ...fetched, askedAt });
       trackingConfigReads += 1;
       if (inFront()) void actions.refreshRouteSharing(); // Phase 11: behind the screen only the policy counts
     } catch (e) {
       // Older server without the route (404) or the module switched off: the Phase 4 disclosure flow stays.
-      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED')) {
+      if (e instanceof ApiError && (e.code === 'NOT_FOUND' || e.code === 'MODULE_NOT_ENABLED') && !overtaken()) {
+        trackingConfigApplied = asked;
         await applyTrackingConfig(null).catch(() => undefined);
         void actions.refreshRouteSharing();
       }
@@ -3970,7 +4068,11 @@ export const actions = {
     assertFieldAction('attendance.mark');
     // P10-S1: an earlier day still open (night shift / left open past midnight) is checked out first — the server
     // refuses CONFLICT OPEN_DAY_EXISTS otherwise; never a silent return.
-    const { day: existing, today: date, carried } = await actions.workingDay();
+    const { day: working, today, carried } = await actions.workingDay();
+    // P11-M128: after midnight, for the shift that began yesterday: its day (the next night is then free)
+    const late = carried ? null : await actions.lateShift();
+    const existing = late ? late.day : working;
+    const date = late?.date ?? today;
     if (carried && existing) throw new ApiError('CONFLICT', 'Check out of your earlier day first', false, { reason: 'OPEN_DAY_EXISTS', date: existing.date, dayId: existing.id });
     if (existing?.checkInAt) throw new ApiError('INVALID_TRANSITION', 'Already checked in', false, { reason: existing.checkOutAt ? 'ALREADY_CHECKED_OUT' : 'ALREADY_CHECKED_IN', date: existing.date });
     // Simulator round 4 H1: a row of today without a check-in is the server's placeholder (approved leave, a day closed
@@ -4119,9 +4221,29 @@ export const actions = {
     const today = todayStr();
     // Review 2 #1: only my own days (a manager's phone holds the team's too).
     const me = get().bootstrap?.user.id ?? null;
-    const open = await repos.attendance.openDay(today, me);
+    let open = await repos.attendance.openDay(today, me);
+    // P11-M130: a check-in the server refused because the night has its check-in on another date (another phone) opens no
+    // day; it stays on its Sync card.
+    while (open && open.date < today && (await refusedForAnotherDay(open))) open = await repos.attendance.openDay(addDays(open.date, -1), me);
     if (open) return { day: open, today, carried: open.date < today };
     return { day: await repos.attendance.forDate(today, me), today, carried: false };
+  },
+  /**
+   * P11-M128: the running night shift of the day before, when it has no check-in yet: a check-in now is dated that day.
+   * Only for a server that takes it after its day close (else that day would answer DAY_CLOSED), and never over a leave,
+   * a day off or a correction of that day (the server keeps those).
+   */
+  async lateShift(): Promise<{ date: string; until: number; day: WithSync<Attendance> | null } | null> {
+    const boot = get().bootstrap;
+    if (!serverCan(boot, 'LATE_SHIFT_CHECK_IN')) return null;
+    const { day, today } = await actions.workingDay();
+    if (day?.checkInAt || (day && (await repos.attendance.extras(day.id)).source === 'CORRECTION')) return null;
+    const shift = shiftFromYesterday(parseOrgSettings(boot?.orgSettings), parseOrgCalendar(boot?.calendar), today, orgTimeZone(boot, get().me));
+    if (!shift || Date.now() >= shift.until) return null;
+    const before = await repos.attendance.forDate(shift.date, boot?.user.id ?? null);
+    if (!before) return { ...shift, day: null };
+    const x = await repos.attendance.extras(before.id);
+    return before.checkInAt || x.source !== 'JOB' || x.leaveTypeCode ? null : { ...shift, day: before };
   },
   /** The working day's field-work start (local copy; the server's record replaces it after sync). */
   async fieldWorkStartedAt(): Promise<string | null> {
@@ -4151,11 +4273,13 @@ export const actions = {
     // Send now (the person tapped it): the pause after a failed upload ends.
     // An upload under way is waited for first: its refusal must not set the pause again.
     if (force) {
+      noteOtherPerson(null);
       await buffer.whenIdle();
       await buffer.clearPause();
     }
     // Code review H1 #6: points of days without a check-in on the server stay on the phone (core/tracking/holds.ts).
     await reconcileTrackingHold().catch(() => undefined);
+    await buffer.askPersonAgain(); // P11-M142: the app has its own hold; a new sign-in ends the background's pause
     if (!force && !(await buffer.due())) return inFront() ? refreshGpsCounts() : undefined;
     let off: string | null = null;
     // Several batches one after the other: none of this person's goes out once someone else is signed in.
@@ -4415,10 +4539,16 @@ export const actions = {
     const keptOk = kept?.data ? (kept as CachedTargets) : null;
     if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0], anyOf: [...TARGET_VIEW_PERMISSIONS] }) };
     if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
+    const epoch = sessionEpoch;
     try {
       const data = await api.myTargets(kind);
+      const live = () => epoch === sessionEpoch && get().session === 'signedIn';
+      if (!live()) return { cached: null, error: new StaleSessionError() };
       const fresh: CachedTargets = { data, fetchedAt: Date.now() };
-      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...all, [kind]: fresh }).catch(() => undefined);
+      // read again: with a busy server this took a while, and the other period may have been kept meanwhile
+      const now = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
+      if (!live()) return { cached: null, error: new StaleSessionError() };
+      await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...now, [kind]: fresh }).catch(() => undefined);
       // The Home card (still mounted under this screen) reads the kept copy through useLocalQuery: tell it to re-read.
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
       return { cached: fresh };
@@ -4741,6 +4871,7 @@ function resetSessionState(forgetOrg: boolean) {
   sessionEnding = false;
   unsentCache.reset();
   pushLeftSome = false;
+  checkInSent = false;
   setTenantTerminology({});
   pendingMemory = {};
   // Signed out but the organization is remembered: its sign-in screens keep the newest branding we know (the
@@ -4762,6 +4893,7 @@ function resetSessionState(forgetOrg: boolean) {
     profileConfirmQueued: false,
     biometric: { ...get().biometric, enabled: false },
     biometricOfferPending: false,
+    lockGone: false,
     locked: false,
     covered: false,
     disclosureDeferred: false,
@@ -4895,6 +5027,8 @@ function refreshBootstrap(): Promise<boolean> {
 
 async function refreshBootstrapNow(): Promise<boolean> {
   const epoch = sessionEpoch;
+  const asked = ++trackingConfigAsked;
+  const askedAt = Date.now();
   try {
     const fetched = withValidHierarchy(await api.bootstrap(), Date.now());
     if (get().session !== 'signedIn' || epoch !== sessionEpoch) return false;
@@ -4925,8 +5059,11 @@ async function refreshBootstrapNow(): Promise<boolean> {
     const keep = (get().moduleNotice?.keys ?? []).filter((k) => Array.isArray(boot.modules) && !boot.modules.includes(k));
     const keys = active ? [...new Set([...keep, ...lost])] : [];
     set({ bootstrap: boot, moduleNotice: keys.length ? { keys } : null });
-    // §5.1 "also in bootstrap": a fresher tracking config than ours (module off → none).
-    await applyTrackingConfig(isModuleEnabled(boot.modules, 'gps_tracking') ? trackingOf(boot) ?? get().trackingConfig : null);
+    // §5.1 "also in bootstrap": a fresher tracking config than ours (module off → none). P11-M129: asked for before the
+    // one in force, it is not fresher.
+    const tracking = asked < trackingConfigApplied ? null : trackingOf(boot);
+    if (tracking) trackingConfigApplied = asked;
+    await applyTrackingConfig(isModuleEnabled(boot.modules, 'gps_tracking') ? (tracking ? { ...tracking, askedAt } : get().trackingConfig) : null);
     // A module or the subscription came back: ops held for it (MODULE_NOT_ENABLED / SUBSCRIPTION_EXPIRED) are sent
     // now with their original operationId (the engine releases them at the start of the run).
     // Permissions granted back / disclosure accepted elsewhere: ops refused with FORBIDDEN go again (same operationId).
@@ -5167,6 +5304,9 @@ async function restoreFieldworkState() {
 let trackingConfigReadAt = 0;
 /** How often the server's answer arrived (a read that failed does not count). */
 let trackingConfigReads = 0;
+/** P11-M129: every reading has a number; `Applied` is the number of the one in force. Never reset: they only grow. */
+let trackingConfigAsked = 0;
+let trackingConfigApplied = 0;
 /** The difference between an upload's answer and the stored configuration that was already looked up. */
 let trackingDifference: string | null = null;
 const TRACKING_CONFIG_AGAIN_MS = 15 * 60_000;
@@ -5255,6 +5395,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     await applyRouteSharing(null);
     await sessionVault.setJSON(KEYS.trackingConfig, null).catch(() => undefined);
     await stopTrackerInTurn('NO_CONFIG');
+    void takeBackRecordingNotice('DAY_OVER'); // this person is not recorded (any more)
     return;
   }
   const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
@@ -6168,6 +6309,22 @@ async function recordTrackingPoint(loc: Coords | null | undefined): Promise<void
     // a point less on the map; never blocks the check-out or the break
   }
 }
+/** The attendance day as the tracking rule takes it; `shiftEnd` only when its check-in was made after midnight (P11-M130). */
+function trackDayOf(a: Attendance, started: unknown): NonNullable<TrackDay> {
+  const { bootstrap: boot, me } = get();
+  const zone = orgTimeZone(boot, me);
+  const morning = addDays(a.date, 1);
+  const late = !!a.checkInAt && zonedParts(a.checkInAt, zone)?.date === morning;
+  const shiftEnd = late ? (shiftFromYesterday(parseOrgSettings(boot?.orgSettings), parseOrgCalendar(boot?.calendar), morning, zone)?.until ?? null) : null;
+  return { date: a.date, shiftEnd, unsent: a.version == null, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null };
+}
+/** The server refused this day's check-in because the same night already has one on another date (ALREADY_CHECKED_IN). */
+async function refusedForAnotherDay(a: Pick<Attendance, 'id' | 'date'>): Promise<boolean> {
+  return (await engine.listOperations()).some((o) => {
+    const named = (o.lastErrorDetails as { date?: unknown } | null | undefined)?.date;
+    return o.entity === 'attendance' && o.op === 'CREATE' && o.entityId === a.id && checkInOnServer(o) && typeof named === 'string' && named !== a.date;
+  });
+}
 /**
  * The tracking decision itself (was the body of syncTracking): only inside a turn. `turn` stops being current when a
  * later decision had to go on without waiting for this one (a native call hung): from then on it starts nothing.
@@ -6176,18 +6333,27 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
   listenToBackground();
   const s = get();
   if (sessionEnding) return stopTracker('LOGGED_OUT', turn);
-  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return stopTracker('NO_CONFIG', turn);
+  if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) {
+    await stopTracker('NO_CONFIG', turn);
+    if (s.session !== 'unknown') void takeBackRecordingNotice('DAY_OVER');
+    return;
+  }
   // P10-S1: the open day, even when it began before midnight (tracking does not stop at 00:00).
-  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const read = await actions.workingDay().then((w) => w.day, () => undefined);
+  const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
-    startFieldWorkStep: startFieldWorkStep(s.bootstrap),
-    now: new Date(),
-    timeZone: orgTimeZone(s.bootstrap, s.me),
-  });
+  const track = a ? trackDayOf(a, started) : null;
+  const rule = { startFieldWorkStep: startFieldWorkStep(s.bootstrap), now: new Date(), timeZone: orgTimeZone(s.bootstrap, s.me) };
+  const decision = trackingDecision(s.trackingConfig, track, rule);
   if (!trackingTurnCurrent(turn)) return;
   if (epoch === windowTimerEpoch) scheduleWindowCheck(s.trackingConfig, orgTimeZone(s.bootstrap, s.me));
-  if (!decision.run) return stopTracker(decision.reason, turn);
+  if (!decision.run) {
+    await stopTracker(decision.reason, turn);
+    const begins = recordingBegins(s.trackingConfig, track, { ...rule, now: new Date() });
+    if (begins && trackingTurnCurrent(turn)) await waitForHours({ ...begins, title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
+    void takeBackRecordingNotice(nothingToRecord(read, decision.reason) ? 'DAY_OVER' : 'ALLOWED');
+    return;
+  }
   const bg = native().background;
   if (bg.unavailable) return stopTracker(bg.unavailable, turn);
   const cfg = backgroundConfigFor(s.trackingConfig!, decision.mode, { title: i18n.t('tracking.notifyTitle'), body: i18n.t('tracking.notifyBody') });
@@ -6201,7 +6367,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     // Review 3bcfab4 #2: on the phone's clock, never later for the same person and day.
     const from = await decideWindowStart(s.bootstrap?.user.id ?? null, a?.date ?? null, begun ? Date.parse(begun) : null, get().clockOffsetMs);
     if (!trackingTurnCurrent(turn)) return;
-    const { opened } = await openTrackingWindow({ until: trackingUntil(s.trackingConfig, new Date(), orgTimeZone(s.bootstrap, s.me)), userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
+    const end = recordingUntil(s.trackingConfig, track, { ...rule, now: new Date() });
+    const { opened } = await openTrackingWindow({ until: end.until, overAtEnd: end.over, userId: s.bootstrap?.user.id ?? null, from, clockOffsetMs: get().clockOffsetMs, everyMs: plannedIntervalMs(cfg, Platform.OS) });
     await savePausedText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reason.PERMISSION') });
     await saveReopenText({ title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') }, {
       waitMs: handledWaitMs(cfg.intervalSec), off: { title: i18n.t('perm.trackingPaused'), body: i18n.t('perm.trackingPausedBody') }, permission: i18n.t('tracking.reason.PERMISSION'),
@@ -6214,6 +6381,8 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (!trackingTurnCurrent(turn)) return void actions.syncTracking().catch(() => undefined);
     trackerKey = JSON.stringify(cfg);
     set((x) => ({ tracker: { ...x.tracker, running: true, reason: null, error: null, provider: bg.provider } }));
+    void waitForHours(null);
+    void takeBackRecordingNotice('RUNS');
     if (opened) {
       dayReadAt = 0;
       void recordStartPoint();
@@ -6233,9 +6402,20 @@ async function decideTracking(epoch: number, turn: number): Promise<void> {
     if (allowed) {
       trackerKey = fg.st.running ? trackerKey : null;
       set((x) => ({ tracker: { ...x.tracker, running: fg.st.running, reason: null, error } }));
+      // Android refuses to begin behind the screen: nobody sees Home, so the person is asked to open the app
+      if (!fg.st.running && !fg.st.unknown && !inFront()) void noticeStandsStill().catch(() => undefined);
     } else set((x) => ({ tracker: { ...x.tracker, running: false, reason: 'PERMISSION', error } }));
   }
   await refreshGpsCounts();
+}
+/**
+ * Is there nothing (more) to record now: the day is over or not begun, or it is outside the hours? Then a notice that
+ * recording stands still is out of date. A missing consent or a policy that switched it off stays the reason also after
+ * the check-out, so the day itself is asked. A day that could not be read (undefined) says nothing.
+ */
+function nothingToRecord(day: { checkInAt?: string | null; checkOutAt?: string | null } | null | undefined, reason: string): boolean {
+  if (day === undefined) return false;
+  return !day?.checkInAt || !!day.checkOutAt || reason === 'NOT_CHECKED_IN' || reason === 'OUTSIDE_HOURS' || reason === 'NOT_TRACKING_DAY' || reason === 'FIELD_WORK_NOT_STARTED';
 }
 // ---------- tracking decisions, one after the other (review of e9cbf7b, race R1) ----------
 const TRACKING_TURN_WAIT_MS = 5_000;
@@ -6294,6 +6474,7 @@ async function trackingOffWithoutNative(reason: string) {
   await saveTrackingWindow({ active: false, until: null, userId: reason === 'LOGGED_OUT' ? null : (get().bootstrap?.user.id ?? null) }).catch(() => undefined);
   set((x) => ({ tracker: { ...x.tracker, running: false, reason, error: null } }));
   if (ended) void noticeSwitchedOff(ended).catch(() => undefined);
+  if (reason === 'LOGGED_OUT') void takeBackRecordingNotice('SIGNED_OUT');
   // Review of 502eebe (3): this stop may return late, after a later decision started the tracker again — then that
   // later state is decided again (a stop that ended a newer start is undone; after sign-out it stays off).
   const mine = trackingTurnNo;
@@ -6305,14 +6486,17 @@ async function trackingOffWithoutNative(reason: string) {
 async function trackingTurnTimedOut() {
   const s = get();
   if (s.session !== 'signedIn' || !isModuleEnabled(s.bootstrap?.modules, 'gps_tracking')) return trackingOffWithoutNative('NO_CONFIG');
-  const a = await actions.workingDay().then((w) => w.day, () => null);
+  const read = await actions.workingDay().then((w) => w.day, () => undefined);
+  const a = read ?? null;
   const started = a ? ((await repos.attendance.extras(a.id).catch(() => ({}))) as Record<string, unknown>).fieldWorkStartedAt : null;
-  const decision = trackingDecision(s.trackingConfig, a ? { checkInAt: a.checkInAt, checkOutAt: a.checkOutAt, fieldWorkStartedAt: typeof started === 'string' ? started : null } : null, {
+  const decision = trackingDecision(s.trackingConfig, a ? trackDayOf(a, started) : null, {
     startFieldWorkStep: startFieldWorkStep(s.bootstrap),
     now: new Date(),
     timeZone: orgTimeZone(s.bootstrap, s.me),
   });
-  if (!decision.run) await trackingOffWithoutNative(decision.reason);
+  if (decision.run) return;
+  await trackingOffWithoutNative(decision.reason);
+  if (nothingToRecord(read, decision.reason)) void takeBackRecordingNotice('DAY_OVER');
 }
 /**
  * Stops from outside a decision (sign-out, device revoked, session end, policy gone, permission lost): in the same
@@ -6326,10 +6510,14 @@ async function stopTrackerInTurn(reason: string, waitMs = trackingTurnWaitMs * 2
   await trackingOffWithoutNative(reason);
 }
 async function stopTracker(reason: string, turn: number) {
+  await waitForHours(null); // checked out, signed out …: set again below the decision if the hours are still to come
   if (reason === 'LOGGED_OUT') endWindowTimer();
   // Phase 11: signed out → the window closes first (nothing is kept even if the stop below fails), and the updates are
   // stopped whatever the system says about them.
-  if (reason === 'LOGGED_OUT') await saveTrackingWindow({ active: false, until: null, userId: null });
+  if (reason === 'LOGGED_OUT') {
+    await saveTrackingWindow({ active: false, until: null, userId: null });
+    void takeBackRecordingNotice('SIGNED_OUT');
+  }
   const running = await native().background.status().then((s) => s.running || !!s.unknown, () => true);
   // T1: the last position before the OS drops what it still holds (unless check-out / a break just took one).
   // Not without a valid consent or a policy that allows it: then nothing new is recorded, not even a last position.

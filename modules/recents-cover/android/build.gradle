@@ -13,3 +13,10 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // The version of expo-local-authentication (58.0.3), which also brings what the library itself
+  // needs into the app. This module only asks BiometricManager, so it needs the library alone.
+  implementation("androidx.biometric:biometric:1.2.0-alpha04") { transitive = false }
+  testImplementation 'junit:junit:4.13.2'
+}

@@ -130,6 +130,19 @@ export function getOrgFormat(): fmt.OrgFormat {
   return orgFormat;
 }
 
+/**
+ * A text that sends the person to the web has a second wording (`<key>_phoneOnly`, an i18next context) for people who
+ * may sign in on the phone only: they are never sent to a place they can't reach. Set with the bootstrap (core/app.ts).
+ */
+let webSignIn = true;
+export function setWebSignIn(allowed: boolean) {
+  if (allowed === webSignIn) return;
+  webSignIn = allowed;
+  if (i18n.isInitialized) i18n.emit('languageChanged', i18n.language);
+}
+/** `t(key, { ...webContext() })`; a key without a second wording keeps its text. */
+export const webContext = (): { context?: 'phoneOnly' } => (webSignIn ? {} : { context: 'phoneOnly' });
+
 /** A count in the language's number format ("1,234" / "१,२३४" where the locale uses its digits). */
 export function formatCount(n: number, lang: string): string {
   try {

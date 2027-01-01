@@ -122,6 +122,15 @@ export interface BackgroundLocationAdapter {
   setHandledNotice?(notice: RecordingNotices): Promise<void>;
   /** P11-M105, Android: a delivery of the system was handled. */
   noteHandled?(): Promise<void>;
+  /** P11-M121, Android: is the notice of that check shown? Then the app does not write a second one. */
+  handledNoticeShown?(): Promise<boolean>;
+  /**
+   * P11-M124, Android: checked in before the hours. Shortly after `at` the phone itself says "open the app" if the app has
+   * not begun to record by then (Android had ended or frozen it), and takes that back at `until`. Null: nothing to wait for.
+   */
+  setHoursBegin?(b: { at: number; until: number | null; title: string; body: string } | null): Promise<void>;
+  /** P11-M132, Android: this notice of the app is shown again after a restart of the phone, until null takes it back. */
+  setKeptNotice?(notice: { title: string; body: string } | null): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -198,7 +207,8 @@ export interface PushAdapter {
   initialOpen(): Promise<PushOpen | null>;
   setBadge(count: number): Promise<void>;
   /** A local notification (e.g. "Location is off — tracking paused"). */
-  notifyLocal(title: string, body: string, data?: PushData): Promise<void>;
+  notifyLocal(title: string, body: string, data?: PushData, /** Replaces the one shown under it; `dismissLocal` takes it away, also after a restart. */ id?: string): Promise<void>;
+  dismissLocal(id: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

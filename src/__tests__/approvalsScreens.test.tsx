@@ -4,13 +4,15 @@
  * buttons disabled with a message, inbox still readable), conflict and refusal display, legacy offline decisions
  * note, en / hi / mr. Plus the app actions behind them (online-only send, same operationId on retry, server wins).
  */
+import { FormRenderer } from '../ui/forms/FormRenderer';
+import { recordConflictLines } from '../ui/syncGroups';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
 import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
-import { parseApprovalDetail, summaryOf, type ApprovalDetail, type LegacyDecisionNote } from '../core/approvals';
+import { approvalDetailSchema, parseApprovalDetail, summaryOf, type ApprovalDetail, type LegacyDecisionNote } from '../core/approvals';
 import type { Bootstrap } from '../core/api/contracts';
 import { ApiError } from '../core/api/types';
 import { sessionVault } from '../core/db/sessionVault';
@@ -266,6 +268,50 @@ describe('approval detail', () => {
     expect(screen.queryByTestId('approval-screen-footer')).toBeNull();
   });
 
+  it.each(LANGS)('P11-B179 a place that is null as a whole reads "not filled", a required one and one in a repeated group too (%s)', async (lng) => {
+    await setLang(lng);
+    const n = (en: string) => ({ en, hi: en, mr: en });
+    const geo = (key: string, en: string, more: object = {}) => ({ key, type: 'geo', labels: n(en), ...more });
+    const schema = {
+      schemaVersion: 1,
+      fields: [
+        geo('spot', 'Spot'), geo('must', 'Must', { required: true, ui: { maxAccuracyM: 50 } }),
+        { key: 'stops', type: 'repeat', labels: n('Stops'), fields: [geo('at', 'At', { required: true })] },
+      ],
+    };
+    const data = { spot: null, must: null, stops: [{ at: null }] };
+    const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 1, schema } } as unknown as typeof detail;
+    const list = { ...d, form: null } as unknown as typeof detail;
+    // the server's sign that places were left out: one sentence for the whole record, however it is drawn
+    const told = [d, list].map((x) => ({ ...x, record: { ...x.record!, positionsHidden: true } }));
+    for (const x of [d, list, ...told]) {
+      jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: x, box: 'mine', fetchedAt: 1 });
+      jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: x });
+      const view = render(<ApprovalDetailScreen />);
+      if (x.form) {
+        expect((await screen.findByTestId('record-spot')).props.accessibilityLabel).toBe(`Spot: ${tr('forms.noValue')}`);
+        expect(screen.getByTestId('record-must').props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
+        expect(within(screen.getByTestId('record-stops')).getByText(tr('forms.noValue'))).toBeTruthy();
+      } else {
+        expect((await screen.findByTestId('approval-record-must')).props.accessibilityLabel).toBe(`Must: ${tr('forms.noValue')}`);
+      }
+      expect(screen.getByTestId('approval-record')).not.toHaveTextContent(/null|NaN|undefined/);
+      expect(screen.queryAllByText(tr('forms.geo.hidden'))).toHaveLength(x.record?.positionsHidden ? 1 : 0);
+      view.unmount();
+    }
+    // the flag survives reading the server's answer
+    expect(approvalDetailSchema.parse(told[0]).record?.positionsHidden).toBe(true);
+    expect(approvalDetailSchema.parse(d).record?.positionsHidden).toBeUndefined();
+    // every other way the same answers are drawn: read-only, and as an own form with its errors shown
+    for (const mode of [{ readOnly: true }, { reviewMode: true }, { showErrors: true }]) {
+      const view = render(<FormRenderer schema={schema as never} values={data as never} onChange={() => undefined} testIDPrefix="zz" {...mode} />);
+      expect(screen.getByTestId('zz-must')).toBeTruthy();
+      expect(screen.getByTestId('zz')).not.toHaveTextContent(/null|NaN|undefined/);
+      view.unmount();
+    }
+    expect(JSON.stringify(recordConflictLines({ entityKey: 'asset', data: { must: { lat: 1, lng: 2 } } }, { data }, schema as never, lng))).not.toMatch(/NaN|undefined/);
+  });
+
   it('record without a usable form: readable labels and formatted values, no raw keys or JSON (MM3)', async () => {
     const data = { item_name: 'Laptop', qty: 1200, needed_on: '2026-12-20', approved: true, specs: { ram: 16 }, tags: ['a', 'b'], note: null };
     const raw = { schemaVersion: 1, fields: [{ key: 'item_name', type: 'text', labels: { en: 'Item', hi: 'सामान', mr: 'वस्तू' } }, { key: 'tags', type: 'multiselect', labels: { en: 'Tags' }, options: [{ value: 'a', labels: { en: 'Urgent' } }, { value: 'b', labels: { en: 'IT' } }] }] };
@@ -283,7 +329,7 @@ describe('approval detail', () => {
     expect(screen.getByTestId('approval-record-qty')).toHaveProp('accessibilityLabel', 'Qty: 1,200');
     expect(screen.getByTestId('approval-record-needed_on').props.accessibilityLabel).toMatch(/^Needed on: Sun, 20 Dec,? 2026$/);
     expect(screen.getByTestId('approval-record-approved')).toHaveProp('accessibilityLabel', `Approved: ${tr('common.yes')}`);
-    expect(screen.getByTestId('approval-record-specs')).toHaveProp('accessibilityLabel', `Specs: ${tr('approvals.moreOnWeb')}`);
+    expect(screen.getByTestId('approval-record-specs')).toHaveProp('accessibilityLabel', `Specs: ${tr('approvals.moreOnWeb_phoneOnly')}`);
     expect(screen.getByTestId('approval-record-note')).toHaveProp('accessibilityLabel', `Note: ${tr('forms.noValue')}`);
     expect(box).not.toHaveTextContent(/[{}]|item_name/);
     // known fields first, in form order
@@ -302,6 +348,32 @@ describe('approval detail', () => {
     expect(row.props.accessibilityLabel).toMatch(/1,200/);
     expect(row.props.accessibilityLabel).toMatch(/3,000/);
     expect(row.props.accessibilityLabel).not.toMatch(/TA_DA|LODGING/);
+  });
+
+  it.each(LANGS)('P11-B179 a place the approver may not see is said, in the form and without it; an unfilled one stays "not filled" (%s)', async (lng) => {
+    await setLang(lng);
+    const geo = (key: string, en: string) => ({ key, type: 'geo', labels: { en, hi: en, mr: en } });
+    const schema = { schemaVersion: 1, fields: [geo('spot', 'Spot'), geo('gate', 'Gate'), geo('own', 'Own'), { key: 'stops', type: 'repeat', labels: { en: 'Stops', hi: 'Stops', mr: 'Stops' }, fields: [geo('at', 'At')] }] };
+    const closed = { lat: null, lng: null, accuracy: null, capturedAt: '2026-12-30T05:00:00.000Z' };
+    const data = { spot: closed, own: { lat: 19.99751, lng: 73.78981, accuracy: null }, stops: [{ at: closed }] };
+    const d = { ...detail, record: { ...detail.record!, data }, form: { key: 'asset', version: 1, schema } };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    const view = render(<ApprovalDetailScreen />);
+    expect(await screen.findByTestId('record-spot')).toHaveTextContent(contains(tr('forms.geo.hidden')));
+    const card = screen.getByTestId('approval-record');
+    expect(within(card).getAllByText(contains(tr('forms.geo.hidden')))).toHaveLength(2); // the one in the repeated group too
+    expect(screen.getByTestId('record-gate')).not.toHaveTextContent(contains(tr('forms.geo.hidden')));
+    expect(screen.getByTestId('record-own')).toHaveTextContent(/19\.99751, 73\.78981/);
+    expect(card).not.toHaveTextContent(/null|NaN/);
+    view.unmount();
+
+    const plain = { ...d, form: null };
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary, detail: plain, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: plain });
+    render(<ApprovalDetailScreen />);
+    expect((await screen.findByTestId('approval-record-spot')).props.accessibilityLabel).toBe(`Spot: ${tr('forms.geo.hidden')}`);
+    expect(screen.getByTestId('approval-record-own').props.accessibilityLabel).not.toContain(tr('forms.geo.hidden'));
   });
 
   it('record dataSource (§11.8.4): SNAPSHOT → "as submitted" note with the values; HIDDEN → a note, no values (en / hi / mr)', async () => {
@@ -768,5 +840,56 @@ describe('Phase 9 simulator run L1: leave and claim requests read like words', (
     await waitFor(() => expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Travel allowance: ${formatMoney(1200, 'INR', 'en')}`)));
     expect(screen.getByTestId('approval-record-byType')).toHaveTextContent(contains(`Lodging: ${formatMoney(300, 'INR', 'en')}`));
     expect(screen.queryByText(tr('approvals.moreOnWeb'))).toBeNull();
+  });
+});
+
+/** Review of cfa6b00 (aa09): rows that are places themselves, with empty coordinates. */
+describe('rows with their own lat / lng', () => {
+  const n = (en: string) => ({ en, hi: en, mr: en });
+  const num = (key: string, more: object = {}) => ({ key, type: 'decimal', labels: n(key), ...more });
+  const schema = {
+    schemaVersion: 1,
+    fields: [
+      num('lat'), num('lng'),
+      { key: 'stops', type: 'repeat', labels: n('Stops'), minRows: 1, fields: [{ key: 'name', type: 'text', labels: n('Name') }, num('lat', { required: true }), num('lng', { required: true, min: 1 })] },
+      { key: 'pure', type: 'repeat', labels: n('Pure'), fields: [num('lat'), num('lng')] },
+    ],
+  };
+  const data = { lat: null, lng: null, stops: [{ name: 'Gate', lat: null, lng: null }, { name: 'Yard', lat: null, lng: null }], pure: [{ lat: null, lng: null }] };
+  const plainData = { ...data, spotOf: { name: 'Shed', lat: null, lng: null }, tags: ['a'] };
+  const draw = async (record: object, form: unknown, entityKey = 'asset') => {
+    const d = { ...detail, entityKey, record: { ...detail.record!, entityKey, positionsHidden: true, ...record }, form } as unknown as typeof detail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: { ...summary, entityKey }, detail: d, box: 'mine', fetchedAt: 1 } as never);
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d } as never);
+    const v = render(<ApprovalDetailScreen />);
+    await screen.findByTestId('approval-record');
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    const card = screen.getByTestId('approval-record');
+    expect(card).not.toHaveTextContent(/null|NaN|undefined|\[object/);
+    return { v, card };
+  };
+  it.each(LANGS)('a row that itself is a place, drawn as a form (%s)', async (lng) => {
+    await setLang(lng);
+    const { card } = await draw({ data }, { key: 'asset', version: 1, schema });
+    expect(card).toHaveTextContent(/Gate/);
+    expect(card).toHaveTextContent(/Yard/);
+    expect(screen.getByTestId('record-pure-row-0')).toBeTruthy();
+  });
+  it.each([['asset'], ['task'], ['expense_claim'], ['customer'], ['leave_request']])('the same without a form, as a list (%s)', async (key) => {
+    const { card } = await draw({ data: plainData }, null, key);
+    // W1: a name beside an empty place is no closed place
+    expect(card).toHaveTextContent(/Spot of/i);
+    expect(screen.getByTestId('approval-record-spotOf').props.accessibilityLabel).not.toContain(tr('forms.geo.hidden'));
+  });
+  it('read-only, review, and own form with its errors', () => {
+    for (const mode of [{ readOnly: true }, { reviewMode: true }, { showErrors: true }]) {
+      const v = render(<FormRenderer schema={schema as never} values={data as never} onChange={() => undefined} testIDPrefix="rows" {...mode} />);
+      expect(screen.getByTestId('rows')).not.toHaveTextContent(/null|NaN|undefined|\[object/);
+      expect(screen.getByTestId('rows-stops-row-1')).toBeTruthy();
+      v.unmount();
+    }
+  });
+  it('conflict lines', () => {
+    expect(JSON.stringify(recordConflictLines({ entityKey: 'asset', data: { stops: [{ lat: 1, lng: 2 }], lat: 4 } }, { data }, schema as never, 'en'))).not.toMatch(/NaN|undefined|object/);
   });
 });

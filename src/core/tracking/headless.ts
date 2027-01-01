@@ -14,12 +14,14 @@
  *    run together, and the SAME batch id when a batch is sent again (the server stores it once);
  *  - P11-C85: the server says a (new) consent is missing or tracking is switched off → recording stops here too, the
  *    person is told once, and the stored policy says so, so that the app does not begin again from the old one;
+ *  - P11-M142: the server takes the phone for another person's → every point stays, asked again after 15 minutes or once
+ *    the app has run;
  *  - a failure keeps every point (the next try after a pause; the app sends them at the latest on its next sync).
  */
 import { kv } from '../storage';
 import type { BackgroundSample } from '../native/types';
 import type { BatchAnswer, BatchWire } from './buffer';
-import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, noticeSwitchedOff, persistDelivery, saveTrackingWindow, stopUpdates, trackingBuffer, trackingStore, type SwitchedOff, type TrackingWindow } from './sink';
+import { closeTrackingWindow, forgetServiceNotice, loadTrackingWindow, noticeServiceGone, noticeStandsStill, noticeSwitchedOff, persistDelivery, saveTrackingWindow, stopUpdates, takeBackRecordingNotice, trackingBuffer, trackingStore, type SwitchedOff, type TrackingWindow } from './sink';
 
 export const HEADLESS_LEASE_KEY = 'tracking.upload.lease';
 /** Set from a background answer (DEVICE_REVOKED / FORCE_UPDATE_REQUIRED …); cleared by the app when it runs. */
@@ -67,11 +69,20 @@ export async function deliverHeadless(samples: readonly BackgroundSample[]): Pro
   // P11-M106: a reading between two planned ones — nothing written, nothing to send
   if (r.idle) return null;
   // Simulator round 3 T2: the tracking hours ended while the app was not running — everything waiting goes now.
-  if (r.windowEnded) await trackingBuffer().requestFlush().catch(() => undefined);
+  let goesOn = false; // the end came although the day is not over
+  if (r.windowEnded) {
+    await trackingBuffer().requestFlush().catch(() => undefined);
+    // the window reached its end; one closed for a missing consent has none, and its notice stays
+    const { until, overAtEnd } = await loadTrackingWindow();
+    if (until !== null && now >= until) goesOn = overAtEnd === false;
+    if (until !== null && now >= until && overAtEnd) await takeBackRecordingNotice('DAY_OVER');
+  }
   // Stored first; a failed send never throws back to the hub (which would keep the points in memory a second time).
   const sent = deps ? await uploadInBackground(deps).catch((): HeadlessOutcome => 'FAILED') : null;
   // Last: the upload may just have heard that the day is closed, or nobody is signed in any more.
-  if (!r.windowEnded && sent !== 'SIGNED_OUT' && sent !== 'OTHER_PERSON' && sent !== 'DAY_CLOSED' && sent !== 'SWITCHED_OFF') await noticeServiceGone().catch(() => false);
+  if (sent === 'SIGNED_OUT' || sent === 'OTHER_PERSON' || sent === 'DAY_CLOSED' || sent === 'SWITCHED_OFF') return sent;
+  if (goesOn) await noticeStandsStill().catch(() => false);
+  else if (!r.windowEnded) await noticeServiceGone().catch(() => false);
   return sent;
 }
 
@@ -85,7 +96,7 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
   if (await d.updateRequired().catch(() => false)) return 'UPDATE_REQUIRED';
   const buffer = trackingBuffer();
   if (!(await trackingStore().count())) return 'NOTHING_WAITING';
-  if (!(await buffer.due())) return 'NOT_DUE';
+  if ((await buffer.otherPerson()) || !(await buffer.due())) return 'NOT_DUE';
   if (!(await d.isOnline().catch(() => false))) return 'OFFLINE';
   const lease = Number((await kv.getItem(HEADLESS_LEASE_KEY).catch(() => null)) ?? 0);
   if (lease > now) return 'BUSY';
@@ -97,6 +108,7 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
     if (off && (await endRecording(d, w, off, r.stoppedBy))) return 'SWITCHED_OFF';
     if (!r.stoppedBy) return (await closedOnServer(d, answer)) && (await stopRecording(w)) ? 'DAY_CLOSED' : 'SENT';
     const code = codeOf(r.stoppedBy);
+    if (code === 'PERSON_MISMATCH') await buffer.pauseForOtherPerson().catch(() => undefined);
     if (code && BLOCKING.has(code)) {
       // The app decides what follows (wipe on revoke, update screen, sign-in); until it runs nothing more is sent
       // and — revoked or signed out on the server — the OS updates stop.
@@ -118,7 +130,13 @@ export async function uploadInBackground(d: HeadlessDeps): Promise<HeadlessOutco
  * entry that waits, or a phone whose storage cannot be read: recording goes on, the app decides when it runs.
  */
 async function closedOnServer(d: HeadlessDeps, answer: BatchAnswer | null): Promise<boolean> {
-  if (!answer || answer.active || answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
+  if (!answer || answer.active) return false;
+  // Judged by a day off (P11-B182): the evening of a weekly off into a working day, or after midnight a weekly off with
+  // no shift of the day before. A check-in that still waits may be that shift: the server does not know it yet.
+  if (answer.dayOff) return !(await d.attendanceWaiting().catch(() => true));
+  // an older server asks this before the day itself: on a weekly off the phone never hears that the day was closed
+  if (answer.inactiveReason === 'NOT_TRACKING_DAY') return true;
+  if (answer.inactiveReason !== 'NOT_CHECKED_IN') return false;
   return !(await d.attendanceWaiting().catch(() => true));
 }
 /** Only the server's own word counts: no network, a time-out or a 5xx says nothing about consent or policy. */
@@ -141,7 +159,10 @@ async function endRecording(d: HeadlessDeps, w: TrackingWindow, off: SwitchedOff
 }
 async function stopRecording(w: TrackingWindow): Promise<true> {
   await closeTrackingWindow(w);
-  if (!(await loadTrackingWindow()).active) await stopUpdates();
+  if (!(await loadTrackingWindow()).active) {
+    await stopUpdates();
+    await takeBackRecordingNotice('DAY_OVER');
+  }
   return true;
 }
 

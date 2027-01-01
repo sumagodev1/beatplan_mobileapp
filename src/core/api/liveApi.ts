@@ -6,6 +6,7 @@ import { createLiveTeamApi } from '../team/api';
 import { kpiValuesSchema } from '../insights/kpi';
 import { parseBreakdown, parseFilterOptions } from '../insights/teamFigures';
 import { parseCalendar } from '../insights/calendar';
+import { oneMoreTry } from './oneMoreTry';
 import { parseLayerMap } from '../insights/layerMap';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
@@ -89,17 +90,17 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       return approvalActionResultSchema.parse(res);
     },
     async myTargets(periodKind) {
-      const t = parseMyTargets(await http.request<unknown>('/mobile/targets/me', { query: { periodKind } }));
+      const t = parseMyTargets(await oneMoreTry(() => http.request<unknown>('/mobile/targets/me', { query: { periodKind } })));
       if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
       return t;
     },
     async kpiValues(body) {
-      const v = kpiValuesSchema.safeParse(await http.request<unknown>('/mobile/kpis/values', { method: 'POST', body }));
+      const v = kpiValuesSchema.safeParse(await oneMoreTry(() => http.request<unknown>('/mobile/kpis/values', { method: 'POST', body })));
       if (!v.success) throw new ApiError('UNKNOWN', 'Invalid KPI values payload', true);
       return v.data;
     },
     async kpiBreakdown(body) {
-      const b = parseBreakdown(await http.request<unknown>('/mobile/kpis/breakdown', { method: 'POST', body }));
+      const b = parseBreakdown(await oneMoreTry(() => http.request<unknown>('/mobile/kpis/breakdown', { method: 'POST', body })));
       if (!b) throw new ApiError('UNKNOWN', 'Invalid KPI breakdown payload', true);
       return b;
     },
@@ -109,12 +110,12 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       return o;
     },
     async calendar(q) {
-      const c = parseCalendar(await http.request<unknown>('/mobile/calendar', { query: q }));
+      const c = parseCalendar(await oneMoreTry(() => http.request<unknown>('/mobile/calendar', { query: q })));
       if (!c) throw new ApiError('UNKNOWN', 'Invalid calendar payload', true);
       return c;
     },
     async layerMap(q) {
-      const m = parseLayerMap(await http.request<unknown>('/mobile/map', { query: q }));
+      const m = parseLayerMap(await oneMoreTry(() => http.request<unknown>('/mobile/map', { query: q })));
       if (!m) throw new ApiError('UNKNOWN', 'Invalid map payload', true);
       return m;
     },
@@ -156,8 +157,8 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       return c;
     },
     async trackingBatch(body) {
-      const r = await http.request<{ received?: unknown; stored?: unknown; active?: unknown; inactiveReason?: unknown }>('/mobile/tracking/batches', { method: 'POST', body, idempotencyKey: body.batchId });
-      return { received: Number(r?.received ?? 0), stored: Number(r?.stored ?? 0), active: r?.active === true, inactiveReason: typeof r?.inactiveReason === 'string' ? r.inactiveReason : null };
+      const r = await http.request<{ received?: unknown; stored?: unknown; active?: unknown; inactiveReason?: unknown; decidedBy?: { trackingDay?: unknown } | null }>('/mobile/tracking/batches', { method: 'POST', body, idempotencyKey: body.batchId });
+      return { received: Number(r?.received ?? 0), stored: Number(r?.stored ?? 0), active: r?.active === true, inactiveReason: typeof r?.inactiveReason === 'string' ? r.inactiveReason : null, dayOff: r?.decidedBy?.trackingDay === false };
     },
     trackingConsent: async (body, idempotencyKey) =>
       trackingConsentSchema.parse(await http.request<unknown>('/mobile/tracking/consent', { method: 'POST', body, idempotencyKey })),

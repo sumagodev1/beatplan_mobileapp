@@ -9,7 +9,7 @@ import { ApiError } from '../core/api/types';
 import { destroyDatabase, wipeDatabase } from '../core/db/database';
 import { MOCK_AUTH_STATE_KEY, MOCK_CONFIG_VERSION_KEY, MOCK_SCENARIO_KEY } from '../core/api/mockAuth';
 import { KEYS } from '../core/storage';
-import { authenticateBiometric } from '../core/security/biometric';
+import { authenticateBiometric, getBiometricCapability } from '../core/security/biometric';
 import { stopApp } from '../testing/stopApp';
 
 // round 6 (5): queued answers are in the encrypted session values: the stand-in keeps those (and nothing else)
@@ -299,4 +299,92 @@ describe('simulator M7 / M14, review LOW 5: what runs after sign-in and after a 
     reset.mockRestore();
   });
 
+});
+
+describe('P11-M134: the lock hangs on the person\'s own switch, not on whether the sensor can be used right now', () => {
+  const capability = (c: { available: boolean; enrolment: 'SOME' | 'NONE' | 'UNKNOWN' }) => (getBiometricCapability as jest.Mock).mockResolvedValue({ kind: 'generic', ...c });
+  const on = async () => {
+    capability({ available: true, enrolment: 'SOME' });
+    await signIn();
+    await actions.setBiometricEnabled(true, { prompt: 'p', cancel: 'c', fallback: 'f' });
+  };
+  /** The start of the app once more, over the way the app itself tries it again. */
+  const again = async () => {
+    useApp.setState({ storageUnavailable: true, locked: false, biometric: { available: false, kind: 'generic', enabled: false }, lockGone: false });
+    await actions.retryStart();
+  };
+  afterEach(() => {
+    (getBiometricCapability as jest.Mock).mockImplementation(async () => ({ available: true, kind: 'face' }));
+    jest.restoreAllMocks();
+  });
+
+  it('start of the app, the sensor not available or the question about it failed: locked', async () => {
+    await on();
+    capability({ available: false, enrolment: 'UNKNOWN' });
+    await again();
+    expect(useApp.getState()).toMatchObject({ session: 'signedIn', locked: true, lockGone: false, biometric: { enabled: true, available: false } });
+  });
+
+  it('start of the app, surely nothing set up any more: open, the lock is switched off and the person is told until they have read it', async () => {
+    await on();
+    capability({ available: false, enrolment: 'NONE' });
+    await again();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
+    capability({ available: true, enrolment: 'SOME' }); // set up again: the lock stays off until the person switches it on
+    await again();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
+    await actions.lockGoneRead();
+    await again();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: false, biometric: { enabled: false } });
+  });
+
+  it('coming back: a sensor that was not available at the last return does not keep the next one from locking', async () => {
+    await on();
+    const now = jest.spyOn(Date, 'now');
+    const t = Date.now();
+    capability({ available: false, enrolment: 'UNKNOWN' });
+    now.mockReturnValue(t);
+    actions.onAppState('background');
+    now.mockReturnValue(t + 1_000);
+    actions.onAppState('active');
+    await flush();
+    expect(useApp.getState()).toMatchObject({ locked: false, biometric: { enabled: true, available: false } });
+    actions.onAppState('background');
+    now.mockReturnValue(t + 10 * 60_000);
+    actions.onAppState('active');
+    expect(useApp.getState().locked).toBe(true);
+    // and a success that belongs to before the next time away does not count either
+    let answer!: (r: string) => void;
+    (authenticateBiometric as jest.Mock).mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const late = actions.unlock({ prompt: 'p', cancel: 'c', fallback: 'f' });
+    actions.onAppState('background');
+    now.mockReturnValue(t + 20 * 60_000);
+    actions.onAppState('active');
+    answer('success');
+    await expect(late).resolves.toBe('cancelled');
+    expect(useApp.getState().locked).toBe(true);
+  });
+
+  it('a success that comes after the sign-out does not switch the lock on for the next person', async () => {
+    await signIn();
+    let answer!: (r: string) => void;
+    (authenticateBiometric as jest.Mock).mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const late = actions.completeBiometricOffer(true, { prompt: 'p', cancel: 'c', fallback: 'f' });
+    await flush();
+    await actions.logout(true);
+    answer('success');
+    await expect(late).resolves.toBe('cancelled');
+    expect(await AsyncStorage.getItem(KEYS.biometricEnabled)).toBeNull();
+    expect(await AsyncStorage.getItem(KEYS.biometricOffered)).toBeNull();
+  });
+
+  it('coming back with nothing set up any more: open and told', async () => {
+    await on();
+    useApp.setState({ locked: true });
+    capability({ available: false, enrolment: 'NONE' });
+    actions.onAppState('background');
+    actions.onAppState('active');
+    await flush();
+    expect(useApp.getState()).toMatchObject({ locked: false, lockGone: true, biometric: { enabled: false } });
+  });
 });

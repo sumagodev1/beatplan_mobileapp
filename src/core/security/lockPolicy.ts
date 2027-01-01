@@ -11,6 +11,10 @@ export type LockPolicy = {
   maxPromptAttempts: number;
   allowDeviceCredentialFallback: boolean;
   lockoutWaitMs: number;
+  askAgainAfterMs: number;
+  answerGraceMs: number;
+  promptSettleMs: number;
+  noneAgainAfterMs: number;
 };
 
 export const LOCK_POLICY: Readonly<LockPolicy> = {
@@ -28,17 +32,27 @@ export const LOCK_POLICY: Readonly<LockPolicy> = {
   allowDeviceCredentialFallback: false,
   /** Android refuses the sensor for 30 s after 5 failed tries (BiometricPrompt ERROR_LOCKOUT); iOS names no time. */
   lockoutWaitMs: 30_000,
+  /** A question without an answer: from then on "Unlock" asks a new one. It never unlocks. */
+  askAgainAfterMs: 1_500,
+  /** Android, our window has the focus again (no question lies over it): that long its answer may still be on the way. */
+  answerGraceMs: 1_000,
+  /** Android shows no new question while the one just taken back is still closing. */
+  promptSettleMs: 300,
+  /** Android: "no fingerprint or face set up" counts only when it is said again at least that much later. */
+  noneAgainAfterMs: 3_000,
 };
 
 export type LockInputs = {
   signedIn: boolean;
+  /**
+   * Whether the sensor can be used right now does not count: a sensor that is not available must not open the app
+   * (P11-M134). When the phone surely has no fingerprint or face any more, the lock is switched off (core/app.ts).
+   */
   biometricEnabled: boolean;
-  /** Hardware present AND enrolled right now (enrolment can be removed in OS settings). */
-  biometricAvailable: boolean;
 };
 
 export function lockApplies(i: LockInputs) {
-  return i.signedIn && i.biometricEnabled && i.biometricAvailable;
+  return i.signedIn && i.biometricEnabled;
 }
 
 export function shouldLockOnColdStart(i: LockInputs, policy: Pick<LockPolicy, 'requireOnColdStart'> = LOCK_POLICY): boolean {

@@ -1,7 +1,7 @@
 /**
- * P11-C82 (contract "Work names its person"; the server side is not merged yet, the mock follows the contract): pushes,
+ * P11-C82 / P11-M142 (contract "Work names its person"; the mock follows it): pushes,
  * position batches and photos name the person they belong to. Refused because somebody else is signed in at the server:
- * everything waits as it was, with the same ids, and goes once its person is there.
+ * everything waits as it was, with the same ids, does not go again by itself, and goes once its person is there or asks.
  */
 import { waitFor } from '@testing-library/react-native';
 import { actions, api, engine, fileQueue, repos, setGpsStoreForTests, useApp } from '../core/app';
@@ -61,8 +61,15 @@ it('a push: refused whole, the changes wait with the same ids and no pause, then
   await actions.syncNow(true);
   expect(push.mock.calls[0]![1]).toMatchObject({ forUserId: me() });
   expect(await waiting()).toMatchObject([{ operationId: before[0]!.operationId, status: 'QUEUED', attempts: before[0]!.attempts, nextAttemptAt: before[0]!.nextAttemptAt }]);
-  push.mockRestore();
+  // said on the Sync screen, and not tried again by itself
+  expect(useApp.getState().otherPersonAtServer).toBe(true);
   await actions.syncNow();
+  await actions.syncNow();
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(await waiting()).toMatchObject([{ operationId: before[0]!.operationId, status: 'QUEUED', attempts: before[0]!.attempts, nextAttemptAt: before[0]!.nextAttemptAt }]);
+  push.mockRestore();
+  await actions.syncNow(true); // "Sync now"
+  expect(useApp.getState().otherPersonAtServer).toBe(false);
   expect(await waiting()).toEqual([]);
   expect((await repos.visits.get(visitId))!.version).toBe(1);
 });
@@ -79,6 +86,9 @@ it('a photo: waits as it was and is asked for under the same key; the next one i
   expect(presign.mock.calls[0]![0]).toMatchObject({ forUserId: me() });
   for (const id of ids) expect(await store.get(id)).toMatchObject({ status: 'PENDING_UPLOAD', attempts: 0, lastError: null, nextAttemptAt: 0 });
   await fileQueue.run();
+  expect(presign).toHaveBeenCalledTimes(1); // not by itself
+  await actions.syncNow(true);
+  await fileQueue.run();
   expect(presign.mock.calls[1]).toEqual(presign.mock.calls[0]);
   for (const id of ids) expect((await store.get(id))!.status).toBe('UPLOADED');
 });
@@ -92,10 +102,13 @@ it('positions: the batch stays with its id and goes again; it is never taken for
   await actions.uploadGps(true);
   expect(send.mock.calls[0]![0]).toMatchObject({ forUserId: me() });
   expect(await mem.count()).toBe(1);
-  // no pause: the next upload that is due goes, nobody has to press "Send now"
+  // no pause of the queue itself: only the refusal holds it, until the next sign-in or "Send now"
   const paused = await mem.getState();
   expect([paused.failures ?? 0, paused.retryAt ?? null, paused.lastError]).toEqual([0, null, 'PERSON_MISMATCH']);
   await actions.uploadGps();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await mem.count()).toBe(1);
+  await actions.uploadGps(true);
   expect(send.mock.calls[1]![0].batchId).toBe(send.mock.calls[0]![0].batchId);
   expect(await mem.count()).toBe(0);
 });
@@ -141,9 +154,10 @@ describe('answers given on the phone and comments (consent is evidence: never dr
     await flush();
     await flush();
     expect(await queuedEntry(key)).toEqual(before);
-    expect(send.mock.calls).toEqual([[{ ...body, forUserId: me() }, 'k-1'], [{ ...body, forUserId: me() }, 'k-1']]); // never without the name
+    expect(send.mock.calls).toEqual([[{ ...body, forUserId: me() }, 'k-1']]); // never without the name, never again by itself
     send.mockClear();
     send.mockResolvedValue(OK);
+    await actions.syncNow(true);
     await flush();
     expect(send.mock.calls[0]).toEqual([{ ...body, forUserId: me() }, 'k-1']);
     expect(await queuedEntry(key)).toBeNull();
@@ -165,6 +179,7 @@ describe('answers given on the phone and comments (consent is evidence: never dr
 
   it('an answer given just now and refused: kept for its person instead of an error', async () => {
     useApp.setState({ online: true });
+    await actions.syncNow(true);
     await actions.refreshTrackingConfig();
     jest.spyOn(api, 'trackingConsent').mockRejectedValue(mismatch());
     jest.spyOn(api, 'confirmProfile').mockRejectedValue(mismatch());
@@ -281,6 +296,15 @@ describe('the server was set back since the bootstrap was read', () => {
     await expect(sendNamed({ capabilities: ['FOR_USER_ID'] }, 'A', send)).rejects.toMatchObject({ code: 'CONFLICT', retryable: true });
     expect(send).toHaveBeenCalledTimes(1);
   });
+});
+
+it('positions: the pause of the background after such a refusal ends as soon as the app runs with a signed-in person', async () => {
+  const mem = new MemorySampleStore();
+  setGpsStoreForTests(mem);
+  await mem.setState({ ...(await mem.getState()), otherPersonUntil: Date.now() + 600_000 });
+  useApp.setState({ online: true });
+  await actions.uploadGps();
+  expect((await mem.getState()).otherPersonUntil).toBeNull();
 });
 
 it('positions: a pause that a broken connection began stays as it was', async () => {

@@ -3,7 +3,7 @@ import { demoBootstrap } from '../core/api/mockData';
 import type { Bootstrap, WorkflowDef } from '../core/api/contracts';
 import { parsePlan, type Plan } from '../core/plans';
 import { dayProgress, isUnplannedVisit, ownDayCounts, plannedElsewhere, visitPhase, type CountedVisit } from '../core/visitProgress';
-import { visitCategory, visitServerFacts, visitWorkflowMissing, visitWorkflowOf } from '../core/workflow/visitWorkflow';
+import { visitCategory, visitServerFacts, visitStateNamed, visitWorkflowMissing, visitWorkflowOf } from '../core/workflow/visitWorkflow';
 
 const v4 = demoBootstrap.workflows.visit;
 const rename = (wf: WorkflowDef, codes: Record<string, string>): WorkflowDef => ({
@@ -29,6 +29,12 @@ describe('the workflow of one visit', () => {
     expect(visitWorkflowMissing(boot, { workflowVersion: 3 })).toBe(true);
     expect(visitWorkflowMissing({ ...boot, olderWorkflows: undefined }, { workflowVersion: 4 })).toBe(true);
   });
+});
+
+it('a code that comes without its version: the newest, else an older one that has it, else nothing', () => {
+  expect(visitStateNamed(boot, 'TO_VISIT')).toBe(v5.states.find((s) => s.code === 'TO_VISIT'));
+  expect(visitStateNamed(boot, 'PLANNED')).toBe(v4.states.find((s) => s.code === 'PLANNED'));
+  for (const b of [oldServer, { ...boot, olderWorkflows: { visit: 'x' } } as never, { ...boot, olderWorkflows: { visit: [null] } } as never, null]) expect(visitStateNamed(b, 'PLANNED')).toBeNull();
 });
 
 describe('what a state means', () => {

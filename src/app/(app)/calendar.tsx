@@ -13,9 +13,9 @@ import type { FilterOptions } from '../../core/insights/teamFigures';
 import { formatDateTime, formatDay, formatDecimal, formatMonth, formatTime } from '../../i18n';
 import { weekdayName } from '../../ui/calendarCard';
 import { Body, Button, Card, Choice, Empty, ErrorView, Loading, Row, Screen, ScreenHeader, SearchBar, SectionLabel } from '../../ui/components';
-import { useCachedRead } from '../../ui/fieldwork';
+import { KeptCopyNotice, useCachedRead } from '../../ui/fieldwork';
 import { useErrorText } from '../../ui/hooks';
-import { goHome, InfoNotice } from '../../ui/moduleGate';
+import { goHome } from '../../ui/moduleGate';
 import { PeriodNav } from '../../ui/periodNav';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from '../../ui/theme';
 
@@ -80,7 +80,6 @@ function CalendarScreen() {
   // P3 review should 1: today is the organization's today of this moment, never the one a kept copy was read on
   const today = orgToday;
   const selected = day && data && day >= data.from && day <= data.to ? day : today && data && today >= data.from && today <= data.to ? today : data?.from ?? null;
-  const stale = !!data && (!online || !!read.error);
   const goBack = () => (router.canGoBack() ? router.back() : goHome());
   const go = (n: number) => {
     setMonth(shiftMonth(shownMonth, n));
@@ -95,8 +94,8 @@ function CalendarScreen() {
   else {
     body = (
       <>
-        {stale && read.fetchedAt ? (
-          <InfoNotice testID="calendar-stale" title={t('insights.lastAnswer', { time: formatDateTime(read.fetchedAt, i18n.language) })} body={data.asOf ? t('insights.asOf', { time: formatDateTime(data.asOf, i18n.language) }) : undefined} />
+        {read.fetchedAt ? (
+          <KeptCopyNotice testID="calendar-stale" fetchedAt={read.fetchedAt} error={read.error} offline={{ title: t('insights.lastAnswer', { time: formatDateTime(read.fetchedAt, i18n.language) }), body: data.asOf ? t('insights.asOf', { time: formatDateTime(data.asOf, i18n.language) }) : undefined }} />
         ) : null}
         <Month answer={data} selected={selected} onSelect={setDay} />
         <Legend answer={data} />

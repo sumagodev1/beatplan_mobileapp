@@ -11,7 +11,7 @@ import { createMockAdapters, type MockAdapters } from '../core/native/mocks';
 import { setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { MemorySampleStore, RETRY_FIRST_MS, UPLOAD_EVERY_MS, type BatchAnswer, type BatchWire } from '../core/tracking/buffer';
-import { configureTrackingSink, loadTrackingWindow, saveTrackingWindow } from '../core/tracking/sink';
+import { configureTrackingSink, trackingBuffer, loadTrackingWindow, saveTrackingWindow } from '../core/tracking/sink';
 import { HEADLESS_BLOCKED_KEY, HEADLESS_LEASE_KEY, clearHeadlessBlock, configureHeadless, uploadInBackground, type HeadlessDeps, type HeadlessOutcome } from '../core/tracking/headless';
 import { ApiError } from '../core/api/types';
 
@@ -141,6 +141,42 @@ describe('P10-S8: background upload with the app not running', () => {
     expect(await store.count()).toBe(0);
   });
 
+  it.each([[10], [30], [300]])('P11-M142: refused as another person\'s, a position every %s s: asked every 15 minutes, every point stays and goes', async (every) => {
+    server.fail = new ApiError('PERSON_MISMATCH', 'x', false, undefined, 409);
+    const n = 3600 / every;
+    for (let i = 0; i < n; i++) {
+      await deliver();
+      clock += every * 1000;
+    }
+    expect(server.calls).toHaveLength(4);
+    expect(new Set(server.calls).size).toBe(1);
+    expect(await store.count()).toBe(n);
+    server.fail = null;
+    clock += UPLOAD_EVERY_MS;
+    await deliver();
+    expect(server.points).toBe(n + 1);
+    expect(await store.count()).toBe(0);
+  });
+  it('P11-M142: the pause ends once the app has run with a signed-in person, and never outlasts a clock set back', async () => {
+    server.fail = new ApiError('PERSON_MISMATCH', 'x', false, undefined, 409);
+    await deliver();
+    server.fail = null;
+    clock += 60_000;
+    await deliver();
+    expect(server.calls).toHaveLength(1);
+    await trackingBuffer().askPersonAgain();
+    await deliver();
+    expect([server.calls.length, await store.count()]).toEqual([3, 0]); // the refused batch, then the two newer points
+    clock += UPLOAD_EVERY_MS;
+    server.fail = new ApiError('PERSON_MISMATCH', 'x', false, undefined, 409);
+    await deliver();
+    expect(server.calls).toHaveLength(4);
+    server.fail = null;
+    clock -= 30 * 60_000;
+    store.rows.forEach((r) => { r.t = new Date(clock - UPLOAD_EVERY_MS).toISOString(); });
+    await deliver();
+    expect(server.calls.length).toBeGreaterThan(4);
+  });
   it('the pause doubles after failures in a row, up to 15 minutes', async () => {
     server.fail = new ApiError('INTERNAL_ERROR', 'x', true, undefined, 503);
     await deliver();

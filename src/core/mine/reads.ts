@@ -9,11 +9,14 @@ const rows = <T>(item: z.ZodType<T>) =>
   z.array(z.unknown()).catch([]).transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data] : []; }));
 
 // ---- Customer photos (`GET /mobile/customers/:id/photos`) --------------------------------------------------------
+/** PHASE11 §4.2d: the position inside this photo could not be removed; closed to whoever may not see positions. */
+export const PHOTO_CLOSED = 'POSITION_NOT_REMOVABLE';
 /** `downloadUrl` lives a few minutes: kept in memory for the open screen only, never written to the phone. */
 export const customerPhotoSchema = z.object({
   fileId: z.string().min(1), purpose: z.string().catch(''), contentType: z.string().catch(''), createdAt: nStr,
-  downloadUrl: z.string().min(1), expiresAt: nStr,
-});
+  /** null with `reason` PHOTO_CLOSED: shown as a closed photo. Any other entry without a link is skipped, as before. */
+  downloadUrl: z.string().min(1).nullable(), expiresAt: nStr, reason: z.string().optional().catch(undefined),
+}).refine((p) => p.downloadUrl !== null || p.reason === PHOTO_CLOSED);
 export type CustomerPhoto = z.infer<typeof customerPhotoSchema>;
 export const customerPhotosSchema = z.object({ items: rows(customerPhotoSchema) });
 
@@ -95,15 +98,20 @@ export const queuedCommentSchema = z.object({
    * One entry stands for one comment only.
    */
   serverEntryId: z.string().nullable().optional().catch(null),
+  /** Its place in the queue, given when it is written and never changed (comments of older builds have none: before all). */
+  no: z.number().nullable().optional().catch(null),
 });
 export type QueuedComment = z.infer<typeof queuedCommentSchema> & { id: string };
+/** The order in which comments were written: by their number, so that neither the same millisecond nor a clock set back swaps two. */
+export const inOrderWritten = (a: Pick<QueuedComment, 'no' | 'createdAt'>, b: Pick<QueuedComment, 'no' | 'createdAt'>): number =>
+  (a.no ?? 0) - (b.no ?? 0) || a.createdAt.localeCompare(b.createdAt);
 
 /**
  * Round 5 (5): a waiting comment that is held because an earlier comment of its task could not be confirmed and waits
  * for the person's decision (the queue sends a task's comments in order).
  */
 export function waitsBehindUnconfirmed(queue: readonly QueuedComment[], c: QueuedComment): boolean {
-  return c.state === 'WAITING' && queue.some((x) => x.taskId === c.taskId && x.state === 'UNCONFIRMED' && x.id !== c.id && x.createdAt <= c.createdAt);
+  return c.state === 'WAITING' && queue.some((x) => x.taskId === c.taskId && x.state === 'UNCONFIRMED' && x.id !== c.id && inOrderWritten(x, c) <= 0);
 }
 
 /** What the thread adds from this phone: waiting, refused, and sent since the thread was read. */

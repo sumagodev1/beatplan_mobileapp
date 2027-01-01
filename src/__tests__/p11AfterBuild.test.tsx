@@ -56,7 +56,7 @@ it.each([
 ] as const)('name of the app lock, %s with types %j: %s', async (os, types, kind) => {
   Platform.OS = os;
   (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([...types]);
-  expect(await getBiometricCapability()).toEqual({ available: true, kind });
+  expect(await getBiometricCapability()).toEqual({ available: true, kind, enrolment: 'SOME' });
 });
 
 it('no camera, found out by the permission question: said once the sheet has closed', async () => {

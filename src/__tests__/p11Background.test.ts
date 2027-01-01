@@ -4,20 +4,21 @@
  */
 import '../testing/fixedClock'; // first: see the clock below
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { actions, api, engine, repos, setTrackingTurnWaitForTests, useApp } from '../core/app';
+import { actions, api, engine, repos, setTrackingTurnWaitForTests, todayStr, useApp } from '../core/app';
 import i18n from '../i18n';
 import { getDb } from '../core/db/database';
 import { demoBootstrap } from '../core/api/mockData';
 import { ApiError } from '../core/api/types';
 import type { TrackingConfig } from '../core/fieldwork/contract';
 import { needsTrackingConsent } from '../core/fieldwork/tracking';
-import { deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
+import { deliverError, deliverSamples, onBackgroundError, onBackgroundSamples, resetBackgroundHub } from '../core/native/backgroundHub';
 import { createMockAdapters } from '../core/native/mocks';
 import { native, setNativeAdapters } from '../core/native/registry';
 import type { BackgroundSample } from '../core/native/types';
 import { FileUploadQueue } from '../core/fieldwork/files';
 import { SqliteFileRefStore } from '../core/db/sqliteStores';
-import { loadTrackingWindow, trackingStore } from '../core/tracking/sink';
+import { deliverHeadless } from '../core/tracking/headless';
+import { forgetServiceNotice, loadTrackingWindow, noticeServiceGone, trackingStore } from '../core/tracking/sink';
 import { sessionVault } from '../core/db/sessionVault';
 import { KEYS } from '../core/storage';
 import { stopApp } from '../testing/stopApp';
@@ -192,7 +193,7 @@ describe('the tracking policy changes while the app is behind the screen (Androi
     answers.set('trackingConfig', async () => NEW_POLICY);
     await deliverDue();
     expect(os.registered).toBe(false);
-    expect(local().map((n) => [n.body, n.data?.eventCode, n.data?.route])).toEqual([[i18n.t('tracking.consentAgain'), 'TRACKING_OFF', 'attendance']]);
+    expect(local().map((n) => [n.body, n.data?.eventCode, n.data?.route])).toEqual([[i18n.t('tracking.consentAgain'), 'TRACKING_OFF', 'location-disclosure']]);
     await actions.syncTracking();
     await deliverDue();
     expect(local()).toHaveLength(1);
@@ -399,6 +400,133 @@ describe('the tracking policy changes while the app is behind the screen (Androi
   });
 });
 
+describe('the notice that recording stands still goes when it is not true any more (Android test of 791043d)', () => {
+  const push = () => native().push as unknown as { local: unknown[]; shown: Map<string, string> };
+  const seen = () => [...push().shown.values()];
+  const bg = () => native().background as unknown as { serviceRunning?: (ms: number) => Promise<boolean> };
+  const perms = () => native().permissions as unknown as { set(c: string, s: unknown): void };
+  const OFF = { ...CONFIG, mode: 'DISABLED', active: false, inactiveReason: 'MODE_DISABLED' } as TrackingConfig;
+  const MISSING = { ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } } as TrackingConfig;
+  /** Each reason as the phone comes to it behind the screen, and what ends it. */
+  const told = {
+    consent: async () => { actions.onAppState('background'); answers.set('trackingConfig', async () => MISSING); await actions.refreshTrackingConfig(); },
+    policy: async () => { actions.onAppState('background'); answers.set('trackingConfig', async () => OFF); await actions.refreshTrackingConfig(); },
+    permission: async () => { actions.onAppState('background'); perms().set('location', { state: 'denied', canAskAgain: false }); deliverError('NO_PERMISSIONS'); },
+    service: async () => {
+      actions.onAppState('background');
+      bg().serviceRunning = async () => false;
+      await noticeServiceGone();
+    },
+  };
+  const again = async (config: TrackingConfig = CONFIG) => {
+    actions.onAppState('active');
+    perms().set('location', { state: 'granted', canAskAgain: true });
+    bg().serviceRunning = async () => true;
+    answers.set('trackingConfig', async () => config);
+    await actions.refreshTrackingConfig();
+    await actions.syncTracking();
+    await settle();
+  };
+  const shownFor = async (why: keyof typeof told) => {
+    await told[why]();
+    await settle();
+    expect(seen()).toHaveLength(1);
+  };
+  const day = (more: Record<string, unknown>) => {
+    const spy = repos.attendance.forDate as unknown as jest.SpyInstance;
+    const before = spy.getMockImplementation()!;
+    spy.mockImplementation(async (...a: unknown[]) => ({ ...((await before(...a)) as object), ...more }));
+    return () => spy.mockImplementation(before);
+  };
+  beforeEach(async () => { push().local.length = 0; push().shown.clear(); await forgetServiceNotice(); });
+  afterEach(async () => { await again(); delete bg().serviceRunning; });
+
+  it.each(['consent', 'policy', 'permission', 'service'] as const)('%s: gone as soon as recording runs again, the app opened by its icon', async (why) => {
+    await shownFor(why);
+    await again();
+    expect(os.registered).toBe(true);
+    expect(seen()).toEqual([]);
+  });
+  it('opened, but not agreed: it stays, also with a late position', async () => {
+    await shownFor('consent');
+    actions.onAppState('active');
+    await actions.syncTracking();
+    await deliverHeadless([point()]);
+    await settle();
+    expect(seen()).toEqual([i18n.t('tracking.consentAgain')]);
+  });
+  it('recording is asked for, but the service does not come: it stays; the next decision takes it away', async () => {
+    await shownFor('consent');
+    actions.onAppState('active');
+    bg().serviceRunning = async () => false;
+    answers.set('trackingConfig', async () => CONFIG);
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect([os.registered, seen().length]).toEqual([true, 1]);
+    await again();
+    expect(seen()).toEqual([]);
+  });
+  it('another reason takes the place of the first: never two', async () => {
+    await shownFor('consent');
+    await again();
+    await shownFor('policy');
+    expect(seen()).toEqual([i18n.t('tracking.reason.MODE_DISABLED')]);
+  });
+  it.each(['consent', 'policy'] as const)('%s: checked out without agreeing: gone', async (why) => {
+    await shownFor(why);
+    const restore = day({ checkOutAt: new Date().toISOString() });
+    try {
+      await actions.syncTracking();
+      await settle();
+      expect(seen()).toEqual([]);
+    } finally { restore(); }
+  });
+  it('agreed outside the tracking hours: gone, nothing is recorded now', async () => {
+    await shownFor('consent');
+    await again({ ...CONFIG, workWindowOnly: true, trackingStart: '01:00', trackingEnd: '01:05' });
+    expect([os.registered, seen()]).toEqual([false, []]);
+  });
+  it('the tracking module is switched off: gone', async () => {
+    await shownFor('consent');
+    const bootstrap = useApp.getState().bootstrap!;
+    useApp.setState({ bootstrap: { ...bootstrap, modules: (bootstrap.modules as string[]).filter((m) => m !== 'gps_tracking') } as never });
+    try {
+      await actions.syncTracking();
+      await settle();
+      expect(seen()).toEqual([]);
+    } finally { useApp.setState({ bootstrap }); }
+  });
+  it('the server says the module is not booked (any more): gone', async () => {
+    await shownFor('consent');
+    answers.set('trackingConfig', async () => { throw new ApiError('MODULE_NOT_ENABLED', 'off', false); });
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect(seen()).toEqual([]);
+  });
+  it('location is allowed again, but the consent is missing meanwhile: "location is off" goes', async () => {
+    await shownFor('permission');
+    useApp.setState({ trackingConfig: MISSING }); // else this harness, unlike the phone, would record without the permission
+    answers.set('trackingConfig', async () => MISSING);
+    actions.onAppState('active');
+    await actions.refreshTrackingConfig();
+    await settle();
+    expect(seen()).toHaveLength(1); // still not allowed
+    perms().set('location', { state: 'granted', canAskAgain: true });
+    await actions.syncTracking();
+    await settle();
+    expect(seen()).toEqual([]);
+  });
+  it('a day that cannot be read is not over', async () => {
+    await shownFor('consent');
+    const spy = jest.spyOn(actions, 'workingDay').mockRejectedValue(new Error('locked'));
+    try {
+      await actions.syncTracking();
+      await settle();
+      expect(seen()).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+});
+
 it('back in front everything is read at once, also when a push-only run is still on its way', async () => {
   actions.onAppState('background');
   await settle();
@@ -473,7 +601,7 @@ function clockFrom(start: number) {
   return { forward: (ms: number) => { on += ms; show(); }, end: () => void jest.useRealTimers() };
 }
 /** Today at that time on the organization's clock (IST). */
-const orgAt = (hhmm: string) => Date.parse(`${new Date().toISOString().slice(0, 10)}T${hhmm}:00+05:30`);
+const orgAt = (hhmm: string) => Date.parse(`${todayStr()}T${hhmm}:00+05:30`);
 
 // Review of 44b442b (S1): behind the screen nothing is read, so a day the server closed shows only in the upload's answer.
 // The hour is fixed: the recording window ends at the organization's midnight (tracker.ts trackingUntil) and is decided
@@ -484,11 +612,17 @@ it.each([
   ['the day stays open past midnight', false, '23:20'],
 ])('behind the screen; %s', async (_n, closed, from) => {
   const clock = clockFrom(orgAt(from));
+  const openDay = jest.spyOn(repos.attendance, 'openDay');
+  const forDateBefore = jest.mocked(repos.attendance.forDate).getMockImplementation()!; // the later cases go on with it
   try {
     const checkInAt = new Date(Date.now() - 3_600_000).toISOString();
     const open = { id: 'd1', date: '2026-12-22', checkInAt, checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED', syncError: null };
     // the pull is what brings the closed day to the phone
-    jest.spyOn(repos.attendance, 'forDate').mockImplementation(async () => ({ ...open, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null }) as never);
+    // both reads answer by date, as the real ones: after midnight only `openDay` finds the day that began yesterday
+    const startDay = todayStr();
+    const dayNow = () => ({ ...open, date: startDay, checkOutAt: closed && calls.includes('syncPull') ? new Date().toISOString() : null });
+    jest.spyOn(repos.attendance, 'forDate').mockImplementation(async (d) => (d === startDay ? dayNow() : null) as never);
+    openDay.mockImplementation(async (max) => (!dayNow().checkOutAt && startDay <= max ? dayNow() : null) as never);
     answers.set('trackingBatch', async () => (closed ? { received: 1, stored: 0, active: false, inactiveReason: 'NOT_CHECKED_IN' } : { received: 1, stored: 1, active: true, inactiveReason: null }));
     await actions.syncTracking();
     actions.onAppState('background');
@@ -511,8 +645,145 @@ it.each([
       expect(await trackingStore().count()).toBe(before + 1);
     }
   } finally {
+    openDay.mockRestore();
+    jest.mocked(repos.attendance.forDate).mockImplementation(forDateBefore);
     clock.end();
   }
+});
+
+describe('night shift, app alive behind the screen: Android refuses a new start there (expo-location: ForegroundServiceStartNotAllowed)', () => {
+  const push = () => native().push as unknown as { local: unknown[]; shown: Map<string, string> };
+  const bg = () => native().background as unknown as { start: () => Promise<void>; stop: () => Promise<void> };
+  const alarm: { set: ({ at: number; until: number | null } | null)[]; shown: boolean } = { set: [], shown: false };
+  const night = async (from: string, config: TrackingConfig, run: (clock: ReturnType<typeof clockFrom>) => Promise<void>) => {
+    alarm.set.length = 0;
+    alarm.shown = false;
+    Object.assign(bg(), { setHoursBegin: async (b: never) => void alarm.set.push(b), handledNoticeShown: async () => alarm.shown });
+    const clock = clockFrom(orgAt(from));
+    const { start, stop } = bg();
+    let front = true;
+    const stops = { n: 0 };
+    bg().start = async () => { if (!front) throw new Error('ForegroundServiceStartNotAllowed'); await start(); };
+    bg().stop = async () => { stops.n += 1; await stop(); };
+    const startDay = todayStr();
+    const open = { id: 'd1', date: startDay, checkInAt: new Date(Date.now() - 600_000).toISOString(), checkInLat: 1, checkInLng: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null, version: 1, syncStatus: 'SYNCED', syncError: null };
+    const openDay = jest.spyOn(repos.attendance, 'openDay').mockImplementation(async (max) => (startDay <= max ? open : null) as never);
+    push().shown.clear();
+    push().local.length = 0;
+    try {
+      answers.set('trackingConfig', async () => config);
+      await actions.refreshTrackingConfig();
+      await actions.syncTracking();
+      await settle();
+      await trackingStore().getState().then((st) => trackingStore().setState({ ...st, lastSentAt: Date.now() - 16 * 60_000, retryAt: null } as never));
+      stops.n = 0;
+      front = false;
+      actions.onAppState('background');
+      await run(clock);
+      return { stops: stops.n, shown: [...push().shown.values()], said: push().local.length };
+    } finally {
+      front = true;
+      Object.assign(bg(), { start, stop, setHoursBegin: undefined, handledNoticeShown: undefined });
+      openDay.mockRestore();
+      clock.end();
+      await actions.syncTracking();
+      await settle();
+    }
+  };
+  it.each([['no hours', CONFIG], ['hours 22:00-06:00', { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' }]])('%s: over midnight nothing is stopped and every position is kept', async (_n, config) => {
+    let sent = 0;
+    answers.set('trackingBatch', async () => { sent += 1; return { received: 1, stored: 1, active: true, inactiveReason: null }; });
+    const r = await night('23:20', config, async (clock) => {
+      for (let i = 0; i < 5; i++) {
+        clock.forward(16 * 60_000);
+        await deliverSamples([point()]);
+        await settle();
+        expect([os.registered, await trackingStore().count()]).toEqual([true, 0]);
+      }
+    });
+    expect(sent).toBeGreaterThanOrEqual(5);
+    expect(r).toEqual({ stops: 0, shown: [], said: 0 });
+  });
+  it('after midnight the weekly off, the server says so: recording stops', async () => {
+    const off = { ...CONFIG, trackingDays: 'WORK_DAYS' } as TrackingConfig;
+    await night('23:20', off, async (clock) => {
+      const orgDay = todayStr();
+      clock.forward(16 * 60_000);
+      await deliverSamples([point()]);
+      await settle();
+      expect(os.registered).toBe(true);
+      for (let i = 0; i < 3; i++) {
+        clock.forward(16 * 60_000);
+        const serverTime = new Date().toISOString();
+        if (todayStr() !== orgDay) {
+          answers.set('trackingConfig', async () => ({ ...off, active: false, inactiveReason: 'NOT_TRACKING_DAY', serverTime }));
+          answers.set('trackingBatch', async () => ({ received: 1, stored: 0, active: false, inactiveReason: 'NOT_TRACKING_DAY' }));
+        }
+        if (os.registered) await deliverSamples([point()]);
+        await settle();
+      }
+      expect(os.registered).toBe(false);
+    });
+  });
+  it('into the weekly off with a server that counts a shift as one day (P11-B182): recording goes on over midnight', async () => {
+    const shift = todayStr();
+    const work = { ...CONFIG, trackingDays: 'WORK_DAYS', workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00', decidedBy: { date: shift, trackingDay: true, until: null } } as TrackingConfig;
+    const r = await night('23:20', work, async (clock) => {
+      for (let i = 0; i < 6; i++) {
+        clock.forward(16 * 60_000);
+        const serverTime = new Date().toISOString();
+        answers.set('trackingConfig', async () => ({ ...work, active: true, inactiveReason: null, serverTime }));
+        await deliverSamples([point()]);
+        await settle();
+        expect(os.registered).toBe(true);
+      }
+      expect(todayStr()).not.toBe(shift);
+    });
+    expect(r).toEqual({ stops: 0, shown: [], said: 0 });
+  });
+  it('checked in before the hours begin: they begin behind the screen, Android refuses, and the person is told at once, once', async () => {
+    const r = await night('21:40', { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' }, async (clock) => {
+      expect(os.registered).toBe(false);
+      clock.forward(21 * 60_000);
+      await actions.syncTracking(); // the timer at the edge of the hours
+      await actions.syncTracking();
+      await settle();
+      expect(os.registered).toBe(false);
+    });
+    expect([r.shown, r.said]).toEqual([[i18n.t('tracking.reopen')], 1]);
+    expect(alarm.set.at(-1)).toBeNull(); // the phone's own alarm does not say it a second time
+  });
+  const HOURS = { ...CONFIG, workWindowOnly: true, trackingStart: '22:00', trackingEnd: '06:00' } as TrackingConfig;
+  it('checked in before the hours begin: Android\'s own alarm knows when, and until when (the app may be ended until then)', async () => {
+    await night('21:40', HOURS, async () => {
+      expect(alarm.set.at(-1)).toEqual({ at: orgAt('22:00'), until: orgAt('22:00') + 8 * 3600_000, title: i18n.t('tracking.title'), body: i18n.t('tracking.reopen') });
+    });
+  });
+  it('the alarm has told the person before the app woke up: not a second time', async () => {
+    const r = await night('21:40', HOURS, async (clock) => {
+      clock.forward(22 * 60_000);
+      alarm.shown = true;
+      await actions.syncTracking();
+      await settle();
+    });
+    expect(r.said).toBe(0);
+    expect(alarm.set.at(-1)).not.toBeNull(); // its notice stays until recording runs
+  });
+  it('checked out before the hours begin: the alarm is taken back', async () => {
+    await night('21:40', HOURS, async () => {
+      expect(alarm.set.at(-1)).not.toBeNull();
+      jest.mocked(repos.attendance.openDay).mockResolvedValue({ id: 'd1', date: todayStr(), checkInAt: new Date(Date.now() - 600_000).toISOString(), checkOutAt: new Date().toISOString() } as never);
+      await actions.syncTracking();
+      await settle();
+      expect(alarm.set.at(-1)).toBeNull();
+    });
+  });
+  it('recording begins by itself: the alarm is taken back', async () => {
+    await night('22:10', HOURS, async () => {
+      expect(os.registered).toBe(true);
+      expect(alarm.set.at(-1)).toBeNull();
+    });
+  });
 });
 
 it('the server closed the day while a send-only run is still going, or the read failed: asked again soon, not after 15 minutes', async () => {
@@ -565,4 +836,17 @@ it.each([['control: nothing waits', false], ['a photo waits', true]])('network b
   await settle(400);
   expect(run.mock.calls.length > 0).toBe(waits);
   expect(calls).not.toContain('syncPull');
+});
+
+it('signed out: the notice that recording stands still goes too (last: nobody is signed in afterwards)', async () => {
+  const shown = (native().push as unknown as { shown: Map<string, string> }).shown;
+  actions.onAppState('background');
+  answers.set('trackingConfig', async () => ({ ...CONFIG, active: false, inactiveReason: 'CONSENT_REQUIRED', consent: { ...CONFIG.consent, accepted: false, acceptedAt: null } }) as TrackingConfig);
+  await actions.refreshTrackingConfig();
+  await settle();
+  expect(shown.size).toBe(1);
+  actions.onAppState('active');
+  await actions.logout();
+  await settle();
+  expect(shown.size).toBe(0);
 });

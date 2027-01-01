@@ -43,6 +43,15 @@ export function shorten(value: string, decimals: 0 | 1): string {
   return sign && /[1-9]/.test(out) ? `-${out}` : out;
 }
 
+/** a < b, digit by digit. */
+export function lessDec(a: string, b: string): boolean {
+  const [x, y] = [DEC.exec(a), DEC.exec(b)];
+  if (!x || !y) return false;
+  const n = Math.max(x[3]?.length ?? 0, y[3]?.length ?? 0);
+  const whole = (m: RegExpExecArray) => BigInt(`${m[1]}${m[2]}${(m[3] ?? '').padEnd(n, '0')}`);
+  return whole(x) < whole(y);
+}
+
 /** "19.0" → "19", "4.5" stays: COUNT on a tile leaves a final ".0" out. */
 export const dropZeroDecimal = (s: string): string => s.replace(/\.0$/, '');
 

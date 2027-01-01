@@ -15,7 +15,7 @@ import { BACKGROUND_LOCATION_TASK } from '../../tracking/taskName';
 let lastError: string | null = null;
 
 /** modules/tracking-restart (Android only; null on iOS and in builds from before it). */
-type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean>; setNotice?(title: string, body: string, waitMs: number, offTitle: string, offBody: string, permissionBody: string): Promise<void>; setServiceNotice?(title: string, body: string): Promise<void>; noteHandled?(): Promise<void> };
+type TrackingRestart = { setRecordingUntil(until: number): Promise<boolean>; isServiceRunning(waitMs: number): Promise<boolean>; setNotice?(title: string, body: string, waitMs: number, offTitle: string, offBody: string, permissionBody: string): Promise<void>; setServiceNotice?(title: string, body: string): Promise<void>; isNoticeShown?(): Promise<boolean>; setHoursBegin?(at: number, until: number, title: string, body: string): Promise<void>; setKeptNotice?(title: string, body: string): Promise<void>; noteHandled?(): Promise<void> };
 const restart = requireOptionalNativeModule<TrackingRestart>('TrackingRestart');
 
 /**
@@ -104,6 +104,11 @@ export const expoBackgroundLocation: BackgroundLocationAdapter = {
           await restart.setNotice?.(n.title, n.body, n.waitMs, n.off.title, n.off.body, n.permission);
         },
         noteHandled: async () => restart.noteHandled?.(),
+        setHoursBegin: async (b: { at: number; until: number | null; title: string; body: string } | null) => {
+          await restart.setHoursBegin?.(b?.at ?? 0, b?.until ?? 0, b?.title ?? '', b?.body ?? '');
+        },
+        setKeptNotice: async (n: { title: string; body: string } | null) => void (await restart.setKeptNotice?.(n?.title ?? '', n?.body ?? '')),
+        handledNoticeShown: async () => (await restart.isNoticeShown?.()) === true,
       }
     : {}),
 };

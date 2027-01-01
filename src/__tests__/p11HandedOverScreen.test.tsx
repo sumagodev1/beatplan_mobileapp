@@ -122,3 +122,20 @@ describe("the server's list of work after a hand-over", () => {
     expect(screen.queryByTestId('sync-handover-conflicts')).toBeNull();
   });
 });
+
+describe('P11-M142: the server takes this phone for another person\'s', () => {
+  afterEach(() => useApp.setState({ otherPersonAtServer: false }));
+  it.each(LANGS)('%s: said above the lists, with what to tap; gone once something was taken', async (lang) => {
+    await setLang(lang);
+    jest.spyOn(engine, 'listOperations').mockResolvedValue([]);
+    useApp.setState({ otherPersonAtServer: true });
+    render(<SyncCentre />);
+    const notice = await screen.findByTestId('sync-other-person');
+    expect(notice).toHaveTextContent(i18n.t('sync.otherPerson'), { exact: false });
+    expect(notice).toHaveTextContent(i18n.t('sync.syncNow'), { exact: false });
+    expect(notice.props.accessibilityLabel).toContain(i18n.t('sync.otherPerson'));
+    expect(rawKeysOnScreen()).toEqual([]);
+    await act(async () => useApp.setState({ otherPersonAtServer: false }));
+    expect(screen.queryByTestId('sync-other-person')).toBeNull();
+  });
+});

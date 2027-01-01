@@ -13,5 +13,9 @@
     </receiver>
     <!-- P11-M105: the alarm that looks whether positions are handled after a restart -->
     <receiver android:name=".HandledCheckReceiver" android:exported="false" />
+    <!-- P11-M124: the alarm shortly after the tracking hours began -->
+    <receiver android:name=".HoursBeginReceiver" android:exported="false" />
+    <!-- P11-M133: the alarm that only wakes the app while it is meant to record -->
+    <receiver android:name=".WakeReceiver" android:exported="false" />
   </application>
 </manifest>

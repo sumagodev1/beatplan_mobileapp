@@ -1,5 +1,6 @@
 import { ApiError, detailNumber, detailString, isAlreadySaved, isResultUnknown } from './types';
 import type { PushErrorDetails } from '../sync/types';
+import { isTooManyRunning } from './oneMoreTry';
 import { approvalErrorReason } from '../approvals';
 import { leaveYearLabel } from '../fieldwork/views';
 import { isPasswordRule, type PasswordRule } from '../../validation/password';
@@ -49,6 +50,8 @@ export function keepsTypedInput(e: unknown): boolean {
 export function describeError(e: unknown): ErrorText {
   if (!(e instanceof ApiError)) return { key: 'errors.UNKNOWN' };
   if (isServerBusy(e)) return { key: 'errors.serverBusy' };
+  // P11-K81: calm words, and the screen's own "Try again"
+  if (isTooManyRunning(e)) return { key: detailString(e, 'scope') === 'PERSON' ? 'errors.figuresBusyMine' : 'errors.figuresBusy' };
   // third review of 12f7f38 (must 2): the phone could not read whether the previous person's work is all sent
   if (detailString(e, 'reason') === 'PENDING_WORK_UNKNOWN') return { key: 'errors.pendingWorkUnknown' };
   // review of e7b22d3 (5): an answer given before (profile, location notice) could not be read; nothing was changed
@@ -174,6 +177,8 @@ export const FIELD_REASONS = [
   'BREAKS_OFF', 'ALREADY_ON_BREAK', 'NOT_ON_BREAK', 'BREAK_DAY_NOT_OPEN',
   // P11-C49: the visit was handed to someone else; the work was kept for the office
   'HANDED_OVER',
+  // PHASE11 §4.2d: a photo whose position the server could not take out, for somebody who may not see positions
+  'POSITION_NOT_REMOVABLE',
 ] as const;
 /** §11.12: field reasons the user fixes only with an attendance correction (the op itself can never be sent). */
 export const CORRECTION_REASONS = ['DATE_MISMATCH', 'DAY_CLOSED'] as const;

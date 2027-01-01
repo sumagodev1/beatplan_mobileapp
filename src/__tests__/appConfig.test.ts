@@ -109,7 +109,7 @@ describe('app.config (§2.6, §6)', () => {
   });
 
   it('plugins: camera without audio, location background, notifications, task manager, no-cache', () => {
-    expect(pluginNames(dev)).toEqual(expect.arrayContaining(['expo-camera', 'expo-image-picker', 'expo-location', 'expo-notifications', 'expo-task-manager', './plugins/withNoHttpCache', './plugins/withR8KeepRules', '@react-native-community/datetimepicker']));
+    expect(pluginNames(dev)).toEqual(expect.arrayContaining(['expo-camera', 'expo-image-picker', 'expo-location', 'expo-notifications', 'expo-task-manager', './plugins/withNoHttpCache', './plugins/withR8KeepRules', './plugins/withRecentsCover', '@react-native-community/datetimepicker']));
     const cam = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-camera') as [string, Record<string, unknown>])[1];
     expect(cam).toEqual(expect.objectContaining({ recordAudioAndroid: false, microphonePermission: false }));
     const loc = (dev.plugins!.find((p) => Array.isArray(p) && p[0] === 'expo-location') as [string, Record<string, unknown>])[1];

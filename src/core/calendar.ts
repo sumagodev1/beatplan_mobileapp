@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import type { Labels } from './api/contracts';
+import { zonedInstant } from './orgTime';
 
 export const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
@@ -164,6 +165,24 @@ export function dayInfo(date: string, settings: OrgSettings | null, cal: OrgCale
     weeklyOff = 'FULL';
   }
   return { date, weekday: wd, holiday, weeklyOff, workingDay: weeklyOff !== 'FULL' && !mandatory };
+}
+
+/** When the shift of a day ends on the next morning ("HH:mm"); null = no shift, or one inside a day. The shift is the one
+ * the server takes: the calendar's default, else the earliest. */
+export function nightShiftEnd(cal: OrgCalendar | null): string | null {
+  const shift = [...(cal?.shifts ?? [])].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.startTime.localeCompare(b.startTime))[0];
+  const end = shift?.endTime.slice(0, 5);
+  return shift && end && end <= shift.startTime.slice(0, 5) ? end : null;
+}
+/**
+ * P11-M128: the shift that began on the day before `today` and goes over midnight: its day and its end. Null = none, or
+ * that day was a day off.
+ */
+export function shiftFromYesterday(settings: OrgSettings | null, cal: OrgCalendar | null, today: string, timeZone: string): { date: string; until: number } | null {
+  const end = nightShiftEnd(cal);
+  const date = addDays(today, -1);
+  if (!end || !dayInfo(date, settings, cal).workingDay) return null;
+  return { date, until: Date.parse(zonedInstant(today, end, timeZone)) };
 }
 
 /** Holidays from `from` (inclusive), at most `limit`. */

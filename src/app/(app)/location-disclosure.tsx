@@ -40,7 +40,10 @@ export default function LocationDisclosure() {
       alive = false;
     };
   }, [tracking]);
-  const [reviewOnly] = useState(accepted);
+  const [reviewOnly, setReviewOnly] = useState(accepted);
+  // open for reading while the policy changes: from now on there is something to agree to (and it stays so while the
+  // answer is sent, when `accepted` turns true again)
+  if (reviewOnly && !accepted) setReviewOnly(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorText = useErrorText();

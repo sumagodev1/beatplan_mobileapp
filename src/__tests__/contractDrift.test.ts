@@ -33,6 +33,7 @@ import type {
 } from '../core/api/contracts';
 import { VISIT_ACTION_MAX_DOCUMENTS, VISIT_ACTION_MAX_PHOTOS, type BootstrapVisitRules } from '../core/fieldwork/visitRequirements';
 import { ERROR_CODES } from '../core/api/types';
+import { PHOTO_CLOSED } from '../core/mine/reads';
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalDetail, ApprovalHistoryItem, ApprovalStep, ApprovalSummary } from '../core/approvals';
 import { RECORD_DATA_SOURCES } from '../core/approvals';
 import { masterRecord } from '../core/db/repositories';
@@ -112,8 +113,6 @@ const propsOf = (name: string, path: string) => {
 };
 const requiredOf = (name: string) => [...(schemas()[name]?.required ?? [])].sort();
 const sorted = (o: object) => Object.keys(o).sort();
-/** Fields the phone knows and an older server does not name yet: allowed to be missing, and compared as soon as the spec has them. */
-const orNotYet = (name: string, ...keys: string[]) => [...new Set([...keysOf(name), ...keys])].sort();
 
 // Every field of each mobile type (Required<> forces optional ones to be listed too).
 const passwordPolicy: Required<PasswordPolicy> = { minLength: 8, upper: true, lower: true, digit: true, special: false };
@@ -262,7 +261,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('POST /mobile/me/location-disclosure request / response match', () => {
-    expect(sorted(disclosureIn)).toEqual(orNotYet('LocationDisclosureRequest', 'forUserId')); // P11-C82
+    expect(sorted(disclosureIn)).toEqual(keysOf('LocationDisclosureRequest')); // P11-C82
     expect(sorted(disclosureOut)).toEqual(keysOf('LocationDisclosureResponse'));
   });
 
@@ -313,7 +312,7 @@ d('mobile ↔ backend contract (docs/openapi.json)', () => {
   });
 
   it('BootstrapResponse (PHASE3 + PHASE4 §6–8/§11) fields match exactly', () => {
-    expect(mobileKeys(bootstrap)).toEqual(orNotYet('BootstrapResponse', 'workflowVersions', 'olderWorkflows')); // P11-M103
+    expect(mobileKeys(bootstrap)).toEqual(keysOf('BootstrapResponse')); // P11-M103
     const b$ = schemas().BootstrapResponse!.properties!;
     expect(sorted(bootstrap.user)).toEqual(Object.keys(b$.user!.properties!).sort());
     expect(sorted(bootstrap.tenant)).toEqual(Object.keys(b$.tenant!.properties!).sort());
@@ -536,7 +535,7 @@ const stepView: Required<ApprovalStep> = { index: 0, mode: 'ANY', status: '', st
 const historyEntry: Required<ApprovalHistoryItem> = { id: '', action: '', stepIndex: null, actor: PERSON, onBehalfOf: null, comment: null, details: {}, createdAt: '' };
 type DetailRecord = NonNullable<ApprovalDetail['record']>;
 type DetailForm = NonNullable<ApprovalDetail['form']>;
-const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', dataSource: 'LIVE', data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
+const detailRecord: Required<DetailRecord> = { id: '', entityKey: '', title: '', dataSource: 'LIVE', positionsHidden: true, data: {}, stateKey: null, version: 1, formKey: '', formVersion: 1 };
 const detailForm: Required<DetailForm> = { key: '', version: 1, schema: {} };
 const requestDetail: Required<ApprovalDetail> = {
   ...inboxItem, ruleVersion: 1, comment: null, decidedAt: null, record: detailRecord, form: detailForm, workflow: { key: null, version: null },
@@ -689,7 +688,7 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       expect([k, fieldsOf(propsOf('MeEmployeeProfile', k))]).toEqual([k, sorted(employeeProfileWire[k]!)]);
     }
     expect(keysOf('ProfileCorrection')).toEqual(sorted(correctionWire));
-    expect(orNotYet('ProfileConfirmRequest', 'forUserId')).toEqual(sorted(confirmIn));
+    expect(keysOf('ProfileConfirmRequest')).toEqual(sorted(confirmIn));
     expect(fieldsOf(propsOf('ProfileConfirmRequest', 'correction'))).toEqual(sorted(confirmIn.correction));
     expect(propsOf('ProfileConfirmRequest', 'correction')?.required).toEqual(['fields']);
     // Correctable field names fit the server's limits (1–64 characters, at most 20).
@@ -727,7 +726,15 @@ d('PHASE7 §11 (modules 1–6) ↔ docs/openapi.json', () => {
       checkInLat: null, checkInLng: null, completedAt: null, version: 1, checkOutAt: null, checkOutLat: null, checkOutLng: null,
     };
     // PHASE9 §11.6: the newer fields are kept as sent in the visit's `data` column (VisitRecordExtras).
-    expect(orNotYet('VisitRecord', 'workflowVersion', 'statusCategory')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+    expect(keysOf('VisitRecord')).toEqual([...sorted(visit), ...VISIT_RECORD_EXTRA_KEYS].sort());
+  });
+
+  it('PHASE11 §4.2d: a photo without a link says why, in the word the phone knows; an attendance day says that places were left out', () => {
+    const p = (k: string) => at('CustomerPhotoList', `items.[].${k}`) as { nullable?: boolean; enum?: string[] } | undefined;
+    expect([p('downloadUrl')?.nullable, p('expiresAt')?.nullable, p('reason')?.enum]).toEqual([true, true, [PHOTO_CLOSED]]);
+    expect(keysOf('AttendanceRecord')).toContain('positionsHidden');
+    // P11-B179: also a task, a claim and the answers of a form say it (optional: only when something was left out)
+    for (const s of ['TaskDetail', 'ExpenseClaim', 'FormSubmission']) expect([s, keysOf(s).includes('positionsHidden'), requiredOf(s).includes('positionsHidden')]).toEqual([s, true, false]);
   });
 
   it('§11.5 duplicate policy: the fields and defaults the phone reads are the seeded policy fields', () => {
@@ -1025,17 +1032,19 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
 
   it('§11.5 TrackingConfig / TrackingConsentState / TrackingConsentRequest: same fields, all required, same enums', () => {
     // Code review H1 #6: `rawRetentionDays` (server 1b2980a; the phone reads it as optional for older servers).
-    const cfg: Required<TrackingConfig> = {
+    const cfg: Required<Omit<TrackingConfig, 'askedAt'>> = { // askedAt: the phone's own
       mode: '', periodicMinutes: null, liveSeconds: null, accuracyThresholdM: null, trackingDays: null, trackingStart: null, trackingEnd: null,
       workWindowOnly: true, mockLocationAction: null, active: false, inactiveReason: null, uploadEveryMinutes: null, batchMaxSamples: 0, serverTime: null, rawRetentionDays: null,
+      decidedBy: { date: '', trackingDay: true, until: null }, // P11-B182, optional on the phone
       consent: { required: true, disclosureVersion: null, policyHash: '', accepted: false, acceptedAt: null, deviceAcceptedAt: null },
     };
     expect(sorted(cfg)).toEqual(keysOf('TrackingConfig'));
-    expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg));
+    expect(requiredOf('TrackingConfig')).toEqual(sorted(cfg).filter((k) => keysOf('TrackingConfig').includes(k)));
+    if (keysOf('TrackingConfig').includes('decidedBy')) expect(Object.keys(propsOf('TrackingConfig', 'decidedBy')?.properties ?? {}).sort()).toEqual(sorted(cfg.decidedBy!));
     expect(sorted(cfg.consent)).toEqual(keysOf('TrackingConsentState'));
     expect(requiredOf('TrackingConsentState')).toEqual(sorted(cfg.consent));
     const req: Required<TrackingConsentRequest> = { disclosureVersion: '', policyHash: '', deviceAcceptedAt: '', forUserId: '' };
-    expect(sorted(req)).toEqual(orNotYet('TrackingConsentRequest', 'forUserId'));
+    expect(sorted(req)).toEqual(keysOf('TrackingConsentRequest'));
     // 13.B7a-2: the phone's moment is optional on the server (older phones send none).
     expect(requiredOf('TrackingConsentRequest')).toEqual(['disclosureVersion', 'policyHash']);
     expect(enumOf('TrackingConfig', 'mode')).toEqual([...TRACKING_MODES].sort());
@@ -1071,7 +1080,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     const presign: Required<FilePresignUploadRequest> = {
       fileId: '', purpose: 'TASK_EVIDENCE', mime: '', sizeBytes: 1, sha256: '', fileName: '', parent: { type: '', id: '' }, capturedAt: '', lat: 0, lng: 0, forUserId: '',
     };
-    expect(sorted(presign)).toEqual(orNotYet('FilePresignUploadRequest', 'forUserId')); // P11-C82
+    expect(sorted(presign)).toEqual(keysOf('FilePresignUploadRequest')); // P11-C82
     expect(requiredOf('FilePresignUploadRequest')).toEqual(['mime', 'purpose', 'sha256', 'sizeBytes']);
     expect(keysOf('FileParentRef')).toEqual(['id', 'type']);
     const ticket: Required<FileUploadTicket> = { fileId: '', method: 'PUT', url: '', headers: {}, expiresAt: '', maxBytes: 0, status: '' };
@@ -1114,7 +1123,7 @@ d('PHASE9 §11.1–§11.5 ↔ docs/openapi.json + authz-seed.json', () => {
     expect(PHASE9_PULL_DATASETS.filter((ds) => !datasets.includes(ds))).toEqual([]);
     // The meta the phone sends next to the operations (PushMeta) is exactly the optional rest of SyncPushRequest.
     const meta: Required<PushMeta> = { deviceTime: '', unsent: { operations: 0, files: 0, oldestAt: null }, forUserId: '' };
-    expect(orNotYet('SyncPushRequest', 'forUserId')).toEqual(['operations', ...sorted(meta)].sort());
+    expect(keysOf('SyncPushRequest')).toEqual(['operations', ...sorted(meta)].sort());
     expect(requiredOf('SyncPushRequest')).toEqual(['operations']);
     expect(PHASE9_PENDING).toEqual({ datasets: [], entities: [], paths: [], errorCodes: [], bootstrapFields: [], pushRequestFields: [] });
   });
@@ -1281,7 +1290,7 @@ d('PHASE11 13.L1 leave in the next leave year ↔ docs/openapi.json', () => {
   it('RouteSharingState and RouteSharingRequest', () => {
     expect(Object.keys(routeSharingSchema.shape).sort()).toEqual(keysOf('RouteSharingState'));
     expect(requiredOf('RouteSharingState')).toEqual(Object.keys(routeSharingSchema.shape).sort());
-    expect(orNotYet('RouteSharingRequest', 'forUserId')).toEqual(['accepted', 'answeredAt', 'forUserId', 'textVersion']);
+    expect(keysOf('RouteSharingRequest')).toEqual(['accepted', 'answeredAt', 'forUserId', 'textVersion']);
     expect(requiredOf('RouteSharingRequest')).toEqual(['accepted', 'textVersion']);
   });
 });

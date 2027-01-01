@@ -3,7 +3,7 @@
  * the screen-reader text use the unshortened value (`fullFigure`).
  */
 import { latinDigits, moneyTag } from '../digits';
-import { dropZeroDecimal, localizeDec, minutesParts, numberStyle, shorten } from './decimal';
+import { dropZeroDecimal, lessDec, localizeDec, minutesParts, numberStyle, shorten } from './decimal';
 import type { KpiUnit, KpiValue } from './kpi';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
@@ -29,8 +29,11 @@ function money(value: string, ctx: FigureCtx): string {
 /** A figure on a tile ("63.2 %", "19", "1 h 45 min", "₹2,400.75"). */
 export function tileFigure(value: string, unit: KpiUnit, ctx: FigureCtx): string {
   switch (unit) {
-    case 'PERCENT':
-      return ctx.t('insights.unit.percent', { n: localizeDec(shorten(value, 1), ctx.tag) });
+    case 'PERCENT': {
+      // below 100 it never reads "100.0 %"
+      const n = shorten(value, 1);
+      return ctx.t('insights.unit.percent', { n: localizeDec(lessDec(value, '100') && !lessDec(n, '100') ? '99.9' : n, ctx.tag) });
+    }
     case 'DISTANCE':
       return ctx.t('insights.unit.distance', { n: localizeDec(shorten(value, 1), ctx.tag) });
     case 'COUNT':
@@ -55,11 +58,37 @@ export function fullFigure(value: string, unit: KpiUnit, ctx: FigureCtx): string
   return n;
 }
 
+type Based = Pick<KpiValue, 'numerator' | 'denominator'>;
+/** The part is below the whole (an actual below its target). */
+const isBelow = (v: Based) => !!v.numerator && !!v.denominator && lessDec(v.numerator, v.denominator);
+/** Part ÷ whole below 1 is never 100 %, also when the server has rounded it (4,999,999.99 of 5,000,000 → "100.00"). */
+const exact = (v: Based & { value: string; unit: KpiUnit }) => (v.unit === 'PERCENT' && isBelow(v) && !lessDec(v.value, '100') ? '99.99' : v.value);
+
+/** The value of a tile or a row: `tileFigure`, but a target that is missed never looks reached (99.96 → not "100.0 %"). */
+export function tileValue(v: Based & { value: string; unit: KpiUnit }, ctx: FigureCtx): string {
+  const value = exact(v);
+  if (isBelow(v)) {
+    if (v.unit === 'PERCENT' && !lessDec(shorten(value, 1), '100')) return fullFigure(value, v.unit, ctx);
+    // the gap of a missed target: "0.04", not "0"
+    if ((v.unit === 'COUNT' || v.unit === 'DISTANCE') && /[1-9]/.test(value) && !/[1-9]/.test(shorten(value, 1))) return fullFigure(value, v.unit, ctx);
+    if (v.unit === 'DURATION' && lessDec('0', value) && !/[1-9]/.test(shorten(value, 0))) return ctx.t('insights.unit.underMinute');
+  }
+  return tileFigure(value, v.unit, ctx);
+}
+/** `fullFigure` of a value with its base, for the screen reader. */
+export const fullValue = (v: Based & { value: string; unit: KpiUnit }, ctx: FigureCtx): string => fullFigure(exact(v), v.unit, ctx);
+
 /** "12 of 19" for RATIO / TARGET with a base. COUNT rule for both parts. */
 export function baseText(v: Pick<KpiValue, 'numerator' | 'denominator'>, ctx: FigureCtx): string | null {
   if (!v.numerator || !v.denominator) return null;
   const f = (x: string) => localizeDec(dropZeroDecimal(shorten(x, 1)), ctx.tag);
-  return ctx.t('insights.base', { part: f(v.numerator), total: f(v.denominator) });
+  const [part, total] = [f(v.numerator), f(v.denominator)];
+  // "119.96 of 120", never "120 of 120"
+  if (part === total && isBelow(v)) {
+    const all = (x: string) => localizeDec(x.replace(/\.?0+$/, (z) => (x.includes('.') ? '' : z)), ctx.tag);
+    return ctx.t('insights.base', { part: all(v.numerator), total: all(v.denominator) });
+  }
+  return ctx.t('insights.base', { part, total });
 }
 
 export type Change = { text: string; up: boolean; good: boolean | null } | null;

@@ -174,6 +174,7 @@
     "checkOutConfirmOpen_one": "You will be checked out for today. 1 {{visit}} is still in progress.",
     "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress.",
     "openDayLabel": "Open day",
+    "lateShift": { "label": "Night shift", "title": "Your shift of {{date}} is still running", "body": "It ends at {{time}}. If you check in now, the check-in counts for {{date}}." },
     "openEarlierTitle": "Your day of {{date}} is still open",
     "openEarlierBody": "You checked in at {{time}} on {{date}} and have not checked out. Check out to close that day; you can check in for today after that.",
     "autoCheckoutTitle": "Checked out automatically",
@@ -302,6 +303,12 @@
     },
     "tooShort": "The {{visit}} is shorter than the minimum time. Complete it later.",
     "tooManyFiles": "Too many files for one {{visit}}: at most {{photos}} photos and {{documents}} documents. Remove some, then send.",
+    "place": {
+      "exact": "Check-in {{distance}} from the {{customer}}",
+      "about": "Check-in about {{distance}} from the {{customer}}",
+      "over": "Check-in more than {{distance}} from the {{customer}}",
+      "hidden": "You can't see the exact place of the check-in."
+    },
     "noFix": {
       "blockTitle": "Location needed to check in",
       "flagTitle": "Check in without location?",
@@ -607,6 +614,8 @@
     "obsoleteClosed_one": "1 waiting change was closed",
     "obsoleteClosed_other": "{{count}} waiting changes were closed",
     "obsoleteClosedBody": "You kept the server's copy, and they no longer fit it (for example the end of a break that the server does not have). Nothing else was lost.",
+    "otherPerson": "Your work waits on this phone",
+    "otherPersonBody": "The server took this phone for another person's, so it stored nothing. Your work stays here and is never sent under another name. Tap \"{{action}}\" to try again.",
     "sameCustomerEdits_one": "{{count}} change of this {{customer}} waits",
     "sameCustomerEdits_other": "{{count}} changes of this {{customer}} wait together: “Retry” and “Remove from phone” apply to all of them.",
     "checkInRetry": "The server refused this check-in as a duplicate, but it may be the only copy of your {{attendance}} for this day. It is kept on this phone; tap “Retry” to send it again. Your check-out and breaks wait for it and go right after.",
@@ -854,6 +863,7 @@
     },
     "DUPLICATE_SUSPECTED": "This may be a duplicate of an existing record.",
     "IMPACT_CONFIRMATION_REQUIRED": "This change affects planned work and needs to be confirmed on the web.",
+    "IMPACT_CONFIRMATION_REQUIRED_phoneOnly": "This change affects planned work and can't be confirmed in the app. Ask your {{manager}}.",
     "EVIDENCE_REQUIRED_gps": "Your GPS location is needed. Turn on location and try again.",
     "EVIDENCE_REQUIRED_comment": "A comment is needed. Enter a reason and try again.",
     "CONFIG_MISSING": "Your organization's setup is incomplete (a required list has no usable value). Ask your administrator.",
@@ -880,7 +890,8 @@
       "BEYOND_HORIZON": "This period is too far ahead to plan now (up to {{daysAhead}} days ahead).",
       "LEVEL_NOT_RESPONSIBLE": "This level of your organization does not do this planning.",
       "APPROVAL_PENDING": "This is already waiting for {{approval}}.",
-      "PLAN_EMPTY": "This plan has no {{visits}} or activities yet, so it was not sent. Add them in the web portal or ask your {{manager}}, then send it. The plan stays a draft until then."
+      "PLAN_EMPTY": "This plan has no {{visits}} or activities yet, so it was not sent. Add them in the web portal or ask your {{manager}}, then send it. The plan stays a draft until then.",
+      "PLAN_EMPTY_phoneOnly": "This plan has no {{visits}} or activities yet, so it was not sent. Ask your {{manager}} to add them, then send it. The plan stays a draft until then."
     },
     "CONSENT_REQUIRED": "Please agree to the use of your location first.",
     "INSUFFICIENT_BALANCE": "Not enough {{leave}} balance for these days.",
@@ -888,6 +899,7 @@
     "EXPORT_EXPIRED": "This export file has expired. Create it again.",
     "EXPORT_SCOPE_CHANGED": "What you are allowed to see has changed since this export was made. Create it again.",
     "REPORT_TIMEOUT": "The report took too long. Choose less data or export it.",
+    "REPORT_BUILDING": "The figures of this period are still being prepared. Please try again later.",
     "field": {
       "OFFLINE_NOT_ALLOWED": "Your organization does not allow {{attendance}} to be marked offline, so this one cannot be sent. Remove it and mark your {{attendance}} again while online.",
       "MOCK_LOCATION": "A fake (mock) location was detected on this phone. Turn off location-faking apps and try again.",
@@ -934,7 +946,8 @@
       "BEFORE_LAST_EVENT_FIELD_WORK_STARTED": "Your check-out ({{checkOutAt}}) is earlier than the start of your field work at {{eventAt}}, already recorded for this day. Check out again, or request a correction.",
       "MARKED_BY_CORRECTION": "This day's {{attendance}} was marked by a correction without times. Ask for a correction with your times instead of checking in.",
       "HANDED_OVER": "This {{visit}} was handed to someone else. Your work was sent to the office and is kept.",
-      "HANDED_OVER_name": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept."
+      "HANDED_OVER_name": "This {{visit}} was handed to {{name}}. Your work was sent to the office and is kept.",
+      "POSITION_NOT_REMOVABLE": "Only people who may see locations can open this photo."
     },
     "INSUFFICIENT_BALANCE_available": "Not enough {{leave}} balance: {{available}} days available.",
     "INSUFFICIENT_BALANCE_yearNotOpened": "Not enough {{leave}} balance: {{year}} has not started and its days are not added yet. Ask your admin to add the days for {{year}}.",
@@ -945,6 +958,8 @@
     "FORBIDDEN_permanent": "The server refused this change for good; it cannot be sent again. Remove it from the phone.",
     "customDataInvalid": "Some required details of this {{claim}} are missing. Fill in the marked fields and save again.",
     "serverBusy": "The server is busy, try again in a moment.",
+    "figuresBusyMine": "Several things are being prepared for you at the same time. Try again in a moment.",
+    "figuresBusy": "The server is busy, try again in a moment.",
     "alreadySaved": "This was already saved. Nothing more to do.",
     "resultUnknown": "The server could not confirm whether this was saved. Try again: it will not be saved twice.",
     "resultUnknownCheck": "The server could not confirm whether this was saved. Check whether it is there before you try again.",
@@ -1138,7 +1153,12 @@
     "signInAgainUnknown": "It could not be checked whether everything on this phone was sent.",
     "signInServerUnreachable": "The server cannot be reached right now, so signing in again is not possible. You stay signed in and nothing on this phone changes. Unlock with {{method}}, or try again later.",
     "lockoutHelp": "Wait a little and try again. If it still does not work, lock this phone, unlock it with its PIN, pattern or password, and open Beatplan again. You stay signed in and your work goes on.",
-    "tryAgainIn": "Try again in {{seconds}} s"
+    "tryAgainIn": "Try again in {{seconds}} s",
+    "notNowAvailable": "Fingerprint or face cannot be used on this phone at the moment. Try again. If it stays like this, sign in with OTP or password.",
+    "faceIdRefused": "Face ID is not available for Beatplan. Allow it in the iPhone's Settings under Beatplan, or sign in with OTP or password.",
+    "noPasscode": "This iPhone has no passcode, so Face ID and Touch ID don't work. Set a passcode in the iPhone's Settings, or sign in with OTP or password.",
+    "goneTitle": "App lock is off",
+    "goneBody": "No fingerprint or face is set up on this phone any more, so Beatplan opens without the lock. Set one up in the phone's settings, then turn the lock on again in your profile."
   },
   "previousUser": {
     "title": "Unsynced work from another user",
@@ -1227,6 +1247,7 @@
     "done": "Done",
     "noMatches": "Nothing matches your search.",
     "unsupported": "This field cannot be filled in this version of the app. Update the app, or fill it on the web.",
+    "unsupported_phoneOnly": "This field cannot be filled in this version of the app. Update the app.",
     "unsupportedType": "Field type: {{type}}",
     "type": {
       "string": "text",
@@ -1325,7 +1346,8 @@
       "failed": "Could not get your location. Move to an open area and try again.",
       "rough": "Location is accurate to {{acc}} m (needed: {{max}} m).",
       "useAnyway": "Use anyway",
-      "value": "{{lat}}, {{lng}} (±{{acc}} m)"
+      "value": "{{lat}}, {{lng}} (±{{acc}} m)",
+      "hidden": "You can't see the exact places here."
     },
     "repeat": {
       "add": "Add row",
@@ -1453,6 +1475,7 @@
     "boxLabel": "Show requests",
     "recordWithoutForm": "The form for this record is not on this phone, so the values are shown without it.",
     "moreOnWeb": "Details on the web",
+    "moreOnWeb_phoneOnly": "Can't be shown in the app",
     "actionsLabel": "Your decision",
     "recordSnapshot": "Shown as submitted for {{approval}}. The record may have changed since.",
     "recordHidden": "You can follow this request, but the record details are not shown to you.",
@@ -1711,7 +1734,8 @@
       "send": "Send for {{approval}}",
       "sent": "Sent to your {{manager}} for {{approval}}.",
       "needsOnline": "Connect to the internet to send the plan.",
-      "empty": "No {{visits}} or activities in this plan yet. Add them in the web portal or ask your {{manager}}; then you can send it for {{approval}}. It stays a draft until then."
+      "empty": "No {{visits}} or activities in this plan yet. Add them in the web portal or ask your {{manager}}; then you can send it for {{approval}}. It stays a draft until then.",
+      "empty_phoneOnly": "No {{visits}} or activities in this plan yet. Ask your {{manager}} to add them; then you can send it for {{approval}}. It stays a draft until then."
     },
     "closed": {
       "title": "Closed plans for this day",
@@ -1793,6 +1817,7 @@
     "toYou": "To you"
   },
   "notifications": {
+    "untitled": "Notification",
     "title": "Notifications",
     "markAll": "Mark all read",
     "stale": "Could not refresh. Showing the notifications saved on this phone.",
@@ -1852,7 +1877,8 @@
       "percent": "{{n}} %",
       "distance": "{{n}} km",
       "duration": "{{h}} h {{m}} min",
-      "minutes": "{{m}} min"
+      "minutes": "{{m}} min",
+      "underMinute": "less than 1 min"
     }
   },
   "tracking": {
@@ -2499,6 +2525,7 @@
       "photosOffline": "Photos from the server need a connection.",
       "photosNone": "No photos yet.",
       "photoLabel": "Photo {{n}} of {{name}}, {{when}}. Opens it larger.",
+      "photoClosed": "Photo {{n}} of {{name}}, {{when}}.",
       "photoWaiting": "Photo waiting to upload",
       "photoFailed": "Photo could not be uploaded",
       "activity": "Activity",
@@ -3195,6 +3222,7 @@
     "total_one": "{{count}} in this layer",
     "total_other": "{{count}} in this layer",
     "clustered": "Too many to show one by one: grouped by area. Zoom in on the web to see each one.",
+    "clustered_phoneOnly": "Too many to show one by one: grouped by area.",
     "without_one": "{{count}} without a saved location",
     "without_other": "{{count}} without a saved location",
     "stops_one": "{{count}} stop",
@@ -3205,11 +3233,23 @@
     "empty": "Nothing to show for this day.",
     "chooseLayers": "Choose at least one layer.",
     "truncated": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown. Zoom in on the map on the web to see everything.",
+    "truncated_phoneOnly": "{{layer}}: there are {{total}}, only the first {{shown}} by name are shown.",
     "stopsHidden": "Each {{beat}} is listed without its stops because you don’t have access to {{customers}}.",
     "noAccess": "You don’t have access to this map.",
     "listSame": "The list below has the same places as the map, also those without a location.",
     "totalUnknown": "— in this layer",
     "withoutUnknown": "— without a saved location",
     "showing": "{{shown}} of {{count}} shown"
+  },
+  "targetNotice": {
+    "person": "This notification is about another person's targets. The app shows only your own targets.",
+    "area": "This notification is about {{team}} targets. The app shows only your own targets.",
+    "web": "You can see the targets from this notification on the web, in the menu under \"Team targets\" or \"Targets\".",
+    "onlyNotice": "The app has no more about it than the notification says.",
+    "openPerson": "Open this person's day",
+    "mine": "Show my targets",
+    "earlier": "The notification was about an earlier period. These are the current figures.",
+    "unchecked": "The notification may be about another period. The app can't check that right now.",
+    "unknown": "The app can't tell whose targets this notification is about. It shows only your own targets."
   }
 }

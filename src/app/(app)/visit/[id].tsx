@@ -3,7 +3,7 @@ import { Alert, Linking, View, type ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, draftKey, followUpModules, repos, useApp, useOrgToday, visitFormDraftKey } from '../../../core/app';
-import { formatDay, formatTime } from '../../../i18n';
+import { formatDay, formatDistance, formatTime } from '../../../i18n';
 import { visitServerFacts, visitWorkflowOf } from '../../../core/workflow/visitWorkflow';
 import { actionLabel, availableActions, codeWords, label, needsComment, needsGps, stateOf, transitionFor } from '../../../core/workflow/workflow';
 import { validate, visitCompleteSchema, visitMissedSchemaFor, type FieldErrors } from '../../../validation/schemas';
@@ -25,6 +25,7 @@ import { useMasters } from '../../../ui/customers';
 import { PLAN_LISTS, PlanHistoryLine, PlanSourceBadge, usePlanHistoryText } from '../../../ui/plans';
 import { LocatingNotice, useLocate } from '../../../ui/locate';
 import { isOwnVisit, visitPhase } from '../../../core/visitProgress';
+import { checkInPlace } from '../../../core/fieldwork/checkInPlace';
 import { joinedByMe } from '../../../core/fieldwork/visitWire';
 import { followUpOf, MOVED_AWAY_STATES } from '../../../core/plans';
 import { addDays } from '../../../core/calendar';
@@ -123,7 +124,7 @@ function VisitScreen() {
     const carriedName = typeof extras.customerName === 'string' && extras.customerName ? extras.customerName : null;
     // Simulator round 5 H3: a completion the server refused for something added here (photos, form, minimum time …).
     const fix = visit ? await actions.refusedCompletion(visit.id) : null;
-    return { visit, facts, customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
+    return { visit, facts, place: checkInPlace(visit?.checkInAt, extras), customer, carriedName, fix, outcomes, reasons, planItem, followUp, flags, purposeCode, purposeMeta: (purpose?.metadata ?? null) as Record<string, unknown> | null, joint, leaving, askedResult };
   }, [id, plansOn, meId, zone]);
   // P11-M103: this visit's own workflow version (work under way stays on the one it began with)
   const wf = useMemo(() => visitWorkflowOf(boot, data?.facts), [boot, data?.facts]);
@@ -608,6 +609,10 @@ function VisitScreen() {
       <SectionTitle title={t('visit.overview')} />
       <Card>
         {visit.checkInAt ? <Body muted>{t('visit.checkedInAt', { time: formatTime(visit.checkInAt, i18n.language) })}</Body> : null}
+        {data?.place.distance ? (
+          <Body testID="visit-distance" muted>{t(`visit.place.${data.place.distance.kind}`, { distance: formatDistance(data.place.distance.meters, i18n.language) })}</Body>
+        ) : null}
+        {data?.place.hidden ? <Body testID="visit-place-hidden" muted>{t('visit.place.hidden')}</Body> : null}
         {visit.completedAt ? <Body muted>{t('visit.completedAt', { time: formatTime(visit.completedAt, i18n.language) })}</Body> : null}
         <Body muted={!visit.notes}>{visit.notes ?? t('visit.noNotes')}</Body>
         {data?.planItem ? (

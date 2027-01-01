@@ -141,8 +141,11 @@ function Notifications() {
         ListEmptyComponent={<Empty icon="bell" message={online ? t('notifications.empty') : t('notifications.emptyOffline')} />}
         renderItem={({ item }) => {
           const unreadRow = !item.readAt;
-          const event = item.eventLabels ? label(item.eventLabels, i18n.language, item.eventCode) : null;
-          const text = notificationText(item, i18n.language);
+          const named = item.eventLabels ? label(item.eventLabels, i18n.language, item.eventCode) : null;
+          const event = named === item.eventCode ? null : named; // never the bare code
+          const sent = notificationText(item, i18n.language);
+          // an organization's own title of nothing but a variable without a value
+          const text = { title: sent.title.trim() || event || t('notifications.untitled'), body: sent.body.trim() };
           return (
             <Card
               testID={`notification-${item.id}`}

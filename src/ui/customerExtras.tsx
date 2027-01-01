@@ -13,7 +13,8 @@ import { canViewCustomerActivity } from '../core/authz';
 import { clearPictureCache, nativeFs } from '../core/fieldwork/localFiles';
 import { resolveUploadUrl } from '../core/fieldwork/uploadPut';
 import { MASTER_LIST } from '../core/masterLists';
-import { linksExpired, type CustomerPhoto, type CustomerTimelineItem } from '../core/mine/reads';
+import { PHOTO_CLOSED, linksExpired, type CustomerPhoto, type CustomerTimelineItem } from '../core/mine/reads';
+import { visitStateNamed } from '../core/workflow/visitWorkflow';
 import { label, stateOf } from '../core/workflow/workflow';
 import { formatDate, formatDateTime } from '../i18n';
 import { Body, Button, Card, Loading, Pill, Row, SectionLabel } from './components';
@@ -30,6 +31,9 @@ const RELOAD_AFTER_MS = 30_000;
 
 /** `expiresAt` is a server time: a phone clock that runs ahead must not call a fresh link expired. */
 const expired = (p: CustomerPhoto) => linksExpired([p], Date.now() - (useApp.getState().clockOffsetMs ?? 0));
+/** A photo with a link; one without is closed to this person (§4.2d). */
+type OpenPhoto = CustomerPhoto & { downloadUrl: string };
+const isOpen = (p: CustomerPhoto): p is OpenPhoto => p.downloadUrl !== null;
 const olderThan = (at: number, ms: number) => Date.now() - at > ms;
 
 type PhotoState = { key: string; photos: CustomerPhoto[] | null; error: unknown; at: number };
@@ -75,7 +79,7 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
   const known = new Set((q.photos ?? []).map((p) => p.fileId));
   const waiting = (mine.data ?? []).filter((f) => !known.has(f.id));
   const photos = q.photos ?? [];
-  const open = photos.find((p) => p.fileId === openId) ?? null;
+  const open = photos.filter(isOpen).find((p) => p.fileId === openId) ?? null;
 
   const refreshLinks = () => {
     setBroken(new Set());
@@ -84,17 +88,17 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
   // The key of a broken picture is its link: a new link is a new chance. A list that just came is not asked for again
   // (review 2 no. 9): with a wrong clock every new link would look expired, and request and error would never end.
   const mayRefresh = () => q.online && olderThan(q.at, RELOAD_AFTER_MS);
-  const onError = (p: CustomerPhoto) => {
+  const onError = (p: OpenPhoto) => {
     if (mayRefresh()) refreshLinks();
     else setBroken((s) => new Set(s).add(p.downloadUrl));
   };
-  const show = (p: CustomerPhoto) => {
+  const show = (p: OpenPhoto) => {
     if ((expired(p) || broken.has(p.downloadUrl)) && mayRefresh()) refreshLinks();
     setOpenId(p.fileId);
   };
   const a11y = (p: CustomerPhoto, n: number) =>
     t('fieldScreens.customer.photoLabel', { n, name, when: p.createdAt ? formatDateTime(p.createdAt, i18n.language) : '' });
-  const picture = (p: CustomerPhoto, size: { width: number | '100%'; height: number }, contain: boolean, testID: string) =>
+  const picture = (p: OpenPhoto, size: { width: number | '100%'; height: number }, contain: boolean, testID: string) =>
     broken.has(p.downloadUrl) ? (
       <View testID={`${testID}-broken`} style={{ ...size, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="photo" size={28} color={theme.textMuted} />
@@ -115,13 +119,18 @@ export function CustomerPhotos({ customerId, name }: { customerId: string; name:
               <Pill tone={f.failed ? 'danger' : 'info'} icon={f.failed ? 'warning' : 'pending'} label={t(f.failed ? 'files.state.FAILED' : 'files.state.PENDING_UPLOAD')} />
             </View>
           ))}
-          {photos.map((p, i) => (
+          {photos.map((p, i) => (isOpen(p) ? (
             <Pressable key={p.fileId} testID={`customer-photo-${i}`} accessibilityRole="imagebutton" accessibilityLabel={a11y(p, i + 1)} onPress={() => show(p)}>
               {picture(p, { width: THUMB, height: THUMB }, false, `customer-photo-image-${i}`)}
             </Pressable>
-          ))}
+          ) : (
+            <View key={p.fileId} testID={`customer-photo-closed-${i}`} accessible accessibilityRole="image" accessibilityLabel={`${t('fieldScreens.customer.photoClosed', { n: i + 1, name, when: p.createdAt ? formatDateTime(p.createdAt, i18n.language) : '' })} ${t(`errors.field.${PHOTO_CLOSED}`)}`} style={{ width: THUMB, height: THUMB, borderRadius: radius.md, backgroundColor: theme.primaryBg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="lock" size={28} color={theme.textMuted} />
+            </View>
+          )))}
         </View>
       ) : null}
+      {photos.some((p) => !isOpen(p)) ? <Body muted testID="customer-photos-closed">{t(`errors.field.${PHOTO_CLOSED}`)}</Body> : null}
       {!q.online ? (
         <Body muted testID="customer-photos-offline">{t('fieldScreens.customer.photosOffline')}</Body>
       ) : q.loading && !q.photos ? (
@@ -152,7 +161,7 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const allowed = useApp((s) => canViewCustomerActivity(s.bootstrap));
-  const workflows = useApp((s) => s.bootstrap?.workflows);
+  const boot = useApp((s) => s.bootstrap);
   const online = useApp((s) => s.online);
   const masters = useMasters(useMemo(() => [...LISTS], []));
   const q = useCachedRead(() => actions.customerTimeline(customerId), [customerId, allowed]);
@@ -190,8 +199,9 @@ export function CustomerActivity({ customerId }: { customerId: string }) {
     return purpose && purpose !== x.title ? purpose : null;
   };
   const statusOf = (x: CustomerTimelineItem) => {
-    const wf = x.kind === 'VISIT' ? workflows?.visit : x.kind === 'TASK' ? workflows?.task : undefined;
-    const st = wf && x.statusCode ? stateOf(wf, x.statusCode) : undefined;
+    if (!x.statusCode) return null;
+    const task = boot?.workflows?.task;
+    const st = x.kind === 'VISIT' ? visitStateNamed(boot, x.statusCode) : x.kind === 'TASK' && task ? stateOf(task, x.statusCode) : null;
     return st ? { text: label(st.labels, i18n.language, ''), st } : null;
   };
 

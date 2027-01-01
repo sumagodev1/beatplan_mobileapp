@@ -81,11 +81,14 @@ Navigate (`src/core/map/navigate.ts`): opens the phone's own map app at the cust
 ## Test
 ```bash
 npm run typecheck && npm run lint && npm test -- --coverage
-npm run test:dates                                              # the whole Jest run at 8 dates and times (about 8 minutes)
+npm run test:dates                                              # the whole Jest run at 9 dates and times (3 to 5 minutes each)
 BEATPLAN_FAKE_NOW=2027-01-17T06:30:00Z npm test                 # one run at a moment you choose
 APP_ID=com.sumago.beatplan.development maestro test e2e/flows   # E2E (see e2e/README.md)
 ```
-`test:dates` covers a weekday, a Sunday, 25 December, the change of the year, and 00:30 and 23:30 India time.
+`test:dates` covers a weekday, a Sunday, 25 December, the change of the year, and 00:10, 00:30 and 23:30 India time. **It
+belongs to every complete run**: `npm test` alone shows only the hour at which it is started (on 2026-12-30 six suites
+turned out to depend on it). A test that needs a certain hour sets its clock before the app is loaded (see
+`src/__tests__/p11Gaps.test.tsx`), and is not left out at the others.
 
 Status at the end of Phase 10 (2026-12-24, `a7d3bd0`): **3051 Jest** tests in 147 suites pass, run twice and at 8 dates. The mobile tester ran the
 app on the iOS simulator against the real backend: `../docs/generated/PHASE10_TEST_REPORT.md` (round 1) and

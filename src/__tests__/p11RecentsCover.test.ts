@@ -51,9 +51,10 @@ it('the start does not know the session yet, or the storage cannot be read: what
   store.set({ session: 'signedIn', biometric: ON });
   expect(told()).toEqual([true]);
 });
-it('no fingerprint or face on the phone any more: the lock does not apply, nor does this', () => {
-  followLockInRecents(storeOf({ session: 'signedIn', biometric: { enabled: true, available: false } }));
-  expect(told()).toEqual([false]);
+it('P11-M134: the sensor cannot be used for the moment: the lock applies, and so does this', () => {
+  const now = { enabled: true, available: false };
+  followLockInRecents(storeOf({ session: 'signedIn', biometric: now }));
+  expect(told()).toEqual([true]);
 });
 it('not taken: told again with the next change', async () => {
   mockNative.module!.setCovered.mockRejectedValueOnce(new Error('no context'));
@@ -86,4 +87,43 @@ it('the app follows the lock from every start, and the native part begins before
   expect(readFileSync(`${root}/modules/recents-cover/expo-module.config.json`, 'utf8')).toContain('com.sumago.beatplan.recentscover.RecentsCoverModule');
   expect(src('RecentsCoverModule')).toMatch(/remember\([\s\S]*RecentsCover\.apply\(it, on\)[\s\S]*runOnQueue\(Queues\.MAIN\)/);
   expect(src('RecentsCover')).toMatch(/SDK_INT >= Build\.VERSION_CODES\.TIRAMISU\) \{\s+activity\.setRecentsScreenshotEnabled\(!on\)/);
+});
+
+describe('the plain cover while the list shows the app live (P11-M123); what is really seen there only a device shows', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const plugin = require('../../plugins/withRecentsCover') as { patchKotlin(s: string): string };
+  const activity = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}\n';
+  const kotlin = (f: string) => readFileSync(`${root}/modules/recents-cover/android/src/main/java/com/sumago/beatplan/recentscover/${f}.kt`, 'utf8');
+
+  it('the activity passes on what only it is told, and everything it opens itself; written once', () => {
+    const out = plugin.patchKotlin(activity);
+    for (const [fun, call] of [['onTopResumedActivityChanged', 'topResumed(this, isTopResumedActivity)'], ['onMultiWindowModeChanged', 'multiWindow(isInMultiWindowMode)'], ['startActivityForResult', 'opensItself()'], ['startIntentSenderForResult', 'opensItself()'], ['requestPermissions', 'opensItself()']] as const)
+      expect(out.replace(/\s+/g, ' ')).toMatch(new RegExp(`override fun ${fun}\\([^{]*\\) \\{ super\\.${fun}\\([^)]*\\) com\\.sumago\\.beatplan\\.recentscover\\.RecentsCover\\.${call.replace(/[()]/g, '\\$&')} \\}`));
+    expect(out).toContain('super.onCreate(null)');
+    expect(plugin.patchKotlin(out)).toBe(out);
+    expect(() => plugin.patchKotlin('class Other')).toThrow();
+  });
+  it('in the app\'s own background colours, over every window, and gone when the lock is switched off', () => {
+    const src = kotlin('RecentsCover');
+    const theme = readFileSync(`${root}/src/ui/theme.ts`, 'utf8');
+    const colours = [...src.matchAll(/0xFF([0-9A-F]{6})\.toInt/g)].map((m) => `#${m[1]}`);
+    expect(colours).toEqual([...theme.matchAll(/^ {2}bg: '(#[0-9A-F]{6})'/gm)].map((m) => m[1]).reverse());
+    expect(src).toContain('WindowInspector.getGlobalWindowViews()');
+    expect(src).toMatch(/if \(!on\) uncover\(\)/);
+  });
+});
+it('the lock check uses the biometric library in the version of expo-local-authentication, which brings what that library needs', () => {
+  const line = (p: string) => {
+    const found = readFileSync(`${root}/${p}/android/build.gradle`, 'utf8').split('\n').filter((l) => l.includes('androidx.biometric:biometric:'));
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+  const ours = line('modules/recents-cover');
+  const expos = line('node_modules/expo-local-authentication');
+  const version = (l: string) => /androidx\.biometric:biometric:([^"':]+)["']/.exec(l)?.[1];
+  expect(version(expos)).toBeTruthy();
+  expect(version(ours)).toBe(version(expos));
+  // ours takes the library alone, so Expo's line must bring it with everything it needs
+  expect(expos).toMatch(/^\s*(implementation|api)\b/);
+  expect(expos).not.toMatch(/transitive|compileOnly/);
 });

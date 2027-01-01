@@ -70,6 +70,7 @@ jest.mock('expo-notifications', () => ({
   clearLastNotificationResponseAsync: jest.fn(async () => undefined),
   setBadgeCountAsync: jest.fn(async () => true),
   scheduleNotificationAsync: jest.fn(async () => 'n-1'),
+  dismissNotificationAsync: jest.fn(async () => undefined),
 }));
 jest.mock('expo-device', () => ({ modelName: 'iPhone 16', osName: 'iOS', osVersion: '19.0', isDevice: true }));
 jest.mock('expo-battery', () => ({
@@ -383,6 +384,19 @@ describe('mocks — scripting', () => {
     await m.push.notifyLocal('a', 'b');
     expect(m.push.local).toHaveLength(1);
   });
+});
+
+it('a notice with a name of its own is shown and taken away under that name; one without gets none', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createExpoPush } = require('../core/native/expo') as typeof import('../core/native/expo');
+  const N = jest.requireMock('expo-notifications') as Record<'scheduleNotificationAsync' | 'dismissNotificationAsync', jest.Mock>;
+  const push = createExpoPush({ useExpoToken: false } as never);
+  await push.notifyLocal('t', 'b', { v: 1 }, 'mine');
+  expect(N.scheduleNotificationAsync).toHaveBeenLastCalledWith({ identifier: 'mine', content: { title: 't', body: 'b', data: { v: 1 } }, trigger: null });
+  await push.dismissLocal('mine');
+  expect(N.dismissNotificationAsync).toHaveBeenLastCalledWith('mine');
+  await push.notifyLocal('t', 'b');
+  expect(N.scheduleNotificationAsync).toHaveBeenLastCalledWith({ content: { title: 't', body: 'b' }, trigger: null });
 });
 
 describe('background hub and samples', () => {

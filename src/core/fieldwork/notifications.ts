@@ -25,6 +25,8 @@ export function markReadLocally(list: readonly NotificationItem[], ids: readonly
 
 export const unreadOf = (list: readonly NotificationItem[]) => list.filter((n) => !n.readAt).length;
 
+export const LOCATION_NOTICE_PATH = '/(app)/location-disclosure';
+
 /**
  * Server route (navigation key or path, e.g. `issues`, `/issues/:id`, `my-plan`) + params → an app route, or null
  * when the phone has no such screen. App structure (like navItems SCREEN_ALIASES), not a business rule. PHASE10 §5:
@@ -70,6 +72,8 @@ const ROUTES: Record<string, RouteDef> = {
   team: { list: '/(app)/(tabs)/team', detail: '/(app)/team/member/[userId]', param: 'userId' },
   forms: { list: '/(app)/forms' },
   permissions: { list: '/(app)/permissions' },
+  // the phone's own notice that recording ended for want of consent (tracking/sink.ts); ui/pushLanding.ts decides at the tap
+  'location-disclosure': { list: LOCATION_NOTICE_PATH },
   // `record` / `records` (entityKey + id) are handled in linkOf (two params).
   records: { list: '/(app)/records' },
   record: { list: '/(app)/records' },
@@ -142,6 +146,12 @@ export function linkOf(link: NotificationItem['link'], eventCode?: string | null
   // reason) or one of my weekly plans (`id`).
   if (key === 'plans' || key === 'my-plan') {
     const p = { ...(params.date ? { week: params.date } : {}), ...(params.id ? { plan: params.id } : {}) };
+    return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
+  }
+  // P11-M137: whose target of which period (`target.shortfall`). The phone shows only the person's own targets, so the
+  // screen must know when the notice is about somebody else's.
+  if (key === 'targets') {
+    const p = Object.fromEntries(['periodId', 'subjectKind', 'subjectId'].flatMap((k) => (params[k] ? [[k, params[k]]] : []))) as Record<string, string>;
     return Object.keys(p).length ? { pathname: r.list, params: p } : { pathname: r.list };
   }
   const name = r.param ?? 'id';

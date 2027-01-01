@@ -8,7 +8,7 @@ import { Platform } from 'react-native';
 import { lockApplies } from './lockPolicy';
 
 type RecentsCover = { setCovered(on: boolean): Promise<void> };
-export type LockState = { session: string; biometric: { enabled: boolean; available: boolean } };
+export type LockState = { session: string; biometric: { enabled: boolean } };
 
 /** Follows the lock from now on; returns the end of it. */
 export function followLockInRecents(store: { getState(): LockState; subscribe(cb: (s: LockState) => void): () => void }): () => void {
@@ -19,7 +19,7 @@ export function followLockInRecents(store: { getState(): LockState; subscribe(cb
   const tell = (s: LockState) => {
     // not known yet (or the storage cannot be read): what the phone kept stays
     if (s.session === 'unknown') return;
-    const on = lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled, biometricAvailable: s.biometric.available });
+    const on = lockApplies({ signedIn: s.session === 'signedIn', biometricEnabled: s.biometric.enabled });
     if (on === told) return;
     told = on;
     // not taken: told again with the next change

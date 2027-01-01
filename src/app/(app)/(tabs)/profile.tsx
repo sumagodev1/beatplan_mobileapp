@@ -23,6 +23,7 @@ export default function Profile() {
   // Review L13: "as of" is when that copy was fetched from the server (stored with it), not the last data sync.
   const positionSource = boot?.hierarchy ? boot : me?.hierarchy ? me : null;
   const theme = useTheme();
+  const bioTurn = useRef(0);
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const method = t(biometricMethodKey(biometric.kind, Platform.OS));
   const [checking, setChecking] = useState(false);
@@ -95,7 +96,7 @@ export default function Profile() {
           ) : null}
         </Card>
       ) : null}
-      {biometric.available ? (
+      {biometric.available || biometric.enabled ? (
         <Card testID="security-card">
           <SectionLabel text={t('profile.security')} />
           <ListRow
@@ -107,6 +108,7 @@ export default function Profile() {
                 value={biometric.enabled}
                 accessibilityLabel={t('biometric.profileToggle', { method })}
                 onValueChange={async (on) => {
+                  const mine = ++bioTurn.current; // an earlier question that is overtaken says nothing any more
                   setBioMsg(null);
                   try {
                     const r = await actions.setBiometricEnabled(on, {
@@ -114,7 +116,7 @@ export default function Profile() {
                       cancel: t('common.cancel'),
                       fallback: t('biometric.notNow'),
                     });
-                    if (on && r !== 'success') setBioMsg(t('biometric.enableFailed'));
+                    if (on && r !== 'success' && mine === bioTurn.current) setBioMsg(t('biometric.enableFailed'));
                   } catch {
                     setBioMsg(t('biometric.enableFailed'));
                   }

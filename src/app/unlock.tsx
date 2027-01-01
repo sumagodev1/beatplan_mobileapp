@@ -3,6 +3,7 @@ import { Alert, AppState, Platform } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { actions, pendingWorkTotal, useApp } from '../core/app';
+import { inFront, noteFocus, reallyInFront } from '../core/appFront';
 import { LOCK_POLICY } from '../core/security/lockPolicy';
 import { Body, Button, Screen, Title } from '../ui/components';
 import { InlineError } from '../ui/authComponents';
@@ -17,6 +18,9 @@ import { screenAfterUnlock } from '../ui/gateRoute';
  * Phase 11: after too many tries the sensor is refused for a while (Android), or until the phone itself was unlocked
  * with its PIN, pattern or password (iPhone; Android after repeated lockouts). The screen says that; signing in again
  * stays the last way. A phone without such a PIN has no fingerprint or face either, so this lock does not apply there.
+ * P11-M131: Android drops a question that comes while the app is being hidden and never answers it. So the screen asks by
+ * itself only while the app is really in front, asks anew when it comes back to a question without an answer, and such a
+ * question does not hold the button. Only an answer unlocks, never the time.
  */
 export default function Unlock() {
   const session = useApp((s) => s.session);
@@ -45,7 +49,10 @@ function Locked() {
   const [now, setNow] = useState(() => Date.now());
   const wait = Math.max(0, Math.ceil((waitUntil - now) / 1000));
   const online = useApp((s) => s.online);
-  const prompted = useRef(false);
+  /** The screen still owes its first question (the app was not really in front yet). */
+  const due = useRef(true);
+  /** The newest question: still without an answer? And `held`: asked just now, another tap is the same one. */
+  const question = useRef({ open: false, held: false });
 
   const signInAgain = useCallback(async () => {
     setChecking(true);
@@ -79,11 +86,23 @@ function Locked() {
   }, [signInAgain, t]);
 
   const unlock = useCallback(async () => {
+    // two quick taps are one: the second question would take the first one away
+    if (question.current.held) return;
+    due.current = false;
+    const mine = { open: true, held: true };
+    question.current = mine;
     setBusy(true);
     setError(null);
+    const buttonBack = setTimeout(() => {
+      mine.held = false;
+      if (question.current === mine) setBusy(false);
+    }, LOCK_POLICY.askAgainAfterMs);
     const result = await actions.unlock({ prompt: t('biometric.prompt'), cancel: t('common.cancel'), fallback: t('biometric.fallback') });
+    clearTimeout(buttonBack);
+    mine.open = mine.held = false;
+    if (question.current !== mine) return; // a newer question is there
     setBusy(false);
-    if (result === 'success' || result === 'unavailable') {
+    if (result === 'success' || result === 'off') {
       // F8: back to the screen the lock replaced (a link from outside), unless a step of the sign-in comes first
       router.replace(screenAfterUnlock(actions.nextRoute()) as never);
       return;
@@ -98,11 +117,13 @@ function Locked() {
       return setError(t('biometric.lockout'));
     }
     if (result === 'cancelled') return;
+    if (result === 'noPasscode') return setError(t('biometric.noPasscode'));
+    if (result === 'unavailable') return setError(t(Platform.OS === 'ios' && kind !== 'fingerprint' ? 'biometric.faceIdRefused' : 'biometric.notNowAvailable'));
     const n = attempts + 1;
     setAttempts(n);
     if (n >= LOCK_POLICY.maxPromptAttempts) setBlocked(true);
     setError(t('biometric.failed'));
-  }, [attempts, fallback, t]);
+  }, [attempts, fallback, kind, t]);
 
   useEffect(() => {
     if (!waitUntil) return;
@@ -121,9 +142,34 @@ function Locked() {
   }, [waitUntil]);
 
   useEffect(() => {
-    if (prompted.current) return;
-    prompted.current = true;
-    void unlock();
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      if (due.current) return void unlock();
+      const q = question.current;
+      if (Platform.OS !== 'android' || !q.open) return;
+      // our window has the focus: no question lies over it. Its answer may be on the way; if none comes, it was dropped.
+      clearTimeout(grace);
+      grace = setTimeout(() => {
+        if (question.current !== q || !q.open || !reallyInFront()) return;
+        q.held = false;
+        void unlock();
+      }, LOCK_POLICY.answerGraceMs);
+    };
+    if (!inFront()) noteFocus(false); // started behind the screen: the focus comes with the app
+    if (reallyInFront()) look();
+    const subs = [
+      AppState.addEventListener('change', (st) => {
+        if (st === 'active') setTimeout(() => reallyInFront() && look(), 0); // the app notes the new state first
+      }),
+      AppState.addEventListener('focus', () => {
+        noteFocus(true);
+        if (reallyInFront()) look();
+      }),
+    ];
+    return () => {
+      clearTimeout(grace);
+      subs.forEach((s) => s?.remove?.());
+    };
   }, [unlock]);
 
   return (

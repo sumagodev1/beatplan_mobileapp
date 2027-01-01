@@ -23,7 +23,7 @@ import { Button, TextField } from '../components';
 import { ErrorAnchor } from '../firstError';
 import { errorText, localize } from './formText';
 import { DatePickerSheet, formatDateValue, formatTimeValue, parseDateValue, parseTimeValue, TimePickerSheet } from './pickers';
-import { isSupported, LOCALE_TAG } from '../../i18n';
+import { isSupported, LOCALE_TAG, webContext } from '../../i18n';
 import { FIELD_TYPES } from '../../generated/form-engine';
 import { DateTimeInstantValue, EntityLookupValue, FilesValue, GeoValue, QrValue, RepeatValue, SignatureValue } from './mediaFields';
 import { latinDigits } from '../../core/digits';
@@ -635,14 +635,14 @@ function UnsupportedField({ label, testID, field }: FieldProps) {
     <View
       testID={`${testID}-unsupported`}
       accessible
-      accessibilityLabel={`${label}. ${tr('forms.unsupported')}`}
+      accessibilityLabel={`${label}. ${tr('forms.unsupported', webContext())}`}
       style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, backgroundColor: t.infoBg }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <Icon name="info" size={18} color={t.info} />
         <Text style={{ flex: 1, fontSize: font.sm, fontWeight: '700', color: t.text }}>{label}</Text>
       </View>
-      <Text style={{ fontSize: font.sm, color: t.text, lineHeight: 20 }}>{tr('forms.unsupported')}</Text>
+      <Text style={{ fontSize: font.sm, color: t.text, lineHeight: 20 }}>{tr('forms.unsupported', webContext())}</Text>
       <Text style={{ fontSize: font.xs, color: t.textMuted }}>{tr('forms.unsupportedType', { type: field.type })}</Text>
     </View>
   );

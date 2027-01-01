@@ -726,7 +726,10 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
       const send = jest.spyOn(actions, 'submitMyPlan');
       render(<PlansScreen />);
       expect(await screen.findByTestId('upcoming-plan-empty-w-next')).toBeTruthy();
-      expect(screen.getByText(i18n.t('plan.upcoming.empty'))).toBeTruthy();
+      // the demo employee signs in on the phone only: asks the manager, isn't sent to the web portal
+      expect(screen.getByText(i18n.t('plan.upcoming.empty', { context: 'phoneOnly' }))).toBeTruthy();
+      act(() => useApp.setState({ bootstrap: { ...withSubmit(), channels: ['WEB', 'MOBILE'] } }));
+      expect(await screen.findByText(i18n.t('plan.upcoming.empty'))).toBeTruthy();
       expect(screen.queryByTestId('upcoming-plan-send-w-next')).toBeNull();
       expect(screen.getByText('Draft')).toBeTruthy();
       expect(send).not.toHaveBeenCalled();
@@ -743,7 +746,7 @@ describe('Phase 8 close-out on the phone (§11.10, 2026-12-21 round 3)', () => {
       jest.spyOn(actions, 'submitMyPlan').mockRejectedValue(new ApiError('CONFLICT', 'An empty plan cannot be submitted', false, { reason: 'PLAN_EMPTY' }, 409));
       render(<PlansScreen />);
       fireEvent.press(await screen.findByTestId('upcoming-plan-send-w-next'));
-      expect(await screen.findByText(i18n.t('errors.planning.PLAN_EMPTY'))).toBeTruthy();
+      expect(await screen.findByText(i18n.t('errors.planning.PLAN_EMPTY', { context: 'phoneOnly' }))).toBeTruthy();
       for (const lng of ['en', 'hi', 'mr']) {
         const text = i18n.t('errors.planning.PLAN_EMPTY', { lng });
         expect(text).not.toBe('errors.planning.PLAN_EMPTY');
