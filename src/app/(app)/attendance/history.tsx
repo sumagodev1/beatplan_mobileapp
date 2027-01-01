@@ -128,7 +128,7 @@ function History() {
             <Body>{formatDate(row?.date ?? l?.date ?? '', i18n.language)}</Body>
             {status ? <StatusPill code={status} labels={row?.statusLabels ?? l?.statusLabels} testID={`correction-${id}-status`} /> : null}
           </Row>
-          <Body muted>{t(`correction.kind.${kind}`, { defaultValue: kind })} · {row?.reasonLabels ? label(row.reasonLabels, i18n.language, reason) : (masters.labelOf(MASTER_LIST.attendanceCorrectionReason, reason) ?? reason)}</Body>
+          <Body muted>{t(`correction.kind.${kind}`, { defaultValue: t('common.unknownCode') })} · {(row?.reasonLabels && label(row.reasonLabels, i18n.language)) || masters.nameOf(MASTER_LIST.attendanceCorrectionReason, reason) || t('common.unknownCode')}</Body>
           {row?.decisionComment ? <Body muted>{row.decidedByName ? t('correction.decision', { name: row.decidedByName, comment: row.decisionComment }) : row.decisionComment}</Body> : null}
           <RecordSyncState sync={sync} testID={`correction-${id}-sync`} />
           {status === CORRECTION_PENDING && !sync?.status ? (

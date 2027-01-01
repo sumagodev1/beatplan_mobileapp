@@ -176,7 +176,7 @@ describe.each([
     await i18n.changeLanguage(lng);
   });
   const t = () => i18n.t.bind(i18n);
-  it('every documented status and history action has a translation; unknown ones show their code', () => {
+  it('every documented status and history action has a translation; unknown ones never show their code (P11-M147)', () => {
     const statuses = dict.approvals.status as Record<string, string>;
     for (const s of ['PENDING', 'APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED']) {
       expect(statuses[s]).toBeTruthy();
@@ -187,8 +187,8 @@ describe.each([
       expect(actions[a]).toBeTruthy();
       expect(historyActionLabel(t(), a)).toBe(actions[a]);
     }
-    expect(approvalStatusLabel(t(), 'BRAND_NEW')).toBe('BRAND_NEW');
-    expect(historyActionLabel(t(), 'BRAND_NEW')).toBe('BRAND_NEW');
+    expect(approvalStatusLabel(t(), 'BRAND_NEW')).toBe((dict.common as Record<string, string>).unknownCode);
+    expect(historyActionLabel(t(), 'BRAND_NEW')).toBe((dict.common as Record<string, string>).unknownCode);
   });
   it('approver reasons: every code translated, REROUTED nests the previous reason (bounded), unknown → generic', () => {
     const reasons = dict.approvals.approverReason as Record<string, string>;

@@ -495,13 +495,15 @@ export function isoWeekMonday(week: string): string | null {
   return new Date(jan4 - dow * 86_400_000 + (n - 1) * 7 * 86_400_000).toISOString().slice(0, 10);
 }
 
-export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null; week?: (monday: string) => string }): string {
+export function readableApprovalTitle(title: string, entityKey: string, f: { date: (d: string) => string; leaveType: (code: string) => string | null; targetType?: (code: string) => string; week?: (monday: string) => string }): string {
   // Sim run 2 L8: a code without a master on this phone is still not shown raw ("CASUAL" → "Casual"); a one-day range
   // is one day ("2026-12-30–2026-12-30" → "30/12/2026").
   const word = (code: string) => code.toLowerCase().replace(/_/g, ' ').replace(/^\p{L}/u, (c) => c.toUpperCase());
   const parts = title.split(' · ').map((p) => (entityKey === 'leave_request' && /^[A-Z][A-Z0-9_]*$/.test(p) ? (f.leaveType(p) ?? word(p)) : p));
   return parts
     .join(' · ')
+    // P11-M147: the server's title of a target begins with its type's code ("ORDER_VALUE Jan 2027")
+    .replace(/^[A-Z][A-Z0-9_]*(?= )/, (c) => (entityKey === 'target' && f.targetType ? f.targetType(c) : c))
     .replace(/(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/g, (all, a: string, b: string) => (a === b ? a : all))
     .replace(/\d{4}-\d{2}-\d{2}/g, (d) => f.date(d))
     // Simulator round 3: a week plan's ISO week ("2027-W04") reads as the week of its Monday.
@@ -525,15 +527,15 @@ export function hasFacts(f: ApprovalSummary['facts'] | undefined): f is Approval
 /**
  * Backend 115cb33: the request's facts as readable parts — leave type / task category / visit purpose labels from the
  * masters, correction kind in words, days in the organization's date format, the number as sent. Codes never shown
- * raw where the phone has a word for them (an unknown master code falls back to the code).
+ * raw (an unknown one says that this app has no name for it).
  */
 export function approvalFactParts(f: ApprovalFacts, fmt: FactsFormat): string[] {
   const out: string[] = [];
   if (f.number) out.push(f.number);
-  if (f.leaveTypeCode) out.push(fmt.master('leave_type', f.leaveTypeCode) ?? f.leaveTypeCode);
-  if (f.categoryCode) out.push(fmt.master('task_category', f.categoryCode) ?? f.categoryCode);
-  if (f.purposeCode) out.push(fmt.master('visit_purpose', f.purposeCode) ?? f.purposeCode);
-  if (f.kindCode) out.push(fmt.t(`approvals.facts.kind.${f.kindCode}`, { defaultValue: f.kindCode }));
+  if (f.leaveTypeCode) out.push(fmt.master('leave_type', f.leaveTypeCode) ?? fmt.t('common.unknownCode'));
+  if (f.categoryCode) out.push(fmt.master('task_category', f.categoryCode) ?? fmt.t('common.unknownCode'));
+  if (f.purposeCode) out.push(fmt.master('visit_purpose', f.purposeCode) ?? fmt.t('common.unknownCode'));
+  if (f.kindCode) out.push(fmt.t(`approvals.facts.kind.${f.kindCode}`, { defaultValue: fmt.t('common.unknownCode') }));
   if (f.from && f.to && f.from !== f.to) out.push(fmt.t('approvals.facts.range', { from: fmt.date(f.from), to: fmt.date(f.to) }));
   else if (f.from ?? f.date) out.push(fmt.date((f.from ?? f.date)!));
   if (f.days !== null) out.push(fmt.t('approvals.facts.days', { count: f.days }));

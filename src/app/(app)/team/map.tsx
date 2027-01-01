@@ -47,7 +47,7 @@ function TeamMap() {
   const map = useMapMode(placed.length, 'map');
   const points: MapPoint[] = placed.map((p) => ({
     id: p.userId, lat: p.lat!, lng: p.lng!, title: p.userName, tone: STATUS_TONE[p.status],
-    detail: [t(`team.track.${p.status}`, { defaultValue: p.status }), p.recordedAt ? seen.lastSeen(p.recordedAt) : null, p.currentVisit ? t('team.map.atCustomer', { name: p.currentVisit.customerName }) : null].filter(Boolean).join(' · '),
+    detail: [t(`team.track.${p.status}`, { defaultValue: t('common.unknownCode') }), p.recordedAt ? seen.lastSeen(p.recordedAt) : null, p.currentVisit ? t('team.map.atCustomer', { name: p.currentVisit.customerName }) : null].filter(Boolean).join(' · '),
   }));
   const openDay = (userId: string) => router.push({ pathname: '/(app)/team/timeline/[userId]', params: { userId, date: today, name: rows.find((p) => p.userId === userId)?.userName ?? '' } });
   const header = <ScreenHeader title={t('team.map.title')} subtitle={map.supported ? null : t('team.map.listMode')} onBack={() => goBackOr()} backTestID="team-map-back" />;
@@ -105,7 +105,7 @@ function PositionCard({ p, onPress }: { p: LivePosition; onPress?: () => void; l
         {p.batteryPct != null ? <Pill icon="battery" label={t('team.battery', { pct: p.batteryPct })} tone={p.batteryPct < 20 ? 'danger' : 'neutral'} /> : null}
         {p.isMock ? <Pill icon="warning" label={seen.mock(p.recordedAt)} tone="danger" /> : null}
       </Row>
-      {p.notTrackingReason ? <Body muted>{t(`team.notTracking.${p.notTrackingReason}`, { defaultValue: p.notTrackingReason })}</Body> : null}
+      {p.notTrackingReason ? <Body muted>{t(`team.notTracking.${p.notTrackingReason}`, { defaultValue: t('common.unknownCode') })}</Body> : null}
       {p.recordedAt ? <Body muted testID={`team-map-${p.userId}-seen`}>{seen.lastSeen(p.recordedAt)}</Body> : null}
       {p.currentVisit ? <Body>{t('team.map.atCustomer', { name: p.currentVisit.customerName })}</Body> : null}
       <Body muted>{t('team.visitsDone', { counts: visitCountsText(t, countsOf(p.visits), i18n.language) })}</Body>

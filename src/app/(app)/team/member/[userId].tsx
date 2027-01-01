@@ -168,7 +168,7 @@ function MemberDay() {
             {!d.exceptions.length ? <Body muted>{t('team.day.noExceptions')}</Body> : null}
             {d.exceptions.map((x) => (
               <Card key={x.id} testID={`member-exception-${x.id}`} onPress={() => router.push({ pathname: '/(app)/team/exception/[id]', params: { id: x.id } })}>
-                <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: x.kind })}</Body>
+                <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: t('common.unknownCode') })}</Body>
                 <Body muted>{[x.customerName, formatDateValue(x.date, i18n.language)].filter(Boolean).join(' · ')}</Body>
               </Card>
             ))}

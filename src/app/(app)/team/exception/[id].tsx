@@ -54,8 +54,8 @@ function ExceptionScreen() {
         <AsOfNotice testID="exception-as-of" fetchedAt={view.fetchedAt} error={view.error} />
         <Card testID="exception-facts">
           <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: x.kind })}</Body>
-            <Pill testID="exception-status" label={t(`teamExceptions.status.${x.status}`, { defaultValue: x.status })} tone={x.status === 'OPEN' ? 'warning' : 'neutral'} />
+            <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: t('common.unknownCode') })}</Body>
+            <Pill testID="exception-status" label={t(`teamExceptions.status.${x.status}`, { defaultValue: t('common.unknownCode') })} tone={x.status === 'OPEN' ? 'warning' : 'neutral'} />
           </Row>
           <Body>{[x.userName, x.customerName].filter(Boolean).join(' · ')}</Body>
           <Body muted>{formatDateValue(x.date, i18n.language)}</Body>

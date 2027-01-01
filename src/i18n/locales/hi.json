@@ -23,7 +23,8 @@
     "done": "हो गया",
     "confirm": "पुष्टि करें",
     "required": "ज़रूरी",
-    "close": "बंद करें"
+    "close": "बंद करें",
+    "unknownCode": "इस ऐप में इसका नाम अभी नहीं है"
   },
   "language": {
     "title": "अपनी भाषा चुनें",
@@ -174,7 +175,11 @@
     "checkOutConfirmOpen_one": "आज के लिए आपका चेक-आउट हो जाएगा। 1 {{visit}} अभी चल रही है।",
     "checkOutConfirmOpen_other": "आज के लिए आपका चेक-आउट हो जाएगा। {{count}} {{visits}} अभी चल रही हैं।",
     "openDayLabel": "खुला दिन",
-    "lateShift": { "label": "रात की शिफ़्ट", "title": "{{date}} की आपकी शिफ़्ट अभी चल रही है", "body": "यह {{time}} पर खत्म होगी। अभी चेक-इन करने पर वह {{date}} के लिए गिना जाएगा।" },
+    "lateShift": {
+      "label": "रात की शिफ़्ट",
+      "title": "{{date}} की आपकी शिफ़्ट अभी चल रही है",
+      "body": "यह {{time}} पर खत्म होगी। अभी चेक-इन करने पर वह {{date}} के लिए गिना जाएगा।"
+    },
     "openEarlierTitle": "{{date}} का आपका दिन अभी खुला है",
     "openEarlierBody": "आपने {{date}} को {{time}} पर चेक-इन किया और चेक-आउट नहीं किया। उस दिन को बंद करने के लिए चेक-आउट करें; उसके बाद आज के लिए चेक-इन कर सकते हैं।",
     "autoCheckoutTitle": "अपने-आप चेक-आउट हुआ",
@@ -1513,7 +1518,32 @@
       "currency": "मुद्रा",
       "claimNo": "{{claim}} संख्या",
       "title": "शीर्षक",
-      "byType": "प्रकार के अनुसार"
+      "byType": "प्रकार के अनुसार",
+      "kind": "किस बारे में",
+      "reasonCode": "कारण",
+      "remark": "टिप्पणी",
+      "date": "दिन",
+      "original": "अब तक दर्ज",
+      "requested": "माँगा गया",
+      "workTypeCode": "काम का प्रकार",
+      "categoryCode": "{{task}} की श्रेणी",
+      "purposeCode": "उद्देश्य",
+      "dueAt": "अंतिम समय",
+      "assigneeName": "किसने किया",
+      "evidenceCount": "जुड़ी फ़ाइलें",
+      "customerName": "{{customer}}",
+      "plannedDate": "तय दिन",
+      "value": "मान",
+      "periodKind": "अवधि",
+      "action": "क्या करना है",
+      "number": "{{claim}} नंबर",
+      "subject": "विषय",
+      "itemCount": "खर्चों की संख्या",
+      "violationCount": "सीमा से ऊपर या नियम के विरुद्ध",
+      "period": "अवधि",
+      "periodFrom": "से",
+      "periodTo": "तक",
+      "amount": "राशि"
     },
     "facts": {
       "range": "{{from}} – {{to}}",
@@ -1583,6 +1613,24 @@
         "EXPIRED": "समाप्त",
         "REVOKED": "वापस लिया गया"
       }
+    },
+    "code": {
+      "kind": {
+        "WAITING": "बाकी काम"
+      },
+      "periodKind": {
+        "MONTH": "महीना",
+        "WEEK": "सप्ताह",
+        "DAY": "दिन",
+        "RANGE": "दूसरी अवधि"
+      },
+      "action": {
+        "REASSIGN": "दूसरे व्यक्ति को देना",
+        "RESCHEDULE": "दूसरे दिन पर ले जाना",
+        "CARRY_FORWARD": "आगे ले जाना"
+      },
+      "targetType": "लक्ष्य",
+      "nothing": "कुछ दर्ज नहीं"
     }
   },
   "calendar": {

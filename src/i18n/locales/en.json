@@ -23,7 +23,8 @@
     "done": "Done",
     "confirm": "Confirm",
     "required": "Required",
-    "close": "Close"
+    "close": "Close",
+    "unknownCode": "Not named in this app yet"
   },
   "language": {
     "title": "Choose your language",
@@ -174,7 +175,11 @@
     "checkOutConfirmOpen_one": "You will be checked out for today. 1 {{visit}} is still in progress.",
     "checkOutConfirmOpen_other": "You will be checked out for today. {{count}} {{visits}} are still in progress.",
     "openDayLabel": "Open day",
-    "lateShift": { "label": "Night shift", "title": "Your shift of {{date}} is still running", "body": "It ends at {{time}}. If you check in now, the check-in counts for {{date}}." },
+    "lateShift": {
+      "label": "Night shift",
+      "title": "Your shift of {{date}} is still running",
+      "body": "It ends at {{time}}. If you check in now, the check-in counts for {{date}}."
+    },
     "openEarlierTitle": "Your day of {{date}} is still open",
     "openEarlierBody": "You checked in at {{time}} on {{date}} and have not checked out. Check out to close that day; you can check in for today after that.",
     "autoCheckoutTitle": "Checked out automatically",
@@ -1513,7 +1518,32 @@
       "currency": "Currency",
       "claimNo": "{{claim}} number",
       "title": "Title",
-      "byType": "By type"
+      "byType": "By type",
+      "kind": "What it is about",
+      "reasonCode": "Reason",
+      "remark": "Remark",
+      "date": "Day",
+      "original": "Recorded so far",
+      "requested": "Requested",
+      "workTypeCode": "Work type",
+      "categoryCode": "{{task}} category",
+      "purposeCode": "Purpose",
+      "dueAt": "Due",
+      "assigneeName": "Done by",
+      "evidenceCount": "Files attached",
+      "customerName": "{{customer}}",
+      "plannedDate": "Planned day",
+      "value": "Value",
+      "periodKind": "Period",
+      "action": "What to do",
+      "number": "{{claim}} number",
+      "subject": "About",
+      "itemCount": "Number of expenses",
+      "violationCount": "Over the limit or against a rule",
+      "period": "Period",
+      "periodFrom": "From",
+      "periodTo": "To",
+      "amount": "Amount"
     },
     "facts": {
       "range": "{{from}} – {{to}}",
@@ -1583,6 +1613,24 @@
         "EXPIRED": "Ended",
         "REVOKED": "Withdrawn"
       }
+    },
+    "code": {
+      "kind": {
+        "WAITING": "Waiting work"
+      },
+      "periodKind": {
+        "MONTH": "Month",
+        "WEEK": "Week",
+        "DAY": "Day",
+        "RANGE": "Other period"
+      },
+      "action": {
+        "REASSIGN": "Give to another person",
+        "RESCHEDULE": "Move to another day",
+        "CARRY_FORWARD": "Carry forward"
+      },
+      "targetType": "Target",
+      "nothing": "Nothing recorded"
     }
   },
   "calendar": {

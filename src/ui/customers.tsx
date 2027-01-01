@@ -43,13 +43,18 @@ export function useMasters(keys: readonly string[]) {
     },
     [q.data, i18n.language],
   );
+  /** As labelOf, but null for a code without a name on this phone. */
+  const nameOf = useCallback((list: string, code: string | null | undefined): string | null => {
+    const m = code ? q.data?.[list]?.find((v) => v.code === code) : undefined;
+    return (m && label(m.labels, i18n.language)) || null;
+  }, [q.data, i18n.language]);
   /** Active values as chip options. */
   const options = useCallback(
     (list: string) => (q.data?.[list] ?? []).filter((v) => v.active !== false).map((v) => ({ value: v.code, label: label(v.labels, i18n.language, v.code) })),
     [q.data, i18n.language],
   );
   const values = useCallback((list: string) => (q.data?.[list] ?? []).filter((v) => v.active !== false), [q.data]);
-  return { ...q, labelOf, options, values };
+  return { ...q, labelOf, nameOf, options, values };
 }
 
 /** "Pending verification" / "Verified" / "Rejected" badge (workflow state label when the server sends one). */

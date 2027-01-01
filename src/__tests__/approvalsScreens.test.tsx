@@ -9,6 +9,7 @@ import { recordConflictLines } from '../ui/syncGroups';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as formEngine from '../core/forms/engine';
 import i18n, { formatDate, formatMoney, setTenantTerminology } from '../i18n';
+import { approvalTransitionText } from '../ui/approvals';
 import { warmUpReactNative } from '../testing/warmUp';
 import { actions, api, engine, migrateLegacyApprovals, repos, useApp } from '../core/app';
 import { demoBootstrap } from '../core/api/mockData';
@@ -891,5 +892,95 @@ describe('rows with their own lat / lng', () => {
   });
   it('conflict lines', () => {
     expect(JSON.stringify(recordConflictLines({ entityKey: 'asset', data: { stops: [{ lat: 1, lng: 2 }], lat: 4 } }, { data }, schema as never, 'en'))).not.toMatch(/NaN|undefined|object/);
+  });
+});
+
+// Emulator round of build 12, F3 (P11-M147): an approver read MISSED_CHECK_OUT, FORGOT_CHECK_OUT and "Details on the web".
+describe('codes of the server are said in words, never shown', () => {
+  const CODE = /[A-Z][A-Z0-9]*_[A-Z0-9_]+/;
+  const NAMES: Record<string, Record<string, { en: string; hi: string; mr: string }>> = {
+    attendance_correction_reason: { FORGOT_CHECK_OUT: { en: 'Forgot to check out', hi: 'चेक-आउट भूल गए', mr: 'चेक-आउट विसरलो' } },
+    work_type: { FIELD_WORK: { en: 'Field', hi: 'फ़ील्ड', mr: 'फील्ड' } },
+    task_category: { SHOP_AUDIT: { en: 'Shop audit', hi: 'दुकान जाँच', mr: 'दुकान तपासणी' } },
+    target_type: { ORDER_VALUE: { en: 'Order value', hi: 'ऑर्डर मूल्य', mr: 'ऑर्डर मूल्य' } },
+  };
+  const open = async (entityKey: string, data: Record<string, unknown>, title = 'Rahul Patil') => {
+    jest.spyOn(repos.masters, 'list').mockImplementation(async (k: string) => Object.entries(NAMES[k] ?? {}).map(([code, labels]) => ({ id: code, listKey: k, code, labels, active: true })) as never);
+    const d = { ...detail, title, entityKey, entityLabels: {}, record: { ...detail.record!, entityKey, data, title }, form: null } as ApprovalDetail;
+    jest.spyOn(repos.approvals, 'get').mockResolvedValue({ summary: summaryOf(d), detail: d, box: 'mine', fetchedAt: 1 });
+    jest.spyOn(actions, 'approvalDetail').mockResolvedValue({ detail: d });
+    await render(<ApprovalDetailScreen />);
+    const box = await screen.findByTestId('approval-record-summary');
+    await act(async () => undefined);
+    return box;
+  };
+  const CORRECTION = {
+    userId: 'u-1', userName: 'Rahul Patil', date: '2026-12-29', periodStart: '2026-12-29', periodEnd: '2026-12-29', kind: 'MISSED_CHECK_OUT', reasonCode: 'FORGOT_CHECK_OUT',
+    requestedCheckInAt: null, requestedCheckOutAt: '2026-12-29T12:40:00.000Z', workTypeCode: null,
+    requested: { checkInAt: null, checkOutAt: '2026-12-29T12:40:00.000Z', workTypeCode: null },
+    original: { checkInAt: '2026-12-29T03:35:00.000Z', checkOutAt: null, workTypeCode: 'FIELD_WORK', statusCode: 'MISSING_CHECK_OUT' }, remark: 'Battery empty',
+  };
+
+  it.each(LANGS)('a correction (%s): kind and reason in words, recorded and requested times said here', async (lng) => {
+    await setLang(lng);
+    const box = await open('attendance_correction', CORRECTION);
+    expect(box).not.toHaveTextContent(CODE);
+    expect(box).not.toHaveTextContent(contains(tr('approvals.moreOnWeb')));
+    expect(screen.getByTestId('approval-record-kind')).toHaveTextContent(contains(tr('approvals.facts.kind.MISSED_CHECK_OUT')));
+    expect(screen.getByTestId('approval-record-reasonCode')).toHaveTextContent(contains(NAMES.attendance_correction_reason!.FORGOT_CHECK_OUT![lng]));
+    const original = screen.getByTestId('approval-record-original');
+    expect(original).toHaveTextContent(/9:05|09:05/);
+    expect(original).toHaveTextContent(contains(NAMES.work_type!.FIELD_WORK![lng]));
+    expect(original).not.toHaveTextContent(contains(tr('correction.outTime')));
+    expect(screen.getByTestId('approval-record-requested')).toHaveTextContent(/6:10|18:10/);
+    for (const again of ['requestedCheckInAt', 'requestedCheckOutAt', 'workTypeCode']) expect(screen.queryByTestId(`approval-record-${again}`)).toBeNull();
+    expect(screen.getByTestId('approval-record-remark')).toHaveTextContent(/Battery empty/);
+  });
+
+  it.each(LANGS)('a code this app has no name for (%s): said as that, nothing recorded is said too', async (lng) => {
+    await setLang(lng);
+    const box = await open('attendance_correction', { ...CORRECTION, kind: 'NEW_KIND', reasonCode: 'NEW_REASON', something: 'NEW_THING', original: { checkInAt: null, checkOutAt: null, workTypeCode: null, statusCode: null } });
+    expect(box).not.toHaveTextContent(CODE);
+    for (const k of ['kind', 'reasonCode', 'something']) expect(screen.getByTestId(`approval-record-${k}`)).toHaveTextContent(contains(tr('common.unknownCode')));
+    expect(screen.getByTestId('approval-record-original')).toHaveTextContent(contains(tr('approvals.code.nothing')));
+  });
+
+  it.each([
+    ['task', { title: 'Check shelf', categoryCode: 'SHOP_AUDIT', evidenceCount: 2 }, 'categoryCode', 'Shop audit'],
+    ['target', { typeCode: 'ORDER_VALUE', value: 500, periodKind: 'MONTH' }, 'typeCode', 'Order value'],
+    ['target', { typeCode: 'ORDER_VALUE', value: 500, periodKind: 'MONTH' }, 'periodKind', 'Month'],
+    ['carry_forward', { action: 'CARRY_FORWARD', date: '2026-12-31', kind: 'PRESENT_NO_VISIT', reason: 'NO_CHECK_IN', remark: null }, 'action', 'Carry forward'],
+    ['carry_forward', { action: 'CARRY_FORWARD', date: '2026-12-31', kind: 'PRESENT_NO_VISIT', reason: 'NO_CHECK_IN', remark: null }, 'reason', 'No check-in'],
+    ['carry_forward', { action: 'REASSIGN', date: '2026-12-31', kind: 'WAITING', reason: 'X_Y', remark: null }, 'kind', 'Waiting work'],
+  ])('%s: %j', async (entity, data, key, words) => {
+    const box = await open(entity, data);
+    expect(box).not.toHaveTextContent(CODE);
+    expect(screen.getByTestId(`approval-record-${key}`)).toHaveTextContent(contains(words));
+  });
+
+  it('the title of a target names its type; what somebody typed in a record of the organization stays', async () => {
+    await open('target', { typeCode: 'ORDER_VALUE', value: 500 }, 'ORDER_VALUE Jan 2027');
+    expect(screen.queryByText(/ORDER_VALUE/)).toBeNull();
+    expect(screen.getAllByText(/Order value Jan 2027/).length).toBeGreaterThan(0);
+    await screen.unmount();
+    expect(await open('asset', { serial: 'SN_4471' })).toHaveTextContent(/SN_4471/);
+  });
+
+  it('an unknown status, step of the history or fact has no code either', async () => {
+    const { approvalStatusLabel, historyActionLabel, approverReasonText } = jest.requireActual('../ui/approvals') as typeof import('../ui/approvals');
+    const { approvalFactParts } = jest.requireActual('../core/approvals') as typeof import('../core/approvals');
+    const unknown = tr('common.unknownCode');
+    expect([approvalStatusLabel(i18n.t, 'ON_HOLD'), historyActionLabel(i18n.t, 'PUT_ON_HOLD')]).toEqual([unknown, unknown]);
+    expect(approverReasonText(i18n.t, { code: 'ROLE_AT_ANCESTOR', params: { roleKey: 'AREA_HEAD', nodeName: 'Pune' } } as never)).not.toMatch(CODE);
+    const none = { number: null, leaveTypeCode: null, categoryCode: null, purposeCode: null, kindCode: null, from: null, to: null, date: null, days: null, dueAt: null };
+    const fmt = { date: (d: string) => d, dateTime: (d: string) => d, master: () => null, t: (k: string, o?: Record<string, unknown>) => i18n.t(k, o) };
+    for (const k of ['leaveTypeCode', 'categoryCode', 'purposeCode', 'kindCode']) expect(approvalFactParts({ ...none, [k]: 'NEW_CODE' } as never, fmt as never)).toEqual([unknown]);
+  });
+  it.each(['en', 'hi', 'mr'])('a record type that came back as its key (%s) is not shown as the key', async (lang) => {
+    await i18n.changeLanguage(lang);
+    const said = approvalTransitionText(i18n.t, { entity: 'shop_audit', action: 'Submit', from: null, to: null } as never);
+    expect(said).not.toContain('shop_audit');
+    expect(said).toContain(i18n.t('common.unknownCode'));
+    await i18n.changeLanguage('en');
   });
 });

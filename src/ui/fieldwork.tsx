@@ -106,9 +106,11 @@ const CATEGORY_TONE: Record<string, 'neutral' | 'success' | 'warning' | 'danger'
 
 /** A record's workflow status: tenant labels in the user's language, else the code. */
 export function StatusPill({ code, labels, category, testID }: { code: string; labels?: Labels | Record<string, string> | null; category?: string | null; testID?: string }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!code) return null;
-  return <Pill testID={testID} label={labelOf(labels ?? undefined, i18n.language, code)} tone={CATEGORY_TONE[category ?? ''] ?? 'neutral'} />;
+  // P11-M147: the tenant's name, else the phone's word for a state of its own, never the code
+  const name = labelOf(labels ?? undefined, i18n.language) || t([`status.${code}`, `approvals.status.${code}`], { defaultValue: t('common.unknownCode') });
+  return <Pill testID={testID} label={name} tone={CATEGORY_TONE[category ?? ''] ?? 'neutral'} />;
 }
 
 /**

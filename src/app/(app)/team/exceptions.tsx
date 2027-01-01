@@ -74,8 +74,8 @@ export function ExceptionCard({ x, lang }: { x: ExceptionRow; lang: string }) {
   return (
     <Card testID={`exception-${x.id}`} onPress={() => router.push({ pathname: '/(app)/team/exception/[id]', params: { id: x.id } })}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: x.kind })}</Body>
-        <Pill label={t(`teamExceptions.status.${x.status}`, { defaultValue: x.status })} tone={x.status === 'OPEN' ? 'warning' : 'neutral'} />
+        <Body style={{ fontWeight: '700' }}>{t(`teamExceptions.kind.${x.kind}`, { defaultValue: t('common.unknownCode') })}</Body>
+        <Pill label={t(`teamExceptions.status.${x.status}`, { defaultValue: t('common.unknownCode') })} tone={x.status === 'OPEN' ? 'warning' : 'neutral'} />
       </Row>
       <Body>{[x.userName, x.customerName].filter(Boolean).join(' · ')}</Body>
       <Body muted>{formatDateValue(x.date, lang)}</Body>

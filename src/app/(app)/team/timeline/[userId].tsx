@@ -92,7 +92,7 @@ function Entry({ e, i }: { e: TimelineEntry; i: number }) {
     case 'gap':
       return (
         <Card testID={`timeline-entry-${i}`}>
-          <Pill icon="warning" tone="warning" label={t(`team.timeline.gap.${e.reason}`, { defaultValue: e.reason })} />
+          <Pill icon="warning" tone="warning" label={t(`team.timeline.gap.${e.reason}`, { defaultValue: t('common.unknownCode') })} />
           <Body muted>{`${time(e.at)} – ${time(e.to)}`}</Body>
         </Card>
       );

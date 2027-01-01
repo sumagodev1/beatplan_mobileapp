@@ -14,7 +14,8 @@ import { masterOptions, migrate } from '../../../core/forms/engine';
 import { ApiError } from '../../../core/api/types';
 import { validationIssues } from '../../../core/api/errorText';
 import type { FormSchema, MasterOption } from '../../../core/forms/types';
-import { formatClock, formatCount, formatDate, formatDateTime } from '../../../i18n';
+import { formatClock, formatCount, formatDate, formatDateTime, formatTime } from '../../../i18n';
+import { orgDayOf, orgTimeZone } from '../../../core/orgTime';
 import { MASTER_LIST } from '../../../core/masterLists';
 import { useMasters } from '../../../ui/customers';
 import { codeWords } from '../../../core/workflow/workflow';
@@ -29,7 +30,7 @@ import { ModuleGate } from '../../../ui/moduleGate';
 import { AllowedGate } from '../../../ui/permissionGate';
 import { spacing, useTheme } from '../../../ui/theme';
 import { Sheet } from '../../../ui/forms/pickers';
-import { PersonPicker, useOpKey } from '../../../ui/team';
+import { PersonPicker, useOpKey, useReasonLabel } from '../../../ui/team';
 import { approvalStatusLabel, approvalTransitionText, approverReasonText, historyActionLabel, roleLabelFrom, useApprovalText, useLegacyApprovalNotes } from '../../../ui/approvals';
 
 export default function ApprovalDetailRoute() {
@@ -304,7 +305,7 @@ function ApprovalDetailScreen() {
     <Screen testID="approval-screen" header={header} footer={footer}>
       {legacyNote ? (
         <Card testID="approval-legacy-note">
-          <Body>{t('approvals.legacy.one', { action: t(`approvals.action.${legacyNote.action}`, { defaultValue: legacyNote.action }), when: formatDateTime(legacyNote.decidedAt, i18n.language) })}</Body>
+          <Body>{t('approvals.legacy.one', { action: t(`approvals.action.${legacyNote.action}`, { defaultValue: t('common.unknownCode') }), when: formatDateTime(legacyNote.decidedAt, i18n.language) })}</Body>
         </Card>
       ) : null}
       {outcome ? <OutcomeCard outcome={outcome} /> : null}
@@ -424,14 +425,22 @@ const STACK_FONT_SCALE = 1.4;
 /** Record values without their form (MM3): labels where known, values formatted, no raw JSON. */
 /** Snapshot keys that only repeat another row (the approval period copies; a leave's `amount` = its days). */
 const DUPLICATE_ROWS: Record<string, readonly string[]> = { '*': ['periodStart', 'periodEnd', 'periodLabel', 'userName'], leave_request: ['amount'] };
+/** What an approval can carry as a code (snapshots of the server's core records): its list of names, or its texts. */
+const CODE_LISTS: Record<string, string> = { reasonCode: MASTER_LIST.attendanceCorrectionReason, workTypeCode: MASTER_LIST.workType, categoryCode: MASTER_LIST.taskCategory, purposeCode: MASTER_LIST.visitPurpose };
+const CODE_TEXTS: Record<string, string> = { periodKind: 'approvals.code.periodKind', action: 'approvals.code.action' };
+const KIND_TEXTS: Record<string, string> = { attendance_correction: 'approvals.facts.kind', carry_forward: 'teamExceptions.kind' };
+const CORE_RECORDS = new Set(['attendance_correction', 'leave_request', 'expense_claim', 'task', 'visit', 'customer_verification', 'target', 'carry_forward', 'plan', 'plan_change']);
+/** A correction's `requested` says these again. */
+const REQUESTED_TWICE = new Set(['requestedCheckInAt', 'requestedCheckOutAt', 'workTypeCode']);
 const LEAVE_FIGURES = new Set(['balanceAfter', 'balanceAvailable']);
 
-const EXPENSE_TYPE_LIST = [MASTER_LIST.expenseType];
+const SUMMARY_LISTS = [MASTER_LIST.expenseType, MASTER_LIST.targetType, ...Object.values(CODE_LISTS)];
 function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, unknown>; rawSchema: unknown; entityKey: string }) {
   const { t, i18n } = useTranslation();
   const text = useApprovalText();
+  const zone = orgTimeZone(useApp((s) => s.bootstrap));
   const dup = new Set([...(DUPLICATE_ROWS['*'] ?? []), ...(DUPLICATE_ROWS[entityKey] ?? [])]);
-  const expenseTypes = useMasters(EXPENSE_TYPE_LIST);
+  const expenseTypes = useMasters(SUMMARY_LISTS);
   const typeLabel = (code: string) => {
     const l = expenseTypes.labelOf(MASTER_LIST.expenseType, code);
     return l && l !== code ? l : codeWords(code);
@@ -450,10 +459,38 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
     });
     return parts.every((x): x is string => x !== null) ? parts.join(', ') : null;
   };
+  const reasonText = useReasonLabel();
+  /**
+   * P11-M147: a code of the server in words. Only for its own records: in a record of the organization's own form a
+   * text like "SN_4471" may be what somebody typed. Without a name here the person is told so, never shown the code.
+   */
+  const codeText = (k: string, v: string): string | null => {
+    if (!CORE_RECORDS.has(entityKey)) return null;
+    const text = (base: string) => (i18n.exists(`${base}.${v}`) ? t(`${base}.${v}`) : null);
+    const list = entityKey === 'target' && k === 'typeCode' ? MASTER_LIST.targetType : CODE_LISTS[k];
+    if (list) return expenseTypes.nameOf(list, v) ?? t('common.unknownCode');
+    if (k === 'kind') return text(KIND_TEXTS[entityKey] ?? '') ?? text('approvals.code.kind') ?? t('common.unknownCode');
+    if (CODE_TEXTS[k]) return text(CODE_TEXTS[k]) ?? t('common.unknownCode');
+    if (entityKey === 'carry_forward' && k === 'reason') return reasonText(v);
+    return isCode(v) ? t('common.unknownCode') : null;
+  };
+  /** Times and work type of a correction, as recorded and as asked for ("Check-in time: 9:05 · Work type: Office"). */
+  const dayText = (v: unknown): string | null => {
+    if (entityKey !== 'attendance_correction' || !v || typeof v !== 'object') return null;
+    const d = v as { checkInAt?: unknown; checkOutAt?: unknown; workTypeCode?: unknown };
+    const time = (x: unknown) => (typeof x !== 'string' ? null : orgDayOf(zone, new Date(x)) === data.date ? formatTime(x, i18n.language) : formatDateTime(x, i18n.language));
+    const parts = [
+      [t('correction.inTime'), time(d.checkInAt)],
+      [t('correction.outTime'), time(d.checkOutAt)],
+      [t('correction.workType'), typeof d.workTypeCode === 'string' ? codeText('workTypeCode', d.workTypeCode) : null],
+    ].filter(([, x]) => x).map(([name, x]) => `${name}: ${x}`);
+    return parts.join(' · ') || t('approvals.code.nothing');
+  };
+  const hasRequested = !!data.requested && typeof data.requested === 'object';
   const rows = recordSummary(data, rawSchema, i18n.language, t, {
     // PHASE11 13.L1: "days not added yet" only when there are some
-    hide: (k) => dup.has(k) || (entityKey === 'leave_request' && ((k === 'balanceExpected' && data.balanceExpected !== true) || k === 'yearStartMonth')),
-    label: (k) => (i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
+    hide: (k) => dup.has(k) || (entityKey === 'attendance_correction' && hasRequested && REQUESTED_TWICE.has(k)) || (entityKey === 'leave_request' && ((k === 'balanceExpected' && data.balanceExpected !== true) || k === 'yearStartMonth')),
+    label: (k) => (k === 'typeCode' && entityKey === 'target' ? t('approvals.code.targetType') : i18n.exists(`approvals.field.${k}`) ? t(`approvals.field.${k}`) : null),
     value: (k, v) =>
       k === 'typeCode' && entityKey === 'leave_request' && typeof v === 'string'
         ? text.leaveType(v)
@@ -467,6 +504,10 @@ function RecordSummary({ data, rawSchema, entityKey }: { data: Record<string, un
           ? byTypeList(v)
         : (k === 'totalAmount' || k === 'amount') && typeof v === 'number' && typeof data.currency === 'string'
           ? text.amount({ value: v, currency: data.currency })
+        : (k === 'original' || k === 'requested') && dayText(v) !== null
+          ? dayText(v)
+        : typeof v === 'string'
+          ? codeText(k, v)
           : null,
     // Simulator round 5 L6: a claim's amounts by expense type ("TA / DA: ₹1,200, Lodging: ₹3,000").
     entry: (_k, code, v) =>

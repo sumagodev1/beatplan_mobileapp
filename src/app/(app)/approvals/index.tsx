@@ -158,7 +158,7 @@ function ApprovalsInbox() {
                 <Body>{t('approvals.legacy.body')}</Body>
                 {legacy.notes.map((n) => (
                   <Body key={`${n.requestId}-${n.decidedAt}`} muted>
-                    {t('approvals.legacy.item', { action: t(`approvals.action.${n.action}`, { defaultValue: n.action }), title: n.title ?? n.requestId.slice(0, 8), when: formatDateTime(n.decidedAt, i18n.language) })}
+                    {t('approvals.legacy.item', { action: t(`approvals.action.${n.action}`, { defaultValue: t('common.unknownCode') }), title: n.title ?? n.requestId.slice(0, 8), when: formatDateTime(n.decidedAt, i18n.language) })}
                   </Body>
                 ))}
                 <Button testID="approvals-legacy-dismiss" title={t('approvals.legacy.dismiss')} variant="secondary" onPress={() => void legacy.dismiss()} />

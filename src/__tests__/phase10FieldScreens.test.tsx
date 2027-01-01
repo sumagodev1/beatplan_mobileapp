@@ -290,6 +290,17 @@ describe('states and behaviour', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledWith('k1'));
     expect(screen.queryByTestId('correction-cancel-k2')).toBeNull();
   });
+  it('P11-M147: history and corrections show no code, also for a state, kind or reason this app does not know', async () => {
+    const server = jest.spyOn(actions, 'myCorrections').mockResolvedValue(cached([{ ...CORR[0]!, kind: 'NEW_KIND', reasonCode: 'NEW_REASON', reasonLabels: null, status: 'ON_HOLD', statusLabels: null }]) as never);
+    jest.spyOn(actions, 'attendanceHistory').mockResolvedValue(cached([{ ...DAYS[0]!, statusCode: 'HALF_DAY_NEW', statusLabels: null }]) as never);
+    await render(<History />);
+    expect(await screen.findByTestId('history-day-2026-12-21')).not.toHaveTextContent(/HALF_DAY_NEW/);
+    fireEvent.press(screen.getByTestId('history-tab-corrections'));
+    const card = await screen.findByTestId('correction-k1');
+    expect(card).not.toHaveTextContent(/[A-Z]+_[A-Z]+/);
+    expect(card).toHaveTextContent(new RegExp(i18n.t('common.unknownCode')));
+    server.mockRestore();
+  });
   it('history: next month disabled at the current month; previous loads the month before', async () => {
     const hist = jest.spyOn(actions, 'attendanceHistory');
     render(<History />);

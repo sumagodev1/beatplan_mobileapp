@@ -96,7 +96,7 @@ function Replanning() {
         <Card testID="replanning-facts">
           <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <Body style={{ fontWeight: '700' }}>{`${formatDateValue(ev.fromDate, i18n.language)} – ${formatDateValue(ev.toDate, i18n.language)}`}</Body>
-            <Pill testID="replanning-status" label={t(`replanning.status.${ev.status}`, { defaultValue: ev.status })} tone={isOpen ? 'warning' : 'neutral'} />
+            <Pill testID="replanning-status" label={t(`replanning.status.${ev.status}`, { defaultValue: t('common.unknownCode') })} tone={isOpen ? 'warning' : 'neutral'} />
           </Row>
           {ev.reason ? <Body muted>{reasonLabel(ev.reason)}</Body> : null}
           <Body>{t('replanning.counts', { open: ev.openCount, total: ev.affectedCount })}</Body>

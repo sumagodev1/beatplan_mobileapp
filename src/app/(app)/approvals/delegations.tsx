@@ -77,7 +77,7 @@ function Delegations() {
       <Card key={d.id} testID={`delegation-${d.id}`}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <Body style={{ fontWeight: '700' }}>{d.to.name}</Body>
-          <Pill label={t(`approvals.delegations.status.${d.status}`, { defaultValue: d.status })} tone={d.status === 'ACTIVE' ? 'success' : 'neutral'} />
+          <Pill label={t(`approvals.delegations.status.${d.status}`, { defaultValue: t('common.unknownCode') })} tone={d.status === 'ACTIVE' ? 'success' : 'neutral'} />
         </Row>
         <Body muted>{`${formatDateValue(d.startsOn, i18n.language)} – ${formatDateValue(d.endsOn, i18n.language)}`}</Body>
         {d.reason ? <Body muted>{d.reason}</Body> : null}

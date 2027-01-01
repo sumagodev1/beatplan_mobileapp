@@ -73,7 +73,7 @@ export function usePolling(reload: () => unknown, ms = 60_000) {
 const ATT_TONE = { NOT_CHECKED_IN: 'neutral', CHECKED_IN: 'success', ON_BREAK: 'warning', CHECKED_OUT: 'info' } as const;
 export function AttendancePill({ state, testID }: { state: string; testID?: string }) {
   const { t } = useTranslation();
-  return <Pill testID={testID} icon="attendance" label={t(`team.att.${state}`, { defaultValue: state })} tone={ATT_TONE[state as keyof typeof ATT_TONE] ?? 'neutral'} />;
+  return <Pill testID={testID} icon="attendance" label={t(`team.att.${state}`, { defaultValue: t('common.unknownCode') })} tone={ATT_TONE[state as keyof typeof ATT_TONE] ?? 'neutral'} />;
 }
 const TRACK_TONE = { LIVE: 'success', STALE: 'warning', OFFLINE: 'danger', GPS_OFF: 'danger', NOT_TRACKING: 'neutral' } as const;
 /**
@@ -94,7 +94,7 @@ export function useSeenText() {
 
 export function TrackingPill({ status, testID }: { status: string; testID?: string }) {
   const { t } = useTranslation();
-  return <Pill testID={testID} icon="location" label={t(`team.track.${status}`, { defaultValue: status })} tone={TRACK_TONE[status as keyof typeof TRACK_TONE] ?? 'neutral'} />;
+  return <Pill testID={testID} icon="location" label={t(`team.track.${status}`, { defaultValue: t('common.unknownCode') })} tone={TRACK_TONE[status as keyof typeof TRACK_TONE] ?? 'neutral'} />;
 }
 
 /**

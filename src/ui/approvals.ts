@@ -8,14 +8,14 @@ import { label as labelOf } from '../core/workflow/workflow';
 import { formatDate, formatDateTime, formatMoney } from '../i18n';
 import { useLocalQuery } from './hooks';
 
-/** Request / step / approver status label: known statuses are translated, an unknown (newer) one shows its code. */
+/** Request / step / approver status label: known statuses are translated; an unknown (newer) one is said as that, never by its code. */
 export function approvalStatusLabel(t: TFunction, status: string): string {
-  return t(`approvals.status.${status}`, { defaultValue: status });
+  return t(`approvals.status.${status}`, { defaultValue: t('common.unknownCode') });
 }
 
-/** History action label (SUBMIT, APPROVE, … REROUTE); an unknown action shows its code. */
+/** History action label (SUBMIT, APPROVE, … REROUTE); an unknown action is said as that. */
 export function historyActionLabel(t: TFunction, action: string): string {
-  return t(`approvals.historyAction.${action}`, { defaultValue: action });
+  return t(`approvals.historyAction.${action}`, { defaultValue: t('common.unknownCode') });
 }
 
 /** Role key → the tenant's role name (from the bootstrap roles the phone knows); null when unknown. */
@@ -28,7 +28,7 @@ export function roleLabelFrom(roles: readonly { key: string; name: string }[] | 
 /**
  * Why a person is an approver (§11.6 ApproverReason): the sentence comes from the code + params. REROUTED wraps the
  * previous reason; an unknown code falls back to the generic text. The role is shown by NAME (review L7): the server's
- * `roleName` param, else the name the phone knows for that key, the raw key only as the last resort.
+ * `roleName` param, else the name the phone knows for that key; never the raw key.
  */
 export function approverReasonText(t: TFunction, reason: ApproverReason | null | undefined, roleLabel?: RoleLabel, depth = 0): string {
   if (!reason?.code) return '';
@@ -36,15 +36,15 @@ export function approverReasonText(t: TFunction, reason: ApproverReason | null |
   const s = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
   if (reason.code === 'REROUTED' && depth < 3) {
     const prev = p.previous && typeof p.previous === 'object' ? approverReasonText(t, p.previous as ApproverReason, roleLabel, depth + 1) : '';
-    const cause = t(`approvals.rerouteCause.${s('cause')}`, { defaultValue: s('cause') });
+    const cause = t(`approvals.rerouteCause.${s('cause')}`, { defaultValue: t('common.unknownCode') });
     return t('approvals.approverReason.REROUTED', { cause, previous: prev });
   }
   return t(`approvals.approverReason.${reason.code}`, {
     defaultValue: t('approvals.approverReason.OTHER'),
     levels: s('levels'),
     node: s('nodeName'),
-    role: s('roleName') || (s('roleKey') ? roleLabel?.(s('roleKey')) : null) || s('roleKey'),
-    to: s('to') ? t(`approvals.escalateTo.${s('to')}`, { defaultValue: s('to') }) : '',
+    role: s('roleName') || (s('roleKey') ? roleLabel?.(s('roleKey')) : null) || (s('roleKey') ? t('common.unknownCode') : ''),
+    to: s('to') ? t(`approvals.escalateTo.${s('to')}`, { defaultValue: t('common.unknownCode') }) : '',
   });
 }
 
@@ -61,7 +61,7 @@ const CORE_ENTITY_KEYS = ['plan', 'plan_change', 'target', 'carry_forward'];
 export function approvalTransitionText(t: TFunction, d0: ApprovalDisplay): string {
   // Simulator run L1: no server label (the raw key came back) → the phone's own word for the core record type.
   const raw = /^[a-z][a-z0-9_]*$/.test(d0.entity);
-  const d = CORE_ENTITY_KEYS.includes(d0.entity) || raw ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`, { defaultValue: d0.entity }) } : d0;
+  const d = CORE_ENTITY_KEYS.includes(d0.entity) || raw ? { ...d0, entity: t(`approvals.coreEntity.${d0.entity}`, { defaultValue: d0.entity.includes('_') ? t('common.unknownCode') : d0.entity }) } : d0;
   // Simulator low: "Submitted → Submitted" says nothing — a transition to the same state shows the short form.
   return d.from && d.to && d.from !== d.to ? t('approvals.what', { entity: d.entity, action: d.action, from: d.from, to: d.to }) : t('approvals.whatShort', { entity: d.entity, action: d.action });
 }
@@ -71,7 +71,7 @@ export function useApprovalText() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { data: masters } = useLocalQuery(async () => {
-    const lists = [MASTER_LIST.leaveType, MASTER_LIST.taskCategory, MASTER_LIST.visitPurpose] as const;
+    const lists = [MASTER_LIST.leaveType, MASTER_LIST.taskCategory, MASTER_LIST.visitPurpose, MASTER_LIST.targetType] as const;
     const rows = await Promise.all(lists.map((l) => repos.masters.list(l, { includeInactive: true })));
     return new Map(lists.map((l, k) => [l as string, rows[k] ?? []]));
   }, []);
@@ -90,7 +90,7 @@ export function useApprovalText() {
     // Sim run 2 L8: with facts the server's title still carried raw values ("CASUAL · 2026-12-30–2026-12-30"), so it
     // is made readable in every case.
     title: (a: Pick<ApprovalSummary, 'title' | 'entityKey' | 'facts'>, fallbackTitle: string) =>
-      readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType, week: (monday) => t('approvals.facts.weekOf', { date: formatDate(monday, lang) }) }),
+      readableApprovalTitle(fallbackTitle, a.entityKey, { date: (d) => formatDate(d, lang), leaveType, targetType: (c) => master(MASTER_LIST.targetType, c) ?? t('approvals.code.targetType'), week: (monday) => t('approvals.facts.weekOf', { date: formatDate(monday, lang) }) }),
     /**
      * Facts line ("Casual · 29/12/2026 · 1 day"); null = no facts. `shownTitle`: what the heading already says (simulator
      * round 3: the claim number was shown twice) — parts in it are left out.
