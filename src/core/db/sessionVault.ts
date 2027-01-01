@@ -53,10 +53,14 @@ export const sessionVault = {
     await db.runAsync('INSERT OR REPLACE INTO session_vault (key, value) VALUES (?, ?)', [key, value]);
   },
   setJSON: (key: string, value: unknown) => sessionVault.setRaw(key, JSON.stringify(value)),
-  /** Removes every key that starts with one of these (LIKE is not used: "_" and "%" would be wildcards). Throws when it cannot. */
-  async removeStartingWith(prefixes: readonly string[]): Promise<void> {
+  /**
+   * Removes every key that starts with one of `prefixes` (LIKE is not used: "_" and "%" would be wildcards) and the
+   * `keys` named in full. Throws when it cannot. One statement: what is written after the call is never taken by it.
+   */
+  async removeStartingWith(prefixes: readonly string[], keys: readonly string[] = []): Promise<void> {
     const db = await getDb();
-    for (const p of prefixes) await db.runAsync('DELETE FROM session_vault WHERE substr(key, 1, ?) = ?', [p.length, p]);
+    const where = [...prefixes.map(() => 'substr(key, 1, ?) = ?'), ...keys.map(() => 'key = ?')].join(' OR ');
+    if (where) await db.runAsync(`DELETE FROM session_vault WHERE ${where}`, [...prefixes.flatMap((p) => [p.length, p]), ...keys]);
   },
   /** Removes the vault row and any legacy plain copy. Never throws (sign-out must always finish). */
   async remove(key: string): Promise<void> {

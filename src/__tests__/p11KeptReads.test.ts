@@ -8,7 +8,9 @@ import { getDb } from '../core/db/database';
 import { sessionVault } from '../core/db/sessionVault';
 import { KEYS, kv } from '../core/storage';
 import { TARGETS_CACHE_KEY } from '../core/targets';
-import { trackingStore } from '../core/tracking/sink';
+import { ApiError } from '../core/api/types';
+import { APPROVAL_INBOX_PERMISSIONS } from '../core/authz';
+import { trackingBuffer, trackingStore } from '../core/tracking/sink';
 import { queueAs, queuedEntry } from '../testing/queued';
 import { FakeSQLiteDatabase } from '../testing/nodeSqlite';
 import { stopApp } from '../testing/stopApp';
@@ -164,4 +166,142 @@ it('after signing in again the definitions are read again by themselves (needed 
   await actions.syncNow(true);
   await settle(300);
   expect(await copies()).toContain('field.read.v1:entities');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Audit 2027-01-01 (M3): the kinds of kept answers that came after 1d5eb37, and the hold and pause of P11-M142.
+// ---------------------------------------------------------------------------------------------------------------------
+/** Answers kept under a name of their own: the inbox (with the notice about a target), names of states, who I am, … */
+const OWN_NAMES = [KEYS.notificationsCache, KEYS.bootstrap, KEYS.me, KEYS.trackingConfig, KEYS.routeSharing];
+const ownNames = async () => (await keys()).filter((k) => (OWN_NAMES as string[]).includes(k)).sort();
+const NOTICE = { id: 'n-target', eventCode: 'target.shortfall', title: 'Target falls behind', body: 'Asha: 40 of 120 km', createdAt: T, readAt: null };
+const MISMATCH = new ApiError('PERSON_MISMATCH', 'This work belongs to another person', false, undefined, 409);
+
+/** Every kept answer of this build, the way the app keeps it; the names say which one stayed if one does. */
+async function keepEverything() {
+  const month = '2026-12';
+  const date = '2026-12-30';
+  const boot = useApp.getState().bootstrap!;
+  const perms = [...new Set([...boot.permissions, 'dashboard.team.view', 'team.live.view', 'gps.live.view', 'gps.timeline.view', 'target.view', ...APPROVAL_INBOX_PERMISSIONS])];
+  useApp.setState({ bootstrap: { ...boot, permissions: perms } });
+  const me = useApp.getState().me!.user.id;
+  const real = {
+    teamFigures: 'teamFigures:', calendar: 'calendar:', layerMap: 'layerMap:', liveTracking: 'liveTracking', teamLive: 'teamLive', teamSummary: 'teamSummary', approvalCount: 'approvalCount',
+  };
+  const a = (v: unknown) => async () => v as never;
+  jest.spyOn(api, 'kpiValues').mockImplementation(a({ items: [] }));
+  jest.spyOn(api, 'calendar').mockImplementation(a({ days: [] }));
+  jest.spyOn(api, 'layerMap').mockImplementation(a({ layers: [] }));
+  for (const k of ['liveTracking', 'teamLive', 'teamSummary', 'approvalCount'] as const) jest.spyOn(api, k).mockImplementation(a({}));
+  await actions.teamFigures({ period: 'THIS_MONTH', teamId: null } as never);
+  await actions.calendar(month, null);
+  await actions.layerMap(['customers'] as never, date, me);
+  await actions.liveTracking();
+  await actions.teamLive();
+  await actions.teamSummary();
+  await actions.approvalCount();
+  await sessionVault.setJSON(KEYS.notificationsCache, [NOTICE]);
+  await sessionVault.setJSON(KEYS.trackingConfig, { enabled: false });
+  await sessionVault.setJSON(KEYS.routeSharing, { accepted: false });
+  return { families: Object.values(real) };
+}
+
+it.each([
+  ['"sign in again" from the lock screen', lockAgain],
+  ['device revoked without a wipe', () => actions.handleDeviceRevoked(false)],
+  ['sign-out', () => actions.logout(true)],
+] as const)('%s: figures, calendar, map, team, the notice about a target and the names of states go', async (_n, end) => {
+  const { families } = await keepEverything();
+  const before = await copies();
+  for (const f of families) expect([f, before.some((k) => k.startsWith(`field.read.v1:${f}`))]).toEqual([f, true]);
+  expect(await ownNames()).toEqual([...OWN_NAMES].sort());
+  await end();
+  expect(await copies()).toEqual([]);
+  expect(await ownNames()).toEqual([]);
+});
+
+it('a storage that refuses every removal: inbox, names of states and who I was go at the next start too', async () => {
+  const kept = await fill();
+  await sessionVault.setJSON(KEYS.notificationsCache, [NOTICE]);
+  const run = FakeSQLiteDatabase.prototype.runAsync;
+  const spy = jest.spyOn(FakeSQLiteDatabase.prototype, 'runAsync').mockImplementation(function (this: FakeSQLiteDatabase, ...a: Parameters<typeof run>) {
+    return /DELETE FROM session_vault/.test(a[0]) ? Promise.reject(new Error('database is locked')) : run.apply(this, a);
+  } as typeof run);
+  await lockAgain();
+  expect(useApp.getState().session).toBe('signedOut');
+  expect(await ownNames()).toEqual(expect.arrayContaining([KEYS.notificationsCache, KEYS.bootstrap, KEYS.me]));
+  spy.mockRestore();
+  actions.dispose();
+  await actions.start();
+  expect(useApp.getState().session).toBe('signedOut');
+  expect(await ownNames()).toEqual([]);
+  expect(await copies()).toEqual([]);
+  await kept();
+});
+
+it('…and the repeated removal at the sign-in leaves what that sign-in keeps', async () => {
+  await fill();
+  const spy = refuseRemoval(() => Promise.reject(new Error('database is locked')));
+  await lockAgain();
+  spy.mockRestore();
+  await signIn();
+  expect(await ownNames()).toEqual(expect.arrayContaining([KEYS.bootstrap, KEYS.me]));
+  expect(await kv.getItem(KEYS.readsToForget)).toBeNull();
+});
+
+describe('an answer that is still on its way when the session ends is not kept', () => {
+  /** The server answers only after the session has ended. */
+  async function late<T>(start: () => Promise<T>, method: 'notifications' | 'markNotificationsRead' | 'filePurposes' | 'myTargets' | 'calendar', answer: unknown) {
+    let go!: () => void;
+    const gate = new Promise<void>((r) => { go = r; });
+    jest.spyOn(api, method).mockImplementation((async () => { await gate; return answer; }) as never);
+    const running = start().catch((e: unknown) => e);
+    await settle(50);
+    await lockAgain();
+    go();
+    await running;
+    await settle(50);
+  }
+  it('the inbox', async () => {
+    await late(() => actions.loadNotifications(null), 'notifications', { items: [NOTICE], nextCursor: null });
+    expect(await ownNames()).toEqual([]);
+  });
+  it('the inbox, marked as read', async () => {
+    await sessionVault.setJSON(KEYS.notificationsCache, [NOTICE]);
+    await late(() => actions.markNotificationsRead(['n-target']), 'markNotificationsRead', undefined);
+    expect(await ownNames()).toEqual([]);
+  });
+  it('the rules for files', async () => {
+    await late(() => actions.captureMedia({ purpose: 'visit_photo', source: 'camera' } as never), 'filePurposes', []);
+    expect(api.filePurposes).toHaveBeenCalled();
+    expect(await copies()).toEqual([]);
+  });
+  it('my targets', async () => {
+    await late(() => actions.myTargets('MONTH'), 'myTargets', { items: [] });
+    expect(await copies()).toEqual([]);
+  });
+  it('the calendar', async () => {
+    await late(() => actions.calendar('2026-12', null), 'calendar', { days: [] });
+    expect(await copies()).toEqual([]);
+  });
+});
+
+describe('work refused as another person\'s (P11-M142)', () => {
+  it.each([
+    ['"sign in again" from the lock screen', lockAgain],
+    ['device revoked without a wipe', () => actions.handleDeviceRevoked(false)],
+  ] as const)('%s: the hold and the pause of the background end, the positions and their batch stay', async (_n, end) => {
+    const kept = await fill();
+    useApp.setState({ online: true });
+    await trackingBuffer().pauseForOtherPerson();
+    jest.spyOn(api, 'trackingBatch').mockRejectedValue(MISMATCH);
+    await trackingStore().setState({ ...(await trackingStore().getState()), inFlight: { batchId: 'b-1', ids: [1], dropped: 0 } });
+    useApp.setState({ otherPersonAtServer: true });
+    expect(await trackingBuffer().otherPerson()).toBe(true);
+    await end();
+    expect(useApp.getState().otherPersonAtServer).toBe(false);
+    expect(await trackingBuffer().otherPerson()).toBe(false);
+    expect((await trackingStore().getState()).inFlight).toMatchObject({ batchId: 'b-1' });
+    await kept();
+  });
 });

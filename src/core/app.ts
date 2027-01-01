@@ -3199,9 +3199,11 @@ export const actions = {
    * NOTIFICATION_CACHE_MAX are kept offline).
    */
   async loadNotifications(cursor: string | null, shown?: readonly NotificationItem[]): Promise<{ items: NotificationItem[]; nextCursor: string | null }> {
+    const epoch = sessionEpoch;
     const page = await api.notifications({ status: 'all', cursor, limit: 30 });
     const base = cursor !== null && shown ? shown : await actions.cachedNotifications();
     const merged = mergeNotifications(base, page.items, cursor === null);
+    if (epoch !== sessionEpoch) throw new StaleSessionError(); // never into an ended or another person's session
     await sessionVault.setJSON(KEYS.notificationsCache, merged.slice(0, NOTIFICATION_CACHE_MAX));
     if (cursor === null) void actions.refreshUnreadCount();
     return { items: merged, nextCursor: page.nextCursor };
@@ -3211,7 +3213,9 @@ export const actions = {
     const before = await actions.cachedNotifications();
     const targets = ids ?? null;
     if (targets && !targets.length) return before;
+    const epoch = sessionEpoch;
     await api.markNotificationsRead(targets ? { ids: targets.slice(0, 500) } : { all: true });
+    if (epoch !== sessionEpoch) throw new StaleSessionError();
     const after = markReadLocally(before, targets, new Date().toISOString());
     await sessionVault.setJSON(KEYS.notificationsCache, after);
     set({ notificationsUnread: Math.max(0, targets ? get().notificationsUnread - (unreadOf(before) - unreadOf(after)) : 0) });
@@ -5052,6 +5056,7 @@ async function refreshBootstrapNow(): Promise<boolean> {
       if (canPullDataset(prev, ds) && !canPullDataset(boot, ds)) await engine.forgetDataset(ds).catch(() => undefined);
     }
     const before = prev?.modules;
+    if (epoch !== sessionEpoch) return false; // the session ended while the rows were forgotten
     await sessionVault.setJSON(KEYS.bootstrap, boot);
     await kv.setItem(KEYS.bootstrapFetchedAt, String(Date.now()));
     if (typeof boot.authzVersion === 'number') await kv.setItem(KEYS.authzVersion, String(boot.authzVersion));
@@ -5163,12 +5168,15 @@ function profileOnServerMatches(me: Me, body: ProfileConfirmInput): boolean {
 }
 /** A confirmation saved earlier (ALREADY_SAVED / found saved): the profile as the server has it now. */
 async function applyProfileFromServer(input: ProfileConfirmInput) {
+  const mark = sessionMark();
   try {
     const me = withValidHierarchy(await api.me(), Date.now());
+    if (!mark.live()) return;
     await applyProfileConfirmed(input, { profileConfirmedAt: me.user.profileConfirmedAt ?? new Date().toISOString(), correctionRequest: me.employeeProfile?.correctionRequest ?? null } as ProfileConfirmResult);
     await sessionVault.setJSON(KEYS.me, me);
     set({ me });
   } catch {
+    if (!mark.live()) return;
     // the server could not be read now: done on the phone; /auth/me brings the rest with the next refresh
     await applyProfileConfirmed(input, { profileConfirmedAt: new Date().toISOString(), correctionRequest: null } as ProfileConfirmResult);
   }
@@ -5395,6 +5403,7 @@ async function noteTrackingOff(off: SwitchedOff, refusal: unknown, known: Tracki
 
 /** Store the tracking config (session vault) with an offline acceptance still applied while it is current. */
 async function applyTrackingConfig(config: TrackingConfig | null) {
+  const epoch = sessionEpoch;
   if (!config) {
     set({ trackingConfig: null });
     await applyRouteSharing(null);
@@ -5404,6 +5413,7 @@ async function applyTrackingConfig(config: TrackingConfig | null) {
     return;
   }
   const queued = await readQueued<TrackingConsentRequest>(KEYS.pendingTrackingConsent, get().me?.user.id).catch(() => null);
+  if (epoch !== sessionEpoch) return; // the session ended meanwhile: nothing of it is kept
   // An offline acceptance of an older pair is no acceptance of the new one: it is dropped and the screen asks again.
   if (queued && !queuedConsentStillCurrent(queued, config)) {
     await removeQueued(KEYS.pendingTrackingConsent);
@@ -5642,19 +5652,27 @@ async function keptMapWith(prefix: string, layers: readonly MapLayer[]): Promise
   }
   return null;
 }
+/**
+ * Answers kept under a name of their own, not under FIELD_READ_PREFIX: the inbox (with what a notice says about a
+ * target or a person), the bootstrap (names of states, rights), the profile and the settings of the recording. The end
+ * of a session removes them with the session's other values, but that removal is silent when the storage refuses it —
+ * so they are in the noted one as well.
+ */
+const KEPT_ANSWERS: readonly string[] = [KEYS.notificationsCache, KEYS.bootstrap, KEYS.me, KEYS.trackingConfig, KEYS.routeSharing];
 /** How long the end of a session waits for the storage; what is left is removed before the next sign-in. */
 const FORGET_READS_TIMEOUT_MS = 2_000;
 /**
  * §10, coordinator's decision 2026-12-30: at every end of a session (sign-out, expired, "sign in again", revoked) the
  * kept copies of answers go. They are only copies: changes, files, drafts, positions and answers of the person that
  * wait are stored elsewhere and stay. Never throws and never holds the end of the session up: noted first, the note
- * goes only once the copies are really gone.
+ * goes only once the copies are really gone. P11-M142: the background's pause after PERSON_MISMATCH was about this
+ * session and ends with it (the hold in memory ends with the session number); the points and their batch stay.
  */
 async function forgetKeptReads(): Promise<void> {
   resetDefinitionPrefetch(); // the definitions among them are read again with the next sign-in
   await kv.setItem(KEYS.readsToForget, '1').catch(() => undefined);
-  const sweep = sessionVault.removeStartingWith([FIELD_READ_PREFIX, TARGETS_CACHE_KEY]).then(() => kv.removeItem(KEYS.readsToForget));
-  await settledWithin(sweep, FORGET_READS_TIMEOUT_MS);
+  const sweep = sessionVault.removeStartingWith([FIELD_READ_PREFIX, TARGETS_CACHE_KEY], KEPT_ANSWERS).then(() => kv.removeItem(KEYS.readsToForget));
+  await settledWithin(Promise.allSettled([sweep, gpsBuffer().askPersonAgain()]), FORGET_READS_TIMEOUT_MS);
 }
 /** …again while nobody is signed in: at the app start without a session and before a sign-in brings its data. */
 async function finishForgettingReads(): Promise<void> {
@@ -5684,8 +5702,10 @@ async function cachedPurposes(): Promise<CachedRead<PurposeRule[]> | null> {
 }
 async function refreshPurposes(kept: CachedRead<PurposeRule[]> | null) {
   if (kept && Date.now() - kept.fetchedAt < 86_400_000) return;
+  const epoch = sessionEpoch;
   try {
-    await sessionVault.setJSON(PURPOSES_KEY, { data: await api.filePurposes(), fetchedAt: Date.now() });
+    const data = await api.filePurposes();
+    if (epoch === sessionEpoch) await sessionVault.setJSON(PURPOSES_KEY, { data, fetchedAt: Date.now() });
   } catch {
     // offline / older server: the server checks on presign anyway
   }
