@@ -122,7 +122,7 @@ function Targets({ periodId }: { periodId?: string }) {
       <>
         <Body muted testID="targets-period">{t('targets.period', { from: formatDate(data.periodStart, i18n.language), to: formatDate(data.periodEnd, i18n.language) })}</Body>
         {stale ? <InfoNotice testID="targets-stale" title={t('targets.stale')} /> : null}
-        {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} testID={`target-row-${r.typeCode}`} />)}
+        {data.items.map((r) => <TargetRowCard key={r.typeCode} row={r} limits={cached?.limits} testID={`target-row-${r.typeCode}`} />)}
         {cached ? <KeptCopyNotice testID="targets-as-of" fetchedAt={cached.fetchedAt} error={error} offline={{ title: t('targets.asOf', { time: formatDateTime(cached.fetchedAt, i18n.language) }) }} /> : null}
         <Body muted>{t('targets.readOnly')}</Body>
       </>

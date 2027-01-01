@@ -5,7 +5,7 @@
  * metadata, and the authorization helpers (permission + policy, pull gate fallback).
  */
 import { BADGED_SOURCES, changeable, changeRequestErrors, dayPlan, planApprovalRows, historyOf, isLiveItem, itemsByVisit, itemsWithoutVisit, onDay, parsePlan, sourceBadge, weekPlan, type Plan } from '../core/plans';
-import { ACHIEVEMENT_THRESHOLDS, achievementTone, formatTargetValue, homeTargets, parseMyTargets, progressOf } from '../core/targets';
+import { achievementRule, achievementTone, formatTargetValue, homeTargets, parseMyTargets, progressOf } from '../core/targets';
 import { issueTone, newIssueErrors, parseIssueDetail, parseIssueList } from '../core/issues';
 import { remarkRequired } from '../core/masterLists';
 import { validate, visitMissedSchemaFor } from '../validation/schemas';
@@ -150,9 +150,9 @@ describe('my targets (PHASE8 §4)', () => {
     expect(t).toMatchObject({ periodLabel: '2026-12', asOf: '2026-12-16T06:00:00Z' });
     expect(parseMyTargets({ periodKind: 'YEAR' })).toBeNull();
   });
-  it('tones use the thresholds shared with the web (100 / 75) and progress is clamped', () => {
-    expect(ACHIEVEMENT_THRESHOLDS).toEqual({ success: 100, warning: 75 });
-    expect([achievementTone(120), achievementTone(100), achievementTone(75), achievementTone(74.9), achievementTone(10), achievementTone(null)]).toEqual(['success', 'success', 'warning', 'danger', 'danger', 'neutral']);
+  it('without limits of the server the colours change at 100 and 75 (as in its seed), and progress is clamped', () => {
+    const rule = achievementRule(null, null);
+    expect([120, 100, 75, 74.9, 10, null].map((p) => achievementTone(p, rule))).toEqual(['success', 'success', 'warning', 'danger', 'danger', 'neutral']);
     expect([progressOf(150), progressOf(-5), progressOf(null), progressOf(50)]).toEqual([1, 0, 0, 0.5]);
   });
   it('Home targets: per type rows of the current period; a copy of an ended period is stale, never current (review M10)', () => {

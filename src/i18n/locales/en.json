@@ -1818,7 +1818,8 @@
     "homeOpen": "See your targets and achievement",
     "homeStale": "Last period's figures. Open to see this month.",
     "homeAsOf": "As of {{time}}",
-    "stale": "These figures are for a period that has ended. Connect to the internet to see the current one."
+    "stale": "These figures are for a period that has ended. Connect to the internet to see the current one.",
+    "mostAllowed": "This target is the most that is allowed: less is better."
   },
   "issues": {
     "title": "Issues",

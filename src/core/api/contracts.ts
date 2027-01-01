@@ -18,7 +18,7 @@ import type {
 import type { ApprovalActionBody, ApprovalActionResult, ApprovalBox, ApprovalCount, ApprovalDetail, InboxPage } from '../approvals';
 import type { BootstrapCalendar, BootstrapOrgSettings } from '../calendar';
 import type { MeEmployeeProfile, ProfileConfirmInput, ProfileConfirmResult } from '../employeeProfile';
-import type { MyTargets, TargetPeriodKind } from '../targets';
+import type { KpiLimits, MyTargets, TargetPeriodKind } from '../targets';
 import type { FilterOptions, FilterOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
 import type { KpiBreakdown, KpiValues } from '../insights/kpi';
 import type { CalendarAnswer, CalendarQuery } from '../insights/calendar';
@@ -321,6 +321,8 @@ export interface BeatplanApi extends TeamApi, MineApi {
   // ---- PHASE8_CONTRACT §11 (online only; shapes = docs/openapi.json) ----
   /** GET /mobile/targets/me?periodKind=MONTH|WEEK — my shares of published targets with achievement (MobileTargets). */
   myTargets(periodKind: TargetPeriodKind): Promise<MyTargets>;
+  /** GET /kpis?own=true — directions and colour limits of the KPIs about oneself (KpiList, read leniently; P11-M148). */
+  ownKpis(): Promise<KpiLimits[]>;
   // ---- PHASE11 §8.2a / §8.2b (online only; the screens keep the last good copy) ----
   /** POST /mobile/kpis/values KpiValuesRequest → KpiValues (read leniently). */
   kpiValues(body: KpiValuesRequest): Promise<KpiValues>;

@@ -28,14 +28,14 @@ import { InfoNotice } from './moduleGate';
 import { font, radius, spacing, TOUCH_MIN, useTheme } from './theme';
 
 // ---- Cached reads ---------------------------------------------------------------------------------------------
-export type CachedResult<T> = { cached: { data: T; fetchedAt: number } | null; error?: unknown };
+export type CachedResult<T, X = object> = { cached: ({ data: T; fetchedAt: number } & X) | null; error?: unknown };
 
 /** Fetch on open (and on reconnect); keep showing the last good copy while offline or after a failure. */
-export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unknown[]) {
+export function useCachedRead<T, X = object>(load: () => Promise<CachedResult<T, X>>, deps: unknown[]) {
   const online = useApp((s) => s.online);
   const depsKey = JSON.stringify(deps);
   const key = `${depsKey}:${online}`;
-  const [state, setState] = useState<{ key: string; depsKey: string; res: CachedResult<T> } | null>(null);
+  const [state, setState] = useState<{ key: string; depsKey: string; res: CachedResult<T, X> } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const asked = useRef(0);
   // always the question on screen now, also from a callback kept from an earlier render
@@ -68,6 +68,7 @@ export function useCachedRead<T>(load: () => Promise<CachedResult<T>>, deps: unk
   }, [fetchNow]);
   const same = state?.depsKey === depsKey;
   return {
+    cached: same ? state!.res.cached : null,
     data: same ? (state!.res.cached?.data ?? null) : null,
     fetchedAt: same ? (state!.res.cached?.fetchedAt ?? null) : null,
     error: same ? (state!.res.error ?? null) : null,

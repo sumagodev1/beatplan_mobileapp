@@ -944,6 +944,11 @@ export function createMockApi(deps: {
       await guardMobileRoute();
       return calendars.layerMap(q);
     },
+    ownKpis: async () => {
+      online();
+      await wait();
+      return insights.ownKpis();
+    },
     myTargets: async (periodKind) => {
       online();
       await wait();

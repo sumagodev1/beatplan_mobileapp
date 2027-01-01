@@ -11,7 +11,7 @@ import { parseLayerMap } from '../insights/layerMap';
 import { parsePolicy } from '../version/versionPolicy';
 import { ApiError } from './types';
 import { approvalActionResultSchema, approvalCountSchema, parseApprovalDetail, parseInboxPage } from '../approvals';
-import { parseMyTargets } from '../targets';
+import { parseKpiLimits, parseMyTargets } from '../targets';
 import { issueCreateBody, ISSUE_PAGE_SIZE, parseIssueDetail, parseIssuePage } from '../issues';
 import { parseWeekSummary } from '../weekSummary';
 import { parseChangeRequestRow, parsePlan, parsePlansOnDay } from '../plans';
@@ -93,6 +93,11 @@ export function createLiveApi(http: HttpClient, uuid: () => string): BeatplanApi
       const t = parseMyTargets(await oneMoreTry(() => http.request<unknown>('/mobile/targets/me', { query: { periodKind } })));
       if (!t) throw new ApiError('UNKNOWN', 'Invalid targets payload', true);
       return t;
+    },
+    async ownKpis() {
+      const k = parseKpiLimits(await http.request<unknown>('/kpis', { query: { own: 'true' } }));
+      if (!k) throw new ApiError('UNKNOWN', 'Invalid KPI list payload', true);
+      return k;
     },
     async kpiValues(body) {
       const v = kpiValuesSchema.safeParse(await oneMoreTry(() => http.request<unknown>('/mobile/kpis/values', { method: 'POST', body })));

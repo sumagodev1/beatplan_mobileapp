@@ -10,7 +10,7 @@ import { demoBootstrap, demoOrgSettings } from '../core/api/mockData';
 import { lessDec } from '../core/insights/decimal';
 import type { KpiValue } from '../core/insights/kpi';
 import { baseText, fullValue, tileFigure, tileValue, type FigureCtx } from '../core/insights/tile';
-import { achievementTone, barPercent, formatAchievement, parseMyTargets, shownFigures, TARGET_UNITS } from '../core/targets';
+import { barPercent, formatAchievement, parseMyTargets, rowTone, shownFigures, TARGET_UNITS } from '../core/targets';
 import i18n, { LOCALE_TAG } from '../i18n';
 import { warmUpReactNative } from '../testing/warmUp';
 import { KpiTile } from '../ui/insights/kpiTile';
@@ -159,7 +159,7 @@ it('any two values the server can send, in every unit: below the target never re
 
 it('the bar is full and the colour green only when reached; digits are compared exactly', () => {
   expect([barPercent(0.996), barPercent(1), barPercent(0), barPercent(0.29)]).toEqual([99, 100, 0, 29]);
-  expect(achievementTone(answer('CURRENCY', 4999999.99, 5000000).items[0]!.achievementPct)).toBe('warning');
+  expect(rowTone(answer('CURRENCY', 4999999.99, 5000000).items[0]!, null)).toBe('warning');
   expect(formatAchievement(null, 'en-IN')).toBe('—');
   expect([lessDec('9007199254740993.01', '9007199254740993.02'), lessDec('-1', '0.5'), lessDec('100', '100.00'), lessDec('x', '1')]).toEqual([true, true, false, false]);
 });

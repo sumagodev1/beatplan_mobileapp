@@ -6,6 +6,7 @@
  * team is not counted and the value says `hiddenPeople`. Labels are English (the server sends the person's language).
  * The mock is the server here: it may add and divide; the phone never does.
  */
+import type { KpiLimits } from '../targets';
 import { ApiError } from './types';
 import { MOCK_TEAM } from './mockTeam';
 import type { FilterOptions, KpiOptionsQuery, KpiBreakdownRequest, KpiValuesRequest } from '../insights/teamFigures';
@@ -104,6 +105,11 @@ export function createMockInsights(deps: { user: () => Promise<Caller>; now: () 
       const hidden = items.some((i) => i.hiddenPeople);
       return { ...head(body.period.preset, org ? { kind: 'ORG' } : { kind: 'NODE', id: `node-${u.id}`, name: 'My team' }), items, ...(hidden ? { hiddenPeople: true as const } : {}) } as KpiValues;
     },
+    /** GET /kpis?own=true (no key needed about oneself); limits as in the server's seed. */
+    ownKpis: async (): Promise<KpiLimits[]> => [
+      ...Object.entries(DEFS).map(([code, d]) => ({ code, direction: d.direction, thresholds: null })),
+      { code: 'target_achievement_pct', direction: 'UP', thresholds: { good: 100, warn: 75 } },
+    ],
     async kpiBreakdown(body: KpiBreakdownRequest): Promise<KpiBreakdown> {
       const { org, people, u } = await guard();
       checkCodes(body.codes);

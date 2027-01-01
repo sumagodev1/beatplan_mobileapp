@@ -24,7 +24,7 @@ import { showsSubscriptionInactive } from '../../../core/modules';
 import { asksRouteSharing } from '../../../core/tracking/routeSharing';
 import { RouteSharingCard } from '../../../ui/routeSharingCard';
 import { useFieldAction } from '../../../ui/permissionGate';
-import { achievementTone, homeTargets } from '../../../core/targets';
+import { homeTargets, rowTone } from '../../../core/targets';
 import { dayProgress, isRejectedVisit, ownDayCounts, visitPhase } from '../../../core/visitProgress';
 import { visitCountsText } from '../../../ui/visitCounts';
 import { useTargetName, useTargetFormat } from '../../../ui/targets';
@@ -336,11 +336,11 @@ function HomeTargetsCard() {
         <Icon name="chevronRight" size={16} color={theme.textMuted} />
       </Row>
       {rows.map((r) => {
-        const tone = achievementTone(r.achievementPct);
+        const tone = rowTone(r, view.state === 'current' ? view.limits : null);
         return (
           <View key={r.typeCode} testID={`home-target-${r.typeCode}`} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: font.sm }}>{nameOf(r)}</Text>
-            <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={fmt.achievement(r.achievementPct)} />
+            <Pill testID={`home-target-${r.typeCode}-pct`} tone={tone} label={fmt.achievement(r.achievementPct)} />
           </View>
         );
       })}

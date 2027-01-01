@@ -8,7 +8,7 @@ import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { actions, useApp } from '../core/app';
 import { parseOrgSettings } from '../core/calendar';
-import { achievementTone, barPercent, formatAchievement, formatTargetValue, progressOf, shownFigures, type CachedTargets, type MyTargetRow, type TargetPeriodKind } from '../core/targets';
+import { barPercent, formatAchievement, formatTargetValue, mostAllowed, progressOf, rowTone, shownFigures, type CachedTargets, type KpiLimits, type MyTargetRow, type TargetPeriodKind } from '../core/targets';
 import { MASTER_LIST } from '../core/masterLists';
 import { label } from '../core/workflow/workflow';
 import { LOCALE_TAG, isSupported } from '../i18n';
@@ -20,7 +20,7 @@ import { font, radius, spacing, useTheme } from './theme';
 /** Like every kept read: an answer the person no longer waits for never replaces the newer one (`useCachedRead`). */
 export function useMyTargets(kind: TargetPeriodKind) {
   const q = useCachedRead(() => actions.myTargets(kind), [kind]);
-  const cached: CachedTargets | null = q.data && q.fetchedAt !== null ? { data: q.data, fetchedAt: q.fetchedAt } : null;
+  const cached: CachedTargets | null = q.data && q.fetchedAt !== null ? { data: q.data, fetchedAt: q.fetchedAt, limits: q.cached?.limits ?? null } : null;
   return { cached, error: q.error, loading: q.loading, reload: q.reload };
 }
 
@@ -48,12 +48,14 @@ export function useTargetName() {
     row.typeLabels && Object.keys(row.typeLabels).length ? label(row.typeLabels, i18n.language, row.typeCode) : (masters.labelOf(MASTER_LIST.targetType, row.typeCode) ?? row.typeCode);
 }
 
-export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: string }) {
+export function TargetRowCard({ row, limits, testID }: { row: MyTargetRow; limits?: readonly KpiLimits[] | null; testID?: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const fmt = useTargetFormat();
   const name = useTargetName()(row);
-  const tone = achievementTone(row.achievementPct);
+  const tone = rowTone(row, limits);
+  // said in words, not by the colour alone
+  const most = mostAllowed(row, limits) ? t('targets.mostAllowed') : null;
   const fill = progressOf(row.achievementPct);
   const barColor = tone === 'success' ? theme.success : tone === 'warning' ? theme.warning : tone === 'danger' ? theme.danger : theme.textMuted;
   const shown = fmt.figures(row);
@@ -66,7 +68,7 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
   const pct = fmt.achievement(row.achievementPct);
   return (
     <Card testID={testID}>
-      <Spoken testID={testID ? `${testID}-spoken` : undefined} label={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`, row.partial ? t('insights.targetPartial') : row.hiddenPeople ? t('insights.hiddenPeopleGps') : null].filter(Boolean).join(', ')}>
+      <Spoken testID={testID ? `${testID}-spoken` : undefined} label={[name, ...cells.map(([k, v]) => `${k} ${v}`), `${t('targets.achievement')} ${pct}`, row.partial ? t('insights.targetPartial') : row.hiddenPeople ? t('insights.hiddenPeopleGps') : null, most].filter(Boolean).join(', ')}>
       <Row style={{ justifyContent: 'space-between' }}>
         <Text style={{ flex: 1, color: theme.text, fontSize: font.md, fontWeight: '800' }}>{name}</Text>
         <Pill tone={tone === 'neutral' ? 'neutral' : tone} label={pct} testID={testID ? `${testID}-pct` : undefined} />
@@ -85,6 +87,7 @@ export function TargetRowCard({ row, testID }: { row: MyTargetRow; testID?: stri
       ) : row.hiddenPeople ? (
         <Text testID={testID ? `${testID}-hidden` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{t('insights.hiddenPeopleGps')}</Text>
       ) : null}
+      {most ? <Text testID={testID ? `${testID}-most` : undefined} style={{ color: theme.textMuted, fontSize: font.sm }}>{most}</Text> : null}
       <Row style={{ flexWrap: 'wrap', gap: spacing.md }}>
         {cells.map(([k, v]) => (
           <View key={k} style={{ minWidth: 70, gap: 2 }}>

@@ -85,7 +85,7 @@ import type { ProfileConfirmInput, ProfileConfirmResult } from './employeeProfil
 import { mockDecideElsewhere, mockResetApprovals } from './api/mockApprovals';
 import { MASTER_LIST, remarkRequired } from './masterLists';
 import { isOwnVisit, visitPhase } from './visitProgress';
-import { parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type TargetPeriodKind } from './targets';
+import { parseKpiLimits, parseMyTargets, TARGETS_CACHE_KEY, type CachedTargets, type KpiLimits, type TargetPeriodKind } from './targets';
 import { changeRequestBody, planHasWork, type Plan, type PlanChange, type PlansOnDay } from './plans';
 import { ownPlanClosedForGood, type DayPlanCreateBody, type PlanEditBody } from './ownPlan';
 import { draftOwner } from './fieldwork/deadDrafts';
@@ -4580,19 +4580,24 @@ export const actions = {
   /** My targets for the month / week: fetched online and kept (encrypted) for offline reading; else the kept copy. */
   async myTargets(kind: TargetPeriodKind): Promise<{ cached: CachedTargets | null; error?: unknown }> {
     const all = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
-    const kept = all[kind] ? { data: parseMyTargets(all[kind]!.data), fetchedAt: all[kind]!.fetchedAt } : null;
-    const keptOk = kept?.data ? (kept as CachedTargets) : null;
+    const keptOk = readKeptTargets(all[kind]);
     if (!canViewTargets(get().bootstrap)) return { cached: null, error: new ApiError('FORBIDDEN', 'Missing permission', false, { permission: TARGET_VIEW_PERMISSIONS[0], anyOf: [...TARGET_VIEW_PERMISSIONS] }) };
     if (!get().online) return { cached: keptOk, error: new ApiError('NETWORK_ERROR', 'Offline', true) };
     const epoch = sessionEpoch;
     try {
+      const asked = api.ownKpis().catch(() => null);
       const data = await api.myTargets(kind);
+      // P11-M148: the colour limits come from the KPI settings. They never hold the figures up: a list that is late or
+      // refused leaves the one sent last, of either period.
+      await settledWithin(asked, KPI_LIMITS_WAIT_MS);
+      const sent = await Promise.race([asked, Promise.resolve(null)]);
       const live = () => epoch === sessionEpoch && get().session === 'signedIn';
       if (!live()) return { cached: null, error: new StaleSessionError() };
-      const fresh: CachedTargets = { data, fetchedAt: Date.now() };
       // read again: with a busy server this took a while, and the other period may have been kept meanwhile
       const now = (await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null)) ?? {};
       if (!live()) return { cached: null, error: new StaleSessionError() };
+      const last = Object.values(now).filter((c) => c?.limits).sort((a, b) => b.fetchedAt - a.fetchedAt)[0]?.limits;
+      const fresh: CachedTargets = { data, fetchedAt: Date.now(), limits: sent ?? readLimits(last) };
       await sessionVault.setJSON(TARGETS_CACHE_KEY, { ...now, [kind]: fresh }).catch(() => undefined);
       // The Home card (still mounted under this screen) reads the kept copy through useLocalQuery: tell it to re-read.
       set((s) => ({ dataVersion: s.dataVersion + 1 }));
@@ -4604,9 +4609,7 @@ export const actions = {
   /** Kept targets only (no network): Home card. */
   async cachedTargets(kind: TargetPeriodKind): Promise<CachedTargets | null> {
     const all = await sessionVault.getJSON<Partial<Record<TargetPeriodKind, CachedTargets>>>(TARGETS_CACHE_KEY).catch(() => null);
-    const c = all?.[kind];
-    const data = c ? parseMyTargets(c.data) : null;
-    return c && data ? { data, fetchedAt: c.fetchedAt } : null;
+    return readKeptTargets(all?.[kind]);
   },
 
   /**
@@ -6518,6 +6521,13 @@ let trackingTurnNo = 0;
  */
 let sessionEnding = false;
 /** true when `p` settled (either way) within `ms`. */
+/** How long the targets wait for their colour limits once they are there. */
+const KPI_LIMITS_WAIT_MS = 2_000;
+const readLimits = (v: unknown): KpiLimits[] | null => (v ? parseKpiLimits({ items: v }) : null);
+function readKeptTargets(c: CachedTargets | null | undefined): CachedTargets | null {
+  const data = c ? parseMyTargets(c.data) : null;
+  return c && data ? { data, fetchedAt: c.fetchedAt, limits: readLimits(c.limits) } : null;
+}
 function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
     const t = setTimeout(() => resolve(false), ms);

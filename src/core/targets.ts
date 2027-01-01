@@ -53,13 +53,20 @@ const typeSchema = z
     labels,
     /** Unknown unit → COUNT (a plain number). */
     unit: z.preprocess((v) => (typeof v === 'string' ? v.toUpperCase() : v), z.enum(TARGET_UNITS)).catch('COUNT'),
+    kpiKey: z.string().nullish().catch(null),
   })
   .nullish()
   .catch(null);
 
-/** The server rounds to 2 decimals: 4,999,999.99 of 5,000,000 arrives as 100.00. Below the target it is never 100 %. */
-const notReached = (r: { target: number | null; actual: number | null; achievementPct: number | null }) =>
-  r.achievementPct !== null && r.achievementPct >= 100 && r.target !== null && r.actual !== null && r.actual < r.target ? 99.99 : r.achievementPct;
+/**
+ * The server rounds to 2 decimals: 4,999,999.99 of 5,000,000 arrives as 100.00. Below the target it is never 100 %, and
+ * above it never either (P11-B210: a target that is the most allowed is then missed).
+ */
+const notExact = (r: { target: number | null; actual: number | null; achievementPct: number | null }) => {
+  const { target, actual, achievementPct: pct } = r;
+  if (pct === null || target === null || actual === null || target <= 0) return pct;
+  return actual < target ? Math.min(pct, 99.99) : actual > target ? Math.max(pct, 100.01) : pct;
+};
 
 const rowSchema = z
   .object({
@@ -73,18 +80,26 @@ const rowSchema = z
     /** v2.5 §2.8b (P11-C55): a node target on a GPS measure with people left out — no achievement, no gap */
     reason: z.string().nullish().catch(null),
     hiddenPeople: z.literal(true).optional().catch(undefined),
+    /** the server's own judgement, where it sends one (P11-B220) */
+    direction: z.enum(['UP', 'DOWN', 'NONE']).optional().catch(undefined),
+    level: z.enum(['GOOD', 'WARN', 'LOW']).optional().catch(undefined),
+    /** in the copy kept on the phone */
+    kpiKey: z.string().nullish().catch(null),
   })
   .transform((r) => ({
     typeCode: r.typeCode,
     typeLabels: r.type?.labels ?? null,
     unit: (r.type?.unit ?? 'COUNT') as TargetUnit,
+    ...((r.type?.kpiKey ?? r.kpiKey) ? { kpiKey: (r.type?.kpiKey ?? r.kpiKey)! } : {}),
+    ...(r.direction ? { direction: r.direction } : {}),
+    ...(r.level ? { level: r.level } : {}),
     target: r.target,
     planned: r.planned,
     actual: r.actual,
     // Server figures as sent: null stays null (review L9).
     // PARTIAL: never a number, also when one was sent (the phone calculates none from actual and target)
     gap: r.reason === 'PARTIAL' ? null : r.gap,
-    achievementPct: r.reason === 'PARTIAL' ? null : notReached(r),
+    achievementPct: r.reason === 'PARTIAL' ? null : notExact(r),
     ...(r.reason === 'PARTIAL' ? { partial: true as const } : {}),
     ...(r.hiddenPeople ? { hiddenPeople: true as const } : {}),
   }));
@@ -119,22 +134,54 @@ export function targetSubject(p: { subjectKind?: string; subjectId?: string }, m
 }
 
 /** The cached answer per period kind, with the time the phone fetched it. */
-export type CachedTargets = { data: MyTargets; fetchedAt: number };
+export type CachedTargets = { data: MyTargets; fetchedAt: number; /** directions and colour limits of the KPIs, as last sent */ limits?: KpiLimits[] | null };
 /** v2: the §11.3 shape (`items`, `asOf`); copies kept by the pre-backend build (v1) are not read. */
 export const TARGETS_CACHE_KEY = 'targets.mine.v2';
 
-/**
- * Achievement colour thresholds (display only), the SAME values as the web (`beatplan_front` planning/ui.tsx
- * `ACHIEVEMENT_THRESHOLDS`): ≥ 100 % success, ≥ 75 % warning, else danger. The backend exposes no policy or KPI
- * metadata for them yet; DECISIONS_LOG 2026-12-21 records the shared constant (review M9 / web-mobile alignment).
- */
-export const ACHIEVEMENT_THRESHOLDS = { success: 100, warning: 75 } as const;
-
-/** Tone of an achievement by ACHIEVEMENT_THRESHOLDS. */
-export function achievementTone(pct: number | null): 'success' | 'warning' | 'danger' | 'neutral' {
-  if (pct === null) return 'neutral';
-  return pct >= ACHIEVEMENT_THRESHOLDS.success ? 'success' : pct >= ACHIEVEMENT_THRESHOLDS.warning ? 'warning' : 'danger';
+export type Tone = 'success' | 'warning' | 'danger' | 'neutral';
+/** Of a KPI as `GET /kpis` sends it: its direction and colour limits; `thresholds` null = the organization shows no colours. */
+export type KpiLimits = { code: string; direction: 'UP' | 'DOWN' | 'NONE'; thresholds: { good: number; warn: number } | null };
+const limitsSchema = z.object({ code: z.string().min(1), direction: z.enum(['UP', 'DOWN', 'NONE']), thresholds: z.object({ good: z.number().finite(), warn: z.number().finite() }).nullable() });
+/** `GET /kpis?own=true`, read leniently: a KPI that does not read is left out; null when it is no such list. */
+export function parseKpiLimits(raw: unknown): KpiLimits[] | null {
+  const r = z.object({ items: z.array(z.unknown()) }).safeParse(raw);
+  return r.success ? r.data.items.flatMap((x) => { const p = limitsSchema.safeParse(x); return p.success ? [p.data] : []; }) : null;
 }
+/** Only while the server has sent no limits (the KPI is switched off, an older server, the list never arrived); its seed has the same. */
+const LIMITS_UNKNOWN = { good: 100, warn: 75 } as const;
+const ACHIEVEMENT_KPI = 'target_achievement_pct';
+export type AchievementRule = { limits: KpiLimits['thresholds']; lowerIsBetter: boolean };
+/**
+ * The colours of an achievement by the rule of the server (`judgeOf`, P11-B220; the web has the same): the limits of the
+ * KPI "Target achievement", the direction of the KPI the target is set for. Where lower is better the target is the most
+ * that is allowed: the limits count from the other side of 100 (60 becomes 140; limits saved for that direction stay as
+ * they are), and above 100 it is missed, so never green.
+ */
+export function achievementRule(kpis: readonly KpiLimits[] | null | undefined, kpiKey: string | null | undefined): AchievementRule {
+  const own = kpis?.find((k) => k.code === ACHIEVEMENT_KPI);
+  const limits = own ? own.thresholds : LIMITS_UNKNOWN;
+  const maximum = !!kpiKey && kpis?.find((k) => k.code === kpiKey)?.direction === 'DOWN';
+  const lowerIsBetter = maximum || own?.direction === 'DOWN';
+  if (!limits || own?.direction === 'NONE') return { limits: null, lowerIsBetter };
+  if (!maximum) return { limits, lowerIsBetter };
+  const turned = (x: number) => (own?.direction === 'DOWN' ? x : 200 - x);
+  return { limits: { good: Math.min(100, turned(limits.good)), warn: turned(limits.warn) }, lowerIsBetter };
+}
+export function achievementTone(pct: number | null, rule: AchievementRule): Tone {
+  if (pct === null || !rule.limits) return 'neutral';
+  const reached = (limit: number) => (rule.lowerIsBetter ? pct <= limit : pct >= limit);
+  return reached(rule.limits.good) ? 'success' : reached(rule.limits.warn) ? 'warning' : 'danger';
+}
+type Judged = Pick<MyTargetRow, 'achievementPct' | 'kpiKey' | 'direction' | 'level'>;
+const LEVEL_TONE = { GOOD: 'success', WARN: 'warning', LOW: 'danger' } as const;
+/** The server's own judgement where the answer has one (a direction without a level: no colour), else the rule above. */
+export function rowTone(row: Judged, kpis: readonly KpiLimits[] | null | undefined): Tone {
+  if (row.achievementPct === null) return 'neutral';
+  if (row.direction) return row.level ? LEVEL_TONE[row.level] : 'neutral';
+  return achievementTone(row.achievementPct, achievementRule(kpis, row.kpiKey));
+}
+/** The target is the most that is allowed (less is better). */
+export const mostAllowed = (row: Judged, kpis: readonly KpiLimits[] | null | undefined): boolean => (row.direction ? row.direction === 'DOWN' : achievementRule(kpis, row.kpiKey).lowerIsBetter);
 
 /** The bar in whole percent: full only when the target is reached. */
 export const barPercent = (fill: number): number => (fill >= 1 ? 100 : Math.min(99, Math.round(fill * 100)));
@@ -158,24 +205,27 @@ function cut(v: number, d: number): number {
 export type TargetFigures = Pick<MyTargetRow, 'target' | 'planned' | 'actual' | 'gap'>;
 /**
  * The figures of one target as they are shown together: a value below the target never reads like the target ("120 of
- * 120" for 119.6), and a gap that is there never reads 0. First with more decimals for all of them, and where the unit
- * has no more, the value is rounded down (119.996 km → 119.99).
+ * 120" for 119.6; P11-M148: nor does one above it, a maximum may have been exceeded), and a gap that is there never reads 0.
+ * First with more decimals for all of them, and where the unit has no more, the value is rounded away from the target
+ * (119.996 km → 119.99, 120.4 min → 121 min).
  */
 export function shownFigures(row: TargetFigures, unit: TargetUnit): TargetFigures & { decimals: number } {
   const { target } = row;
   const steps = DECIMALS[unit];
   const last = steps[steps.length - 1]!;
   const isBelow = (v: number | null) => target !== null && v !== null && v < target;
+  const isAbove = (v: number | null) => target !== null && v !== null && v > target;
   const at = (d: number, down: boolean): TargetFigures & { decimals: number } => {
     const one = (v: number | null) => {
       if (v === null) return null;
       const r = round(v, d);
+      if (down && isAbove(v) && r <= round(target!, d)) return round(round(target!, d) + 10 ** -d, d);
       return down && isBelow(v) && r >= round(target!, d) ? cut(v, d) : r;
     };
     const gap = row.gap === null ? null : round(row.gap, d);
     return { target: one(target), planned: one(row.planned), actual: one(row.actual), gap: down && row.gap && !gap ? Math.sign(row.gap) * 10 ** -d : gap, decimals: d };
   };
-  const clear = (s: TargetFigures) => (['planned', 'actual'] as const).every((k) => !isBelow(row[k]) || s[k]! < s.target!) && (!row.gap || !!s.gap);
+  const clear = (s: TargetFigures) => (['planned', 'actual'] as const).every((k) => (!isBelow(row[k]) || s[k]! < s.target!) && (!isAbove(row[k]) || s[k]! > s.target!)) && (!row.gap || !!s.gap);
   for (const d of steps) {
     const s = at(d, false);
     if (clear(s)) return s;
@@ -188,9 +238,10 @@ export function shownFigures(row: TargetFigures, unit: TargetUnit): TargetFigure
   return at(6, true);
 }
 
-/** Achievement: one decimal; below 100 never "100%". */
+/** Achievement: one decimal; below and above 100 never "100%". */
 export function formatAchievement(pct: number | null, localeTag: string): string {
   if (pct === null || !Number.isFinite(pct)) return '—';
+  if (pct > 100 && round(pct, 1) <= 100) return formatTargetValue(Math.max(cut(pct, 2), 100.01), 'PERCENT', localeTag, null, undefined, 2);
   if (pct >= 100 || round(pct, 1) < 100) return formatTargetValue(pct, 'PERCENT', localeTag, null);
   return formatTargetValue(Math.min(cut(pct, 2), 99.99), 'PERCENT', localeTag, null, undefined, 2);
 }
@@ -228,8 +279,8 @@ export function formatTargetValue(v: number | null, unit: TargetUnit, localeTag:
  * defines no such KPI), and whether the copy is still about the current period. A copy whose period ended before the
  * organization's day (`today`) is last period's: the card must not show it as current.
  */
-export function homeTargets(cached: CachedTargets | null, today: string): { state: 'none' } | { state: 'stale'; periodEnd: string } | { state: 'current'; rows: MyTargetRow[]; fetchedAt: number } {
+export function homeTargets(cached: CachedTargets | null, today: string): { state: 'none' } | { state: 'stale'; periodEnd: string } | { state: 'current'; rows: MyTargetRow[]; fetchedAt: number; limits: KpiLimits[] | null } {
   if (!cached) return { state: 'none' };
   if (cached.data.periodEnd < today || cached.data.periodStart > today) return { state: 'stale', periodEnd: cached.data.periodEnd };
-  return { state: 'current', rows: cached.data.items, fetchedAt: cached.fetchedAt };
+  return { state: 'current', rows: cached.data.items, fetchedAt: cached.fetchedAt, limits: cached.limits ?? null };
 }
